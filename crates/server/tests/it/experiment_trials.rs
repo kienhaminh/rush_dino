@@ -185,13 +185,21 @@ pub(crate) async fn send(
     )
 }
 
-pub(crate) fn profile(id: &str, model: &str, base: &str) -> ProviderProfile {
+/// The model a Variant on the mock profile `id` runs.
+pub(crate) fn variant_model(id: &str) -> &'static str {
+    match id {
+        "mock-a" => MODEL_A,
+        "mock-b" => MODEL_B,
+        other => panic!("no mock model for {other}"),
+    }
+}
+
+pub(crate) fn profile(id: &str, base: &str) -> ProviderProfile {
     ProviderProfile {
         id: id.to_owned(),
         name: id.to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: model.to_owned(),
         base_url: Some(format!("{base}/v1")),
     }
 }
@@ -292,6 +300,7 @@ async fn create_variant(app: &Router, experiment: &str, name: &str, profile: &st
         &format!("/api/experiments/{experiment}/variants"),
         json!({"name": name, "spec": {
             "profileId": profile,
+            "model": variant_model(profile),
             "tools": ["write", "read", "web_fetch", "bash", "agent_inbox", "message"],
         }}),
     )
@@ -355,10 +364,8 @@ async fn trials_run_isolated_and_cached() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("default config");
-    config.profiles = vec![
-        profile("mock-a", MODEL_A, &base),
-        profile("mock-b", MODEL_B, &base),
-    ];
+    config.profiles = vec![profile("mock-a", &base), profile("mock-b", &base)];
+    config.chat_model_choice = Some(crate::support::chat_on("mock-a", MODEL_A));
     config.knowledge_graph.enabled = false;
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert("mock-a".to_owned(), secret());

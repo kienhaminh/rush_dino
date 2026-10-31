@@ -20,9 +20,12 @@ async fn host_metrics_are_authenticated_and_report_server_values() {
         name: "Offline Ollama".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "offline-ollama".to_owned(),
+        model: "llama3.2".to_owned(),
+    });
     config.security.hmac_auth_enabled = true;
     let (app, _) = support::build_test_app_with_state(
         home.path(),

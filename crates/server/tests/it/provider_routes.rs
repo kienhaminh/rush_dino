@@ -173,7 +173,6 @@ fn profile(
     id: &str,
     provider_kind: Provider,
     auth_method: AuthMethod,
-    default_model: &str,
     base_url: Option<String>,
 ) -> ProviderProfile {
     ProviderProfile {
@@ -181,7 +180,6 @@ fn profile(
         name: id.to_owned(),
         provider_kind,
         auth_method,
-        default_model: default_model.to_owned(),
         base_url,
     }
 }
@@ -241,42 +239,36 @@ async fn provider_model_routes_report_catalog_metadata_without_provider_or_crede
             "offline-ollama",
             Provider::Ollama,
             AuthMethod::None,
-            "llama3.2",
             Some("http://127.0.0.1:11434".to_owned()),
         ),
         profile(
             "openai-key-missing",
             Provider::OpenAI,
             AuthMethod::ApiKey,
-            "gpt-4.1-mini",
             Some(fake_provider_url.clone()),
         ),
         profile(
             "openai-key-configured",
             Provider::OpenAI,
             AuthMethod::ApiKey,
-            "gpt-4.1-mini",
             Some(fake_provider_url.clone()),
         ),
         profile(
             "openai-oauth-valid",
             Provider::OpenAI,
             AuthMethod::OAuth,
-            "gpt-5.3-codex",
             None,
         ),
         profile(
             "openai-oauth-expired",
             Provider::OpenAI,
             AuthMethod::OAuth,
-            "gpt-5.3-codex",
             None,
         ),
         profile(
             "anthropic-oauth-expired",
             Provider::Anthropic,
             AuthMethod::OAuth,
-            "claude-sonnet-4-20250514",
             None,
         ),
     ];
@@ -469,7 +461,6 @@ async fn test_connection_makes_bounded_authenticated_inference_and_sanitizes_fai
         "selected-profile",
         Provider::OpenAI,
         AuthMethod::ApiKey,
-        "fixture-model-1",
         Some(fake_url),
     );
     let mut profile_secrets = HashMap::new();
@@ -486,6 +477,7 @@ async fn test_connection_makes_bounded_authenticated_inference_and_sanitizes_fai
     };
     let config = AppConfig {
         profiles: vec![configured_profile],
+        chat_model_choice: Some(support::chat_on("selected-profile", "fixture-model-1")),
         ..AppConfig::default()
     };
     let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
@@ -527,7 +519,8 @@ async fn test_connection_makes_bounded_authenticated_inference_and_sanitizes_fai
     let config_path = home.path().join("config.toml");
     let credentials_path = home.path().join("credentials.toml");
     let mut edited_config = AppConfig::load_from_path(&config_path).expect("load saved config");
-    edited_config.profiles[0].default_model = "fixture-model-edited".to_owned();
+    edited_config.chat_model_choice =
+        Some(support::chat_on("selected-profile", "fixture-model-edited"));
     edited_config
         .save_to_path(&config_path)
         .expect("save edited profile");
@@ -606,7 +599,7 @@ async fn test_connection_makes_bounded_authenticated_inference_and_sanitizes_fai
         assert_eq!(unexpected["verification"], "failed");
         assert_eq!(
             unexpected["message"],
-            "The provider answered, but not with a short text reply. Check the default model."
+            "The provider answered, but not with a short text reply. Check the chosen model."
         );
     }
 
@@ -665,7 +658,6 @@ async fn test_connection_uses_saved_anthropic_oauth_credentials() {
         "anthropic-oauth",
         Provider::Anthropic,
         AuthMethod::OAuth,
-        "claude-fixture-model",
         Some(fake_url),
     );
     let mut profile_secrets = HashMap::new();
@@ -678,6 +670,7 @@ async fn test_connection_uses_saved_anthropic_oauth_credentials() {
     );
     let config = AppConfig {
         profiles: vec![configured_profile],
+        chat_model_choice: Some(support::chat_on("anthropic-oauth", "claude-fixture-model")),
         ..AppConfig::default()
     };
     let app = support::build_test_app(
@@ -803,9 +796,9 @@ async fn test_connection_times_out_slow_provider_request() {
                 "slow-profile",
                 Provider::OpenAI,
                 AuthMethod::ApiKey,
-                "fixture-model",
                 Some(fake_url),
             )],
+            chat_model_choice: Some(support::chat_on("slow-profile", "fixture-model")),
             ..AppConfig::default()
         },
         CredentialsConfig {

@@ -26,7 +26,6 @@ pub struct ProviderProfile {
     pub name: String,
     pub provider_kind: Provider,
     pub auth_method: AuthMethod,
-    pub default_model: String,
     pub base_url: Option<String>,
 }
 
@@ -55,7 +54,6 @@ pub struct NewProfile {
     pub name: String,
     pub provider_kind: Provider,
     pub auth_method: AuthMethod,
-    pub default_model: String,
     pub base_url: Option<String>,
     pub api_key: Option<String>,
 }
@@ -63,9 +61,6 @@ pub struct NewProfile {
 impl NewProfile {
     pub fn validate(&self) -> crate::Result<()> {
         use crate::AppError;
-        if self.default_model.trim().is_empty() {
-            return Err(AppError::Validation("default_model is required".to_owned()));
-        }
         let has_key = !self
             .api_key
             .as_deref()
@@ -128,7 +123,6 @@ impl NewProfile {
             name: self.name,
             provider_kind: self.provider_kind,
             auth_method: self.auth_method,
-            default_model: self.default_model,
             base_url: self.base_url,
         };
         config.profiles.push(profile.clone());

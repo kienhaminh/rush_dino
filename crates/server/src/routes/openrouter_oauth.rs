@@ -127,7 +127,6 @@ pub async fn connect_complete(
         name: "OpenRouter".into(),
         provider_kind: Provider::OpenRouter,
         auth_method: AuthMethod::ApiKey,
-        default_model: "openrouter/auto".into(),
         base_url: None,
     };
     state

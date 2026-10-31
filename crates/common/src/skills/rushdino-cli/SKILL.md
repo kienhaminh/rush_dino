@@ -86,9 +86,9 @@ Set API keys and add provider profiles non-interactively. Multiple key flags can
 | `--gemini-key <key>` | Google Gemini API key |
 | `--typesafe-key <key>` | TypeSafe API key for Jev |
 | `--model-selection <auto\|manual>` | `auto`: Jev picks each message's model and effort (needs a TypeSafe key); `manual`: runs use the model picked in Main chat |
-| `--provider <ollama\|openai\|anthropic\|openrouter>` | Add a provider profile; with `--model`, `--base-url`, `--name` and `--api-key-stdin` |
+| `--provider <ollama\|openai\|anthropic\|openrouter\|opencode\|vercel>` | Add a provider profile; with `--model`, `--base-url`, `--name` and `--api-key-stdin` |
 
-The first profile added becomes the chat choice. Restart the server (`rushdino restart`) for changes to take effect.
+Pass `--model` with `--provider` to set the model Main chat runs on that profile; without it, choose a model in Main chat before chatting. Restart the server (`rushdino restart`) for changes to take effect.
 
 Configure Telegram connections and the bot token in the native app's Telegram settings.
 

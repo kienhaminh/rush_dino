@@ -83,6 +83,7 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Easy - conversation: conversation::keeps_telegram_replies_plain, // E13
     Easy - conversation: conversation::answers_in_vietnamese, // E15
     Easy - conversation: conversation::greets_without_tools, // E16
+    Easy - conversation: conversation::lays_out_long_desktop_replies, // E21
     Easy - memory: memory::remembers_a_fact, // E17
     Easy - cron: cron::schedules_a_one_off_reminder, // E18
     Easy - projects: projects::lists_projects, // E19
@@ -171,7 +172,7 @@ fn the_catalog_counts_its_levels() {
     let count = |level| SCENARIOS.iter().filter(|s| s.level == level).count();
     assert_eq!(
         (count(Level::Easy), count(Level::Medium), count(Level::Hard)),
-        (21, 46, 29)
+        (22, 46, 29)
     );
     let mut ids: Vec<&str> = SCENARIOS.iter().map(|s| s.id).collect();
     ids.sort_unstable();

@@ -25,7 +25,7 @@ const CONNECTION_TEST_MAX_OUTPUT_BYTES: usize = 1024;
 const CONNECTION_TEST_SYSTEM_PROMPT: &str = "This is a connection test. Reply briefly.";
 const CONNECTION_TEST_PROMPT: &str = "Reply with OK.";
 const CONNECTION_TEST_UNEXPECTED_REPLY: &str =
-    "The provider answered, but not with a short text reply. Check the default model.";
+    "The provider answered, but not with a short text reply. Check the chosen model.";
 const CONNECTION_TEST_TIMED_OUT: &str =
     "Connection test timed out. Check the provider endpoint and try again.";
 
@@ -48,7 +48,6 @@ pub use rushdino_common::config::NewProfile as CreateProfileRequest;
 pub struct UpdateProfileRequest {
     pub name: String,
     pub auth_method: AuthMethod,
-    pub default_model: String,
     pub base_url: Option<String>,
     pub api_key: Option<String>,
 }
@@ -136,7 +135,6 @@ pub(crate) fn available_profiles(
             name: "OpenAI".to_owned(),
             provider_kind: Provider::OpenAI,
             auth_method: AuthMethod::ApiKey,
-            default_model: config.openai.model.clone(),
             base_url: None,
         });
     }
@@ -153,7 +151,6 @@ pub(crate) fn available_profiles(
             name: "Anthropic".to_owned(),
             provider_kind: Provider::Anthropic,
             auth_method: AuthMethod::ApiKey,
-            default_model: config.anthropic.model.clone(),
             base_url: None,
         });
     }
@@ -218,13 +215,9 @@ pub async fn update_profile(
             "{name} requires API-key authentication"
         )));
     }
-    if payload.default_model.trim().is_empty() {
-        return Err(AppError::Validation("default_model is required".into()));
-    }
 
     profile.name = payload.name;
     profile.auth_method = payload.auth_method;
-    profile.default_model = payload.default_model;
     profile.base_url = payload.base_url;
 
     if let Some(api_key) = payload.api_key {
@@ -571,6 +564,19 @@ pub async fn test_provider_connection(
             false,
         ),
     };
+    // A test runs the model Main chat picked; with none there is nothing to test yet.
+    if is_saved_profile && config.chat_model_for(&profile.id).is_none() {
+        return Ok(Json(TestConnectionResponse {
+            ok: false,
+            message: format!(
+                "Choose a model for {} in chat first, then test again.",
+                profile.name
+            ),
+            remote_verified: false,
+            verification: "failed".to_owned(),
+            model: None,
+        }));
+    }
     let profile_id_for_resolution = profile_id.clone();
     let result = tokio::time::timeout(CONNECTION_TEST_TIMEOUT, async {
         let mut credentials =
@@ -581,6 +587,7 @@ pub async fn test_provider_connection(
                 &mut credentials,
                 &state.credentials_path,
                 &profile,
+                crate::provider_runtime::profile_model(&config, &profile)?,
             )
             .await?
         } else {
@@ -730,7 +737,6 @@ pub(crate) fn load_profile_catalog(
             name: "OpenAI".to_owned(),
             provider_kind: Provider::OpenAI,
             auth_method: AuthMethod::ApiKey,
-            default_model: config.openai.model.clone(),
             base_url: None,
         };
         let defaults = rushdino_providers::catalog::get_static_models_for_auth(
@@ -745,7 +751,6 @@ pub(crate) fn load_profile_catalog(
             name: "Anthropic".to_owned(),
             provider_kind: Provider::Anthropic,
             auth_method: AuthMethod::ApiKey,
-            default_model: config.anthropic.model.clone(),
             base_url: None,
         };
         let defaults = rushdino_providers::catalog::get_static_models_for_auth(
@@ -760,7 +765,6 @@ pub(crate) fn load_profile_catalog(
             name: "Ollama".to_owned(),
             provider_kind: Provider::Ollama,
             auth_method: AuthMethod::None,
-            default_model: config.ollama.model.clone(),
             base_url: Some(config.ollama.base_url.clone()),
         };
         let defaults = rushdino_providers::catalog::get_static_models_for_auth(
@@ -828,7 +832,6 @@ mod tests {
             name: "Test".to_owned(),
             provider_kind,
             auth_method,
-            default_model: "gpt-5.3-codex".to_owned(),
             base_url: None,
         }
     }
@@ -878,7 +881,6 @@ mod tests {
                 name: case.to_owned(),
                 provider_kind,
                 auth_method,
-                default_model: "model".to_owned(),
                 base_url,
                 api_key: None,
             });

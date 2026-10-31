@@ -37,7 +37,7 @@ Run these through the `bash` tool with `--json` for machine-readable output.
 | Install / remove a skill | `rushdino skills install --name <n> --description <d> --file <path>` / `rushdino skills remove <n>` |
 | Read / change a setting | `rushdino config get <key>` / `rushdino config set <key> <value>` |
 | Check or stop a run | `rushdino runs list --json` / `rushdino runs wait <id> --json` / `rushdino runs abort <id>` |
-| Search / write memory | use `memory_search`, `memory_write` tools |
+| Search memory | use `memory_search`; `memory_write` only rewrites SOUL.md or IDENTITY.md, and Dreaming learns the rest |
 | Read / write / edit files | use `read`, `write`, `edit` tools |
 | Web search / fetch | use `web_search`, `web_fetch` tools |
 

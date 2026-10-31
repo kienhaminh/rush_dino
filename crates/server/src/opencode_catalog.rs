@@ -292,6 +292,7 @@ fn entry(plan: OpenCodePlan, provider: &Value, id: &str) -> Option<Entry> {
             is_reasoning: meta["reasoning"].as_bool(),
             openrouter: None,
             is_free: Some(is_free),
+            released_at: None,
         },
         api,
     })

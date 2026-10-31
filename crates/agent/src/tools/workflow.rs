@@ -56,8 +56,8 @@ impl Tool for WorkflowTool {
             "action".to_owned(),
             json!({
                 "type": "string",
-                "enum": ["create", "get", "list", "nodes", "node_attempts", "events", "start", "revise", "pause", "resume", "cancel", "retry", "delete", "template_save", "template_list", "template_get", "template_run"],
-                "description": "Operation to perform. create requires graph and the projectId of an existing Project. template_list accepts limit; template_get requires templateId and may accept version; template_save and template_run are retired."
+                "enum": ["create", "get", "list", "nodes", "node_attempts", "events", "start", "revise", "pause", "resume", "cancel", "retry", "delete", "template_list", "template_get"],
+                "description": "Operation to perform. create requires graph and the projectId of an existing Project. list accepts only limit and returns every Workflow with its projectId. template_list accepts limit; template_get requires templateId and may accept version."
             }),
         );
         properties.insert(
@@ -155,6 +155,14 @@ fn validate_arguments(args: &Value) -> Result<()> {
         .and_then(Value::as_str)
         .ok_or_else(|| AppError::Validation("workflow action is required".to_owned()))?;
 
+    if matches!(action, "template_save" | "template_run") {
+        // Refused before field checks, so the model learns the action is gone
+        // rather than which of its arguments is missing.
+        return Err(AppError::Validation(format!(
+            "{action}: Workflow templates ran schemaVersion 3 graphs, which are retired (ADR 0036). \
+             Use a fixed script Workflow process from the task tool instead; saved templates stay readable."
+        )));
+    }
     let allowed_fields: &[&str] = match action {
         "create" => &["action", "graph", "projectId"],
         "get" => &["action", "workflowId"],
@@ -176,7 +184,7 @@ fn validate_arguments(args: &Value) -> Result<()> {
             )));
         }
     };
-    reject_unknown_fields(object, allowed_fields)?;
+    reject_unknown_fields(action, object, allowed_fields)?;
 
     match action {
         "create" => {
@@ -246,13 +254,18 @@ fn validate_arguments(args: &Value) -> Result<()> {
     }
 }
 
-fn reject_unknown_fields(object: &Map<String, Value>, allowed: &[&str]) -> Result<()> {
+fn reject_unknown_fields(
+    action: &str,
+    object: &Map<String, Value>,
+    allowed: &[&str],
+) -> Result<()> {
     if let Some(field) = object
         .keys()
         .find(|field| !allowed.contains(&field.as_str()))
     {
         return Err(AppError::Validation(format!(
-            "unknown workflow argument: {field}"
+            "unknown workflow argument: {field}; {action} accepts {}",
+            allowed.join(", ")
         )));
     }
     Ok(())

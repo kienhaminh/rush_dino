@@ -35,13 +35,12 @@ fn temp_credentials_path() -> std::path::PathBuf {
     ))
 }
 
-fn profile(id: &str, model: &str) -> ProviderProfile {
+fn profile(id: &str) -> ProviderProfile {
     ProviderProfile {
         id: id.to_owned(),
         name: id.to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: model.to_owned(),
         base_url: Some("https://api.openai.com/v1".to_owned()),
     }
 }
@@ -96,10 +95,11 @@ fn websocket_sends_full_content_only_for_selected_owned_conversation() {
 async fn resolve_profile_override_builds_run_specific_provider_and_model() {
     let credentials_path = temp_credentials_path();
     let config = AppConfig {
-        profiles: vec![
-            profile("primary", "gpt-5.4"),
-            profile("secondary", "gpt-4.1-mini"),
-        ],
+        profiles: vec![profile("primary"), profile("secondary")],
+        chat_model_choice: Some(rushdino_common::config::ChatModelChoice {
+            profile_id: "secondary".to_owned(),
+            model: "gpt-4.1-mini".to_owned(),
+        }),
         ..AppConfig::default()
     };
 

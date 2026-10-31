@@ -220,9 +220,12 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
         name: "coding-mock".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "mock".to_owned(),
         base_url: Some(mock),
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "coding-mock".to_owned(),
+        model: "mock".to_owned(),
+    });
     config.coding_agents.bin_dirs = vec![bin.path().to_path_buf()];
     let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;
     let base = serve(app).await;

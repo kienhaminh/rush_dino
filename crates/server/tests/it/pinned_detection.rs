@@ -135,9 +135,12 @@ async fn start(home: &std::path::Path) -> Env {
         name: "recorded".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "recorded".to_owned(),
         base_url: Some(llm_server.base.clone()),
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "recorded".to_owned(),
+        model: "recorded".to_owned(),
+    });
     config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
     let port = std::net::TcpListener::bind("127.0.0.1:0")

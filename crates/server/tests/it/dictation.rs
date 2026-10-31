@@ -52,9 +52,12 @@ async fn fixture(mode: &str) -> (tempfile::TempDir, String) {
         name: "Dictation".into(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::OAuth,
-        default_model: "fixture".into(),
         base_url: None,
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "dictation-oauth".into(),
+        model: "fixture".into(),
+    });
     let mut credentials = CredentialsConfig {
         api_secret: Some(API_SECRET.into()),
         ..Default::default()

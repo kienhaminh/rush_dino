@@ -53,9 +53,9 @@ async fn provider_secrets_come_only_from_profiles_of_that_provider() {
             name: "OpenRouter".into(),
             provider_kind: Provider::OpenRouter,
             auth_method: AuthMethod::ApiKey,
-            default_model: "openrouter/auto".into(),
             base_url: None,
         }],
+        chat_model_choice: Some(crate::support::chat_on("router", "openrouter/auto")),
         ..AppConfig::default()
     };
     let router = serve(

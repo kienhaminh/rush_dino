@@ -407,7 +407,7 @@ Suites rerun inputs and recorded web fixtures, optionally on a drift schedule.
 Trials change no live state. The operator records a verdict; a blind model
 judge is advisory. Applying the file diff uses a three-way merge with conflict
 reporting. Promoting a Variant is separate: skill switches and `USER.md` apply
-with changelog/revert; Main's prompt, tools, compaction and profile default
+with changelog/revert; Main's prompt, tools, compaction and Main chat's
 model need approval. Promotions reach turns at their next Epoch boundary.
 See [ADR 0007](docs/adr/0007-operator-side-by-side-trials.md),
 [risk tiers](docs/adr/0004-risk-tiered-self-improvement.md) and

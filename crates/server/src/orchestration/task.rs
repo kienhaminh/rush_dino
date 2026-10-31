@@ -661,10 +661,11 @@ impl OrchestrationService {
         }
         if matches!(action.as_str(), "process_create" | "process_update") {
             let input: super::process::ProcessInput =
-                serde_json::from_value(args["definition"].clone()).map_err(|_| {
-                    AppError::Validation(
-                        "definition must be a Workflow definition with expectedVersion.".into(),
-                    )
+                serde_json::from_value(args["definition"].clone()).map_err(|error| {
+                    AppError::Validation(format!(
+                        "definition must be a Workflow definition with expectedVersion, name, \
+                         purpose, instructions, completionCriteria, enabled and maxNodes: {error}"
+                    ))
                 })?;
             let id = if action == "process_update" {
                 Some(
@@ -798,7 +799,7 @@ fn tool_task_input(
         "preferredProcessId": args.get("preferredProcessId").cloned().unwrap_or(Value::Null),
         "workflowSelection": args.get("workflowSelection").cloned().unwrap_or(json!("auto")),
     }))
-    .map_err(|_| AppError::Validation("invalid Task arguments".into()))
+    .map_err(|error| AppError::Validation(format!("invalid Task arguments: {error}")))
 }
 
 fn tool_command_id(context: &WorkflowToolContext) -> Result<String> {

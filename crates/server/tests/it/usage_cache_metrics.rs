@@ -68,9 +68,9 @@ async fn run(home: &Path) -> Value {
             name: "cache-mock".to_owned(),
             provider_kind: Provider::Ollama,
             auth_method: AuthMethod::None,
-            default_model: "gpt-5.4".to_owned(),
             base_url: Some(mock),
         }],
+        "gpt-5.4",
     )
     .await;
     let base = serve(app).await;

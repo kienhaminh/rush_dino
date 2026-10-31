@@ -121,13 +121,12 @@ fn cli_sets_up_a_headless_server() {
     let saved = config(home);
     let ollama = &saved.profiles[0];
     assert_eq!(ollama.provider_kind, Provider::Ollama);
-    assert_eq!(ollama.default_model, "qwen3:8b");
     assert_eq!(
         saved
             .chat_model_choice
             .as_ref()
-            .map(|c| c.profile_id.as_str()),
-        Some(ollama.id.as_str())
+            .map(|c| (c.profile_id.as_str(), c.model.as_str())),
+        Some((ollama.id.as_str(), "qwen3:8b"))
     );
 
     let output = step(&["configure", "--provider", "openai"], None);

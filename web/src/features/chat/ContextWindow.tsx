@@ -175,12 +175,18 @@ export function ContextWindow({
           aria-valuenow={Math.min(used, limit)}
           aria-valuetext={`${estimated ? "Approximately " : ""}${used.toLocaleString()} of ${limit.toLocaleString()} tokens used`}
         >
-          <i
-            style={{
-              width: `${Math.min(100, (used / limit) * 100)}%`,
-              background: "var(--context-series-1)",
-            }}
-          />
+          {rows
+            .filter((part) => part.tokens > 0)
+            .map((part) => (
+              <i
+                key={part.label}
+                title={`${part.label}: ${amount(part.tokens, hasParts || estimated)}`}
+                style={{
+                  width: `${(part.tokens / Math.max(limit, sum, used)) * 100}%`,
+                  background: part.color,
+                }}
+              />
+            ))}
         </div>
       )}
       {used !== null && (

@@ -11,7 +11,7 @@ allowed-tools: read glob agent_team agent_delete spawn_agents delegate
 
 Main is the outward identity and coordinates the shared team. Agent definitions are global; Project and task sessions provide isolation. A new workspace starts with six members: Rex (Project management), Triceratops (review), Stego (research), Bronto (planning), Parasaur (writing), and Ankylo (code). Read the live team before choosing an agent; older workspaces can differ.
 
-Creating a Project or receiving a task must not create another agent definition. Dispatch Project work to its assigned PM; use existing agents for execution. Create a definition only when the user explicitly requests a lasting team change. PMs may inspect and reuse the team, but cannot create, update or delete shared definitions.
+Creating a Project or receiving a task must not create another agent definition. Dispatch Project work with `project` action `dispatch`; use existing agents for execution. Create a definition only when the user explicitly requests a lasting team change. PMs may inspect and reuse the team, but cannot create, update or delete shared definitions.
 
 ## Shape the member
 
@@ -60,7 +60,7 @@ Set `model_tier` for every member from the work it owns, not from its temperamen
 - `fast`: simple or high-volume work where speed and cost matter more than depth, such as classification, formatting or polling.
 - `deep`: deep reasoning or complex coding, long chains of dependent decisions, or hard debugging. It is the costliest tier, so use it only when the work needs it.
 
-Pin an exact model name only when the user names one, with `agent_team` `update` and `model`; it is checked against the active provider and wins over the tier. Tell the user which model the tier resolved to (the returned `model_choice`) and how it is billed: per token on an API key, against the plan's quota on a sign-in. Never quote a dollar figure for a sign-in profile. The tier can change later with `agent_team` `update` and `model_tier` (`null` inherits the profile's default model). To justify a change, run a Trial whose Variants differ only in model and let the user decide; do not escalate a tier on your own.
+Pin an exact model name only when the user names one, with `agent_team` `update` and `model`; it is checked against the active provider and wins over the tier. Tell the user which model the tier resolved to (the returned `model_choice`) and how it is billed: per token on an API key, against the plan's quota on a sign-in. Never quote a dollar figure for a sign-in profile. The tier can change later with `agent_team` `update` and `model_tier` (`null` inherits the chat model). To justify a change, run a Trial whose Variants differ only in model and let the user decide; do not escalate a tier on your own.
 
 ## Create and verify
 

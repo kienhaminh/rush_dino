@@ -6,12 +6,13 @@ In Settings → Providers, choose **Sign in with OpenRouter** → **Open sign-in
 or add an API-key connection. Select the connection and model in the chat picker.
 Background work uses the profile of the last Main request that named one, falling
 back to the first profile that resolves. Keys live in `credentials.toml`; profiles and
-default models live in `config.toml`.
+the chat model live in `config.toml`. A profile has no model of its own
+([ADR 0038](adr/0038-profiles-have-no-default-model.md)).
 
 Browser sign-in uses PKCE S256. Before opening the browser, RushDino starts a
 loopback listener on a free localhost port. The server validates the callback and
 state, then exchanges the code at `/api/v1/auth/keys` for a user-controlled API key.
-The resulting profile uses API-key authentication and defaults to `openrouter/auto`.
+The resulting profile uses API-key authentication; choose its model in chat.
 The desktop client never receives the key.
 
 Sessions are single-use and expire after five minutes. Cancel closes the listener,
@@ -21,7 +22,7 @@ manual-key profiles, including custom base URLs, keep the manual connection form
 
 OpenRouter uses `https://openrouter.ai/api/v1/chat/completions`. Model IDs retain
 their vendor namespace, such as `openrouter/auto`. All Agent model tiers use the
-profile's default model unless the Agent pins a model ID.
+chat model unless the Agent pins a model ID.
 
 ## Model catalog
 

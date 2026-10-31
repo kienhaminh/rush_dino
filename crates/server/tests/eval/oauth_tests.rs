@@ -16,7 +16,6 @@ fn profile() -> ProviderProfile {
         name: "OpenAI Codex".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::OAuth,
-        default_model: "gpt-6-luna".to_owned(),
         base_url: None,
     }
 }
@@ -148,7 +147,7 @@ async fn a_shard_takes_each_new_token_from_the_source_and_never_its_refresh_toke
     config.profiles = vec![profile()];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: PROFILE.to_owned(),
-        model: None,
+        model: "gpt-6-luna".to_owned(),
     });
     config.save_to_path(&config_path).unwrap();
     let credentials = source.path().join("credentials.toml");

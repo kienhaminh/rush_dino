@@ -265,9 +265,12 @@ async fn live_registered_image_tool_uses_antigravity_google_sign_in() {
         name: "Offline".into(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "fixture".into(),
         base_url: Some("http://127.0.0.1:1".into()),
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "offline".into(),
+        model: "fixture".into(),
+    });
     config.coding_agents.bin_dirs = vec![operator.join(".local/bin")];
     let (_, state) =
         crate::support::build_test_app_with_state(&home, config, CredentialsConfig::default())

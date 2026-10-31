@@ -291,7 +291,11 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let home = home_dir.path();
     let port = free_port();
     let mut config = write_home(home, port, true, SECRET, Some(&llm_base));
-    config.profiles[0].default_model = PRICED_MODEL.to_owned();
+    let profile_id = config.profiles[0].id.clone();
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id,
+        model: PRICED_MODEL.to_owned(),
+    });
     config
         .save_to_path(&home.join("config.toml"))
         .expect("save config");

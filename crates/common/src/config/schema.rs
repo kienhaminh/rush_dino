@@ -479,12 +479,36 @@ impl Default for KnowledgeGraphConfig {
     }
 }
 
-/// Main chat's saved picker choice; execution still receives explicit run overrides.
+/// Main chat's saved picker choice: the only model a profile runs when a run names none.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ChatModelChoice {
     pub profile_id: String,
-    pub model: Option<String>,
+    pub model: String,
+}
+
+/// A saved choice as older configs wrote it, with no model while it followed the profile's
+/// default model; [`AppConfig::load_from_path`] fills that model in.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedChatModelChoice {
+    profile_id: String,
+    #[serde(default)]
+    model: Option<String>,
+}
+
+fn complete_chat_model_choice<'de, D>(deserializer: D) -> Result<Option<ChatModelChoice>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let saved = Option::<SavedChatModelChoice>::deserialize(deserializer)?;
+    Ok(saved.and_then(|saved| {
+        let model = saved.model?.trim().to_owned();
+        (!model.is_empty()).then_some(ChatModelChoice {
+            profile_id: saved.profile_id,
+            model,
+        })
+    }))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -493,7 +517,7 @@ pub struct AppConfig {
     pub port: u16,
     pub log_level: String,
     pub profiles: Vec<ProviderProfile>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "complete_chat_model_choice")]
     pub chat_model_choice: Option<ChatModelChoice>,
     pub fallback_profile_ids: Vec<String>,
     pub data_dir: PathBuf,
@@ -607,8 +631,7 @@ impl AppConfig {
         self.chat_model_choice
             .as_ref()
             .filter(|choice| choice.profile_id == profile_id)
-            .and_then(|choice| choice.model.as_deref())
-            .map(str::trim)
+            .map(|choice| choice.model.trim())
             .filter(|model| !model.is_empty())
     }
 }

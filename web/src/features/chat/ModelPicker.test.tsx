@@ -18,15 +18,22 @@ const work = {
   name: "Work",
   provider_kind: "openrouter",
   auth_method: "api_key",
-  default_model: "gpt-5",
 };
-const home = { ...work, id: "p2", name: "Home", default_model: "sonnet" };
+const home = { ...work, id: "p2", name: "Home" };
+const local = {
+  ...work,
+  id: "p3",
+  name: "Local",
+  provider_kind: "ollama",
+  auth_method: "none",
+};
 
 async function render(overrides: Partial<Props> = {}) {
   const picked: unknown[] = [];
   const props: Props = {
     profiles: [work, home],
     activeProfile: work,
+    onBrowse: (profileId) => picked.push({ browse: profileId }),
     models: [
       { id: "gpt-5", name: "GPT-5" },
       { id: "qwen", name: "Qwen", is_free: true },
@@ -44,30 +51,55 @@ async function render(overrides: Partial<Props> = {}) {
     [...host.querySelectorAll<HTMLElement>('[data-slot="command-item"]')].find(
       (node) => node.textContent?.includes(text),
     );
-  return { host, picked, item };
+  const type = (text: string) =>
+    act(async () => {
+      const input = host.querySelector("input")!;
+      const setValue = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      setValue.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  return { host, picked, item, type };
 }
 
-test("the profile default is checked until a model is picked", async () => {
+test("nothing is checked until a model is chosen", async () => {
   const { item } = await render();
-  expect(item("Profile default")?.dataset.checked).toBe("true");
-  expect(item("Profile default")?.textContent).toContain("gpt-5");
+  expect(item("Profile default")).toBeUndefined();
   expect(item("GPT-5")?.dataset.checked).toBe("false");
+  expect(item("Qwen")?.dataset.checked).toBe("false");
   expect(item("Qwen")?.textContent).toContain("Free");
 });
 
-test("the picked model is checked, and picking another saves it", async () => {
+test("the chosen model is checked, and picking another saves it", async () => {
   const { item, picked } = await render({ model: "qwen" });
   expect(item("Qwen")?.dataset.checked).toBe("true");
-  expect(item("Profile default")?.dataset.checked).toBe("false");
   await act(async () => item("GPT-5")?.click());
   expect(picked).toEqual([{ profileId: "p1", model: "gpt-5" }]);
 });
 
-test("switching profile picks that profile's default", async () => {
+test("switching profile shows its models without choosing one", async () => {
   const { item, picked } = await render();
   expect(item("Work")?.dataset.checked).toBe("true");
   await act(async () => item("Home")?.click());
-  expect(picked).toEqual([{ profileId: "p2", model: null }]);
+  expect(picked).toEqual([{ browse: "p2" }]);
+});
+
+test("a local profile takes a typed model id", async () => {
+  const { item, picked, type } = await render({
+    activeProfile: local,
+    models: [],
+  });
+  await type("qwen3:8b");
+  await act(async () => item("Use “qwen3:8b”")?.click());
+  expect(picked).toEqual([{ profileId: "p3", model: "qwen3:8b" }]);
+});
+
+test("a catalog profile offers no typed model id", async () => {
+  const { item, type } = await render();
+  await type("made-up/model");
+  expect(item("Use “made-up/model”")).toBeUndefined();
 });
 
 test("a single profile shows no profile list", async () => {

@@ -4,7 +4,11 @@
 pub const WIDE_CHAT_HINT: &str = "## Where this reply lands\n\
 The operator reads this reply in the RushDino Mac app or web: a wide chat that renders markdown. \
 Put the key numbers, charts and sources inline with the answer, and do not wrap it in extra boxes, \
-cards or panels.";
+cards or panels. Keep a short answer to plain sentences. Lay out a longer one as markdown: a `##` or \
+`###` heading on its own line for each section, a blank line between paragraphs, lists, tables and \
+code blocks, a table whose header row starts with `|` on its own line and that ends with a blank \
+line before the text after it, and the explanation of a numbered item indented under it so the \
+numbering carries on.";
 
 /// A direct Telegram chat, delivered as plain text.
 pub const TELEGRAM_CHAT_HINT: &str = "## Where this reply lands\n\

@@ -20,7 +20,6 @@ export type ProviderProfile = {
   name: string;
   provider_kind: string;
   auth_method: string;
-  default_model: string;
   base_url?: string | null;
 };
 export type CodingAgentStatus = {
@@ -35,6 +34,8 @@ export type AvailableModel = {
   name?: string | null;
   /** Set when the catalog knows the model costs nothing per token. */
   is_free?: boolean;
+  /** Release date in Unix seconds, when the catalog says. */
+  released_at?: number | null;
   openrouter?: {
     is_free: boolean;
     is_stealth: boolean;
@@ -59,13 +60,12 @@ export type ProviderInput = {
   name: string;
   provider_kind: string;
   auth_method: string;
-  default_model: string;
   base_url?: string;
   api_key?: string;
 };
 export type ModelSelection = "auto" | "manual";
 export type Config = {
-  chat_model_choice?: { profile_id: string; model: string | null } | null;
+  chat_model_choice?: { profile_id: string; model: string } | null;
   agent?: {
     model_selection: ModelSelection;
     /** What runs use: auto is manual until a TypeSafe key is set. */

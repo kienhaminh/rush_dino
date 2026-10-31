@@ -6,8 +6,7 @@ to the vendor named in the model id, such as `anthropic/claude-sonnet-5.5` or `o
 
 ## Connect
 
-In the web Settings → Providers, choose **Add provider**, pick **Vercel AI Gateway**, keep or
-change the default model and paste the key from the Vercel dashboard. Leave the base URL empty for
+In the web Settings → Providers, choose **Add provider**, pick **Vercel AI Gateway**, paste the key from the Vercel dashboard. Leave the base URL empty for
 `https://ai-gateway.vercel.sh/v1`. From the CLI:
 
 ```sh

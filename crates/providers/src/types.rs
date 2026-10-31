@@ -261,6 +261,9 @@ pub struct ModelInfo {
     /// Set when the catalog knows the model costs nothing per token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_free: Option<bool>,
+    /// When the model was released, in Unix seconds, when the catalog says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

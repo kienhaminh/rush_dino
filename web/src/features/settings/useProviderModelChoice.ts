@@ -7,10 +7,10 @@ export function useProviderModelChoice(profile: ProviderProfile) {
   const config = useQuery({
     queryKey: settingsKeys.config,
     queryFn: ({ signal }) => settingsApi.config(signal),
-    enabled: profile.provider_kind === "openrouter",
+    enabled: ["openrouter", "vercel"].includes(profile.provider_kind),
   });
   const selection = useMutation({
-    mutationFn: (model: string | null) =>
+    mutationFn: (model: string) =>
       settingsApi.saveChatModelChoice({ profile_id: profile.id, model }),
     onSuccess: async (saved) => {
       await client.cancelQueries({ queryKey: settingsKeys.config });
@@ -20,10 +20,6 @@ export function useProviderModelChoice(profile: ProviderProfile) {
   const choice = config.data?.chat_model_choice;
   return {
     selection,
-    followsDefault: choice?.profile_id === profile.id && choice.model === null,
-    selectedModel:
-      choice?.profile_id === profile.id
-        ? (choice.model ?? profile.default_model)
-        : null,
+    selectedModel: choice?.profile_id === profile.id ? choice.model : null,
   };
 }

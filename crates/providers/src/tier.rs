@@ -82,12 +82,12 @@ pub fn resolve_tier(
     kind: &ProviderKind,
     auth: &AuthMethod,
     tier: ModelTier,
-    default_model: &str,
+    model: &str,
 ) -> ResolvedModel {
     let Some(models) = row(kind, auth) else {
         return ResolvedModel {
-            model: default_model.to_owned(),
-            reason: "this provider uses the profile's default model for every tier".to_owned(),
+            model: model.to_owned(),
+            reason: "this provider runs its chosen model for every tier".to_owned(),
         };
     };
     let id = models[tier.index()];
@@ -101,8 +101,8 @@ pub fn resolve_tier(
         }
     } else {
         ResolvedModel {
-            model: default_model.to_owned(),
-            reason: format!("the catalog no longer lists {id}, so the profile's own model is used"),
+            model: model.to_owned(),
+            reason: format!("the catalog no longer lists {id}, so the chosen model is used"),
         }
     }
 }

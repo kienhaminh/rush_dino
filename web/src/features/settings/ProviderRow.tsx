@@ -106,6 +106,14 @@ export function ProviderRow({
       });
     },
   });
+  // Gateways list their whole catalog; the free-model badge loads the same
+  // query, so the count costs no extra request.
+  const catalog = useQuery({
+    queryKey: settingsKeys.models(profile.id),
+    queryFn: ({ signal }) => settingsApi.models(profile.id, signal),
+    enabled: ["openrouter", "vercel"].includes(profile.provider_kind),
+    refetchInterval: 60_000,
+  });
   const check = lastCheck.data ?? null;
   const connected = check?.connected ?? false;
   const failedVerification =
@@ -148,9 +156,7 @@ export function ProviderRow({
             {nameSuffix}
           </div>
           <p className="settings-provider-detail">
-            <span className="sr-only">Default model: </span>
-            {profile.default_model}
-            {" · "}
+            {catalog.data && `${catalog.data.length} models · `}
             <span
               className="settings-provider-status"
               data-state={state}

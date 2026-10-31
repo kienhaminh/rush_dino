@@ -2,7 +2,10 @@
 //! risk tiers.
 use serde::{Deserialize, Serialize};
 
-use rushdino_common::{config::CompactionConfig, AppConfig, Result};
+use rushdino_common::{
+    config::{ChatModelChoice, CompactionConfig},
+    AppConfig, Result,
+};
 
 use super::{
     unknown_reference, CompactionSettings, VariantModel, VariantSpec, TRIAL_BLOCKED_TOOLS,
@@ -63,7 +66,7 @@ impl PromotionStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Change {
-    /// The default model of a provider profile.
+    /// The model Main chat runs, on a provider profile.
     Model {
         from: Option<VariantModel>,
         to: VariantModel,
@@ -202,14 +205,20 @@ pub fn apply_to_config(changes: &[Change], config: &mut AppConfig) -> Result<()>
     for change in changes {
         match change {
             Change::Model { to, .. } => {
-                config
+                if !config
                     .profiles
-                    .iter_mut()
-                    .find(|profile| profile.id == to.profile_id)
-                    .ok_or_else(|| {
-                        unknown_reference("profile", std::slice::from_ref(&to.profile_id))
-                    })?
-                    .default_model = to.model.clone();
+                    .iter()
+                    .any(|profile| profile.id == to.profile_id)
+                {
+                    return Err(unknown_reference(
+                        "profile",
+                        std::slice::from_ref(&to.profile_id),
+                    ));
+                }
+                config.chat_model_choice = Some(ChatModelChoice {
+                    profile_id: to.profile_id.clone(),
+                    model: to.model.clone(),
+                });
             }
             Change::Compaction { to, .. } => {
                 config.agent.max_context_tokens = Some(to.max_context_tokens);

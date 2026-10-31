@@ -594,7 +594,7 @@ api_routes! {
         GET routes::providers::provider_connection => "Read a profile's last connection test",
     }
     "/api/providers/:profile_id/test-connection" {
-        POST routes::providers::test_provider_connection => "Send a short real inference request with a profile's default model",
+        POST routes::providers::test_provider_connection => "Send a short real inference request with the model Main chat picked for a profile",
     }
     "/api/providers/:profile_id/connect-oauth/start" {
         POST routes::providers::connect_profile_oauth_start => "Start OAuth for a provider profile",

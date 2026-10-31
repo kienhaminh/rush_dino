@@ -112,7 +112,6 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
         name: id.into(),
         provider_kind,
         auth_method,
-        default_model: "fixture-model".into(),
         base_url: Some(remote.clone()),
     };
     let config = AppConfig {

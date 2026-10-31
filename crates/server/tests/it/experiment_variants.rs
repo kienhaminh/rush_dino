@@ -65,14 +65,27 @@ async fn variants_are_content_addressed_validated_and_frozen_once_used() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("default config");
-    config.profiles = vec![ProviderProfile {
-        id: "offline-ollama".to_owned(),
-        name: "Offline Ollama".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
-        base_url: Some("http://127.0.0.1:11434".to_owned()),
-    }];
+    config.profiles = vec![
+        ProviderProfile {
+            id: "offline-ollama".to_owned(),
+            name: "Offline Ollama".to_owned(),
+            provider_kind: Provider::Ollama,
+            auth_method: AuthMethod::None,
+            base_url: Some("http://127.0.0.1:11434".to_owned()),
+        },
+        ProviderProfile {
+            // OpenAI's own endpoint runs only the models its catalog lists.
+            id: "openai-catalog".to_owned(),
+            name: "OpenAI".to_owned(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: None,
+        },
+    ];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "offline-ollama".to_owned(),
+        model: "llama3.2".to_owned(),
+    });
     let (app, state) =
         support::build_test_app_with_state(home.path(), config, CredentialsConfig::default()).await;
     let mut artifact = serde_json::Map::new();
@@ -211,7 +224,7 @@ async fn variants_are_content_addressed_validated_and_frozen_once_used() {
             "variant_unknown_reference",
         ),
         (
-            json!({"model": "no-such-model"}),
+            json!({"profileId": "openai-catalog", "model": "no-such-model"}),
             "variant_unknown_reference",
         ),
         (

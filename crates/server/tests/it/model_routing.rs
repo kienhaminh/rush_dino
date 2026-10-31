@@ -123,9 +123,12 @@ async fn start(auto: bool, with_key: bool) -> Instance {
         name: "recorded".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: DEFAULT_MODEL.to_owned(),
         base_url: Some(format!("{}/v1", llm_server.base)),
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "recorded".to_owned(),
+        model: DEFAULT_MODEL.to_owned(),
+    });
     config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
     config.agent.model_selection = if auto {

@@ -512,12 +512,11 @@ pub(crate) mod tests {
             name: "Fixture".to_owned(),
             provider_kind: Provider::OpenAI,
             auth_method: AuthMethod::ApiKey,
-            default_model: "gpt-6-luna".to_owned(),
             base_url: Some("http://127.0.0.1:9".to_owned()),
         }];
         config.chat_model_choice = Some(ChatModelChoice {
             profile_id: "fixture".to_owned(),
-            model: None,
+            model: "gpt-6-luna".to_owned(),
         });
         config.save_to_path(&config_path).unwrap();
         let mut credentials = CredentialsConfig::default();

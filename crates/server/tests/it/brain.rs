@@ -39,10 +39,9 @@ async fn brain_memory_and_fact_management_e2e() {
         name: "Offline Ollama".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
-    let app = support::create_test_app(home.path(), vec![profile]).await;
+    let app = support::create_test_app(home.path(), vec![profile], "llama3.2").await;
 
     let (status, saved) = send(
         &app,

@@ -97,12 +97,12 @@ async fn scripted_team_tool_calls_create_update_and_delete_a_teammate() {
         name: "team-management".into(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "team-management".into(),
         base_url: Some(mock),
     };
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
     let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
     config.profiles = vec![profile];
+    config.chat_model_choice = Some(support::chat_on("team-management", "team-management"));
     let (app, state) =
         support::build_test_app_with_state(home.path(), config, CredentialsConfig::default()).await;
     let base = serve(app).await;

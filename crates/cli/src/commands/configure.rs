@@ -14,7 +14,7 @@ pub struct ConfigureArgs {
     #[arg(long, value_parser = parse_provider)]
     pub provider: Option<Provider>,
 
-    /// The profile's default model
+    /// The model Main chat runs on the new profile
     #[arg(long, requires = "provider")]
     pub model: Option<String>,
 
@@ -117,28 +117,39 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
             .clone()
             .map(|kind| profile_from_flags(&args, kind, &config))
             .transpose()?
+            .map(|request| (request, args.model.clone()))
     };
 
-    if let Some(request) = request {
+    if let Some((request, model)) = request {
         request.validate()?;
         let profile = request.add_to(
             uuid::Uuid::new_v4().to_string(),
             &mut config,
             &mut credentials,
         );
-        if config.chat_model_choice.is_none() {
-            config.chat_model_choice = Some(ChatModelChoice {
-                profile_id: profile.id.clone(),
-                model: None,
-            });
-        }
         println!(
-            "{} Added provider profile {} ({}, {})",
+            "{} Added provider profile {} ({})",
             "✔".green(),
             profile.name.bold(),
             profile.id,
-            profile.default_model
         );
+        match model
+            .map(|model| model.trim().to_owned())
+            .filter(|model| !model.is_empty())
+        {
+            Some(model) => {
+                config.chat_model_choice = Some(ChatModelChoice {
+                    profile_id: profile.id.clone(),
+                    model,
+                })
+            }
+            None if config.chat_model_choice.is_none() => println!(
+                "{} Choose a model in Main chat, or pass {}, before chatting.",
+                "i".yellow(),
+                "--model".yellow()
+            ),
+            None => {}
+        }
     }
     let selection = if interactive {
         Some(ask_selection(&config)?)
@@ -179,15 +190,6 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
     Ok(())
 }
 
-fn default_model(kind: &Provider, config: &AppConfig) -> Option<String> {
-    match kind {
-        Provider::Ollama => Some(config.ollama.model.clone()),
-        Provider::OpenAI => Some(config.openai.model.clone()),
-        Provider::Anthropic => Some(config.anthropic.model.clone()),
-        Provider::OpenRouter | Provider::OpenCode | Provider::Vercel => None,
-    }
-}
-
 fn display_name(kind: &Provider) -> &'static str {
     match kind {
         Provider::Ollama => "Ollama",
@@ -204,11 +206,6 @@ fn profile_from_flags(
     kind: Provider,
     config: &AppConfig,
 ) -> Result<NewProfile> {
-    let default_model = args
-        .model
-        .clone()
-        .or_else(|| default_model(&kind, config))
-        .ok_or_else(|| AppError::Validation(format!("{kind:?} needs --model")))?;
     let api_key = if kind == Provider::Ollama {
         None
     } else if args.api_key_stdin {
@@ -234,7 +231,6 @@ fn profile_from_flags(
     Ok(new_profile(
         kind,
         args.name.clone(),
-        default_model,
         args.base_url.clone(),
         api_key,
         config,
@@ -244,7 +240,6 @@ fn profile_from_flags(
 fn new_profile(
     kind: Provider,
     name: Option<String>,
-    default_model: String,
     base_url: Option<String>,
     api_key: Option<String>,
     config: &AppConfig,
@@ -261,7 +256,6 @@ fn new_profile(
         name: name.unwrap_or_else(|| display_name(&kind).to_owned()),
         provider_kind: kind,
         auth_method,
-        default_model,
         base_url,
         api_key,
     }
@@ -274,7 +268,8 @@ fn prompt_key(kind: &Provider) -> Result<String> {
         .map_err(|e| AppError::Validation(format!("could not read the API key: {e}")))
 }
 
-fn ask_profile(config: &AppConfig) -> Result<NewProfile> {
+/// A profile to add and, when given, the model Main chat runs on it.
+fn ask_profile(config: &AppConfig) -> Result<(NewProfile, Option<String>)> {
     let theme = ColorfulTheme::default();
     let kinds = [
         Provider::Anthropic,
@@ -292,11 +287,9 @@ fn ask_profile(config: &AppConfig) -> Result<NewProfile> {
         .interact()
         .map_err(|e| AppError::Validation(format!("could not read the provider: {e}")))?;
     let kind = kinds[choice].clone();
-    let mut model = Input::<String>::with_theme(&theme).with_prompt("Default model");
-    if let Some(default) = default_model(&kind, config) {
-        model = model.default(default);
-    }
-    let model = model
+    let model = Input::<String>::with_theme(&theme)
+        .with_prompt("Chat model (leave empty to choose in Main chat)")
+        .allow_empty(true)
         .interact_text()
         .map_err(|e| AppError::Validation(format!("could not read the model: {e}")))?;
     let (base_url, api_key) = if kind == Provider::Ollama {
@@ -309,7 +302,10 @@ fn ask_profile(config: &AppConfig) -> Result<NewProfile> {
     } else {
         (None, Some(prompt_key(&kind)?))
     };
-    Ok(new_profile(kind, None, model, base_url, api_key, config))
+    Ok((
+        new_profile(kind, None, base_url, api_key, config),
+        Some(model),
+    ))
 }
 
 fn prompt_typesafe_key() -> Result<String> {
@@ -348,10 +344,7 @@ pub fn selection_summary(config: &AppConfig, credentials: &CredentialsConfig) ->
     };
     let chat = config.chat_model_choice.as_ref().and_then(|choice| {
         let profile = config.profiles.iter().find(|p| p.id == choice.profile_id)?;
-        let model = config
-            .chat_model_for(&profile.id)
-            .unwrap_or(&profile.default_model);
-        Some(format!("{} / {model}", profile.name))
+        Some(format!("{} / {}", profile.name, choice.model))
     });
     match chat {
         Some(chat) => format!("{mode}, Main chat model: {chat}"),

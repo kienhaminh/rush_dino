@@ -41,6 +41,8 @@ struct RemoteModel {
     #[serde(default)]
     tags: Vec<String>,
     pricing: Option<HashMap<String, Value>>,
+    /// Release date in Unix seconds; `created` is the same for every model.
+    released: Option<i64>,
 }
 
 impl RemoteModel {
@@ -68,6 +70,7 @@ impl RemoteModel {
             is_reasoning: Some(self.tags.iter().any(|tag| tag == "reasoning")),
             openrouter: None,
             is_free: Some(is_free.unwrap_or(false)),
+            released_at: self.released,
         })
     }
 }

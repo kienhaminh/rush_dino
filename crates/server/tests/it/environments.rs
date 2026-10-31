@@ -30,7 +30,6 @@ async fn app(home: &Path) -> (axum::Router, rushdino_server::AppState) {
         name: "Offline Ollama".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");

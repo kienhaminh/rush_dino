@@ -25,8 +25,7 @@ export function ProviderModels({
   onClose: () => void;
 }) {
   const [search, setSearch] = useState("");
-  const { selection, selectedModel, followsDefault } =
-    useProviderModelChoice(profile);
+  const { selection, selectedModel } = useProviderModelChoice(profile);
   const models = useQuery({
     queryKey: settingsKeys.models(profile.id),
     queryFn: ({ signal }) => settingsApi.models(profile.id, signal),
@@ -58,24 +57,11 @@ export function ProviderModels({
               <X />
             </Button>
           </div>
-          <div className="flex min-w-0 items-center justify-between gap-3">
-            <DialogDescription
-              className="min-w-0 truncate text-xs"
-              title={profile.default_model}
-            >
-              Default model: {profile.default_model}
-            </DialogDescription>
-            {profile.provider_kind === "openrouter" ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={selection.isPending || followsDefault}
-                onClick={() => selection.mutate(null)}
-              >
-                {followsDefault ? "Selected" : "Use default"}
-              </Button>
-            ) : null}
-          </div>
+          <DialogDescription className="min-w-0 truncate text-xs">
+            {selectedModel
+              ? `Chat: ${selectedModel}`
+              : "No model chosen for chat"}
+          </DialogDescription>
         </DialogHeader>
         <Input
           className="shrink-0"
@@ -117,9 +103,6 @@ export function ProviderModels({
                         ) : null}
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1">
-                        {model.id === profile.default_model ? (
-                          <Badge variant="secondary">Default</Badge>
-                        ) : null}
                         {model.openrouter?.is_free ? (
                           <Badge variant="outline">Free</Badge>
                         ) : null}

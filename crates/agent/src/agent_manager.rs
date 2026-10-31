@@ -25,12 +25,12 @@ pub struct AgentTemplate {
     #[serde(default)]
     pub color: Option<String>,
     /// Optional model identifier (e.g. "gpt-4o", "claude-sonnet-4-20250514"). When set,
-    /// overrides the engine's default model for this agent's requests.
+    /// overrides the chat model choice for this agent's requests.
     #[serde(default)]
     pub model: Option<String>,
     /// How much capability this agent's work needs: "fast", "balanced" or "deep". It resolves to a
     /// concrete model of the active provider profile when a turn starts. A pinned `model` wins
-    /// over it; with neither, the agent uses the profile's default model.
+    /// over it; with neither, the agent uses the chat model.
     #[serde(default)]
     pub model_tier: Option<String>,
     /// Whether this agent should auto-consume inter-agent inbox messages.

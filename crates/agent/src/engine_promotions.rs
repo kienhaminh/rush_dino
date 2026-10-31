@@ -27,15 +27,14 @@ impl crate::engine::AgentEngine {
             .digest()
     }
 
-    /// The live state, with the default model of the profile `profile_id` names.
-    async fn live_state(&self, config: &AppConfig, profile_id: &str) -> LiveState {
+    /// The live state, with the model Main chat runs.
+    async fn live_state(&self, config: &AppConfig) -> LiveState {
         let model = config
-            .profiles
-            .iter()
-            .find(|profile| profile.id == profile_id)
-            .map(|profile| VariantModel {
-                profile_id: profile.id.clone(),
-                model: profile.default_model.clone(),
+            .chat_model_choice
+            .as_ref()
+            .map(|choice| VariantModel {
+                profile_id: choice.profile_id.clone(),
+                model: choice.model.clone(),
             });
         LiveState {
             model,
@@ -82,12 +81,7 @@ impl crate::engine::AgentEngine {
                 format!("no operator verdict names a Trial of {variant_id} as winner"),
             ));
         }
-        let changes = plan(
-            &variant.spec,
-            &self
-                .live_state(config, &variant.spec.model.profile_id)
-                .await,
-        );
+        let changes = plan(&variant.spec, &self.live_state(config).await);
         if changes.is_empty() {
             return Err(refused(
                 RefusalKind::Conflict,

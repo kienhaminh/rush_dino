@@ -86,7 +86,7 @@ impl Tool for SpawnAgentTool {
                 "model_tier": {
                     "type": "string",
                     "enum": ["fast", "balanced", "deep"],
-                    "description": format!("{}; omit it only to inherit the profile's default model", rushdino_providers::tier::TIER_GUIDE)
+                    "description": format!("{}; omit it only to inherit the chat model", rushdino_providers::tier::TIER_GUIDE)
                 },
                 "temperament": {
                     "type": "string",

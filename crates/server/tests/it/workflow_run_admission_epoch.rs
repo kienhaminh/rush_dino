@@ -76,9 +76,12 @@ async fn workflow_runs_bind_their_epoch_at_admission() {
         name: "unused".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "unused".to_owned(),
         base_url: Some("http://127.0.0.1:9".to_owned()),
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "unused".to_owned(),
+        model: "unused".to_owned(),
+    });
     config.security.hmac_auth_enabled = true;
     config.commands.process.enabled = true;
     let supervisor = std::env::current_exe()

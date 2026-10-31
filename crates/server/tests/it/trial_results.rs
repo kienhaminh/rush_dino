@@ -166,7 +166,11 @@ async fn create_variant(app: &Router, experiment: &str, name: &str, profile: &st
         app,
         Method::POST,
         &format!("/api/experiments/{experiment}/variants"),
-        json!({"name": name, "spec": {"profileId": profile, "tools": ["write", "read"]}}),
+        json!({"name": name, "spec": {
+            "profileId": profile,
+            "model": crate::experiment_trials::variant_model(profile),
+            "tools": ["write", "read"],
+        }}),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{saved}");
@@ -285,10 +289,11 @@ async fn trial_results_verdicts_and_blind_comparison() {
     let config_path = home.path().join("config.toml");
     let mut config = AppConfig::load_from_path(&config_path).expect("default config");
     config.profiles = vec![
-        profile("mock-a", MODEL_A, &base),
-        profile("mock-b", MODEL_B, &base),
-        profile("mock-judge", MODEL_JUDGE, &base),
+        profile("mock-a", &base),
+        profile("mock-b", &base),
+        profile("mock-judge", &base),
     ];
+    config.chat_model_choice = Some(support::chat_on("mock-judge", MODEL_JUDGE));
     config.knowledge_graph.enabled = false;
     let mut credentials = CredentialsConfig::default();
     for id in ["mock-a", "mock-b", "mock-judge"] {
@@ -547,6 +552,7 @@ async fn trial_results_verdicts_and_blind_comparison() {
 
     let mut config = AppConfig::load_from_path(&config_path).expect("config");
     config.profiles.retain(|p| p.id != "mock-judge");
+    config.chat_model_choice = Some(support::chat_on("mock-a", MODEL_A));
     config.save_to_path(&config_path).expect("save config");
     let flagged = judge(&app, &exp, &repeat).await;
     assert_eq!(flagged["model"], MODEL_A, "{flagged}");

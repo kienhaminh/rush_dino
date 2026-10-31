@@ -23,7 +23,7 @@ use crate::state::AppState;
 pub struct JudgeRequest {
     /// Defaults to a configured model none of the compared Variants use.
     pub profile_id: Option<String>,
-    /// Defaults to the profile's default model.
+    /// Defaults to the chat model.
     pub model: Option<String>,
 }
 
@@ -87,7 +87,8 @@ pub async fn judge_input(
                 .as_deref()
                 .map(str::trim)
                 .filter(|m| !m.is_empty())
-                .unwrap_or(&profile.default_model);
+                .or_else(|| config.chat_model_for(&profile.id))
+                .ok_or_else(|| AppError::Validation("Choose a model to judge with".to_owned()))?;
             Some((profile.id.clone(), model.to_owned()))
         }
         _ => None,
@@ -106,7 +107,9 @@ pub async fn judge_input(
                 .filter(|p| Some(p.id.as_str()) != default),
         )
     {
-        candidates.push((profile.id.clone(), profile.default_model.clone()));
+        if let Some(model) = config.chat_model_for(&profile.id) {
+            candidates.push((profile.id.clone(), model.to_owned()));
+        }
     }
     let variants = engine.experiments().variants(&id).await?;
     let trials = engine.trials().trials(&input_id).await?;

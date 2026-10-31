@@ -97,13 +97,12 @@ async fn mock_completions(State(usage): State<Usage>, Json(body): Json<Value>) -
     format!("data: {delta}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
-fn profile(id: &str, model: &str, base: &str) -> ProviderProfile {
+fn profile(id: &str, base: &str) -> ProviderProfile {
     ProviderProfile {
         id: id.to_owned(),
         name: id.to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: model.to_owned(),
         base_url: Some(format!("{base}/v1")),
     }
 }
@@ -119,7 +118,8 @@ async fn start(home: &Path, usage: Usage) -> Signed {
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
     // Exercise static-index accounting for sessions without skill discovery.
     config.capabilities.disabled_tools = vec!["skill_search".into(), "skill_load".into()];
-    config.profiles = vec![profile("alpha", ALPHA, &mock), profile("beta", BETA, &mock)];
+    config.profiles = vec![profile("alpha", &mock), profile("beta", &mock)];
+    config.chat_model_choice = Some(support::chat_on("alpha", ALPHA));
     let mut credentials = CredentialsConfig::default();
     for id in ["alpha", "beta"] {
         credentials.profiles.insert(
@@ -280,14 +280,18 @@ async fn two_models_compare_per_turn_with_exact_deltas() {
     let home = tempfile::tempdir().expect("temp home");
     let api = start(home.path(), Usage::PerModel).await;
     let pool = open_db(home.path()).await;
-    for (profile, message) in [
-        ("alpha", "First alpha question."),
-        ("beta", "First beta question."),
-        ("alpha", "Second alpha question."),
-        ("beta", "Second beta question."),
+    for (profile, model, message) in [
+        ("alpha", ALPHA, "First alpha question."),
+        ("beta", BETA, "First beta question."),
+        ("alpha", ALPHA, "Second alpha question."),
+        ("beta", BETA, "Second beta question."),
     ] {
-        api.turn_with("desktop", message, json!({"profile_id": profile}))
-            .await;
+        api.turn_with(
+            "desktop",
+            message,
+            json!({"profile_id": profile, "model": model}),
+        )
+        .await;
     }
     let spans = wait_for_turn_calls(&pool, 6).await;
     wait_for_tool_spans(&pool, 2).await;

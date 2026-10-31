@@ -266,7 +266,6 @@ async fn openrouter_oauth_exchange_persists_key_and_returns_only_profile_identit
     assert_eq!(profile.name, "OpenRouter");
     assert_eq!(profile.provider_kind, Provider::OpenRouter);
     assert_eq!(profile.auth_method, AuthMethod::ApiKey);
-    assert_eq!(profile.default_model, "openrouter/auto");
     assert_eq!(profile.base_url, None);
     let credentials =
         CredentialsConfig::load_from_path(&home.path().join("credentials.toml")).unwrap();
@@ -297,7 +296,6 @@ async fn openrouter_oauth_rejects_invalid_callback_state_expired_session_and_can
         name: "OpenAI OAuth".into(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::OAuth,
-        default_model: "gpt-5.3-codex".into(),
         base_url: None,
     };
     let world = world(

@@ -187,7 +187,9 @@ mod tests {
                 "workflow",
                 "project",
                 "read",
-                "conversation_history"
+                "conversation_history",
+                "library_search",
+                "spec"
             ]
         );
     }

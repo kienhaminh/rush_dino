@@ -224,7 +224,16 @@
     @apply m-0 whitespace-pre-wrap;
   }
   .md-heading {
-    @apply m-0 mt-1 text-[1.0625em] leading-snug font-semibold tracking-tight first:mt-0;
+    @apply m-0 mt-4 mb-1 text-[1em] leading-snug font-semibold tracking-tight text-foreground first:mt-0;
+  }
+  h1.md-heading {
+    @apply text-[1.375em] font-bold;
+  }
+  h2.md-heading {
+    @apply text-[1.25em] font-bold;
+  }
+  h3.md-heading {
+    @apply text-[1.125em];
   }
   .md-code-block {
     @apply relative my-3 overflow-hidden rounded-lg border bg-background;
@@ -270,6 +279,24 @@
   }
   .md-link:hover {
     text-decoration-color: currentColor;
+  }
+  .rich-text blockquote {
+    @apply m-0 flex flex-col gap-2 border-l-2 pl-3 text-muted-foreground;
+  }
+  .rich-text hr {
+    @apply my-1 border-0 border-t;
+  }
+  .rich-text del {
+    @apply text-muted-foreground;
+  }
+  .md-list .md-list {
+    @apply mt-1.5;
+  }
+  .md-list li:has(> input[type="checkbox"]) {
+    @apply -ml-[1.35em] list-none;
+  }
+  .md-image-alt {
+    @apply rounded-sm border border-dashed px-1.5 py-0.5 text-xs text-muted-foreground;
   }
   .md-project-badge {
     @apply inline-flex items-center rounded-md border px-2 py-0.5 text-xs;
@@ -832,6 +859,7 @@
   font-weight: 400;
   transition: opacity 0.12s;
 }
+.chat-transcript [data-slot="message-footer"][data-pinned],
 .chat-transcript [data-slot="message"]:hover [data-slot="message-footer"],
 .chat-transcript
   [data-slot="message"]:focus-within
@@ -1905,6 +1933,7 @@
   background: var(--border);
   overflow: hidden;
   margin-bottom: 8px;
+  gap: 1px;
 }
 .context-progress-label {
   display: flex;

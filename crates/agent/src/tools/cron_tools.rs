@@ -97,8 +97,11 @@ pub fn cron_manage_tool(
                         "enum": ["get", "create", "update", "pause", "resume", "run_now", "delete"],
                         "description": "The action to perform on a cron job."
                     },
-                    "jobId": {"type": "string", "description": "Cron job ID (required for get, update, pause, resume, run_now, delete)"},
+                    "jobId": {"type": "string", "description": "Cron job ID (required for get, update, pause, resume, run_now, delete); find it with cron_list"},
                     "name": {"type": "string", "description": "Job name (required for create)"},
+                    "description": {"type": "string", "description": "What the job is for (optional for create/update)"},
+                    "timezone": {"type": "string", "description": "IANA time zone the schedule is read in, e.g. Asia/Seoul; defaults to this machine's"},
+                    "reentrant": {"type": "boolean", "description": "Whether a run may start while the previous one is still running (optional for create/update)"},
                     "schedule": schedule_schema,
                     "enabled": {"type": "boolean", "description": "Whether the job is enabled (optional for create/update)"},
                     "target": target_schema

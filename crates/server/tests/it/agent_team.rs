@@ -34,10 +34,10 @@ async fn create_test_app(home: &Path) -> axum::Router {
         name: "Offline Ollama".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
     config.profiles = vec![profile];
+    config.chat_model_choice = Some(crate::support::chat_on("offline-ollama", "llama3.2"));
     config.save_to_path(&config_path).expect("save config");
 
     CredentialsConfig::default()

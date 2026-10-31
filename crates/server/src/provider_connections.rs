@@ -39,7 +39,6 @@ fn fingerprint(profile: &ProviderProfile) -> String {
     let settings = serde_json::to_string(&(
         &profile.provider_kind,
         &profile.auth_method,
-        &profile.default_model,
         &profile.base_url,
     ))
     .unwrap_or_default();

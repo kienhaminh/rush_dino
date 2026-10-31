@@ -1,16 +1,15 @@
-//! Unattended work derives its provider from the desktop chat: a server that was never told
-//! which model to use in the background runs a cron job and a Telegram message on the profile of
-//! the last desktop chat request that named one, and on the first profile that resolves when there
-//! is none or it is gone.
+//! Unattended work runs the model Main chat picked: a fresh install with nothing picked refuses
+//! a cron job until a model is chosen, then a cron job, a chat that names no profile and a
+//! Telegram message all run on the picked profile, whatever profile another chat named.
 //!
 //! Writes the observed profile per run to `$CARGO_TARGET_TMPDIR/background_model_choice.json`.
 //!
 //! Failure modes this guards:
-//! - a fresh install with a connected provider refuses or stalls background work because no
-//!   background model was ever chosen;
-//! - background runs ignore the profile picked in the desktop chat;
-//! - a chat request without a profile, or a background run, moves the derived profile;
-//! - a deleted profile keeps being used, or breaks background work, instead of falling back;
+//! - background work runs on a profile and model nobody picked, or sends a profile's key to
+//!   another endpoint;
+//! - the first pick does not start the engine;
+//! - background runs ignore the picked model, or follow a chat that named another profile;
+//! - deleting the picked profile keeps using it instead of asking for a new pick;
 //! - health still reports a separate background readiness.
 use crate::support;
 use crate::support::text_of;
@@ -170,7 +169,6 @@ fn profile(id: &str, base: &str) -> ProviderProfile {
         name: id.to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: format!("{id}-model"),
         base_url: Some(format!("{base}/{id}/v1")),
     }
 }
@@ -232,7 +230,7 @@ async fn run_cron(
 }
 
 #[tokio::test]
-async fn background_runs_use_the_last_desktop_chat_profile() {
+async fn background_runs_use_the_model_picked_for_chat() {
     let fixture = Fixture::default();
     let base = start_fixture(fixture.clone()).await;
     let home = tempfile::tempdir().expect("temp home");
@@ -240,15 +238,18 @@ async fn background_runs_use_the_last_desktop_chat_profile() {
     write_home(home.path(), port, &base);
     let server = support::server::start_server(home.path(), port, API_SECRET).await;
     let api = &server.api;
+    let health = || async {
+        reqwest::get(format!("{}/healthz", api.base))
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
 
-    let health: Value = reqwest::get(format!("{}/healthz", api.base))
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(health["chat_ready"], true, "{health}");
-    assert!(health.get("background_ready").is_none(), "{health}");
+    let fresh = health().await;
+    assert_eq!(fresh["chat_ready"], false, "{fresh}");
+    assert!(fresh.get("background_ready").is_none(), "{fresh}");
 
     let mut observed = Vec::new();
     let cron_job = |marker: &'static str| {
@@ -258,49 +259,78 @@ async fn background_runs_use_the_last_desktop_chat_profile() {
             "target": {"kind": "agent_turn", "message": marker},
         })
     };
-    let fresh = api.post("/api/cron", cron_job("CRON_FRESH_MARKER")).await;
-    let fresh_id = fresh["id"]
-        .as_str()
-        .or(fresh["job"]["id"].as_str())
-        .unwrap()
-        .to_owned();
-    let profile = run_cron(api, &fresh_id, &fixture, "CRON_FRESH_MARKER").await;
-    assert_eq!(
-        profile, "alpha",
-        "a fresh install runs on the first profile"
+    let create_job = |marker: &'static str| async move {
+        let job = api.post("/api/cron", cron_job(marker)).await;
+        job["id"]
+            .as_str()
+            .or(job["job"]["id"].as_str())
+            .unwrap()
+            .to_owned()
+    };
+    let (status, unpicked) = api
+        .call(
+            reqwest::Method::POST,
+            "/api/cron",
+            Some(cron_job("CRON_FRESH_MARKER")),
+        )
+        .await;
+    assert!(
+        !status.is_success(),
+        "scheduled with nothing picked: {unpicked}"
     );
-    observed.push(json!({"run": "cron, nothing chosen", "profile": profile}));
+    assert!(
+        unpicked
+            .to_string()
+            .contains("Choose a model for alpha in chat first"),
+        "{unpicked}"
+    );
+    assert!(fixture.profile_for("CRON_FRESH_MARKER").is_none());
+    observed.push(json!({"run": "scheduling cron, nothing picked", "refused": unpicked}));
+
+    let (status, body) = api
+        .call(
+            reqwest::Method::PATCH,
+            "/api/config",
+            Some(json!({"chat_model_choice": {"profile_id": "beta", "model": "beta-model"}})),
+        )
+        .await;
+    assert!(status.is_success(), "pick beta: {status} {body}");
+    let picked = health().await;
+    assert_eq!(
+        picked["chat_ready"], true,
+        "the first pick starts the engine: {picked}"
+    );
+
+    let job = create_job("CRON_PICKED_MARKER").await;
+    let profile = run_cron(api, &job, &fixture, "CRON_PICKED_MARKER").await;
+    assert_eq!(profile, "beta", "cron runs the picked profile");
+    observed.push(json!({"run": "cron after picking beta", "profile": profile}));
 
     api.turn_with(
         "desktop",
-        "DESKTOP_BETA_MARKER",
-        json!({"profile_id": "beta"}),
+        "DESKTOP_ALPHA_MARKER",
+        json!({"profile_id": "alpha", "model": "alpha-model"}),
     )
     .await;
     assert_eq!(
-        fixture.profile_for("DESKTOP_BETA_MARKER").as_deref(),
-        Some("beta")
+        fixture.profile_for("DESKTOP_ALPHA_MARKER").as_deref(),
+        Some("alpha")
     );
-    api.turn("desktop", "DESKTOP_UNPICKED_MARKER").await;
-    let unpicked = fixture.profile_for("DESKTOP_UNPICKED_MARKER").unwrap();
+    api.turn("desktop", "DESKTOP_UNNAMED_MARKER").await;
+    let unnamed = fixture.profile_for("DESKTOP_UNNAMED_MARKER").unwrap();
     assert_eq!(
-        unpicked, "beta",
-        "a chat without a profile follows the last pick"
+        unnamed, "beta",
+        "a chat that names no profile runs the pick, not the last chat's profile"
     );
-    observed.push(json!({"run": "desktop chat without a profile", "profile": unpicked}));
+    observed.push(json!({"run": "desktop chat naming no profile", "profile": unnamed}));
 
-    let picked = api.post("/api/cron", cron_job("CRON_PICKED_MARKER")).await;
-    let picked_id = picked["id"]
-        .as_str()
-        .or(picked["job"]["id"].as_str())
-        .unwrap()
-        .to_owned();
-    let profile = run_cron(api, &picked_id, &fixture, "CRON_PICKED_MARKER").await;
+    let job = create_job("CRON_AFTER_ALPHA_MARKER").await;
+    let profile = run_cron(api, &job, &fixture, "CRON_AFTER_ALPHA_MARKER").await;
     assert_eq!(
         profile, "beta",
-        "cron follows the last desktop chat profile"
+        "a chat on another profile does not move cron"
     );
-    observed.push(json!({"run": "cron after picking beta", "profile": profile}));
+    observed.push(json!({"run": "cron after a chat on alpha", "profile": profile}));
 
     let (status, _) = api
         .call(
@@ -328,31 +358,31 @@ async fn background_runs_use_the_last_desktop_chat_profile() {
         fixture.profile_for("TELEGRAM_MARKER")
     })
     .await;
-    assert_eq!(
-        profile, "beta",
-        "Telegram follows the last desktop chat profile"
-    );
+    assert_eq!(profile, "beta", "Telegram runs the picked profile");
     observed.push(json!({"run": "telegram", "profile": profile}));
 
     let (status, body) = api
         .call(reqwest::Method::DELETE, "/api/profiles/beta", None)
         .await;
     assert!(status.is_success(), "delete beta: {status} {body}");
-    let gone = api.post("/api/cron", cron_job("CRON_DELETED_MARKER")).await;
-    let gone_id = gone["id"]
-        .as_str()
-        .or(gone["job"]["id"].as_str())
-        .unwrap()
-        .to_owned();
-    let profile = run_cron(api, &gone_id, &fixture, "CRON_DELETED_MARKER").await;
-    assert_eq!(
-        profile, "alpha",
-        "a deleted pick falls back to the first profile"
+    let (status, gone) = api
+        .call(
+            reqwest::Method::POST,
+            "/api/cron",
+            Some(cron_job("CRON_DELETED_MARKER")),
+        )
+        .await;
+    assert!(!status.is_success(), "scheduled on a deleted pick: {gone}");
+    assert!(
+        gone.to_string()
+            .contains("Choose a model for alpha in chat first"),
+        "a deleted pick asks for a new one: {gone}"
     );
-    observed.push(json!({"run": "cron after deleting beta", "profile": profile}));
+    assert!(fixture.profile_for("CRON_DELETED_MARKER").is_none());
+    observed.push(json!({"run": "cron after deleting beta", "refused": gone}));
 
     support::server::write_artifact(
         "background_model_choice.json",
-        &json!({"health": health, "runs": observed}),
+        &json!({"health": {"fresh": fresh, "picked": picked}, "runs": observed}),
     );
 }

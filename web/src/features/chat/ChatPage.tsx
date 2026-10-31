@@ -1,23 +1,14 @@
 import { useIsMobile } from "@/hooks/use-mobile";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { QuietIcon } from "@/components/QuietIcon";
-import { Button } from "@/components/ui/button";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { useQuery } from "@tanstack/react-query";
-import { settingsApi, settingsKeys } from "../settings/api";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import {
-  InputGroup,
-  InputGroupTextarea,
-  InputGroupAddon,
-  InputGroupButton,
-} from "@/components/ui/input-group";
 import {
   useMessageScroller,
   MessageScrollerProvider,
@@ -28,9 +19,7 @@ import {
   MessageScrollerButton,
 } from "@/components/ui/message-scroller";
 import { Marker, MarkerContent } from "@/components/ui/marker";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Spinner } from "@/components/ui/spinner";
-import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
+import { AsyncContent } from "../../components/AsyncContent";
 import { HeaderIconButton } from "../../app/HeaderIconButton";
 import { PageActions } from "@/components/PageActions";
 import { useChat } from "./useChat";
@@ -46,82 +35,14 @@ import { turnLayout } from "./turnLayout";
 import { useTurnTrace } from "./useTurnTrace";
 import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
-import { maxSelectedSkills, SkillPicker } from "./SkillPicker";
-import { type ChatModelChoice, ModelPicker } from "./ModelPicker";
-import type { ChatSkill, Message } from "./api";
-
-const draftKey = "rushdino-web-draft-v2";
-const legacyDraftKey = "rushdino-web-draft-v1";
-type ComposerDraft = {
-  version: 2;
-  text: string;
-  selectedSkills: string[];
-};
-
-function readComposerDraft(): ComposerDraft {
-  try {
-    const saved = sessionStorage.getItem(draftKey);
-    if (saved) {
-      const parsed: unknown = JSON.parse(saved);
-      if (
-        typeof parsed === "object" &&
-        parsed !== null &&
-        "version" in parsed &&
-        parsed.version === 2 &&
-        "text" in parsed &&
-        typeof parsed.text === "string" &&
-        "selectedSkills" in parsed &&
-        Array.isArray(parsed.selectedSkills) &&
-        parsed.selectedSkills.every((skill) => typeof skill === "string")
-      ) {
-        return {
-          version: 2,
-          text: parsed.text,
-          selectedSkills: parsed.selectedSkills,
-        };
-      }
-    }
-    return {
-      version: 2,
-      text: sessionStorage.getItem(legacyDraftKey) ?? "",
-      selectedSkills: [],
-    };
-  } catch {
-    return { version: 2, text: "", selectedSkills: [] };
-  }
-}
-
-function saveComposerDraft(text: string, selectedSkills: string[]) {
-  try {
-    sessionStorage.setItem(
-      draftKey,
-      JSON.stringify({ version: 2, text, selectedSkills }),
-    );
-    sessionStorage.removeItem(legacyDraftKey);
-  } catch {
-    /* Keep the composer usable when browser storage is unavailable. */
-  }
-}
+import type { Message } from "./api";
+import { type ChatComposerHandle, ChatComposer } from "./ChatComposer";
 
 export function ChatPage() {
-  const navigate = useNavigate();
-  const {
-    conversation,
-    profiles,
-    config,
-    saveModelChoice,
-    runs,
-    submit,
-    abort,
-  } = useChat();
-  const [savedDraft] = useState(readComposerDraft);
-  const [draft, setDraft] = useState(savedDraft.text);
+  const chat = useChat();
+  const { conversation, runs, submit, abort } = chat;
+  const composerRef = useRef<ChatComposerHandle>(null);
   const [sendScrollRequest, setSendScrollRequest] = useState(0);
-  const [modelChoice, setModelChoice] = useState<ChatModelChoice | null>(null);
-  const [selectedSkills, setSelectedSkills] = useState(
-    savedDraft.selectedSkills,
-  );
-  const [skillSearch, setSkillSearch] = useState("");
   const isMobile = useIsMobile(1024);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
@@ -151,41 +72,9 @@ export function ChatPage() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [isMobile, inspectorVisible]);
-  const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  const [skillPickerOpen, setSkillPickerOpen] = useState(false);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const composerRef = useRef<HTMLDivElement>(null);
-  const skillCommandRange = useRef<{ start: number; end: number } | null>(null);
-  const changeSkillPickerOpen = (open: boolean) => {
-    const textarea = textareaRef.current;
-    if (open && !skillCommandRange.current && textarea) {
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      setDraft((value) => value.slice(0, start) + "/" + value.slice(end));
-      skillCommandRange.current = { start, end: start + 1 };
-      requestAnimationFrame(() => {
-        textarea.focus();
-        textarea.setSelectionRange(start + 1, start + 1);
-      });
-    } else if (!open && skillCommandRange.current) {
-      const { start, end } = skillCommandRange.current;
-      setDraft((value) => value.slice(0, start) + value.slice(end));
-      skillCommandRange.current = null;
-      requestAnimationFrame(() => {
-        textarea?.focus();
-        textarea?.setSelectionRange(start, start);
-      });
-    }
-    setSkillSearch("");
-    setSkillPickerOpen(open);
-  };
-  const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const data = conversation.data;
   const activeRun = data?.activeRun;
   const activeTrace = useTurnTrace(activeRun?.traceId, { live: true });
-  useEffect(() => {
-    saveComposerDraft(draft, selectedSkills);
-  }, [draft, selectedSkills]);
   const messages = useMemo(
     () =>
       data?.messages.filter(
@@ -198,117 +87,29 @@ export function ChatPage() {
     () => turnLayout(messages, activeRun?.traceId),
     [messages, activeRun?.traceId],
   );
-  const savedChoice = config.data?.chat_model_choice;
-  const choice = modelChoice ?? {
-    profileId: savedChoice?.profile_id ?? "",
-    model: savedChoice?.model ?? null,
-  };
-  const chosenProfile = profiles.data?.find((p) => p.id === choice.profileId);
-  const activeProfile = chosenProfile ?? profiles.data?.[0];
-  const model = chosenProfile ? choice.model : null;
-  const modelOverride = model?.trim() ?? "";
-  const activeModelName =
-    model === null ? activeProfile?.default_model || "" : modelOverride;
-  // In auto, sending no model lets Jev pick; the picked model is its fallback.
-  const autoModel = config.data?.agent?.effective_model_selection === "auto";
   const latest = runs.data?.items[0];
   const busy = submit.isPending || !!activeRun;
-  const canSend =
-    !!draft.trim() &&
-    !!activeProfile &&
-    !!activeModelName &&
-    !profiles.isPending &&
-    !config.isPending &&
-    !config.isError &&
-    !saveModelChoice.isPending &&
-    !modelChoice &&
-    !modelPickerOpen &&
-    !skillPickerOpen &&
-    !busy;
-  const stopRun = () => {
-    if (activeRun && !abort.isPending) abort.mutate(activeRun.id);
-  };
-  async function handleSend(text?: string, skillNames?: string[]) {
-    const message = (text ?? draft).trim();
-    if (
-      !message ||
-      !activeProfile ||
-      !activeModelName ||
-      busy ||
-      config.isPending ||
-      config.isError ||
-      saveModelChoice.isPending ||
-      modelChoice ||
-      modelPickerOpen ||
-      skillPickerOpen
-    )
-      return;
-    try {
-      setSendScrollRequest((request) => request + 1);
-      await submit.mutateAsync({
-        message,
-        skillNames: skillNames ?? selectedSkills,
-        profileId: activeProfile.id,
-        model: autoModel ? undefined : activeModelName,
-      });
-      if (text === undefined) {
-        setDraft("");
-        setSelectedSkills([]);
-      }
-    } catch {
-      /* Keep the draft; the mutation error is shown below. */
-    }
-  }
-  const models = useQuery({
-    queryKey: settingsKeys.models(activeProfile?.id ?? ""),
-    queryFn: ({ signal }) => settingsApi.models(activeProfile!.id, signal),
-    enabled: modelPickerOpen && !!activeProfile,
-    staleTime: 60_000,
-  });
-  const modelOptions = [...(models.data ?? [])];
-  for (const id of [activeProfile?.default_model, activeModelName]) {
-    if (id && !modelOptions.some((option) => option.id === id))
-      modelOptions.push({ id, name: id });
-  }
-  const selectModelChoice = (next: ChatModelChoice) => {
-    setModelChoice(next);
-    saveModelChoice.mutate(
-      { profile_id: next.profileId, model: next.model },
-      { onSettled: () => setModelChoice(null) },
-    );
-  };
-  const changeModelPickerOpen = (open: boolean) => {
-    setModelPickerOpen(open);
-    if (open && !saveModelChoice.isPending) saveModelChoice.reset();
-  };
-  const manageProviders = () => {
-    changeModelPickerOpen(false);
-    navigate("/settings?section=providers");
-  };
+  // The message being sent shows at once, before the server has it, and stays
+  // as a failed message with Retry when the send fails.
+  const outgoing =
+    submit.isPending || submit.isError ? submit.variables : undefined;
+  const [outgoingAt, setOutgoingAt] = useState("");
+  const onSend = useCallback(() => {
+    setOutgoingAt(new Date().toISOString());
+    setSendScrollRequest((request) => request + 1);
+  }, []);
+  const pickDraft = useCallback(
+    (text: string) => composerRef.current?.pickDraft(text),
+    [],
+  );
   const handleSendAgain = () => {
     const last = [...messages].reverse().find((m) => m.role === "user");
     if (last) {
-      void handleSend(
+      composerRef.current?.send(
         last.content,
         latest?.selectedSkills?.map((skill) => skill.name) ?? [],
       );
     }
-  };
-  const addSkill = (skill: ChatSkill) => {
-    if (!skill.enabled) return;
-    setSelectedSkills((current) => {
-      if (current.includes(skill.name) || current.length >= maxSelectedSkills)
-        return current;
-      return [...current, skill.name];
-    });
-    changeSkillPickerOpen(false);
-  };
-  const removeSkill = (name: string) => {
-    setSelectedSkills((current) => current.filter((skill) => skill !== name));
-  };
-  const pickDraft = (text: string) => {
-    setDraft(text);
-    textareaRef.current?.focus();
   };
   return (
     <div className="chat-workspace flex min-h-0 flex-1">
@@ -348,7 +149,7 @@ export function ChatPage() {
             <>
               <div className="chat-scroll-region relative min-h-0 flex-1 overflow-hidden">
                 <div className="chat-header-blur" aria-hidden="true" />
-                {messages.length === 0 ? (
+                {messages.length === 0 && !outgoing ? (
                   <ScrollArea
                     className="size-full"
                     viewportProps={{
@@ -379,9 +180,10 @@ export function ChatPage() {
                         <MessageScrollerContent className="chat-transcript mx-auto">
                           <InlineUiSend.Provider
                             value={
-                              busy || !activeProfile
+                              busy
                                 ? null
-                                : (message) => void handleSend(message, [])
+                                : (message) =>
+                                    composerRef.current?.send(message, [])
                             }
                           >
                             <MessageList
@@ -394,6 +196,33 @@ export function ChatPage() {
                               layout={layout}
                             />
                           </InlineUiSend.Provider>
+                          {outgoing && (
+                            <MessageScrollerItem messageId="outgoing">
+                              <UserTurn
+                                message={{
+                                  id: "outgoing",
+                                  role: "user",
+                                  content: outgoing.message,
+                                  created_at: outgoingAt,
+                                }}
+                                sending={submit.isPending}
+                                error={
+                                  submit.isError
+                                    ? submit.error.message
+                                    : undefined
+                                }
+                                onRetry={() =>
+                                  composerRef.current?.send(
+                                    outgoing.message,
+                                    outgoing.skillNames ?? [],
+                                  )
+                                }
+                                onCopyToComposer={
+                                  submit.isError ? pickDraft : undefined
+                                }
+                              />
+                            </MessageScrollerItem>
+                          )}
                           {activeRun && (
                             <MessageScrollerItem messageId="working">
                               <ActiveTurn
@@ -425,266 +254,18 @@ export function ChatPage() {
                   </MessageScrollerProvider>
                 )}
               </div>
-              <div className="chat-composer mx-auto flex w-full shrink-0 flex-col">
-                {conversation.isError && (
-                  <Alert role="status">
-                    <AlertDescription>
-                      Connection interrupted. Reconnecting…
-                    </AlertDescription>
-                  </Alert>
-                )}
-                <ErrorNotice
-                  error={
-                    submit.error ??
-                    abort.error ??
-                    profiles.error ??
-                    config.error ??
-                    saveModelChoice.error ??
-                    (latest?.state === "failed" &&
-                    latest.error &&
-                    !messages.length
-                      ? new Error(latest.error)
-                      : null)
-                  }
-                />
-                <InputGroup ref={composerRef}>
-                  {selectedSkills.length > 0 && (
-                    <div
-                      className="flex flex-wrap gap-1 px-2 pt-1"
-                      role="list"
-                      aria-label="Selected skills"
-                    >
-                      {selectedSkills.map((name) => (
-                        <span
-                          key={name}
-                          className="inline-flex max-w-full items-center gap-1 rounded-md bg-secondary px-2 py-1 text-xs text-secondary-foreground"
-                          role="listitem"
-                        >
-                          <span className="truncate">{name}</span>
-                          <Button
-                            variant="ghost"
-                            size="icon-xs"
-                            aria-label={`Remove skill ${name}`}
-                            disabled={submit.isPending}
-                            onClick={() => removeSkill(name)}
-                          >
-                            <QuietIcon name="close" size={12} />
-                          </Button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <InputGroupTextarea
-                    className="max-h-40 overflow-y-auto"
-                    ref={textareaRef}
-                    aria-label="Message RushDino"
-                    placeholder="Message RushDino…"
-                    value={draft}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      const cursor = e.target.selectionStart;
-                      setDraft(value);
-                      const match = /(?:^|\s)\/([^\s/]*)$/.exec(
-                        value.slice(0, cursor),
-                      );
-                      const query = match?.[1];
-                      if (query !== undefined && !submit.isPending) {
-                        skillCommandRange.current = {
-                          start: cursor - query.length - 1,
-                          end: cursor,
-                        };
-                        setSkillSearch(query);
-                        setSkillPickerOpen(true);
-                      } else {
-                        skillCommandRange.current = null;
-                        setSkillPickerOpen(false);
-                      }
-                    }}
-                    aria-expanded={skillPickerOpen}
-                    role={skillPickerOpen ? "combobox" : undefined}
-                    aria-autocomplete={skillPickerOpen ? "list" : undefined}
-                    rows={1}
-                    maxLength={100000}
-                    onKeyDown={(e) => {
-                      const cursor = e.currentTarget.selectionStart;
-                      const atCommandBoundary =
-                        cursor === e.currentTarget.selectionEnd &&
-                        (cursor === 0 ||
-                          /\s/.test(e.currentTarget.value.charAt(cursor - 1)));
-                      if (
-                        e.key === "/" &&
-                        !e.ctrlKey &&
-                        !e.metaKey &&
-                        !e.altKey &&
-                        !e.nativeEvent.isComposing &&
-                        !submit.isPending &&
-                        atCommandBoundary
-                      ) {
-                        e.preventDefault();
-                        changeSkillPickerOpen(true);
-                        return;
-                      }
-                      if (skillPickerOpen) {
-                        if (e.key === "Enter") e.preventDefault();
-                        if (e.key === "Escape") {
-                          e.preventDefault();
-                          changeSkillPickerOpen(false);
-                          requestAnimationFrame(() =>
-                            textareaRef.current?.focus(),
-                          );
-                        }
-                        return;
-                      }
-                      if (
-                        e.key === "Enter" &&
-                        !e.shiftKey &&
-                        !e.nativeEvent.isComposing
-                      ) {
-                        e.preventDefault();
-                        void handleSend();
-                      }
-                    }}
-                  />
-                  <InputGroupAddon align="block-end">
-                    <SkillPicker
-                      open={skillPickerOpen}
-                      onOpenChange={changeSkillPickerOpen}
-                      selectedNames={selectedSkills}
-                      onSelectSkill={addSkill}
-                      query={skillSearch}
-                      textareaRef={textareaRef}
-                      composerRef={composerRef}
-                      disabled={submit.isPending}
-                    />
-                    <Popover
-                      open={modelPickerOpen}
-                      onOpenChange={(open) => changeModelPickerOpen(open)}
-                    >
-                      <PopoverTrigger
-                        render={
-                          <InputGroupButton
-                            ref={modelTriggerRef}
-                            disabled={
-                              config.isPending ||
-                              config.isError ||
-                              saveModelChoice.isPending
-                            }
-                            className="chat-model ml-auto rounded-full text-xs"
-                            aria-label={
-                              activeModelName
-                                ? `Model: ${activeModelName}`
-                                : "Choose a model or connect a provider"
-                            }
-                          />
-                        }
-                      >
-                        <QuietIcon name="chip" data-icon="inline-start" />
-                        <span className="max-w-40 truncate">
-                          {(activeModelName && autoModel
-                            ? "Auto (Jev)"
-                            : activeModelName) ||
-                            (profiles.isPending || config.isPending
-                              ? "Loading model…"
-                              : "Connect a provider")}
-                        </span>
-                        <QuietIcon name="chevD" data-icon="inline-end" />
-                      </PopoverTrigger>
-                      <PopoverContent
-                        side="top"
-                        align="end"
-                        className="w-72 gap-0 p-1"
-                        id="model-picker"
-                        aria-label="Model for this chat"
-                      >
-                        {profiles.isPending ? (
-                          <p role="status" className="model-picker-status">
-                            <Spinner /> Loading provider profiles…
-                          </p>
-                        ) : profiles.isError ? (
-                          <div className="model-picker-status">
-                            <ErrorNotice error={profiles.error} />
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => void profiles.refetch()}
-                            >
-                              Retry
-                            </Button>
-                          </div>
-                        ) : activeProfile ? (
-                          <ModelPicker
-                            profiles={profiles.data ?? []}
-                            activeProfile={activeProfile}
-                            models={modelOptions}
-                            model={model === null ? null : activeModelName}
-                            loading={models.isFetching}
-                            error={models.isError ? models.error : undefined}
-                            onRetry={() => void models.refetch()}
-                            disabled={
-                              saveModelChoice.isPending ||
-                              config.isPending ||
-                              config.isError
-                            }
-                            onSelect={selectModelChoice}
-                            onManage={manageProviders}
-                          />
-                        ) : (
-                          <div className="model-picker-status">
-                            <p>No provider profiles are configured.</p>
-                            <Button size="sm" onClick={manageProviders}>
-                              Connect a provider
-                            </Button>
-                          </div>
-                        )}
-                      </PopoverContent>
-                    </Popover>
-                    <InputGroupButton
-                      className="chat-composer-action chat-mic"
-                      size="icon-sm"
-                      disabled
-                      aria-label="Start dictation (unavailable in web)"
-                      title="Dictation is not yet available in web"
-                    >
-                      <QuietIcon name="mic" />
-                    </InputGroupButton>
-                    {activeRun ? (
-                      <InputGroupButton
-                        className="chat-send"
-                        variant="destructive"
-                        size="icon-sm"
-                        disabled={abort.isPending}
-                        onClick={stopRun}
-                        aria-label={
-                          abort.isPending ? "Stopping run" : "Stop run"
-                        }
-                      >
-                        {abort.isPending ? (
-                          <Spinner />
-                        ) : (
-                          <QuietIcon name="stop" />
-                        )}
-                      </InputGroupButton>
-                    ) : (
-                      <InputGroupButton
-                        className="chat-send"
-                        variant="default"
-                        size="icon-sm"
-                        disabled={!canSend}
-                        onClick={() => void handleSend()}
-                        aria-label={
-                          submit.isPending ? "Sending message" : "Send message"
-                        }
-                      >
-                        {submit.isPending ? (
-                          <Spinner />
-                        ) : (
-                          <QuietIcon name="up" />
-                        )}
-                      </InputGroupButton>
-                    )}
-                  </InputGroupAddon>
-                </InputGroup>
-              </div>
+              <ChatComposer
+                ref={composerRef}
+                chat={chat}
+                activeRun={activeRun}
+                connectionLost={conversation.isError}
+                runError={
+                  latest?.state === "failed" && latest.error && !messages.length
+                    ? new Error(latest.error)
+                    : null
+                }
+                onSend={onSend}
+              />
             </>
           )}
         </AsyncContent>

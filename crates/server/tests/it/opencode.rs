@@ -58,8 +58,8 @@ async fn create(client: &reqwest::Client, base: &str, payload: Value) -> reqwest
         .unwrap()
 }
 
-fn profile(name: &str, auth: &str, model: &str, base_url: String) -> Value {
-    json!({"name": name, "provider_kind": "opencode", "auth_method": auth, "default_model": model, "base_url": base_url, "api_key": KEY})
+fn profile(name: &str, auth: &str, base_url: String) -> Value {
+    json!({"name": name, "provider_kind": "opencode", "auth_method": auth, "base_url": base_url, "api_key": KEY})
 }
 
 async fn model_ids(client: &reqwest::Client, base: &str, id: &str) -> Vec<String> {
@@ -119,14 +119,14 @@ async fn zen_and_go_profiles_route_each_model_to_its_wire_api() {
         ("apikey", "ftp://opencode.ai/inference".to_owned()),
         ("apikey", format!("{upstream}/inference?plan=go")),
     ] {
-        let response = create(&client, &base, profile("bad", auth, "glm-5.3", base_url)).await;
+        let response = create(&client, &base, profile("bad", auth, base_url)).await;
         assert!(!response.status().is_success(), "{auth} should be refused");
     }
 
     let zen: Value = create(
         &client,
         &base,
-        profile("Zen", "apikey", "glm-5.3", format!("{upstream}/inference")),
+        profile("Zen", "apikey", format!("{upstream}/inference")),
     )
     .await
     .error_for_status()
@@ -137,12 +137,7 @@ async fn zen_and_go_profiles_route_each_model_to_its_wire_api() {
     let go: Value = create(
         &client,
         &base,
-        profile(
-            "Go",
-            "apikey",
-            "glm-5.3",
-            format!("{upstream}/inference/go/"),
-        ),
+        profile("Go", "apikey", format!("{upstream}/inference/go/")),
     )
     .await
     .error_for_status()
@@ -161,6 +156,7 @@ async fn zen_and_go_profiles_route_each_model_to_its_wire_api() {
         assert!(!models.iter().any(|id| id.starts_with("gemini")));
     }
 
+    support::pick_chat_model(&client, &base, zen_id, "glm-5.3").await;
     let zen_reply: Value = chat(&client, &base, zen_id, "glm-5.3")
         .await
         .error_for_status()
@@ -186,7 +182,7 @@ async fn zen_and_go_profiles_route_each_model_to_its_wire_api() {
 
     let bad_auth = client
         .put(format!("{base}/api/profiles/{zen_id}"))
-        .json(&json!({"name": "Zen", "auth_method": "oauth", "default_model": "glm-5.3", "base_url": format!("{upstream}/inference")}))
+        .json(&json!({"name": "Zen", "auth_method": "oauth", "base_url": format!("{upstream}/inference")}))
         .send()
         .await
         .unwrap();
@@ -293,7 +289,7 @@ async fn live_catalog_lists_routes_and_marks_free_models() {
     let zen: Value = create(
         &client,
         &base,
-        profile("Zen", "apikey", "glm-5.3", format!("{upstream}/inference")),
+        profile("Zen", "apikey", format!("{upstream}/inference")),
     )
     .await
     .error_for_status()
@@ -321,6 +317,7 @@ async fn live_catalog_lists_routes_and_marks_free_models() {
     assert_eq!(live[1]["is_free"], true);
     assert_eq!(live[1]["name"], "Brand New Free");
 
+    support::pick_chat_model(&client, &base, id, "brand-new-free").await;
     let reply = chat(&client, &base, id, "brand-new-free").await;
     assert!(
         reply.status().is_success(),
@@ -436,7 +433,7 @@ async fn background_sync_refreshes_a_stale_catalog_without_a_request() {
     create(
         &client,
         &base,
-        profile("Zen", "apikey", "glm-5.3", format!("{upstream}/inference")),
+        profile("Zen", "apikey", format!("{upstream}/inference")),
     )
     .await
     .error_for_status()

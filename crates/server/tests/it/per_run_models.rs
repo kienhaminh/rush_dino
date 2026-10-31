@@ -57,13 +57,12 @@ async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) ->
     )
 }
 
-fn profile(id: &str, kind: Provider, model: &str, base: String) -> ProviderProfile {
+fn profile(id: &str, kind: Provider, base: String) -> ProviderProfile {
     ProviderProfile {
         id: id.into(),
         name: id.into(),
         provider_kind: kind,
         auth_method: AuthMethod::ApiKey,
-        default_model: model.into(),
         base_url: Some(base),
     }
 }
@@ -133,19 +132,10 @@ async fn selected_models_route_each_run_without_global_or_background_mutation() 
     .await;
     let config = AppConfig {
         profiles: vec![
-            profile(
-                "openai-chat",
-                Provider::OpenAI,
-                "gpt-4.1-mini",
-                format!("{openai_base}/v1"),
-            ),
-            profile(
-                "anthropic-chat",
-                Provider::Anthropic,
-                "claude-sonnet-5",
-                anthropic_base,
-            ),
+            profile("openai-chat", Provider::OpenAI, format!("{openai_base}/v1")),
+            profile("anthropic-chat", Provider::Anthropic, anthropic_base),
         ],
+        chat_model_choice: Some(support::chat_on("openai-chat", "gpt-4.1-mini")),
         ..Default::default()
     };
     let mut credentials = CredentialsConfig::default();
@@ -263,7 +253,7 @@ async fn selected_models_route_each_run_without_global_or_background_mutation() 
     );
     let independent = client
         .post(format!("{base}/api/chat"))
-        .json(&json!({"message": "use this provider's seed", "profile_id": "openai-chat"}))
+        .json(&json!({"message": "use the chat pick", "profile_id": "openai-chat"}))
         .send()
         .await
         .unwrap();
@@ -280,14 +270,13 @@ async fn selected_models_route_each_run_without_global_or_background_mutation() 
 }
 
 #[tokio::test]
-async fn chat_model_choice_is_durable_shared_and_does_not_change_profile_defaults() {
+async fn chat_model_choice_is_durable_shared_and_always_names_a_model() {
     use crate::support::signed::OwnedServer;
     let home = tempfile::tempdir().unwrap();
     let config = AppConfig {
         profiles: vec![profile(
             "local",
             Provider::Ollama,
-            "default-model",
             "http://127.0.0.1:9/v1".into(),
         )],
         ..AppConfig::default()
@@ -313,10 +302,15 @@ async fn chat_model_choice_is_durable_shared_and_does_not_change_profile_default
         .await
         .unwrap();
     assert_eq!(saved["chat_model_choice"], choice);
-    assert_eq!(saved["profiles"][0]["default_model"], "default-model");
+    assert!(
+        saved["profiles"][0].get("default_model").is_none(),
+        "{saved}"
+    );
     for invalid in [
         json!({"profile_id":"removed", "model":"chosen-model"}),
         json!({"profile_id":"local", "model":"  "}),
+        json!({"profile_id":"local", "model":null}),
+        json!({"profile_id":"local"}),
     ] {
         let response = client
             .patch(format!("{}/api/config", server.base))
@@ -324,7 +318,11 @@ async fn chat_model_choice_is_durable_shared_and_does_not_change_profile_default
             .send()
             .await
             .unwrap();
-        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response.status(),
+            reqwest::StatusCode::BAD_REQUEST,
+            "{invalid}"
+        );
     }
     server.stop().await;
     let restored = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
@@ -345,25 +343,22 @@ async fn chat_model_choice_is_durable_shared_and_does_not_change_profile_default
         .await
         .unwrap();
     assert_eq!(shared["chat_model_choice"], choice);
-    let default: Value = fresh_client
+    let unpicked = fresh_client
         .patch(format!("{}/api/config", reopened.base))
         .json(&json!({"chat_model_choice":{"profile_id":"local","model":null}}))
         .send()
         .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
         .unwrap();
-    assert_eq!(
-        default["chat_model_choice"],
-        json!({"profile_id":"local","model":null})
-    );
+    assert_eq!(unpicked.status(), reqwest::StatusCode::BAD_REQUEST);
+    assert!(unpicked
+        .text()
+        .await
+        .unwrap()
+        .contains("Choose a chat model"));
     let on_disk: Value =
         serde_json::to_value(AppConfig::load_from_path(&home.path().join("config.toml")).unwrap())
             .unwrap();
-    assert_eq!(on_disk["chat_model_choice"], default["chat_model_choice"]);
+    assert_eq!(on_disk["chat_model_choice"], choice);
     fresh_client
         .delete(format!("{}/api/profiles/local", reopened.base))
         .send()
@@ -382,7 +377,7 @@ async fn chat_model_choice_is_durable_shared_and_does_not_change_profile_default
     assert_eq!(cleared["chat_model_choice"], Value::Null);
     let artifact = Path::new(env!("CARGO_TARGET_TMPDIR")).join("chat_model_choice.json");
     std::fs::create_dir_all(artifact.parent().unwrap()).unwrap();
-    std::fs::write(artifact, serde_json::to_vec_pretty(&json!({"restoredChoice": shared["chat_model_choice"], "profileDefault": shared["profiles"][0]["default_model"], "defaultReset": on_disk["chat_model_choice"], "deletedProfileCleared": cleared["chat_model_choice"]})).unwrap()).unwrap();
+    std::fs::write(artifact, serde_json::to_vec_pretty(&json!({"restoredChoice": shared["chat_model_choice"], "keptAfterModellessPick": on_disk["chat_model_choice"], "deletedProfileCleared": cleared["chat_model_choice"]})).unwrap()).unwrap();
     reopened.stop().await;
 }
 
@@ -402,12 +397,11 @@ async fn runs_without_a_model_use_the_main_chat_pick_and_auto_needs_a_key() {
         profiles: vec![profile(
             "openai-chat",
             Provider::OpenAI,
-            "gpt-4.1-mini",
             format!("{openai_base}/v1"),
         )],
         chat_model_choice: Some(rushdino_common::config::ChatModelChoice {
             profile_id: "openai-chat".into(),
-            model: Some("gpt-4.1".into()),
+            model: "gpt-4.1".into(),
         }),
         ..Default::default()
     };
@@ -472,7 +466,7 @@ async fn runs_without_a_model_use_the_main_chat_pick_and_auto_needs_a_key() {
 
     client
         .patch(format!("{base}/api/config"))
-        .json(&json!({"chat_model_choice": {"profile_id": "openai-chat", "model": null}}))
+        .json(&json!({"chat_model_choice": {"profile_id": "openai-chat", "model": "gpt-4.1-mini"}}))
         .send()
         .await
         .unwrap()
@@ -487,9 +481,77 @@ async fn runs_without_a_model_use_the_main_chat_pick_and_auto_needs_a_key() {
         .error_for_status()
         .unwrap();
     let model = captured.lock().unwrap().last().unwrap()["model"].clone();
-    evidence.push(json!({"case": "after picking the profile default", "model": model}));
+    evidence.push(json!({"case": "after a new pick", "model": model}));
     assert_eq!(model, "gpt-4.1-mini");
 
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("main_chat_default_model.json");
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("main_chat_model_pick.json");
     std::fs::write(path, serde_json::to_vec_pretty(&evidence).unwrap()).unwrap();
+}
+
+/// A profile has no model of its own: a run on one Main chat never picked a model for names
+/// none, so it is refused with what to do, while the picked profile still runs.
+#[tokio::test]
+async fn a_run_on_a_profile_with_no_chat_model_asks_to_choose_one() {
+    let home = tempfile::tempdir().unwrap();
+    let captured: Captured = Arc::default();
+    let openai_base = serve(
+        Router::new()
+            .route("/v1/chat/completions", post(openai))
+            .with_state(captured.clone()),
+    )
+    .await;
+    let config = AppConfig {
+        profiles: vec![
+            profile("picked", Provider::OpenAI, format!("{openai_base}/v1")),
+            profile("unpicked", Provider::OpenAI, format!("{openai_base}/v1")),
+        ],
+        chat_model_choice: Some(support::chat_on("picked", "gpt-4.1")),
+        ..Default::default()
+    };
+    let mut credentials = CredentialsConfig::default();
+    for id in ["picked", "unpicked"] {
+        credentials.profiles.insert(
+            id.into(),
+            ProfileSecrets {
+                api_key: Some("fixture-only-key".into()),
+                ..Default::default()
+            },
+        );
+    }
+    let base = serve(support::build_test_app(home.path(), config, credentials).await).await;
+    let client = reqwest::Client::new();
+
+    let refused = client
+        .post(format!("{base}/api/chat"))
+        .json(&json!({"message": "hi", "profile_id": "unpicked"}))
+        .send()
+        .await
+        .unwrap();
+    let status = refused.status();
+    let body = refused.text().await.unwrap();
+    assert!(!status.is_success(), "{status}: {body}");
+    assert!(
+        body.contains("Choose a model for unpicked in chat first"),
+        "{body}"
+    );
+    assert!(
+        captured.lock().unwrap().is_empty(),
+        "nothing reached the provider"
+    );
+
+    let named = client
+        .post(format!("{base}/api/chat"))
+        .json(&json!({"message": "hi", "profile_id": "unpicked", "model": "gpt-4.1-mini"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        named.status().is_success(),
+        "{}",
+        named.text().await.unwrap()
+    );
+    assert_eq!(
+        captured.lock().unwrap().last().unwrap()["model"],
+        "gpt-4.1-mini"
+    );
 }

@@ -124,10 +124,7 @@ async fn new_projects_use_isolated_main_coordinator_sessions_without_pms() {
 async fn project_lifecycle_and_request_delivery_are_durable() {
     let mut evidence = Evidence::new("lifecycle", "project_pm::");
     let home = tempfile::tempdir().expect("disposable home");
-    let h = ToolHarness::start(home.path(), |config| {
-        config.profiles[0].default_model = "recorded".into();
-    })
-    .await;
+    let h = ToolHarness::start(home.path(), |_| {}).await;
 
     let (status, created) = h
         .api
@@ -1279,11 +1276,9 @@ async fn main_project_dispatch_inherits_the_parent_run_model_choice() {
     let mut evidence = Evidence::new("dispatch_model_choice", "project_pm::");
     let home = tempfile::tempdir().expect("disposable home");
     let h = ToolHarness::start(home.path(), |config| {
-        config.profiles[0].default_model = "recorded".into();
         let mut selected_profile = config.profiles[0].clone();
         selected_profile.id = "selected".into();
         selected_profile.name = "selected".into();
-        selected_profile.default_model = "parent-selected-model".into();
         config.profiles.push(selected_profile);
     })
     .await;
@@ -1392,45 +1387,11 @@ async fn project_main_workflow_rejects_a_tampered_run_binding() {
     assert_eq!(missing_status, StatusCode::NOT_FOUND, "{missing_project}");
     let marker = "PROJECT_MAIN_INVALID_BINDING";
     let barrier = h.llm.pause_request_containing(marker);
-    let input_schema = json!({
-        "type": "object",
-        "properties": {"topic": {"type": "string", "minLength": 1}},
-        "required": ["topic"],
-        "additionalProperties": false
-    });
-    let graph = json!({
-        "schemaVersion": 3,
-        "objective": "Write a short brief",
-        "criteria": ["The brief answers the supplied topic"],
-        "maxConcurrency": 1,
-        "input": {},
-        "nodes": [{
-            "id": "write_brief",
-            "capability": "agent",
-            "instructions": "Write a brief about the supplied topic.",
-            "dependsOn": [],
-            "inputs": [],
-            "outputs": [],
-            "inputSchema": input_schema.clone(),
-            "outputSchema": {"type": "string", "minLength": 1},
-            "timeoutSeconds": 60,
-            "maxAttempts": 1
-        }],
-        "edges": [{
-            "from": "__input",
-            "to": "write_brief",
-            "mappings": [{"fromPointer": "/topic", "toPointer": "/topic"}]
-        }]
-    });
+    // Templates are retired; reading one still goes through the Project run's
+    // Workflow authority, which is what this probes.
     let message = json!({
         "tool": "workflow",
-        "args": {
-            "action": "template_save",
-            "name": marker,
-            "expectedVersion": 0,
-            "graph": graph,
-            "inputSchema": input_schema
-        }
+        "args": {"action": "template_get", "templateId": marker, "version": 1}
     })
     .to_string();
     let run = h

@@ -108,6 +108,7 @@ impl RemoteCatalog {
                     })),
                     openrouter: Some(metadata),
                     is_free: None,
+                    released_at: None,
                 }
             })
             .collect();
