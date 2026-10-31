@@ -5,6 +5,8 @@ mod agent_run_prompt;
 pub mod agent_task_memory;
 pub mod audience;
 pub mod background_model;
+mod background_process_output;
+pub mod background_processes;
 pub mod background_scope;
 pub mod caller;
 pub mod code_checks;
@@ -25,6 +27,7 @@ pub mod engine_agent_tools;
 mod engine_agents;
 mod engine_assistant_runs;
 mod engine_background;
+pub mod engine_background_processes;
 pub mod engine_bootstrap;
 mod engine_chat;
 mod engine_command_tasks;
@@ -132,7 +135,8 @@ pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
     InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType, InputFormSection,
     InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult, InputRequestSpec,
-    InputRequestStatus, SharedSystemBroker, ShellExecRequest, ShellExecResult, SystemBroker,
+    InputRequestStatus, SharedSystemBroker, ShellExecRequest, ShellExecResult, ShellLaunch,
+    SystemBroker,
 };
 pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricRow, UsageMetricSnapshot, UsageMetricsStore};

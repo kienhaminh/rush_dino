@@ -56,7 +56,8 @@ const TEAM_CLI: &str = "\nRushDino itself is driven with the `rushdino` CLI in b
     image; it takes minutes, so set the bash call's timeoutSeconds. Add \
     `--json` to read results; `rushdino --help` lists the rest. In a code folder, `rushdino repo \
     map|symbol|status` outline the code, find definitions and uses, and show the git state. \
-    After changing code, run its checks \
+    Start servers and watchers with `rushdino process start --name <name> -- <command>` (never \
+    `&` in bash) and stop them when done. After changing code, run its checks \
     (`rushdino project checks` lists them) and report the work done only when they pass or you \
     explain the failure. Report a command done only when its \
     result succeeded.";

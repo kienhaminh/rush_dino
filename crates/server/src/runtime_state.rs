@@ -34,6 +34,8 @@ pub struct RuntimeState {
     pool: Arc<SqlitePool>,
     runtime: Arc<AgentRuntime>,
     system_broker: SharedSystemBroker,
+    /// Background processes agents started; they outlive engine swaps (ADR 0060).
+    background_processes: Arc<rushdino_agent::background_processes::BackgroundProcesses>,
     config_path: PathBuf,
     credentials_path: PathBuf,
     /// Runtime-only override for the agent's thinking level.
@@ -63,7 +65,12 @@ impl RuntimeState {
             credentials_path: paths.credentials.clone(),
             pool: pool.clone(),
         }));
+        let background_processes = rushdino_agent::background_processes::BackgroundProcesses::new(
+            initial_config.data_dir.join("background-processes"),
+        );
+        background_processes.watch_kill_switch(orchestration.safety.kill_switch.subscribe());
         Self {
+            background_processes,
             refresh_lock: tokio::sync::Mutex::new(()),
             orchestration,
             engine: Arc::new(ArcSwapOption::new(None)),
@@ -131,6 +138,12 @@ impl RuntimeState {
 
     pub(crate) fn agent_runtime(&self) -> Arc<AgentRuntime> {
         self.runtime.clone()
+    }
+
+    pub fn background_processes(
+        &self,
+    ) -> &Arc<rushdino_agent::background_processes::BackgroundProcesses> {
+        &self.background_processes
     }
 
     pub(crate) fn system_broker(&self) -> SharedSystemBroker {

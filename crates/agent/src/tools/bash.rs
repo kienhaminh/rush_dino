@@ -67,6 +67,11 @@ pub async fn workspace_only<F: Future>(future: F) -> F::Output {
     WORKSPACE_ONLY.scope((), future).await
 }
 
+/// Whether the running turn's shell is confined to its workspace (see `workspace_only`).
+pub fn writes_workspace_only() -> bool {
+    WORKSPACE_ONLY.try_with(|()| ()).is_ok()
+}
+
 pub struct ShellExecTool {
     timeout_secs: u64,
     broker: SharedSystemBroker,
@@ -92,7 +97,7 @@ impl ShellExecTool {
 
     /// The folders linked to the Project the running turn works for.
     async fn project_folders(&self) -> Vec<PathBuf> {
-        if WORKSPACE_ONLY.try_with(|()| ()).is_ok() {
+        if writes_workspace_only() {
             return Vec::new();
         }
         let Some(project_id) =
@@ -120,7 +125,9 @@ impl Tool for ShellExecTool {
         "Execute a bash command and return its output (exit status, stdout, stderr). \
          Use for shell operations, running tests, git commands, build tools, and system tasks. \
          The command starts in the workspace and can write only there, in temp directories and in \
-         package caches; it can read anywhere and use the network."
+         package caches; it can read anywhere and use the network. It runs to completion and its \
+         process group is killed when it ends: start servers and watchers with \
+         `rushdino process start`, never with `&` or `nohup`."
     }
 
     fn parameters(&self) -> Value {
@@ -153,6 +160,10 @@ impl Tool for ShellExecTool {
             .or_else(|| args.get("cmd"))
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("command is required".to_owned()))?;
+
+        if let Some(hint) = crate::background_processes::backgrounding_hint(command) {
+            return Err(AppError::Validation(hint));
+        }
 
         if references_sensitive_file(command) {
             return Err(AppError::Validation(

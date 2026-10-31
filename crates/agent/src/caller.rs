@@ -41,6 +41,13 @@ pub struct Caller {
     pub trace: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<String>,
+    /// The agent's own workspace, where its shell starts and may write; none means the runtime
+    /// home. A background process it starts is fenced the same way (ADR 0060).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    /// The shell writes only in the workspace, without the Project's linked folders (ADR 0056).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workspace_only: bool,
 }
 
 impl Caller {
@@ -57,6 +64,10 @@ impl Caller {
             .map(|root| (root.session_id, Some(root.conversation_id)))
             .unwrap_or_default();
         let turn = crate::tracing::scope::current();
+        let workspace = context
+            .workspace_override
+            .as_ref()
+            .map(|path| path.display().to_string());
         Some(Self {
             actor: context.actor_id,
             session: context.session_id,
@@ -69,6 +80,8 @@ impl Caller {
             depth: context.delegation_depth,
             trace: turn.as_ref().map(|turn| turn.trace_id.clone()),
             span: turn.map(|turn| turn.span_id.clone()),
+            workspace,
+            workspace_only: crate::tools::bash::writes_workspace_only(),
         })
     }
 

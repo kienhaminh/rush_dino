@@ -4,6 +4,7 @@ pub mod agent_team;
 pub mod agent_tools;
 mod agent_view;
 pub mod agents;
+pub mod background_processes;
 pub mod background_runs;
 pub mod chat;
 pub mod config;

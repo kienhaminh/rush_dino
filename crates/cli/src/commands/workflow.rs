@@ -79,16 +79,19 @@ pub async fn run(args: WorkflowArgs) -> Result<()> {
 
     match args.action {
         WorkflowAction::Catalog { json } => {
-            let action = super::processes::ProcessesAction::List { json };
-            return super::processes::run(super::processes::ProcessesArgs { action }).await;
+            let action = super::workflow_catalog::ProcessesAction::List { json };
+            return super::workflow_catalog::run(super::workflow_catalog::ProcessesArgs { action })
+                .await;
         }
         WorkflowAction::Create { file, json } => {
-            let action = super::processes::ProcessesAction::Create { file, json };
-            return super::processes::run(super::processes::ProcessesArgs { action }).await;
+            let action = super::workflow_catalog::ProcessesAction::Create { file, json };
+            return super::workflow_catalog::run(super::workflow_catalog::ProcessesArgs { action })
+                .await;
         }
         WorkflowAction::Update { id, file, json } => {
-            let action = super::processes::ProcessesAction::Update { id, file, json };
-            return super::processes::run(super::processes::ProcessesArgs { action }).await;
+            let action = super::workflow_catalog::ProcessesAction::Update { id, file, json };
+            return super::workflow_catalog::run(super::workflow_catalog::ProcessesArgs { action })
+                .await;
         }
         WorkflowAction::List { json: as_json } => {
             let data = client.get("/api/workflows").await?;

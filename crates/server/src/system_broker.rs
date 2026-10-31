@@ -5,7 +5,7 @@ use async_trait::async_trait;
 
 use rushdino_agent::{
     seatbelt, AgentRuntime, InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult,
-    SystemBroker,
+    ShellLaunch, SystemBroker,
 };
 use rushdino_common::{AppError, Result};
 
@@ -131,7 +131,7 @@ impl SystemBroker for LocalSystemBroker {
             None => Ok(false),
         }
     }
-    async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
+    async fn prepare_shell(&self, request: &ShellExecRequest) -> Result<ShellLaunch> {
         self.refuse_command_task(request.run_id.as_deref(), "bash")
             .await?;
         let workspace = request.workspace.canonicalize().map_err(|err| {
@@ -141,19 +141,17 @@ impl SystemBroker for LocalSystemBroker {
             ))
         })?;
         let cwd = resolve_cwd(request.host_cwd.as_deref(), &workspace)?;
-        let timeout = std::time::Duration::from_secs(request.timeout_secs);
-        let caller = request.caller.as_ref().map(|caller| caller.encode());
-        let env: Vec<(&str, &std::ffi::OsStr)> = caller
+        let env = request
+            .caller
             .iter()
             .map(|caller| {
                 (
-                    rushdino_agent::caller::CALLER_ENV,
-                    std::ffi::OsStr::new(caller),
+                    rushdino_agent::caller::CALLER_ENV.to_owned(),
+                    caller.encode(),
                 )
             })
             .collect();
-
-        if seatbelt::available() {
+        let fence = seatbelt::available().then(|| {
             let folders: Vec<PathBuf> = request
                 .writable
                 .iter()
@@ -161,9 +159,28 @@ impl SystemBroker for LocalSystemBroker {
                     crate::writable_folders::writable_folder(folder, &self.local_clis.home)
                 })
                 .collect();
-            let fence = seatbelt::Fence::for_workspace(&workspace, &request.runtime_home, &folders);
-            let output =
-                seatbelt::run_fenced(&request.command, &cwd, &fence, &env, timeout).await?;
+            seatbelt::Fence::for_workspace(&workspace, &request.runtime_home, &folders)
+        });
+        Ok(ShellLaunch {
+            workspace,
+            cwd,
+            fence,
+            env,
+        })
+    }
+
+    async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
+        let launch = self.prepare_shell(&request).await?;
+        let timeout = std::time::Duration::from_secs(request.timeout_secs);
+        let env: Vec<(&str, &std::ffi::OsStr)> = launch
+            .env
+            .iter()
+            .map(|(key, value)| (key.as_str(), std::ffi::OsStr::new(value)))
+            .collect();
+        let cwd = launch.cwd;
+
+        if let Some(fence) = &launch.fence {
+            let output = seatbelt::run_fenced(&request.command, &cwd, fence, &env, timeout).await?;
             if output.status == "timed out" {
                 return Err(AppError::Agent("shell_exec timed out".to_owned()));
             }
@@ -174,7 +191,7 @@ impl SystemBroker for LocalSystemBroker {
                      directories and package caches, and keeps the runtime's credentials and \
                      database closed. A refused write fails with \"Operation not permitted\". \
                      Tools that start their own sandbox, such as SwiftPM, need --disable-sandbox.",
-                    workspace.display()
+                    launch.workspace.display()
                 ));
             }
             return Ok(ShellExecResult {

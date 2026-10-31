@@ -119,6 +119,10 @@ impl crate::engine::AgentEngine {
 
     pub async fn reset_session(&self, id: &str) -> Result<()> {
         self.conversation.reset_conversation(id).await?;
+        self.process_launcher
+            .processes
+            .stop_conversation(id, crate::background_processes::reason::RESET)
+            .await;
         let cleared = self.runtime.delete_session_runs(id).await?;
         self.pending_assistant_runs.clear(&cleared).await;
         Ok(())

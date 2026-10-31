@@ -57,6 +57,9 @@ impl Tool for DangerGate {
             .or_else(|| args.get("cmd"))
             .and_then(Value::as_str)
             .unwrap_or_default();
+        if let Some(hint) = crate::background_processes::backgrounding_hint(command) {
+            return Err(rushdino_common::AppError::Validation(hint));
+        }
         let context = current_tool_execution_context();
         let agent = context.as_ref().map_or("main", |ctx| ctx.actor_id.as_str());
         let chat = context.as_ref().and_then(Chat::of);

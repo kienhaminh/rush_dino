@@ -110,6 +110,9 @@ An isolated conversation and tool execution context using a shared Agent definit
 **Agent run**:
 An isolated Agent session a Workflow script starts with `agent.run`: RushDino's own agent working on one task with the basic tools, writing only inside one workspace or Environment, on the Workflow's model (ADR 0056).
 
+**Background process**:
+A long-running shell command (a dev server, a watcher, a long test run) the server keeps after the `bash` call that started it, with `rushdino process start`: run like that agent's `bash` command, with bounded output to read and wait on, stopped on request, at the end of its lifetime, on the kill switch, a conversation reset or server stop (ADR 0060). Not a Workflow process execution (`exec.process`).
+
 **Run**:
 One tracked/traced execution: an agent request, delegation or Workflow run. This is the meaning used by runtime runs, `/api/runs` and Project Activity.
 

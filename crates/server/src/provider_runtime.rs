@@ -208,6 +208,7 @@ pub async fn refresh_runtime_from_disk(
                     safety: runtime.orchestration().safety.clone(),
                     capabilities: config.capabilities.clone(),
                     background: Some(Arc::new(runtime.background_choices())),
+                    background_processes: runtime.background_processes().clone(),
                 },
                 provider_kind_label(&resolved.provider_kind).to_owned(),
                 auth_method,

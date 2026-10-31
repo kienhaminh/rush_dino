@@ -9,7 +9,7 @@ pub mod health;
 pub mod images;
 pub mod init;
 pub mod kill_switch;
-pub mod processes;
+pub mod process;
 pub mod projects;
 pub mod release_updater;
 pub mod repo;
@@ -28,6 +28,7 @@ pub mod trial_cli;
 pub mod uninstall;
 pub mod upgrade;
 pub mod workflow;
+pub mod workflow_catalog;
 
 use colored::Colorize;
 use serde_json::Value;

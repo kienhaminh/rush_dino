@@ -36,6 +36,7 @@ Run these through the `bash` tool with `--json` for machine-readable output.
 | Create, rename or delete a project | `rushdino project create\|update\|delete ... --json` |
 | Find the checks that verify code in a folder | `rushdino project checks [--dir <path>] --json` |
 | Outline a code folder, find a symbol, see git state | `rushdino repo map [--query <words>] --json` / `rushdino repo symbol <name> --refs --json` / `rushdino repo status --json` |
+| Run a dev server, watcher or long test in the background | `rushdino process start --name <n> -- <command>`, then `process wait <n> --for-output <regex>`, `process logs <n>`, `process stop <n>` |
 | Install / remove a skill | `rushdino skill install --name <n> --description <d> --file <path>` / `rushdino skill remove <n>` |
 | Read / change a setting | `rushdino config get <key>` / `rushdino config set <key> <value>` |
 | Check or stop a run | `rushdino run list --json` / `rushdino run wait <id> --json` / `rushdino run abort <id>` |
@@ -134,6 +135,24 @@ rushdino repo diff [<path>] [--staged] [--dir <path>] [--json]
 - `repo symbol` returns `definitions` and, with `--refs`, `references` (whole-word uses, definitions excluded, at most 200 of `referencesTotal`), each `{path, line, text}`; definitions add `kind` and `parent`. `Type::method` or `Type.method` narrows definitions to that type.
 - `repo status` returns `branch` (null when detached), `head`, `upstream`, `ahead`, `behind`, `staged`, `unstaged`, `untracked`, `conflicted` (each `{total, files: [{path, status, from?}]}`, 50 listed), `stagedStat` and `unstagedStat` (`{files, insertions, deletions, perFile}`) and `recentCommits` (`{hash, author, date, subject}`, 10). Paths are relative to `root`, the repository's top folder.
 - `repo diff` returns the unstaged diff (staged with `--staged`) of the repository or one path (relative to `--dir`; an untracked file shows as added) as `text`, cut at 64 KB with `truncated`.
+
+### Background processes
+
+A command that must keep running after the `bash` call (a dev server, a watcher, a long test run) goes to the server, never `&`, `nohup` or `disown` in `bash` (refused with a pointer here). It runs in your workspace under the same fence and risk check as your `bash`, and stops after 4 hours, when your conversation is reset, on the kill switch or when the server stops.
+
+```
+rushdino process start [--dir <path>] [--name <name>] [--max-lifetime <secs>] [--json] -- <command…>
+rushdino process list [--json]
+rushdino process status <id|name> [--json]
+rushdino process logs <id|name> [--tail N] [--since <cursor>] [--follow-for <secs>] [--grep <regex>] [--stream stdout|stderr] [--json]
+rushdino process wait <id|name> [--for-output <regex>] [--timeout <secs>] [--since <cursor>] [--json]
+rushdino process stop <id|name> [--json]
+```
+
+- `start` runs in `--dir` (default: the current directory); one word after `--` is run as a shell line (`-- 'cd web && npm run dev'`), several are quoted. It returns `{id, name, command, cwd, fenced, state, pid, startedAt, expiresAt, owner, cursor}`; `state` is `running`, `exited` (`exitCode`) or `killed` (`stopReason`: `stopped`, `kill_switch`, `lifetime`, `conversation_reset`, `server_shutdown`, `signal`). A name is unique among your running processes.
+- `logs` returns `lines` (`{seq, stream, text}`), `next` (pass as `--since` to read on), `dropped` (asked-for lines the 2 MB / 20,000-line buffer already dropped) and `truncated` (more than one read's 500 lines or 64 KB after `next`). Without `--tail` or `--since` it returns the last 100 lines; `--follow-for` waits that long for new output first.
+- `wait` returns `outcome`: `matched` (with `line`), `exited` or `timed_out`, plus the last 20 lines in `tail` when nothing matched; it exits 1 unless it matched (or, without `--for-output`, the process ended). It searches all kept output, so a line printed before the call still matches.
+- `stop` sends SIGTERM to the process group and SIGKILL after 5 seconds. You see and stop only your own processes and your Project's.
 
 ### Skills
 

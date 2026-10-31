@@ -85,6 +85,28 @@ pub fn plain(command: &str) -> bool {
     })
 }
 
+/// Whether `command` is one plain `rushdino process <action> ...` call: the server judges the
+/// command a `process start` runs as it would judge the same command in `bash`, so the call
+/// itself needs no judging (ADR 0060). Anything chained, substituted or redirected is not one.
+pub fn background_process_control(command: &str) -> bool {
+    if ["$(", "`", "<(", ">("]
+        .iter()
+        .any(|text| command.contains(text))
+    {
+        return false;
+    }
+    let segments = parse(command);
+    let [segment] = segments.as_slice() else {
+        return false;
+    };
+    let words = &segment.words;
+    words.len() >= 3
+        && words[0] == "rushdino"
+        && matches!(words[1].as_str(), "process" | "processes")
+        && !command.trim_end().ends_with('&')
+        && !words.iter().any(|word| word.contains(['<', '>']))
+}
+
 fn read_only(name: &str, args: &[&str]) -> bool {
     let short = |flag: char| {
         args.iter()

@@ -104,6 +104,15 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **git commands have no timeout,** so `repo status` on a very large or networked repository waits as long as git does.
 - **Nothing reminds an agent to use the repo commands when it is reading file after file;** only the prompt line and the skills mention them.
 
+## Background processes (ADR 0060)
+
+- **The caller header widens what it describes.** It now carries the agent's workspace, and a shell that rewrites it starts a process fenced to another folder; dropping it starts an unconfined, unjudged process as the operator. A per-run token in `RUSHDINO_CALLER` would close this with the gap under Agent runs.
+- **A crashed server's leftovers are reaped only while their shell still runs;** a group whose leader already exited is not verified and keeps running.
+- **Processes have no idle timeout and no UI;** only their lifetime, a stop, a reset, the kill switch or a server stop ends them, and the operator sees them only through `rushdino process`.
+- **Output lives only in memory;** it is gone when the server stops, and nothing is traced as a span.
+- **A delegate's process outlives its delegation** until its lifetime ends or the root conversation is reset.
+- **The `&` hint reads the command's text:** a trailing `&` or `nohup` inside a script `bash` runs is not seen.
+
 ## Agent runs
 
 - **Some former tool actions have an HTTP route but no CLI command** (ADR 0045): Workflow nodes, attempts, events (`/api/workflows/:id/nodes`, `.../nodes/:node_id/attempts`, `.../events`), start, revise and delete; cron update; Task update; agent resume.

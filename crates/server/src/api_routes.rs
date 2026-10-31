@@ -210,6 +210,22 @@ api_routes! {
     "/api/agents/:id/files/:filename" {
         PATCH routes::agents::update_agent_file => "Edit an agent workspace file",
     }
+    "/api/background-processes" {
+        GET routes::background_processes::list => "List the background processes the caller sees",
+        POST routes::background_processes::start => "Start a background process as the caller",
+    }
+    "/api/background-processes/:id" {
+        GET routes::background_processes::get => "Get a background process",
+    }
+    "/api/background-processes/:id/logs" {
+        GET routes::background_processes::logs => "Read a background process's output",
+    }
+    "/api/background-processes/:id/wait" {
+        POST routes::background_processes::wait => "Wait for a background process's output line or exit",
+    }
+    "/api/background-processes/:id/stop" {
+        POST routes::background_processes::stop => "Stop a background process and its process group",
+    }
     "/api/environments" {
         GET routes::environments::list_environments => "List runnable environments",
         POST routes::environments::create_environment => "Create a project environment and start it",

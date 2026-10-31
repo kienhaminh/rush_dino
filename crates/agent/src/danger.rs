@@ -8,7 +8,7 @@ use std::{
 
 use chrono::Utc;
 use rushdino_common::{error::RefusalKind, jev::JevClient, AppError, Result};
-use rushdino_security::shell_danger::{dangerous, plain};
+use rushdino_security::shell_danger::{background_process_control, dangerous, plain};
 use uuid::Uuid;
 
 use crate::{
@@ -129,7 +129,8 @@ impl Guard {
         workspace: Option<&Path>,
     ) -> Result<()> {
         let flagged = dangerous(command);
-        if flagged.is_none() && plain(command) {
+        // The server judges the command a background process runs when it starts (ADR 0060).
+        if (flagged.is_none() && plain(command)) || background_process_control(command) {
             return Ok(());
         }
         let reason = if self.sandbox {

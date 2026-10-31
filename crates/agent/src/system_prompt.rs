@@ -129,6 +129,9 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     {
         lines.push(REPO_CONTEXT.to_owned());
         lines.push(VERIFY_CODE.to_owned());
+        if tools.iter().any(|tool| tool.name == "bash") {
+            lines.push(BACKGROUND_PROCESSES.to_owned());
+        }
     }
     if tools.iter().any(|tool| tool.name == "delegate") {
         lines.push("Before sending Project work, delegating to a teammate or changing the team, load the team-coordination skill.".to_owned());
@@ -160,6 +163,9 @@ const REPO_CONTEXT: &str = "In a code folder, `rushdino repo map [--query <words
 
 /// The completion rule for code changes (ADR 0058); the `implement` skill has the detail.
 const VERIFY_CODE: &str = "After changing code, run its checks (`rushdino project checks` lists them) and report the work done only when they pass or you explain the failure.";
+
+/// Long-running commands (ADR 0060); the `implement` skill has the detail.
+const BACKGROUND_PROCESSES: &str = "Start dev servers, watchers and other long-running commands with `rushdino process start --name <name> -- <command>`, never with `&` or `nohup` in bash, and stop what you started when done.";
 
 pub(crate) const DESTRUCTIVE_DATA_CONFIRMATION: &str = "Before deleting files or data, or overwriting or moving onto content the user did not ask to change (such as another file that already exists), name the exact paths in chat and wait for the user's yes, even when they asked for it in general terms; an approval safeguard is a backstop, not the question. Their plain yes is the confirmation: then act. A clear request that loses nothing they want, such as editing or adding to a file the way they asked or renaming it to a name not yet taken, is already their go-ahead: do it without asking first. Prefer recoverable actions. Deleting a Project means `rushdino project delete`, which permanently deletes its RushDino records (Tasks, Library index, Specs); deleting a Project folder means `rushdino project folder unlink`, which only unlinks it. Files in linked folders stay on disk either way. Delete files from disk only when the user explicitly says to delete them from the machine or disk.";
 

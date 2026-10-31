@@ -129,6 +129,29 @@ async fn shell_exec_accepts_bounded_long_checks_and_rejects_invalid_deadlines_be
     }
 }
 
+#[tokio::test]
+async fn a_backgrounded_command_is_refused_with_a_hint_and_never_runs() {
+    let broker = Arc::new(MockBroker::default());
+    let library = Arc::new(crate::library::Library::new(
+        sqlx::SqlitePool::connect_lazy("sqlite::memory:").expect("lazy pool"),
+        PathBuf::from("/tmp/home"),
+        None,
+    ));
+    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"), library);
+    for command in ["npm run dev &", "nohup python -m http.server"] {
+        let error = tool
+            .execute(json!({ "command": command }))
+            .await
+            .expect_err("backgrounded command admitted")
+            .to_string();
+        assert!(error.contains("rushdino process start"), "{error}");
+        assert!(broker.last_request.lock().unwrap().is_none());
+    }
+    tool.execute(json!({"command": "cargo build && cargo test"}))
+        .await
+        .expect("a chained command runs");
+}
+
 #[test]
 fn env_files_are_sensitive_but_environ_is_not() {
     for command in [

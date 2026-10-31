@@ -114,6 +114,7 @@ pub struct AgentEngine {
     pub(crate) trials_dir: std::path::PathBuf,
     pub(crate) background: crate::background_model::BackgroundModels,
     pub(crate) images: Arc<crate::images::ImageGenerator>,
+    pub(crate) process_launcher: Arc<crate::engine_background_processes::ProcessLauncher>,
     inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
     inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
 }
@@ -311,6 +312,7 @@ impl AgentEngine {
             trials_dir,
             background,
             images: deps.images,
+            process_launcher: deps.process_launcher,
         })
     }
 

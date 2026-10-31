@@ -54,6 +54,8 @@ pub struct EngineBuildInput {
     pub safety: Arc<crate::safety::Safety>,
     pub capabilities: rushdino_common::config::CapabilitiesConfig,
     pub background: Option<Arc<dyn crate::background_model::BackgroundProviderSource>>,
+    /// The server's background processes; they outlive the engine (ADR 0060).
+    pub background_processes: Arc<crate::background_processes::BackgroundProcesses>,
 }
 
 pub struct EngineDeps {
@@ -79,6 +81,7 @@ pub struct EngineDeps {
     pub project_requests: Arc<crate::project_requests::ProjectRequests>,
     pub studio_actions: Arc<crate::studios::actions::StudioActionGate>,
     pub images: Arc<crate::images::ImageGenerator>,
+    pub(crate) process_launcher: Arc<crate::engine_background_processes::ProcessLauncher>,
 }
 
 pub fn build_engine_deps(
@@ -104,6 +107,7 @@ pub fn build_engine_deps(
         safety,
         capabilities,
         background: _,
+        background_processes,
     } = input;
     let usage_store = Arc::new(ServiceUsageStore::new(pool.clone()));
     let jev = jev.map(|client| Arc::new((*client).clone().with_usage_store(usage_store.clone())));
@@ -304,6 +308,14 @@ pub fn build_engine_deps(
             .with_tool_metrics(tool_metrics.clone())
     });
 
+    let process_launcher = Arc::new(crate::engine_background_processes::ProcessLauncher {
+        processes: background_processes,
+        guard,
+        library,
+        broker: system_broker.clone(),
+        home: home_dir.clone(),
+        safety,
+    });
     Ok(EngineDeps {
         pool: pool.clone(),
         conversation,
@@ -327,5 +339,6 @@ pub fn build_engine_deps(
         project_requests,
         studio_actions,
         images,
+        process_launcher,
     })
 }

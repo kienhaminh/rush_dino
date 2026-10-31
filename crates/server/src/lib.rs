@@ -227,6 +227,7 @@ pub async fn run_server() -> Result<()> {
         None => api.await,
     };
     state.environments.stop_all().await;
+    state.runtime.background_processes().shutdown().await;
     served.map_err(|e| AppError::Agent(format!("server error: {e}")))
 }
 

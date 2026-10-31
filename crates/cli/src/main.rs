@@ -92,6 +92,9 @@ enum Command {
     Cron(commands::cron::CronArgs),
     /// Run a project branch in its own worktree and reach it at a *.localhost URL
     Env(commands::env::EnvArgs),
+    /// Background processes: start, list, status, logs, wait for output and stop
+    #[command(alias = "processes")]
+    Process(commands::process::ProcessArgs),
     /// Read or change one config.toml value on the running server
     Config(commands::config::ConfigArgs),
     /// Halt or resume all autonomous work; works while the server is down
@@ -148,6 +151,7 @@ async fn run() -> Result<()> {
         Command::Run(args) => commands::runs::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
         Command::Env(args) => commands::env::run(args).await,
+        Command::Process(args) => commands::process::run(args).await,
         Command::Config(args) => commands::config::run(args).await,
         Command::KillSwitch(args) => commands::kill_switch::run(args).await,
     }

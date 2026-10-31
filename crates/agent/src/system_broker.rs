@@ -25,6 +25,16 @@ pub struct ShellExecRequest {
     pub caller: Option<crate::caller::Caller>,
 }
 
+/// How a shell command of a `ShellExecRequest` starts: its resolved directory, the fence it runs
+/// in (none where the fence is unavailable) and the environment it adds.
+#[derive(Debug, Clone)]
+pub struct ShellLaunch {
+    pub workspace: PathBuf,
+    pub cwd: PathBuf,
+    pub fence: Option<crate::seatbelt::Fence>,
+    pub env: Vec<(String, String)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellExecResult {
     pub exit_status: String,
@@ -199,6 +209,13 @@ pub struct ImageGenerationRequest {
 #[async_trait]
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
+    /// Resolves where and how `request`'s command would start, with the same refusals, directory
+    /// and fence as `execute_shell`, without running it.
+    async fn prepare_shell(&self, _request: &ShellExecRequest) -> Result<ShellLaunch> {
+        Err(rushdino_common::AppError::Agent(
+            "background processes are unavailable through this broker".to_owned(),
+        ))
+    }
     async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult>;
     async fn discard_run_decisions(&self, _run_id: &str) -> Result<()> {
         Ok(())
