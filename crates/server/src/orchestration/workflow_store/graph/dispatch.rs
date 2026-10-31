@@ -6,6 +6,14 @@ use std::collections::{HashMap, HashSet};
 
 impl WorkflowStore {
     pub(crate) async fn graph_expire(&self) -> Result<(), StoreError> {
+        // A read first: the write lock is taken only when a deadline has passed.
+        let due: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE state IN ('queued','executing','waiting_for_input') AND paused_at IS NULL AND deadline_at<=?)")
+            .bind(now_rfc3339_millis())
+            .fetch_one(&self.pool)
+            .await?;
+        if !due {
+            return Ok(());
+        }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let rows:Vec<(String,String)>=sqlx::query_as("SELECT w.owner_id,w.work_id FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.state IN ('queued','executing','waiting_for_input') AND w.paused_at IS NULL AND w.deadline_at<=? LIMIT 64").bind(now_rfc3339_millis()).fetch_all(&mut *tx).await?;
         for (owner, work) in rows {
@@ -73,6 +81,13 @@ impl WorkflowStore {
         preparing: &HashSet<String>,
         schema_version: Option<u32>,
     ) -> Result<Option<GraphCandidate>, StoreError> {
+        let executing: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE state='executing')")
+                .fetch_one(&self.pool)
+                .await?;
+        if !executing {
+            return Ok(None);
+        }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let works=sqlx::query("SELECT w.* FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.state='executing' ORDER BY w.updated_at,w.work_id").fetch_all(&mut *tx).await?;
         for work in works {

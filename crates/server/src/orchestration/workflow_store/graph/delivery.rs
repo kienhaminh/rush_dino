@@ -42,6 +42,13 @@ impl WorkflowStore {
         reports: Option<&std::collections::HashMap<String, WorkflowReport>>,
     ) -> Result<(Vec<Value>, Vec<ReportRequest>), StoreError> {
         let mut requests = Vec::new();
+        // A read first: the write lock is taken only when a settled state awaits delivery.
+        let undelivered: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM work_events e JOIN works w ON w.work_id=e.work_id WHERE w.reason <> 'deleted' AND e.event_type='workflow_state' AND json_extract(e.payload_json,'$.state') IN ('completed','failed','cancelled','unknown','waiting_for_input') AND NOT EXISTS (SELECT 1 FROM workflow_result_messages d WHERE d.work_id=e.work_id AND d.event_cursor=e.cursor))")
+            .fetch_one(&self.pool)
+            .await?;
+        if !undelivered {
+            return Ok((Vec::new(), requests));
+        }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let rows=sqlx::query("SELECT e.work_id,e.cursor,e.payload_json,e.created_at AS event_created_at,w.conversation_id,g.revision_id,g.graph_json,json_extract(g.graph_json,'$.objective') AS objective FROM work_events e JOIN works w ON w.work_id=e.work_id JOIN conversations c ON c.id=w.conversation_id JOIN workflow_revisions g ON g.revision_id=json_extract(e.payload_json,'$.revisionId') WHERE w.reason <> 'deleted' AND e.event_type='workflow_state' AND json_extract(e.payload_json,'$.state') IN ('completed','failed','cancelled','unknown','waiting_for_input') AND NOT EXISTS (SELECT 1 FROM workflow_result_messages d WHERE d.work_id=e.work_id AND d.event_cursor=e.cursor) ORDER BY e.created_at,e.cursor LIMIT 100").fetch_all(&mut *tx).await?;
         let mut frames = Vec::new();
