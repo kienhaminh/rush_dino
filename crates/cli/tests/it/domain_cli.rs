@@ -47,7 +47,16 @@ async fn rushdino(home: &Path, args: &[&str], stdin: Option<&str>) -> Call {
 }
 
 fn run(home: &Path, args: &[String], stdin: Option<String>) -> Call {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rushdino"))
+    run_as(home, args, stdin, None)
+}
+
+/// Runs the CLI as an agent's shell would, with `RUSHDINO_CALLER` set when `caller` is given.
+fn run_as(home: &Path, args: &[String], stdin: Option<String>, caller: Option<&str>) -> Call {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rushdino"));
+    if let Some(caller) = caller {
+        command.env("RUSHDINO_CALLER", caller);
+    }
+    let mut child = command
         .env("RUSHDINO_HOME", home)
         .args(args)
         .stdin(Stdio::piped())
@@ -345,6 +354,37 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
         "--json"
     ]);
     assert!(!library.stdout.trim().is_empty());
+    // From a teammate's shell, `agent message` sends as that teammate (ADR 0045).
+    call!(&[
+        "agent",
+        "create",
+        "--name",
+        "probe",
+        "--description",
+        "probe",
+        "--tools",
+        "read, bash",
+        "--json"
+    ]);
+    let caller = r#"{"actor":"probe","conversation":"desktop"}"#;
+    let message = ["agent", "message", "probe", "--message", "Rows are clean."].map(str::to_owned);
+    let home_path = home.to_path_buf();
+    let sent =
+        tokio::task::spawn_blocking(move || run_as(&home_path, &message, None, Some(caller)))
+            .await
+            .expect("run rushdino");
+    assert_eq!(sent.code, 0, "{}", sent.stderr);
+    assert!(sent.stdout.contains("to probe"), "{}", sent.stdout);
+    let pool = rushdino_common::db::init_pool(&home.join("data.db"))
+        .await
+        .expect("open pool");
+    let (from, queue): (String, String) =
+        sqlx::query_as("SELECT from_agent, queue_key FROM agent_messages WHERE to_agent = 'probe'")
+            .fetch_one(&pool)
+            .await
+            .expect("sent message");
+    assert_eq!((from.as_str(), queue.as_str()), ("probe", "probe@desktop"));
+    pool.close().await;
     // `project` is shared: catalog actions answer with an envelope, the rest are domain commands.
     let renamed = call!(&["project", "update", &runs_id, "--name", "Runs2", "--json"]).json();
     assert!(renamed.is_object(), "{renamed}");

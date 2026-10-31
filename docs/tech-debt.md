@@ -90,6 +90,7 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 ## Agent runs
 
 - **Main's basic harness has no CLI for Studios** (ADR 0045): building or acting on a Studio still needs `agent.tool_scope = "full"`.
+- **A team agent's CLI call runs with operator authority** (ADR 0045): the caller header only attributes it, so a teammate's `bash` can run any `rushdino` command the operator could; only the danger detector stands in front of destructive ones. Also, with `security.hmac_auth_enabled` on, the CLI cannot sign requests from inside the macOS fence, which keeps `credentials.toml` closed; a per-run token in `RUSHDINO_CALLER` would fix both.
 - **Main writes `IDENTITY.md` and `SOUL.md` with `write`**, which skips the size check `memory_write` applies; an oversized file is only cut in the prompt.
 - **Most integration suites run Main in the full tool scope** through the test support builders; only `basic_harness` covers the default.
 - **The web chat poll still returns the whole message history every second** while a run is active; add a `since` cursor or push updates.

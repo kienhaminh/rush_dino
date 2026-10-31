@@ -681,3 +681,74 @@ async fn team_activity_excludes_internal_project_coordination_but_keeps_teammate
     pool.close().await;
     let _ = std::fs::remove_dir_all(home);
 }
+
+/// `rushdino agent message` from a teammate's shell (ADR 0045): the forwarded caller header
+/// makes the server send as that teammate, queued under the conversation it works for, and an
+/// unreadable header falls back to Main.
+#[tokio::test]
+async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
+    let home = std::env::temp_dir().join(format!("rushdino-team-cli-{}", uuid::Uuid::new_v4()));
+    let app = create_test_app(&home).await;
+    for name in ["cli sender", "cli receiver"] {
+        let (status, created) = send_json(
+            &app,
+            Method::POST,
+            "/api/agents",
+            json!({"name": name, "description": "probe", "systemPrompt": "Probe.",
+                   "tools": "read, bash", "inboxEnabled": false}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+    }
+    let caller = rushdino_agent::caller::Caller {
+        actor: "cli-sender".into(),
+        conversation: Some("desktop".into()),
+        ..Default::default()
+    };
+    let send = |header: String| {
+        let app = app.clone();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri("/api/agent-tools/inbox")
+                        .header("content-type", "application/json")
+                        .header(rushdino_agent::caller::CALLER_HEADER, header)
+                        .body(Body::from(
+                            json!({"args": {"action": "send", "to": "cli-receiver",
+                                            "content": "Rows are clean."}})
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        }
+    };
+    let (status, body) = send(caller.encode()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("cli-receiver"), "{body}");
+    let (status, body) = send("not json".into()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let pool = db::init_pool(&home.join("data.db")).await.unwrap();
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT from_agent, queue_key FROM agent_messages WHERE to_agent = 'cli-receiver' ORDER BY created_at",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].0, "cli-sender");
+    assert_eq!(rows[0].1, "cli-receiver@desktop");
+    assert_eq!(
+        rows[1],
+        ("main".to_owned(), "cli-receiver@desktop".to_owned())
+    );
+    pool.close().await;
+    let _ = std::fs::remove_dir_all(home);
+}

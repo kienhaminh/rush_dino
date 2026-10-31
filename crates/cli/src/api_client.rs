@@ -131,6 +131,10 @@ impl ApiClient {
         let url = format!("{}{}", self.base_url, path);
         let bytes = body.as_deref().unwrap_or_default();
         let mut request = self.client.request(method.clone(), &url);
+        // An agent's shell names the agent, so the server attributes the command to it.
+        if let Ok(caller) = std::env::var(rushdino_agent::caller::CALLER_ENV) {
+            request = request.header(rushdino_agent::caller::CALLER_HEADER, caller);
+        }
         if let Some(secret) = &self.signing_secret {
             let now = rushdino_common::time::unix_secs();
             let nonce = format!("{:032x}", rand::rng().random::<u128>());

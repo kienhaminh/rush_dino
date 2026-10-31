@@ -1,5 +1,6 @@
-//! Recall commands: `rushdino session search`, `memory search` and `knowledge search` run
-//! the history, memory and library tools as trusted Main.
+//! Commands that run an agent tool on the server: `rushdino session search`, `memory search`,
+//! `memory ask`, `knowledge search` and `agent message|inbox`. From an agent's shell they run as
+//! that agent; otherwise as trusted Main.
 use clap::Subcommand;
 use colored::Colorize;
 use serde_json::json;
@@ -22,6 +23,12 @@ pub enum MemoryAction {
         query: String,
         #[arg(long, default_value_t = 10)]
         limit: u32,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask Main a question; answered from Memory, or put to the user from a chat run
+    Ask {
+        question: String,
         #[arg(long)]
         json: bool,
     },
@@ -49,14 +56,20 @@ pub enum KnowledgeAction {
 }
 
 pub async fn memory(args: MemoryArgs) -> Result<()> {
-    let MemoryAction::Search { query, limit, json } = args.action;
-    search(
-        "memory",
-        json!({"query": query, "maxResults": limit}),
-        None,
-        json,
-    )
-    .await
+    match args.action {
+        MemoryAction::Search { query, limit, json } => {
+            agent_tool(
+                "memory",
+                json!({"query": query, "maxResults": limit}),
+                None,
+                json,
+            )
+            .await
+        }
+        MemoryAction::Ask { question, json } => {
+            agent_tool("ask", json!({"question": question}), None, json).await
+        }
+    }
 }
 
 pub async fn knowledge(args: KnowledgeArgs) -> Result<()> {
@@ -66,7 +79,7 @@ pub async fn knowledge(args: KnowledgeArgs) -> Result<()> {
         limit,
         json,
     } = args.action;
-    search(
+    agent_tool(
         "library",
         json!({"query": query, "limit": limit.min(50)}),
         Some(project),
@@ -77,7 +90,7 @@ pub async fn knowledge(args: KnowledgeArgs) -> Result<()> {
 
 /// Searches past conversations, optionally within one project.
 pub async fn history(query: String, project: Option<String>, limit: u32, json: bool) -> Result<()> {
-    search(
+    agent_tool(
         "history",
         json!({"action": "search", "query": query, "limit": limit.min(30)}),
         project,
@@ -86,7 +99,7 @@ pub async fn history(query: String, project: Option<String>, limit: u32, json: b
     .await
 }
 
-async fn search(
+pub(super) async fn agent_tool(
     kind: &str,
     tool_args: serde_json::Value,
     project: Option<String>,
@@ -94,12 +107,16 @@ async fn search(
 ) -> Result<()> {
     let data = client()?
         .post(
-            &format!("/api/search/{kind}"),
+            &format!("/api/agent-tools/{kind}"),
             json!({"args": tool_args, "projectId": project}),
         )
         .await?;
     if json {
         return print_json(&data);
+    }
+    if let Some(text) = data.as_str() {
+        println!("{text}");
+        return Ok(());
     }
     if data.is_null() || data.as_array().is_some_and(Vec::is_empty) {
         println!("{} Nothing found.", "i".yellow());

@@ -180,6 +180,16 @@ impl SystemBroker for LocalSystemBroker {
         })?;
         let cwd = resolve_cwd(request.host_cwd.as_deref(), &workspace)?;
         let timeout = std::time::Duration::from_secs(request.timeout_secs);
+        let caller = request.caller.as_ref().map(|caller| caller.encode());
+        let env: Vec<(&str, &std::ffi::OsStr)> = caller
+            .iter()
+            .map(|caller| {
+                (
+                    rushdino_agent::caller::CALLER_ENV,
+                    std::ffi::OsStr::new(caller),
+                )
+            })
+            .collect();
 
         if seatbelt::available() {
             let folders: Vec<PathBuf> = request
@@ -190,7 +200,8 @@ impl SystemBroker for LocalSystemBroker {
                 })
                 .collect();
             let fence = seatbelt::Fence::for_workspace(&workspace, &request.runtime_home, &folders);
-            let output = seatbelt::run_fenced(&request.command, &cwd, &fence, timeout).await?;
+            let output =
+                seatbelt::run_fenced(&request.command, &cwd, &fence, &env, timeout).await?;
             if output.status == "timed out" {
                 return Err(AppError::Agent("shell_exec timed out".to_owned()));
             }
@@ -213,7 +224,7 @@ impl SystemBroker for LocalSystemBroker {
             });
         }
 
-        let output = seatbelt::run_unconfined(&request.command, &cwd, timeout).await?;
+        let output = seatbelt::run_unconfined(&request.command, &cwd, &env, timeout).await?;
         if output.status == "timed out" {
             return Err(AppError::Agent("shell_exec timed out".to_owned()));
         }

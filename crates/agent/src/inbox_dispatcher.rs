@@ -398,6 +398,7 @@ impl InboxDispatcher {
             epoch.require_agent_prompt(agent_name)?,
             &agent_workspace,
             &tool_names,
+            scoped_ctx.discovers_tools(),
             &[
                 (
                     "Your Task History",

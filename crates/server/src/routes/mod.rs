@@ -1,6 +1,7 @@
 pub mod agent_progress;
 mod agent_runtime_view;
 pub mod agent_team;
+pub mod agent_tools;
 mod agent_view;
 pub mod agents;
 pub mod background_runs;
@@ -39,7 +40,6 @@ pub mod projects;
 pub mod promotions;
 pub mod providers;
 pub mod runs;
-pub mod search;
 pub mod sessions;
 pub mod skills;
 pub mod soul_memory;

@@ -33,6 +33,8 @@ If the server is not running, commands exit non-zero with a clear error on stder
 |---------|---------|---------|
 | `rushdino agent list [--json]` | List all available agents | `rushdino agent list --json` |
 | `rushdino agent get <id> [--json]` | Get details for a specific agent | `rushdino agent get agent-id --json` |
+| `rushdino agent message <to> --message <text>` | Message a teammate's inbox as the agent running the command (Main from a terminal) | `rushdino agent message stego --message "Sources for the price page?"` |
+| `rushdino agent inbox [--json]` | Read and mark the calling agent's unread messages | `rushdino agent inbox --json` |
 
 ---
 
@@ -77,6 +79,7 @@ Create and start durable Workflows through the `workflow` tool; the CLI is for i
 | `rushdino project spec list\|get --project <id> [<slug>]` | A project's Specs | `rushdino project spec list --project p1 --json` |
 | `rushdino session search <query> [--project <id>]` | Search past conversations | `rushdino session search "pricing decision" --json` |
 | `rushdino memory search <query>` | Search memory files and Observations | `rushdino memory search oolong --json` |
+| `rushdino memory ask <question>` | A teammate asks Main: answered from Memory, or put to the user from a chat run | `rushdino memory ask "Which currency does pricing use?" --json` |
 | `rushdino knowledge search <query> --project <id>` | Search a project's library | `rushdino knowledge search pricing --project p1 --json` |
 
 - A server error exits 1 with the error on stderr.

@@ -406,6 +406,7 @@ pub fn build_engine_deps(
         ));
         registry.set_disabled(capabilities.disabled_tools);
         SessionToolContext::with_external(registry.enabled_tools(), registry.clone())
+            .with_basic_team(config.tool_scope == rushdino_common::config::ToolScope::Basic)
             .with_jev(jev.clone())
             .with_tool_metrics(tool_metrics.clone())
     });

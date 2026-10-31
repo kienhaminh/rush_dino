@@ -8,6 +8,7 @@ pub(crate) fn agent_run_messages(
     agent_prompt: &str,
     workspace: &Path,
     tool_names: &[String],
+    discovers_tools: bool,
     context: &[(&str, Option<String>)],
 ) -> Vec<Message> {
     let mut environment = format!(
@@ -17,11 +18,22 @@ pub(crate) fn agent_run_messages(
     );
     if !tool_names.is_empty() {
         environment.push_str(&format!(
-            "\n\n## Available Tools\nYour tool scope is: {}.\n\
-             Use tool_search to load any missing schemas of tools in this scope. \
-             Discovery resets each turn. Do not attempt to call tools outside this scope.",
+            "\n\n## Available Tools\nYour tool scope is: {}.",
             tool_names.join(", ")
         ));
+        if discovers_tools {
+            environment.push_str(
+                "\nUse tool_search to load any missing schemas of tools in this scope. \
+                 Discovery resets each turn. Do not attempt to call tools outside this scope.",
+            );
+        } else {
+            environment.push_str("\nDo not attempt to call tools outside this scope.");
+        }
+        if tool_names.iter().any(|name| name == "bash")
+            && !tool_names.iter().any(|name| name == "command")
+        {
+            environment.push_str(TEAM_CLI);
+        }
     }
     let layers = vec![agent_prompt.to_owned(), environment];
     let mut system = Message::new(new_id(), Role::System, layers.join("\n\n"));
@@ -40,6 +52,14 @@ pub(crate) fn agent_run_messages(
     }
     messages
 }
+
+/// How a team agent on the basic harness reaches RushDino (ADR 0045).
+const TEAM_CLI: &str = "\nRushDino itself is driven with the `rushdino` CLI in bash, run as you: \
+    `rushdino agent message <teammate> --message ...` messages a teammate, `rushdino agent inbox` \
+    reads your unread messages, `rushdino memory ask \"<question>\"` asks Main, and \
+    `rushdino memory search`, `rushdino session search` and `rushdino knowledge search --project <id>` \
+    recall. Add `--json` to read results; `rushdino --help` lists the rest. Report a command done \
+    only when its result succeeded.";
 
 fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()

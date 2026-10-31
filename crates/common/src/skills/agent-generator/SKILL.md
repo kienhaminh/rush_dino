@@ -48,7 +48,7 @@ Write a one-sentence description of the member's useful capability. Write a focu
 
 Use `agent_team` with `action: "list"` to inspect current members and available tools and skills. Main can inspect a member with `get`, update its instructions and capabilities with `update`, and clear an auto-pause with `resume`. Use `agent_delete` with only `name` to remove a member and its entire local workspace. `list` accepts only `action`; `get`/`resume` require `name`; `update` requires `name` and at least one changed field. Updates preserve omitted fields. Only Main may create or change shared definitions for an explicit user team-management request. PMs may use `agent_team` to list and inspect shared agents. Do not grant `spawn_agents` or `agent_delete` to teammates.
 
-Assign only registered tools needed for the work. Tool names are comma-separated; include `agent_inbox` for inbox work and `read` when attaching file-based skills. A code-inspection member might use `read, glob, grep, agent_inbox`; a member asked to edit local files may also need `write, edit, bash`. Tool availability still applies. Do not give every tool by default or invent tool names.
+Assign only the basic tools the work needs: `read`, `write`, `edit`, `glob`, `grep`, `bash`, `web_search`, `web_fetch`, comma-separated. Every member gets `bash`, `read` and the skill tools anyway, and reaches RushDino (its inbox, Main, memory, history, a Library) through the `rushdino` CLI in `bash`; other tool names are dropped while `agent.tool_scope` is `basic`. A code-inspection member might use `read, glob, grep, bash`; a member asked to edit local files may also need `write, edit`. Do not invent tool names.
 
 Attach only installed skills that match the specialty. Read their SKILL.md files to confirm fit. If a new skill is necessary, use the installed skill-creator workflow first, then attach its actual installed name. Leave skills out when none is needed. Do not change provider configuration.
 
@@ -74,7 +74,7 @@ Call `spawn_agents` once per member. It persists a member and makes it available
   "icon": "🦖",
   "temperament": "khó tính, chăm chỉ",
   "model_tier": "balanced",
-  "tools": "read, glob, grep, agent_inbox",
+  "tools": "read, glob, grep, bash",
   "inbox_enabled": true
 }
 ```

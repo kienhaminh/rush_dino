@@ -173,6 +173,7 @@ impl Tool for ShellExecTool {
         };
         let cwd = args.get("cwd").and_then(Value::as_str).map(PathBuf::from);
         let context = current_tool_execution_context();
+        let caller = crate::caller::Caller::current();
         let workspace = context
             .as_ref()
             .and_then(|ctx| ctx.workspace_override.clone())
@@ -190,6 +191,7 @@ impl Tool for ShellExecTool {
                 session_id: context.as_ref().and_then(|ctx| ctx.session_id.clone()),
                 conversation_id: context.as_ref().and_then(|ctx| ctx.conversation_id.clone()),
                 run_id: context.and_then(|ctx| ctx.run_id),
+                caller,
             })
             .await?;
 

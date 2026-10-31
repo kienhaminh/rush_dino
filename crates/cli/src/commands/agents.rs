@@ -61,6 +61,19 @@ pub enum AgentsAction {
         #[arg(long)]
         json: bool,
     },
+    /// Message a teammate's inbox as the agent running this command (or as Main)
+    Message {
+        to: String,
+        #[arg(long)]
+        message: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read and mark the unread messages in the calling agent's inbox
+    Inbox {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub async fn run(args: AgentsArgs) -> Result<()> {
@@ -70,6 +83,19 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
     })?;
 
     match args.action {
+        AgentsAction::Message { to, message, json } => {
+            return super::search::agent_tool(
+                "inbox",
+                json!({"action": "send", "to": to, "content": message}),
+                None,
+                json,
+            )
+            .await;
+        }
+        AgentsAction::Inbox { json } => {
+            return super::search::agent_tool("inbox", json!({"action": "check"}), None, json)
+                .await;
+        }
         AgentsAction::List { json } => {
             let data = client.get("/api/agents").await?;
             if json {

@@ -199,6 +199,21 @@ pub const MAIN_TOOLS: [&str; 13] = [
     "message",
 ];
 
+/// The built-in tools a teammate, Project coordinator or specialist may hold under the basic
+/// tool scope; everything else goes through the `rushdino` CLI from `bash`.
+pub const TEAM_TOOLS: [&str; 10] = [
+    "bash",
+    "read",
+    "write",
+    "edit",
+    "glob",
+    "grep",
+    "web_search",
+    "web_fetch",
+    "skill_search",
+    "skill_load",
+];
+
 pub struct SessionToolContext {
     tools: Vec<Arc<dyn Tool>>,
     external: Option<Arc<ToolRegistry>>,
@@ -206,6 +221,8 @@ pub struct SessionToolContext {
     jev: Option<Arc<rushdino_common::jev::JevClient>>,
     tool_metrics: Option<Arc<crate::tool_call_metrics::ToolCallMetricsStore>>,
     tool_discovery: bool,
+    /// Team agents get only [`TEAM_TOOLS`] and reach RushDino through the CLI (ADR 0045).
+    basic_team: bool,
 }
 
 impl SessionToolContext {
@@ -217,6 +234,7 @@ impl SessionToolContext {
             jev: None,
             tool_metrics: None,
             tool_discovery: true,
+            basic_team: false,
         }
     }
 
@@ -229,6 +247,7 @@ impl SessionToolContext {
             jev: None,
             tool_metrics: None,
             tool_discovery: true,
+            basic_team: false,
         }
     }
 
@@ -250,6 +269,7 @@ impl SessionToolContext {
             jev: None,
             tool_metrics: None,
             tool_discovery: true,
+            basic_team: false,
         }
     }
 
@@ -273,6 +293,7 @@ impl SessionToolContext {
             jev: None,
             tool_metrics: self.tool_metrics.clone(),
             tool_discovery: false,
+            basic_team: self.basic_team,
         }
     }
 
@@ -291,6 +312,7 @@ impl SessionToolContext {
             jev: None,
             tool_metrics: None,
             tool_discovery: false,
+            basic_team: false,
         }
     }
 
@@ -375,6 +397,12 @@ impl SessionToolContext {
         tools
     }
 
+    /// Limits team agents to [`TEAM_TOOLS`] (`agent.tool_scope = "basic"`).
+    pub fn with_basic_team(mut self, basic: bool) -> Self {
+        self.basic_team = basic;
+        self
+    }
+
     pub fn with_jev(mut self, jev: Option<Arc<rushdino_common::jev::JevClient>>) -> Self {
         self.jev = jev;
         self
@@ -414,6 +442,9 @@ impl SessionToolContext {
     }
 
     fn for_agent(&self, allowed: &[&str], pm: bool, project: bool) -> Self {
+        if self.basic_team {
+            return self.for_basic_agent(allowed, pm, project);
+        }
         let mut pool = self.tools.clone();
         if let Some(external) = &self.external {
             pool.extend(external.enabled_external_tools());
@@ -433,6 +464,44 @@ impl SessionToolContext {
         let mut scoped = Self::scoped(&pool, &allowed_with_skill_tools).with_jev(self.jev.clone());
         scoped.tool_metrics = self.tool_metrics.clone();
         scoped
+    }
+
+    /// A team agent's basic harness: the [`TEAM_TOOLS`] it was given, always with `bash` for the
+    /// CLI, `read` and the skill tools. A coordinator, or a teammate outside a Project that was
+    /// given it, also delegates. An operator's MCP tool stays only when named. Every schema is
+    /// sent each request. A placeholder-only allowlist still means no tools.
+    fn for_basic_agent(&self, allowed: &[&str], pm: bool, project: bool) -> Self {
+        let no_tools = !allowed.is_empty() && allowed.iter().all(|name| name.starts_with("__"));
+        let unrestricted = allowed.is_empty();
+        let keep = |name: &str| {
+            !no_tools
+                && (matches!(name, "bash" | "read" | "skill_search" | "skill_load")
+                    || (TEAM_TOOLS.contains(&name) && (unrestricted || allowed.contains(&name)))
+                    || (name == "delegate" && (pm || (!project && allowed.contains(&name)))))
+        };
+        let mut tools: Vec<Arc<dyn Tool>> = self
+            .tools
+            .iter()
+            .filter(|tool| keep(tool.name()))
+            .cloned()
+            .collect();
+        if let Some(external) = &self.external {
+            tools.extend(
+                external
+                    .enabled_external_tools()
+                    .into_iter()
+                    .filter(|tool| !no_tools && allowed.contains(&tool.name())),
+            );
+        }
+        Self {
+            tools,
+            external: None,
+            discovery: None,
+            jev: None,
+            tool_metrics: self.tool_metrics.clone(),
+            tool_discovery: false,
+            basic_team: true,
+        }
     }
 
     pub fn for_turn(&self, registry: &ToolRegistry) -> (ToolRegistry, Self) {
@@ -462,6 +531,7 @@ impl SessionToolContext {
                     jev: None,
                     tool_metrics: None,
                     tool_discovery: false,
+                    basic_team: false,
                 },
             );
         }
@@ -479,6 +549,7 @@ impl SessionToolContext {
                 jev: self.jev.clone(),
                 tool_metrics: self.tool_metrics.clone(),
                 tool_discovery: true,
+                basic_team: false,
             },
         )
     }

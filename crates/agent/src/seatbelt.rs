@@ -1,6 +1,7 @@
 //! Shell commands under a Seatbelt profile: a `Confinement` confines file writes to a few
 //! roots and denies the network; a `Fence` keeps reads and the network open and confines writes.
 use std::{
+    ffi::OsStr,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, OnceLock},
@@ -217,7 +218,8 @@ pub async fn run(
     env: &[(&str, &Path)],
     timeout: Duration,
 ) -> Result<Output> {
-    run_profile(profile(confinement), command, cwd, env, timeout).await
+    let env: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    run_profile(profile(confinement), command, cwd, &env, timeout).await
 }
 
 /// Like `run`, with writes confined to `fence`.
@@ -225,16 +227,25 @@ pub async fn run_fenced(
     command: &str,
     cwd: &Path,
     fence: &Fence,
+    env: &[(&str, &OsStr)],
     timeout: Duration,
 ) -> Result<Output> {
-    run_profile(fence_profile(fence), command, cwd, &[], timeout).await
+    run_profile(fence_profile(fence), command, cwd, env, timeout).await
 }
 
 /// Runs a shell command without a Seatbelt profile, while still ensuring that
 /// cancellation or timeout kills the process group on Unix.
-pub async fn run_unconfined(command: &str, cwd: &Path, timeout: Duration) -> Result<Output> {
+pub async fn run_unconfined(
+    command: &str,
+    cwd: &Path,
+    env: &[(&str, &OsStr)],
+    timeout: Duration,
+) -> Result<Output> {
     let mut child = Command::new("sh");
-    child.args(["-c", command]).current_dir(cwd);
+    child
+        .args(["-c", command])
+        .current_dir(cwd)
+        .envs(env.iter().copied());
     run_process_group(child, timeout, "shell_exec failed").await
 }
 
@@ -242,7 +253,7 @@ async fn run_profile(
     profile: std::result::Result<String, String>,
     command: &str,
     cwd: &Path,
-    env: &[(&str, &Path)],
+    env: &[(&str, &OsStr)],
     timeout: Duration,
 ) -> Result<Output> {
     let profile =
@@ -251,7 +262,7 @@ async fn run_profile(
     child
         .args(["-c", command])
         .current_dir(cwd)
-        .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())));
+        .envs(env.iter().copied());
     run_process_group(child, timeout, "sandbox-exec failed").await
 }
 

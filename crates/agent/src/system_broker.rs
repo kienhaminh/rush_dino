@@ -21,6 +21,8 @@ pub struct ShellExecRequest {
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
     pub run_id: Option<String>,
+    /// The agent's run context for `rushdino` CLI calls, set as `RUSHDINO_CALLER`.
+    pub caller: Option<crate::caller::Caller>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -345,6 +345,7 @@ impl InboxDispatcher {
             &main_prompt,
             &workspace,
             &tools,
+            scoped.discovers_tools(),
             &[
                 ("Project", Some(context.to_string())),
                 (
@@ -725,6 +726,7 @@ impl InboxDispatcher {
             &agent_prompt,
             &workspace,
             &tools,
+            scoped.discovers_tools(),
             &[
                 ("Project", Some(context.to_string())),
                 (

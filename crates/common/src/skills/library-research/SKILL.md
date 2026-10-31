@@ -17,7 +17,7 @@ The Library is the Project's source of truth. Knowledge and memory are derived a
 ## Search first
 
 1. Name the request's domain terms, using the Glossary's canonical words.
-2. Run `library_search` with those terms, then with synonyms the requester used. A search is done when two consecutive queries surface no new relevant file.
+2. Run `library_search` (or `rushdino knowledge search "<terms>" --project <id> --json` in `bash` when you lack it) with those terms, then with synonyms the requester used. A search is done when two consecutive queries surface no new relevant file.
 3. `read` every hit that could bind the work: approved Specs, Decisions, the Glossary, research notes. A snippet is a pointer, never the evidence.
 4. List what you found: each binding Spec with its revision and the criteria that touch the request, each Decision that constrains it, and each conflict between sources.
 

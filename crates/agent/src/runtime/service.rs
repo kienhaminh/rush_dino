@@ -213,13 +213,18 @@ impl AgentRuntime {
     ) -> Result<(RunSnapshot, bool)> {
         // The run's lane comes from its row; the row is read again under the lane's lock, so
         // a session reset of that conversation never lands between them.
-        let source_lane = match self.store.get_run(run_id).await {
+        let first = self.store.get_run(run_id).await;
+        let source_lane = match &first {
             Ok(run) => lane_id(run.source.as_deref(), conversation_id, run_id),
             Err(_) => conversation_id.to_owned(),
         };
         let lane = self.lane(&source_lane);
         let mut guard = lane.lock().await;
-        let run = match self.store.get_run(run_id).await {
+        let read = match first {
+            Ok(_) => self.store.get_run(run_id).await,
+            Err(error) => Err(error),
+        };
+        let run = match read {
             Ok(run) => run,
             Err(error) => {
                 // Outside a lane, a run is failed, except a Project synthesis:
