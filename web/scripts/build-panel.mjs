@@ -100,7 +100,7 @@ await cp(output, publicOutput, { recursive: true });
 
 const promptPath = path.join(
   repositoryRoot,
-  "docs/implementation/openui-prompt.txt",
+  "crates/agent/prompts/openui-prompt.txt",
 );
 await mkdir(path.dirname(promptPath), { recursive: true });
 const prompt = createPanelPrompt();

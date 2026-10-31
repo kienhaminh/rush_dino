@@ -25,7 +25,7 @@ const MESSAGE_RESULT_KIND: &str = "rushdino.message.presentation.v1";
 const MAX_PROJECT_ID_BYTES: usize = 128;
 const MESSAGE_DESCRIPTION: &str = concat!(
     "Attach formatted blocks to the final assistant message. For an optional interactive panel, add one block with type openui, source, and bindings. Use only the contracted literal component grammar. Bindings use projects, tasks, or workflows and may include projectId. The shared worker validates source grammar; the server supplies immutable rows and open actions. Panels are available only in local desktop/mobile user conversations.\n\n",
-    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/implementation/openui-prompt.txt"))
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/prompts/openui-prompt.txt"))
 );
 
 pub struct PresentMessageTool {

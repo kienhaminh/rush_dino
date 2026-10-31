@@ -1,6 +1,6 @@
 # Remove resource budgets
 
-Status: accepted. Supersedes ADR 0015 and ADR 0031.
+Status: accepted. Supersedes the spend-cap ADR 0015 and the cost-metering ADR 0031 (both removed; see git history).
 
 RushDino no longer budgets spend or tokens. The daily USD caps, the spend
 ledger, Project caps and the Workflow reservation ledger are gone. The caps
