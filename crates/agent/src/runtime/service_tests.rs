@@ -484,3 +484,30 @@ async fn waiting_on_a_run_wakes_on_completion_and_leaves_no_waiter_behind() {
         .expect("wait again");
     assert_eq!(runtime.waiting_runs().await, 0);
 }
+
+#[tokio::test]
+async fn a_busy_lane_does_not_hold_up_another_conversation_and_idle_lanes_are_dropped() {
+    let runtime = AgentRuntime::in_memory().await.0;
+    // Hold conversation A's lane, as a slow database write under its lock would.
+    let held = runtime.lane("conv-a");
+    let guard = held.lock().await;
+
+    let (run_b, started) = tokio::time::timeout(
+        Duration::from_secs(5),
+        runtime.submit_assistant_run("session-b", "conv-b", "B", "two", "openai", "gpt-5"),
+    )
+    .await
+    .expect("conversation B was held up by conversation A's lane")
+    .expect("submit B");
+    assert!(started);
+    drop(guard);
+    drop(held);
+
+    runtime.mark_completed(&run_b.id, "done").await.expect("complete B");
+    runtime.finish_assistant_run(&run_b.id).await.expect("finish B");
+    let lanes = runtime.lane_snapshot();
+    assert!(
+        lanes.iter().all(|(id, _)| id != "conv-b"),
+        "an idle lane stayed in the map"
+    );
+}

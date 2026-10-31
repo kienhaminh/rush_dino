@@ -64,9 +64,13 @@ impl ConversationLane {
     }
 }
 
+type Lane = Arc<Mutex<ConversationLane>>;
+
 pub struct AgentRuntime {
     store: RunStore,
-    lanes: Mutex<HashMap<String, ConversationLane>>,
+    /// One lock per lane: work in one conversation never waits on another's database writes.
+    /// The map itself is locked only to look a lane up.
+    lanes: std::sync::Mutex<HashMap<String, Lane>>,
     waiters: Mutex<HashMap<String, Arc<Notify>>>,
     inbox_notify: Arc<Notify>,
     /// Background Trial runs by Experiment.
@@ -98,7 +102,7 @@ impl AgentRuntime {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self {
             store: RunStore::new(pool),
-            lanes: Mutex::new(HashMap::new()),
+            lanes: std::sync::Mutex::new(HashMap::new()),
             waiters: Mutex::new(HashMap::new()),
             inbox_notify: Arc::new(Notify::new()),
             trial_tasks: Default::default(),
@@ -207,9 +211,14 @@ impl AgentRuntime {
         conversation_id: &str,
         source: Option<&str>,
     ) -> Result<(RunSnapshot, bool)> {
-        // Lane changes and their run rows move together under the lanes lock,
-        // so a session reset never lands between them.
-        let mut lanes = self.lanes.lock().await;
+        // The run's lane comes from its row; the row is read again under the lane's lock, so
+        // a session reset of that conversation never lands between them.
+        let source_lane = match self.store.get_run(run_id).await {
+            Ok(run) => lane_id(run.source.as_deref(), conversation_id, run_id),
+            Err(_) => conversation_id.to_owned(),
+        };
+        let lane = self.lane(&source_lane);
+        let mut guard = lane.lock().await;
         let run = match self.store.get_run(run_id).await {
             Ok(run) => run,
             Err(error) => {
@@ -225,11 +234,11 @@ impl AgentRuntime {
                         }
                     }
                 }
+                self.retire_if_idle(&source_lane, &lane, &guard);
                 return Err(error);
             }
         };
-        let lane_id = lane_id(run.source.as_deref(), conversation_id, run_id);
-        let (start_now, queue_position) = enqueue_run(&mut lanes, &lane_id, run_id);
+        let (start_now, queue_position) = enqueue_run(&mut guard, run_id);
         let next = if start_now {
             self.mark_running(run_id, "Run entered active execution.")
                 .await
@@ -252,25 +261,21 @@ impl AgentRuntime {
         let next = match next {
             Ok(next) => next,
             Err(error) => {
-                // Nothing else moved the lane while the lock was held, so the
+                // Nothing else moved the lane while its lock was held, so the
                 // admission is undone exactly.
-                if let Some(lane) = lanes.get_mut(&lane_id) {
-                    if start_now {
-                        lane.active_run_id = None;
-                    } else {
-                        lane.queue.retain(|id| id != run_id);
-                    }
-                    if lane.queue.is_empty() && lane.active_run_id.is_none() {
-                        lanes.remove(&lane_id);
-                    }
+                if start_now {
+                    guard.active_run_id = None;
+                } else {
+                    guard.queue.retain(|id| id != run_id);
                 }
+                self.retire_if_idle(&source_lane, &lane, &guard);
                 if !run.is_project_synthesis() {
                     self.fail_unadmitted(run_id).await;
                 }
                 return Err(error);
             }
         };
-        drop(lanes);
+        drop(guard);
         self.notify_run(run_id).await;
         Ok((next, start_now))
     }
@@ -514,13 +519,13 @@ impl AgentRuntime {
             Err(error) if row_missing(&error) => {
                 // A session reset deleted the run as it finished; the lane it
                 // holds must still move on.
-                let lane_id = {
-                    let lanes = self.lanes.lock().await;
-                    lanes
-                        .iter()
-                        .find(|(_, lane)| lane.active_run_id.as_deref() == Some(run_id))
-                        .map(|(lane_id, _)| lane_id.clone())
-                };
+                let mut lane_id = None;
+                for (id, lane) in self.lane_snapshot() {
+                    if lane.lock().await.active_run_id.as_deref() == Some(run_id) {
+                        lane_id = Some(id);
+                        break;
+                    }
+                }
                 let next_run = match lane_id {
                     Some(lane_id) => self.advance_lane(&lane_id, run_id).await?,
                     None => None,
@@ -699,25 +704,22 @@ impl AgentRuntime {
     /// which moves the lane on when it ends.
     pub async fn delete_session_runs(&self, conversation_id: &str) -> Result<Vec<String>> {
         let (deleted, dequeued) = {
-            let mut lanes = self.lanes.lock().await;
+            let lane = self.lane(conversation_id);
+            let mut guard = lane.lock().await;
             let deleted = self
                 .store
                 .delete_by_conversation_id(conversation_id)
                 .await?;
             let mut dequeued = Vec::new();
-            if let Some(lane) = lanes.get_mut(conversation_id) {
-                lane.queue.retain(|id| {
-                    let gone = deleted.contains(id);
-                    if gone {
-                        dequeued.push(id.clone());
-                    }
-                    !gone
-                });
-                if lane.queue.is_empty() && lane.active_run_id.is_none() {
-                    lanes.remove(conversation_id);
+            guard.queue.retain(|id| {
+                let gone = deleted.contains(id);
+                if gone {
+                    dequeued.push(id.clone());
                 }
-            }
-            self.renumber_queue(&lanes, conversation_id).await?;
+                !gone
+            });
+            self.renumber_queue(&guard).await?;
+            self.retire_if_idle(conversation_id, &lane, &guard);
             (deleted, dequeued)
         };
         for run_id in &deleted {
@@ -761,14 +763,11 @@ impl AgentRuntime {
     }
 
     pub(crate) async fn is_admitted(&self, conversation_id: &str, run_id: &str) -> bool {
-        self.lanes
-            .lock()
-            .await
-            .get(conversation_id)
-            .is_some_and(|lane| {
-                lane.active_run_id.as_deref() == Some(run_id)
-                    || lane.queue.iter().any(|id| id == run_id)
-            })
+        let Some(lane) = self.existing_lane(conversation_id) else {
+            return false;
+        };
+        let lane = lane.lock().await;
+        lane.active_run_id.as_deref() == Some(run_id) || lane.queue.iter().any(|id| id == run_id)
     }
 
     async fn advance_lane(
@@ -776,25 +775,24 @@ impl AgentRuntime {
         conversation_id: &str,
         completed_run_id: &str,
     ) -> Result<Option<String>> {
-        let mut lanes = self.lanes.lock().await;
+        let Some(lane) = self.existing_lane(conversation_id) else {
+            return Ok(None);
+        };
+        let mut guard = lane.lock().await;
         let mut completed_run_id = completed_run_id.to_owned();
         loop {
-            let Some(lane) = lanes.get_mut(conversation_id) else {
-                return Ok(None);
-            };
-            if lane.active_run_id.as_deref() == Some(completed_run_id.as_str()) {
-                lane.active_run_id = None;
+            if guard.active_run_id.as_deref() == Some(completed_run_id.as_str()) {
+                guard.active_run_id = None;
             }
-            let next_run = lane.queue.pop_front();
+            let next_run = guard.queue.pop_front();
             if let Some(next_run_id) = next_run.clone() {
-                lane.active_run_id = Some(next_run_id);
-            } else if lane.active_run_id.is_none() {
-                lanes.remove(conversation_id);
+                guard.active_run_id = Some(next_run_id);
             }
 
-            self.renumber_queue(&lanes, conversation_id).await?;
+            self.renumber_queue(&guard).await?;
 
             let Some(next_run_id) = next_run else {
+                self.retire_if_idle(conversation_id, &lane, &guard);
                 return Ok(None);
             };
             match self
@@ -813,50 +811,75 @@ impl AgentRuntime {
     }
 
     async fn remove_queued_run(&self, conversation_id: &str, run_id: &str) -> Result<bool> {
-        let mut lanes = self.lanes.lock().await;
-        let Some(lane) = lanes.get_mut(conversation_id) else {
+        let Some(lane) = self.existing_lane(conversation_id) else {
             return Ok(false);
         };
-        let before = lane.queue.len();
-        lane.queue.retain(|candidate| candidate != run_id);
-        let removed = before != lane.queue.len();
-        if lane.queue.is_empty() && lane.active_run_id.is_none() {
-            lanes.remove(conversation_id);
-        }
+        let mut guard = lane.lock().await;
+        let before = guard.queue.len();
+        guard.queue.retain(|candidate| candidate != run_id);
+        let removed = before != guard.queue.len();
         if removed {
-            self.renumber_queue(&lanes, conversation_id).await?;
+            self.renumber_queue(&guard).await?;
         }
+        self.retire_if_idle(conversation_id, &lane, &guard);
         Ok(removed)
     }
 
-    /// Writes queue positions; the caller holds the lanes lock.
-    async fn renumber_queue(
-        &self,
-        lanes: &HashMap<String, ConversationLane>,
-        conversation_id: &str,
-    ) -> Result<()> {
-        let Some(lane) = lanes.get(conversation_id) else {
-            return Ok(());
-        };
-        for (index, run_id) in lane.queue.iter().enumerate() {
-            let patched = self
-                .store
-                .patch_run(
-                    run_id,
-                    RunPatch {
-                        queue_position: FieldUpdate::Set((index + 1) as i64),
-                        ..RunPatch::default()
-                    },
-                )
-                .await;
-            match patched {
-                // A run whose row is gone is passed over when its turn comes.
-                Err(error) if row_missing(&error) => continue,
-                Err(error) => return Err(error),
-                Ok(_) => self.notify_run(run_id).await,
-            }
+    /// Writes queue positions in one transaction; the caller holds the lane's lock.
+    async fn renumber_queue(&self, lane: &ConversationLane) -> Result<()> {
+        let positions: Vec<(String, i64)> = lane
+            .queue
+            .iter()
+            .enumerate()
+            .map(|(index, run_id)| (run_id.clone(), (index + 1) as i64))
+            .collect();
+        // A run whose row is gone is passed over when its turn comes.
+        for run_id in self.store.set_queue_positions(&positions).await? {
+            self.notify_run(&run_id).await;
         }
         Ok(())
+    }
+
+    fn lane(&self, lane_id: &str) -> Lane {
+        self.lanes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .entry(lane_id.to_owned())
+            .or_insert_with(|| Arc::new(Mutex::new(ConversationLane::new())))
+            .clone()
+    }
+
+    fn existing_lane(&self, lane_id: &str) -> Option<Lane> {
+        self.lanes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(lane_id)
+            .cloned()
+    }
+
+    fn lane_snapshot(&self) -> Vec<(String, Lane)> {
+        self.lanes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .map(|(id, lane)| (id.clone(), lane.clone()))
+            .collect()
+    }
+
+    /// Drops an idle lane from the map unless someone else is about to use it.
+    fn retire_if_idle(&self, lane_id: &str, lane: &Lane, guard: &ConversationLane) {
+        if guard.active_run_id.is_some() || !guard.queue.is_empty() {
+            return;
+        }
+        let mut lanes = self.lanes.lock().unwrap_or_else(|error| error.into_inner());
+        // One reference is the map's and one is the caller's; any other is waiting for the lock.
+        if lanes
+            .get(lane_id)
+            .is_some_and(|held| Arc::ptr_eq(held, lane))
+            && Arc::strong_count(lane) <= 2
+        {
+            lanes.remove(lane_id);
+        }
     }
 
     async fn waiter_for(&self, run_id: &str) -> Arc<Notify> {
@@ -889,14 +912,7 @@ impl AgentRuntime {
     }
 }
 
-fn enqueue_run(
-    lanes: &mut HashMap<String, ConversationLane>,
-    conversation_id: &str,
-    run_id: &str,
-) -> (bool, usize) {
-    let lane = lanes
-        .entry(conversation_id.to_owned())
-        .or_insert_with(ConversationLane::new);
+fn enqueue_run(lane: &mut ConversationLane, run_id: &str) -> (bool, usize) {
     if lane.active_run_id.is_none() {
         lane.active_run_id = Some(run_id.to_owned());
         return (true, 0);

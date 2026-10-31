@@ -302,6 +302,31 @@ impl RunStore {
         Ok(RunDetail { snapshot, events })
     }
 
+    /// Sets each run's queue position in one transaction; returns the ids whose rows exist.
+    pub async fn set_queue_positions(&self, positions: &[(String, i64)]) -> Result<Vec<String>> {
+        if positions.is_empty() {
+            return Ok(Vec::new());
+        }
+        let now = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut updated = Vec::new();
+        for (run_id, position) in positions {
+            let result = sqlx::query(
+                "UPDATE runtime_runs SET queue_position = ?1, updated_at = ?2 WHERE id = ?3",
+            )
+            .bind(position)
+            .bind(&now)
+            .bind(run_id)
+            .execute(&mut *tx)
+            .await?;
+            if result.rows_affected() == 1 {
+                updated.push(run_id.clone());
+            }
+        }
+        tx.commit().await?;
+        Ok(updated)
+    }
+
     pub async fn patch_run(&self, run_id: &str, patch: RunPatch) -> Result<RunSnapshot> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let row = sqlx::query("SELECT * FROM runtime_runs WHERE id=?")
