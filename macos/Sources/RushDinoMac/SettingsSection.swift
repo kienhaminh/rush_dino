@@ -1,6 +1,6 @@
 /// Pages of the Settings screen, listed in its own sidebar under three groups.
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, metrics, providers, codingAgents, apiKeys, security
+    case general, metrics, providers, apiKeys, security
 
     var id: String { rawValue }
 
@@ -15,7 +15,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var group: Group {
         switch self {
         case .general, .metrics: .workspace
-        case .providers, .codingAgents: .ai
+        case .providers: .ai
         case .apiKeys, .security: .access
         }
     }
@@ -25,7 +25,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .general: "General"
         case .metrics: "Metrics"
         case .providers: "Providers"
-        case .codingAgents: "Coding Agents"
         case .apiKeys: "API Keys"
         case .security: "Security"
         }
@@ -37,7 +36,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .general: "slider.horizontal.3"
         case .metrics: "chart.bar"
         case .providers: "cpu"
-        case .codingAgents: "terminal"
         case .apiKeys: "key"
         case .security: "shield"
         }
@@ -48,7 +46,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .general: "Appearance, behavior and your local server connection."
         case .metrics: "Usage, cost and latency across your workspace."
         case .providers: "Manage the AI providers available to your workspace."
-        case .codingAgents: "Availability and sign-in status of supported coding agents."
         case .apiKeys: "Credentials for search and connected tools."
         case .security: "Authentication and network access for your local server."
         }

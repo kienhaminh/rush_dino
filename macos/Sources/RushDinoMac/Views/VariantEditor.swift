@@ -171,7 +171,7 @@ struct VariantEditor: View {
                     set: { _ in draft.toggle(tool: tool, available: options.tools) }
                 )
             }
-            Text("coding_agent, image and request_user_input are blocked in Trials.")
+            Text("request_user_input, skill_search and skill_load are blocked in Trials.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(Theme.textSubtle)
         }

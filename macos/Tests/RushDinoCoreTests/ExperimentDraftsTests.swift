@@ -7,7 +7,7 @@ import XCTest
 final class ExperimentDraftsTests: XCTestCase {
     private let live = CompactionSettings(maxContextTokens: 200_000, threshold: 0.75, keepRecent: 0.4)
     private let skills = ["alpha-notes", "beta-research", "workflow-orchestration"]
-    private let tools = ["coding_agent", "image", "read", "request_user_input", "web_fetch", "write"]
+    private let tools = ["read", "request_user_input", "skill_load", "skill_search", "web_fetch", "write"]
 
     private func keys(_ value: JSONValue?) -> Set<String> { Set(value?.objectValue?.keys ?? [:].keys) }
 
@@ -68,8 +68,8 @@ final class ExperimentDraftsTests: XCTestCase {
         XCTAssertEqual(draft.tools, ["web_fetch", "write"])
         draft.toggle(tool: "read", available: tools)
         XCTAssertNil(draft.tools)
-        draft.tools = ["read", "image"]
-        XCTAssertEqual(draft.validationError(live: live), "Blocked in Trials: image.")
+        draft.tools = ["read", "skill_load"]
+        XCTAssertEqual(draft.validationError(live: live), "Blocked in Trials: skill_load.")
     }
 
     func testCompactionRulesMirrorTheServer() {

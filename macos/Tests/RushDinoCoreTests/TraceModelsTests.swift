@@ -52,7 +52,7 @@ final class TraceModelsTests: XCTestCase {
     func testEverySpanKindDecodes() throws {
         let expected: [String: TraceSpanKind] = [
             "request": .request, "workflow_run": .workflowRun, "node_attempt": .nodeAttempt,
-            "delegation": .delegation, "coding_agent_run": .codingAgentRun, "llm_call": .llmCall,
+            "delegation": .delegation, "agent_run": .agentRun, "llm_call": .llmCall,
             "tool_call": .toolCall, "control": .control, "verifier": .unknown("verifier"),
         ]
         for (raw, kind) in expected {
@@ -60,6 +60,13 @@ final class TraceModelsTests: XCTestCase {
             XCTAssertEqual(decoded.kind, kind, raw)
             XCTAssertEqual(decoded.kind.rawValue, raw)
         }
+    }
+
+    func testLegacyCodingAgentRunDecodesAsAgentRun() throws {
+        let decoded = try JSONDecoder().decode(
+            TraceSpan.self, from: Data(span("s", parent: nil, kind: "coding_agent_run").utf8))
+        XCTAssertEqual(decoded.kind, .agentRun)
+        XCTAssertEqual(decoded.kind.label, "Agent run")
     }
 
     func testEveryFailureClassAndStatusDecodes() throws {

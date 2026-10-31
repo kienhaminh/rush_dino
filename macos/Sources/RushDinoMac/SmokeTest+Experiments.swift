@@ -38,7 +38,7 @@ func experimentsRoundTrip(_ api: APIClient) async throws {
     await model.loadOptions(api: api)
     let offered = await MainActor.run { model.options.tools }
     try check(offered.contains("write"), "editor does not offer write")
-    try check(!offered.contains("coding_agent"), "editor offers a tool blocked in Trials")
+    try check(!offered.contains("request_user_input"), "editor offers a tool blocked in Trials")
     let prefilled = await MainActor.run { model.options.agentPrompt != nil && model.options.userPreferences != nil }
     try check(prefilled, "prompt layers are not pre-filled from AGENTS.md and USER.md")
     try check(await model.create(name: "Smoke: astra vs sol", description: "Which model edits better?", api: api), "create failed")

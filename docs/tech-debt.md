@@ -243,7 +243,6 @@ Adapters that still hold rules; move each into the named domain function.
 - **Team Activity shows inbox exchanges only; isolated Workflow sessions appear in traces, not the feed.**
 - **`agent.run` reports only the files its `write` and `edit` calls named** (ADR 0056); files its shell changed are missing from `changedFiles`.
 - **An `agent.run` session's shell does not get its environment's variables** (ADR 0056): the `RUSHDINO_ENV_*` facts reach the agent in its prompt, and database variables not at all.
-- **The macOS app still shows Settings → Coding Agents and asks `GET /api/coding-agents`, which is gone** (ADR 0056); the macOS app waits until the web is stable.
 
 ## Task processing
 

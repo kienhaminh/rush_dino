@@ -1,7 +1,7 @@
 import Foundation
 
 public enum TraceSpanKind: Hashable, Sendable, Decodable {
-    case request, workflowRun, nodeAttempt, delegation, codingAgentRun, llmCall, toolCall, control
+    case request, workflowRun, nodeAttempt, delegation, agentRun, llmCall, toolCall, control
     case command, script, process, verification
     case unknown(String)
 
@@ -11,7 +11,8 @@ public enum TraceSpanKind: Hashable, Sendable, Decodable {
         case "workflow_run": self = .workflowRun
         case "node_attempt": self = .nodeAttempt
         case "delegation": self = .delegation
-        case "coding_agent_run": self = .codingAgentRun
+        // Spans recorded before ADR 0056 carry the old kind name.
+        case "agent_run", "coding_agent_run": self = .agentRun
         case "llm_call": self = .llmCall
         case "tool_call": self = .toolCall
         case "control": self = .control
@@ -33,7 +34,7 @@ public enum TraceSpanKind: Hashable, Sendable, Decodable {
         case .workflowRun: "workflow_run"
         case .nodeAttempt: "node_attempt"
         case .delegation: "delegation"
-        case .codingAgentRun: "coding_agent_run"
+        case .agentRun: "agent_run"
         case .llmCall: "llm_call"
         case .toolCall: "tool_call"
         case .control: "control"
@@ -51,7 +52,7 @@ public enum TraceSpanKind: Hashable, Sendable, Decodable {
         case .workflowRun: "Workflow run"
         case .nodeAttempt: "Node attempt"
         case .delegation: "Delegation"
-        case .codingAgentRun: "Coding agent"
+        case .agentRun: "Agent run"
         case .llmCall: "LLM call"
         case .toolCall: "Tool call"
         case .control: "Control"

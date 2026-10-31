@@ -1,38 +1,19 @@
 import SwiftUI
 
-/// Page title with the one-line summary of what the section holds, and an optional action beside the title.
+/// Page title with the one-line summary of what the section holds.
 struct SettingsPageHeader: View {
     let section: SettingsSection
-    var action: GroupAction?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 16) {
-                Text(section.title)
-                    .font(.system(size: Theme.title, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                if let action {
-                    Button(action: action.perform) {
-                        Label(action.title, systemImage: action.symbol)
-                            .labelStyle(.titleAndIcon)
-                    }
-                    .buttonStyle(.settings(.link))
-                    .padding(.trailing, -8)
-                }
-            }
+            Text(section.title)
+                .font(.system(size: Theme.title, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
             Text(section.summary)
                 .font(.system(size: Theme.secondary))
                 .foregroundStyle(Theme.textSubtle)
         }
     }
-}
-
-/// Header button on a settings page.
-struct GroupAction {
-    let title: String
-    let symbol: String
-    let perform: () -> Void
 }
 
 /// A run of rows under an optional heading, separated by hairlines and a footnote.

@@ -39,7 +39,7 @@ struct SettingsView: View {
     private func page(_ section: SettingsSection, _ settings: SettingsData?) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
-                SettingsPageHeader(section: section, action: section == .codingAgents ? refreshAgents : nil)
+                SettingsPageHeader(section: section)
                 if let error = store.settingsError, secret == nil {
                     errorBanner(error)
                 }
@@ -49,7 +49,6 @@ struct SettingsView: View {
                     behavior
                     EpochRetentionSettingsView(store: store)
                 case .providers: aiProviders(settings)
-                case .codingAgents: codingAgents
                 case .apiKeys: apiKeys(settings)
                 case .security: security(settings)
                 case .metrics: EmptyView()
@@ -177,27 +176,6 @@ struct SettingsView: View {
         }
     }
 
-    private var refreshAgents: GroupAction {
-        GroupAction(title: "Refresh", symbol: "arrow.clockwise") { Task { await store.refreshCodingAgents() } }
-    }
-
-    @ViewBuilder private var codingAgents: some View {
-        let agents = store.codingAgents ?? []
-        SettingsGroup(loading: store.codingAgents == nil, empty: agents.isEmpty, emptyText: "Coding agent detection unavailable.") {
-            ForEach(agents) { agent in
-                SettingsRow(
-                    label: agent.name,
-                    status: StatusLine(
-                        dot: Self.agentDot(agent.status),
-                        text: Self.agentStatusText(agent.status),
-                        detail: Self.agentDetail(agent),
-                        monoDetail: true
-                    )
-                ) {}
-            }
-        }
-    }
-
     @ViewBuilder private func apiKeys(_ settings: SettingsData?) -> some View {
         SettingsGroup(loading: settings == nil, footer: "Keys are stored in credentials.toml and never shown again.") {
             ForEach(CredentialKey.serviceKeys) { key in
@@ -218,7 +196,7 @@ struct SettingsView: View {
                 label: "Shell sandbox",
                 detail: store.shellSandbox == false
                     ? "macOS cannot run sandbox-exec here, so shell commands run without a sandbox and each one that can write asks you first."
-                    : "Shell commands and coding agents write only in the agent's workspace, its Project's folders, temp directories and package caches.",
+                    : "Shell commands write only in the agent's workspace, its Project's folders, temp directories and package caches.",
                 status: StatusLine(
                     dot: store.shellSandbox == false ? .attention : store.shellSandbox == nil ? .idle : .ok,
                     text: store.shellSandbox == false ? "Off" : store.shellSandbox == nil ? "Checking" : "On"
@@ -228,13 +206,6 @@ struct SettingsView: View {
                 SegmentedControl("Model selection", selection: Binding(
                     get: { ModelSelection(rawValue: settings?.config?["agent"]?["effective_model_selection"]?.stringValue ?? "manual") ?? .manual },
                     set: { selection in store.setModelSelection(selection.rawValue) }
-                ), title: \.title)
-                .fixedSize()
-            }
-            SettingsRow(label: "Tool selection", detail: "Jev picks tools before each turn. Without a TypeSafe key or if selection fails, the agent finds tools itself.") {
-                SegmentedControl("Tool selection", selection: Binding(
-                    get: { ToolSelection(rawValue: settings?.config?["agent"]?["tool_selection"]?.stringValue ?? "jev") ?? .jev },
-                    set: { selection in Task { _ = await store.setToolSelection(selection) } }
                 ), title: \.title)
                 .fixedSize()
             }
@@ -309,27 +280,6 @@ struct SettingsView: View {
     private static func isSet(_ credentials: JSONValue?, _ key: CredentialKey) -> Bool {
         guard let value = credentials?[key.rawValue]?.stringValue else { return false }
         return !value.isEmpty
-    }
-
-    private static func agentDetail(_ agent: CodingAgent) -> String? {
-        let parts = [agent.version, agent.path].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    private static func agentStatusText(_ status: CodingAgent.Status) -> String {
-        switch status {
-        case .connected: "Connected"
-        case .signedOut: "Signed out"
-        case .notInstalled: "Not installed"
-        }
-    }
-
-    private static func agentDot(_ status: CodingAgent.Status) -> StatusLine.Dot {
-        switch status {
-        case .connected: .ok
-        case .signedOut: .attention
-        case .notInstalled: .idle
-        }
     }
 
     /// Presents a dialog while the optional holds a value; dismissing clears it.

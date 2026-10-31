@@ -22,18 +22,6 @@ public enum ProviderKind: String, CaseIterable, Identifiable, Sendable {
     public var requiresAPIKey: Bool { self != .ollama }
 }
 
-public enum ToolSelection: String, CaseIterable, Identifiable, Sendable {
-    case jev, agent
-
-    public var id: String { rawValue }
-    public var title: String {
-        switch self {
-        case .jev: "Jev"
-        case .agent: "Agent"
-        }
-    }
-}
-
 public enum ModelSelection: String, CaseIterable, Identifiable, Sendable {
     case manual, auto
 
@@ -308,12 +296,6 @@ extension APIClient {
         ]))
     }
 
-    public func setToolSelection(_ selection: ToolSelection) async throws {
-        try await send("PATCH", "/api/config", body: .object([
-            "agent": .object(["tool_selection": .string(selection.rawValue)])
-        ]))
-    }
-
     public func setModelSelection(_ selection: ModelSelection) async throws {
         try await send("PATCH", "/api/config", body: .object([
             "agent": .object(["model_selection": .string(selection.rawValue)])
@@ -352,28 +334,5 @@ extension APIClient {
     /// Store a secret, or clear it with `nil`.
     public func setCredential(_ key: CredentialKey, value: String?) async throws {
         try await send("PATCH", "/api/credentials", body: .object([key.rawValue: value.map(JSONValue.string) ?? .null]))
-    }
-}
-
-// MARK: - Coding agents
-
-/// A coding-agent CLI from `GET /api/coding-agents`.
-public struct CodingAgent: Decodable, Identifiable, Hashable, Sendable {
-    public enum Status: String, Decodable, Sendable {
-        case notInstalled = "not_installed"
-        case signedOut = "signed_out"
-        case connected
-    }
-
-    public let id: String
-    public let name: String
-    public let status: Status
-    public let path: String?
-    public let version: String?
-}
-
-extension APIClient {
-    public func codingAgents() async throws -> [CodingAgent] {
-        try await get("/api/coding-agents")
     }
 }

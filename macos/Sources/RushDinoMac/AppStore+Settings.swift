@@ -11,7 +11,6 @@ extension AppStore {
         selection = .settings
         settingsError = nil
         Task { await reloadSettings() }
-        Task { await refreshCodingAgents() }
     }
 
     /// Leave Settings for the page that was open before it.
@@ -243,10 +242,6 @@ extension AppStore {
         await runSettingsMutation { api in try await api.setToolEvaluation(enabled) }
     }
 
-    func setToolSelection(_ selection: ToolSelection) async -> Bool {
-        await runSettingsMutation { api in try await api.setToolSelection(selection) }
-    }
-
     func setEpochRetentionDays(_ days: Int) async -> Bool {
         guard !epochRetentionCleanupRunning else { return false }
         let saved = await runSettingsMutation { api in try await api.setEpochRetentionDays(days) }
@@ -259,12 +254,6 @@ extension AppStore {
 
     func setCredential(_ key: CredentialKey, value: String?) async -> Bool {
         await runSettingsMutation { api in try await api.setCredential(key, value: value) }
-    }
-
-    /// Runs each agent CLI's `--version`, so it is kept out of `reloadSettings`.
-    func refreshCodingAgents() async {
-        guard let api else { return }
-        codingAgents = (try? await api.codingAgents()) ?? []
     }
 
     func dismissSettingsError() {

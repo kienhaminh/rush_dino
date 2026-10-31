@@ -5,7 +5,7 @@ import Foundation
 /// default: `nil` subsets mean every skill or tool.
 public struct VariantDraft: Equatable, Sendable {
     /// Tools ADR 0007 blocks in Trials; the server refuses Variants naming them.
-    public static let trialBlockedTools: Set<String> = ["coding_agent", "image", "request_user_input"]
+    public static let trialBlockedTools: Set<String> = ["request_user_input", "skill_search", "skill_load"]
 
     public var name: String
     public var profileId: String?

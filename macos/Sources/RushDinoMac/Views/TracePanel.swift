@@ -465,7 +465,7 @@ private func kindSymbol(_ kind: TraceSpanKind) -> String {
     case .workflowRun: "point.3.connected.trianglepath.dotted"
     case .nodeAttempt: "circle.hexagongrid"
     case .delegation: "arrow.triangle.branch"
-    case .codingAgentRun: "chevron.left.forwardslash.chevron.right"
+    case .agentRun: "chevron.left.forwardslash.chevron.right"
     case .llmCall: "sparkles"
     case .toolCall: "wrench.and.screwdriver"
     case .control: "hand.raised"

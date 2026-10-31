@@ -129,8 +129,6 @@ final class AppStore {
     var epochRetentionError: String?
     var epochRetentionMessage: String?
     @ObservationIgnored var epochRetentionRefreshQueued = false
-    /// Detected coding-agent CLIs; nil until the first detection finishes.
-    var codingAgents: [CodingAgent]?
 
     /// Model profiles for the chat picker, loaded at boot and after every
     /// settings mutation (credentials decide which profiles exist).
