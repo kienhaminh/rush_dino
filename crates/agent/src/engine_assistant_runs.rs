@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::{mpsc, oneshot, Mutex};
 
@@ -1041,6 +1041,44 @@ pub(crate) fn selected_skills_prompt(
     Some(prompt)
 }
 
+/// How often streamed text is saved to the run while a reply streams.
+const OUTPUT_WRITE_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Decides when streamed text is saved: the first chunk at once, then at most once per
+/// interval, so a reply costs a few writes instead of one transaction per chunk.
+pub(crate) struct OutputThrottle {
+    interval: Duration,
+    last_write: Option<Instant>,
+    pending: bool,
+}
+
+impl OutputThrottle {
+    pub(crate) fn new(interval: Duration) -> Self {
+        Self {
+            interval,
+            last_write: None,
+            pending: false,
+        }
+    }
+
+    /// Records a chunk received at `now`; true when the text should be written now.
+    pub(crate) fn push(&mut self, now: Instant) -> bool {
+        self.pending = true;
+        self.last_write
+            .is_none_or(|last| now.duration_since(last) >= self.interval)
+    }
+
+    pub(crate) fn written(&mut self, now: Instant) {
+        self.last_write = Some(now);
+        self.pending = false;
+    }
+
+    /// Text received since the last write.
+    pub(crate) fn pending(&self) -> bool {
+        self.pending
+    }
+}
+
 pub(crate) async fn forward_runtime_events(
     runtime: Arc<AgentRuntime>,
     run_id: String,
@@ -1049,13 +1087,19 @@ pub(crate) async fn forward_runtime_events(
     ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
 ) {
     let mut streamed_output = String::new();
+    let mut throttle = OutputThrottle::new(OUTPUT_WRITE_INTERVAL);
     while let Some(event) = internal_rx.recv().await {
+        if !matches!(event, StreamingEvent::ChatChunk(_)) && throttle.pending() {
+            let _ = runtime.record_output_text(&run_id, &streamed_output).await;
+            throttle.written(Instant::now());
+        }
         match event {
             StreamingEvent::ChatChunk(chunk) => {
-                if !chunk.delta.is_empty() {
+                let write = !chunk.delta.is_empty() && {
                     streamed_output.push_str(&chunk.delta);
-                    let _ = runtime.record_output_text(&run_id, &streamed_output).await;
-                }
+                    throttle.push(Instant::now())
+                };
+                // The client gets the chunk before the run row is saved.
                 if let Some(ws_event_tx) = ws_event_tx.as_ref() {
                     let _ = ws_event_tx
                         .send(WsStreamEvent::ChatChunk {
@@ -1064,6 +1108,10 @@ pub(crate) async fn forward_runtime_events(
                             chunk,
                         })
                         .await;
+                }
+                if write {
+                    let _ = runtime.record_output_text(&run_id, &streamed_output).await;
+                    throttle.written(Instant::now());
                 }
             }
             StreamingEvent::AssistantReset => {
@@ -1132,6 +1180,9 @@ pub(crate) async fn forward_runtime_events(
                 }
             }
         }
+    }
+    if throttle.pending() {
+        let _ = runtime.record_output_text(&run_id, &streamed_output).await;
     }
 }
 

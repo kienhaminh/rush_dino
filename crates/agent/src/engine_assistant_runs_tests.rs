@@ -320,3 +320,30 @@ mod recovery {
         assert_eq!(orphan.state, RunState::Failed);
     }
 }
+
+#[test]
+fn streamed_output_is_written_at_most_once_per_interval_and_flushed_at_the_end() {
+    use super::OutputThrottle;
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    let mut throttle = OutputThrottle::new(Duration::from_millis(500));
+    assert!(!throttle.pending(), "nothing streamed yet");
+
+    // The first chunk is written at once so readers see the reply begin.
+    assert!(throttle.push(start));
+    throttle.written(start);
+    // Later chunks inside the interval wait.
+    for ms in [10, 100, 499] {
+        assert!(!throttle.push(start + Duration::from_millis(ms)), "{ms}ms");
+    }
+    assert!(throttle.pending(), "unwritten chunks are remembered");
+    // The next chunk after the interval is written.
+    assert!(throttle.push(start + Duration::from_millis(500)));
+    throttle.written(start + Duration::from_millis(500));
+    assert!(!throttle.pending());
+
+    // A chunk the interval held back is still pending when the stream ends.
+    assert!(!throttle.push(start + Duration::from_millis(600)));
+    assert!(throttle.pending());
+}
