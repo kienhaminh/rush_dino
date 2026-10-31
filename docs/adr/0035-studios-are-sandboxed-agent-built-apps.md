@@ -82,4 +82,4 @@ security boundary.
   per-Studio CSP, the bridge in web and macOS, Studio session conversations, a
   `studio` agent tool for authoring and a permission review card.
 - `GLOSSARY.md` gains **Studio**, **Studio revision**, **Studio bridge** and
-  **Studio action** (planned). See [the design note](../design/studios.md).
+  **Studio action** (planned).

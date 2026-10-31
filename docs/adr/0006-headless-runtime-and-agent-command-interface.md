@@ -369,55 +369,6 @@ operation state does not imply that every external process can be resumed.
 - **Ship a daemon and replace all tools at once:** couples lifecycle migration to
   interface changes and prevents evaluating their effects independently.
 
-## Delivery and verification
-
-1. Deliver a coding loop: locate code, edit, run build/tests, inspect failures, and
-   revise. Start with `catalog`, `files`, `workspace`, `exec`, `execution`, and
-   `artifact`, plus necessary diagnostics.
-   Provide documented commands, both adapters, task scope enforcement,
-   fresh script invocations, process sessions, and bounded output with artifacts.
-2. Add JEV selection over catalog and agent-proposed candidates with explicit state,
-   progress tracking, limits, and fallback. Compare existing tools, script
-   composition alone, and script composition with JEV on the same coding tasks.
-3. Add `project`, `workflow`, and `playbook` authoring and control as the PM role policy
-   and Workflow patch semantics become available. Preserve versions, Gates, receipts,
-   and approvals.
-   Delivered for `project`: `list`, `get`, `folder.list`, `folder.link` and
-   `folder.unlink`. Folder changes need `project.folder.link` or
-   `project.folder.unlink`, which no task grant carries; a run bound to a Project
-   reads only that Project. `update` and `bind-playbook` are not delivered.
-4. Expand the command catalog to remaining capabilities based on demonstrated
-   benefit. Deliver background lifecycle ownership and
-   restart reconciliation separately before enabling unattended operation.
-
-Evaluate task completion, reasoning-model turns, JEV calls, input/output tokens,
-cache usage, total inference cost, latency, and recovery under the same task and
-reasoning-model conditions. Include retrieval and JEV overhead, incorrect choices,
-fallback frequency, and failure to make progress. Fewer exposed tools or fewer
-reasoning-model turns alone are not acceptance criteria.
-
-E2E verification must cover equivalent scoped outcomes across adapters, denied
-cross-project access and privilege escalation, receipt replay and version
-conflicts, partial script failure, process cancellation and cleanup, scope
-enforcement on child processes, and preservation of mandatory error output.
-Verify canonical command identity and contract consistency across adapters,
-scope routing and no-match handling, resource checks on every target, and prevention
-of privilege escalation through project bindings, scripts, or delegated execution.
-Exercise missing or misleading candidate documentation, stale state, uncertain
-JEV choices, JEV failure, no-progress loops, and exhausted budgets. Verify draft
-Playbooks stay unpublished and Workflow mutations preserve bound constraints.
-Background verification must cover restart after
-committed intent, and one dispatcher when app and service startup overlap.
-Save redacted decision state, command-contract versions, scripts, traces, receipts,
-workspace diffs, test/build output, and artifacts with the commands and isolated
-runtime setup needed to repeat each scenario. Recorded JEV responses support
-deterministic replay; live selection is evaluated separately over repeated runs.
-
-The implementation design must choose the script runtime and process isolation
-mechanism and calibrate selection thresholds and task limits before rollout.
-These choices must satisfy this contract and the coding evaluation; this ADR does
-not fix a particular interpreter or assume performance thresholds without data.
-
 ## Consequences
 
 The interface can grow without requiring all capability schemas or intermediate

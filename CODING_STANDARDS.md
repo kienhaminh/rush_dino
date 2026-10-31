@@ -7,10 +7,11 @@
 - In crates that depend on `common`, use `rushdino_common::Result` / `AppError`; keep `security`'s error types and dependency direction independent. Use runtime `sqlx::query(...)` with bound parameters. Log background-task failures with `tracing` and keep the server running.
 - Keep async cancellation, shutdown, cleanup, and recovery with the owner of the work or child process. Share behavior only when lifecycle and error contracts agree.
 - Keep comments short and limited to contracts or invariants. Put rationale in a commit or ADR. Remove dead code found in the task; remove a feature from routes, aliases, startup wiring, tests, and docs.
+- Do not write docs that restate code. Docs record decisions (ADRs), vision, vocabulary and procedures the code cannot show.
 
 ## Schema
 
-- Put each semantic change in a new `crates/common/migrations/<UTC YYYYMMDDHHMMSS>_description.sql`. Never edit a merged migration; update [docs/schema.md](docs/schema.md).
+- Put each semantic change in a new `crates/common/migrations/<UTC YYYYMMDDHHMMSS>_description.sql`. Never edit a merged migration; follow [docs/schema.md](docs/schema.md).
 
 ## Testing
 

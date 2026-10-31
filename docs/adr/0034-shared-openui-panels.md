@@ -54,4 +54,4 @@ most 200 rows, and counts describe those rows; reopening does not refresh data.
 No arbitrary OpenUI expressions, Query/Mutation or generated mini-app code is
 admitted. Telegram/internal agent sessions retain their existing text behavior.
 New clients see another client's saved state on reopening; live synchronization
-is not part of this contract. See [wire contract](../implementation/openui-contract.md).
+is not part of this contract.

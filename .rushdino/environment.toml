@@ -1,6 +1,6 @@
 # This checkout as a runnable environment: a nested RushDino server with its own home and
 # ports, for UI smoke tests only. It has no provider credentials. See
-# scripts/environment-run.sh and docs/design/workflow-environments.md.
+# scripts/environment-run.sh and docs/adr/0039-runnable-environments-per-task-phase.md.
 version = 1
 
 [setup]

@@ -1,9 +1,0 @@
-{
-  "passed": true,
-  "late_permission_tracks_stopped": true,
-  "microphone_track_ended_before_finish": true,
-  "page_cleanup_passed": true,
-  "synthetic_audio_only": true,
-  "local_only": true,
-  "elapsed_seconds": 4.597
-}
