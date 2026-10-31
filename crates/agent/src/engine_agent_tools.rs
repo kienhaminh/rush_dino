@@ -48,6 +48,12 @@ impl AgentEngine {
             ..Caller::default()
         });
         let scope = match (&caller.project, project) {
+            // An agent cannot read another Project's layer by naming it.
+            (Some(own), Some(other)) if *own != other => {
+                return Err(AppError::Validation(format!(
+                    "this agent works in Project {own}; it cannot read Project {other}"
+                )))
+            }
             (Some(_), _) => caller.scope(),
             (None, project) => project.map_or(ProjectScope::Main, ProjectScope::Project),
         };

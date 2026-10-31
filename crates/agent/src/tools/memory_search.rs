@@ -1,6 +1,8 @@
-//! Memory search tool — full-text search across memory markdown files.
-//! Ported from OpenClaw's memory_search tool (simplified; uses substring matching
-//! since we don't have an embedding backend here).
+//! Memory search in two labelled layers: the running Project's Memory, and the workspace's
+//! global Memory (ADR 0048). Each layer carries the Memory records dreams distilled and the
+//! Observations they have not consolidated yet; the global layer also carries matching excerpts
+//! of the memory files. Keeping the layers apart stops one Project's facts being read as the
+//! user's general preferences, or as another Project's.
 
 use std::sync::Arc;
 use std::{fs, path::PathBuf};
@@ -18,10 +20,23 @@ use crate::tool_registry::Tool;
 const DEFAULT_MAX_RESULTS: usize = 10;
 const SNIPPET_CONTEXT_LINES: usize = 2;
 
+/// How the layers relate; returned with every search that has a Project layer.
+pub const PRECEDENCE: &str = "Project Memory is about this Project only; for its work it wins \
+    where it conflicts with global Memory. Global Memory is about the user across all work. \
+    Never apply one Project's Memory to another.";
+
 pub struct MemorySearchTool {
     memory: Arc<MemoryManager>,
     observations: ObservationStore,
     jev: Option<Arc<JevClient>>,
+}
+
+/// Which layers a search reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Layers {
+    All,
+    Project,
+    Global,
 }
 
 impl MemorySearchTool {
@@ -37,10 +52,13 @@ impl MemorySearchTool {
         }
     }
 
-    /// Unconsolidated Observations of the running turn's scope that share a query term.
-    async fn observations(&self, query: &str, limit: usize) -> Result<Vec<Value>> {
-        let scope = project_scope::current();
-        let project_id = scope.as_ref().and_then(|scope| scope.project_id());
+    /// Unconsolidated Observations of one scope (`None` is global) that share a query term.
+    async fn observations(
+        &self,
+        project_id: Option<&str>,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Value>> {
         Ok(self
             .observations
             .search_unconsolidated(project_id, query, limit)
@@ -57,6 +75,116 @@ impl MemorySearchTool {
                 })
             })
             .collect())
+    }
+
+    /// Active Memory records of one dream scope (`global` or a Project id).
+    async fn records(&self, scope: &str, query: &str, limit: usize) -> Result<Vec<Value>> {
+        Ok(
+            crate::dreaming::records::search_memory(self.observations.pool(), scope, query, limit)
+                .await?
+                .into_iter()
+                .map(|record| {
+                    json!({
+                        "id": record.id,
+                        "text": record.text,
+                        "subject": record.subject,
+                        "attribute": record.attribute,
+                        "tier": record.tier,
+                        "updatedAt": record.updated_at
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    /// A layer part that must not hide the rest when its store cannot be read.
+    fn or_empty(part: &str, result: Result<Vec<Value>>) -> Vec<Value> {
+        result.unwrap_or_else(|error| {
+            tracing::warn!(%error, part, "memory_search could not read a layer part");
+            Vec::new()
+        })
+    }
+
+    async fn project_name(&self, project_id: &str) -> Option<String> {
+        sqlx::query_scalar("SELECT name FROM projects WHERE id=?")
+            .bind(project_id)
+            .fetch_optional(self.observations.pool().as_ref())
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Excerpts of the global memory files that match `query`.
+    async fn file_hits(&self, query: &str, max_results: usize) -> Vec<Value> {
+        if let Some(jev) = &self.jev {
+            match self.memory.select_relevant(jev, query, max_results).await {
+                Ok(snippets) => {
+                    return snippets
+                        .into_iter()
+                        .map(|snippet| {
+                            json!({
+                                "path": snippet.path,
+                                "line": snippet.line,
+                                "score": snippet.relevance,
+                                "snippet": snippet.content
+                            })
+                        })
+                        .collect();
+                }
+                Err(err) => tracing::warn!("Jev memory search failed: {err}"),
+            }
+        }
+
+        let query_lower = query.to_lowercase();
+        let root = self.memory.root().clone();
+        let memory_dir = root.join("memory");
+
+        // Root-level identity files, the canonical MEMORY.md, then the memory directory.
+        let mut all_files: Vec<PathBuf> = Vec::new();
+        for name in &["SOUL.md", "USER.md", "AGENTS.md", "IDENTITY.md", "TOOLS.md"] {
+            let path = root.join(name);
+            if path.exists() {
+                all_files.push(path);
+            }
+        }
+        let root_memory = root.join("MEMORY.md");
+        if root_memory.exists() {
+            all_files.push(root_memory);
+        }
+        let mut nested = collect_md_files(&memory_dir);
+        nested.retain(|path| path.file_name().and_then(|name| name.to_str()) != Some("MEMORY.md"));
+        all_files.append(&mut nested);
+
+        let mut all_hits: Vec<SearchHit> = Vec::new();
+        for file_path in &all_files {
+            let Ok(content) = fs::read_to_string(file_path) else {
+                continue;
+            };
+            let display = file_path
+                .strip_prefix(&root)
+                .unwrap_or(file_path)
+                .display()
+                .to_string();
+            all_hits.extend(search_file(
+                &content,
+                &query_lower,
+                &display,
+                SNIPPET_CONTEXT_LINES,
+            ));
+        }
+        all_hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.path.cmp(&b.path)));
+        all_hits.truncate(max_results);
+        all_hits
+            .into_iter()
+            .map(|h| {
+                json!({
+                    "path": h.path,
+                    "line": h.line,
+                    "score": h.score,
+                    "snippet": h.snippet
+                })
+            })
+            .collect()
     }
 }
 
@@ -121,7 +249,12 @@ impl Tool for MemorySearchTool {
     }
 
     fn description(&self) -> &str {
-        "Search memory before answering questions about prior work, decisions, preferences, or todos. Returns matching excerpts of MEMORY.md and memory/daily/*.md with file path and line number, and matching Observations that Dreaming extracted from earlier conversations."
+        "Search memory before answering questions about prior work, decisions, preferences, or \
+         todos. Results come in two labelled layers: `project` (this Project's Memory, only inside \
+         a Project) and `global` (the user's Memory across all work, with matching memory-file \
+         excerpts). Each layer has distilled Memory records and Observations not yet consolidated. \
+         For Project work, Project Memory wins where the layers conflict; never carry one \
+         Project's Memory into another."
     }
 
     fn parameters(&self) -> Value {
@@ -130,11 +263,16 @@ impl Tool for MemorySearchTool {
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "Search terms to look for in memory files."
+                    "description": "Search terms to look for in memory."
+                },
+                "layer": {
+                    "type": "string",
+                    "enum": ["all", "project", "global"],
+                    "description": "Which layers to search (default all). `project` needs a Project."
                 },
                 "maxResults": {
                     "type": "number",
-                    "description": "Maximum results to return (default 10).",
+                    "description": "Maximum results per part of a layer (default 10).",
                     "minimum": 1
                 }
             },
@@ -147,107 +285,55 @@ impl Tool for MemorySearchTool {
             .get("query")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("query is required".to_owned()))?;
-
+        let layers = match args.get("layer").and_then(Value::as_str).unwrap_or("all") {
+            "all" => Layers::All,
+            "project" => Layers::Project,
+            "global" => Layers::Global,
+            other => {
+                return Err(AppError::Validation(format!(
+                    "layer must be all, project or global, not {other}"
+                )))
+            }
+        };
         let max_results = args
             .get("maxResults")
             .and_then(Value::as_u64)
             .map(|n| n as usize)
             .unwrap_or(DEFAULT_MAX_RESULTS)
             .clamp(1, 50);
-        // Observations add to the file results; failing to read them must not hide those.
-        let observations = self
-            .observations(query, max_results)
-            .await
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "memory_search could not read Observations");
-                Vec::new()
+        let scope = project_scope::current();
+        let project_id = scope.as_ref().and_then(|scope| scope.project_id());
+        if layers == Layers::Project && project_id.is_none() {
+            return Err(AppError::Validation(
+                "this run is not in a Project, so there is no Project Memory layer; search the \
+                 global layer, or run inside the Project"
+                    .to_owned(),
+            ));
+        }
+
+        let mut result = json!({"query": query});
+        if let (Some(project_id), true) = (project_id, layers != Layers::Global) {
+            result["project"] = json!({
+                "projectId": project_id,
+                "name": self.project_name(project_id).await,
+                "memory": Self::or_empty("project memory", self.records(project_id, query, max_results).await),
+                "observations": Self::or_empty(
+                    "project observations",
+                    self.observations(Some(project_id), query, max_results).await,
+                ),
             });
-
-        if let Some(jev) = &self.jev {
-            match self.memory.select_relevant(jev, query, max_results).await {
-                Ok(snippets) => {
-                    let results: Vec<Value> = snippets
-                        .into_iter()
-                        .map(|snippet| {
-                            json!({
-                                "path": snippet.path,
-                                "line": snippet.line,
-                                "score": snippet.relevance,
-                                "snippet": snippet.content
-                            })
-                        })
-                        .collect();
-                    return serde_json::to_string_pretty(&json!({
-                        "query": query,
-                        "count": results.len(),
-                        "results": results,
-                        "observations": observations
-                    }))
-                    .map_err(|err| AppError::Agent(err.to_string()));
-                }
-                Err(err) => tracing::warn!("Jev memory search failed: {err}"),
-            }
+            result["precedence"] = json!(PRECEDENCE);
         }
-
-        let query_lower = query.to_lowercase();
-        let root = self.memory.root().clone();
-        let memory_dir = root.join("memory");
-
-        // Collect memory files: root-level identity files + canonical MEMORY.md + daily memory dir.
-        let mut all_files: Vec<PathBuf> = Vec::new();
-        for name in &["SOUL.md", "USER.md", "AGENTS.md", "IDENTITY.md", "TOOLS.md"] {
-            let path = root.join(name);
-            if path.exists() {
-                all_files.push(path);
-            }
+        if layers != Layers::Project {
+            result["global"] = json!({
+                "memory": Self::or_empty("global memory", self.records("global", query, max_results).await),
+                "files": self.file_hits(query, max_results).await,
+                "observations": Self::or_empty(
+                    "global observations",
+                    self.observations(None, query, max_results).await,
+                ),
+            });
         }
-        let root_memory = root.join("MEMORY.md");
-        if root_memory.exists() {
-            all_files.push(root_memory);
-        }
-        let mut nested = collect_md_files(&memory_dir);
-        nested.retain(|path| path.file_name().and_then(|name| name.to_str()) != Some("MEMORY.md"));
-        all_files.append(&mut nested);
-
-        let mut all_hits: Vec<SearchHit> = Vec::new();
-
-        for file_path in &all_files {
-            let Ok(content) = fs::read_to_string(file_path) else {
-                continue;
-            };
-            // Use relative path for display
-            let display = file_path
-                .strip_prefix(&root)
-                .unwrap_or(file_path)
-                .display()
-                .to_string();
-            let hits = search_file(&content, &query_lower, &display, SNIPPET_CONTEXT_LINES);
-            all_hits.extend(hits);
-        }
-
-        // Sort by score descending, then file path + line
-        all_hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.path.cmp(&b.path)));
-        all_hits.truncate(max_results);
-
-        let results: Vec<Value> = all_hits
-            .into_iter()
-            .map(|h| {
-                json!({
-                    "path": h.path,
-                    "line": h.line,
-                    "score": h.score,
-                    "snippet": h.snippet
-                })
-            })
-            .collect();
-
-        let result = json!({
-            "query": query,
-            "count": results.len(),
-            "results": results,
-            "observations": observations
-        });
-
         serde_json::to_string_pretty(&result).map_err(|e| AppError::Agent(e.to_string()))
     }
 }

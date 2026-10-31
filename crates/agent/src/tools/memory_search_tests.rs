@@ -23,6 +23,89 @@ async fn file_results_survive_an_unreadable_observation_store() {
         .await
         .expect("search");
     let output: Value = serde_json::from_str(&output).unwrap();
-    assert_eq!(output["results"][0]["path"], "MEMORY.md", "{output}");
-    assert_eq!(output["observations"], json!([]), "{output}");
+    assert_eq!(
+        output["global"]["files"][0]["path"], "MEMORY.md",
+        "{output}"
+    );
+    assert_eq!(output["global"]["observations"], json!([]), "{output}");
+    assert!(output.get("project").is_none(), "{output}");
+}
+
+/// Failure modes: a Project's Memory read as global Memory, another Project's Memory leaking
+/// into this one, or a `project` search outside a Project silently returning global results.
+#[tokio::test]
+async fn memory_comes_in_separate_project_and_global_layers() {
+    let home = tempfile::tempdir().expect("home");
+    let pool = Arc::new(
+        sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap(),
+    );
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO projects (id,name,created_at,updated_at) VALUES ('p1','Billing','now','now')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    for (id, scope, text) in [
+        ("g", "global", "The user writes prices in euros."),
+        ("a", "p1", "Billing prices are shown in dollars."),
+        ("b", "p2", "Shop prices are shown in yen."),
+    ] {
+        sqlx::query(
+            "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at) \
+             VALUES (?,?,'memory','prices','currency',?,'positive',?,'active','now','now')",
+        )
+        .bind(id)
+        .bind(scope)
+        .bind(scope)
+        .bind(text)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    }
+    let tool = MemorySearchTool::new(
+        Arc::new(MemoryManager::new(home.path().to_path_buf())),
+        ObservationStore::new(pool),
+        None,
+    );
+    let in_project = |args: Value| {
+        project_scope::within(
+            Some(project_scope::ProjectScope::Project("p1".into())),
+            tool.execute(args),
+        )
+    };
+
+    let both: Value =
+        serde_json::from_str(&in_project(json!({"query": "prices"})).await.unwrap()).unwrap();
+    assert_eq!(both["project"]["name"], "Billing", "{both}");
+    assert_eq!(both["project"]["memory"][0]["id"], "a", "{both}");
+    assert_eq!(both["project"]["memory"].as_array().unwrap().len(), 1);
+    assert_eq!(both["global"]["memory"][0]["id"], "g", "{both}");
+    assert_eq!(both["global"]["memory"].as_array().unwrap().len(), 1);
+    assert!(
+        !both.to_string().contains("yen"),
+        "another Project leaked: {both}"
+    );
+    assert!(both["precedence"].is_string());
+
+    let project_only: Value = serde_json::from_str(
+        &in_project(json!({"query": "prices", "layer": "project"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(project_only.get("global").is_none(), "{project_only}");
+
+    let outside: Value =
+        serde_json::from_str(&tool.execute(json!({"query": "prices"})).await.unwrap()).unwrap();
+    assert!(outside.get("project").is_none(), "{outside}");
+    assert_eq!(outside["global"]["memory"][0]["id"], "g");
+    assert!(tool
+        .execute(json!({"query": "prices", "layer": "project"}))
+        .await
+        .is_err());
 }

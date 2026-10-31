@@ -311,6 +311,54 @@ pub(crate) fn guidance_section<'t>(items: impl IntoIterator<Item = &'t str>) -> 
     )
 }
 
+/// Active Memory records of one dream scope (`global` or a Project id) that share a word with
+/// `query`: most shared words first, then newest; at most `limit`.
+pub(crate) async fn search_memory(
+    pool: &SqlitePool,
+    scope: &str,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<DerivedRecord>> {
+    let terms: Vec<String> = query
+        .to_lowercase()
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| word.chars().count() > 1)
+        .map(str::to_owned)
+        .collect();
+    if terms.is_empty() {
+        return Ok(Vec::new());
+    }
+    let records = sqlx::query(&format!(
+        "SELECT {RECORD_COLUMNS} FROM derived_records WHERE kind='memory' AND status='active' \
+         AND scope=?1 ORDER BY updated_at DESC, id"
+    ))
+    .bind(scope)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(map_record)
+    .collect::<Result<Vec<_>>>()?;
+    let mut ranked: Vec<(usize, DerivedRecord)> = records
+        .into_iter()
+        .filter_map(|record| {
+            let haystack =
+                format!("{} {} {}", record.text, record.subject, record.attribute).to_lowercase();
+            let shared = terms
+                .iter()
+                .filter(|term| haystack.contains(term.as_str()))
+                .count();
+            (shared > 0).then_some((shared, record))
+        })
+        .collect();
+    // Stable: equal scores keep the newest-first order.
+    ranked.sort_by_key(|(shared, _)| std::cmp::Reverse(*shared));
+    Ok(ranked
+        .into_iter()
+        .take(limit)
+        .map(|(_, record)| record)
+        .collect())
+}
+
 /// The scope's records, oldest first.
 pub async fn list(pool: &SqlitePool, scope: &DreamScope) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(

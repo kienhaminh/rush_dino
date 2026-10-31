@@ -241,7 +241,7 @@ async fn memory_write_writes_no_memory_and_search_reads_observations() {
     )
     .await;
     let global_search: Value = serde_json::from_str(&last_tool_result(&mock)).expect("search JSON");
-    let hit = global_search["observations"]
+    let hit = global_search["global"]["observations"]
         .as_array()
         .and_then(|hits| {
             hits.iter().find(|hit| {
@@ -261,12 +261,8 @@ async fn memory_write_writes_no_memory_and_search_reads_observations() {
     )
     .await;
     let leaked: Value = serde_json::from_str(&last_tool_result(&mock)).unwrap();
-    assert!(
-        !leaked["observations"]
-            .to_string()
-            .contains("PROJECT_MARKER"),
-        "{leaked}"
-    );
+    assert!(!leaked["global"].to_string().contains("PROJECT_MARKER"), "{leaked}");
+    assert!(leaked.get("project").is_none(), "{leaked}");
     project_turn(
         &api,
         &project_id,
@@ -274,9 +270,18 @@ async fn memory_write_writes_no_memory_and_search_reads_observations() {
     )
     .await;
     let project_search: Value = serde_json::from_str(&last_tool_result(&mock)).unwrap();
-    let project_hits = project_search["observations"].to_string();
+    // The layers stay apart: the Project's Observation only in its layer, never in the global one.
+    let project_hits = project_search["project"]["observations"].to_string();
     assert!(project_hits.contains("PROJECT_MARKER"), "{project_search}");
     assert!(!project_hits.contains("GLOBAL_MARKER"), "{project_search}");
+    assert!(
+        !project_search["global"]
+            .to_string()
+            .contains("PROJECT_MARKER"),
+        "{project_search}"
+    );
+    assert_eq!(project_search["project"]["projectId"], project_id.as_str());
+    assert!(project_search["precedence"].is_string(), "{project_search}");
 
     let stored = store
         .list_since(None, 0, 10)

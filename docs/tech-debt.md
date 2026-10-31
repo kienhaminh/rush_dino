@@ -112,6 +112,7 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **`memory_search` scores every Observation of the scope in Rust.**
 - **The `main_questions` log outlives `ask_main`.** Nothing writes it any more; dreams still read it and the startup still clears it. Drop the table, the question dream stage and the `QuestionAnswer` Observation kind once old logs are drained.
 - **No test covers how a teammate inside an Isolated Project sees global Memory** through `rushdino memory search`.
+- **`memory_search` matches Memory records by shared words in Rust**, reading every active record of the scope; no ranking by relevance or tier.
 - **No E2E checks that a Project pin is timed by its message's `created_at`.**
 - **Late-judgment checks in `pinned_detection` read `pinned_instructions.superseded_by`.**
 - **The dream scheduler waits a real minute.**

@@ -15,12 +15,18 @@ pub struct MemoryArgs {
     pub action: MemoryAction,
 }
 
-/// Memory files and the Observations dreams keep.
+/// Memory in two layers: a Project's own Memory, and global Memory about the user.
 #[derive(Subcommand, Debug)]
 pub enum MemoryAction {
-    /// Search memory files and Observations
+    /// Search Memory; results come in separate `project` and `global` layers
     Search {
         query: String,
+        /// all, project or global
+        #[arg(long, default_value = "all")]
+        layer: String,
+        /// The Project whose layer to read; an agent inside a Project always reads its own
+        #[arg(long)]
+        project: Option<String>,
         #[arg(long, default_value_t = 10)]
         limit: u32,
         #[arg(long)]
@@ -51,14 +57,27 @@ pub enum KnowledgeAction {
 
 pub async fn memory(args: MemoryArgs) -> Result<()> {
     match args.action {
-        MemoryAction::Search { query, limit, json } => {
-            agent_tool(
-                "memory",
-                json!({"query": query, "maxResults": limit}),
-                None,
-                json,
-            )
-            .await
+        MemoryAction::Search {
+            query,
+            layer,
+            project,
+            limit,
+            json,
+        } => {
+            let data = client()?
+                .post(
+                    "/api/agent-tools/memory",
+                    json!({
+                        "args": {"query": query, "layer": layer, "maxResults": limit},
+                        "projectId": project,
+                    }),
+                )
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            print_layers(&data);
+            Ok(())
         }
     }
 }
@@ -88,6 +107,68 @@ pub async fn history(query: String, project: Option<String>, limit: u32, json: b
         json,
     )
     .await
+}
+
+/// Prints each Memory layer under its own heading, so the two are never read as one.
+fn print_layers(data: &serde_json::Value) {
+    if let Some(project) = data.get("project") {
+        let name = project["name"]
+            .as_str()
+            .or(project["projectId"].as_str())
+            .unwrap_or("-");
+        println!("{}", format!("## Project Memory: {name}").bold());
+        print_layer(project);
+        if let Some(precedence) = data["precedence"].as_str() {
+            println!("{}\n", precedence.dimmed());
+        }
+    }
+    if let Some(global) = data.get("global") {
+        println!("{}", "## Global Memory (the user, across all work)".bold());
+        print_layer(global);
+    }
+}
+
+fn print_layer(layer: &serde_json::Value) {
+    let items = |key: &str, field: &str| -> Vec<String> {
+        layer[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item[field].as_str().map(str::to_owned))
+            .collect()
+    };
+    let memory = items("memory", "text");
+    let observations = items("observations", "content");
+    let files: Vec<String> = layer["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|hit| {
+            format!(
+                "{}:{} {}",
+                hit["path"].as_str().unwrap_or("-"),
+                hit["line"],
+                hit["snippet"].as_str().unwrap_or("").replace('\n', " ")
+            )
+        })
+        .collect();
+    if memory.is_empty() && observations.is_empty() && files.is_empty() {
+        println!("  {} Nothing found.\n", "i".yellow());
+        return;
+    }
+    for (label, lines) in [
+        ("Memory", memory),
+        ("Not yet consolidated", observations),
+        ("Memory files", files),
+    ] {
+        if !lines.is_empty() {
+            println!("  {label}:");
+            for line in lines {
+                println!("  - {line}");
+            }
+        }
+    }
+    println!();
 }
 
 pub(super) async fn agent_tool(

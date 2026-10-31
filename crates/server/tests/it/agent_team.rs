@@ -760,6 +760,28 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     assert_eq!(status, StatusCode::OK, "{recalled}");
     assert!(recalled.contains("oolong"), "{recalled}");
 
+    // An agent working in one Project cannot read another Project's layer by naming it (ADR 0048).
+    let in_project = rushdino_agent::caller::Caller {
+        project: Some("project-a".into()),
+        ..caller.clone()
+    };
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/agent-tools/memory")
+                .header("content-type", "application/json")
+                .header(rushdino_agent::caller::CALLER_HEADER, in_project.encode())
+                .body(Body::from(
+                    json!({"args": {"query": "oolong"}, "projectId": "project-b"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(response.status().is_client_error(), "{}", response.status());
+
     let pool = db::init_pool(&home.join("data.db")).await.unwrap();
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT from_agent, queue_key FROM agent_messages WHERE to_agent = 'cli-receiver' ORDER BY created_at",

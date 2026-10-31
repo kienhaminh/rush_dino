@@ -152,6 +152,10 @@ pub struct ObservationStore {
 }
 
 impl ObservationStore {
+    pub(crate) fn pool(&self) -> &Arc<SqlitePool> {
+        &self.pool
+    }
+
     pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self { pool }
     }

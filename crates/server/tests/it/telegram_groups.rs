@@ -350,14 +350,14 @@ fn has_memory_search_result(messages: &[Value], marker: &str) -> bool {
         let Ok(result) = serde_json::from_str::<Value>(output) else {
             return false;
         };
-        let snippets = result["results"]
+        let snippets = result["global"]["files"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|hit| hit["snippet"].as_str());
-        let observations = result["observations"]
-            .as_array()
+        let observations = ["global", "project"]
             .into_iter()
+            .filter_map(|layer| result[layer]["observations"].as_array())
             .flatten()
             .filter_map(|hit| hit["content"].as_str());
         snippets
