@@ -1,6 +1,6 @@
 # Model selection
 
-The model the operator picks in Main chat is the default for every run that names no model, chat and unattended work alike, and it is saved on the server so all clients share it. In `auto` mode Jev picks the model tier and reasoning effort of each run within that provider, with Main chat's pick as the fallback; `auto` only takes effect with a TypeSafe key. Explicit per-run choices and an Agent's pinned model or tier win, and a Workflow always keeps the provider it pinned; in `auto`, Jev never picks above the run's model for unattended runs or above a Workflow's pinned model.
+The model the operator picks in Main chat is the default for every run that names no model, chat and unattended work alike, and it is saved on the server so all clients share it. In `auto` mode Jev picks the model tier and reasoning effort of each run within that provider, with Main chat's pick as the fallback; `auto` only takes effect with Jev enabled and a TypeSafe key (ADR 0044). Explicit per-run choices and an Agent's pinned model or tier win, and a Workflow always keeps the provider it pinned; in `auto`, Jev never picks above the run's model for unattended runs or above a Workflow's pinned model.
 
 ## Each run carries its own model (ADR 0020, ADR 0025)
 
@@ -27,7 +27,7 @@ Why: operators had to find a separate background setting before cron, Workflows,
 
 ## Jev picks the tier and effort in auto mode (ADR 0019, ADR 0021, ADR 0032)
 
-- Model selection is `auto` (the default) or `manual`. Runs use the effective selection: `auto` only when a TypeSafe key is set, otherwise `manual`. Auto is offered only after a key is saved; Settings and `rushdino configure` ask for it, choosing `auto` without one is refused, and the app and CLI say which mode is in effect and why.
+- Model selection is `manual` (the default) or `auto`. Runs use the effective selection: `auto` only when Jev is enabled and a TypeSafe key is set, otherwise `manual`; choosing `auto` enables Jev. Auto is offered only after a key is saved; Settings and `rushdino configure` ask for it, choosing `auto` without one is refused, and the app and CLI say which mode is in effect and why.
 - In `auto`, Jev answers two choice questions about the run's input: the tier (`fast`, `balanced`, `deep`) and the reasoning effort (`low`, `medium`, `high`). The tier resolves to a model of the run's profile, so it never crosses providers and a local profile keeps its one model. The effort applies to that run only. The web chat sends no model in `auto`, so Jev routes its messages.
 - The same applies to unattended runs: in `auto` Jev picks their tier and effort, never above the run's model (for a Workflow node, never above its pinned model); in `manual` they keep Main chat's model and Jev is not asked. Main chat turns in `auto` are not capped.
 - Anything other than a valid answer (an error, no answer within the short timeout, a missing or out-of-list value) uses Main chat's model with the run's requested or configured effort. Nothing is guessed.

@@ -97,6 +97,9 @@ pub async fn patch_config(
                 .into(),
         ));
     }
+    if chooses_auto {
+        updated.agent.jev = true;
+    }
     validate_telegram_configuration(&updated, &credentials)?;
     updated.save_to_path(&state.config_path)?;
     state

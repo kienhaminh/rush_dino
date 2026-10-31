@@ -422,6 +422,7 @@ async fn write_process_config(home: &Path, port: u16, api_base: &str) {
     config.port = port;
     config.data_dir = home.to_path_buf();
     config.db_path = home.join("data.db");
+    config.agent.jev = true;
     config.profiles = vec![ProviderProfile {
         id: "telegram-feedback-provider".to_owned(),
         name: "Telegram Feedback Provider".to_owned(),

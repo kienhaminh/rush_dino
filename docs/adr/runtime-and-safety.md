@@ -75,3 +75,10 @@ Why: caps stopped ordinary work more often than runaway work. Each call reserved
 - RushDino adds no MCP servers; those in the user's own OpenCode configuration still load. Main chat itself still needs an HTTP provider.
 
 Why: OpenCode's free models serve only OpenCode itself, and imitating its client would work around the provider's restriction. `opencode run --auto` approves everything and would skip RushDino's shell judgment, while ACP turns each permission prompt into a request RushDino answers. Accepted risks: shell judgment depends on OpenCode naming its shell tool `shell`, and "connected" in Settings only means a stored sign-in exists, not that it is still valid.
+
+## Jev is off by default (ADR 0044)
+
+- `agent.jev` (default off) gates every Jev call in the harness: model routing, tool pre-selection, memory ranking, shell risk rating, tool-call evaluation and the Jev-backed steps of pins and Dreaming. With it off, no TypeSafe request is made even when a key is saved; shell commands that are not plainly read-only go to the rule-based detector, which asks when it flags one. Choosing `auto` model selection turns it on.
+
+Why: the side calls added latency before every turn and made the harness hard to reason about. A simple harness comes first; Jev returns where it is measured to help.
+

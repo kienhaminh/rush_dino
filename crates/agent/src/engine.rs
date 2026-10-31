@@ -58,7 +58,7 @@ pub struct AgentConfig {
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
-            tool_evaluation: true,
+            tool_evaluation: false,
             tool_selection: Default::default(),
             model_selection: Default::default(),
             max_iterations: 10,

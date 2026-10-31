@@ -80,9 +80,11 @@ pub async fn refresh_runtime_from_disk(
             let service_usage = Arc::new(ServiceUsageStore::new(pool.clone()));
             let provider = Arc::new(ProviderService::from_config(&resolved.provider_config)?);
 
-            let jev = credentials
-                .typesafe_api_key
-                .clone()
+            let jev = config
+                .agent
+                .jev
+                .then(|| credentials.typesafe_api_key.clone())
+                .flatten()
                 .filter(|key| !key.trim().is_empty())
                 .or_else(|| {
                     std::env::var("TYPESAFE_API_KEY")

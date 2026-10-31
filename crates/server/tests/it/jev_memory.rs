@@ -328,6 +328,11 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
     let config = AppConfig {
         profiles: vec![profile],
         chat_model_choice: Some(support::chat_on("offline-ollama", "llama3.2")),
+        agent: rushdino_common::config::AgentSection {
+            jev: true,
+            tool_selection: rushdino_common::config::ToolSelection::Jev,
+            ..Default::default()
+        },
         ..AppConfig::default()
     };
     let credentials = CredentialsConfig {

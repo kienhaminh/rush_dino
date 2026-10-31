@@ -97,6 +97,7 @@ async fn the_server_asks_when_jev_rates_a_command_risky() {
     });
     config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
+    config.agent.jev = true;
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .expect("free port")
         .local_addr()

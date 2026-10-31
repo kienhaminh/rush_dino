@@ -168,6 +168,9 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
             credentials.typesafe_api_key = Some(prompt_typesafe_key()?);
             saved_keys = true;
         }
+        if selection == ModelSelection::Auto {
+            config.agent.jev = true;
+        }
         config.agent.model_selection = selection;
     }
     config.save_to_path(&config_path)?;

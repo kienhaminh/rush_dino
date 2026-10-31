@@ -130,6 +130,7 @@ async fn start(auto: bool, with_key: bool) -> Instance {
         model: DEFAULT_MODEL.to_owned(),
     });
     config.security.hmac_auth_enabled = true;
+    config.agent.jev = true;
     config.knowledge_graph.enabled = false;
     config.agent.model_selection = if auto {
         rushdino_common::config::ModelSelection::Auto

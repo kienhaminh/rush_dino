@@ -142,6 +142,7 @@ async fn start(home: &std::path::Path) -> Env {
         model: "recorded".to_owned(),
     });
     config.security.hmac_auth_enabled = true;
+    config.agent.jev = true;
     config.knowledge_graph.enabled = false;
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .expect("free port")

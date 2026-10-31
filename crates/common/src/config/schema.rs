@@ -90,23 +90,27 @@ pub struct ExecutionConfig {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ToolSelection {
-    Agent,
     #[default]
+    Agent,
     Jev,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ModelSelection {
-    Manual,
     #[default]
+    Manual,
     Auto,
 }
 
 /// Agent runtime settings (e.g. context window size).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSection {
-    #[serde(default = "default_tool_evaluation")]
+    /// Use Jev (TypeSafe) for model routing, tool selection, memory ranking, shell risk and
+    /// tool evaluation. Off by default: the harness then makes none of those calls.
+    #[serde(default)]
+    pub jev: bool,
+    #[serde(default)]
     pub tool_evaluation: bool,
     #[serde(default)]
     pub tool_selection: ToolSelection,
@@ -125,10 +129,6 @@ pub struct AgentSection {
     pub acknowledge_tool_work: bool,
 }
 
-fn default_tool_evaluation() -> bool {
-    true
-}
-
 fn default_acknowledge_tool_work() -> bool {
     true
 }
@@ -136,7 +136,8 @@ fn default_acknowledge_tool_work() -> bool {
 impl Default for AgentSection {
     fn default() -> Self {
         Self {
-            tool_evaluation: true,
+            jev: false,
+            tool_evaluation: false,
             tool_selection: Default::default(),
             model_selection: Default::default(),
             thinking_level: None,
@@ -618,11 +619,13 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    /// The selection runs actually use: `auto` needs a TypeSafe key for Jev and is `manual`
-    /// without one. Pass credentials with env fallbacks so `TYPESAFE_API_KEY` counts.
+    /// The selection runs actually use: `auto` needs Jev enabled and a TypeSafe key, and is
+    /// `manual` otherwise. Pass credentials with env fallbacks so `TYPESAFE_API_KEY` counts.
     pub fn effective_model_selection(&self, credentials: &CredentialsConfig) -> ModelSelection {
         match self.agent.model_selection {
-            ModelSelection::Auto if credentials.has_typesafe_key() => ModelSelection::Auto,
+            ModelSelection::Auto if self.agent.jev && credentials.has_typesafe_key() => {
+                ModelSelection::Auto
+            }
             _ => ModelSelection::Manual,
         }
     }
