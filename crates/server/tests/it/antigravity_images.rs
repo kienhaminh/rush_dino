@@ -274,7 +274,7 @@ async fn live_image_generation_uses_antigravity_google_sign_in() {
         profile_id: "offline".into(),
         model: "fixture".into(),
     });
-    config.coding_agents.bin_dirs = vec![operator.join(".local/bin")];
+    config.local_clis.bin_dirs = vec![operator.join(".local/bin")];
     let (_, state) =
         crate::support::build_test_app_with_state(&home, config, CredentialsConfig::default())
             .await;

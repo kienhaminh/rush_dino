@@ -1,11 +1,10 @@
-//! What the `rushdino` CLI runs on an agent's behalf: recall, Knowledge search, the inbox,
-//! coding sessions and images.
+//! What the `rushdino` CLI runs on an agent's behalf: recall, Knowledge search, the inbox and
+//! images.
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
 use serde_json::Value;
 
 use crate::{
     caller::Caller,
-    coding_sessions::{self, CodingSessionRequest, CodingSessionResult, SessionTrace},
     engine::AgentEngine,
     images::{GeneratedImage, ImageRequest},
     observations::ObservationStore,
@@ -77,20 +76,6 @@ impl AgentEngine {
             }
         };
         with_tool_execution_context(caller.context(), project_scope::within(Some(scope), run)).await
-    }
-
-    /// Runs one coding session as `caller`, nested under the turn that started it.
-    pub async fn run_coding_session(
-        &self,
-        request: CodingSessionRequest,
-        caller: Option<Caller>,
-    ) -> Result<CodingSessionResult> {
-        let trace = SessionTrace {
-            store: self.tracer.clone(),
-            identity: self.trace_identity(),
-            parent: caller.as_ref().and_then(Caller::trace_parent),
-        };
-        coding_sessions::run(&self.guard, trace, request, caller.as_ref()).await
     }
 
     /// Generates one image as `caller`.

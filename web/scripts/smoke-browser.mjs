@@ -2270,47 +2270,6 @@ try {
       "settings persisted",
     );
     await route(
-      "/settings?section=agents",
-      '[aria-label="Coding agent detection"]',
-    );
-    await wait(
-      `!!(document.querySelector('a[aria-current="page"][href="#/settings?section=agents"]') && document.querySelector('[aria-label="Refresh coding agents"][aria-busy="false"]'))`,
-      "coding agent detection settles",
-    );
-    const codingAgents = await evaluate(
-      `(async()=>({agents:await(await fetch('/api/coding-agents')).json(),text:document.querySelector('[aria-label="Coding agent detection"]').innerText}))()`,
-    );
-    assert.ok(codingAgents.agents.length > 0);
-    for (const agent of codingAgents.agents) {
-      assert.ok(codingAgents.text.includes(agent.name));
-      assert.ok(
-        codingAgents.text.includes(
-          {
-            connected: "Connected",
-            signed_out: "Signed out",
-            not_installed: "Not installed",
-          }[agent.status],
-        ),
-      );
-      if (agent.path) assert.ok(codingAgents.text.includes(agent.path));
-      if (agent.version) assert.ok(codingAgents.text.includes(agent.version));
-    }
-    await evaluate(`performance.clearResourceTimings()`);
-    await click("Refresh coding agents");
-    await wait(
-      `!!document.querySelector('[aria-label="Refresh coding agents"][aria-busy="false"]') && performance.getEntriesByType('resource').some(entry=>new URL(entry.name).pathname==='/api/coding-agents')`,
-      "coding agent refresh refetches and settles",
-    );
-    await send("Page.reload");
-    await wait(
-      `!!(document.querySelector('a[aria-current="page"][href="#/settings?section=agents"]') && document.querySelector('[aria-label="Refresh coding agents"][aria-busy="false"]'))`,
-      "coding agents section survives reload",
-    );
-    await screenshot("settings-coding-agents");
-    pass(
-      "Coding Agents displays detected CLI status, version and path, refreshes and survives reload",
-    );
-    await route(
       "/settings?section=providers",
       '[role="region"][aria-label="Provider settings"]',
     );

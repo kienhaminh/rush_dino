@@ -113,12 +113,6 @@ api_routes! {
     "/api/metrics/bottlenecks" {
         GET routes::metrics_bottlenecks::bottlenecks => "Slowest tools and steps",
     }
-    "/api/coding-agents" {
-        GET routes::coding_agents::list_coding_agents => "Coding-agent CLIs found on this machine",
-    }
-    "/api/coding-sessions" {
-        POST routes::coding_agents::run_coding_session => "Run a coding session as the calling agent and wait for it",
-    }
     "/api/images" {
         POST routes::images::generate_image => "Generate an image as the calling agent",
     }

@@ -105,7 +105,11 @@ export async function smokeSettingsLayout({
   );
   assert.equal(emptyOptimization.qualityChart, false);
   assert.equal(emptyOptimization.efficiencyChart, false);
-  assert.equal(emptyOptimization.meters, 0, "Empty history does not imply zero quality rates");
+  assert.equal(
+    emptyOptimization.meters,
+    0,
+    "Empty history does not imply zero quality rates",
+  );
   await screenshot("settings-metrics-padding-desktop");
   await click("Cache");
   await wait(
@@ -144,21 +148,21 @@ export async function smokeSettingsLayout({
     `document.querySelector('[data-slot="sidebar-trigger"]').click()`,
   );
   await wait(
-    `!!document.querySelector('[data-mobile="true"] a[href="#/settings?section=agents"]')`,
+    `!!document.querySelector('[data-mobile="true"] a[href="#/settings?section=providers"]')`,
     "mobile navigation open",
   );
   await evaluate(
-    `document.querySelector('[data-mobile="true"] a[href="#/settings?section=agents"]').click()`,
+    `document.querySelector('[data-mobile="true"] a[href="#/settings?section=providers"]').click()`,
   );
   await wait(
-    `!!document.querySelector('[aria-label="Refresh coding agents"]') && !document.querySelector('[role="dialog"]')`,
+    `!!document.querySelector('[role="region"][aria-label="Provider settings"]') && !document.querySelector('[role="dialog"]')`,
     "mobile navigation switches and closes",
   );
   assert.ok(
     await evaluate(`document.documentElement.scrollWidth<=innerWidth`),
     "mobile no horizontal overflow",
   );
-  await screenshot("settings-agents-mobile");
+  await screenshot("settings-providers-mobile");
   await send("Page.navigate", { url: base + "/#/settings" });
   await wait(
     `!!document.querySelector('input[name="failureLimit"]')`,

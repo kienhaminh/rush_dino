@@ -22,13 +22,6 @@ export type ProviderProfile = {
   auth_method: string;
   base_url?: string | null;
 };
-export type CodingAgentStatus = {
-  id: string;
-  name: string;
-  status: "connected" | "signed_out" | "not_installed";
-  path: string | null;
-  version: string | null;
-};
 export type AvailableModel = {
   id: string;
   name?: string | null;
@@ -96,7 +89,6 @@ export type ProviderConnectionCheck = {
 };
 export const settingsKeys = {
   usage: ["provider-usage"] as const,
-  codingAgents: ["coding-agents"] as const,
   config: ["config"] as const,
   profiles: ["profiles"] as const,
   models: (profileId: string) => ["provider-models", profileId] as const,
@@ -106,8 +98,6 @@ export const settingsKeys = {
 export const settingsApi = {
   usage: (signal?: AbortSignal) =>
     request<Subscription[]>("/api/providers/usage", { signal }),
-  codingAgents: (signal?: AbortSignal) =>
-    request<CodingAgentStatus[]>("/api/coding-agents", { signal }),
   config: (signal?: AbortSignal) => request<Config>("/api/config", { signal }),
   saveConfig: (body: Pick<Config, "log_level" | "limits">) =>
     request<Config>("/api/config", { method: "PATCH", body }),

@@ -6,7 +6,7 @@ use rushdino_common::{
 };
 use tokio::sync::Mutex;
 
-use crate::{codex_images, codex_oauth::CodexOAuthSource, coding_agents::CodingAgentProbe};
+use crate::{codex_images, codex_oauth::CodexOAuthSource, local_cli::LocalCliProbe};
 
 pub(crate) struct CodexImageService {
     config_path: PathBuf,
@@ -29,7 +29,7 @@ impl CodexImageService {
 
     pub async fn generate(
         &self,
-        probe: &CodingAgentProbe,
+        probe: &LocalCliProbe,
         request: rushdino_agent::system_broker::ImageGenerationRequest,
     ) -> Result<Vec<u8>> {
         if !cfg!(target_os = "macos") {
@@ -40,8 +40,8 @@ impl CodexImageService {
         let _active = self.active.lock().await;
         let auth = self.oauth.auth("image generation").await?;
         let config = AppConfig::load_from_path(&self.config_path)?;
-        let configured = CodingAgentProbe::from_config(&config.coding_agents);
-        let binary = configured.locate("codex").or_else(|| probe.locate("codex"))
+        let configured = LocalCliProbe::from_config(&config.local_clis);
+        let binary = configured.locate_codex().or_else(|| probe.locate_codex())
             .ok_or_else(|| unavailable("Codex CLI is required for OpenAI OAuth image generation. Install Codex CLI, then retry."))?;
         codex_images::generate(
             Path::new(&binary),

@@ -261,12 +261,6 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                       <QuietIcon name="chip" />,
                       settingsSection === "providers",
                     )}
-                    {nav(
-                      "/settings?section=agents",
-                      "Coding Agents",
-                      <QuietIcon name="term" />,
-                      settingsSection === "agents",
-                    )}
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>

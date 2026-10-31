@@ -7,7 +7,7 @@ use figment::{
 
 use serde::Deserialize;
 
-use super::{AppConfig, ChatModelChoice};
+use super::{AppConfig, ChatModelChoice, LocalClisConfig};
 use crate::{error::Result, init};
 
 /// What older configs said about models before a profile stopped having a default one.
@@ -95,6 +95,11 @@ impl AppConfig {
                 .unwrap_or_default()
                 .chat_model_choice();
         }
+        if config.local_clis == LocalClisConfig::default() {
+            if let Ok(legacy) = figment.extract::<LegacyClis>() {
+                config.local_clis = legacy.coding_agents;
+            }
+        }
         for tool in &mut config.capabilities.disabled_tools {
             if tool == "plan" {
                 *tool = "workflow".to_owned();
@@ -119,6 +124,13 @@ impl AppConfig {
         fs::rename(&tmp_path, path)?;
         Ok(())
     }
+}
+
+/// The `[coding_agents]` section configs carried before external coding agents were removed.
+#[derive(Deserialize)]
+struct LegacyClis {
+    #[serde(default)]
+    coding_agents: LocalClisConfig,
 }
 
 #[cfg(test)]

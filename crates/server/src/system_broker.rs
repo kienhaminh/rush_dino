@@ -4,13 +4,13 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use rushdino_agent::{
-    seatbelt, AgentRuntime, CodingAgentOutcome, CodingAgentTask, InputRequest, InputRequestResult,
-    ShellExecRequest, ShellExecResult, SystemBroker,
+    seatbelt, AgentRuntime, InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult,
+    SystemBroker,
 };
 use rushdino_common::{AppError, Result};
 
-use crate::coding_agents::{self, CodingAgentProbe};
 use crate::input_request_gate::InputRequestGate;
+use crate::local_cli::LocalCliProbe;
 
 pub struct LocalSystemBroker {
     input_request_gate: Arc<InputRequestGate>,
@@ -18,8 +18,7 @@ pub struct LocalSystemBroker {
     work: Option<Arc<crate::orchestration::OrchestrationService>>,
     commands: Option<Arc<crate::commands::CommandService>>,
     safety: Arc<rushdino_agent::safety::Safety>,
-    coding_agents: CodingAgentProbe,
-    coding_agent_home: PathBuf,
+    local_clis: LocalCliProbe,
     antigravity_active: tokio::sync::Mutex<()>,
     codex_images: Option<Arc<crate::codex_image_service::CodexImageService>>,
 }
@@ -36,16 +35,14 @@ impl LocalSystemBroker {
             work: None,
             commands: None,
             safety,
-            coding_agents: CodingAgentProbe::from_config(&Default::default()),
-            coding_agent_home: rushdino_common::init::canonical_home_dir(),
+            local_clis: LocalCliProbe::from_config(&Default::default()),
             codex_images: None,
             antigravity_active: tokio::sync::Mutex::new(()),
         }
     }
 
-    pub(crate) fn with_coding_agents(mut self, probe: CodingAgentProbe, home: PathBuf) -> Self {
-        self.coding_agents = probe;
-        self.coding_agent_home = home;
+    pub(crate) fn with_local_clis(mut self, probe: LocalCliProbe) -> Self {
+        self.local_clis = probe;
         self
     }
 
@@ -73,8 +70,8 @@ impl LocalSystemBroker {
         self
     }
 
-    /// Runs bound to a command task have no unrestricted shell or coding
-    /// agent; processes go through the confined `exec.process`.
+    /// Runs bound to a command task have no unrestricted shell or image
+    /// backend; processes go through the confined `exec.process`.
     async fn refuse_command_task(&self, run_id: Option<&str>, tool: &str) -> Result<()> {
         let (Some(commands), Some(run_id)) = (&self.commands, run_id) else {
             return Ok(());
@@ -161,7 +158,7 @@ impl SystemBroker for LocalSystemBroker {
                 .writable
                 .iter()
                 .filter_map(|folder| {
-                    crate::coding_agents::writable_folder(folder, &self.coding_agents.home)
+                    crate::writable_folders::writable_folder(folder, &self.local_clis.home)
                 })
                 .collect();
             let fence = seatbelt::Fence::for_workspace(&workspace, &request.runtime_home, &folders);
@@ -203,13 +200,6 @@ impl SystemBroker for LocalSystemBroker {
         })
     }
 
-    async fn run_coding_agent(&self, task: CodingAgentTask) -> Result<CodingAgentOutcome> {
-        self.refuse_command_task(task.run_id.as_deref(), "rushdino session code")
-            .await?;
-        let run = coding_agents::run(&self.coding_agents, &task, &self.coding_agent_home);
-        self.safety.kill_switch.guard(run).await
-    }
-
     async fn codex_image_available(&self) -> Result<bool> {
         match &self.codex_images {
             Some(service) => service.available().await,
@@ -232,7 +222,7 @@ impl SystemBroker for LocalSystemBroker {
         })?;
         self.safety
             .kill_switch
-            .guard(service.generate(&self.coding_agents, request))
+            .guard(service.generate(&self.local_clis, request))
             .await
     }
 
@@ -246,11 +236,11 @@ impl SystemBroker for LocalSystemBroker {
             .kill_switch
             .guard(async {
                 let _active = self.antigravity_active.lock().await;
-                let binary = self.coding_agents.locate_antigravity().ok_or_else(|| {
+                let binary = self.local_clis.locate_antigravity().ok_or_else(|| {
                     crate::antigravity_images::unavailable("requires installed Antigravity CLI (agy); install it and sign in with Google")
                 })?;
                 let auth = self
-                    .coding_agents
+                    .local_clis
                     .home
                     .join(".gemini/antigravity-cli/antigravity-oauth-token");
                 crate::antigravity_images::generate(&binary, &auth, &request).await

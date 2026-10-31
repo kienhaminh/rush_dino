@@ -107,16 +107,6 @@ impl Fence {
             protected,
         }
     }
-
-    /// The fence of a coding agent working in `cwd`: its own state under the home stays writable.
-    pub fn for_coding_agent(cwd: &Path, runtime_home: &Path) -> Self {
-        let mut fence = Self::for_workspace(cwd, runtime_home, &[]);
-        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-            fence.writable.push(home.join(".claude"));
-            fence.prefixes.push(home.join(".claude.json"));
-        }
-        fence
-    }
 }
 
 /// `sandbox-exec` set up to run `program` with writes confined to `fence`; add its arguments.

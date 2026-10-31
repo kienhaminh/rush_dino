@@ -52,9 +52,8 @@ const TEAM_CLI: &str = "\nRushDino itself is driven with the `rushdino` CLI in b
     `rushdino session search` (results marked with the same layers) and \
     `rushdino knowledge search` (documents, the source of truth, and derived facts, in the same \
     layers) recall past \
-    work and documents. `rushdino session code --claude-code|--opencode|--pi --task \"...\" --dir \
-    <project>` runs a local coding agent and `rushdino image generate --prompt \"...\" --name \
-    <snake_case>` makes an image; both take minutes, so set the bash call's timeoutSeconds. Add \
+    work and documents. `rushdino image generate --prompt \"...\" --name <snake_case>` makes an \
+    image; it takes minutes, so set the bash call's timeoutSeconds. Add \
     `--json` to read results; `rushdino --help` lists the rest. Report a command done only when its \
     result succeeded.";
 

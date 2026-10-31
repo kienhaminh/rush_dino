@@ -7,8 +7,6 @@ pub mod audience;
 pub mod background_model;
 pub mod background_scope;
 pub mod caller;
-pub mod coding_events;
-pub mod coding_sessions;
 pub mod compaction;
 pub mod context;
 pub mod conversation;
@@ -124,10 +122,9 @@ pub use runtime::{
 pub use session_hook::{ChildRunStartParams, RuntimeSessionHook, ToolSessionHook};
 pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
-    CodingAgentOutcome, CodingAgentTask, InputFieldCondition, InputFieldOption, InputFieldSpec,
-    InputFieldType, InputFormSection, InputRequest, InputRequestKind, InputRequestPayload,
-    InputRequestResult, InputRequestSpec, InputRequestStatus, SharedSystemBroker, ShellExecRequest,
-    ShellExecResult, SystemBroker,
+    InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType, InputFormSection,
+    InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult, InputRequestSpec,
+    InputRequestStatus, SharedSystemBroker, ShellExecRequest, ShellExecResult, SystemBroker,
 };
 pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricRow, UsageMetricSnapshot, UsageMetricsStore};

@@ -232,14 +232,14 @@ impl Default for ProcessConfig {
     }
 }
 
-/// Local coding-agent CLIs (Claude Code, Codex, ...).
+/// Where to find the local CLIs RushDino drives as backends (Codex, Antigravity).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct CodingAgentsConfig {
+pub struct LocalClisConfig {
     /// Searched before `PATH` and the usual install directories.
     #[serde(default)]
     pub bin_dirs: Vec<PathBuf>,
-    /// The user home agents run under: sign-in files, home bin dirs, and
-    /// the folder agents may not work in. Default the user's home.
+    /// The user home the CLIs run under: their sign-in files and home bin dirs, and the home
+    /// whose hidden folders a shell may not write. Default the user's home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<PathBuf>,
 }
@@ -528,8 +528,9 @@ pub struct AppConfig {
     /// Tools discovered from these servers are available to all agents automatically.
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
+    /// An older `[coding_agents]` section is read as this one (ADR 0056).
     #[serde(default)]
-    pub coding_agents: CodingAgentsConfig,
+    pub local_clis: LocalClisConfig,
     #[serde(default)]
     pub tracing: TracingConfig,
     #[serde(default)]
@@ -588,7 +589,7 @@ impl Default for AppConfig {
             bootstrap: BootstrapConfig::default(),
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
-            coding_agents: CodingAgentsConfig::default(),
+            local_clis: LocalClisConfig::default(),
             tracing: TracingConfig::default(),
             limits: LimitsConfig::default(),
             prompt: PromptConfig::default(),

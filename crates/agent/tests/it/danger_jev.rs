@@ -11,7 +11,6 @@
 //! - Jev down (HTTP 500) or slower than its budget lets a flagged command run unasked, or asks about an unflagged one;
 //! - Jev is not told why the detector flagged a command, or which directory it runs in;
 //! - a credential in the command reaches Jev unredacted;
-//! - the coding agent's `Bash` calls skip Jev, or its other tools are sent to Jev;
 //! - the request is not a Noul question.
 //!
 //! Writes `danger_jev.json` to `$CARGO_TARGET_TMPDIR`.
@@ -23,10 +22,9 @@ use std::{
 use async_trait::async_trait;
 use axum::{extract::State, http::StatusCode, routing::post, Json, Router};
 use rushdino_agent::{
-    danger::{Guard, ShellPermission},
+    danger::Guard,
     system_broker::{
         InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
-        ToolPermission,
     },
     tools::{
         bash::{with_tool_execution_context, ToolExecutionContext},
@@ -271,37 +269,6 @@ async fn jev_decides_which_commands_ask_and_the_detector_covers_for_it() {
     assert!(!body.contains(SECRET), "{body}");
     assert!(body.contains("[REDACTED:credential]"), "{body}");
 
-    // The coding agent's Bash calls take the same path; its other tools do not.
-    let permission =
-        ShellPermission::for_context(guard.clone(), Some(&context()), "/work/coding".into());
-    let calls = jev_calls();
-    permission
-        .decide("Read", &json!({"command": HIDDEN_DELETE}))
-        .await
-        .unwrap();
-    assert_eq!(jev_calls(), calls);
-    permission
-        .decide("Bash", &json!({"command": "ls -la"}))
-        .await
-        .unwrap();
-    assert_eq!(jev_calls(), calls, "a plain command was sent to Jev");
-    permission
-        .decide("Bash", &json!({"command": "cargo fmt"}))
-        .await
-        .unwrap();
-    assert_eq!(jev_calls(), calls + 1);
-    assert_eq!(
-        seen.lock().unwrap().last().unwrap()["state"]["workspace"],
-        "/work/coding"
-    );
-    let refused = permission
-        .decide("Bash", &json!({"command": HIDDEN_DELETE}))
-        .await
-        .unwrap_err();
-    assert!(refused.contains("did not allow"), "{refused}");
-    assert_eq!(questions(&chat).len(), 7);
-    outcomes.push(json!({"path": "coding agent Bash", "jev": "risky", "user_asked": true, "decision": "deny", "ran": false}));
-
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     std::fs::write(
         dir.join("danger_jev.json"),
@@ -370,16 +337,5 @@ async fn without_the_shell_sandbox_every_command_that_is_not_read_only_asks() {
     assert!(
         seen.lock().unwrap().is_empty(),
         "Jev was asked, though the answer is to ask"
-    );
-
-    let permission = ShellPermission::for_context(guard, Some(&context()), "/work/coding".into());
-    permission
-        .decide("Read", &json!({"command": "cargo test"}))
-        .await
-        .unwrap();
-    assert_eq!(
-        questions(&chat).len(),
-        3,
-        "a coding agent tool other than Bash asked"
     );
 }

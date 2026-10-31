@@ -70,7 +70,7 @@ Why: unattended work must recover from restarts without silently replaying side 
 
 ## Agents decide when to ask (ADR 0016, 0017)
 
-- Tool calls, shell commands and coding-agent runs go ahead without approval, except a risky shell command (ADR 0017). A Coding-agent session runs only in a directory the server accepted as a project directory. Command tasks do not wait for approval either. Permission modes and a Decisions panel are not built.
+- Tool calls and shell commands go ahead without approval, except a risky shell command (ADR 0017). Command tasks do not wait for approval either. Permission modes and a Decisions panel are not built.
 - A shell command Jev rates risky, or one the detector flags when Jev cannot answer, shows an Allow/Deny card in Main's chat; a delegate's card goes to the chat of the run it works for. A run with no chat to ask in, such as a cron job or background session, fails the command and says so.
 - Otherwise an agent asks the user only through `request_user_input`, a question or form card in the chat while the run waits for input, and only when the answer changes the work.
 - Telegram has no question card: the run asks in plain text, and the next message from the same user in that chat answers it. Other users or chats start their own run, and a question answered elsewhere or timed out no longer catches the next message. An authorized Telegram account can start any command an agent can run; Telegram groups have no local tools.

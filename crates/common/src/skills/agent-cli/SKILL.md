@@ -37,7 +37,6 @@ Run these through the `bash` tool with `--json` for machine-readable output.
 | Install / remove a skill | `rushdino skill install --name <n> --description <d> --file <path>` / `rushdino skill remove <n>` |
 | Read / change a setting | `rushdino config get <key>` / `rushdino config set <key> <value>` |
 | Check or stop a run | `rushdino run list --json` / `rushdino run wait <id> --json` / `rushdino run abort <id>` |
-| Hand a coding task to a local coding agent | `rushdino session code --claude-code\|--opencode\|--pi --task <text> --dir <project> --json` |
 | Generate an image | `rushdino image generate --prompt <text> --name <snake_case> --json` |
 | Search memory, past conversations or a library | `rushdino memory search <q>`, `rushdino session search <q>`, `rushdino knowledge search <q> --project <id>`; Dreaming learns the rest |
 | Read / write / edit files | use `read`, `write`, `edit` tools |
@@ -57,14 +56,6 @@ rushdino session history <id> [--limit N] [--json]
 rushdino session archive <id>
 rushdino session delete <id>
 ```
-
-### Coding sessions
-
-```
-rushdino session code --claude-code|--opencode|--pi|--codex --task <text> [--dir <project>] [--resume <session-id>] [--timeout <secs>] [--json]
-```
-
-Runs one local coding agent in a project directory (default: the current directory) and waits until it ends; the result carries the agent's `sessionId`, `status`, the tools it used (`activity`) and its final answer (`result`). Pass `--resume <sessionId>` with the same runner to continue that session. The agent writes only in that directory, and a risky shell command it runs waits for the user's OK. Codex cannot run sessions yet. Default limit 1800 seconds; set the `bash` call's `timeoutSeconds` (up to 3600) above `--timeout`.
 
 ### Images
 

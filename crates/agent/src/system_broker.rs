@@ -188,42 +188,6 @@ impl InputRequestResult {
     }
 }
 
-/// Decides whether a coding agent may use a tool it asked permission for.
-/// `Err` carries the denial reason shown to the agent.
-#[async_trait]
-pub trait ToolPermission: Send + Sync {
-    async fn decide(&self, tool: &str, input: &Value) -> std::result::Result<(), String>;
-}
-
-/// A task handed to a local coding-agent CLI such as Claude Code.
-#[derive(Clone)]
-pub struct CodingAgentTask {
-    pub agent: String,
-    pub prompt: String,
-    pub cwd: PathBuf,
-    /// The agent's own session id from an earlier outcome, to continue it.
-    pub resume_session_id: Option<String>,
-    pub timeout_secs: u64,
-    pub session_id: Option<String>,
-    pub conversation_id: Option<String>,
-    pub run_id: Option<String>,
-    /// When set, the agent asks it before each tool call it is not already allowed to make.
-    pub permission: Option<Arc<dyn ToolPermission>>,
-    /// Observation only; the adapter retains permission and process ownership.
-    pub events: Option<Arc<dyn crate::coding_events::CodingAgentEventSink>>,
-    /// Variables added to the agent process, such as an environment's `RUSHDINO_ENV_*`.
-    pub env: Vec<(String, String)>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CodingAgentOutcome {
-    pub agent_session_id: Option<String>,
-    pub is_error: bool,
-    pub result: String,
-    /// One line per tool the agent used, e.g. `Bash: cargo test`.
-    pub activity: Vec<String>,
-}
-
 #[derive(Debug, Clone)]
 pub struct ImageGenerationRequest {
     pub prompt: String,
@@ -269,12 +233,6 @@ pub trait SystemBroker: Send + Sync {
     async fn runs_command_task(&self, _run_id: &str) -> Result<bool> {
         Ok(false)
     }
-    async fn run_coding_agent(&self, _task: CodingAgentTask) -> Result<CodingAgentOutcome> {
-        Err(rushdino_common::AppError::Agent(
-            "coding agents are unavailable through this broker".to_owned(),
-        ))
-    }
-
     async fn codex_image_available(&self) -> Result<bool> {
         Ok(false)
     }

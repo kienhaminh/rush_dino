@@ -68,28 +68,6 @@ pub enum SessionsAction {
         #[arg(long)]
         json: bool,
     },
-    /// Run a coding agent on a task in a project directory and wait for it to finish
-    ///
-    /// Blocks until the session ends; from an agent's bash, give the call a timeout at least as
-    /// long as `--timeout`. Prints the agent's session id: pass it to `--resume` to continue.
-    Code {
-        #[command(flatten)]
-        runner: CodingRunner,
-        /// Self-contained task for the agent
-        #[arg(long)]
-        task: String,
-        /// Project directory the agent works and writes in (default: the current directory)
-        #[arg(long)]
-        dir: Option<std::path::PathBuf>,
-        /// Continue this earlier session of the same agent
-        #[arg(long)]
-        resume: Option<String>,
-        /// Wall-clock limit in seconds (default 1800, max 7200)
-        #[arg(long)]
-        timeout: Option<u64>,
-        #[arg(long)]
-        json: bool,
-    },
     /// List runs for a session
     History {
         id: String,
@@ -98,35 +76,6 @@ pub enum SessionsAction {
         #[arg(long)]
         json: bool,
     },
-}
-
-/// Which coding agent `session code` runs; exactly one.
-#[derive(clap::Args, Debug)]
-#[group(required = true, multiple = false)]
-pub struct CodingRunner {
-    /// Claude Code
-    #[arg(long)]
-    claude_code: bool,
-    /// OpenCode
-    #[arg(long)]
-    opencode: bool,
-    /// Pi
-    #[arg(long)]
-    pi: bool,
-    /// Codex
-    #[arg(long)]
-    codex: bool,
-}
-
-impl CodingRunner {
-    fn agent(&self) -> &'static str {
-        match (self.claude_code, self.opencode, self.pi) {
-            (true, _, _) => "claude-code",
-            (_, true, _) => "opencode",
-            (_, _, true) => "pi",
-            _ => "codex",
-        }
-    }
 }
 
 pub async fn run(args: SessionsArgs) -> Result<()> {
@@ -253,57 +202,6 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
                     run_id.bold(),
                     session_id.dimmed()
                 );
-            }
-        }
-        SessionsAction::Code {
-            runner,
-            task,
-            dir,
-            resume,
-            timeout,
-            json,
-        } => {
-            let dir = match dir {
-                Some(dir) if dir.is_absolute() => dir,
-                Some(dir) => std::env::current_dir()?.join(dir),
-                None => std::env::current_dir()?,
-            };
-            let data = client
-                .post(
-                    "/api/coding-sessions",
-                    json!({
-                        "agent": runner.agent(),
-                        "task": task,
-                        "dir": dir,
-                        "resumeSessionId": resume,
-                        "timeoutSecs": timeout,
-                    }),
-                )
-                .await?;
-            if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                let status = data["status"].as_str().unwrap_or("-");
-                println!(
-                    "{} {} session {} [{}]",
-                    if status == "succeeded" {
-                        "✔".green()
-                    } else {
-                        "✖".red()
-                    },
-                    data["agent"].as_str().unwrap_or("-").bold(),
-                    data["sessionId"].as_str().unwrap_or("(unknown)").dimmed(),
-                    status.yellow()
-                );
-                for line in data["activity"].as_array().cloned().unwrap_or_default() {
-                    println!("  - {}", line.as_str().unwrap_or_default());
-                }
-                println!("{}", data["result"].as_str().unwrap_or_default());
-            }
-            if data["status"] != "succeeded" {
-                return Err(rushdino_common::AppError::Agent(
-                    "the coding session failed".into(),
-                ));
             }
         }
         SessionsAction::History { id, limit, json } => {

@@ -758,7 +758,7 @@ fn write_home(
     // Settings that reach outside the home (MCP servers, write roots, CLI paths) start from defaults.
     config.mcp_servers = fresh.mcp_servers;
     config.execution = fresh.execution;
-    config.coding_agents = fresh.coding_agents;
+    config.local_clis = fresh.local_clis;
     config.commands = fresh.commands;
     // Script Workflows (the fixtures, and any v4 graph the agent drafts) run
     // in the signed Supervisor beside the server binary.

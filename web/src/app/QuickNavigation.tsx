@@ -31,11 +31,6 @@ export function QuickNavigation({
     { label: "Studios", detail: "Agent-built apps", to: "/studios" },
     { label: "General", detail: "Settings", to: "/settings" },
     {
-      label: "Coding Agents",
-      detail: "Settings",
-      to: "/settings?section=agents",
-    },
-    {
       label: "Providers",
       detail: "Settings",
       to: "/settings?section=providers",

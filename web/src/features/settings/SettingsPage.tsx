@@ -21,7 +21,6 @@ import { OpenRouterSection } from "./OpenRouterSection";
 import { VercelFreeModels } from "./FreeModels";
 import "./settings.css";
 import { MetricsPage } from "../metrics/MetricsPage";
-import { CodingAgentsSettings } from "./CodingAgentsSettings";
 
 function SettingsGroup({
   title,
@@ -44,11 +43,10 @@ export function SettingsPage() {
   const [params] = useSearchParams();
   const providersView = params.get("section") === "providers";
   const metricsView = params.get("section") === "metrics";
-  const codingAgentsView = params.get("section") === "agents";
   const config = useQuery({
     queryKey: settingsKeys.config,
     queryFn: ({ signal }) => settingsApi.config(signal),
-    enabled: !providersView && !metricsView && !codingAgentsView,
+    enabled: !providersView && !metricsView,
   });
   const profiles = useQuery({
     queryKey: settingsKeys.profiles,
@@ -106,7 +104,6 @@ export function SettingsPage() {
     return <Navigate to="/settings?section=providers" replace />;
   }
   if (metricsView) return <MetricsPage />;
-  if (codingAgentsView) return <CodingAgentsSettings />;
 
   return (
     <ScrollArea

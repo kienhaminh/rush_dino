@@ -19,4 +19,3 @@ allowed-tools: read write edit glob grep bash
 
 Work that changes a criterion's meaning is a Spec change, not an implementation detail: stop and return it to the PM, who revises the Spec. Commit only to the branch you were told to use, and push or open a PR only when the operator asked.
 
-For a large change, `rushdino session code --claude-code|--opencode|--pi --task "..." --dir <repository> --json` runs a local coding agent in the repository and waits for it (give the `bash` call a long `timeoutSeconds`; `--resume <sessionId>` continues it); hand it the Spec path, the criteria and the checks to run, then review its diff as your own.

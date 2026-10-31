@@ -6,7 +6,6 @@ mod agent_view;
 pub mod agents;
 pub mod background_runs;
 pub mod chat;
-pub mod coding_agents;
 pub mod config;
 pub mod conversations;
 pub mod cron;

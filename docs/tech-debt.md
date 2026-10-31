@@ -28,9 +28,6 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **The fence depends on `sandbox-exec`, which Apple marks deprecated.**
 - **Package caches outside `HOME_CACHES` fail on their first write.**
 - **SwiftPM fails inside the fence**
-- **Real coding-agent protocol compatibility needs release fixtures.**
-- **OpenCode's shell asks only while its tool is named `shell`.**
-- **Settings shows OpenCode connected with an expired key.**
 - **Project folder shell-write eligibility is checked at execution.**
 - **`bash_sandbox` writes to the real home.**
 
@@ -94,7 +91,6 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **A Trial's CLI fixtures and call log sit in its writable home** (ADR 0055): the agent's shell can edit them and skew its own record; they could move outside the Trial home behind a broker.
 - **A Trial's CLI calls show only in the API** (ADR 0055): the web Trial view does not list `cli.calls` or `cli.missed` yet.
 - **The Trial shim links to whichever `rushdino` is installed** (ADR 0055): a CLI older than its trial mode still cannot reach the server from a Trial, but fails with a connection error instead of naming the unmatched command.
-- **An agent's coding session is bounded by its shell timeout** (ADR 0054): `rushdino session code` blocks, and `bash` allows at most 3600 seconds, so an agent cannot use the 7200-second session limit, and a session whose caller timed out runs on until the server drops the closed request or the session's own limit ends it.
 - **A team agent's caller header is self-reported** (ADR 0045, 0053): routes and the catalog narrow a call to the agent's Project, delegation and non-operator decisions, but a teammate's `bash` can drop or rewrite `RUSHDINO_CALLER` and run any `rushdino` command as the operator; only the danger detector stands in front of destructive ones. Also, with `security.hmac_auth_enabled` on, the CLI cannot sign requests from inside the macOS fence, which keeps `credentials.toml` closed; a per-run token in `RUSHDINO_CALLER` would fix both.
 - **Main writes `IDENTITY.md` and `SOUL.md` with `write`**, which skips the core-file size check; an oversized file is only cut in the prompt.
 - **The web chat poll still returns the whole message history every second** while a run is active; add a `since` cursor or push updates.
@@ -215,6 +211,7 @@ Adapters that still hold rules; move each into the named domain function.
 - **Team Activity shows inbox exchanges only; isolated Workflow sessions appear in traces, not the feed.**
 - **`agent.run` reports only the files its `write` and `edit` calls named** (ADR 0056); files its shell changed are missing from `changedFiles`.
 - **An `agent.run` session's shell does not get its environment's variables** (ADR 0056): the `RUSHDINO_ENV_*` facts reach the agent in its prompt, and database variables not at all.
+- **The macOS app still shows Settings → Coding Agents and asks `GET /api/coding-agents`, which is gone** (ADR 0056); the macOS app waits until the web is stable.
 
 ## Task processing
 

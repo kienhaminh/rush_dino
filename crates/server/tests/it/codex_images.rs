@@ -41,7 +41,7 @@ async fn fixture(mode: &str, expired: bool) -> (tempfile::TempDir, rushdino_serv
         .replace("__PRIVATE_PATH__", private.to_str().unwrap());
     support::fake_cli::install(&bin, "codex", &script);
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
-    config.coding_agents.bin_dirs = vec![bin];
+    config.local_clis.bin_dirs = vec![bin];
     config.agent.tool_evaluation = false;
     config.profiles = vec![
         ProviderProfile {

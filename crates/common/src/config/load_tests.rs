@@ -29,6 +29,19 @@ fn retired_agent_tool_keys_still_load() {
     assert_eq!(config.agent.max_iterations, Some(7));
 }
 
+#[test]
+fn retired_coding_agent_keys_still_load() {
+    let config = load("[coding_agents]\nbin_dirs = [\"/opt/agents/bin\"]\nhome = \"/Users/op\"\n");
+    assert_eq!(
+        config.local_clis.bin_dirs,
+        [std::path::PathBuf::from("/opt/agents/bin")]
+    );
+    assert_eq!(
+        config.local_clis.home.as_deref(),
+        Some(std::path::Path::new("/Users/op"))
+    );
+}
+
 const PROFILE: &str = "[[profiles]]\nid = \"router\"\nname = \"Router\"\nprovider_kind = \"openrouter\"\nauth_method = \"apikey\"\ndefault_model = \"openrouter/auto\"\n";
 
 fn load(toml: &str) -> AppConfig {

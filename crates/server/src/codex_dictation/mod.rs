@@ -39,9 +39,9 @@ pub(crate) async fn available(config_path: &Path, credentials_path: &Path) -> Re
     {
         return Ok(false);
     }
-    let probe = crate::coding_agents::CodingAgentProbe::from_config(&config.coding_agents);
+    let probe = crate::local_cli::LocalCliProbe::from_config(&config.local_clis);
     Ok(probe
-        .locate("codex")
+        .locate_codex()
         .is_some_and(|binary| binary.canonicalize().is_ok_and(|path| path.is_file())))
 }
 
@@ -63,9 +63,9 @@ pub(crate) async fn run(
         ));
     }
     let config = AppConfig::load_from_path(config_path)?;
-    let probe = crate::coding_agents::CodingAgentProbe::from_config(&config.coding_agents);
+    let probe = crate::local_cli::LocalCliProbe::from_config(&config.local_clis);
     let binary = probe
-        .locate("codex")
+        .locate_codex()
         .ok_or_else(|| unavailable("Install Codex CLI to use dictation"))?;
     let source = CodexOAuthSource::new(config_path.to_path_buf(), credentials_path.to_path_buf());
     let auth = source.auth("dictation").await?;

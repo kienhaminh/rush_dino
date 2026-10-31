@@ -78,7 +78,6 @@ pub struct EngineDeps {
     pub project_team: Arc<crate::project_team::ProjectTeam>,
     pub project_requests: Arc<crate::project_requests::ProjectRequests>,
     pub studio_actions: Arc<crate::studios::actions::StudioActionGate>,
-    pub guard: Arc<Guard>,
     pub images: Arc<crate::images::ImageGenerator>,
 }
 
@@ -326,7 +325,6 @@ pub fn build_engine_deps(
         project_team,
         project_requests,
         studio_actions,
-        guard,
         images,
     })
 }

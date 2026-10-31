@@ -113,7 +113,6 @@ pub struct AgentEngine {
     pub(crate) suites: Arc<crate::experiments::SuiteStore>,
     pub(crate) trials_dir: std::path::PathBuf,
     pub(crate) background: crate::background_model::BackgroundModels,
-    pub(crate) guard: Arc<crate::danger::Guard>,
     pub(crate) images: Arc<crate::images::ImageGenerator>,
     inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
     inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
@@ -311,7 +310,6 @@ impl AgentEngine {
             suites,
             trials_dir,
             background,
-            guard: deps.guard,
             images: deps.images,
         })
     }

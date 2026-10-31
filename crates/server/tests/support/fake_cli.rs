@@ -1,4 +1,4 @@
-//! Fake coding-agent CLIs for tests.
+//! Fake local CLIs (Codex, Antigravity) for tests.
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},

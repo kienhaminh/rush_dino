@@ -6,11 +6,9 @@ use std::{
     time::Duration,
 };
 
-use async_trait::async_trait;
 use chrono::Utc;
 use rushdino_common::{error::RefusalKind, jev::JevClient, AppError, Result};
 use rushdino_security::shell_danger::{dangerous, plain};
-use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
@@ -18,7 +16,6 @@ use crate::{
     system_broker::{
         InputFieldOption, InputFieldSpec, InputFieldType, InputRequest, InputRequestKind,
         InputRequestPayload, InputRequestSpec, InputRequestStatus, SharedSystemBroker,
-        ToolPermission,
     },
     tools::bash::ToolExecutionContext,
     tracing::redact::ExcerptRedactor,
@@ -220,46 +217,3 @@ impl Guard {
 
 /// The refusal code of a command the user did not allow.
 pub const APPROVAL_REJECTED: &str = "approval_rejected";
-
-/// Asks about the dangerous `Bash` calls of a coding agent; its other tools run.
-pub struct ShellPermission {
-    guard: Arc<Guard>,
-    agent: String,
-    chat: Option<Chat>,
-    workspace: PathBuf,
-}
-
-impl ShellPermission {
-    /// `workspace` is where the coding agent works.
-    pub fn for_context(
-        guard: Arc<Guard>,
-        context: Option<&ToolExecutionContext>,
-        workspace: PathBuf,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            guard,
-            agent: context.map_or_else(|| "main".to_owned(), |ctx| ctx.actor_id.clone()),
-            chat: context.and_then(Chat::of),
-            workspace,
-        })
-    }
-}
-
-#[async_trait]
-impl ToolPermission for ShellPermission {
-    async fn decide(&self, tool: &str, input: &Value) -> std::result::Result<(), String> {
-        if tool != "Bash" {
-            return Ok(());
-        }
-        let command = input["command"].as_str().unwrap_or_default();
-        self.guard
-            .authorize(
-                &self.agent,
-                self.chat.as_ref(),
-                command,
-                Some(&self.workspace),
-            )
-            .await
-            .map_err(|error| error.to_string())
-    }
-}

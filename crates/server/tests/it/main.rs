@@ -20,8 +20,6 @@ mod bundled_skills;
 mod channel_metrics;
 #[cfg(target_os = "macos")]
 mod codex_images;
-mod coding_agent_runs;
-mod coding_agents;
 mod compaction_e2e;
 mod cron_reconcile;
 mod cron_tool_auto_pause;

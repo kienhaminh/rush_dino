@@ -24,7 +24,6 @@ const toolLabels: Record<string, string> = {
   edit: "Editing a file",
   bash: "Running a command",
   command: "Running a command",
-  coding_agent: "Running a coding agent",
   delegate: "Handing off to a teammate",
   spawn_agents: "Starting teammates",
   agent_team: "Coordinating the team",

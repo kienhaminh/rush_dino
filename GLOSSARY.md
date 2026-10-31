@@ -101,12 +101,6 @@ _Avoid_: Playbook, Gate
 **Environment**:
 A runnable candidate of a Task phase (worktree, services, local URL and optional data) that outlives its Workflow run so the operator can try it before handoff; container and database-branch backends are deferred (ADR 0039).
 
-**Coding-agent session**:
-A coding task carried out by an external Coding agent installed and signed in on the machine, with its own execution context and result, started by an agent or the operator with `rushdino session code`.
-
-**Coding agent**:
-An external coding CLI that runs Coding-agent sessions: Claude Code, Pi and OpenCode. Others detected on the machine, such as Codex, cannot run sessions.
-
 **Execution graph**:
 The connected nodes planned for one execution. Existing execution records may still use the historical Workflow name.
 
