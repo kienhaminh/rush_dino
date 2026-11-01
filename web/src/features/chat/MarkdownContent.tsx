@@ -13,7 +13,7 @@ const heading =
 
 const components: Components = {
   ...markdownBlocks,
-  p: ({ children }) => <p className="md-p">{children}</p>,
+  p: ({ children }) => <p>{children}</p>,
   h1: heading("h1"),
   h2: heading("h2"),
   h3: heading("h3"),

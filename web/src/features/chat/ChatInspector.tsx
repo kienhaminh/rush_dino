@@ -17,6 +17,7 @@ import { ContextWindow } from "./ContextWindow";
 import { DinoStatusCard } from "./DinoStatusCard";
 import { BackgroundWorkDialog } from "../background-work/BackgroundWorkDialog";
 import type { Conversation } from "./api";
+import "./runtime-panel.css";
 
 type Connector = {
   name: string;

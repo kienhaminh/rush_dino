@@ -1,0 +1,179 @@
+/* Design tokens (DESIGN.md §2, §4, §5). Values match
+   macos/Sources/RushDinoMac/Theme.swift; change both together.
+
+   The web keeps shadcn's variable names, which components already consume.
+   DESIGN.md name → web variable:
+     chrome → --sidebar          canvas → --background      surface → --card
+     surfaceRaised → --popover   surfaceSunken → --surface-sunken
+     fill → --muted              selection → --sidebar-accent
+     border → --border           borderStrong → --input
+     text → --foreground         textMuted → --muted-foreground
+     textSubtle → --text-subtle  icon → --icon
+     accent → --primary          onAccent → --primary-foreground
+     accentHover → --primary-hover
+     accentSurface → --accent    accentText → --accent-foreground
+     danger → --destructive      dangerSurface → --danger-surface
+   attention, attentionSurface, attentionFill, success and successFill keep
+   their names. Aliases such as --card-foreground resolve on <html>, so the
+   .dark class belongs on the root element only. */
+:root {
+  color-scheme: light;
+
+  --sidebar: #f5f5f5;
+  --background: #fcfcfc;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --surface-sunken: #f3f3f3;
+  --muted: #f1f1f2;
+  --secondary: var(--muted);
+  --sidebar-accent: #e8e8ea;
+  --border: #e3e3e5;
+  --sidebar-border: var(--border);
+  --input: #d6d6da;
+
+  --foreground: #1d1d20;
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --sidebar-accent-foreground: var(--foreground);
+  --muted-foreground: #57575b;
+  --secondary-foreground: var(--muted-foreground);
+  --sidebar-foreground: var(--muted-foreground);
+  --text-subtle: #67686d;
+  --icon: #7e8085;
+
+  --primary: #4749b7;
+  --primary-foreground: #ffffff;
+  --primary-hover: #3c3ca1;
+  --ring: var(--primary);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-ring: var(--primary);
+  --accent: #e6eaff;
+  --accent-foreground: #3a3b99;
+
+  --attention: #674103;
+  --attention-surface: #fff5ea;
+  --attention-fill: #c07d05;
+  --success: #025a26;
+  --success-fill: #068e41;
+  --destructive: #ae2228;
+  --danger-surface: #fef4f3;
+
+  /* Chart series in DESIGN.md order: indigo, teal, amber, sky, pink, green,
+     purple, grey. */
+  --chart-1: #5e60e8;
+  --chart-2: #09887d;
+  --chart-3: #c07d05;
+  --chart-4: #0880b1;
+  --chart-5: #c8416f;
+  --chart-6: #4c9a2a;
+  --chart-7: #8a55c7;
+  --chart-8: #80828a;
+
+  /* Type roles (DESIGN.md §4). */
+  --type-display: 30px;
+  --type-heading: 24px;
+  --type-title: 20px;
+  --type-headline: 18px;
+  --type-body: 16px;
+  --type-secondary: 14px;
+  --type-micro: 12px;
+
+  /* Motion durations (DESIGN.md §5.3), always eased out. */
+  --motion-press: 150ms;
+  --motion-panel: 200ms;
+  --motion-sheet: 300ms;
+  /* Loops: spinners, pulses, shimmer and the live dot. */
+  --motion-spin: 1s;
+  --motion-pulse: 1.5s;
+  --motion-shimmer: 2s;
+  --motion-live: 3s;
+
+  /* Radius (DESIGN.md §5.1) under its brand names. Stylesheets read these;
+     theme.css maps Tailwind's rounded-* onto them. */
+  --corner-xs: 4px;
+  --corner-sm: 6px;
+  --corner-md: 8px;
+  --corner-lg: var(--radius);
+  --corner-pill: 999px;
+
+  --radius: 12px;
+  /* Light only: floating layers get a soft shadow; dark has none. */
+  --elevation-float: 0 4px 16px
+    color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --sidebar: #141516;
+  --background: #1b1c1e;
+  --card: #222326;
+  --popover: #28292c;
+  --surface-sunken: #090a0e;
+  --muted: #252629;
+  --sidebar-accent: #303134;
+  --border: #303134;
+  --input: #3a3b3f;
+
+  --foreground: #fafafa;
+  --muted-foreground: #b0b1b5;
+  --text-subtle: #98999f;
+  --icon: #8b8d93;
+
+  --primary: #929efe;
+  --primary-foreground: #090a0e;
+  --primary-hover: #b1bcff;
+  --accent: #23295a;
+  --accent-foreground: #b1bcff;
+
+  --attention: #f2b361;
+  --attention-surface: #312008;
+  --attention-fill: #e19516;
+  --success: #86d797;
+  --success-fill: #59c174;
+  --destructive: #fea69e;
+  --danger-surface: #391917;
+
+  --chart-1: #929efe;
+  --chart-2: #10c1b2;
+  --chart-3: #e19516;
+  --chart-4: #45b4ed;
+  --chart-5: #f07aa0;
+  --chart-6: #7cc35a;
+  --chart-7: #b592ee;
+  --chart-8: #8b8d93;
+
+  --elevation-float: 0 0 #0000;
+}
+
+/* Shared content uses the app's semantic palette. Native embeds use Brand's nativeSemantic overrides. */
+:root[data-platform="native"] {
+  --background: #fcfcfc;
+  --foreground: #1d1d20;
+  --card: #ffffff;
+  --card-foreground: #1d1d20;
+  --muted: #f1f1f2;
+  --muted-foreground: #57575b;
+  --secondary: #f1f1f2;
+  --secondary-foreground: #57575b;
+  --border: #e3e3e5;
+  --input: #d6d6da;
+  --accent: #e6eaff;
+  --accent-foreground: #3a3b99;
+}
+
+:root[data-platform="native"].dark {
+  --background: #1b1c1e;
+  --foreground: #fafafa;
+  --card: #222326;
+  --card-foreground: #fafafa;
+  --muted: #252629;
+  --muted-foreground: #b0b1b5;
+  --secondary: #252629;
+  --secondary-foreground: #b0b1b5;
+  --border: #303134;
+  --input: #3a3b3f;
+  --accent: #23295a;
+  --accent-foreground: #b1bcff;
+}

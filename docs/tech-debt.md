@@ -232,8 +232,17 @@ Adapters that still hold rules; move each into the named domain function.
 
 ## Web workspace
 
+- **The rail shell restyles shadcn sidebar slots** with `data-slot` selectors and `!important` in `web/src/styles/shell.css`, outside the component variants `@shadcn/lint` checks.
+- **`Theme.swift` still uses the old type and motion scale** (11/13/15/17/20/28 pt; 120/160/200/320 ms), not DESIGN.md's Tailwind scale (12/14/16/18/20/24/30; 150/200/300 ms). Loop durations and the `--corner-*` names exist only in the web tokens; `landing/app/globals.css` has no motion tokens and no `xs` or `pill` radius yet.
+
 - **Legacy tool logs lack outcome detail and are excluded from tool activity charts.**
-- **Web has not ported the native Automations, Brain, Learning, Experiments, Machine and Channels screens.**
+- **Web has not ported the native Machine and Channels screens.**
+- **Web Automations cannot edit or delete a cron job, or create one that admits a Workflow:** the list cannot tell which Workflows the server will schedule, and cron fields take no ranges, so "Weekdays" cannot be stored.
+- **Web Brain saves are last-write-wins:** the soul-memory and skill routes take no version, and saving a skill resets its `metadata`, `license` and `compatibility` frontmatter.
+- **The web Knowledge graph has no type groups, legend or 3D view:** facts carry no entity type. Only the selected entity and its neighbours are labelled; the rest show their name on hover.
+- **Skills have no "Run evals" endpoint;** the web Skills tab shows eval status only.
+- **Experiments have no verdicts and no web view of a Trial's diff or Apply;** the results poll every 2 s and each poll recomputes every Trial's diff summary.
+- **Web Learning shows only the global dream scope,** and its pinned instructions are read-only.
 
 ## Typed Workflows
 
@@ -283,6 +292,9 @@ Adapters that still hold rules; move each into the named domain function.
 - **Resume after a planner failure leaves the old phase behind.**
 - **Factory runs still require bounded handoffs.**
 - **The PM planner writes its plan as free JSON.**
+- **New task has no Context or Library attachments:** the Task draft has no field for them.
+- **A waiting Task cannot be answered from its card:** input requests link to a session or run, not to a Task, so "Answer and resume" is not shown.
+- **Task steps show no agent-to-agent messages or per-step Retry:** the server records neither.
 
 ## Server API
 
@@ -301,5 +313,5 @@ Decisions in `docs/adr/` that the code does not yet follow.
 - **Studio export/import and tool-scope widening are not built** (surfaces.md, ADR 0035).
 - **Spans are not pinned to open Issues, and no LLM labels quality failures** (runtime-and-safety.md, ADR 0003).
 - **Document versions: ADR 0022 says managed Git, ADR 0011 (proposed) and ADR 0035 say DB-backed.** Decide before building Library merges and splits.
-- **The web app does not follow DESIGN.md type and token names.** It uses the system font at 13px instead of Inter/JetBrains Mono at 15px, and shadcn token names instead of the semantic tokens; `Theme.swift` says `raised`/`sunken` and `pink` where DESIGN.md says `surfaceRaised`/`surfaceSunken` and `rose` (DESIGN.md itself names both pink and rose).
+- **The web app does not follow DESIGN.md type and token names.** It uses the system font with 14px body text instead of Inter/JetBrains Mono at 16px, and shadcn token names instead of the semantic tokens; `Theme.swift` says `raised`/`sunken` and `pink` where DESIGN.md says `surfaceRaised`/`surfaceSunken` and `rose` (DESIGN.md itself names both pink and rose).
 - **`rushdino configure --help` omits `vercel`** although the provider parser accepts it.

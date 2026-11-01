@@ -1,0 +1,122 @@
+.runtime-status-stacks {
+  gap: 8px;
+}
+.runtime-note {
+  color: var(--muted-foreground);
+  font-size: var(--type-micro);
+  line-height: 16px;
+  margin: 4px 0;
+}
+.context-total {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--type-secondary);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 8px;
+}
+.context-total > span:last-child {
+  color: var(--muted-foreground);
+}
+.context-meter {
+  display: flex;
+  height: 8px;
+  border-radius: var(--corner-xs);
+  background: var(--border);
+  overflow: hidden;
+  margin-bottom: 8px;
+  gap: 1px;
+}
+.context-progress-label {
+  display: flex;
+  justify-content: space-between;
+}
+.context-meter > i {
+  flex: none;
+  height: 100%;
+}
+.context-part {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) 42px 42px;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--type-micro);
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.context-part > i {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--corner-xs);
+}
+.context-part > span:nth-last-child(-n + 2) {
+  text-align: right;
+}
+.context-part > span:nth-last-child(2),
+.context-free {
+  color: var(--muted-foreground);
+}
+.context-free > i {
+  background: var(--border);
+}
+.runtime-task {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 8px;
+  border-radius: var(--corner-sm);
+  background: var(--muted);
+  text-align: left;
+  margin-bottom: 4px;
+  font-size: var(--type-micro);
+}
+.runtime-task-name {
+  overflow-wrap: anywhere;
+}
+.runtime-task > span:last-child {
+  color: var(--muted-foreground);
+}
+.runtime-connector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--type-micro);
+  margin-bottom: 4px;
+}
+.runtime-connector > span:nth-child(2) {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.runtime-connector small {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: var(--type-micro);
+}
+.runtime-connector > span:last-child {
+  color: var(--muted-foreground);
+}
+.runtime-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--primary);
+}
+.runtime-dot.connected {
+  background: var(--success-fill);
+}
+.runtime-dot.error {
+  background: var(--destructive);
+}
+.runtime-status .content-loading {
+  padding: 12px 0;
+  gap: 12px;
+}
+.runtime-status .content-loading-rows {
+  gap: 12px;
+}
+.runtime-status .content-loading-row > [data-slot="skeleton"] {
+  display: none;
+}

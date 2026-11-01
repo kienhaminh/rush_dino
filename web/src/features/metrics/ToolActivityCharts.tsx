@@ -22,10 +22,10 @@ import { MetricChart } from "./MetricChart";
 import { compact, number, percent } from "./format";
 
 const outcomes = [
-  { key: "succeeded", label: "Succeeded", color: "var(--metric-series-2)" },
-  { key: "failed", label: "Failed", color: "var(--metric-series-5)" },
-  { key: "blocked", label: "Blocked", color: "var(--metric-series-3)" },
-  { key: "running", label: "Running", color: "var(--metric-series-1)" },
+  { key: "succeeded", label: "Succeeded", color: "var(--chart-2)" },
+  { key: "failed", label: "Failed", color: "var(--chart-5)" },
+  { key: "blocked", label: "Blocked", color: "var(--chart-3)" },
+  { key: "running", label: "Running", color: "var(--chart-1)" },
 ] as const;
 const empty: ToolOutcomeCounts = {
   succeeded: 0,
@@ -108,10 +108,7 @@ function ActivityHeatmap({ data, zone }: { data: ToolActivity; zone: string }) {
     setFocused(next);
   };
   return (
-    <section
-      className="tool-activity-heatmap"
-      aria-label="Tool call activity heatmap"
-    >
+    <section aria-label="Tool call activity heatmap">
       <div className="tool-activity-heading">
         <h4>Activity by day and hour</h4>
       </div>
@@ -164,11 +161,10 @@ function ActivityHeatmap({ data, zone }: { data: ToolActivity; zone: string }) {
                       data-unavailable={count === null ? "" : undefined}
                       tabIndex={index === focused ? 0 : -1}
                       aria-label={describe(index)}
+                      data-heat={count ? "" : undefined}
                       style={
                         count
-                          ? ({
-                              background: `color-mix(in srgb, var(--metric-series-2) ${intensity}%, var(--muted))`,
-                            } as CSSProperties)
+                          ? ({ "--heat": `${intensity}%` } as CSSProperties)
                           : undefined
                       }
                       onFocus={() => {
@@ -229,9 +225,8 @@ function ActivityHeatmap({ data, zone }: { data: ToolActivity; zone: string }) {
         {[25, 50, 75, 100].map((value) => (
           <i
             key={value}
-            style={{
-              background: `color-mix(in srgb, var(--metric-series-2) ${value}%, var(--muted))`,
-            }}
+            className="tool-heat"
+            style={{ "--heat": `${value}%` } as CSSProperties}
           />
         ))}
         <span>More</span>

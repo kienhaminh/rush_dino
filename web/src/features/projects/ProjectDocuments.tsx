@@ -177,7 +177,7 @@ export function ProjectDocumentReader({
 }) {
   return (
     <article
-      className="project-library-upload-reader project-file-reader"
+      className="project-library-upload-reader"
       aria-label={document?.path ?? "Project document"}
     >
       <div className="project-library-upload-content">

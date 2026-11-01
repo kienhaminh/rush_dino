@@ -29,6 +29,14 @@ export function QuickNavigation({
       to: "/agents?view=activity",
     },
     { label: "Studios", detail: "Agent-built apps", to: "/studios" },
+    {
+      label: "Experiments",
+      detail: "Compare models on the same inputs",
+      to: "/experiments",
+    },
+    { label: "Learning", detail: "Dream changes and pins", to: "/learning" },
+    { label: "Automations", detail: "Scheduled runs", to: "/automations" },
+    { label: "Brain", detail: "Memory, knowledge, skills", to: "/brain" },
     { label: "General", detail: "Settings", to: "/settings" },
     {
       label: "Providers",

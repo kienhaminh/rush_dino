@@ -1,7 +1,7 @@
 .document-markdown {
   min-width: 0;
   color: var(--foreground);
-  font-size: 14px;
+  font-size: var(--type-secondary);
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
@@ -24,31 +24,31 @@
 .document-markdown h4,
 .document-markdown h5,
 .document-markdown h6 {
-  margin: 24px 0 10px;
+  margin: 24px 0 12px;
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -0.015em;
 }
 
 .document-markdown h1 {
-  font-size: 25px;
+  font-size: var(--type-heading);
 }
 
 .document-markdown h2 {
-  font-size: 20px;
+  font-size: var(--type-title);
 }
 
 .document-markdown h3 {
-  font-size: 17px;
+  font-size: var(--type-headline);
 }
 
 .document-markdown h4 {
-  font-size: 15px;
+  font-size: var(--type-body);
 }
 
 .document-markdown h5,
 .document-markdown h6 {
-  font-size: 14px;
+  font-size: var(--type-secondary);
 }
 
 .document-markdown ul,
@@ -79,7 +79,7 @@
 }
 
 .document-markdown input[type="checkbox"] {
-  margin-right: 6px;
+  margin-right: 8px;
   accent-color: var(--primary);
 }
 
@@ -107,7 +107,7 @@
   margin-block: 16px;
   overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--corner-sm);
 }
 
 .document-markdown table {
@@ -117,7 +117,7 @@
 .document-frontmatter {
   margin-bottom: 20px;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--type-secondary);
 }
 
 .document-frontmatter summary {
@@ -142,5 +142,5 @@
 }
 
 .document-markdown .md-code-block pre {
-  padding-right: 50px;
+  padding-right: 52px;
 }

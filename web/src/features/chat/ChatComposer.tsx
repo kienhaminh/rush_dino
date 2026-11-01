@@ -439,11 +439,11 @@ export function ChatComposer({
               aria-label="Model for this chat"
             >
               {profiles.isPending ? (
-                <p role="status" className="model-picker-status">
+                <p role="status">
                   <Spinner /> Loading provider profiles…
                 </p>
               ) : profiles.isError ? (
-                <div className="model-picker-status">
+                <div>
                   <ErrorNotice error={profiles.error} />
                   <Button
                     variant="outline"
@@ -473,7 +473,7 @@ export function ChatComposer({
                   onManage={manageProviders}
                 />
               ) : (
-                <div className="model-picker-status">
+                <div>
                   <p>No provider profiles are configured.</p>
                   <Button size="sm" onClick={manageProviders}>
                     Connect a provider

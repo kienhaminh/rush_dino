@@ -400,7 +400,7 @@ export function ProjectPage() {
                         )}
                       </section>
 
-                      <section className="project-summary-section project-specs-summary">
+                      <section className="project-summary-section">
                         <ProjectSpecs
                           key={id}
                           projectId={id}

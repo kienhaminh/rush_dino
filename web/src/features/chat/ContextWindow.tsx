@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { request, segment } from "@/lib/http";
 import { Button } from "@/components/ui/button";
 import type { Conversation } from "./api";
+import type { CSSProperties } from "react";
 
 type Span = {
   spanId: string;
@@ -113,7 +114,7 @@ export function ContextWindow({
     tokens: tokens(
       key === "toolDefinitions" ? definition?.total : breakdown?.[key],
     ),
-    color: `var(--context-series-${index + 1})`,
+    color: `var(--chart-${index + 1})`,
   }));
   const sum = parts.reduce((total, part) => total + (part.tokens ?? 0), 0);
   const hasParts =
@@ -128,7 +129,7 @@ export function ContextWindow({
           {
             label: "Used context",
             tokens: used,
-            color: "var(--context-series-1)",
+            color: "var(--chart-1)",
           },
         ];
   const free = limit && used !== null ? Math.max(0, limit - used) : null;
@@ -139,7 +140,7 @@ export function ContextWindow({
       </p>
     );
   return (
-    <div className="context-window">
+    <div>
       <div
         className="context-total"
         aria-label={
@@ -181,10 +182,13 @@ export function ContextWindow({
               <i
                 key={part.label}
                 title={`${part.label}: ${amount(part.tokens, hasParts || estimated)}`}
-                style={{
-                  width: `${(part.tokens / Math.max(limit, sum, used)) * 100}%`,
-                  background: part.color,
-                }}
+                className="swatch"
+                style={
+                  {
+                    width: `${(part.tokens / Math.max(limit, sum, used)) * 100}%`,
+                    "--swatch": part.color,
+                  } as CSSProperties
+                }
               />
             ))}
         </div>
@@ -201,7 +205,11 @@ export function ContextWindow({
       )}
       {rows.map((part) => (
         <div className="context-part" key={part.label}>
-          <i style={{ background: part.color }} aria-hidden="true" />
+          <i
+            className="swatch"
+            style={{ "--swatch": part.color } as CSSProperties}
+            aria-hidden="true"
+          />
           <span>{part.label}</span>
           <span>{amount(part.tokens, hasParts || estimated)}</span>
           <span>

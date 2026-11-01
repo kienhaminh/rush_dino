@@ -19,6 +19,7 @@ import { projectKeys, projectsApi } from "../projects/api";
 import { studioKeys, studiosApi } from "./api";
 import type { StudioDetail, StudioSession } from "./api";
 import type { BridgeActivity } from "./useStudioBridge";
+import "./studios.css";
 
 const roleLabel: Record<string, string> = {
   user: "You",

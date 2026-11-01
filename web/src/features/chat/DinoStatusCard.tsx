@@ -4,6 +4,7 @@ import { LottieAvatar } from "../agents/AgentAvatar";
 import mascotAnimation from "../../../../assets/mascot/head.lottie.json";
 import { dinoStatus } from "./dinoStatus";
 import { chatApi, chatKeys, type Conversation } from "./api";
+import "./DinoStatusCard.css";
 
 /** Dino's profile in the runtime panel: what it is doing now and short
  * titles of what it did recently. */

@@ -46,7 +46,7 @@ export function HostActivity({ open }: { open: boolean }) {
   return (
     <section aria-label="Activity Monitor" className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <div className="text-[13px] font-semibold text-muted-foreground">
+        <div className="text-sm font-semibold text-muted-foreground">
           Activity Monitor
         </div>
         <span className="text-xs text-muted-foreground">

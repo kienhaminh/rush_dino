@@ -1,0 +1,106 @@
+/* A soft fade where the transcript slides under the header. It stops at the
+   runtime panel and blurs nothing, so neither edge reads as clipped. */
+.chat-header-blur {
+  z-index: 4;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 20px;
+  pointer-events: none;
+  background: linear-gradient(
+    var(--background),
+    color-mix(in srgb, var(--background) 60%, transparent) 40%,
+    transparent
+  );
+}
+.chat-composer {
+  max-width: 816px;
+  padding: 0 24px 16px;
+  gap: 0;
+  position: relative;
+}
+@media (max-width: 767px) {
+  .chat-composer {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}
+
+.typing-dots {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 2px;
+}
+.typing-dots span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+  opacity: 0.35;
+  animation: typing-dot var(--motion-pulse) ease-in-out infinite;
+}
+.typing-dots span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.typing-dots span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes typing-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 0.9;
+    transform: translateY(-3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .typing-dots span {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+/* Chat and runtime status share a row; hiding the panel returns its width. */
+.chat-workspace {
+  position: relative;
+  min-width: 0;
+}
+.runtime-status {
+  flex: 0 0 304px;
+  width: 304px;
+  min-height: 0;
+  display: flex;
+  padding: 12px;
+}
+/* With the panel open, the conversation still spans the row so its scrollbar
+   sits on the window edge; the panel floats left of it and the transcript,
+   composer and scroll button centre in the remaining width. */
+.chat-workspace:has(> .runtime-status) {
+  --runtime-reserve: calc(304px + 10px);
+}
+.chat-workspace:has(> .runtime-status) > .runtime-status {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  right: 10px;
+  bottom: 0;
+}
+.chat-workspace:has(> .runtime-status) .chat-header-blur {
+  right: var(--runtime-reserve);
+}
+.chat-workspace:has(> .runtime-status) [data-slot="message-scroller-content"],
+.chat-workspace:has(> .runtime-status) .chat-composer {
+  --chat-side: max(0px, calc((100% - var(--runtime-reserve) - 816px) / 2));
+  width: auto;
+  margin-left: var(--chat-side);
+  margin-right: calc(var(--chat-side) + var(--runtime-reserve));
+}
+.chat-workspace:has(> .runtime-status) [data-slot="message-scroller-button"] {
+  inset-inline-start: calc((100% - var(--runtime-reserve)) / 2);
+}

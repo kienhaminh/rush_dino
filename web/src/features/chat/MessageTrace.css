@@ -1,0 +1,505 @@
+.trace-toolbar {
+  height: 44px;
+  min-height: 44px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+.trace-id {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font:
+    var(--type-micro) ui-monospace,
+    monospace;
+}
+.trace-toolbar-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.trace-segments {
+  display: flex;
+  padding: 2px;
+  border-radius: var(--corner-md);
+  background: var(--muted);
+}
+.trace-segments button {
+  padding: 4px 8px;
+  border-radius: var(--corner-sm);
+  font-size: var(--type-micro);
+  white-space: nowrap;
+}
+.trace-segments button[aria-pressed="true"] {
+  background: var(--popover);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.trace-browser-scroll {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.trace-browser {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr) 360px;
+}
+.trace-recent {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--popover);
+  border-right: 1px solid var(--border);
+}
+.trace-list-filters {
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.trace-list-filters h3 {
+  font-size: var(--type-secondary);
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.trace-list-filters h3 span {
+  margin-left: 8px;
+  font-weight: 400;
+}
+.trace-filter-pair {
+  display: flex;
+  gap: 8px;
+}
+.trace-history-scroll {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.trace-history-list {
+  height: 100%;
+  min-height: 0;
+  padding: 12px;
+}
+.trace-history-row {
+  width: 100%;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  border-radius: var(--corner-lg);
+}
+.trace-history-row[aria-pressed="true"],
+.trace-history-row:hover {
+  background: var(--muted);
+}
+.trace-history-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.trace-history-title b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-secondary);
+  font-weight: 500;
+}
+.trace-history-row small {
+  font:
+    var(--type-micro) ui-monospace,
+    monospace;
+  color: var(--muted-foreground);
+}
+.trace-status {
+  padding: 2px 8px;
+  border-radius: var(--corner-md);
+  background: var(--muted);
+  font-size: var(--type-micro);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.trace-status-ok {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+}
+.trace-status-error {
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 10%, transparent);
+}
+.trace-status-running {
+  color: var(--primary);
+  background: var(--accent);
+  animation: var(--animate-live);
+}
+@media (prefers-reduced-motion: reduce) {
+  .trace-status-running {
+    animation: none;
+  }
+}
+.trace-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.trace-summary {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.trace-summary > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.trace-summary h3 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-headline);
+  font-weight: 600;
+}
+.trace-summary > div > span:last-child {
+  font-size: var(--type-micro);
+  color: var(--muted-foreground);
+}
+.trace-summary p {
+  margin-top: 8px;
+  font:
+    var(--type-micro)/1.5 ui-monospace,
+    monospace;
+  color: var(--muted-foreground);
+}
+.trace-failure-link {
+  margin-top: 8px;
+  color: var(--destructive);
+  font-size: var(--type-secondary);
+  text-align: left;
+}
+.trace-failure-link:hover {
+  text-decoration: underline;
+}
+.trace-tree {
+  height: 100%;
+  min-height: 0;
+  padding: 12px;
+}
+.trace-tree-scroll {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.trace-span-row {
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+  padding-left: calc(var(--depth, 0) * 16px + 8px);
+  border-radius: var(--corner-xs);
+}
+.trace-span-row:has([aria-pressed="true"]) {
+  background: var(--muted);
+}
+.trace-collapse {
+  flex: 0 0 14px;
+}
+.trace-collapse button {
+  display: flex;
+  align-items: center;
+}
+.trace-collapse svg {
+  width: 10px;
+  height: 10px;
+}
+.trace-span-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px 4px 0;
+  text-align: left;
+  font-size: var(--type-secondary);
+}
+.trace-span-select > svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.trace-span-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trace-span-tokens {
+  font:
+    var(--type-micro) ui-monospace,
+    monospace;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.trace-waterfall {
+  position: relative;
+  width: 72px;
+  height: 4px;
+  flex-shrink: 0;
+  border-radius: var(--corner-xs);
+  background: var(--border);
+  overflow: hidden;
+}
+.trace-waterfall i {
+  position: absolute;
+  height: 100%;
+  border-radius: var(--corner-xs);
+  min-width: 2px;
+  background: var(--primary);
+  opacity: 0.75;
+}
+.trace-duration {
+  width: 56px;
+  flex-shrink: 0;
+  text-align: right;
+  font:
+    var(--type-micro) ui-monospace,
+    monospace;
+  color: var(--muted-foreground);
+}
+.trace-root-cause {
+  font:
+    600 var(--type-micro) ui-monospace,
+    monospace;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.failure-path,
+.trace-failure {
+  color: var(--destructive);
+}
+.failure-path .trace-waterfall i {
+  background: var(--destructive);
+}
+.trace-details-scroll {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--popover);
+  border-left: 1px solid var(--border);
+}
+.trace-details {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 20px;
+}
+.trace-details-content > * + * {
+  margin-top: 16px;
+}
+.trace-detail-kind,
+.trace-details-content > .trace-failure {
+  font:
+    600 var(--type-micro) ui-monospace,
+    monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+}
+.trace-details-content h3 {
+  font-size: var(--type-title);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  margin-top: 16px;
+}
+.trace-detail-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.trace-detail-section h4 {
+  font-size: var(--type-secondary);
+  font-weight: 600;
+  color: var(--muted-foreground);
+  margin-bottom: 4px;
+}
+.trace-detail-section dl > div {
+  display: grid;
+  grid-template-columns: 118px minmax(0, 1fr);
+  gap: 8px;
+  font:
+    var(--type-micro)/1.5 ui-monospace,
+    monospace;
+}
+.trace-detail-section dt {
+  color: var(--muted-foreground);
+}
+.trace-detail-section dd {
+  overflow-wrap: anywhere;
+}
+.trace-detail-section pre {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--corner-md);
+  font:
+    var(--type-micro)/1.5 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Motion (DESIGN.md 5.3): spans slide in as they start, bars ease to their
+   new extent, running spans pulse, and the root cause pops in when found. */
+.trace-span-row {
+  transition:
+    background-color var(--motion-press) ease-out,
+    color var(--motion-panel) ease-out;
+  animation: trace-span-in var(--motion-panel) ease-out both;
+}
+.trace-waterfall i {
+  transition:
+    left var(--motion-panel) ease-out,
+    width var(--motion-panel) ease-out,
+    background-color var(--motion-panel) ease-out;
+}
+.trace-span-row.running .trace-waterfall i {
+  animation: var(--animate-live);
+}
+.trace-status {
+  transition:
+    color var(--motion-press) ease-out,
+    background-color var(--motion-press) ease-out;
+}
+.trace-span-tokens,
+.trace-root-cause,
+.trace-failure-link,
+.trace-detail-status .trace-failure {
+  animation: trace-fade-in var(--motion-panel) ease-out both;
+}
+.trace-root-cause {
+  animation-name: trace-pop-in;
+}
+@keyframes trace-span-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes trace-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes trace-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trace-span-row,
+  .trace-span-row.running .trace-waterfall i,
+  .trace-span-tokens,
+  .trace-root-cause,
+  .trace-failure-link,
+  .trace-detail-status .trace-failure {
+    animation: none;
+  }
+  .trace-waterfall i,
+  .trace-status,
+  .trace-span-row {
+    transition: none;
+  }
+}
+.trace-pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: var(--type-micro);
+  padding: 8px;
+  border-top: 1px solid var(--border);
+}
+.trace-empty {
+  padding: 20px;
+  font-size: var(--type-secondary);
+  color: var(--muted-foreground);
+}
+@media (max-width: 1100px) {
+  .trace-browser {
+    grid-template-columns: 220px minmax(0, 1fr) 300px;
+  }
+  .trace-span-tokens {
+    display: none;
+  }
+  .trace-waterfall {
+    width: 48px;
+  }
+}
+@media (max-width: 800px) {
+  .trace-toolbar {
+    height: auto;
+    min-height: 44px;
+    padding: 12px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .trace-toolbar-actions {
+    flex-basis: 100%;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .trace-id {
+    flex: 1;
+  }
+  .trace-segments button {
+    padding: 4px 8px;
+    font-size: var(--type-micro);
+  }
+  .trace-browser {
+    display: flex;
+    flex-direction: column;
+  }
+  .trace-recent {
+    flex: none;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .trace-history-scroll {
+    flex: none;
+    height: auto;
+  }
+  .trace-history-list {
+    height: auto;
+  }
+  .trace-main {
+    flex: none;
+    height: auto;
+  }
+  .trace-tree-scroll {
+    flex: none;
+    height: auto;
+  }
+  .trace-tree {
+    height: auto;
+  }
+  .trace-details-scroll {
+    flex: none;
+    height: auto;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  .trace-details {
+    height: auto;
+  }
+}

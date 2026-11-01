@@ -1154,7 +1154,7 @@ function ProcessEditor({
                             <h4 className="mr-auto font-medium">
                               Step {index + 1}
                             </h4>
-                            <code className="rounded bg-muted px-2 py-1 text-xs">
+                            <code className="rounded-sm bg-muted px-2 py-1 text-xs">
                               {nodeId(step.name) || "step_id"}
                             </code>
                             {steps.length > 1 ? (

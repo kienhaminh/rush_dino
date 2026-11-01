@@ -10,6 +10,7 @@ import {
   color,
   pricedCost,
 } from "./format";
+import type { CSSProperties } from "react";
 
 function Counts({ title, items }: { title: string; items: LabelCount[] }) {
   return (
@@ -184,17 +185,17 @@ export function MetricsOverview({ data }: { data: MetricsResponse }) {
           <h3>Tokens by model</h3>
           {topModels.length ? (
             topModels.map((v, i) => (
-              <div
-                className="metrics-rank metrics-model-rank"
-                key={`${v.provider}/${v.model}`}
-              >
+              <div className="metrics-rank" key={`${v.provider}/${v.model}`}>
                 <span title={`${v.provider} · ${v.model}`}>{v.model}</span>
                 <div className="metrics-track">
                   <i
-                    style={{
-                      width: `${modelTotal ? (v.totalTokens / modelTotal) * 100 : 0}%`,
-                      background: color((i % 4) + 1),
-                    }}
+                    className="swatch"
+                    style={
+                      {
+                        width: `${modelTotal ? (v.totalTokens / modelTotal) * 100 : 0}%`,
+                        "--swatch": color((i % 4) + 1),
+                      } as CSSProperties
+                    }
                   />
                 </div>
                 <b>{compact(v.totalTokens)}</b>

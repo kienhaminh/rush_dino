@@ -28,6 +28,7 @@ import {
 } from "./api";
 import { TaskEditor } from "./TaskEditor";
 import { DoneWhen, PreparationPanel } from "./PreparationPanel";
+import { coordinatorLine, howItRuns } from "./taskState";
 import { TaskPrototypes } from "../environments/PrototypeCard";
 import { readableError } from "../../lib/http";
 
@@ -350,33 +351,28 @@ export function TaskDetailPage() {
                         Current Workflow · {detail.currentProcessName}
                       </Badge>
                     ) : null}
-                    <Badge variant="outline">
-                      Workflow selection ·{" "}
-                      {humanize(detail.workflowSelection ?? "auto")}
-                    </Badge>
                   </div>
                   <p className="whitespace-pre-wrap text-sm">
                     {detail.request}
                   </p>
-                  <div className="space-y-2 text-sm">
-                    <h3 className="font-medium">Done when</h3>
+                  <p className="text-sm text-muted-foreground">
+                    {coordinatorLine(detail)}
+                  </p>
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-semibold text-muted-foreground">
+                      Done when
+                    </h3>
                     <DoneWhen
                       criteria={detail.criteria}
                       checked={detail.state === "completed"}
                     />
-                    {detail.state === "completed" ? (
-                      <p className="text-muted-foreground">
-                        Rex checked the result against Done when. The task is
-                        done.
-                      </p>
-                    ) : null}
                   </div>
-                  {detail.reason ? (
-                    <p className="rounded-md bg-muted/60 p-3 text-sm">
-                      <span className="font-medium">Task status: </span>
-                      {detail.reason.replaceAll("_", " ")}
-                    </p>
-                  ) : null}
+                  <div className="space-y-1">
+                    <h3 className="text-xs font-semibold text-muted-foreground">
+                      How it runs
+                    </h3>
+                    <p className="text-sm">{howItRuns(detail)}</p>
+                  </div>
                   {detail.result ? (
                     <section className="space-y-2 border-t pt-4">
                       <h3 className="font-medium">Task result</h3>

@@ -1,0 +1,14 @@
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply m-0 bg-sidebar text-foreground font-sans antialiased;
+    font-size: var(--type-secondary);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+}

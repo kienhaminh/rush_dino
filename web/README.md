@@ -37,10 +37,10 @@ change the endpoints.
 bun run lint && bun run format:check && bun run typecheck && bun run build && bun run test
 ```
 
-`bun run lint` includes `@shadcn/lint`. Raw UI colors and consumer restyles are errors across the web app; fixed mascot
+`bun run lint` runs `@shadcn/lint` on TSX and Stylelint on CSS. Raw UI colors, off-scale type, radius, motion, shadows and spacing, and consumer restyles are errors across the web app; fixed mascot
 artwork is exempt from color checks, and component source may define its own
 variants. The command fails on warnings too.
-Configure those contracts in `eslint.config.js`; layout remains screen-owned.
+Configure those contracts in `eslint.config.js` and `stylelint.config.mjs`; layout remains screen-owned.
 
 `web/scripts/smoke.py` is the E2E proof: a real Rust server, its database, the
 gateway and headless Chrome, with only the LLM transport mocked, in temporary
