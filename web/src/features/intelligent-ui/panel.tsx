@@ -173,7 +173,7 @@ function InnerPanel({ mount, source }: { mount: PanelMount; source: string }) {
 
   return (
     <PanelRuntimeProvider panel={mount.panel}>
-      <div ref={flow} className="panel-flow">
+      <div ref={flow}>
         <Renderer
           key={`${mount.panel.panelId}-${mount.panel.sourceHash}-${mount.generationId}`}
           response={source}

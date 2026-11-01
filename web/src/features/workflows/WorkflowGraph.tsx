@@ -120,7 +120,7 @@ export function NodeStatusIcon({ status }: { status: NodeStatus }) {
 
 export function NodeKindMark({ node }: { node: WorkflowNode }) {
   if (node.capability === "function")
-    return <span className="workflow-kind-mark function">ƒ</span>;
+    return <span className="workflow-kind-mark">ƒ</span>;
   if (node.capability === "script")
     return <span className="workflow-kind-mark script">JS</span>;
   return (

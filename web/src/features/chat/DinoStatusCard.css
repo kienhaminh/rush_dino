@@ -1,17 +1,17 @@
 .dino-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   margin-bottom: 8px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--corner-md);
   background: var(--card);
 }
 .dino-card-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 .dino-card-avatar {
   position: relative;
@@ -28,7 +28,7 @@
   inset: -3px;
   border-radius: 50%;
   border: 2px solid color-mix(in oklch, var(--primary), transparent 55%);
-  animation: dino-card-pulse 1.6s ease-in-out infinite;
+  animation: dino-card-pulse var(--motion-pulse) ease-in-out infinite;
 }
 @keyframes dino-card-pulse {
   0%,
@@ -44,14 +44,14 @@
 .dino-card h2 {
   font-size: var(--type-body);
   line-height: 20px;
-  font-weight: 650;
+  font-weight: 600;
 }
 .dino-card p[role="status"] {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--type-secondary);
   line-height: 16px;
 }
 .dino-card-dot {
@@ -63,7 +63,7 @@
 }
 [data-tone="working"] > .dino-card-dot {
   background: var(--primary);
-  animation: dino-card-pulse 1.2s ease-in-out infinite;
+  animation: dino-card-pulse var(--motion-pulse) ease-in-out infinite;
 }
 [data-tone="waiting"] > .dino-card-dot {
   background: var(--attention-fill);
@@ -81,7 +81,7 @@
 }
 .dino-card-recent li {
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--type-secondary);
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;

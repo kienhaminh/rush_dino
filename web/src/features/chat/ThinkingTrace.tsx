@@ -617,7 +617,7 @@ export function ThinkingTrace({
 
   return (
     <section
-      className={cn("thinking-trace", live && "live", className)}
+      className={cn("thinking-trace", className)}
       aria-label="RushDino's steps"
     >
       <button
@@ -637,9 +637,7 @@ export function ThinkingTrace({
         ) : (
           <QuietIcon name="trace" size={14} className="thinking-end-icon" />
         )}
-        <span className={cn("thinking-title", live && "thinking-shimmer")}>
-          {title}
-        </span>
+        <span className={cn(live && "thinking-shimmer")}>{title}</span>
         {live && <span className="thinking-timer">{seconds(elapsed)}</span>}
         <QuietIcon
           name="chevD"

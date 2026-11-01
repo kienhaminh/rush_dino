@@ -35,6 +35,7 @@ import {
   type CompareResponse,
 } from "./analysis-api";
 import type { MetricsRange } from "./api";
+import type { CSSProperties } from "react";
 
 type AnalysisPanelProps = {
   from: string;
@@ -214,8 +215,8 @@ export function BreakdownPanel({
                   key={part.key}
                 >
                   <i
-                    className="size-2 shrink-0 rounded-sm"
-                    style={{ background: color(part.series) }}
+                    className="swatch size-2 shrink-0 rounded-sm"
+                    style={{ "--swatch": color(part.series) } as CSSProperties}
                     aria-hidden="true"
                   />
                   <span className="min-w-0 flex-1 truncate">{part.label}</span>
@@ -266,9 +267,9 @@ function CohortPicker({
   catalogError: boolean;
 }) {
   return (
-    <section className="metrics-cohort min-w-0">
+    <section className="min-w-0">
       <h3 className="metrics-cohort-title">{title}</h3>
-      <div className="metrics-cohort-fields">
+      <div>
         {dimensions.map((dimension) => {
           const value = filters[dimension.field] ?? "";
           const available = options?.[dimension.id] ?? [];
@@ -550,7 +551,7 @@ function CompareTable({ response }: { response: CompareResponse }) {
   const rows = compareRows(a, b, delta);
   return (
     <div className="metrics-comparison-table min-w-0">
-      <table className="metrics-table w-full table-fixed text-[10.5px] sm:text-sm">
+      <table className="metrics-table w-full table-fixed text-xs sm:text-sm">
         <thead>
           <tr>
             <th scope="col" className="w-[40%]">
@@ -639,7 +640,7 @@ export function ComparePanel({
   if (catalog.isPending) return <MetricsSkeleton view="compare" />;
 
   return (
-    <div className="metrics-comparison min-w-0">
+    <div className="min-w-0">
       {catalog.isError ? (
         <div
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm"
@@ -717,7 +718,7 @@ function RankedSection({ title, empty, children, note }: RankedSectionProps) {
           Nothing ranked in this range.
         </p>
       ) : (
-        <div className="metrics-ranked-rows">{children}</div>
+        <div>{children}</div>
       )}
     </section>
   );
@@ -733,7 +734,7 @@ function RankedRow({
   traceId?: string | null;
 }) {
   return (
-    <div className="metrics-ranked-row flex min-w-0 items-start gap-3 border-t py-[11px]">
+    <div className="metrics-ranked-row flex min-w-0 items-start gap-3 border-t py-3">
       <div className="min-w-0 flex-1">
         <div className="break-words text-sm font-medium">{title}</div>
         <div className="metrics-muted mt-1 break-words text-xs">{detail}</div>
@@ -831,7 +832,7 @@ export function BottlenecksPanel({
     queryFn: ({ signal }) => analysisApi.bottlenecks(from, signal),
   });
   return (
-    <div className="metrics-bottlenecks-panel min-w-0">
+    <div className="min-w-0">
       <QueryStatus
         view="bottlenecks"
         pending={query.isPending}

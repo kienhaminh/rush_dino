@@ -1332,7 +1332,7 @@ export function WorkflowsPage() {
                     </span>
                   ) : null}
                   <span>
-                    <span className="workflow-kind-mark function">ƒ</span>
+                    <span className="workflow-kind-mark">ƒ</span>
                     {functionCount}{" "}
                     {functionCount === 1 ? "function" : "functions"}
                   </span>
@@ -1352,10 +1352,7 @@ export function WorkflowsPage() {
                     </div>
                   ) : null}
                   {commandError ? (
-                    <div
-                      className="workflow-state-note danger workflow-command-error"
-                      role="alert"
-                    >
+                    <div className="workflow-state-note danger" role="alert">
                       <AlertCircle aria-hidden="true" />
                       <span>{commandError}</span>
                     </div>

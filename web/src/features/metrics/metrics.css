@@ -1,5 +1,5 @@
 .metrics-page {
-  font-size: 13px;
+  font-size: var(--type-secondary);
   min-width: 0;
 }
 .metrics-bar {
@@ -18,7 +18,7 @@
 }
 .metrics-tabs {
   max-width: calc(100% + 10px);
-  margin-left: -10px;
+  margin-left: -12px;
 }
 .metrics-bar-actions {
   display: flex;
@@ -42,14 +42,14 @@
 .metrics-body h2,
 .metrics-body h3,
 .metrics-body h4 {
-  font-size: 13px;
+  font-size: var(--type-secondary);
   font-weight: 600;
   line-height: 15.5px;
-  margin: 0 0 6px;
+  margin: 0 0 8px;
 }
 .metrics-muted {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--type-secondary);
   line-height: 1.5;
 }
 .metrics-body p {
@@ -65,14 +65,14 @@
   padding: 2px 0;
 }
 .metrics-kpis h3 {
-  font-size: 12px;
+  font-size: var(--type-secondary);
   font-weight: 500;
   line-height: 14.3px;
   margin: 0;
   color: var(--muted-foreground);
 }
 .metrics-value {
-  font-size: 28px;
+  font-size: var(--type-heading);
   font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 33.4px;
@@ -80,7 +80,7 @@
   font-variant-numeric: tabular-nums;
 }
 .metrics-kpis p {
-  font-size: 11.5px;
+  font-size: var(--type-micro);
   line-height: 13.7px;
 }
 .metrics-minor {
@@ -90,20 +90,20 @@
   margin: 20px 0 28px;
 }
 .metrics-minor h3 {
-  font-size: 11.5px;
+  font-size: var(--type-micro);
   line-height: 13.7px;
   font-weight: 400;
   color: var(--muted-foreground);
   margin: 0 0 1px;
 }
 .metrics-minor strong {
-  font-size: 16px;
+  font-size: var(--type-body);
   font-weight: 600;
   line-height: 19.1px;
   font-variant-numeric: tabular-nums;
 }
 .metrics-minor .metrics-muted {
-  font-size: 11.5px;
+  font-size: var(--type-micro);
   font-weight: 400;
   margin-left: 4px;
 }
@@ -113,7 +113,7 @@
   gap: 28px;
 }
 .metrics-charts h3 {
-  margin-bottom: 5px;
+  margin-bottom: 4px;
 }
 .metrics-chart {
   min-width: 0;
@@ -123,39 +123,43 @@
   display: grid;
   place-items: center;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--type-secondary);
 }
 .metrics-legend {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   flex-wrap: wrap;
-  margin: 0 0 6px;
-  font-size: 11.5px;
+  margin: 0 0 8px;
+  font-size: var(--type-micro);
   line-height: 13.7px;
   color: var(--muted-foreground);
 }
 .metrics-legend span {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 .metrics-legend i {
   width: 8px;
   height: 8px;
-  border-radius: 2px;
+  border-radius: var(--corner-xs);
   flex: none;
 }
 .metrics-legend .metrics-line-key {
   display: block;
   width: 18px;
   height: 0;
+  border-top: 2px solid var(--swatch);
   border-radius: 0;
   flex: none;
 }
+.metrics-legend .metrics-line-key[data-dashed] {
+  border-top-style: dashed;
+}
 .metrics-legend-extra {
   margin-left: auto;
-  font-size: 13px;
+  font-size: var(--type-secondary);
   font-weight: 500;
   color: var(--foreground);
   font-variant-numeric: tabular-nums;
@@ -170,7 +174,7 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 40px;
-  margin-top: 31px;
+  margin-top: 32px;
 }
 .metrics-rankings > * {
   min-width: 0;
@@ -181,7 +185,7 @@
   align-items: center;
   gap: 12px;
   min-height: 27px;
-  font-size: 13px;
+  font-size: var(--type-secondary);
   font-variant-numeric: tabular-nums;
 }
 .metrics-row b {
@@ -193,9 +197,9 @@
 }
 .metrics-rank {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
-  font-size: 12px;
+  font-size: var(--type-secondary);
   min-height: 28px;
 }
 .metrics-rank > span {
@@ -206,7 +210,7 @@
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
 }
 .metrics-rank b {
-  font-size: 13px;
+  font-size: var(--type-secondary);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   flex: none;
@@ -214,7 +218,7 @@
 .metrics-rank em {
   font-style: normal;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--type-secondary);
   min-width: 38px;
   text-align: right;
 }
@@ -224,7 +228,7 @@
   min-width: 36px;
   height: 6px;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: var(--corner-xs);
   background: var(--sidebar-accent);
 }
 .metrics-track i {
@@ -236,10 +240,10 @@
 .metrics-states {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 24px;
 }
 .metrics-states .metrics-row {
-  font-size: 13px;
+  font-size: var(--type-secondary);
   color: var(--secondary-foreground);
 }
 .metrics-states .metrics-row b {
@@ -269,15 +273,15 @@
 .metrics-prompt-cache > .metrics-muted,
 .metrics-cache-latest {
   font:
-    11px/13.1px ui-monospace,
+    var(--type-micro)/1.19 ui-monospace,
     "SF Mono",
     Menlo,
     monospace;
   color: var(--secondary-foreground);
 }
 .metrics-prompt-cache .metrics-legend {
-  gap: 18px;
-  font-size: 11px;
+  gap: 20px;
+  font-size: var(--type-micro);
   color: var(--secondary-foreground);
 }
 .metrics-skeleton {
@@ -314,7 +318,7 @@
   }
 }
 .metrics-breakdown-header {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
   min-height: 28px;
 }
 .metrics-breakdown-header h2 {
@@ -324,7 +328,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
   column-gap: 36px;
-  row-gap: 14px;
+  row-gap: 16px;
   align-items: start;
 }
 .metrics-breakdown-chart {
@@ -335,22 +339,22 @@
   grid-row: 1;
 }
 .metrics-breakdown-totals h3 {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
 }
 .metrics-breakdown-total {
   min-height: 28px;
-  font-size: 13px;
+  font-size: var(--type-secondary);
   line-height: 16px;
 }
 .metrics-breakdown-share {
-  font-size: 12px;
+  font-size: var(--type-secondary);
   min-width: 48px;
 }
 .metrics-breakdown-note {
   grid-column: 1/-1;
   grid-row: 2;
   margin: 0;
-  font-size: 12px;
+  font-size: var(--type-secondary);
 }
 .metrics-cohorts {
   display: grid;
@@ -358,18 +362,18 @@
   gap: 44px;
 }
 .metrics-cohort-title {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
 }
 .metrics-cohort-row {
   display: flex;
   align-items: center;
   gap: 12px;
   min-height: 36px;
-  font-size: 13px;
+  font-size: var(--type-secondary);
   color: var(--secondary-foreground);
 }
 .metrics-cohort-row > span {
-  font-size: 13px;
+  font-size: var(--type-secondary);
 }
 .metrics-cohort-control {
   width: 200px;
@@ -377,11 +381,11 @@
   margin-left: auto;
 }
 .metrics-cohort-control > span {
-  font-size: 11px;
+  font-size: var(--type-micro);
   line-height: 14px;
 }
 .metrics-comparison-table {
-  margin-top: 30px;
+  margin-top: 32px;
 }
 .metrics-comparison-hint {
   margin-top: 28px;
@@ -390,7 +394,7 @@
   width: 100%;
   border-collapse: collapse;
   table-layout: auto;
-  font-size: 13px;
+  font-size: var(--type-secondary);
   font-variant-numeric: tabular-nums;
 }
 .metrics-table th,
@@ -408,7 +412,7 @@
 .metrics-table thead th {
   border: 0;
   font:
-    11.5px/16px -apple-system,
+    var(--type-micro)/1.39 -apple-system,
     BlinkMacSystemFont,
     sans-serif;
   color: var(--muted-foreground);
@@ -423,7 +427,7 @@
   white-space: nowrap;
 }
 .metrics-table td {
-  font-size: 12.5px;
+  font-size: var(--type-secondary);
   white-space: nowrap;
 }
 .metrics-table td:not(:first-child),
@@ -439,39 +443,39 @@
   gap: 28px;
 }
 .metrics-ranked-section h3 {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
 }
 .metrics-ranked-note {
-  font-size: 12px;
+  font-size: var(--type-secondary);
   line-height: 14.3px;
-  margin: 0 0 6px;
+  margin: 0 0 8px;
 }
 .metrics-ranked-empty {
   border-top: 1px solid var(--border);
-  padding: 11px 0;
-  font-size: 12.5px;
+  padding: 12px 0;
+  font-size: var(--type-secondary);
 }
 .metrics-ranked-row {
-  padding: 11px 0;
+  padding: 12px 0;
   border-top: 1px solid var(--border);
 }
 .metrics-ranked-row > div > div:first-child {
-  font-size: 13px;
+  font-size: var(--type-secondary);
   line-height: 15.5px;
   font-weight: 500;
 }
 .metrics-ranked-row .metrics-muted {
-  font-size: 12px;
+  font-size: var(--type-secondary);
   line-height: 15.3px;
   margin-top: 2px;
 }
 .metrics-epoch-pickers .metrics-muted {
-  font-size: 12.5px;
+  font-size: var(--type-secondary);
   line-height: 15px;
 }
 .metrics-epoch-history h2,
 .metrics-epoch-diff h2 {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
 }
 .metrics-epoch-row {
   line-height: 15px;
@@ -480,7 +484,7 @@
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
 }
 .metrics-epoch-meta {
-  font-size: 12.5px;
+  font-size: var(--type-secondary);
   line-height: 15px;
 }
 .metrics-epoch-diff-body {
@@ -490,7 +494,7 @@
   margin: 0;
 }
 .metrics-epoch-summary .metrics-muted {
-  font-size: 12px;
+  font-size: var(--type-secondary);
   line-height: 16.3px;
 }
 .metrics-epoch-names h3 {
@@ -498,18 +502,18 @@
   margin: 0 0 2px;
 }
 .metrics-epoch-names ul {
-  font-size: 12px;
+  font-size: var(--type-secondary);
   line-height: 16.3px;
   gap: 0;
 }
 .metrics-epoch-layer-title {
-  font-size: 13px;
+  font-size: var(--type-secondary);
   font-weight: 500;
 }
 .metrics-epoch-layer-removed,
 .metrics-epoch-layer-added {
   font:
-    12px/16px ui-monospace,
+    var(--type-secondary)/1.33 ui-monospace,
     "SF Mono",
     Menlo,
     monospace;
@@ -541,11 +545,11 @@
 @media (max-width: 640px) {
   .metrics-bar {
     padding: 16px 16px 12px;
-    gap: 6px;
+    gap: 8px;
   }
   .metrics-tabs {
     max-width: calc(100% + 7px);
-    margin-left: -7px;
+    margin-left: -8px;
   }
   .metrics-bar-actions {
     margin-left: 0;
@@ -557,10 +561,10 @@
   }
   .metrics-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 22px;
+    gap: 24px;
   }
   .metrics-value {
-    font-size: 25px;
+    font-size: var(--type-heading);
   }
   .metrics-minor {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -576,7 +580,7 @@
   .metrics-states {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 22px;
+    gap: 24px;
   }
   .metrics-rankings {
     margin-top: 28px;
@@ -585,17 +589,17 @@
     max-width: 48%;
   }
   .metrics-body .metrics-rankings > section h3 {
-    margin-bottom: 6px;
+    margin-bottom: 8px;
   }
   .metrics-toolbar [data-slot="select-trigger"] {
     width: 100%;
     max-width: 100%;
   }
   .metrics-legend {
-    gap: 10px;
+    gap: 12px;
   }
   .metrics-prompt-cache .metrics-legend {
-    gap: 10px;
+    gap: 12px;
   }
   .metrics-breakdown-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -613,12 +617,12 @@
   }
   .metrics-table th,
   .metrics-table td {
-    font-size: 11px;
+    font-size: var(--type-micro);
     padding: 8px 0;
   }
   .metrics-table td:not(:first-child),
   .metrics-table thead th:not(:first-child) {
-    padding-left: 10px;
+    padding-left: 12px;
   }
   .metrics-epoch-pickers > label:first-child {
     width: 100%;
@@ -637,13 +641,13 @@
 .metrics-breakdown .metrics-legend {
   display: grid;
   grid-template-columns: repeat(4, max-content);
-  column-gap: 14px;
-  row-gap: 6px;
+  column-gap: 16px;
+  row-gap: 8px;
 }
 .metrics-breakdown-total > i {
   width: 9px;
   height: 9px;
-  border-radius: 2px;
+  border-radius: var(--corner-xs);
 }
 @media (max-width: 640px) {
   .metrics-breakdown .metrics-legend {
@@ -668,14 +672,14 @@
   min-width: 0;
 }
 .tool-activity > .metrics-muted {
-  margin: 8px 0 18px;
+  margin: 8px 0 20px;
 }
 .tool-activity-filter {
   display: flex;
   align-items: center;
   gap: 8px;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--type-secondary);
 }
 .tool-activity-totals {
   display: grid;
@@ -690,13 +694,13 @@
   min-width: 0;
 }
 .tool-activity-totals strong {
-  font-size: 24px;
+  font-size: var(--type-heading);
   font-weight: 600;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 .tool-activity-totals span {
-  font-size: 11px;
+  font-size: var(--type-micro);
   color: var(--muted-foreground);
 }
 .tool-activity-heading {
@@ -712,17 +716,17 @@
 }
 .tool-heatmap-grid {
   display: grid;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
 }
 .tool-heatmap-row {
   display: grid;
   grid-template-columns: 58px repeat(24, minmax(0, 1fr));
-  gap: 3px;
+  gap: 4px;
   align-items: center;
 }
 .tool-heatmap-hours {
-  font-size: 10px;
+  font-size: var(--type-micro);
   color: var(--muted-foreground);
   margin-bottom: 4px;
 }
@@ -731,7 +735,7 @@
 }
 .tool-heatmap-date {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--type-micro);
   font-variant-numeric: tabular-nums;
 }
 .tool-heatmap-grid [role="gridcell"] {
@@ -740,7 +744,7 @@
   min-width: 0;
   height: 18px;
   border: 1px solid transparent;
-  border-radius: 2px;
+  border-radius: var(--corner-xs);
   background: var(--muted);
   padding: 0;
   cursor: pointer;
@@ -766,21 +770,26 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 5px;
-  margin-top: 10px;
-  font-size: 10px;
+  gap: 4px;
+  margin-top: 12px;
+  font-size: var(--type-micro);
 }
 .tool-heatmap-key span {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 .tool-heatmap-key i {
   display: inline-block;
   width: 12px;
   height: 12px;
-  border-radius: 2px;
+  border-radius: var(--corner-xs);
   background-color: var(--muted);
+}
+/* --heat is the cell's share of the busiest hour. */
+.tool-heatmap-grid [role="gridcell"][data-heat],
+.tool-heatmap-key i.tool-heat {
+  background: color-mix(in srgb, var(--chart-2) var(--heat), var(--muted));
 }
 .tool-heatmap-key span + span {
   margin-left: 8px;
@@ -803,12 +812,12 @@
 }
 
 .metrics-estimate-label {
-  font-size: 11px;
+  font-size: var(--type-micro);
   font-weight: 500;
   color: var(--muted-foreground);
   border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 2px 6px;
+  border-radius: var(--corner-sm);
+  padding: 2px 8px;
 }
 
 .metrics-details {
@@ -836,7 +845,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   margin-bottom: 28px;
 }
 .tool-optimization-grid {
@@ -859,7 +868,7 @@
   margin: 0;
 }
 .tool-efficiency-selection {
-  font-size: 12px;
+  font-size: var(--type-secondary);
   color: var(--muted-foreground);
   line-height: 18px;
   margin-top: 12px;
@@ -872,7 +881,7 @@
 .tool-quality-legend button {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   color: inherit;
   font: inherit;
   padding: 0;
@@ -887,12 +896,12 @@
 .tool-quality-legend button i {
   width: 8px;
   height: 8px;
-  border-radius: 2px;
+  border-radius: var(--corner-xs);
 }
 @media (max-width: 800px) {
   .tool-optimization-grid {
     grid-template-columns: minmax(0, 1fr);
-    gap: 26px;
+    gap: 28px;
   }
 }
 @media (pointer: coarse) {
@@ -905,7 +914,7 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 6px;
+  gap: 8px;
   min-width: 154px;
   font-variant-numeric: tabular-nums;
 }
@@ -916,9 +925,9 @@
 .tool-heatmap-popup-outcomes > span {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 .tool-heatmap-popup-outcomes b {
   margin-left: auto;
-  padding-left: 18px;
+  padding-left: 20px;
 }

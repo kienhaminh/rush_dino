@@ -42,6 +42,16 @@ permits, behind its own origin, CSP and bridge.
   `theme.css`; charts draw from the shared `--chart-1..8` series. App-wide
   shell, prose and layout styles sit in `web/src/styles/`; a feature's own
   stylesheet sits beside its component and is imported there.
+- Lint enforces the tokens on both sides. In TSX, `@shadcn/lint` rejects raw
+  colours, arbitrary values other than layout, unknown classes and
+  inline styles other than measured geometry; Tailwind's text and radius
+  scales are reset to the DESIGN.md roles, and the allowed class list is read
+  from the app's own stylesheets. A colour that is data passes through a CSS
+  custom property (`--swatch`, `--heat`). In CSS, Stylelint allows only
+  `--type-*` sizes, `--corner-*` radii, `--motion-*` durations, weights
+  400–600, token colours, zero-blur rings or `--elevation-float` shadows, and
+  padding, margin and gaps on the 4-pt grid; raw values live only in
+  `tokens.css`. The root is 16 px, so Tailwind's spacing unit is 4 px.
 
 Why: a headless server has no Bun, and the loopback-only Bun gateway left
 servers reached over SSH or Tailscale without a UI. An SSH tunnel was rejected

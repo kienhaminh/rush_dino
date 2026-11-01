@@ -21,7 +21,7 @@ function Message({
       data-slot="message"
       data-align={align}
       className={cn(
-        "group/message relative flex w-full min-w-0 gap-2 text-sm data-[align=end]:mt-[6px] data-[align=end]:flex-row-reverse",
+        "group/message relative flex w-full min-w-0 gap-2 text-sm data-[align=end]:mt-2 data-[align=end]:flex-row-reverse",
         className,
       )}
       {...props}
@@ -47,7 +47,7 @@ function MessageContent({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="message-content"
       className={cn(
-        "flex w-full min-w-0 flex-col gap-[3px] wrap-break-word group-data-[align=end]/message:*:data-slot:self-end",
+        "flex w-full min-w-0 flex-col gap-1 wrap-break-word group-data-[align=end]/message:*:data-slot:self-end",
         className,
       )}
       {...props}

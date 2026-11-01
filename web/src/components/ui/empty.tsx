@@ -103,8 +103,7 @@ function EmptyTitle({
       data-size={size}
       className={cn(
         "font-heading text-sm font-medium tracking-tight",
-        size === "lg" &&
-          "text-[28px] leading-tight font-semibold max-md:text-2xl",
+        size === "lg" && "text-2xl leading-tight font-semibold",
         className,
       )}
       {...props}
@@ -125,7 +124,7 @@ function EmptyDescription({
       data-variant={variant}
       className={cn(
         "text-sm/relaxed text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
-        variant === "lead" && "text-[15px] leading-6 text-foreground",
+        variant === "lead" && "text-base leading-6 text-foreground",
         className,
       )}
       {...props}

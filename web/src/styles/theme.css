@@ -4,9 +4,24 @@
 @theme inline {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
   --font-heading: var(--font-sans);
-  --text-xs: 11.5px;
-  --text-sm: 13px;
-  --text-base: 15px;
+  /* DESIGN.md §4 type scale; every other text size is unknown to Tailwind.
+     xs = micro, sm = secondary, base = body, lg = headline, xl = title,
+     2xl = heading, 3xl = display. Line heights sit on the 4-pt grid. */
+  --text-*: initial;
+  --text-xs: var(--type-micro);
+  --text-xs--line-height: 16px;
+  --text-sm: var(--type-secondary);
+  --text-sm--line-height: 20px;
+  --text-base: var(--type-body);
+  --text-base--line-height: 24px;
+  --text-lg: var(--type-headline);
+  --text-lg--line-height: 28px;
+  --text-xl: var(--type-title);
+  --text-xl--line-height: 28px;
+  --text-2xl: var(--type-heading);
+  --text-2xl--line-height: 32px;
+  --text-3xl: var(--type-display);
+  --text-3xl--line-height: 36px;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -57,15 +72,18 @@
      names: rounded-sm = xs 4 (tags), rounded-md = sm 6 (rows, chips),
      rounded-lg = md 8 (cards, inputs, buttons), rounded-xl = lg 12 (sheets,
      popovers, dialogs, composer). Larger names cap at lg. */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: var(--radius);
-  --radius-2xl: var(--radius);
-  --radius-3xl: var(--radius);
-  --radius-4xl: var(--radius);
+  --radius-*: initial;
+  --radius-sm: var(--corner-xs);
+  --radius-md: var(--corner-sm);
+  --radius-lg: var(--corner-md);
+  --radius-xl: var(--corner-lg);
+  --radius-2xl: var(--corner-lg);
+  --radius-3xl: var(--corner-lg);
+  --radius-4xl: var(--corner-lg);
   --shadow-float: var(--elevation-float);
+  /* DESIGN.md §5.2: focus and invalid rings are 1.5 pt. */
+  --default-ring-width: 1.5px;
 
   /* DESIGN.md §5.3: a live state pulses opacity 1 → 0.45 over 3 s. */
-  --animate-live: live 3s ease-in-out infinite;
+  --animate-live: live var(--motion-live) ease-in-out infinite;
 }

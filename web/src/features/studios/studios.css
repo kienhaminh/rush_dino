@@ -12,7 +12,7 @@
   border-bottom: 1px solid var(--border);
 }
 .studio-bar h1 {
-  font-size: 14px;
+  font-size: var(--type-secondary);
   font-weight: 600;
   line-height: 20px;
 }
@@ -60,7 +60,7 @@
 }
 .studio-session-head {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   padding: 12px;
   border-bottom: 1px solid var(--border);
 }
@@ -85,7 +85,7 @@
 }
 .studio-session-composer {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   padding: 12px;
   border-top: 1px solid var(--border);
 }

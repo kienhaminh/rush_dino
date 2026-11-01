@@ -822,7 +822,7 @@ function UploadReader({
   onBack: () => void;
 }) {
   return (
-    <article className="project-library-upload-reader project-upload-reader">
+    <article className="project-library-upload-reader">
       <div className="project-library-upload-heading">
         <Button
           type="button"

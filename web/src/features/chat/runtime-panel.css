@@ -5,15 +5,15 @@
   color: var(--muted-foreground);
   font-size: var(--type-micro);
   line-height: 16px;
-  margin: 5px 0;
+  margin: 4px 0;
 }
 .context-total {
   display: flex;
   justify-content: space-between;
-  gap: 6px;
-  font-size: 12px;
+  gap: 8px;
+  font-size: var(--type-secondary);
   font-variant-numeric: tabular-nums;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 .context-total > span:last-child {
   color: var(--muted-foreground);
@@ -21,7 +21,7 @@
 .context-meter {
   display: flex;
   height: 8px;
-  border-radius: 4px;
+  border-radius: var(--corner-xs);
   background: var(--border);
   overflow: hidden;
   margin-bottom: 8px;
@@ -39,7 +39,7 @@
   display: grid;
   grid-template-columns: 8px minmax(0, 1fr) 42px 42px;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font-size: var(--type-micro);
   line-height: 20px;
   font-variant-numeric: tabular-nums;
@@ -47,7 +47,7 @@
 .context-part > i {
   width: 8px;
   height: 8px;
-  border-radius: 2px;
+  border-radius: var(--corner-xs);
 }
 .context-part > span:nth-last-child(-n + 2) {
   text-align: right;
@@ -62,13 +62,13 @@
 .runtime-task {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   width: 100%;
-  padding: 7px 8px;
-  border-radius: 6px;
+  padding: 8px 8px;
+  border-radius: var(--corner-sm);
   background: var(--muted);
   text-align: left;
-  margin-bottom: 5px;
+  margin-bottom: 4px;
   font-size: var(--type-micro);
 }
 .runtime-task-name {
@@ -80,9 +80,9 @@
 .runtime-connector {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: var(--type-micro);
-  margin-bottom: 5px;
+  margin-bottom: 4px;
 }
 .runtime-connector > span:nth-child(2) {
   min-width: 0;
@@ -92,7 +92,7 @@
 .runtime-connector small {
   display: block;
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--type-micro);
 }
 .runtime-connector > span:last-child {
   color: var(--muted-foreground);

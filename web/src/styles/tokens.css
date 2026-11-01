@@ -71,18 +71,31 @@
   --chart-8: #80828a;
 
   /* Type roles (DESIGN.md §4). */
-  --type-display: 28px;
+  --type-display: 30px;
+  --type-heading: 24px;
   --type-title: 20px;
-  --type-headline: 17px;
-  --type-body: 15px;
-  --type-secondary: 13px;
-  --type-micro: 11px;
+  --type-headline: 18px;
+  --type-body: 16px;
+  --type-secondary: 14px;
+  --type-micro: 12px;
 
   /* Motion durations (DESIGN.md §5.3), always eased out. */
-  --motion-press: 120ms;
-  --motion-tick: 160ms;
+  --motion-press: 150ms;
   --motion-panel: 200ms;
-  --motion-sheet: 320ms;
+  --motion-sheet: 300ms;
+  /* Loops: spinners, pulses, shimmer and the live dot. */
+  --motion-spin: 1s;
+  --motion-pulse: 1.5s;
+  --motion-shimmer: 2s;
+  --motion-live: 3s;
+
+  /* Radius (DESIGN.md §5.1) under its brand names. Stylesheets read these;
+     theme.css maps Tailwind's rounded-* onto them. */
+  --corner-xs: 4px;
+  --corner-sm: 6px;
+  --corner-md: 8px;
+  --corner-lg: var(--radius);
+  --corner-pill: 999px;
 
   --radius: 12px;
   /* Light only: floating layers get a soft shadow; dark has none. */
@@ -132,4 +145,35 @@
   --chart-8: #8b8d93;
 
   --elevation-float: 0 0 #0000;
+}
+
+/* Shared content uses the app's semantic palette. Native embeds use Brand's nativeSemantic overrides. */
+:root[data-platform="native"] {
+  --background: #fcfcfc;
+  --foreground: #1d1d20;
+  --card: #ffffff;
+  --card-foreground: #1d1d20;
+  --muted: #f1f1f2;
+  --muted-foreground: #57575b;
+  --secondary: #f1f1f2;
+  --secondary-foreground: #57575b;
+  --border: #e3e3e5;
+  --input: #d6d6da;
+  --accent: #e6eaff;
+  --accent-foreground: #3a3b99;
+}
+
+:root[data-platform="native"].dark {
+  --background: #1b1c1e;
+  --foreground: #fafafa;
+  --card: #222326;
+  --card-foreground: #fafafa;
+  --muted: #252629;
+  --muted-foreground: #b0b1b5;
+  --secondary: #252629;
+  --secondary-foreground: #b0b1b5;
+  --border: #303134;
+  --input: #3a3b3f;
+  --accent: #23295a;
+  --accent-foreground: #b1bcff;
 }

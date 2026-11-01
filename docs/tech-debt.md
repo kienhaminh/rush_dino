@@ -232,7 +232,7 @@ Adapters that still hold rules; move each into the named domain function.
 ## Web workspace
 
 - **The rail shell restyles shadcn sidebar slots** with `data-slot` selectors and `!important` in `web/src/styles/shell.css`, outside the component variants `@shadcn/lint` checks.
-- **Some feature styles use font sizes off the type scale** (10, 11.5, 12, 13.5 and 14 px).
+- **`Theme.swift` still uses the old type and motion scale** (11/13/15/17/20/28 pt; 120/160/200/320 ms), not DESIGN.md's Tailwind scale (12/14/16/18/20/24/30; 150/200/300 ms). Loop durations and the `--corner-*` names exist only in the web tokens; `landing/app/globals.css` has no motion tokens and no `xs` or `pill` radius yet.
 
 - **Legacy tool logs lack outcome detail and are excluded from tool activity charts.**
 - **Web has not ported the native Automations, Brain, Learning, Experiments, Machine and Channels screens.**
@@ -303,5 +303,5 @@ Decisions in `docs/adr/` that the code does not yet follow.
 - **Studio export/import and tool-scope widening are not built** (surfaces.md, ADR 0035).
 - **Spans are not pinned to open Issues, and no LLM labels quality failures** (runtime-and-safety.md, ADR 0003).
 - **Document versions: ADR 0022 says managed Git, ADR 0011 (proposed) and ADR 0035 say DB-backed.** Decide before building Library merges and splits.
-- **The web app does not follow DESIGN.md type and token names.** It uses the system font at 13px instead of Inter/JetBrains Mono at 15px, and shadcn token names instead of the semantic tokens; `Theme.swift` says `raised`/`sunken` and `pink` where DESIGN.md says `surfaceRaised`/`surfaceSunken` and `rose` (DESIGN.md itself names both pink and rose).
+- **The web app does not follow DESIGN.md type and token names.** It uses the system font with 14px body text instead of Inter/JetBrains Mono at 16px, and shadcn token names instead of the semantic tokens; `Theme.swift` says `raised`/`sunken` and `pink` where DESIGN.md says `surfaceRaised`/`surfaceSunken` and `rose` (DESIGN.md itself names both pink and rose).
 - **`rushdino configure --help` omits `vercel`** although the provider parser accepts it.

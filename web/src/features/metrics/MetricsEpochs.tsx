@@ -170,7 +170,7 @@ export function MetricsEpochs({ active = true }: { active?: boolean }) {
   return (
     <div className="min-h-0">
       <div className="metrics-epoch-pickers flex flex-wrap items-center gap-x-3 gap-y-2">
-        <label className="inline-flex min-w-0 max-w-full items-center gap-2 text-[12.5px]">
+        <label className="inline-flex min-w-0 max-w-full items-center gap-2 text-sm">
           <span className="metrics-muted shrink-0">Conversation</span>
           <Select
             items={conversationOptions}
@@ -196,7 +196,7 @@ export function MetricsEpochs({ active = true }: { active?: boolean }) {
             </SelectContent>
           </Select>
         </label>
-        <label className="inline-flex min-w-0 items-center gap-2 text-[12.5px]">
+        <label className="inline-flex min-w-0 items-center gap-2 text-sm">
           <span className="metrics-muted shrink-0">A</span>
           <Select
             items={epochs.map((epoch) => ({
@@ -226,7 +226,7 @@ export function MetricsEpochs({ active = true }: { active?: boolean }) {
             </SelectContent>
           </Select>
         </label>
-        <label className="inline-flex min-w-0 items-center gap-2 text-[12.5px]">
+        <label className="inline-flex min-w-0 items-center gap-2 text-sm">
           <span className="metrics-muted shrink-0">B</span>
           <Select
             items={epochs.map((epoch) => ({
@@ -272,7 +272,7 @@ export function MetricsEpochs({ active = true }: { active?: boolean }) {
       </div>
 
       <section className="metrics-epoch-history mt-5 min-w-0">
-        <h2 className="mb-1 text-[13px] font-semibold">Epoch history</h2>
+        <h2 className="mb-1 text-sm font-semibold">Epoch history</h2>
         {historyQuery.isPending ? (
           <MetricsSkeleton view="epochs" label="Loading epoch history…" />
         ) : historyQuery.isError ? (
@@ -325,15 +325,15 @@ function EpochRow({ epoch }: { epoch: EpochListItem }) {
   return (
     <article
       role="listitem"
-      className="metrics-epoch-row flex min-w-0 flex-col gap-1 border-t py-[9px] sm:flex-row sm:items-center sm:gap-[14px]"
+      className="metrics-epoch-row flex min-w-0 flex-col gap-1 border-t py-2 sm:flex-row sm:items-center sm:gap-4"
     >
       <span
-        className="metrics-epoch-id min-w-0 break-words text-[12.5px]"
+        className="metrics-epoch-id min-w-0 break-words text-sm"
         title={epoch.epochId}
       >
         {epochLabel(epoch.epochId)}
       </span>
-      <span className="metrics-epoch-meta metrics-muted min-w-0 break-words text-[12.5px] sm:ml-auto sm:text-right">
+      <span className="metrics-epoch-meta metrics-muted min-w-0 break-words text-sm sm:ml-auto sm:text-right">
         {formatNumber(epoch.staticTokens)} static tokens ·{" "}
         {formatNumber(epoch.skills)} skills · {formatNumber(epoch.agents)}{" "}
         agents · bound {formatBoundAt(epoch.boundAt)}
@@ -347,11 +347,11 @@ function EpochDiff({ diff }: { diff: EpochDiffResponse }) {
 
   return (
     <div className="metrics-epoch-diff-body flex min-w-0 flex-col gap-3">
-      <h2 className="text-[13px] font-semibold">
+      <h2 className="text-sm font-semibold">
         {diff.empty ? "No changes" : "Changes"}
       </h2>
       <div className="metrics-epoch-summary flex min-w-0 flex-col gap-1">
-        <p className="metrics-muted text-[12px] leading-[1.55]">
+        <p className="metrics-muted text-sm leading-normal">
           Static prompt {formatNumber(diff.staticTokens.a)} →{" "}
           {formatNumber(diff.staticTokens.b)} tokens (
           {formatDelta(diff.staticTokens.delta)}) · tool set{" "}
@@ -359,7 +359,7 @@ function EpochDiff({ diff }: { diff: EpochDiffResponse }) {
         </p>
         {diff.measured ? (
           <>
-            <p className="metrics-muted text-[12px] leading-[1.55]">
+            <p className="metrics-muted text-sm leading-normal">
               Measured prompt / call{" "}
               {formatDelta(diff.measured.promptTokensPerCall.delta)} · prompt /
               turn {formatDelta(diff.measured.delta.tokensPerTurn.prompt)} ·
@@ -371,14 +371,14 @@ function EpochDiff({ diff }: { diff: EpochDiffResponse }) {
               diff.measured.delta.tokensPerTurn.prompt,
               diff.measured.delta.costPerTurnMicroUsd,
             ].some((value) => value == null) && (
-              <p className="metrics-muted text-[11px] leading-[1.4]">
+              <p className="metrics-muted text-xs leading-snug">
                 A dash means the server has no value for that measurement or
                 denominator.
               </p>
             )}
           </>
         ) : (
-          <p className="metrics-muted text-[12px] leading-[1.55]">
+          <p className="metrics-muted text-sm leading-normal">
             Measured usage is not available for both epochs yet.
           </p>
         )}
@@ -397,8 +397,8 @@ function NamedChanges({ title, diff }: { title: string; diff: NamedDiff }) {
   if (!hasChanges) return null;
   return (
     <section className="metrics-epoch-names min-w-0">
-      <h3 className="mb-0.5 text-[13px] font-medium">{title}</h3>
-      <ul className="metrics-muted flex min-w-0 flex-col gap-0.5 text-[12px] leading-[1.55]">
+      <h3 className="mb-0.5 text-sm font-medium">{title}</h3>
+      <ul className="metrics-muted flex min-w-0 flex-col gap-0.5 text-sm leading-normal">
         {diff.added.map((item) => (
           <li key={`added:${item.name}`} className="break-words">
             <span aria-hidden="true">+ </span>
@@ -426,17 +426,17 @@ function LayerChanges({ layers }: { layers: EpochLayerDiff[] }) {
   if (!layers.length) return null;
 
   return (
-    <section className="metrics-epoch-layers flex min-w-0 flex-col gap-1">
+    <section className="flex min-w-0 flex-col gap-1">
       {layers.map((layer) => (
-        <div key={layer.layer} className="metrics-epoch-layer min-w-0">
-          <p className="metrics-epoch-layer-title text-[13px] font-medium">
+        <div key={layer.layer} className="min-w-0">
+          <p className="metrics-epoch-layer-title text-sm font-medium">
             {layerTitle(layer.layer)}: {formatNumber(layer.tokensA)} →{" "}
             {formatNumber(layer.tokensB)} tokens
           </p>
           {layer.removedLines.map((line, index) => (
             <p
               key={`removed:${index}`}
-              className="metrics-epoch-layer-removed break-words whitespace-pre-wrap font-mono text-[12px] leading-[1.55]"
+              className="metrics-epoch-layer-removed break-words whitespace-pre-wrap font-mono text-sm leading-normal"
             >
               <span aria-hidden="true">− </span>
               {line}
@@ -445,14 +445,14 @@ function LayerChanges({ layers }: { layers: EpochLayerDiff[] }) {
           {layer.addedLines.map((line, index) => (
             <p
               key={`added:${index}`}
-              className="metrics-epoch-layer-added break-words whitespace-pre-wrap font-mono text-[12px] leading-[1.55]"
+              className="metrics-epoch-layer-added break-words whitespace-pre-wrap font-mono text-sm leading-normal"
             >
               <span aria-hidden="true">+ </span>
               {line}
             </p>
           ))}
           {!layer.addedLines.length && !layer.removedLines.length && (
-            <p className="metrics-muted text-[12px] leading-[1.55]">
+            <p className="metrics-muted text-sm leading-normal">
               The estimated token count changed; line text did not.
             </p>
           )}

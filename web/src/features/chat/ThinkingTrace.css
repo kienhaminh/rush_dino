@@ -3,9 +3,9 @@
   max-width: 460px;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--corner-lg);
   background: var(--card);
-  box-shadow: 0 1px 2px rgb(15 16 20 / 5%);
+  box-shadow: none;
 }
 
 .thinking-header {
@@ -43,7 +43,7 @@
 .thinking-trace.open .thinking-header {
   width: auto;
   min-height: 28px;
-  gap: 10px;
+  gap: 12px;
   padding: 0;
   border-bottom: 0;
   color: var(--muted-foreground);
@@ -63,8 +63,8 @@
   grid-template-rows: 0fr;
   opacity: 0;
   transition:
-    grid-template-rows 260ms cubic-bezier(0.2, 0, 0, 1),
-    opacity 180ms ease-out;
+    grid-template-rows var(--motion-panel) cubic-bezier(0.2, 0, 0, 1),
+    opacity var(--motion-press) ease-out;
 }
 
 .thinking-fold.open {
@@ -79,14 +79,14 @@
 
 .thinking-timer {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--type-secondary);
   font-variant-numeric: tabular-nums;
 }
 
 .thinking-chevron {
   margin-left: auto;
   color: var(--muted-foreground);
-  transition: transform 120ms ease-out;
+  transition: transform var(--motion-press) ease-out;
 }
 
 .thinking-chevron.closed {
@@ -112,9 +112,9 @@
 }
 
 .thinking-pixels i {
-  border-radius: 0.5px;
+  border-radius: 0;
   background: var(--primary);
-  animation: thinking-twinkle 1.2s ease-in-out infinite;
+  animation: thinking-twinkle var(--motion-pulse) ease-in-out infinite;
 }
 
 .thinking-pixels i:nth-child(2),
@@ -137,16 +137,16 @@
 .thinking-steps {
   display: flex;
   flex-direction: column;
-  padding: 10px 12px 12px;
+  padding: 12px 12px 12px;
   list-style: none;
 }
 
 .thinking-step {
   position: relative;
   display: flex;
-  gap: 9px;
-  padding-bottom: 10px;
-  animation: thinking-step-in 200ms ease-out both;
+  gap: 8px;
+  padding-bottom: 12px;
+  animation: thinking-step-in var(--motion-panel) ease-out both;
 }
 
 .thinking-step:last-child {
@@ -163,7 +163,7 @@
   background: var(--border);
   content: "";
   transform-origin: top;
-  animation: thinking-line 200ms ease-out both;
+  animation: thinking-line var(--motion-panel) ease-out both;
 }
 
 .thinking-node {
@@ -173,12 +173,12 @@
   height: 20px;
   flex: none;
   place-items: center;
-  border-radius: 6px;
+  border-radius: var(--corner-sm);
   background: var(--muted);
   color: var(--muted-foreground);
   transition:
-    color 120ms ease-out,
-    background-color 120ms ease-out;
+    color var(--motion-press) ease-out,
+    background-color var(--motion-press) ease-out;
 }
 
 .thinking-step.running .thinking-node {
@@ -199,7 +199,7 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   padding-top: 1px;
 }
 
@@ -238,17 +238,17 @@
   max-width: 100%;
   margin-top: -2px;
   color: var(--muted-foreground);
-  font-size: 12.5px;
+  font-size: var(--type-secondary);
   overflow-wrap: anywhere;
 }
 
 code.thinking-detail {
-  padding: 1px 5px;
-  border-radius: 4px;
+  padding: 1px 4px;
+  border-radius: var(--corner-xs);
   background: var(--muted);
   color: var(--foreground);
   font:
-    11.5px ui-monospace,
+    var(--type-micro) ui-monospace,
     "SF Mono",
     Menlo,
     monospace;
@@ -258,7 +258,7 @@ code.thinking-detail {
 .thinking-sources {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px;
 }
 
 .thinking-source {
@@ -266,14 +266,14 @@ code.thinking-detail {
   max-width: 220px;
   height: 22px;
   align-items: center;
-  gap: 5px;
-  padding: 0 7px;
+  gap: 4px;
+  padding: 0 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--corner-sm);
   background: var(--background);
   color: var(--foreground);
-  font-size: 12px;
-  animation: thinking-pop 200ms ease-out both;
+  font-size: var(--type-secondary);
+  animation: thinking-pop var(--motion-panel) ease-out both;
 }
 
 .thinking-source > span {
@@ -290,7 +290,7 @@ code.thinking-detail {
 .thinking-source.more {
   color: var(--muted-foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--type-secondary);
 }
 
 .thinking-source.more:hover {
@@ -304,20 +304,20 @@ code.thinking-detail {
   max-width: 420px;
   flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--corner-md);
   background: var(--background);
-  animation: thinking-step-in 200ms ease-out both;
+  animation: thinking-step-in var(--motion-panel) ease-out both;
 }
 
 .thinking-team-head {
   display: flex;
   min-height: 30px;
   align-items: center;
-  gap: 7px;
-  padding: 0 9px;
+  gap: 8px;
+  padding: 0 8px;
   color: var(--foreground);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--type-secondary);
   text-align: left;
 }
 
@@ -335,10 +335,10 @@ code.thinking-detail {
   height: 18px;
   flex: none;
   place-items: center;
-  border-radius: 999px;
+  border-radius: var(--corner-pill);
   background: var(--muted);
   color: var(--muted-foreground);
-  font-size: 10.5px;
+  font-size: var(--type-micro);
   font-weight: 600;
 }
 
@@ -386,20 +386,20 @@ code.thinking-detail {
 .thinking-team-steps {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 7px 9px 8px 34px;
+  gap: 4px;
+  padding: 8px 8px 8px 36px;
   border-top: 1px solid var(--border);
   list-style: none;
-  font-size: 12px;
+  font-size: var(--type-secondary);
 }
 
 .thinking-team-steps li {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--muted-foreground);
-  animation: thinking-step-in 200ms ease-out both;
+  animation: thinking-step-in var(--motion-panel) ease-out both;
 }
 
 .thinking-team-steps li.running {
@@ -422,11 +422,11 @@ code.thinking-detail {
 .thinking-team-steps code {
   overflow: hidden;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--corner-xs);
   background: var(--muted);
   color: var(--foreground);
   font:
-    11px ui-monospace,
+    var(--type-micro) ui-monospace,
     "SF Mono",
     Menlo,
     monospace;
@@ -448,7 +448,7 @@ code.thinking-detail {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent !important;
-  animation: thinking-shimmer 2s linear infinite;
+  animation: thinking-shimmer var(--motion-shimmer) linear infinite;
 }
 
 @keyframes thinking-shimmer {

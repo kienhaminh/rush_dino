@@ -76,7 +76,7 @@
 .workflow-edge-label text {
   fill: var(--muted-foreground);
   font:
-    10.5px ui-monospace,
+    var(--type-micro) ui-monospace,
     "SF Mono",
     Menlo,
     monospace;
@@ -88,13 +88,11 @@
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-  padding: 0 14px;
+  padding: 0 16px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--corner-md);
   background: var(--card);
-  box-shadow:
-    inset 0 0 0 1px var(--border),
-    0 1px 2px rgb(15 16 20 / 5%);
+  box-shadow: inset 0 0 0 1px var(--border);
   color: var(--foreground);
   cursor: pointer;
   font: inherit;
@@ -107,7 +105,7 @@
   top: 50%;
   width: 7px;
   height: 7px;
-  margin-top: -3.5px;
+  margin-top: -4px;
   border-radius: 50%;
   background: var(--card);
   box-shadow: inset 0 0 0 1px var(--border);
@@ -123,9 +121,7 @@
 }
 
 .workflow-node:hover {
-  box-shadow:
-    inset 0 0 0 1px var(--muted-foreground),
-    0 1px 2px rgb(15 16 20 / 5%);
+  box-shadow: inset 0 0 0 1px var(--muted-foreground);
 }
 
 .workflow-node-pending {
@@ -141,9 +137,7 @@
 
 .workflow-node-failed,
 .workflow-node-failed:hover {
-  box-shadow:
-    inset 0 0 0 1px var(--destructive),
-    0 1px 2px rgb(15 16 20 / 5%);
+  box-shadow: inset 0 0 0 1px var(--destructive);
 }
 
 .workflow-node.selected {
@@ -177,8 +171,8 @@
   display: flex;
   min-width: 0;
   align-items: flex-start;
-  gap: 7px;
-  font-size: 12.5px;
+  gap: 8px;
+  font-size: var(--type-secondary);
   font-weight: 600;
 }
 
@@ -200,9 +194,9 @@
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: var(--type-micro);
   white-space: nowrap;
 }
 
@@ -215,7 +209,7 @@
 .workflow-node-state {
   overflow: hidden;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--type-micro);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -280,18 +274,18 @@
   height: 16px;
   flex: none;
   place-items: center;
-  border-radius: 6px;
+  border-radius: var(--corner-sm);
   background: var(--muted);
   color: var(--muted-foreground);
   font:
-    italic 600 11px/1 ui-monospace,
+    italic 600 var(--type-micro)/1 ui-monospace,
     "SF Mono",
     Menlo,
     monospace;
 }
 
 .workflow-kind-mark.script {
-  font-size: 8px;
+  font-size: 0.75em;
   font-style: normal;
 }
 
@@ -300,7 +294,7 @@
   background: var(--accent);
   color: var(--accent-foreground);
   font:
-    600 9px/1 var(--font-sans),
+    600 var(--type-micro)/1 var(--font-sans),
     sans-serif;
   text-transform: uppercase;
 }
@@ -322,9 +316,9 @@
   max-width: calc(100% - 32px);
   flex-direction: column;
   align-items: flex-end;
-  gap: 10px;
+  gap: 12px;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--type-secondary);
   pointer-events: none;
 }
 
@@ -341,13 +335,13 @@
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 6px 14px;
+  gap: 8px 16px;
 }
 
 .workflow-graph-legend > span {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   white-space: nowrap;
 }
 
@@ -389,12 +383,12 @@
   height: 30px;
   flex: none;
   align-items: center;
-  padding: 0 3px;
-  border-radius: 15px;
+  padding: 0 4px;
+  border-radius: var(--corner-pill);
   background: var(--card);
   box-shadow:
     inset 0 0 0 1px var(--border),
-    0 6px 32px rgb(0 0 0 / 9%);
+    var(--elevation-float);
   pointer-events: auto;
 }
 
@@ -407,7 +401,7 @@
 .workflow-zoom-value {
   min-width: 40px;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--type-secondary);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -423,29 +417,29 @@
    for nodes entering, a 3 s opacity pulse for live state. */
 .workflow-node {
   transition:
-    box-shadow 120ms ease-out,
-    background-color 120ms ease-out;
-  animation: workflow-node-in 200ms ease-out both;
+    box-shadow var(--motion-press) ease-out,
+    background-color var(--motion-press) ease-out;
+  animation: workflow-node-in var(--motion-panel) ease-out both;
 }
 
 .workflow-edges > path {
   transition:
-    stroke 120ms ease-out,
-    opacity 120ms ease-out;
+    stroke var(--motion-press) ease-out,
+    opacity var(--motion-press) ease-out;
 }
 
 .workflow-edges > path.active {
-  animation: workflow-edge-flow 900ms linear infinite;
+  animation: workflow-edge-flow var(--motion-spin) linear infinite;
 }
 
 .workflow-status-icon.running {
   transform-box: fill-box;
   transform-origin: center;
-  animation: workflow-spin 1s linear infinite;
+  animation: workflow-spin var(--motion-spin) linear infinite;
 }
 
 .workflow-status-dot.running {
-  animation: workflow-live 3s ease-in-out infinite;
+  animation: workflow-live var(--motion-live) ease-in-out infinite;
 }
 
 @keyframes workflow-node-in {

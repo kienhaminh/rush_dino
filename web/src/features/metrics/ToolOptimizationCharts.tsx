@@ -31,6 +31,7 @@ import {
 import { MetricChart } from "./MetricChart";
 import { color, compact, duration, number, percent } from "./format";
 import type { ToolOptimization, ToolOptimizationTool } from "./api";
+import type { CSSProperties } from "react";
 
 type Group = "all" | "errors" | "slow" | "rare";
 const groups = [
@@ -241,7 +242,7 @@ function Scatter({
                 fillOpacity={0.8}
                 stroke={pressed ? "var(--foreground)" : "transparent"}
                 strokeWidth={2}
-                style={{ cursor: "pointer" }}
+                className="cursor-pointer"
                 role="button"
                 tabIndex={0}
                 aria-label={describe(point.tool)}
@@ -398,17 +399,17 @@ export function ToolOptimizationCharts({
               selected={selected}
               onSelect={setSelected}
             />
-            <div className="metrics-legend tool-efficiency-legend">
+            <div className="metrics-legend">
               <span>
-                <i style={{ background: color(2) }} />
+                <i className="bg-chart-2" />
                 &lt;5% failed
               </span>
               <span>
-                <i style={{ background: color(3) }} />
+                <i className="bg-chart-3" />
                 5–&lt;20%
               </span>
               <span>
-                <i style={{ background: color(5) }} />
+                <i className="bg-chart-5" />
                 ≥20%
               </span>
             </div>
@@ -482,7 +483,10 @@ export function ToolOptimizationCharts({
                     )
                   }
                 >
-                  <i style={{ background: f.fill }} />
+                  <i
+                    className="swatch"
+                    style={{ "--swatch": f.fill } as CSSProperties}
+                  />
                   {f.label}
                 </button>
               ))}

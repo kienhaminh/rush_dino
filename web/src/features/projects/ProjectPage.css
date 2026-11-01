@@ -20,11 +20,11 @@
   height: 40px;
   flex: none;
   place-items: center;
-  border-radius: 8px;
+  border-radius: var(--corner-md);
   background: var(--muted);
   box-shadow: inset 0 0 0 1px var(--border);
   color: var(--muted-foreground);
-  font-size: 17px;
+  font-size: var(--type-headline);
   font-weight: 600;
 }
 
@@ -35,7 +35,7 @@
 .project-heading h1 {
   overflow: hidden;
   margin: 0;
-  font-size: 20px;
+  font-size: var(--type-title);
   font-weight: 600;
   letter-spacing: -0.3px;
   line-height: 26px;
@@ -48,10 +48,10 @@
   min-width: 0;
   height: 16px;
   align-items: center;
-  gap: 6px;
-  margin-top: 3px;
+  gap: 8px;
+  margin-top: 4px;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--type-secondary);
   line-height: 16px;
 }
 
@@ -79,7 +79,7 @@
   display: inline-flex;
   min-width: 0;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -110,22 +110,22 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   margin-left: auto;
 }
 
 .project-description {
   max-width: 580px;
-  margin: 10px 0 -1px;
+  margin: 12px 0 -1px;
   color: var(--muted-foreground);
-  font-size: 13px;
+  font-size: var(--type-secondary);
   line-height: 19px;
 }
 
 .project-tab-bar {
   flex: none;
-  margin: 14px -24px 0;
-  padding: 0 24px 10px;
+  margin: 16px -24px 0;
+  padding: 0 24px 12px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -139,7 +139,7 @@
 .project-tab-count,
 .project-section-count {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--type-micro);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
@@ -164,7 +164,7 @@
   gap: 16px 56px;
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--corner-md);
   background: var(--muted);
 }
 
@@ -175,12 +175,12 @@
 
 .project-stat-label {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--type-secondary);
   line-height: 14px;
 }
 
 .project-stat-value {
-  font-size: 22px;
+  font-size: var(--type-title);
   font-weight: 600;
   letter-spacing: -0.4px;
   line-height: 26px;
@@ -200,12 +200,12 @@
   min-height: 24px;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .project-section-heading h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--type-body);
   font-weight: 600;
   line-height: 20px;
 }
@@ -222,7 +222,7 @@
   align-items: center;
   gap: 12px;
   padding: 12px 8px;
-  border-radius: 8px;
+  border-radius: var(--corner-md);
 }
 
 .project-list-row:hover {
@@ -239,7 +239,7 @@
 
 .project-row-title {
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--type-secondary);
   font-weight: 500;
   line-height: 16px;
   text-overflow: ellipsis;
@@ -250,7 +250,7 @@
   overflow: hidden;
   color: var(--muted-foreground);
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 11px;
+  font-size: var(--type-micro);
   line-height: 14px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -265,16 +265,16 @@
 
 .project-empty-inline {
   margin: 0;
-  padding: 6px 0;
+  padding: 8px 0;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--type-secondary);
   line-height: 16px;
 }
 
 .project-rail {
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 28px;
 }
 
 .project-rail-section .project-section-heading {
@@ -290,8 +290,8 @@
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 10px;
-  padding: 6px 0;
+  gap: 12px;
+  padding: 8px 0;
 }
 
 .project-folder-row > svg {
@@ -316,7 +316,7 @@
 }
 
 .project-folder-name {
-  font-size: 12px;
+  font-size: var(--type-secondary);
   font-weight: 500;
   line-height: 16px;
 }
@@ -324,7 +324,7 @@
 .project-folder-path {
   color: var(--muted-foreground);
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 10.5px;
+  font-size: var(--type-micro);
   line-height: 14px;
 }
 
@@ -392,7 +392,7 @@
   }
 
   .project-header {
-    gap: 10px;
+    gap: 12px;
   }
 
   .project-tile {
@@ -401,12 +401,12 @@
   }
 
   .project-heading h1 {
-    font-size: 20px;
+    font-size: var(--type-title);
     line-height: 24px;
   }
 
   .project-meta {
-    font-size: 11px;
+    font-size: var(--type-micro);
   }
 
   .project-toolbar {
@@ -426,7 +426,7 @@
 
   .project-stats {
     justify-content: space-between;
-    gap: 14px;
+    gap: 16px;
   }
 
   .project-stats > div {

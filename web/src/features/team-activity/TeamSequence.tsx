@@ -113,7 +113,7 @@ export function TeamSequence({
       ? 50 / lanes.length
       : Math.abs(center(row.to) - center(row.from));
     return (
-      <div key={m.id} className="team-seq-group" data-message={m.id}>
+      <div key={m.id} data-message={m.id}>
         {row.day && <Day day={row.day} />}
         <button
           className="team-seq-row"
@@ -221,7 +221,7 @@ export function TeamSequence({
             );
             const between = `${name(lanes[item.from]!)} and ${name(lanes[item.to]!)}`;
             return (
-              <div key={`burst:${item.id}`} className="team-seq-group">
+              <div key={`burst:${item.id}`}>
                 {first.day && <Day day={first.day} />}
                 <button
                   className="team-seq-row team-seq-burst"

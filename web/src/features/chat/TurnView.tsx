@@ -172,7 +172,7 @@ export function AgentTurn({
           />
         )}
         <div
-          className="agent-answer"
+          data-agent-answer
           role="article"
           aria-label={`RushDino: ${workflowNotice ?? message.content}`}
         >
@@ -457,7 +457,7 @@ export function FailureBubble({
       <MessageContent>
         <div
           role="alert"
-          className="flex max-w-full min-w-0 flex-col gap-1 rounded-md border border-border/60 px-2.5 py-1.5 text-[12.5px]"
+          className="flex max-w-full min-w-0 flex-col gap-1 rounded-md border border-border/60 px-2.5 py-1.5 text-sm"
         >
           <div className="flex min-w-0 items-center gap-2">
             <AlertCircle
@@ -491,7 +491,7 @@ export function FailureBubble({
             )}
           </div>
           {open && (
-            <p className="max-h-40 overflow-auto font-mono text-[11px] break-all whitespace-pre-wrap text-muted-foreground">
+            <p className="max-h-40 overflow-auto font-mono text-xs break-all whitespace-pre-wrap text-muted-foreground">
               {error}
             </p>
           )}

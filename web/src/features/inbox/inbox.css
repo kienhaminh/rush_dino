@@ -20,7 +20,6 @@
   --aic-red: var(--destructive);
   --aic-focus: var(--ring);
   --aic-count: var(--muted);
-  --aic-hover: 0 0 0 1px var(--input);
   --aic-ease: cubic-bezier(0.32, 0.72, 0.24, 1);
   display: flex;
   width: 100%;
@@ -30,7 +29,7 @@
   flex-direction: column;
   container-type: inline-size;
   color: var(--aic-text);
-  font-size: 13px;
+  font-size: var(--type-secondary);
   line-height: 20px;
   -webkit-font-smoothing: antialiased;
 }
@@ -88,12 +87,12 @@
   align-items: start;
   gap: 8px;
   padding: 0 24px 24px;
-  animation: aic-in 320ms ease both;
+  animation: aic-in var(--motion-sheet) ease both;
 }
 .aic__lane {
   min-width: 0;
   padding: 4px;
-  border-radius: 12px;
+  border-radius: var(--corner-lg);
   background: var(--aic-lane);
 }
 .aic__lane-head {
@@ -101,7 +100,7 @@
   height: 34px;
   grid-template-columns: 20px 1fr 20px;
   align-items: center;
-  padding: 0 8px 0 10px;
+  padding: 0 8px 0 12px;
 }
 .aic__lane-spark {
   color: var(--aic-blue);
@@ -111,7 +110,7 @@
   margin: 0;
   overflow: hidden;
   color: var(--aic-muted);
-  font-size: 11px;
+  font-size: var(--type-micro);
   font-weight: 500;
   letter-spacing: 0.08em;
   line-height: 20px;
@@ -125,41 +124,41 @@
   min-width: 20px;
   height: 18px;
   place-items: center;
-  padding: 0 5px;
-  border-radius: 6px;
+  padding: 0 4px;
+  border-radius: var(--corner-sm);
   background: var(--aic-count);
   color: var(--aic-text);
-  font-size: 11px;
+  font-size: var(--type-micro);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 .aic__cards {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 .aic__empty {
-  padding: 18px 0 20px;
+  padding: 20px 0 20px;
   color: var(--aic-faint);
-  font-size: 12.5px;
+  font-size: var(--type-secondary);
   text-align: center;
 }
 .aic__card {
   position: relative;
-  border-radius: 8px;
+  border-radius: var(--corner-md);
   background: var(--aic-card);
   box-shadow: 0 0 0 1px var(--aic-line);
-  transition: box-shadow 200ms;
+  transition: box-shadow var(--motion-panel);
 }
 .aic__card:hover,
 .aic__card[data-open] {
-  box-shadow: var(--aic-hover);
+  box-shadow: 0 0 0 1px var(--input);
 }
 .aic__card-main {
   display: grid;
   width: 100%;
-  gap: 6px;
-  padding: 12px 14px 12px 12px;
-  border-radius: 8px;
+  gap: 8px;
+  padding: 12px 16px 12px 12px;
+  border-radius: var(--corner-md);
   text-align: left;
   container: aic-card / inline-size;
 }
@@ -167,7 +166,7 @@
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 .aic__spark {
   display: grid;
@@ -175,7 +174,7 @@
   flex: 0 0 auto;
   place-items: center;
   color: var(--aic-blue);
-  transition: color 300ms;
+  transition: color var(--motion-sheet);
 }
 .aic__card[data-status="waiting"] .aic__spark {
   color: var(--aic-amber);
@@ -190,7 +189,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--aic-ink);
-  font-size: 14px;
+  font-size: var(--type-secondary);
   font-weight: 500;
   line-height: 20px;
   text-overflow: ellipsis;
@@ -199,11 +198,11 @@
 .aic__desc {
   display: -webkit-box;
   overflow: hidden;
-  padding-left: 26px;
+  padding-left: 28px;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   color: var(--aic-text);
-  font-size: 13px;
+  font-size: var(--type-secondary);
   line-height: 19px;
 }
 .aic__foot {
@@ -211,9 +210,9 @@
   min-width: 0;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   margin-top: 4px;
-  padding-left: 26px;
+  padding-left: 28px;
 }
 .aic__state {
   display: inline-flex;
@@ -221,7 +220,7 @@
   align-items: center;
   gap: 8px;
   color: var(--aic-text);
-  font-size: 12.5px;
+  font-size: var(--type-secondary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -236,10 +235,10 @@
   flex: 0 0 auto;
   place-items: center;
   color: var(--aic-blue);
-  animation: aic-pop 360ms var(--aic-ease) both;
+  animation: aic-pop var(--motion-sheet) var(--aic-ease) both;
 }
 .aic__state-icon[data-status="running"] svg {
-  animation: aic-spin 900ms linear infinite;
+  animation: aic-spin var(--motion-spin) linear infinite;
 }
 .aic__state-icon[data-status="waiting"] {
   color: var(--aic-amber);
@@ -255,14 +254,14 @@
   flex: 0 0 auto;
   align-items: center;
   color: var(--aic-muted);
-  font-size: 12px;
+  font-size: var(--type-secondary);
   font-variant-numeric: tabular-nums;
 }
 .aic__meta > span {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 9px;
+  gap: 4px;
+  padding: 0 8px;
 }
 .aic__meta > span + span {
   border-left: 1px solid var(--aic-line);
@@ -275,50 +274,50 @@
   grid-template-rows: 0fr;
   opacity: 0;
   transition:
-    grid-template-rows 460ms var(--aic-ease),
-    opacity 240ms ease;
+    grid-template-rows var(--motion-sheet) var(--aic-ease),
+    opacity var(--motion-panel) ease;
 }
 .aic__fold[data-open] {
   grid-template-rows: 1fr;
   opacity: 1;
   transition:
-    grid-template-rows 460ms var(--aic-ease),
-    opacity 320ms ease 100ms;
+    grid-template-rows var(--motion-sheet) var(--aic-ease),
+    opacity var(--motion-sheet) ease var(--motion-press);
 }
 .aic__clip {
   min-height: 0;
   overflow: hidden;
 }
 .aic__more {
-  margin: 0 14px 0 12px;
-  padding: 10px 0 12px;
+  margin: 0 16px 0 12px;
+  padding: 12px 0 12px;
   border-top: 1px solid var(--aic-line);
 }
 .aic__agent,
 .aic__note {
   color: var(--aic-muted);
-  font-size: 12px;
+  font-size: var(--type-secondary);
 }
 .aic__note {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 6px;
+  gap: 8px;
+  margin-top: 8px;
 }
 .aic__steps {
   position: relative;
   display: grid;
-  gap: 5px;
-  margin-top: 6px !important;
+  gap: 4px;
+  margin-top: 8px !important;
   padding-left: 12px !important;
 }
 .aic__steps li {
   position: relative;
   display: flex;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   color: var(--aic-text);
-  font-size: 12.5px;
+  font-size: var(--type-secondary);
   line-height: 18px;
   overflow-wrap: anywhere;
 }
@@ -355,8 +354,8 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 6px;
-  margin-top: 10px;
+  gap: 8px;
+  margin-top: 12px;
 }
 .aic[data-view="list"] .aic__lanes {
   width: 100%;

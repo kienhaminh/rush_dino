@@ -16,6 +16,7 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import { compact, color, duration, number } from "./format";
+import type { CSSProperties } from "react";
 
 export type ChartSeries = {
   name: string;
@@ -89,13 +90,13 @@ export function MetricChart({
           {series.map((s) => (
             <span key={s.name}>
               <i
-                className={shadeBetween ? "metrics-line-key" : undefined}
+                className={shadeBetween ? "metrics-line-key" : "swatch"}
+                data-dashed={(shadeBetween && s.dashed) || undefined}
                 style={
-                  shadeBetween
-                    ? {
-                        borderTop: `2px ${s.dashed ? "dashed" : "solid"} ${s.color}`,
-                      }
-                    : { background: s.color, opacity: s.opacity }
+                  {
+                    "--swatch": s.color,
+                    opacity: shadeBetween ? undefined : s.opacity,
+                  } as CSSProperties
                 }
               />
               {s.name}
@@ -172,8 +173,8 @@ export function MetricChart({
                   formatter={(value, name, item) => (
                     <>
                       <i
-                        className="size-2 shrink-0 rounded-xs"
-                        style={{ background: item.color }}
+                        className="swatch size-2 shrink-0 rounded-sm"
+                        style={{ "--swatch": item.color } as CSSProperties}
                       />
                       <span className="text-muted-foreground">
                         {config[String(name)]?.label ?? name}

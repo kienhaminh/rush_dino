@@ -114,7 +114,7 @@ export function ChatPage() {
   };
   return (
     <div className="chat-workspace flex min-h-0 flex-1">
-      <div className="chat-main relative flex min-w-0 min-h-0 flex-1 flex-col">
+      <div className="relative flex min-w-0 min-h-0 flex-1 flex-col">
         <h1 className="sr-only">Dino conversation</h1>
         <Badge variant="secondary" role="status" className="sr-only">
           {abort.isPending
@@ -148,7 +148,7 @@ export function ChatPage() {
         >
           {data && (
             <>
-              <div className="chat-scroll-region relative min-h-0 flex-1 overflow-hidden">
+              <div className="relative min-h-0 flex-1 overflow-hidden">
                 <div className="chat-header-blur" aria-hidden="true" />
                 {messages.length === 0 && !outgoing ? (
                   <ScrollArea

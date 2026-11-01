@@ -79,7 +79,7 @@ export function ProjectSpecs({ projectId, onOpenLibrary }: ProjectSpecsProps) {
       ) : null}
       {specsQuery.data ? (
         specs.length ? (
-          <div className="project-spec-list">
+          <div>
             {specs.map((spec) => (
               <SpecRow
                 key={spec.slug}

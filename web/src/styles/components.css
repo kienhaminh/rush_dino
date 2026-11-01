@@ -1,4 +1,8 @@
 @layer components {
+  /* A colour chip whose colour is data: pass it as --swatch, never as an inline background. */
+  .swatch {
+    background: var(--swatch);
+  }
   .page,
   .settings-page {
     @apply min-h-0 min-w-0 flex-1 p-4 md:p-6;

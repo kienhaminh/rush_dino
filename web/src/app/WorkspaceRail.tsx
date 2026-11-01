@@ -84,13 +84,12 @@ export function WorkspaceRail({
       <Tooltip>
         <TooltipTrigger
           render={
-            <Link
-              to="/chat"
-              className={buttonVariants({
-                variant: "ghost",
-                size: "icon-lg",
-                className: "mb-1",
-              })}
+            <Button
+              variant="ghost"
+              size="icon-lg"
+              className="mb-1"
+              nativeButton={false}
+              render={<Link to="/chat" />}
               aria-label="RushDino home"
               aria-current={homeActive ? "page" : undefined}
             />
@@ -137,7 +136,7 @@ export function WorkspaceRail({
             Search
             <kbd
               data-slot="kbd"
-              className="inline-flex items-center gap-0.5 font-sans text-[11px] leading-none"
+              className="inline-flex items-center gap-0.5 font-sans text-xs leading-none"
               aria-label="Command K"
             >
               <CommandIcon
@@ -233,7 +232,7 @@ export function SidebarToggle({
           {label}
           <kbd
             data-slot="kbd"
-            className="inline-flex items-center gap-0.5 font-sans text-[11px] leading-none"
+            className="inline-flex items-center gap-0.5 font-sans text-xs leading-none"
             aria-label="Command B"
           >
             <CommandIcon

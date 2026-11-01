@@ -105,7 +105,7 @@ test("a finished answer sits open under a folded 'Worked for' header", async () 
   const header = host.querySelector(".thinking-header");
   expect(header?.textContent).toContain("Worked for 8s");
   expect(header?.getAttribute("aria-expanded")).toBe("false");
-  const answer = host.querySelector(".agent-answer");
+  const answer = host.querySelector("[data-agent-answer]");
   expect(answer?.textContent).toContain("All 6 recovery tests pass.");
   expect(answer?.closest('[data-slot="bubble"]')).toBeNull();
 });
@@ -129,7 +129,7 @@ test("what Dino said before a tool call reads among the steps, before that call"
   const items = [...host.querySelectorAll(".thinking-step")];
   expect(items[0]?.textContent).toBe("Let me count them.");
   expect(items[1]?.classList.contains("note")).toBe(false);
-  expect(host.querySelector(".agent-answer")?.textContent).not.toContain(
+  expect(host.querySelector("[data-agent-answer]")?.textContent).not.toContain(
     "Let me count",
   );
 });

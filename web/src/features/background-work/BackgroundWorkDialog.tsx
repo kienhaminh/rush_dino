@@ -404,10 +404,7 @@ function RunRow({
           </RunSection>
           <RunSection title="Result">
             {run.outputText ? (
-              <MarkdownContent
-                className="background-work-markdown"
-                content={run.outputText}
-              />
+              <MarkdownContent content={run.outputText} />
             ) : (
               <p className="text-sm text-muted-foreground">
                 {activeStates.has(run.state)
@@ -433,7 +430,7 @@ function RunRow({
           </RunSection>
           {children.length > 0 ? (
             <RunSection title={`Child runs (${children.length})`}>
-              <ul className="background-work-children flex flex-col divide-y">
+              <ul className="flex flex-col divide-y">
                 {children.map((child) => (
                   <li
                     className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-sm"
@@ -482,7 +479,7 @@ function RunStatus({ run }: { run: RunSnapshot }) {
   if (!hasDetails) return null;
 
   return (
-    <div className="background-work-run-context flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
       {waiting ? <span>{waiting}</span> : null}
       {run.state === "queued" && run.queuePosition !== null ? (
         <span>Queue position: {run.queuePosition}</span>

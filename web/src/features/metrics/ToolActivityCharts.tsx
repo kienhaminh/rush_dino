@@ -108,10 +108,7 @@ function ActivityHeatmap({ data, zone }: { data: ToolActivity; zone: string }) {
     setFocused(next);
   };
   return (
-    <section
-      className="tool-activity-heatmap"
-      aria-label="Tool call activity heatmap"
-    >
+    <section aria-label="Tool call activity heatmap">
       <div className="tool-activity-heading">
         <h4>Activity by day and hour</h4>
       </div>
@@ -164,11 +161,10 @@ function ActivityHeatmap({ data, zone }: { data: ToolActivity; zone: string }) {
                       data-unavailable={count === null ? "" : undefined}
                       tabIndex={index === focused ? 0 : -1}
                       aria-label={describe(index)}
+                      data-heat={count ? "" : undefined}
                       style={
                         count
-                          ? ({
-                              background: `color-mix(in srgb, var(--chart-2) ${intensity}%, var(--muted))`,
-                            } as CSSProperties)
+                          ? ({ "--heat": `${intensity}%` } as CSSProperties)
                           : undefined
                       }
                       onFocus={() => {
@@ -229,9 +225,8 @@ function ActivityHeatmap({ data, zone }: { data: ToolActivity; zone: string }) {
         {[25, 50, 75, 100].map((value) => (
           <i
             key={value}
-            style={{
-              background: `color-mix(in srgb, var(--chart-2) ${value}%, var(--muted))`,
-            }}
+            className="tool-heat"
+            style={{ "--heat": `${value}%` } as CSSProperties}
           />
         ))}
         <span>More</span>

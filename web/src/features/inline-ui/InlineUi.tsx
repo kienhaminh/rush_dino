@@ -144,7 +144,8 @@ function useProps(node: ElementNode) {
   };
 }
 
-const gap = (value: UiValue, fallback: number): CSSProperties["gap"] =>
+// Gap in Tailwind spacing steps; the stack and grid read it as --gap.
+const gap = (value: UiValue, fallback: number) =>
   `calc(var(--spacing) * ${2 * (typeof value === "number" ? value : fallback)})`;
 
 const toneClass: Record<string, string> = {
@@ -245,7 +246,7 @@ const COMPONENTS: Record<string, Renderer> = {
         data-align={displayString(prop("align")) || undefined}
         data-justify={displayString(prop("justify")) || undefined}
         data-wrap={truthy(prop("wrap")) || undefined}
-        style={{ gap: gap(prop("gap"), row ? 2 : 3) }}
+        style={{ "--gap": gap(prop("gap"), row ? 2 : 3) } as CSSProperties}
       >
         {children}
       </div>
@@ -257,13 +258,12 @@ const COMPONENTS: Record<string, Renderer> = {
     return (
       <div
         className="inline-ui-grid"
-        style={{
-          gap: gap(prop("gap"), 3),
-          gridTemplateColumns:
-            typeof columns === "number"
-              ? `repeat(${Math.max(1, Math.min(6, columns))}, minmax(0, 1fr))`
-              : undefined,
-        }}
+        data-columns={
+          typeof columns === "number"
+            ? Math.max(1, Math.min(6, columns))
+            : undefined
+        }
+        style={{ "--gap": gap(prop("gap"), 3) } as CSSProperties}
       >
         {children}
       </div>

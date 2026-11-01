@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { QuietIcon } from "@/components/QuietIcon";
 import { AsyncContent } from "@/components/AsyncContent";
@@ -539,9 +540,7 @@ export function TraceView({
                     span.status === "running" && "running",
                   )}
                   key={span.spanId}
-                  style={{
-                    paddingLeft: `${Math.min(depth, 12) * 16 + 6}px`,
-                  }}
+                  style={{ "--depth": Math.min(depth, 12) } as CSSProperties}
                 >
                   <span className="trace-collapse">
                     {children && (

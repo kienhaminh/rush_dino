@@ -109,16 +109,17 @@ Edit the mascot drawing in `scripts/mascot-avatar.py` and run `python3 scripts/m
 
 | Role | App (SwiftUI) | Web | Size / weight |
 | --- | --- | --- | --- |
-| Display | SF Pro Display | Inter | 28 / bold, tracking −1% |
+| Display | SF Pro Display | Inter | 30 / bold, tracking −1% |
+| Heading | SF Pro | Inter | 24 / semibold: a page title or a headline number |
 | Title | SF Pro | Inter | 20 / semibold |
-| Headline | SF Pro | Inter | 17 / semibold |
-| Body | SF Pro | Inter | 15 / regular |
-| Section title | SF Pro | Inter | 15 / semibold, `text` (a page section); 13 / semibold, `textMuted` (a label inside a dense panel). Sentence case; a count follows in `textSubtle` digits, never after a middle dot. A group of failures takes `danger` |
-| Secondary | SF Pro | Inter | 13 / regular |
-| Micro, meta | SF Mono | JetBrains Mono | 11 / regular |
-| Eyebrow | SF Mono | JetBrains Mono | 11 / semibold, uppercase, +0.08–0.12em. Gates and alerts only, such as "INPUT REQUESTED", "MASTER SWITCH OFF", "ERROR" |
+| Headline | SF Pro | Inter | 18 / semibold |
+| Body | SF Pro | Inter | 16 / regular |
+| Section title | SF Pro | Inter | 16 / semibold, `text` (a page section); 14 / semibold, `textMuted` (a label inside a dense panel). Sentence case; a count follows in `textSubtle` digits, never after a middle dot. A group of failures takes `danger` |
+| Secondary | SF Pro | Inter | 14 / regular |
+| Micro, meta | SF Mono | JetBrains Mono | 12 / regular |
+| Eyebrow | SF Mono | JetBrains Mono | 12 / semibold, uppercase, +0.08–0.12em. Gates and alerts only, such as "INPUT REQUESTED", "MASTER SWITCH OFF", "ERROR" |
 
-Mono is for machine-authored text: ids, timestamps, token counts, paths, commands and terminal output. Headings and prose use proportional type.
+The sizes follow the Tailwind scale (12, 14, 16, 18, 20, 24, 30) with line heights of 16, 20, 24, 28, 28, 32 and 36 on the 4-pt grid. Mono is for machine-authored text: ids, timestamps, token counts, paths, commands and terminal output. Headings and prose use proportional type.
 
 ## 5. Layout and components
 
@@ -126,7 +127,7 @@ Mono is for machine-authored text: ids, timestamps, token counts, paths, command
 
 | Foundation | Values |
 | --- | --- |
-| Spacing | 4-pt base: 2, 4, 8, 12, 16, 24, 32, 48, 64. Pages and sidebars inset their content 16 pt |
+| Spacing | 4-pt grid on a 16 pt root: 4, 8, 12, 16, 24, 32, 48, 64, with 1–2 pt optical nudges only. Pages and sidebars inset their content 16 pt |
 | Radius | `xs 4` tags and inline marks · `sm 6` rows and chips · `md 8` cards, inputs and buttons · `lg 12` sheets, popovers and the composer · `pill` badges |
 | Reading column | 768 pt transcript and composer; agent replies span the full column, user bubbles at most 672 pt |
 | Elevation | Dark mode: step up the surface token; no shadows. Light mode: a white surface, a `border` hairline and at most a soft shadow (`0 4px 16px` at 6–8% `text`) on floating layers |
@@ -140,7 +141,8 @@ appearance and supported variants; screens compose those variants and control
 placement. Do not restyle shared slots from page CSS or global selectors. Keep
 application layout CSS separate from component skins; consumer `className` is
 limited to layout. `bun run lint` checks this with `@shadcn/lint` across all
-screens. Fixed brand artwork keeps its palette.
+screens, and with Stylelint for the values in stylesheets. Fixed brand artwork
+keeps its palette.
 
 - **Primary button:** `accent` fill, `onAccent` label, no outline. Hover and press use `accentHover`; disabled keeps the face at 45% opacity.
 - **Secondary button:** transparent with a `borderStrong` hairline; the default for every button. Hover tints it, press uses `selection`. A destructive role turns the label `danger`, tinting with `dangerSurface` on hover and `danger` at 16% on press.
@@ -163,8 +165,9 @@ screens. Fixed brand artwork keeps its palette.
 
 ### 5.3 Motion
 
-- Ease-out durations: 120 ms for hover, press and switch throw; 160 ms for tick drawing; 200 ms for panels; 320 ms for sheets.
+- Ease-out durations: 150 ms for hover, press, switch throw and tick drawing; 200 ms for panels; 300 ms for sheets.
 - A live state pulses opacity between 1.0 and 0.45 over 3 s and stops when the state ends.
+- Other loops: 1 s for spinners and flowing edges, 1.5 s for pulses and typing dots, 2 s for shimmer.
 - Honour Reduce Motion: replace pulses and slides with instant state changes.
 
 ### 5.4 Appearance
