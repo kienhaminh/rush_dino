@@ -31,6 +31,7 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **On Linux a package cache that does not exist yet cannot be created inside the fence;** Seatbelt allows creating a listed cache.
 - **Linux before 6.2 (Landlock ABI below 3) has no fence,** so every command there asks unless it reads no file contents.
 - **Environment setup hooks are fenced by Seatbelt only;** on Linux they run unfenced.
+- **Only `/healthz` and the macOS Settings show the shell fence;** the web Settings does not show which fence applies (`shell_fence`) or that every command asks without one.
 - **Package caches outside `HOME_CACHES` fail on their first write.**
 - **SwiftPM fails inside the fence**
 - **Project folder shell-write eligibility is checked at execution.**

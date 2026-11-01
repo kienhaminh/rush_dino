@@ -1,4 +1,4 @@
-/// The macOS app hands its per-launch operator secret over in this variable.
+// The macOS app hands its per-launch operator secret over in this variable.
 use rushdino_common::config::API_SECRET_ENV;
 
 fn main() {
