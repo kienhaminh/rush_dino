@@ -1,4 +1,4 @@
-//! Who a request comes from (ADR 0053, 0061, 0063). The operator authenticates with an HMAC
+//! Who a request comes from (ADR 0053, 0061, 0063, 0064). The operator authenticates with an HMAC
 //! signature on the API listener or a browser session on the web listener, an agent with the
 //! caller token of its shell, a command task with its task credential. Every admission decision
 //! lives here; routes read only the outcome (`AuthenticatedOperator`, `routes::RequestCaller`).
@@ -12,7 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER;
+use rushdino_agent::{caller::Caller, caller_tokens::CALLER_TOKEN_HEADER};
 use rushdino_common::{CredentialsConfig, Result};
 use rushdino_security::{
     auth_hmac::{verify_request, AuthError, NonceCache},
@@ -108,7 +108,7 @@ pub struct BrowserSessionRequest;
 /// Authenticates every request to the API router.
 ///
 /// `/healthz` is open. A caller token runs as its agent and reaches only the routes marked for
-/// agents; a browser session (set by the web listener) or a valid HMAC signature is the operator;
+/// agents, and Main's also those marked for Main; a browser session (set by the web listener) or a valid HMAC signature is the operator;
 /// a task credential reaches only the command routes.
 pub async fn auth_middleware(
     State(state): State<AppState>,
@@ -143,15 +143,15 @@ pub async fn auth_middleware(
             )
                 .into_response();
         };
-        if !agent_may_reach(&request) {
+        if !caller_may_reach(&request, &caller) {
             return operator_only();
         }
         let mut request = request;
         request
             .extensions_mut()
             .insert(crate::routes::AuthenticatedCaller(caller));
-        // The token stands in for the operator's signature on the agent routes, which narrow the
-        // call to the agent.
+        // The token stands in for the operator's signature on the agent and Main routes, which
+        // narrow the call to the agent.
         request
             .extensions_mut()
             .insert(state.orchestration.principal());
@@ -231,13 +231,18 @@ pub async fn auth_middleware(
     }
 }
 
-/// Whether the route a request matched is one an agent may call (ADR 0063). Everything else,
-/// an unmatched path included, is the operator's.
-fn agent_may_reach(request: &Request) -> bool {
-    request
-        .extensions()
-        .get::<MatchedPath>()
-        .is_some_and(|path| api_routes::access(request.method(), path.as_str()) == Access::Agent)
+/// Whether `caller` may call the route a request matched: any agent an `Agent` route (ADR 0063),
+/// only Main itself a `Main` route (ADR 0064). Everything else, an unmatched path included, is
+/// the operator's.
+fn caller_may_reach(request: &Request, caller: &Caller) -> bool {
+    let Some(path) = request.extensions().get::<MatchedPath>() else {
+        return false;
+    };
+    match api_routes::access(request.method(), path.as_str()) {
+        Access::Agent => true,
+        Access::Main => caller.is_main(),
+        Access::Operator => false,
+    }
 }
 
 fn operator_only() -> Response {
@@ -245,7 +250,7 @@ fn operator_only() -> Response {
         StatusCode::FORBIDDEN,
         Json(serde_json::json!({
             "error": "operator_only",
-            "message": "This route is the operator's; an agent's caller token cannot call it.",
+            "message": "This route is the operator's (some are also Main's); this caller token cannot call it.",
         })),
     )
         .into_response()

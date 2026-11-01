@@ -93,9 +93,22 @@ impl Caller {
         self.depth > 0
     }
 
+    /// Main itself: actor `main` at delegation depth 0, outside an inbox turn. Only Main reaches
+    /// the routes marked `Main` (ADR 0064); a teammate, a delegate, a Workflow session or
+    /// `agent.run`, and a Background process another agent started never are Main. Main working in
+    /// a Project is still Main, bound to that Project.
+    pub fn is_main(&self) -> bool {
+        self.actor == MAIN
+            && self.depth == 0
+            && !self
+                .conversation
+                .as_deref()
+                .is_some_and(|conversation| conversation.starts_with("inbox-"))
+    }
+
     /// Main handing work on from its own shell relays it: the run the relayed work inherits.
     pub fn main_relay(&self) -> Option<Option<String>> {
-        (self.actor == "main").then(|| self.root_run.clone().or_else(|| self.run.clone()))
+        (self.actor == MAIN).then(|| self.root_run.clone().or_else(|| self.run.clone()))
     }
 
     pub fn context(&self) -> ToolExecutionContext {
@@ -131,6 +144,9 @@ pub fn author(caller: Option<&Caller>) -> String {
 /// The author name of an operator action.
 pub const OPERATOR: &str = "operator";
 
+/// Main's actor id.
+pub const MAIN: &str = "main";
+
 /// Whether `caller` sees a record of `project` (`None` for a general one): an agent working in a
 /// Project sees only that Project's records and general ones; everyone else sees all.
 pub fn sees(caller: Option<&Caller>, project: Option<&str>) -> bool {
@@ -150,6 +166,25 @@ pub fn bind_project(caller: Option<&Caller>, requested: Option<&str>) -> Result<
         ))),
         (Some(own), _) => Ok(Some(own.to_owned())),
         (None, requested) => Ok(requested.map(str::to_owned)),
+    }
+}
+
+/// Refuses `what` (creating a Project) to an agent bound to a Project, since it acts outside it.
+pub fn outside_project(caller: Option<&Caller>, what: &str) -> Result<()> {
+    match caller.and_then(|caller| caller.project.as_deref()) {
+        Some(own) => Err(AppError::Validation(format!(
+            "this agent works in Project {own}; {what} is outside it"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// A record of `project` that `caller` does not see answers as not found.
+pub fn ensure_sees(caller: Option<&Caller>, project: Option<&str>, what: &str) -> Result<()> {
+    if sees(caller, project) {
+        Ok(())
+    } else {
+        Err(AppError::NotFound(format!("{what} not found")))
     }
 }
 
@@ -252,6 +287,44 @@ mod tests {
         assert!(operator_only(Some(&agent(None, 0)), "approving a Spec").is_err());
         assert_eq!(author(None), OPERATOR);
         assert_eq!(author(Some(&agent(None, 0))), "agent:bronto");
+    }
+
+    #[test]
+    fn only_main_at_depth_zero_outside_an_inbox_turn_is_main() {
+        let main = |depth, conversation: &str, project: Option<&str>| Caller {
+            actor: MAIN.into(),
+            depth,
+            conversation: Some(conversation.into()),
+            project: project.map(str::to_owned),
+            ..Default::default()
+        };
+        assert!(!agent(None, 0).is_main(), "a teammate");
+        assert!(!main(1, "desktop", None).is_main(), "a delegate");
+        assert!(
+            !main(0, "inbox-main@desktop", None).is_main(),
+            "an inbox turn"
+        );
+        assert!(!Caller::default().is_main());
+        assert!(main(0, "desktop", None).is_main());
+        assert!(
+            main(0, "p1-chat", Some("p1")).is_main(),
+            "Main in a Project"
+        );
+    }
+
+    #[test]
+    fn a_project_bound_caller_creates_no_project_and_sees_only_its_own() {
+        let inside = agent(Some("p1"), 0);
+        assert!(outside_project(Some(&inside), "creating a Project").is_err());
+        assert!(outside_project(Some(&agent(None, 0)), "creating a Project").is_ok());
+        assert!(outside_project(None, "creating a Project").is_ok());
+        assert!(matches!(
+            ensure_sees(Some(&inside), Some("p2"), "run"),
+            Err(AppError::NotFound(_))
+        ));
+        assert!(ensure_sees(Some(&inside), Some("p1"), "run").is_ok());
+        assert!(ensure_sees(Some(&inside), None, "run").is_ok());
+        assert!(ensure_sees(None, Some("p2"), "run").is_ok());
     }
 
     #[test]

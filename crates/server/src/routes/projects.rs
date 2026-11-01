@@ -3,6 +3,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
+use rushdino_agent::caller;
 use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -34,8 +35,10 @@ pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>>
 
 pub async fn create_project(
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
     Json(payload): Json<NewProject>,
 ) -> Result<(StatusCode, Json<ProjectSummary>)> {
+    caller::outside_project(agent.caller().as_ref(), "creating a Project")?;
     let item =
         project_store::create_project(state.pool().as_ref(), &state.config().data_dir, payload)
             .await?;
@@ -73,8 +76,10 @@ pub async fn list_project_conversations(
 pub async fn update_project(
     Path(id): Path<String>,
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
     Json(payload): Json<ProjectChanges>,
 ) -> Result<Json<ProjectSummary>> {
+    caller::bind_project(agent.caller().as_ref(), Some(&id))?;
     Ok(Json(
         project_store::update_project(
             state.pool().as_ref(),
@@ -89,7 +94,9 @@ pub async fn update_project(
 pub async fn delete_project(
     Path(id): Path<String>,
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<Value>> {
+    caller::bind_project(agent.caller().as_ref(), Some(&id))?;
     rushdino_agent::project_removal::remove_project(state.pool().as_ref(), &id).await?;
     Ok(Json(json!({ "ok": true })))
 }

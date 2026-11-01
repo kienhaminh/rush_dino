@@ -25,7 +25,8 @@ Everything here runs through the `rushdino` CLI in `bash`; add `--json` and read
    definition, write it as JSON (name, purpose, mode, instructions, completionCriteria,
    enabled, maxNodes, validator and, for fixed, a schemaVersion 4 script graph) and run
    `rushdino workflow create --file <path>` or `rushdino workflow update <id> --file <path>`.
-   Changes create a draft version; the operator approves it in the app.
+   Only Main may create or revise one (others get `operator_only`); changes create a draft
+   version, which the operator approves in the app.
 3. Create the Task with `rushdino task create --project <id> --title <t> --request <r>
    --criterion <c>` (repeat `--criterion`), plus `--selection auto|pinned|adaptive` and
    `--process <id>` when pinned: `auto` lets Main choose the process and `adaptive`

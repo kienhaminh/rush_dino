@@ -128,6 +128,12 @@ fn flags_dangerous_commands_with_a_reason() {
         ("rushdino session delete s1 --json", "deletes data"),
         ("rushdino agent delete researcher", "deletes data"),
         ("rushdino cron delete job-1 --json", "deletes data"),
+        ("rushdino agents delete researcher --json", "deletes data"),
+        ("rushdino sessions delete s1", "deletes data"),
+        (
+            "rushdino env rm env-1 --json",
+            "removes an Environment's worktree",
+        ),
         (
             "rushdino project folder unlink --project-id p1 --path /tmp/site --json",
             "unlinks a Project folder",
@@ -198,6 +204,7 @@ fn leaves_safe_commands_alone() {
         "rushdino config get security.hmac_auth_enabled",
         "rushdino config set agent.tool_evaluation true",
         "rushdino runs abort r1",
+        "rushdino env stop env-1",
         "rushdino kill-switch engage",
         "rushdino status",
         "",

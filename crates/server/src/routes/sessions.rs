@@ -46,8 +46,15 @@ pub async fn get_session(
 pub async fn reset_session(
     Path(id): Path<String>,
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<SessionSummary>> {
-    Ok(Json(state.engine()?.reset_session_summary(&id).await?))
+    let caller = agent.caller();
+    Ok(Json(
+        state
+            .engine()?
+            .reset_session_summary(&id, caller.as_ref())
+            .await?,
+    ))
 }
 
 pub async fn list_agent_sessions(State(state): State<AppState>) -> Result<Json<SessionsResponse>> {

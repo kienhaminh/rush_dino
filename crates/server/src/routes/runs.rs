@@ -149,8 +149,12 @@ pub async fn summarize_run(
 pub async fn abort_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<RunSnapshot>> {
     let engine = state.engine()?;
+    engine
+        .ensure_sees_run(&run_id, agent.caller().as_ref())
+        .await?;
     let snapshot = engine.abort_run(&run_id).await?;
     state.commands.abort_run(&run_id).await?;
 
@@ -185,10 +189,15 @@ pub async fn list_session_runs(
     Path(session_id): Path<String>,
     Query(query): Query<RunsQuery>,
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<serde_json::Value>> {
     let engine = state.engine()?;
     let items = engine
-        .list_session_runs(&session_id, query.limit.unwrap_or(20))
+        .session_runs(
+            &session_id,
+            agent.caller().as_ref(),
+            query.limit.unwrap_or(20),
+        )
         .await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }

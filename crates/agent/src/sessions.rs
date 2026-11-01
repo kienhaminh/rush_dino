@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     caller::{self, Caller},
     epoch::EpochStatus,
-    runtime::RunState,
+    runtime::{RunSnapshot, RunState},
 };
 
 #[derive(Debug, Serialize)]
@@ -163,10 +163,56 @@ impl crate::engine::AgentEngine {
         })
     }
 
-    /// Clears a session's history and returns it as it now stands.
-    pub async fn reset_session_summary(&self, id: &str) -> Result<SessionSummary> {
+    /// Clears a session's history and returns it as it now stands; a session `caller` may not
+    /// see is not found.
+    pub async fn reset_session_summary(
+        &self,
+        id: &str,
+        caller: Option<&Caller>,
+    ) -> Result<SessionSummary> {
+        if caller.is_some() {
+            let project = self.get_session_record(id).await?.conversation.project_id;
+            caller::ensure_sees(caller, project.as_deref(), "session")?;
+        }
         self.reset_session(id).await?;
         self.session_summary(id).await
+    }
+
+    /// A session's latest runs; a session `caller` may not see is not found.
+    pub async fn session_runs(
+        &self,
+        id: &str,
+        caller: Option<&Caller>,
+        limit: i64,
+    ) -> Result<Vec<RunSnapshot>> {
+        if caller.is_some() {
+            let project = self.get_session_record(id).await?.conversation.project_id;
+            caller::ensure_sees(caller, project.as_deref(), "session")?;
+        }
+        self.list_session_runs(id, limit).await
+    }
+
+    /// Hides a run `caller` may not see, as not found: a Project-bound caller sees only the runs
+    /// of a session in its Project.
+    pub async fn ensure_sees_run(&self, run_id: &str, caller: Option<&Caller>) -> Result<()> {
+        if caller
+            .and_then(|caller| caller.project.as_deref())
+            .is_none()
+        {
+            return Ok(());
+        }
+        let run = self.get_run(run_id).await?;
+        let mut project = None;
+        for session in [run.conversation_id, run.session_id].into_iter().flatten() {
+            if let Ok(record) = self.get_session_record(&session).await {
+                project = record.conversation.project_id;
+                break;
+            }
+        }
+        match project {
+            Some(project) => caller::ensure_sees(caller, Some(&project), "run"),
+            None => Err(AppError::NotFound("run not found".into())),
+        }
     }
 
     pub async fn session_summary(&self, conversation_id: &str) -> Result<SessionSummary> {

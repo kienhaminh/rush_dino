@@ -114,11 +114,14 @@ An isolated Agent session a Workflow script starts with `agent.run`: RushDino's 
 A long-running shell command (a dev server, a watcher, a long test run) the server keeps after the `bash` call that started it, with `rushdino process start`: run like that agent's `bash` command, with bounded output to read and wait on, stopped on request, at the end of its lifetime, on the kill switch, a conversation reset or server stop (ADR 0060). Not a Workflow process execution (`exec.process`).
 
 **Caller token**:
-The secret the server gives one agent `bash` command or Background process in `RUSHDINO_CALLER_TOKEN`, bound to that agent's run context; a `rushdino` call presenting it runs as that agent on the agent routes only, and it stops working when the execution ends, its conversation is reset, the kill switch engages or the server restarts (ADR 0061, 0063).
+The secret the server gives one agent `bash` command or Background process in `RUSHDINO_CALLER_TOKEN`, bound to that agent's run context; a `rushdino` call presenting it runs as that agent on the agent routes only (Main's also on the Main routes), and it stops working when the execution ends, its conversation is reset, the kill switch engages or the server restarts (ADR 0061, 0063).
 _Avoid_: caller header
 
 **Agent route**:
-An API route marked `Agent` in the route table, which a Caller token may call; every other route is the operator's and refuses a token with `operator_only` (ADR 0063).
+An API route marked `Agent` in the route table, which any Caller token may call; every other route is the operator's, or a Main route, and refuses other tokens with `operator_only` (ADR 0063).
+
+**Main route**:
+An API route marked `Main` in the route table: workspace management (Projects, agents, skills, sessions, run abort, Environments, phase guides, config) that only Main's own Caller token may call besides the operator. Main is actor `main` at delegation depth 0 outside an inbox turn; a teammate, delegate, Workflow session or Project agent gets `operator_only`, and Main in a Project stays bound to it (ADR 0064).
 
 **Launch token**:
 A one-time secret, valid for two minutes, that `rushdino open` gets from the signed API and puts in the web workspace link (`?launch=`); opening the link spends it and starts a Browser session (ADR 0063).

@@ -6,12 +6,16 @@ use axum::{
 
 use crate::{commands, orchestration, routes, telegram, ws, AppState};
 
-/// Who may call a route besides the operator (ADR 0063).
+/// Who may call a route besides the operator (ADR 0063, 0064).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
     /// The operator alone: an agent's caller token gets 403 `operator_only`.
     Operator,
-    /// Also an agent through its caller token; the route narrows the call to that agent.
+    /// Also Main's own caller token (`Caller::is_main`): workspace management Main drives through
+    /// the CLI. Any other agent's token gets 403 `operator_only`; a Project-scoped route still
+    /// binds Main to the Project it works in.
+    Main,
+    /// Also any agent through its caller token; the route narrows the call to that agent.
     Agent,
 }
 
@@ -31,7 +35,7 @@ pub fn access(method: &axum::http::Method, path: &str) -> Access {
         .map_or(Access::Operator, |route| route.access)
 }
 
-/// A route is the operator's unless its line says `Agent` before the purpose.
+/// A route is the operator's unless its line says `Main` or `Agent` before the purpose.
 macro_rules! api_routes {
     (@access) => { Access::Operator };
     (@access $access:ident) => { Access::$access };
@@ -109,10 +113,10 @@ api_routes! {
         GET routes::sessions::get_session => Agent "Get a session with its messages",
     }
     "/api/sessions/:id/reset" {
-        POST routes::sessions::reset_session => "Clear a session's history",
+        POST routes::sessions::reset_session => Main "Clear a session's history",
     }
     "/api/sessions/:id/runs" {
-        GET routes::runs::list_session_runs => "List a session's runs",
+        GET routes::runs::list_session_runs => Main "List a session's runs",
     }
     "/api/cron" {
         GET routes::cron::list_cron_jobs => Agent "List cron jobs",
@@ -174,7 +178,7 @@ api_routes! {
         POST routes::runs::summarize_run => "Title a completed run",
     }
     "/api/runs/:id/abort" {
-        POST routes::runs::abort_run => "Abort a run",
+        POST routes::runs::abort_run => Main "Abort a run",
     }
     "/api/runs/:id/wait" {
         GET routes::runs::wait_for_run => Agent "Wait for a run to finish",
@@ -221,7 +225,7 @@ api_routes! {
     }
     "/api/agents" {
         GET routes::agents::list_agents => Agent "List agents",
-        POST routes::agent_team::persist_agent => "Create or update an agent",
+        POST routes::agent_team::persist_agent => Main "Create or update an agent",
     }
     "/api/team-activity" {
         GET routes::team_activity::list_team_activity => "List agent team messages",
@@ -233,16 +237,16 @@ api_routes! {
         GET routes::agent_progress::get_agent_progress => "Progress of working agents",
     }
     "/api/agents/:id" {
-        DELETE routes::agents::delete_agent => "Delete an agent",
+        DELETE routes::agents::delete_agent => Main "Delete an agent",
     }
     "/api/agents/:id/assign" {
-        POST routes::agent_team::assign_agent_work => "Assign work to an agent",
+        POST routes::agent_team::assign_agent_work => Main "Assign work to an agent",
     }
     "/api/agents/:id/handoff" {
-        POST routes::agent_team::handoff_agent_work => "Hand work off to an agent",
+        POST routes::agent_team::handoff_agent_work => Main "Hand work off to an agent",
     }
     "/api/agents/:id/resume" {
-        POST routes::agents::resume_agent => "Resume a paused agent",
+        POST routes::agents::resume_agent => Main "Resume a paused agent",
     }
     "/api/agents/:id/avatar.lottie.json" {
         GET routes::agents::get_agent_avatar => "Agent avatar animation",
@@ -270,21 +274,21 @@ api_routes! {
         POST routes::background_processes::stop => Agent "Stop a background process and its process group",
     }
     "/api/environments" {
-        GET routes::environments::list_environments => "List runnable environments",
-        POST routes::environments::create_environment => "Create a project environment and start it",
+        GET routes::environments::list_environments => Main "List runnable environments",
+        POST routes::environments::create_environment => Main "Create a project environment and start it",
     }
     "/api/environments/:id" {
-        GET routes::environments::get_environment => "Get an environment",
-        DELETE routes::environments::remove_environment => "Stop an environment and remove its worktree",
+        GET routes::environments::get_environment => Main "Get an environment",
+        DELETE routes::environments::remove_environment => Main "Stop an environment and remove its worktree",
     }
     "/api/environments/:id/start" {
-        POST routes::environments::start_environment => "Start an environment's services",
+        POST routes::environments::start_environment => Main "Start an environment's services",
     }
     "/api/environments/:id/stop" {
-        POST routes::environments::stop_environment => "Stop an environment's services",
+        POST routes::environments::stop_environment => Main "Stop an environment's services",
     }
     "/api/environments/:id/logs" {
-        GET routes::environments::environment_logs => "Tail an environment service log",
+        GET routes::environments::environment_logs => Main "Tail an environment service log",
     }
     "/api/environments/:id/handoff" {
         GET routes::environments::handoff_preflight => "What a handoff of an environment would meet",
@@ -292,12 +296,12 @@ api_routes! {
     }
     "/api/projects" {
         GET routes::projects::list_projects => Agent "List projects",
-        POST routes::projects::create_project => "Create a project",
+        POST routes::projects::create_project => Main "Create a project",
     }
     "/api/projects/:id" {
         GET routes::projects::get_project => Agent "Get a project",
-        PATCH routes::projects::update_project => "Update a project",
-        DELETE routes::projects::delete_project => "Delete a project",
+        PATCH routes::projects::update_project => Main "Update a project",
+        DELETE routes::projects::delete_project => Main "Delete a project",
     }
     "/api/projects/:id/workflows" {
         GET routes::projects::list_project_workflows => "List a project's workflows",
@@ -360,14 +364,14 @@ api_routes! {
         POST orchestration::workflows_api::template_command => "Run a workflow template command",
     }
     "/api/processes" {
-        GET orchestration::process::list => "List phase guides",
-        POST orchestration::process::create => "Create a phase guide",
+        GET orchestration::process::list => Main "List phase guides",
+        POST orchestration::process::create => Main "Create a phase guide",
     }
     "/api/processes/:id/approve" {
         POST orchestration::process::approve => "Approve a phase guide",
     }
     "/api/processes/:id" {
-        PUT orchestration::process::update => "Update a phase guide",
+        PUT orchestration::process::update => Main "Update a phase guide",
     }
     "/api/tasks" {
         GET orchestration::task::list => Agent "List tasks",
@@ -537,8 +541,8 @@ api_routes! {
         DELETE routes::graph::delete_fact => "Delete a knowledge graph fact",
     }
     "/api/config" {
-        GET routes::config::get_config => "Read config.toml",
-        PATCH routes::config::patch_config => "Merge-patch config.toml",
+        GET routes::config::get_config => Main "Read config.toml; an agent gets secrets redacted",
+        PATCH routes::config::patch_config => Main "Merge-patch config.toml; an agent only the keys Main may set",
     }
     "/api/credentials" {
         GET routes::config::get_credentials => "Read credentials, masked",
@@ -549,8 +553,8 @@ api_routes! {
         POST routes::providers::create_profile => "Create a provider profile",
     }
     "/api/skills" {
-        GET routes::skills::list_skills => "List installed skills",
-        POST routes::skills::upsert_skill => "Install or update a skill",
+        GET routes::skills::list_skills => Main "List installed skills",
+        POST routes::skills::upsert_skill => Main "Install or update a skill",
     }
     "/api/studios" {
         GET routes::studios::list => "List Studios",
@@ -602,10 +606,10 @@ api_routes! {
         PUT routes::studios::project_file_write => "Write a bound Project's managed text file",
     }
     "/api/skill-catalog" {
-        GET routes::skills::skill_catalog => "Skills available to install",
+        GET routes::skills::skill_catalog => Main "Skills available to install",
     }
     "/api/skills/:name" {
-        DELETE routes::skills::delete_skill => "Remove a skill",
+        DELETE routes::skills::delete_skill => Main "Remove a skill",
     }
     "/api/mcp/status" {
         GET routes::mcp::get_mcp_status => "MCP server status",

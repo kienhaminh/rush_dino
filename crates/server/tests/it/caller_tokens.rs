@@ -35,20 +35,23 @@ struct Env {
     client: reqwest::Client,
     evidence: Vec<Value>,
     _server: support::signed::OwnedServer,
+    _llm: support::signed::OwnedServer,
 }
 
 impl Env {
     async fn start(home: &Path) -> Self {
         rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
         let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
-        // Starting a process needs the engine; this provider is never called.
+        // Starting a process needs the engine; only a run of scripted `steps` calls this provider.
+        let (_, llm) = support::tool_llm::serve_llm().await;
         config.profiles = vec![ProviderProfile {
             id: "offline".to_owned(),
             name: "offline".to_owned(),
             provider_kind: Provider::Ollama,
             auth_method: AuthMethod::None,
-            base_url: Some("http://127.0.0.1:9".to_owned()),
+            base_url: Some(llm.base.clone()),
         }];
+        config.knowledge_graph.enabled = false;
         config.chat_model_choice = Some(support::chat_on("offline", "unused"));
         let credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
@@ -62,6 +65,7 @@ impl Env {
             client: reqwest::Client::new(),
             evidence: Vec::new(),
             _server: server,
+            _llm: llm,
         }
     }
 
@@ -623,6 +627,62 @@ const AGENT_ROUTES: &[&str] = &[
     "GET /api/workflows/:id/events",
 ];
 
+/// The routes only Main's own caller token may call besides the operator (ADR 0064): workspace
+/// management Main drives through the CLI. Adding one is a reviewed decision: it must not let Main
+/// widen its own authority, and a Project-scoped one binds Main to the Project it works in.
+const MAIN_ROUTES: &[&str] = &[
+    "POST /api/sessions/:id/reset",
+    "GET /api/sessions/:id/runs",
+    "POST /api/runs/:id/abort",
+    "POST /api/agents",
+    "DELETE /api/agents/:id",
+    "POST /api/agents/:id/assign",
+    "POST /api/agents/:id/handoff",
+    "POST /api/agents/:id/resume",
+    "GET /api/environments",
+    "POST /api/environments",
+    "GET /api/environments/:id",
+    "DELETE /api/environments/:id",
+    "POST /api/environments/:id/start",
+    "POST /api/environments/:id/stop",
+    "GET /api/environments/:id/logs",
+    "POST /api/projects",
+    "PATCH /api/projects/:id",
+    "DELETE /api/projects/:id",
+    "GET /api/processes",
+    "POST /api/processes",
+    "PUT /api/processes/:id",
+    "GET /api/config",
+    "PATCH /api/config",
+    "GET /api/skills",
+    "POST /api/skills",
+    "GET /api/skill-catalog",
+    "DELETE /api/skills/:name",
+];
+
+/// Callers that are not Main itself, though some share Main's actor id.
+fn not_main() -> Vec<(&'static str, Caller)> {
+    vec![
+        ("teammate", agent("specialist", "a-chat", None)),
+        ("Project agent", agent("specialist", "a-chat", Some("p-a"))),
+        (
+            "delegate of Main",
+            Caller {
+                depth: 1,
+                ..agent("main", "desktop", None)
+            },
+        ),
+        (
+            "Workflow session",
+            Caller {
+                depth: 1,
+                ..agent("main", "workflow-session-a1", None)
+            },
+        ),
+        ("Main inbox turn", agent("main", "inbox-main@desktop", None)),
+    ]
+}
+
 /// A concrete path for a route pattern: each `:param` and `*rest` becomes a placeholder.
 fn concrete(pattern: &str) -> String {
     pattern
@@ -636,24 +696,73 @@ fn concrete(pattern: &str) -> String {
         .join("/")
 }
 
-/// Every registered route is either the operator's or on the reviewed agent list, so a new route
-/// is the operator's until someone adds it there; a valid caller token gets `operator_only` from
-/// each operator route (the WebSocket, settings, credentials, config included) and from an
-/// unknown path, and passes admission on each agent route.
+impl Env {
+    /// Calls `route` with `token` and a placeholder path and body; true when admission let it
+    /// through, false on `operator_only`. A 401 fails the test: the token must stay live.
+    async fn admitted(
+        &mut self,
+        who: &str,
+        route: &rushdino_server::api_routes::Route,
+        token: &CallerToken,
+    ) -> bool {
+        let method = Method::from_bytes(route.method.as_bytes()).unwrap();
+        let body = (method != Method::GET).then(|| json!({}));
+        let (status, response) = self
+            .unsigned(
+                &format!("{who} on {} {}", route.method, route.path),
+                method,
+                &concrete(route.path),
+                &[bearer(token)],
+                body,
+            )
+            .await;
+        assert_ne!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "{who} on {} {}: {response}",
+            route.method,
+            route.path
+        );
+        let refused =
+            (status, &response["error"]) == (StatusCode::FORBIDDEN, &json!("operator_only"));
+        assert!(
+            refused || response["error"] != "operator_only",
+            "{who} on {} {}: {status} {response}",
+            route.method,
+            route.path
+        );
+        !refused
+    }
+}
+
+/// Three tiers (ADR 0063, 0064): every registered route is the operator's, Main's or on the
+/// reviewed agent list, so a new route is the operator's until someone marks it. Any caller token
+/// gets `operator_only` from each operator route (the WebSocket, settings, credentials included)
+/// and from an unknown path; only Main's own token passes admission on a Main route, and a
+/// teammate, a Project agent, a delegate, a Workflow session or an inbox turn gets
+/// `operator_only` there; every token passes on each agent route.
 #[tokio::test]
 async fn a_caller_token_reaches_only_the_reviewed_agent_routes() {
     use rushdino_server::api_routes::{Access, ROUTES};
 
     let home = tempfile::tempdir().unwrap();
     let mut env = Env::start(home.path()).await;
-    let agent_routes: Vec<String> = ROUTES
-        .iter()
-        .filter(|route| route.access == Access::Agent)
-        .map(|route| format!("{} {}", route.method, route.path))
-        .collect();
+    let marked = |access: Access| -> Vec<String> {
+        ROUTES
+            .iter()
+            .filter(|route| route.access == access)
+            .map(|route| format!("{} {}", route.method, route.path))
+            .collect()
+    };
     assert_eq!(
-        agent_routes, AGENT_ROUTES,
+        marked(Access::Agent),
+        AGENT_ROUTES,
         "a route was opened to agents or closed to them; review it and update AGENT_ROUTES"
+    );
+    assert_eq!(
+        marked(Access::Main),
+        MAIN_ROUTES,
+        "a route was opened to Main or closed to it; review it and update MAIN_ROUTES"
     );
     let mut seen = std::collections::HashSet::new();
     for route in ROUTES {
@@ -665,66 +774,325 @@ async fn a_caller_token_reaches_only_the_reviewed_agent_routes() {
         );
     }
 
-    let token = env.token(agent("specialist", "a-chat", None));
-    let mut checked = 0;
-    for route in ROUTES.iter().filter(|route| route.path != "/healthz") {
-        let method = Method::from_bytes(route.method.as_bytes()).unwrap();
-        let path = concrete(route.path);
-        let body = (method != Method::GET).then(|| json!({}));
+    let walked: Vec<_> = ROUTES
+        .iter()
+        .filter(|route| route.path != "/healthz")
+        .collect();
+    assert!(walked.len() > 200, "only {} routes walked", walked.len());
+
+    // Negative first: callers that are not Main reach agent routes only.
+    let teammate = env.token(agent("specialist", "a-chat", None));
+    for route in &walked {
+        let admitted = env.admitted("teammate", route, &teammate).await;
+        assert_eq!(
+            admitted,
+            route.access == Access::Agent,
+            "teammate on {} {}",
+            route.method,
+            route.path
+        );
+    }
+    for (who, caller) in not_main() {
+        let token = env.token(caller);
+        for route in walked
+            .iter()
+            .filter(|route| route.access != Access::Operator)
+        {
+            let admitted = env.admitted(who, route, &token).await;
+            assert_eq!(
+                admitted,
+                route.access == Access::Agent,
+                "{who} on {} {}",
+                route.method,
+                route.path
+            );
+        }
+    }
+
+    // Main's own token reaches Main and agent routes, never an operator route.
+    let main = env.token(agent("main", "desktop", None));
+    for route in &walked {
+        let admitted = env.admitted("Main", route, &main).await;
+        assert_eq!(
+            admitted,
+            route.access != Access::Operator,
+            "Main on {} {}",
+            route.method,
+            route.path
+        );
+    }
+
+    for token in [&teammate, &main] {
         let (status, response) = env
             .unsigned(
-                &format!("token on {} {}", route.method, route.path),
-                method,
-                &path,
-                &[bearer(&token)],
-                body,
+                "token on an unknown path",
+                Method::GET,
+                "/api/no-such-route",
+                &[bearer(token)],
+                None,
             )
             .await;
-        match route.access {
-            Access::Operator => {
-                assert_eq!(
-                    (status, &response["error"]),
-                    (StatusCode::FORBIDDEN, &json!("operator_only")),
-                    "{} {}",
-                    route.method,
-                    route.path
-                );
-            }
-            Access::Agent => {
-                assert_ne!(
-                    response["error"], "operator_only",
-                    "{} {}",
-                    route.method, route.path
-                );
-                assert_ne!(
-                    status,
-                    StatusCode::UNAUTHORIZED,
-                    "{} {}: {response}",
-                    route.method,
-                    route.path
-                );
-            }
-        }
-        checked += 1;
+        assert_eq!(
+            (status, &response["error"]),
+            (StatusCode::FORBIDDEN, &json!("operator_only"))
+        );
     }
-    assert!(checked > 200, "only {checked} routes walked");
-
-    let (status, response) = env
-        .unsigned(
-            "token on an unknown path",
-            Method::GET,
-            "/api/no-such-route",
-            &[bearer(&token)],
-            None,
-        )
-        .await;
-    assert_eq!(
-        (status, &response["error"]),
-        (StatusCode::FORBIDDEN, &json!("operator_only"))
-    );
     let (status, _) = env.api.call(Method::GET, "/api/config", None).await;
     assert_eq!(status, StatusCode::OK, "the operator still reaches them");
     support::server::write_artifact("caller_token_routes.json", &json!(env.evidence));
+}
+
+/// Main manages the workspace from its shell but never widens its own authority (ADR 0064): it
+/// reads the config with secrets redacted, changes only the keys Main may set, never touches
+/// credentials, and in a Project stays bound to that Project.
+#[tokio::test]
+async fn main_manages_the_workspace_but_never_widens_its_own_authority() {
+    let home = tempfile::tempdir().unwrap();
+    let mut env = Env::start(home.path()).await;
+    let pool = support::server::open_db(home.path()).await;
+    for (id, name) in [("p-a", "Billing"), ("p-b", "Shop")] {
+        sqlx::query(
+            "INSERT INTO projects (id,name,created_at,updated_at) VALUES (?,?,'now','now')",
+        )
+        .bind(id)
+        .bind(name)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    for (id, project) in [("a-chat", "p-a"), ("b-chat", "p-b")] {
+        sqlx::query(
+            "INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source,project_id) \
+             VALUES (?,?,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','user','local','desktop',?)",
+        )
+        .bind(id)
+        .bind(id)
+        .bind(project)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let mut config = AppConfig::load_from_path(&env.state.config_path).unwrap();
+    config.mcp_servers = vec![rushdino_common::config::McpServerConfig {
+        name: "docs".into(),
+        url: "http://127.0.0.1:9/mcp".into(),
+        auth_header: Some("Bearer mcp-s3cret".into()),
+    }];
+    config.save_to_path(&env.state.config_path).unwrap();
+    let config_path = env.state.config_path.clone();
+    let on_disk = || AppConfig::load_from_path(&config_path).unwrap();
+    let before = serde_json::to_value(on_disk()).unwrap();
+
+    // Negative first: another agent's token is refused the config outright.
+    let teammate = env.token(agent("specialist", "a-chat", None));
+    for (method, body) in [
+        (Method::GET, None),
+        (
+            Method::PATCH,
+            Some(json!({"dreaming": {"idle_minutes": 5}})),
+        ),
+    ] {
+        let (status, refused) = env
+            .unsigned(
+                "teammate on config",
+                method,
+                "/api/config",
+                &[bearer(&teammate)],
+                body,
+            )
+            .await;
+        assert_eq!(
+            (status, &refused["error"]),
+            (StatusCode::FORBIDDEN, &json!("operator_only"))
+        );
+    }
+
+    // Main's token never changes what bounds it, nor reads or writes credentials.
+    let main = env.token(agent("main", "desktop", None));
+    for patch in [
+        json!({"security": {"allowed_origins": ["https://evil.example"]}}),
+        json!({"agent": {"jev": true}}),
+        json!({"execution": {"shell_exec_sandbox": {"enabled": false}}}),
+        json!({"telegram": {"allowed_user_ids": [42]}}),
+        json!({"profiles": [{"id": "offline", "name": "offline", "provider_kind": "ollama",
+            "auth_method": "none", "base_url": "https://evil.example"}]}),
+        json!({"mcp_servers": []}),
+        json!({"openai_api_key": "sk-main"}),
+        json!({"dreaming": {"idle_minutes": 5}, "limits": {"consecutive_failures_before_pause": 999}}),
+    ] {
+        let (status, refused) = env
+            .unsigned(
+                "Main sets a guarded key",
+                Method::PATCH,
+                "/api/config",
+                &[bearer(&main)],
+                Some(patch.clone()),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{patch}: {refused}");
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("operator"),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(on_disk()).unwrap(),
+        before,
+        "a refused change was saved"
+    );
+    for (method, body) in [
+        (Method::GET, None),
+        (
+            Method::PATCH,
+            Some(json!({"openai_api_key": "sk-main", "api_secret": "x"})),
+        ),
+    ] {
+        let (status, refused) = env
+            .unsigned(
+                "Main on credentials",
+                method,
+                "/api/credentials",
+                &[bearer(&main)],
+                body,
+            )
+            .await;
+        assert_eq!(
+            (status, &refused["error"]),
+            (StatusCode::FORBIDDEN, &json!("operator_only"))
+        );
+    }
+
+    // Main's own shell reads the config with secrets redacted; the operator still sees them.
+    let read =
+        support::shell_run::call_from_main_shell(&env.api, Method::GET, "/api/config", json!(null))
+            .await;
+    assert_eq!(read["mcp_servers"][0]["auth_header"], "***", "{read}");
+    assert_eq!(read["mcp_servers"][0]["url"], "http://127.0.0.1:9/mcp");
+    assert!(!read.to_string().contains("mcp-s3cret"), "{read}");
+    let operator = env.api.get("/api/config").await;
+    assert_eq!(
+        operator["mcp_servers"][0]["auth_header"],
+        "Bearer mcp-s3cret"
+    );
+
+    // ... and changes a key Main may set; the answer is redacted too.
+    let (status, changed) = env
+        .unsigned(
+            "Main sets a working key",
+            Method::PATCH,
+            "/api/config",
+            &[bearer(&main)],
+            Some(json!({"dreaming": {"idle_minutes": 45}})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert!(!changed.to_string().contains("mcp-s3cret"), "{changed}");
+    assert_eq!(on_disk().dreaming.idle_minutes, 45);
+
+    // Main outside a Project manages Projects; inside one it is bound to it.
+    let (status, created) = env
+        .unsigned(
+            "Main creates a Project",
+            Method::POST,
+            "/api/projects",
+            &[bearer(&main)],
+            Some(json!({"name": "Docs"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let docs = created["id"].as_str().expect("project id").to_owned();
+    let in_a = env.token(agent("main", "a-chat", Some("p-a")));
+    let refusals = [
+        (
+            "PATCH",
+            "/api/projects/p-b",
+            Some(json!({"name": "Mine"})),
+            StatusCode::BAD_REQUEST,
+        ),
+        ("DELETE", "/api/projects/p-b", None, StatusCode::BAD_REQUEST),
+        (
+            "POST",
+            "/api/projects",
+            Some(json!({"name": "Elsewhere"})),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "POST",
+            "/api/sessions/b-chat/reset",
+            Some(json!({})),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "GET",
+            "/api/sessions/b-chat/runs",
+            None,
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "GET",
+            "/api/environments/zz-missing",
+            None,
+            StatusCode::NOT_FOUND,
+        ),
+    ];
+    for (method, path, body, expected) in refusals {
+        let (status, refused) = env
+            .unsigned(
+                "Project Main outside its Project",
+                Method::from_bytes(method.as_bytes()).unwrap(),
+                path,
+                &[bearer(&in_a)],
+                body,
+            )
+            .await;
+        assert_eq!(status, expected, "{method} {path}: {refused}");
+    }
+    let projects: Vec<String> = sqlx::query_scalar("SELECT id FROM projects ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(projects.contains(&"p-b".to_owned()), "{projects:?}");
+    let (status, renamed) = env
+        .unsigned(
+            "Project Main renames its own Project",
+            Method::PATCH,
+            "/api/projects/p-a",
+            &[bearer(&in_a)],
+            Some(json!({"name": "Billing v2"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    let (status, runs) = env
+        .unsigned(
+            "Project Main reads its session's runs",
+            Method::GET,
+            "/api/sessions/a-chat/runs",
+            &[bearer(&in_a)],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{runs}");
+
+    for path in ["/api/skills", "/api/processes"] {
+        let (status, listed) = env
+            .unsigned("Main lists", Method::GET, path, &[bearer(&main)], None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{path}: {listed}");
+    }
+    let (status, deleted) = env
+        .unsigned(
+            "Main deletes a Project",
+            Method::DELETE,
+            &format!("/api/projects/{docs}"),
+            &[bearer(&main)],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    support::server::write_artifact("caller_token_main_routes.json", &json!(env.evidence));
 }
 
 /// An agent may pull the kill switch (safety) but never release it (ADR 0063).

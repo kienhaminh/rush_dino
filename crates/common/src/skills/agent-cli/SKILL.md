@@ -14,7 +14,11 @@ Run every command from the `bash` tool; it runs as you. Discover before you act:
 3. `rushdino catalog describe --command-id project.folder.link --json` returns a command's inputs, effects, preconditions and completion signals.
 4. Run it: `rushdino project folder link --project-id proj_… --path /abs/folder --json`.
 
-Your shell's `rushdino` runs as you, never as the operator. Settings, credentials, creating or deleting projects, agents and skills, approving drafts and releasing the kill switch are the operator's: those calls answer 403 `operator_only`, so ask the user to do them in the app.
+Your shell's `rushdino` runs as you, never as the operator. Who may run what:
+
+- **Every agent:** the commands below and the catalog's.
+- **Main only** (in its own chat, not delegated): `project create|update|delete`, `agent create|delete|assign|handoff`, `skill list|catalog|get|install|remove`, `session history`, `run abort`, `env`, `workflow catalog|create|update` (phase guides) and `config get|set`. Config reads show secrets as `***`; `config set` takes only model, thinking, iteration, `dreaming`, `knowledge_graph`, `prompt`, `bootstrap`, `experiments` and `compaction` keys. Main in a Project acts only on that Project. Teammates, delegates, Project agents and Workflow sessions get 403 `operator_only` from these: ask Main or the user.
+- **The operator only:** credentials and provider keys, `security.*` and other settings that bound agents (fence, Jev, Telegram users, providers, MCP servers), approving drafts, Specs and phase guides, Environment handoff and releasing the kill switch. Everyone gets 403 `operator_only`: ask the user to do them in the app.
 
 `rushdino <scope> --help` lists a scope's commands. Report a change as done only when the result has `"status":"succeeded"` and its completion signal holds. If no listed command fits, say so; never claim a change you did not make.
 
@@ -88,7 +92,7 @@ rushdino workflow cancel <id> [--json]
 rushdino workflow retry <id> [--json]
 ```
 
-Draft a Workflow with `rushdino workflow create --file <json>` (the operator approves it in the app) and run durable work as a Task (`rushdino task create`, then `rushdino task command <id> start`); load the workflow-orchestration skill first.
+Main drafts a Workflow with `rushdino workflow create --file <json>` (the operator approves it in the app); any agent runs durable work as a Task (`rushdino task create`, then `rushdino task command <id> start`); load the workflow-orchestration skill first.
 
 ### Agents
 

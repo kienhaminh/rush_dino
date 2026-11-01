@@ -96,6 +96,54 @@ async fn an_upgraded_home_with_hmac_off_is_signed_and_the_cli_keeps_working() {
         "{}",
         agent_config.stderr
     );
+    // Main's own token reads the config and sets a key Main may set, never a security key (ADR 0064).
+    let main_token = state.runtime.caller_tokens().issue(
+        Caller {
+            actor: "main".into(),
+            conversation: Some("desktop".into()),
+            ..Default::default()
+        },
+        Duration::from_secs(600),
+    );
+    let as_main = [("RUSHDINO_CALLER_TOKEN", main_token.secret())];
+    let main_security = cli_env(
+        home,
+        &as_main,
+        &[
+            "config",
+            "set",
+            "security.allowed_origins",
+            "[\"https://evil.example\"]",
+        ],
+    )
+    .await;
+    assert_ne!(main_security.code, 0, "{}", main_security.stdout);
+    assert!(
+        main_security.stderr.contains("operator"),
+        "{}",
+        main_security.stderr
+    );
+    let main_set = cli_env(
+        home,
+        &as_main,
+        &["config", "set", "dreaming.idle_minutes", "45"],
+    )
+    .await;
+    assert_eq!(main_set.code, 0, "{}", main_set.stderr);
+    let main_get = cli_env(home, &as_main, &["config", "get", "dreaming.idle_minutes"]).await;
+    assert_eq!(main_get.code, 0, "{}", main_get.stderr);
+    assert!(main_get.stdout.contains("45"), "{}", main_get.stdout);
+    let agent_set = cli_env(
+        home,
+        &as_agent,
+        &["config", "set", "dreaming.idle_minutes", "5"],
+    )
+    .await;
+    assert!(
+        agent_set.stderr.contains("operator_only"),
+        "a teammate sets config: {}",
+        agent_set.stderr
+    );
     let agent_open = cli_env(
         home,
         &as_agent,

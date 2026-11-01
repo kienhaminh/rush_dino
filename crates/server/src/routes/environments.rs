@@ -5,10 +5,11 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use rushdino_agent::caller;
 use rushdino_common::Result;
 
 use crate::{
-    environments::{CreateRequest, HandoffAction, ProxyRequest},
+    environments::{CreateRequest, EnvironmentRecord, HandoffAction, ProxyRequest},
     state::AppState,
 };
 
@@ -53,16 +54,34 @@ pub struct Handoff {
     pub delete_branch: bool,
 }
 
+/// The environment `id`, when `agent` sees its Project (Main in a Project sees only that one's).
+async fn visible(
+    state: &AppState,
+    agent: &crate::routes::RequestCaller,
+    id: &str,
+) -> Result<EnvironmentRecord> {
+    let record = state.environments.get(id).await?;
+    caller::ensure_sees(
+        agent.caller().as_ref(),
+        Some(&record.project_id),
+        "environment",
+    )?;
+    Ok(record)
+}
+
 pub async fn list_environments(
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Value>> {
     let records = match &query.task_id {
         Some(task_id) => state.environments.list_for_task(task_id).await?,
         None => state.environments.list().await?,
     };
+    let caller = agent.caller();
     let items: Vec<Value> = records
         .iter()
+        .filter(|record| caller::sees(caller.as_ref(), Some(&record.project_id)))
         .map(|record| state.environments.view(record))
         .collect();
     Ok(Json(json!({ "items": items })))
@@ -70,12 +89,15 @@ pub async fn list_environments(
 
 pub async fn create_environment(
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
     Json(request): Json<CreateEnvironment>,
 ) -> Result<Json<Value>> {
+    let project_id = caller::bind_project(agent.caller().as_ref(), Some(&request.project_id))?
+        .unwrap_or(request.project_id);
     let record = state
         .environments
         .create(CreateRequest {
-            project_id: request.project_id,
+            project_id,
             folder_id: request.folder_id,
             base: request.base,
             owner: Default::default(),
@@ -91,32 +113,39 @@ pub async fn create_environment(
 
 pub async fn get_environment(
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
-    let record = state.environments.get(&id).await?;
+    let record = visible(&state, &agent, &id).await?;
     Ok(Json(state.environments.view(&record)))
 }
 
 pub async fn start_environment(
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
+    visible(&state, &agent, &id).await?;
     let record = state.environments.start(&id).await?;
     Ok(Json(state.environments.view(&record)))
 }
 
 pub async fn stop_environment(
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
+    visible(&state, &agent, &id).await?;
     let record = state.environments.stop(&id).await?;
     Ok(Json(state.environments.view(&record)))
 }
 
 pub async fn remove_environment(
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
+    visible(&state, &agent, &id).await?;
     let record = state.environments.remove(&id).await?;
     Ok(Json(json!({
         "id": record.id,
@@ -127,9 +156,11 @@ pub async fn remove_environment(
 
 pub async fn environment_logs(
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
     Path(id): Path<String>,
     Query(query): Query<LogsQuery>,
 ) -> Result<Json<Value>> {
+    visible(&state, &agent, &id).await?;
     let text = state
         .environments
         .logs(&id, query.service.as_deref(), query.lines.unwrap_or(100))

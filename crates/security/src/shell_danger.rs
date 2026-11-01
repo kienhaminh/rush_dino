@@ -436,6 +436,7 @@ fn rushdino(args: &[String]) -> Option<&'static str> {
         | ["session" | "sessions", "delete", ..]
         | ["agent" | "agents", "delete", ..]
         | ["cron", "delete", ..] => Some("deletes data"),
+        ["env", "rm", ..] => Some("removes an Environment's worktree"),
         ["project", "folder", "unlink", ..] => Some("unlinks a Project folder"),
         ["config", "set", key, ..] if key.starts_with("security") => {
             Some("changes security settings")

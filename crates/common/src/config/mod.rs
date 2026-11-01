@@ -1,3 +1,4 @@
+pub mod agent_access;
 mod credentials;
 mod load;
 mod provider;
