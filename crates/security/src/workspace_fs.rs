@@ -328,6 +328,10 @@ impl WorkspaceRoot {
             Ok(stat) if FileType::from_raw_mode(stat.st_mode) != FileType::Directory => {
                 FsError::NotFound(format!("{what} is not a directory"))
             }
+            // A directory now, so a link or file was swapped for it after the refused open.
+            Ok(_) if matches!(errno, Errno::NOTDIR | Errno::LOOP) => {
+                FsError::Denied(format!("{what} changed while it was opened"))
+            }
             Err(Errno::NOENT) => FsError::NotFound(format!("{what} does not exist")),
             _ => FsError::Io(errno.into()),
         }
