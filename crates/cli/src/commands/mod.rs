@@ -11,6 +11,7 @@ pub mod init;
 pub mod kill_switch;
 pub mod open;
 pub mod process;
+pub mod project_library;
 pub mod projects;
 pub mod release_updater;
 pub mod repo;

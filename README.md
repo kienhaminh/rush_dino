@@ -73,6 +73,21 @@ rushdino open               # open the web workspace with a one-time launch link
 
 Run `rushdino --help` for commands. Service control (`init`, `start`, `stop`, `status`, `open`, `health`, `doctor`, `upgrade`) sits beside one command per object: `session`, `project`, `workflow`, `task`, `agent`, `memory`, `knowledge`, `skill`, `run`, `cron`, `env`, `config` and `kill-switch`, each with actions such as `list`, `get`, `create` and `search`.
 
+Project management includes `project create`, `project update`, `project delete`, `project spec`, `project library`, `project workflow`, and `project conversation`. For example:
+
+```sh
+rushdino project list --json
+rushdino project folder list --project-id <project-id> --json
+rushdino project update <project-id> --isolated true
+rushdino project library documents --project <project-id> --json
+rushdino project library read --project <project-id> --root <root-id> README.md
+rushdino project workflow list <project-id> --json
+rushdino project conversation list <project-id> --json
+rushdino project spec --help
+```
+
+The catalog commands `project list`, `project get --project-id ...` and `project folder ...` return catalog envelopes; `projects get <id> --json` returns the HTTP project detail. Spec revision decisions and retirement are operator-only. Use each command's `--help` for its arguments.
+
 ## Development
 
 Follow [AGENTS.md](./AGENTS.md) and [CODING_STANDARDS.md](./CODING_STANDARDS.md). Release with `./scripts/release.sh patch --latest` (stable) or `./scripts/release.sh patch --beta`.
