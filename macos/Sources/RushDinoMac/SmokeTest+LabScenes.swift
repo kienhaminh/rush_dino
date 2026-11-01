@@ -18,9 +18,9 @@ func renderLabScenes(_ output: URL) throws {
     running.experiments.view = try LabFixtures.toneExperiment()
     running.experiments.results = try LabFixtures.emptyResults(id: "exp-tone")
 
-    let editor = try experimentsStore()
-    let draft = VariantDraft(name: "Operator first copy")
-    let editorView = VariantEditor(store: editor, draft: draft)
+    let creator = try experimentsStore()
+    let draft = ExperimentDraft(name: "Release notes, three models", models: LabFixtures.models)
+    let creatorView = NewExperimentSheet(store: creator, draft: draft)
         .background(Theme.canvas)
         .foregroundStyle(Theme.text)
         .tint(Theme.accent)
@@ -58,8 +58,8 @@ func renderLabScenes(_ output: URL) throws {
             )
         }
         try snapshot(
-            editorView.environment(\.colorScheme, scheme), appearance: appearance, size: nil,
-            to: output.appendingPathComponent("lab-variant-editor-\(name).png")
+            creatorView.environment(\.colorScheme, scheme), appearance: appearance, size: nil,
+            to: output.appendingPathComponent("lab-new-experiment-\(name).png")
         )
     }
 }
@@ -89,15 +89,13 @@ private func experimentsStore() throws -> AppStore {
     let model = store.experiments
     model.list = try LabFixtures.experiments()
     model.summaries = [
-        "exp-notes": .init(variants: 2, inputs: 2), "exp-tone": .init(variants: 3, inputs: 0),
-        "exp-short": .init(variants: 1, inputs: 0),
+        "exp-notes": .init(models: 2, inputs: 2), "exp-tone": .init(models: 3, inputs: 0),
+        "exp-short": .init(models: 1, inputs: 0),
     ]
     model.selectedID = "exp-notes"
     model.view = try LabFixtures.notesExperiment()
     model.results = try LabFixtures.notesResults()
-    model.options = LabFixtures.options()
-    model.verdicts["input-2"] = VerdictState(verdict: model.results?.inputs.last?.verdict)
-    model.promotions["var-impact"] = try LabFixtures.pendingPromotion()
+    model.options = try LabFixtures.options()
     return store
 }
 
@@ -106,75 +104,59 @@ private enum LabFixtures {
     static func experiments() throws -> [Experiment] {
         try decode("""
         [
-          {"id": "exp-notes", "name": "Concise release notes", "description": "Compare two release-note styles on the same project change.", "createdAt": "2026-09-28T08:00:00Z", "archivedAt": null},
-          {"id": "exp-tone", "name": "Recovery guide tone", "description": "How the recovery guide should sound when an operator is under pressure.", "createdAt": "2026-09-28T08:10:00Z", "archivedAt": null},
-          {"id": "exp-short", "name": "Shorter answers", "description": "Does a tighter main prompt keep the answers correct?", "createdAt": "2026-09-28T08:20:00Z", "archivedAt": null}
+          {"id": "exp-notes", "name": "Release notes", "description": "How two models write release notes for the same project change.", "createdAt": "2026-09-28T08:00:00Z", "archivedAt": null},
+          {"id": "exp-tone", "name": "Recovery guide", "description": "Which model explains a rollback clearly when an operator is under pressure.", "createdAt": "2026-09-28T08:10:00Z", "archivedAt": null},
+          {"id": "exp-short", "name": "Local model check", "description": "Does the local model keep up on everyday questions?", "createdAt": "2026-09-28T08:20:00Z", "archivedAt": null}
         ]
         """)
     }
 
-    static func options() -> Experiments.Options {
+    static let models = [
+        ExperimentModel(profileId: "p1", model: "model-large"),
+        ExperimentModel(profileId: "p1", model: "model-small"),
+        ExperimentModel(profileId: "local", model: "local-8b"),
+    ]
+
+    static func options() throws -> Experiments.Options {
         var options = Experiments.Options()
-        options.skills = ["release-notes", "impact-summary", "doc-audit", "recovery-guide", "changelog"]
-        options.tools = ["file_read", "file_write", "command", "web_fetch", "docs.search", "library.search"]
-        options.agentPrompt = "# Main prompt"
-        options.userPreferences = "# Preferences"
+        options.profiles = try decode("""
+        [{"id": "p1", "name": "Hosted", "provider_kind": "openai", "default_model": "model-large"},
+         {"id": "local", "name": "Local", "provider_kind": "ollama", "default_model": "local-8b"}]
+        """)
+        options.models = ["p1": ["model-large", "model-small"], "local": ["local-8b"]]
         return options
     }
 
-    private static func variant(_ id: String, _ name: String, skills: [String], tools: [String], total: Int, used: Bool) -> String {
-        """
-        {"id": "\(id)", "name": "\(name)", "digest": "d-\(id)", "epochId": "epoch-14",
-         "spec": {"model": {"profileId": "p1", "model": "claude-sonnet-5"}, "prompt": {},
-                  "skills": \(array(skills)), "tools": \(array(tools)), "agents": [],
-                  "compaction": {"maxContextTokens": 200000, "threshold": 0.75, "keepRecent": 0.4}},
-         "tokens": {"l1Static": 5200, "l2Slow": 2400, "l3Fast": 600, "skillIndex": 1900, "agentIndex": 700,
-                    "toolDefinitions": 2480, "total": \(total)},
-         "usedAt": \(used ? "\"2026-09-28T08:30:00Z\"" : "null"), "archivedAt": null, "createdAt": "2026-09-28T08:05:00Z"}
-        """
-    }
-
-    private static func array(_ items: [String]) -> String {
-        "[" + items.map { "\"\($0)\"" }.joined(separator: ",") + "]"
+    private static func view(_ id: String, _ name: String, _ description: String, models: [ExperimentModel]) throws -> ExperimentView {
+        let listed = models.map { #"{"profileId": "\#($0.profileId)", "model": "\#($0.model)"}"# }.joined(separator: ",")
+        return try decode("""
+        {"id": "\(id)", "name": "\(name)", "description": "\(description)",
+         "createdAt": "2026-09-28T08:00:00Z", "archivedAt": null, "models": [\(listed)]}
+        """)
     }
 
     static func notesExperiment() throws -> ExperimentView {
-        try decode("""
-        {"id": "exp-notes", "name": "Concise release notes",
-         "description": "Compare two release-note styles on the same project change.",
-         "createdAt": "2026-09-28T08:00:00Z", "archivedAt": null,
-         "variants": [
-           \(variant("var-operator", "Operator first", skills: ["release-notes"], tools: ["file_read", "command"], total: 13280, used: true)),
-           \(variant("var-impact", "Impact led", skills: ["impact-summary"], tools: ["file_read", "file_write", "command"], total: 13870, used: true))
-         ]}
-        """)
+        try view("exp-notes", "Release notes", "How two models write release notes for the same project change.", models: Array(models.prefix(2)))
     }
 
     static func toneExperiment() throws -> ExperimentView {
-        try decode("""
-        {"id": "exp-tone", "name": "Recovery guide tone",
-         "description": "How the recovery guide should sound when an operator is under pressure.",
-         "createdAt": "2026-09-28T08:10:00Z", "archivedAt": null,
-         "variants": [
-           \(variant("var-plain", "Plain steps", skills: ["doc-audit"], tools: ["file_read", "command"], total: 13120, used: false)),
-           \(variant("var-reassuring", "Reassuring", skills: ["recovery-guide"], tools: ["file_read", "command"], total: 13650, used: false)),
-           \(variant("var-terse", "Terse checklist", skills: ["doc-audit"], tools: ["file_read"], total: 12980, used: false))
-         ]}
-        """)
+        try view("exp-tone", "Recovery guide", "Which model explains a rollback clearly when an operator is under pressure.", models: models)
     }
 
     static func emptyResults(id: String) throws -> ExperimentResults {
-        try decode(#"{"experimentId": "\#(id)", "variants": [], "inputs": []}"#)
+        try decode(#"{"experimentId": "\#(id)", "models": [], "inputs": []}"#)
     }
 
     private static func trial(
-        _ id: String, input: String, variant: String, index: Int, status: String = "completed", output: String? = nil,
-        error: String? = nil, cost: Int, diff: String = "null"
+        _ id: String, input: String, model: String, index: Int, status: String = "completed", output: String? = nil,
+        error: String? = nil, cost: Int, diff: String = "null", cli: String = #"{"calls": [], "missed": []}"#
     ) -> String {
         """
-        {"id": "\(id)", "experimentId": "exp-notes", "inputId": "\(input)", "variantId": "\(variant)", "repeatIndex": \(index),
+        {"id": "\(id)", "experimentId": "exp-notes", "inputId": "\(input)", "profileId": "p1", "model": "\(model)",
+         "epochId": "epoch-14", "repeatIndex": \(index),
          "conversationId": "c-\(id)", "traceId": "tr-\(id)", "status": "\(status)",
          "output": \(output.map { "\"\($0)\"" } ?? "null"), "error": \(error.map { "\"\($0)\"" } ?? "null"),
+         "cli": \(cli),
          "createdAt": "2026-09-28T08:48:00Z", "startedAt": "2026-09-28T08:48:01Z", "finishedAt": "2026-09-28T08:48:06Z",
          "figures": {"calls": 3, "turns": 1, "toolCalls": 4, "failures": \(status == "failed" ? 1 : 0),
                      "tokens": {"prompt": 18200, "completion": 740, "cacheRead": 10800, "cacheWrite": 0},
@@ -193,67 +175,75 @@ private enum LabFixtures {
      "excludedChanged": [], "applyPreview": null}
     """
 
-    private static func variantResults(_ id: String, _ name: String, trials: [String]) -> String {
+    private static let specCli = """
+    {"calls": [{"command": "rushdino project spec get --project rushdino release --json", "argv": [], "fixture": 0, "exitCode": 0},
+               {"command": "rushdino library search migration --json", "argv": [], "fixture": null, "exitCode": 1}],
+     "missed": []}
+    """
+
+    private static func modelResults(_ model: String, trials: [String]) -> String {
         """
-        {"variantId": "\(id)", "name": "\(name)", "statusCounts": {}, "spread": {}, "trials": [\(trials.joined(separator: ","))]}
+        {"profileId": "p1", "model": "\(model)", "statusCounts": {}, "spread": {}, "trials": [\(trials.joined(separator: ","))]}
+        """
+    }
+
+    private static func summary(_ model: String, trials: Int, cost: Int) -> String {
+        """
+        {"profileId": "p1", "model": "\(model)", "trials": \(trials),
+         "figures": {"calls": \(3 * trials), "turns": \(trials), "toolCalls": \(4 * trials), "failures": 0,
+                     "tokens": {"prompt": \(18200 * trials), "completion": \(740 * trials), "cacheRead": \(10800 * trials), "cacheWrite": 0},
+                     "costMicroUsd": \(cost),
+                     "tokensPerTurn": {"prompt": 18200, "completion": 740, "cacheRead": 10800, "cacheWrite": 0},
+                     "cacheHitRate": 0.59, "costPerTurnMicroUsd": \(cost / trials), "latencyP50Ms": 4400, "latencyP95Ms": 4800,
+                     "llmIterationsPerTurn": 3, "toolCallsPerTurn": 4, "failureRate": 0,
+                     "failureRateByClass": {}, "meanPromptBreakdown": {}, "sampleTraceIds": []}}
         """
     }
 
     static func notesResults() throws -> ExperimentResults {
         let first = """
         {"input": {"id": "input-1", "experimentId": "exp-notes", "input": "Rewrite the 0.9.2 release notes so an operator knows what changed and what to check first.", "projectId": null, "createdAt": "2026-09-27T08:20:00Z"},
-         "verdict": null, "judgements": [],
-         "variants": [
-           \(variantResults("var-operator", "Operator first", trials: [
-               trial("t1a", input: "input-1", variant: "var-operator", index: 0, output: "Start with the migration: 0042 adds the recovery journal, so confirm your backup before upgrading.", cost: 29100, diff: releaseDiff),
+         "models": [
+           \(modelResults("model-large", trials: [
+               trial("t1a", input: "input-1", model: "model-large", index: 0, output: "Start with the migration: 0042 adds the recovery journal, so confirm your backup before upgrading.", cost: 29100, diff: releaseDiff),
            ])),
-           \(variantResults("var-impact", "Impact led", trials: [
-               trial("t1b", input: "input-1", variant: "var-impact", index: 0, output: "Release 0.9.2 makes recovery safer: operators can now roll back a failed migration without losing data.", cost: 29700),
+           \(modelResults("model-small", trials: [
+               trial("t1b", input: "input-1", model: "model-small", index: 0, output: "Release 0.9.2 makes recovery safer: operators can now roll back a failed migration without losing data.", cost: 29700),
            ]))
          ]}
         """
         let second = """
         {"input": {"id": "input-2", "experimentId": "exp-notes", "input": "Write the operator-facing release summary for the new migration recovery flow.", "projectId": "rushdino", "createdAt": "2026-09-28T08:48:00Z"},
-         "verdict": {"inputId": "input-2", "experimentId": "exp-notes", "winnerTrialId": "t2b", "winnerVariantId": "var-impact",
-                     "tie": false, "rejectedTrialIds": ["t2c"], "note": "Clearer first step for the operator.", "decidedAt": "2026-09-28T09:00:00Z"},
-         "judgements": [{"id": "j1", "inputId": "input-2", "profileId": "p1", "model": "claude-opus-5", "flag": null, "order": [],
-                         "preferredTrialId": "t2b", "tie": false, "reason": "Names the first check an operator should make.",
-                         "status": "completed", "error": null, "traceId": "tr-j1", "createdAt": "2026-09-28T09:01:00Z"}],
-         "variants": [
-           \(variantResults("var-operator", "Operator first", trials: [
-               trial("t2a", input: "input-2", variant: "var-operator", index: 0, output: "RushDino now verifies database recovery notes before release. Operators can inspect the migration path, confirm the backup, and resume safely after a restart.", cost: 28600),
-               trial("t2c", input: "input-2", variant: "var-operator", index: 1, output: "Before each release RushDino checks the database recovery notes. Operators can inspect the migration path, confirm the backup and resume safely after a restart.", cost: 28100),
+         "models": [
+           \(modelResults("model-large", trials: [
+               trial("t2a", input: "input-2", model: "model-large", index: 0, output: "RushDino now verifies database recovery notes before release. Operators can inspect the migration path, confirm the backup, and resume safely after a restart.", cost: 28600),
+               trial("t2c", input: "input-2", model: "model-large", index: 1, output: "Before each release RushDino checks the database recovery notes. Operators can inspect the migration path, confirm the backup and resume safely after a restart.", cost: 28100),
            ])),
-           \(variantResults("var-impact", "Impact led", trials: [
-               trial("t2b", input: "input-2", variant: "var-impact", index: 0, output: "Operators can recover safely after a restart. RushDino checks the database migration path and backup before the release proceeds.", cost: 29100, diff: releaseDiff),
-               trial("t2d", input: "input-2", variant: "var-impact", index: 1, status: "failed", error: "Stopped: the command timed out after 10 s.", cost: 11200),
+           \(modelResults("model-small", trials: [
+               trial("t2b", input: "input-2", model: "model-small", index: 0, output: "Operators can recover safely after a restart. RushDino checks the database migration path and backup before the release proceeds.", cost: 29100, diff: releaseDiff, cli: specCli),
+               trial("t2d", input: "input-2", model: "model-small", index: 1, status: "failed", error: "Stopped: the command timed out after 10 s.", cost: 11200),
            ]))
          ]}
         """
         return try decode("""
-        {"experimentId": "exp-notes", "variants": [], "inputs": [\(first), \(second)]}
-        """)
-    }
-
-    static func pendingPromotion() throws -> Promotion {
-        try decode("""
-        {"id": "promo-1", "experimentId": "exp-notes", "variantId": "var-impact", "tier": "high", "status": "pending",
-         "changes": [{"kind": "agentPrompt"}, {"kind": "tools", "enable": [], "disable": ["web_fetch"]}],
-         "verdictInputIds": ["input-2"], "createdAt": "2026-09-28T09:02:00Z", "liveDigest": null}
+        {"experimentId": "exp-notes",
+         "models": [\(summary("model-large", trials: 3, cost: 85800)), \(summary("model-small", trials: 3, cost: 70000))],
+         "inputs": [\(first), \(second)]}
         """)
     }
 
     static func running() throws -> TrialsResponse {
-        func item(_ id: String, _ variant: String, _ status: String) -> String {
+        func item(_ id: String, _ model: ExperimentModel, _ status: String) -> String {
             """
-            {"id": "\(id)", "experimentId": "exp-tone", "inputId": "input-run", "variantId": "\(variant)", "repeatIndex": 0,
+            {"id": "\(id)", "experimentId": "exp-tone", "inputId": "input-run", "profileId": "\(model.profileId)",
+             "model": "\(model.model)", "epochId": "epoch-14", "repeatIndex": 0,
              "conversationId": "c-\(id)", "traceId": "tr-\(id)", "status": "\(status)", "output": null, "error": null,
-             "createdAt": "2026-09-28T09:10:00Z", "startedAt": null, "finishedAt": null}
+             "cli": null, "createdAt": "2026-09-28T09:10:00Z", "startedAt": null, "finishedAt": null}
             """
         }
         let trials = [
-            item("r1", "var-plain", "completed"), item("r2", "var-plain", "completed"), item("r3", "var-reassuring", "completed"),
-            item("r4", "var-reassuring", "completed"), item("r5", "var-terse", "running"), item("r6", "var-terse", "running"),
+            item("r1", models[0], "completed"), item("r2", models[0], "completed"), item("r3", models[1], "completed"),
+            item("r4", models[1], "completed"), item("r5", models[2], "running"), item("r6", models[2], "running"),
         ].joined(separator: ",")
         return try decode("""
         {"input": {"id": "input-run", "experimentId": "exp-tone", "input": "Explain how to roll back the failed migration and what to check afterwards.", "projectId": null, "createdAt": "2026-09-28T09:10:00Z"},

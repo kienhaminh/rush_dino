@@ -176,6 +176,11 @@ enum MetricsFormat {
             : Int(ms.rounded()).formatted() + " ms"
     }
 
+    /// A 0–1 rate as a whole percentage, or "—" when unknown.
+    static func rate(_ value: Double?) -> String {
+        value.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "—"
+    }
+
     static func percent(_ part: Int, of whole: Int) -> String {
         guard whole > 0 else { return "0%" }
         return (Double(part) / Double(whole)).formatted(.percent.precision(.fractionLength(0)))

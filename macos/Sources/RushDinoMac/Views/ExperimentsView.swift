@@ -1,12 +1,11 @@
 import RushDinoCore
 import SwiftUI
 
-/// Experiments: a list on the left; the selected Experiment's Variants, run
+/// Experiments: a list on the left; the selected Experiment's models, run
 /// panel and results on the right.
 struct ExperimentsView: View {
     @Bindable var store: AppStore
     @State private var creating = false
-    @State private var editing: EditingDraft?
     @State private var archiving = false
 
     private var model: Experiments { store.experiments }
@@ -40,15 +39,12 @@ struct ExperimentsView: View {
         .sheet(isPresented: $creating) {
             NewExperimentSheet(store: store)
         }
-        .sheet(item: $editing) { item in
-            VariantEditor(store: store, draft: item.draft)
-        }
         .confirmationDialog("Archive this Experiment?", isPresented: $archiving, titleVisibility: .visible) {
             Button("Archive Experiment", role: .destructive) {
                 Task { if let api = store.api { await model.archive(api: api) } }
             }
         } message: {
-            Text("Its Variants and results stay in the history.")
+            Text("Its Trials and results stay in the history.")
         }
     }
 
@@ -57,8 +53,8 @@ struct ExperimentsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header(view)
-                    LabSectionHeading(title: "Variants", detail: "\(view.activeVariants.count)", compact: true)
-                    VariantsSection(store: store, view: view) { editing = EditingDraft(draft: $0) }
+                    LabSectionHeading(title: "Models", detail: "\(view.models.count)", compact: true)
+                    ModelsSection(store: store, view: view)
                     RunPanel(store: store)
                     ExperimentResultsView(store: store, results: model.results)
                 }
@@ -69,7 +65,7 @@ struct ExperimentsView: View {
         } else if model.activeExperiments.isEmpty {
             LabEmptyState(
                 symbol: "flask", title: "No experiments yet",
-                message: "Create an Experiment to compare Variants side by side."
+                message: "Create an Experiment to see how several models handle the same input."
             ) {
                 Button { creating = true } label: { Label("New experiment", systemImage: "plus") }
                     .buttonStyle(.primary)
@@ -128,14 +124,11 @@ struct ExperimentsView: View {
             .layoutPriority(1)
             Spacer(minLength: 12)
             HStack(spacing: 4) {
-                Button {
-                    var draft = VariantDraft(name: "Variant \(view.variants.count + 1)")
-                    draft.profileId = model.options.initialProfileID
-                    editing = EditingDraft(draft: draft)
+                ModelPicker(options: model.options, exclude: view.models) { picked in
+                    Task { if let api = store.api { await model.setModels(view.models + [picked], api: api) } }
                 } label: {
-                    Label("Add variant", systemImage: "plus")
+                    Label("Add model", systemImage: "plus")
                 }
-                .buttonStyle(.labSoft)
                 LabMoreMenu(hint: "Experiment actions") {
                     Button("Archive Experiment…", role: .destructive) { archiving = true }
                 }
@@ -194,121 +187,163 @@ private struct ExperimentRow: View {
     }
 
     private func counts(_ summary: Experiments.Summary) -> String {
-        var parts = ["\(summary.variants) \(summary.variants == 1 ? "variant" : "variants")"]
+        var parts = ["\(summary.models) \(summary.models == 1 ? "model" : "models")"]
         if summary.inputs > 0 { parts.append("\(summary.inputs) \(summary.inputs == 1 ? "input" : "inputs")") }
         return parts.joined(separator: " · ")
     }
 }
 
-private struct EditingDraft: Identifiable {
-    let id = UUID()
-    let draft: VariantDraft
+/// A menu of every model the configured profiles offer, grouped by profile.
+private struct ModelPicker<Content: View>: View {
+    let options: Experiments.Options
+    var exclude: [ExperimentModel] = []
+    let pick: (ExperimentModel) -> Void
+    @ViewBuilder let label: Content
+
+    var body: some View {
+        Menu {
+            ForEach(options.profiles) { profile in
+                let models = (options.models[profile.id] ?? [])
+                    .map { ExperimentModel(profileId: profile.id, model: $0) }
+                    .filter { !exclude.contains($0) }
+                if !models.isEmpty {
+                    Section(profile.name) {
+                        ForEach(models) { model in
+                            Button(model.model) { pick(model) }
+                        }
+                    }
+                }
+            }
+        } label: {
+            label
+        }
+        .menuStyle(.button)
+        .buttonStyle(.labSoft)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(options.all.allSatisfy { exclude.contains($0) })
+    }
 }
 
-private struct NewExperimentSheet: View {
+struct NewExperimentSheet: View {
     let store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var description = ""
+    @State var draft = ExperimentDraft()
+
+    private var options: Experiments.Options { store.experiments.options }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("New Experiment")
                 .font(.system(size: 15, weight: .semibold))
-            Text("Compare Variants of the agent’s configuration side by side on the same input.")
+            Text("Run the same inputs with several models. Every Trial uses the current prompt, tools, skills and compaction; only the model changes.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.textMuted)
                 .padding(.top, 6)
-            TextField("Name", text: $name)
+            TextField("Name", text: $draft.name)
                 .textFieldStyle(.field)
                 .padding(.top, 16)
-            TextField("What it should show", text: $description)
+            TextField("What it should show", text: $draft.description)
                 .textFieldStyle(.field)
                 .padding(.top, 10)
+            Text("Models")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.textMuted)
+                .padding(.top, 16)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(draft.models) { model in
+                    HStack(spacing: 8) {
+                        Text(model.model).font(.system(size: 12.5, weight: .medium))
+                        Text(options.profileName(model.profileId))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.textSubtle)
+                        Spacer()
+                        Button { draft.remove(model) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .medium)) }
+                            .buttonStyle(.icon)
+                            .controlSize(.small)
+                            .accessibilityLabel("Remove \(model.model)")
+                    }
+                }
+                ModelPicker(options: options, exclude: draft.models, pick: { draft.add($0) }) {
+                    Label("Add model", systemImage: "plus")
+                }
+            }
+            .padding(.top, 6)
             HStack(spacing: 8) {
+                if let problem = draft.validationError, !draft.name.isEmpty {
+                    Text(problem).font(.system(size: 11.5)).foregroundStyle(Theme.textSubtle)
+                }
                 Spacer()
                 Button("Cancel") { dismiss() }
                 Button("Create") {
                     Task {
                         guard let api = store.api else { return }
-                        if await store.experiments.create(name: name, description: description, api: api) { dismiss() }
+                        if await store.experiments.create(draft, api: api) { dismiss() }
                     }
                 }
                 .buttonStyle(.primary)
                 .keyboardShortcut(.defaultAction)
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(draft.validationError != nil)
             }
             .padding(.top, 18)
         }
         .padding(20)
-        .frame(width: 400)
+        .frame(width: 420)
     }
 }
 
-/// The Experiment's active Variants with their static prompt tokens.
-private struct VariantsSection: View {
+/// The models the Experiment compares; a new input runs once per model and repeat.
+private struct ModelsSection: View {
     let store: AppStore
     let view: ExperimentView
-    let edit: (VariantDraft) -> Void
-    @State private var showsTokens = false
 
     private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: max(1, min(view.activeVariants.count, 3)))
+        Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: max(1, min(view.models.count, 3)))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(view.activeVariants) { variant in
-                    card(variant)
+                ForEach(view.models) { model in
+                    ModelCard(store: store, model: model, models: view.models)
                 }
             }
-            if view.activeVariants.count < 2 {
-                Text("Add at least two Variants to compare.")
+            if view.models.isEmpty {
+                Text("Add a model to run inputs.")
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.textSubtle)
-            } else {
-                LabDisclosure(title: "Prompt tokens", isOpen: $showsTokens)
             }
         }
     }
-
-    private func card(_ variant: VariantView) -> some View {
-        VariantCard(store: store, variant: variant, showsTokens: showsTokens, edit: edit)
-    }
 }
 
-/// A Variant at a glance: its name and model. Configuration and prompt size live in the editor.
-private struct VariantCard: View {
+/// A compared model: its name and profile.
+private struct ModelCard: View {
     let store: AppStore
-    let variant: VariantView
-    let showsTokens: Bool
-    let edit: (VariantDraft) -> Void
+    let model: ExperimentModel
+    let models: [ExperimentModel]
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 6) {
-            Button { edit(VariantDraft(editing: variant)) } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(variant.name)
-                        .font(.system(size: Theme.secondary, weight: .semibold))
-                        .lineLimit(1)
-                    Text(variant.spec.model.model)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Theme.textSubtle)
-                        .lineLimit(1)
-                    if showsTokens { tokens.padding(.top, 4) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.model)
+                    .font(.system(size: Theme.secondary, weight: .semibold))
+                    .lineLimit(1)
+                Text(store.experiments.options.profileName(model.profileId))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.textSubtle)
+                    .lineLimit(1)
             }
-            .buttonStyle(.plain)
-            .hoverHint(variant.usedAt == nil ? "Edit" : "Used: opens a copy")
-            LabMoreMenu(hint: "Variant actions") {
-                Button(variant.usedAt == nil ? "Edit" : "Copy") { edit(VariantDraft(editing: variant)) }
-                Button("Archive", role: .destructive) {
-                    Task { if let api = store.api { await store.experiments.archiveVariant(variant.id, api: api) } }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            LabMoreMenu(hint: "Model actions") {
+                Button("Remove", role: .destructive) {
+                    Task {
+                        guard let api = store.api else { return }
+                        await store.experiments.setModels(models.filter { $0 != model }, api: api)
+                    }
                 }
+                .disabled(models.count < 2)
             }
             .controlSize(.small)
             .opacity(hovering ? 1 : 0.55)
@@ -318,47 +353,24 @@ private struct VariantCard: View {
         .background(hovering ? Theme.selection : Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
         .onHover { hovering = $0 }
     }
-
-    private var tokens: some View {
-        let spec = variant.spec
-        return VStack(alignment: .leading, spacing: 1) {
-            Text("\(variant.tokens.total.formatted()) static prompt tokens")
-                .foregroundStyle(Theme.textMuted)
-            if let delta = store.experiments.saved[variant.id]?.deltaFromDefault {
-                Text("\(TokenDelta.signed(delta.total)) vs live default")
-                    .foregroundStyle(delta.total > 0 ? Theme.attention : delta.total < 0 ? Theme.success : Theme.textSubtle)
-            }
-            Text("\(spec.skills.count) \(spec.skills.count == 1 ? "skill" : "skills"), \(spec.tools.count) \(spec.tools.count == 1 ? "tool" : "tools")")
-                .foregroundStyle(Theme.textSubtle)
-        }
-        .font(.system(size: 11.5))
-        .monospacedDigit()
-        .lineLimit(1)
-    }
 }
 
-enum TokenDelta {
-    static func signed(_ value: Int) -> String {
-        value > 0 ? "+\(value.formatted())" : value < 0 ? "−\((-value).formatted())" : "±0"
-    }
-}
-
-/// Runs an input against every active Variant, with live progress and Stop.
+/// Runs an input once per model and repeat, with live progress and Stop.
 private struct RunPanel: View {
     let store: AppStore
     @State private var input = ""
     @State private var projectID: String?
-    @State private var repeats = 2
+    @State private var repeats = 3
     @State private var pastTurns: [String] = []
     @State private var showsOptions = false
     @FocusState private var focused: Bool
 
     private var model: Experiments { store.experiments }
 
-    private var variantCount: Int { model.view?.activeVariants.count ?? 0 }
+    private var modelCount: Int { model.view?.models.count ?? 0 }
 
     private var canRun: Bool {
-        !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && variantCount >= 2
+        !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && modelCount >= 1
     }
 
     var body: some View {
@@ -392,7 +404,7 @@ private struct RunPanel: View {
         }
     }
 
-    private var trialCount: Int { variantCount * repeats }
+    private var trialCount: Int { modelCount * repeats }
 
     private var projectName: String {
         projectID.flatMap { id in store.projects.first { $0.id == id }?.name } ?? "Empty folder"
@@ -402,7 +414,7 @@ private struct RunPanel: View {
         let running = model.running.flatMap { $0.finished ? nil : $0 }
         return ZStack(alignment: .topLeading) {
             if (running == nil ? input : running?.input.input ?? "").isEmpty {
-                Text("Type the input every Variant should answer…")
+                Text("Type the input every model should answer…")
                     .foregroundStyle(Theme.textSubtle)
                     .allowsHitTesting(false)
             }
@@ -454,7 +466,7 @@ private struct RunPanel: View {
             .buttonStyle(.primary)
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!canRun)
-            .hoverHint(variantCount < 2 ? "Add two Variants first" : "Run (⌘↩)")
+            .hoverHint(modelCount < 1 ? "Add a model first" : "Run (⌘↩)")
         }
         .padding(.top, 8)
         .padding(.leading, -6)

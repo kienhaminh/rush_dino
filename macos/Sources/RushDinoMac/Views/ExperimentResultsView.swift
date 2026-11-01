@@ -1,9 +1,9 @@
 import RushDinoCore
 import SwiftUI
 
-/// Per input: each Variant's Trials side by side with their outputs, diffs
-/// and figures, the verdict controls, advisory blind judgements, and the
-/// separate "Apply this side" and "Make default" actions.
+/// Per model, figures over every Trial side by side; per input, each model's
+/// Trials with their outputs, figures, diffs, `rushdino` calls and traces,
+/// and "Apply this side" for a Trial's file changes.
 struct ExperimentResultsView: View {
     let store: AppStore
     let results: ExperimentResults?
@@ -20,7 +20,7 @@ struct ExperimentResultsView: View {
             if inputs.isEmpty {
                 VStack(spacing: 4) {
                     Text("No results yet").font(.system(size: Theme.secondary, weight: .semibold)).foregroundStyle(Theme.textMuted)
-                    Text("Run an input and every Variant’s Trials appear here, side by side, with their figures and diffs.")
+                    Text("Run an input and every model’s Trials appear here, side by side, with their figures and diffs.")
                         .font(.system(size: 12.5))
                         .foregroundStyle(Theme.textSubtle)
                         .multilineTextAlignment(.center)
@@ -30,6 +30,9 @@ struct ExperimentResultsView: View {
                 .padding(.horizontal, 24)
                 .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
             } else {
+                if let models = results?.models, !models.isEmpty {
+                    ModelSummary(models: models).padding(.bottom, 12)
+                }
                 VStack(spacing: 10) {
                     ForEach(inputs.reversed()) { input in
                         InputResultsCard(
@@ -52,10 +55,6 @@ private struct InputResultsCard: View {
     @Binding var expanded: Bool
     @Environment(\.experimentDetailsOpen) private var detailsOpen
     @State private var showsDetails: Bool?
-    @State private var showsNote = false
-
-    private var model: Experiments { store.experiments }
-    private var verdict: VerdictState { model.verdict(for: input) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -63,9 +62,7 @@ private struct InputResultsCard: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 0) {
                     columns
-                    verdictControls
-                    judgements
-                    outcome
+                    detailsToggle
                 }
                 .padding(EdgeInsets(top: 2, leading: 14, bottom: 14, trailing: 14))
             }
@@ -89,7 +86,6 @@ private struct InputResultsCard: View {
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 8) {
-                    verdictBadge
                     Text(ExperimentTime.label(input.input.createdAt))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.textSubtle)
@@ -109,33 +105,15 @@ private struct InputResultsCard: View {
         input.input.projectId.map { id in store.projects.first { $0.id == id }?.name ?? id } ?? "Empty folder"
     }
 
-    @ViewBuilder private var verdictBadge: some View {
-        if let saved = input.verdict {
-            if saved.winnerTrialId != nil {
-                LabPill(text: "Winner · \(variantName(saved.winnerVariantId))", positive: true)
-            } else if saved.tie {
-                LabPill(text: "Tie")
-            } else {
-                LabPill(text: "Verdict recorded")
-            }
-        } else {
-            EmptyView()
-        }
-    }
-
-    private func variantName(_ id: String?) -> String {
-        input.variants.first { $0.variantId == id }?.name ?? "—"
-    }
-
     private var columns: some View {
         let layout = HStack(alignment: .top, spacing: 12) {
-            ForEach(input.variants) { variant in
-                VariantColumn(store: store, input: input, variant: variant, showsDetails: showsDetails ?? detailsOpen)
-                    .frame(minWidth: input.variants.count > 2 ? 250 : 0, maxWidth: .infinity, alignment: .topLeading)
+            ForEach(input.models) { column in
+                ModelColumn(store: store, input: input, column: column, showsDetails: showsDetails ?? detailsOpen)
+                    .frame(minWidth: input.models.count > 2 ? 250 : 0, maxWidth: .infinity, alignment: .topLeading)
             }
         }
         return Group {
-            if input.variants.count > 2 {
+            if input.models.count > 2 {
                 ScrollView(.horizontal) { layout }.scrollIndicators(.never)
             } else {
                 layout
@@ -143,152 +121,58 @@ private struct InputResultsCard: View {
         }
     }
 
-    private var verdictControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 14) {
-                LabDisclosure(title: "Figures and changes", isOpen: Binding(
-                    get: { showsDetails ?? detailsOpen },
-                    set: { showsDetails = $0 }
-                ))
-                Toggle("Tie", isOn: Binding(
-                    get: { verdict.tie },
-                    set: { _ in model.updateVerdict(input.id) { $0.toggleTie() } }
-                ))
-                .toggleStyle(.tickBox)
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.textMuted)
-                if !showsNote && verdict.note.isEmpty {
-                    Button("Add note") { showsNote = true }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSubtle)
-                }
-                Spacer(minLength: 8)
-                Button {
-                    Task { if let api = store.api { await model.judge(input.id, api: api) } }
-                } label: {
-                    Label("Blind judge", systemImage: "sparkles")
-                }
-                .buttonStyle(.labLink)
-                .controlSize(.small)
-                .disabled(model.busy.contains("judge:\(input.id)") || input.trials.filter { $0.trial.status == .completed }.count < 2)
-                .hoverHint("Advisory: a model compares the outputs shuffled and unlabelled")
-                Button(input.verdict == nil ? "Record verdict" : "Update verdict") {
-                    Task { if let api = store.api { _ = await model.saveVerdict(input.id, api: api) } }
-                }
-                .buttonStyle(input.verdict == nil ? .primary : .secondary)
-                .disabled(!verdict.canSave || verdict.matches(input.verdict) || model.busy.contains(input.id))
-                .help(verdict.canSave ? "Save the winner, tie or unwanted outputs" : "Pick a winner with the trophy, mark a tie, or thumbs-down an output")
-            }
-            if showsNote || !verdict.note.isEmpty {
-                TextField("Note", text: Binding(
-                    get: { verdict.note },
-                    set: { note in model.updateVerdict(input.id) { $0.note = note } }
-                ))
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
-            }
-        }
+    private var detailsToggle: some View {
+        LabDisclosure(title: "Figures, changes and commands", isOpen: Binding(
+            get: { showsDetails ?? detailsOpen },
+            set: { showsDetails = $0 }
+        ))
         .padding(.top, 14)
-    }
-
-    @ViewBuilder private var judgements: some View {
-        if !input.judgements.isEmpty {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Blind judge · advisory, never the verdict")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Theme.attention)
-                ForEach(input.judgements) { judgement in
-                    let preferred = judgement.preferredTrialId.flatMap(input.trial)
-                    let name = preferred.flatMap { trial in input.variants.first { $0.variantId == trial.trial.variantId }?.name }
-                    HStack(spacing: 8) {
-                        Text(judgement.model)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(Theme.textSubtle)
-                        Text(judgement.tie ? "Tie" : name.map { "Prefers \($0)" } ?? judgement.status)
-                            .font(.system(size: 12.5, weight: .semibold))
-                        if let reason = judgement.reason {
-                            Text(reason)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(Theme.textMuted)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        } else {
-                            Spacer(minLength: 0)
-                        }
-                        if judgement.flag != nil {
-                            Text("shares a Variant’s model")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Theme.attention)
-                        }
-                        Button { store.openMetricsTrace(judgement.traceId) } label: {
-                            Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 11))
-                        }
-                        .buttonStyle(.icon)
-                        .controlSize(.small)
-                        .hoverHint("Open the judge’s trace")
-                    }
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.attentionSurface, in: RoundedRectangle(cornerRadius: 10))
-            .padding(.top, 12)
-        }
-    }
-
-    /// Offered once a verdict names a winner; the two actions stay separate.
-    @ViewBuilder private var outcome: some View {
-        if let saved = input.verdict, let trialID = saved.winnerTrialId, let variantID = saved.winnerVariantId {
-            let report = model.applied[trialID]
-            let promotion = model.promotions[variantID]
-            let live = promotion.map { $0.status == "pending" || $0.status == "applied" } ?? false
-            VStack(alignment: .leading, spacing: 0) {
-                Rectangle().fill(Theme.border).frame(height: 1).padding(.top, 14)
-                HStack(spacing: 8) {
-                    Text("Winner: \(variantName(variantID))\(input.trial(trialID).map { " · #\($0.trial.repeatIndex + 1)" } ?? "")")
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Spacer()
-                    if input.input.projectId != nil {
-                        Button("Apply this side") {
-                            Task { if let api = store.api { _ = await model.apply(trialID: trialID, api: api) } }
-                        }
-                        .buttonStyle(.labSoft)
-                        .disabled(report != nil || model.busy.contains("apply:\(trialID)"))
-                        .hoverHint("Writes the winning Trial’s file changes to the Project; conflicts are left untouched")
-                    }
-                    Button("Make default") {
-                        Task { if let api = store.api { await model.promote(variantID: variantID, api: api) } }
-                    }
-                    .buttonStyle(.labSoft)
-                    .disabled(live || model.busy.contains("promote:\(variantID)"))
-                    .hoverHint("Promotes the winning Variant’s configuration through the risk tiers")
-                }
-                .padding(.top, 14)
-                if let report {
-                    Text("Applied \(report.applied.count), unchanged \(report.unchanged.count)"
-                        + (report.conflicts.isEmpty ? "" : ", conflicts: \(report.conflicts.joined(separator: ", "))"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(report.conflicts.isEmpty ? Theme.success : Theme.attention)
-                        .padding(.top, 8)
-                }
-                if let promotion { PromotionRow(store: store, promotion: promotion).padding(.top, 10) }
-            }
-        }
     }
 }
 
-private struct VariantColumn: View {
+/// Every model's figures over all its Trials in the Experiment, side by side.
+private struct ModelSummary: View {
+    let models: [ModelResults]
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+            GridRow {
+                ForEach(["Model", "Trials", "Cost", "Prompt", "Completion", "Cache hit", "p50", "p95", "Tools", "Failures"], id: \.self) {
+                    Text($0).foregroundStyle(Theme.textSubtle)
+                }
+            }
+            ForEach(models) { row in
+                let f = row.figures
+                GridRow {
+                    Text(row.model).fontWeight(.semibold).lineLimit(1)
+                    Text("\(row.trials)")
+                    Text(MetricsFormat.cost(Double(f.costMicroUsd) / 1_000_000))
+                    Text(f.tokens.prompt.formatted())
+                    Text(f.tokens.completion.formatted())
+                    Text(MetricsFormat.rate(f.cacheHitRate))
+                    Text(MetricsFormat.duration(f.latencyP50Ms))
+                    Text(MetricsFormat.duration(f.latencyP95Ms))
+                    Text("\(f.toolCalls)")
+                    Text("\(f.failures)")
+                }
+            }
+        }
+        .font(.system(size: 11.5))
+        .monospacedDigit()
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+    }
+}
+
+private struct ModelColumn: View {
     let store: AppStore
     let input: InputResults
-    let variant: InputVariantResults
+    let column: InputModelResults
     let showsDetails: Bool
 
-    private var completed: [TrialResult] { variant.trials.filter { $0.trial.status == .completed } }
+    private var completed: [TrialResult] { column.trials.filter { $0.trial.status == .completed } }
 
     private var mean: String? {
         guard !completed.isEmpty else { return nil }
@@ -299,10 +183,11 @@ private struct VariantColumn: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(variant.name)
+                Text(column.model)
                     .font(.system(size: 12.5, weight: .semibold))
+                    .help(store.experiments.options.profileName(column.profileId))
                 if let mean {
-                    Text(showsDetails ? "\(completed.count) of \(variant.trials.count) completed, mean \(mean)" : "mean \(mean)")
+                    Text(showsDetails ? "\(completed.count) of \(column.trials.count) completed, mean \(mean)" : "mean \(mean)")
                         .font(.system(size: 11.5))
                         .monospacedDigit()
                         .foregroundStyle(Theme.textSubtle)
@@ -310,70 +195,12 @@ private struct VariantColumn: View {
                 }
             }
             .padding(.bottom, -1)
-            ForEach(variant.trials) { TrialColumn(store: store, input: input, result: $0, showsDetails: showsDetails) }
+            ForEach(column.trials) { TrialColumn(store: store, input: input, result: $0, showsDetails: showsDetails) }
         }
     }
 }
 
-private struct PromotionRow: View {
-    let store: AppStore
-    let promotion: Promotion
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Circle().fill(dot).frame(width: 6, height: 6)
-                Text(title).font(.system(size: 12.5, weight: .semibold))
-                Spacer()
-                HStack(spacing: 4) {
-                    if promotion.status == "pending" {
-                        Button("Approve") { decide("approve") }.buttonStyle(.labSoft)
-                        Button("Reject") { decide("reject") }.buttonStyle(.labLinkDestructive)
-                    } else if promotion.status == "applied" {
-                        Button("Revert") { decide("revert") }.buttonStyle(.labSoft)
-                    }
-                }
-                .controlSize(.small)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(promotion.changes, id: \.summary) { change in
-                    Text("•  \(change.summary)")
-                }
-            }
-            .font(.system(size: 12))
-            .foregroundStyle(Theme.textSubtle)
-            .padding(.leading, 14)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private var dot: Color {
-        switch promotion.status {
-        case "pending": Theme.attentionFill
-        case "applied": Tone.success.mark
-        default: Theme.textSubtle
-        }
-    }
-
-    private var title: String {
-        switch promotion.status {
-        case "pending": "Waiting for approval (high risk)"
-        case "applied": promotion.tier == "low" ? "Applied (low risk)" : "Applied"
-        case "rejected": "Rejected"
-        case "reverted": "Reverted"
-        default: promotion.status
-        }
-    }
-
-    private func decide(_ action: String) {
-        Task { if let api = store.api { await store.experiments.decide(promotion, action, api: api) } }
-    }
-}
-
-/// One Trial: status, output, figures, diff, trace link and its verdict controls.
+/// One Trial: status, output, figures, diff, `rushdino` calls, trace link and apply.
 private struct TrialColumn: View {
     let store: AppStore
     let input: InputResults
@@ -381,10 +208,10 @@ private struct TrialColumn: View {
     let showsDetails: Bool
 
     private var model: Experiments { store.experiments }
-    private var verdict: VerdictState { model.verdict(for: input) }
     private var trial: Trial { result.trial }
-    private var won: Bool { verdict.winnerTrialId == trial.id }
-    private var rejected: Bool { verdict.rejected.contains(trial.id) }
+    private var canApply: Bool {
+        input.input.projectId != nil && !(result.diff?.files.isEmpty ?? true)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -394,17 +221,15 @@ private struct TrialColumn: View {
                     .foregroundStyle(statusColor)
                 Spacer()
                 HStack(spacing: 0) {
-                    Button { model.updateVerdict(input.id) { $0.pickWinner(trial) } } label: {
-                        Image(systemName: won ? "trophy.fill" : "trophy")
-                            .foregroundStyle(won ? Theme.success : Theme.icon)
+                    if canApply {
+                        Button {
+                            Task { if let api = store.api { _ = await model.apply(trialID: trial.id, api: api) } }
+                        } label: {
+                            Image(systemName: model.applied[trial.id] == nil ? "square.and.arrow.down" : "checkmark")
+                        }
+                        .disabled(model.applied[trial.id] != nil || model.busy.contains("apply:\(trial.id)"))
+                        .hoverHint("Apply this side: writes the Trial’s file changes to the Project; conflicts are left untouched")
                     }
-                    .disabled(!VerdictState.canWin(trial))
-                    .hoverHint("Winner")
-                    Button { model.updateVerdict(input.id) { $0.toggleRejected(trial.id) } } label: {
-                        Image(systemName: rejected ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                            .foregroundStyle(rejected ? Theme.text : Theme.icon)
-                    }
-                    .hoverHint("Unwanted output")
                     Button { store.openMetricsTrace(trial.traceId) } label: {
                         Image(systemName: "point.3.connected.trianglepath.dotted")
                     }
@@ -431,17 +256,21 @@ private struct TrialColumn: View {
             if showsDetails {
                 figures
                 if let diff = result.diff { DiffList(diff: diff) }
+                if let cli = trial.cli, !(cli.calls.isEmpty && cli.missed.isEmpty) { CliCalls(record: cli) }
             } else {
                 brief
+            }
+            if let report = model.applied[trial.id] {
+                Text("Applied \(report.applied.count), unchanged \(report.unchanged.count)"
+                    + (report.conflicts.isEmpty ? "" : ", conflicts: \(report.conflicts.joined(separator: ", "))"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(report.conflicts.isEmpty ? Theme.success : Theme.attention)
+                    .padding(.top, 6)
             }
         }
         .padding(EdgeInsets(top: 9, leading: 11, bottom: 10, trailing: 11))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
-        .overlay {
-            if won { RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.successFill, lineWidth: 1.5) }
-        }
-        .opacity(rejected ? 0.55 : 1)
     }
 
     private var statusColor: Color {
@@ -468,8 +297,9 @@ private struct TrialColumn: View {
         let f = result.figures
         return VStack(alignment: .leading, spacing: 0) {
             Text("\(f.tokens.prompt.formatted()) prompt · \(f.tokens.completion.formatted()) completion · \(f.tokens.cacheRead.formatted()) cached")
-            Text("\(MetricsFormat.cost(Double(f.costMicroUsd) / 1_000_000)) · \(f.calls) calls · \(f.toolCalls) tools · "
-                + "\(f.failures) failures · p50 \(MetricsFormat.duration(f.latencyP50Ms)) · total \(MetricsFormat.duration(result.durationMs.map(Double.init)))")
+            Text("\(MetricsFormat.cost(Double(f.costMicroUsd) / 1_000_000)) · \(f.turns) turns · \(f.calls) calls · \(f.toolCalls) tools · "
+                + "\(f.failures) failures · cache \(MetricsFormat.rate(f.cacheHitRate))")
+            Text("p50 \(MetricsFormat.duration(f.latencyP50Ms)) · p95 \(MetricsFormat.duration(f.latencyP95Ms)) · total \(MetricsFormat.duration(result.durationMs.map(Double.init)))")
         }
         .font(.system(size: 11))
         .monospacedDigit()
@@ -503,6 +333,34 @@ private struct DiffList: View {
             }
             if !diff.excludedChanged.isEmpty {
                 Text("Never applied: \(diff.excludedChanged.joined(separator: ", "))")
+            }
+        }
+        .font(.system(size: 11, design: .monospaced))
+        .foregroundStyle(Theme.textMuted)
+        .padding(.top, 6)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
+        .padding(.top, 6)
+    }
+}
+
+/// The `rushdino` calls a Trial made and the expected ones it never ran (ADR 0055).
+private struct CliCalls: View {
+    let record: TrialCliRecord
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(record.calls.enumerated()), id: \.offset) { _, call in
+                HStack(spacing: 8) {
+                    Text(call.command)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(call.fixture == nil ? "no fixture" : "exit \(call.exitCode)")
+                        .foregroundStyle(call.fixture == nil ? Theme.attention : Theme.textSubtle)
+                }
+            }
+            ForEach(record.missed, id: \.self) { command in
+                Text("Never ran: \(command)").foregroundStyle(Theme.attention)
             }
         }
         .font(.system(size: 11, design: .monospaced))

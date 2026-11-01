@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Grey-filled button for secondary actions inside a page ("Add variant", "Blind judge").
+/// Grey-filled button for secondary actions inside a page ("Add model").
 struct LabSoftButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         SoftBody(configuration: configuration)
@@ -121,7 +121,7 @@ struct LabTag: View {
     }
 }
 
-/// Rounded status label: a green tint for a winner, grey for everything else.
+/// Rounded status label: a green tint for a positive state, grey for everything else.
 struct LabPill: View {
     let text: String
     var positive = false

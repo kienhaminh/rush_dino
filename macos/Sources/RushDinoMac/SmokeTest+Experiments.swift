@@ -5,8 +5,9 @@ private let astraModel = "gpt-6-astra"
 private let solModel = "gpt-6-sol"
 
 /// Drives the Experiments screen through its view state against two mock
-/// models and a Git fixture Project: builds two Variants, runs an input,
-/// records a verdict with a winner and a 👎, and applies the winner's diff.
+/// models and a Git fixture Project: creates an Experiment comparing both
+/// models, runs an input, reads each model's Trial side by side, and applies
+/// one Trial's diff.
 /// Writes `$RUSHDINO_HOME/smoke-experiments.json`.
 func experimentsRoundTrip(_ api: APIClient) async throws {
     func check(_ condition: Bool, _ message: String) throws {
@@ -36,71 +37,36 @@ func experimentsRoundTrip(_ api: APIClient) async throws {
 
     let model = await Experiments()
     await model.loadOptions(api: api)
-    let offered = await MainActor.run { model.options.tools }
-    try check(offered.contains("write"), "editor does not offer write")
-    try check(!offered.contains("request_user_input"), "editor offers a tool blocked in Trials")
-    let prefilled = await MainActor.run { model.options.agentPrompt != nil && model.options.userPreferences != nil }
-    try check(prefilled, "prompt layers are not pre-filled from AGENTS.md and USER.md")
-    try check(await model.create(name: "Smoke: astra vs sol", description: "Which model edits better?", api: api), "create failed")
-
-    var astra = VariantDraft(name: "Astra")
-    astra.profileId = profileIDs[astraModel]
-    var sol = VariantDraft(name: "Sol, lean")
-    sol.profileId = profileIDs[solModel]
-    let skills = await MainActor.run { model.options.skills }
-    if let first = skills.first { sol.toggle(skill: first, available: skills) }
-    var saves: [VariantSaved] = []
-    for draft in [astra, sol] {
-        guard let saved = await model.save(draft, api: api) else {
-            throw APIError(message: "experiments: saving \(draft.name) failed: \(await MainActor.run { model.error ?? "" })")
-        }
-        try check(saved.created, "\(draft.name) was not created")
-        saves.append(saved)
-    }
-    guard let leanDelta = saves[1].deltas.first(where: { $0.variantId == saves[0].variant.id }) else {
-        throw APIError(message: "experiments: no delta against the other Variant")
-    }
-    try check(Set(saves[0].variant.spec.skills) == Set(skills), "untouched Variant lost skills")
-    try check(Set(saves[1].variant.spec.skills) == Set(skills.dropFirst()), "lean Variant did not remove exactly the selected skill")
-    if !skills.isEmpty {
-        let reduction = saves[1].variant.tokens.skillIndex - saves[0].variant.tokens.skillIndex
-        try check(reduction < 0 && leanDelta.tokens.skillIndex == reduction,
-                  "dropping a skill did not report the smaller skill index against the other Variant")
-    }
-    print("smoke: experiments variants saved (sol vs astra \(TokenDelta.signed(leanDelta.tokens.total)) tokens)")
+    let astra = ExperimentModel(profileId: profileIDs[astraModel] ?? "", model: astraModel)
+    let sol = ExperimentModel(profileId: profileIDs[solModel] ?? "", model: solModel)
+    let draft = ExperimentDraft(name: "Smoke: astra vs sol", description: "Which model edits better?", models: [astra, sol])
+    try check(draft.validationError == nil, "draft invalid: \(draft.validationError ?? "")")
+    try check(await model.create(draft, api: api), "create failed: \(await MainActor.run { model.error ?? "" })")
+    let listed = await MainActor.run { model.view?.models }
+    try check(listed == [astra, sol], "Experiment lists \(listed?.map(\.model) ?? [])")
 
     await model.run(input: "Edit the project", projectID: project.id, repeats: 1, api: api)
     try check(await MainActor.run { model.running != nil }, "run not queued: \(await MainActor.run { model.error ?? "" })")
     try check(await model.waitForRun(timeout: .seconds(60)), "Trials did not finish")
     let running = await MainActor.run { model.running }
     try check(running?.trials.allSatisfy { $0.status == .completed } == true, "Trials: \(running?.trials.map(\.status.label) ?? [])")
+    try check(Set(running?.trials.map(\.epochId) ?? []).count == 1, "the Trials ran different Epochs")
     await model.loadSelected(api: api)
 
     guard let input = await MainActor.run(body: { model.results?.inputs.first }) else {
         throw APIError(message: "experiments: no results")
     }
-    let byVariant = { (id: String) in input.trials.first { $0.trial.variantId == id } }
-    guard let astraTrial = byVariant(saves[0].variant.id), let solTrial = byVariant(saves[1].variant.id) else {
-        throw APIError(message: "experiments: a Variant has no Trial")
+    try check(input.models.map(\.model) == [astraModel, solModel], "result columns \(input.models.map(\.model))")
+    let byModel = { (name: String) in input.trials.first { $0.trial.model == name } }
+    guard let astraTrial = byModel(astraModel), let solTrial = byModel(solModel) else {
+        throw APIError(message: "experiments: a model has no Trial")
     }
     try check(astraTrial.diff?.files.map(\.path) == ["README.md"], "astra diff \(astraTrial.diff?.files.map(\.path) ?? [])")
     try check(solTrial.diff?.files.map(\.path) == ["notes.md"], "sol diff \(solTrial.diff?.files.map(\.path) ?? [])")
     try check(solTrial.figures.toolCalls == 1, "sol figures \(solTrial.figures.toolCalls) tool calls")
-
-    await MainActor.run {
-        model.updateVerdict(input.id) { state in
-            state.pickWinner(solTrial.trial)
-            state.toggleRejected(astraTrial.trial.id)
-            state.note = "Sol leaves the README alone"
-        }
-    }
-    guard let verdict = await model.saveVerdict(input.id, api: api) else {
-        throw APIError(message: "experiments: verdict failed: \(await MainActor.run { model.error ?? "" })")
-    }
-    try check(verdict.offer?.trialId == solTrial.id, "offer is for \(verdict.offer?.trialId ?? "nothing")")
-    try check(verdict.verdict.rejectedTrialIds == [astraTrial.id], "rejected \(verdict.verdict.rejectedTrialIds)")
-    let stored = await MainActor.run { model.results?.inputs.first?.verdict }
-    try check(stored?.winnerVariantId == saves[1].variant.id, "results do not show the verdict")
+    let summary = await MainActor.run { model.results?.models.map(\.model) }
+    try check(summary == [astraModel, solModel], "model summary \(summary ?? [])")
+    print("smoke: experiments compared \(input.models.count) models")
 
     guard let report = await model.apply(trialID: solTrial.id, api: api) else {
         throw APIError(message: "experiments: apply failed: \(await MainActor.run { model.error ?? "" })")
@@ -109,8 +75,8 @@ func experimentsRoundTrip(_ api: APIClient) async throws {
     try check(report.applied == ["notes.md"] && report.conflicts.isEmpty, "apply report \(report)")
     try check(notes == "Sol notes\n", "notes.md is \(notes ?? "missing")")
     let readme = try String(contentsOf: folder.appendingPathComponent("README.md"), encoding: .utf8)
-    try check(readme == "base\n", "the losing side touched README.md")
-    print("smoke: experiments verdict recorded and winner applied (\(report.applied.joined(separator: ", ")))")
+    try check(readme == "base\n", "the other Trial touched README.md")
+    print("smoke: experiments applied one side (\(report.applied.joined(separator: ", ")))")
 
     if let home = ProcessInfo.processInfo.environment["RUSHDINO_HOME"] {
         let experimentID = input.input.experimentId

@@ -14,33 +14,26 @@ extension APIClient {
         try await get("/api/experiments", as: ExperimentList.self).items
     }
 
-    public func createExperiment(name: String, description: String = "") async throws -> Experiment {
-        try await decode("POST", "/api/experiments", body: .object([
-            "name": .string(name), "description": .string(description),
-        ]))
+    public func createExperiment(_ draft: ExperimentDraft) async throws -> ExperimentView {
+        try await decode("POST", "/api/experiments", body: draft.body)
     }
 
     public func getExperiment(_ id: String) async throws -> ExperimentView {
         try await get(Self.experimentPath(id))
     }
 
+    /// Replaces the models later Trials run; finished Trials keep theirs.
+    public func setExperimentModels(_ id: String, models: [ExperimentModel]) async throws -> ExperimentView {
+        try await decode("PUT", Self.experimentPath(id, "/models"), body: .object([
+            "models": .array(models.map(\.body)),
+        ]))
+    }
+
     public func archiveExperiment(_ id: String) async throws {
         try await send("POST", Self.experimentPath(id, "/archive"))
     }
 
-    /// Replaces the draft's unused Variant, or adds a new one.
-    public func saveVariant(experimentID: String, _ draft: VariantDraft) async throws -> VariantSaved {
-        if let replacing = draft.replacing {
-            return try await decode("PUT", Self.experimentPath(experimentID, "/variants/\(Self.pathSegment(replacing))"), body: draft.body)
-        }
-        return try await decode("POST", Self.experimentPath(experimentID, "/variants"), body: draft.body)
-    }
-
-    public func archiveVariant(experimentID: String, variantID: String) async throws {
-        try await send("POST", Self.experimentPath(experimentID, "/variants/\(Self.pathSegment(variantID))/archive"))
-    }
-
-    /// Queues `input` against the Experiment's active Variants.
+    /// Queues `input` once per model and repeat.
     public func runTrials(
         experimentID: String, input: String, projectID: String?, repeats: Int?
     ) async throws -> TrialsResponse {
@@ -62,25 +55,8 @@ extension APIClient {
         try await get(Self.experimentPath(id, "/results"))
     }
 
-    public func saveVerdict(experimentID: String, inputID: String, _ state: VerdictState) async throws -> VerdictSaved {
-        try await decode("PUT", Self.experimentPath(experimentID, "/inputs/\(Self.pathSegment(inputID))/verdict"), body: state.body)
-    }
-
-    public func judgeInput(experimentID: String, inputID: String) async throws -> Judgement {
-        try await decode("POST", Self.experimentPath(experimentID, "/inputs/\(Self.pathSegment(inputID))/judgements"), body: .object([:]))
-    }
-
     /// Applies the Trial's diff to its Project folder; conflicts are left untouched.
     public func applyTrial(experimentID: String, trialID: String) async throws -> ApplyReport {
         try await decode("POST", Self.experimentPath(experimentID, "/trials/\(Self.pathSegment(trialID))/apply"))
-    }
-
-    public func promoteVariant(experimentID: String, variantID: String) async throws -> Promotion {
-        try await decode("POST", Self.experimentPath(experimentID, "/variants/\(Self.pathSegment(variantID))/promote"))
-    }
-
-    /// `approve`, `reject` or `revert`.
-    public func decidePromotion(_ id: String, _ action: String) async throws -> Promotion {
-        try await decode("POST", "/api/promotions/\(Self.pathSegment(id))/\(action)")
     }
 }
