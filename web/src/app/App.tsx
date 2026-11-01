@@ -63,6 +63,11 @@ const StudioPage = lazy(() =>
     default: module.StudioPage,
   })),
 );
+const BrainPage = lazy(() =>
+  import("../features/brain/BrainPage").then((module) => ({
+    default: module.BrainPage,
+  })),
+);
 const SettingsPage = lazy(() =>
   import("../features/settings/SettingsPage").then((module) => ({
     default: module.SettingsPage,
@@ -103,6 +108,8 @@ export function App() {
         <Route path="agents/:id" element={<AgentPage />} />
         <Route path="studios" element={<StudiosPage />} />
         <Route path="studios/:id" element={<StudioPage />} />
+        <Route path="brain" element={<Navigate to="/brain/memory" replace />} />
+        <Route path="brain/:tab" element={<BrainPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/chat" replace />} />
       </Route>

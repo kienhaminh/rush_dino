@@ -29,6 +29,7 @@ export function QuickNavigation({
       to: "/agents?view=activity",
     },
     { label: "Studios", detail: "Agent-built apps", to: "/studios" },
+    { label: "Brain", detail: "Memory, knowledge, skills", to: "/brain" },
     { label: "General", detail: "Settings", to: "/settings" },
     {
       label: "Providers",
