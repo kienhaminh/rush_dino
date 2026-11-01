@@ -4,17 +4,14 @@
 //! - `POST /api/experiments/:id/stop` returns once every Trial has ended;
 //! - the in-flight and queued Trials end `stopped` with `operator_stopped`,
 //!   the finished one keeps its output and diff;
-//! - the stopped Trial's copy and home are gone, its trace is closed, and
-//!   its in-flight call is settled rather than left reserved;
-//! - `/api/limits/today` reports the `experiment` cap next to the global one.
+//! - the stopped Trial's copy and home are gone and its trace is closed.
 //!
-//! Writes the Trials and the cap entry to `$CARGO_TARGET_TMPDIR/experiment_stop.json`.
+//! Writes the Trials to `$CARGO_TARGET_TMPDIR/experiment_stop.json`.
 //!
 //! Failure modes this guards:
 //! - stop aborts the task and leaves copies, Trial homes or running spans;
 //! - stop deletes the finished Trial's diff artifact;
-//! - a queued Trial starts after the stop;
-//! - the app cannot show spend against the experiment cap.
+//! - a queued Trial starts after the stop.
 use crate::{
     experiment_trials::{profile, secret, send},
     support::{
@@ -37,9 +34,10 @@ use serde_json::{json, Value};
 
 const FAST: &str = "gpt-6-quick";
 const SLOW: &str = "gpt-6-glacial";
+const FROZEN: &str = "gpt-6-frozen";
 
 async fn completions(Json(body): Json<Value>) -> String {
-    if body["model"] == SLOW {
+    if body["model"] == SLOW || body["model"] == FROZEN {
         tokio::time::sleep(Duration::from_secs(60)).await;
     }
     let chunk = json!({
@@ -65,11 +63,11 @@ async fn trials(app: &Router, experiment: &str, input: &str) -> Vec<Value> {
     view["trials"].as_array().unwrap().clone()
 }
 
-fn of<'a>(trials: &'a [Value], variant: &str) -> &'a Value {
+fn of<'a>(trials: &'a [Value], model: &str) -> &'a Value {
     trials
         .iter()
-        .find(|t| t["variantId"] == variant)
-        .expect("trial of variant")
+        .find(|t| t["model"] == model)
+        .expect("trial of model")
 }
 
 #[tokio::test]
@@ -86,8 +84,8 @@ async fn stop_ends_running_and_queued_trials() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("default config");
-    config.profiles = vec![profile("fast", FAST, &base), profile("slow", SLOW, &base)];
-    config.default_profile_id = Some("fast".to_owned());
+    config.profiles = vec![profile("fast", &base), profile("slow", &base)];
+    config.chat_model_choice = Some(crate::support::chat_on("fast", FAST));
     config.knowledge_graph.enabled = false;
     config.experiments.max_parallel = 1;
     let mut credentials = CredentialsConfig::default();
@@ -105,34 +103,20 @@ async fn stop_ends_running_and_queued_trials() {
     )
     .await;
     let project_id = created["id"].as_str().unwrap().to_owned();
-    let (_, experiment) = send(
+    let (status, experiment) = send(
         &app,
         Method::POST,
         "/api/experiments",
-        json!({"name": "Stop"}),
+        json!({"name": "Stop", "models": [
+            {"profileId": "fast", "model": FAST},
+            {"profileId": "slow", "model": SLOW},
+            {"profileId": "slow", "model": FROZEN},
+        ]}),
     )
     .await;
+    assert_eq!(status, StatusCode::CREATED, "{experiment}");
     let exp = experiment["id"].as_str().unwrap().to_owned();
-    let mut variants = Vec::new();
-    for (name, spec) in [
-        ("Fast", json!({"profileId": "fast"})),
-        ("Slow", json!({"profileId": "slow"})),
-        (
-            "Slow, tight",
-            json!({"profileId": "slow", "compaction": {"threshold": 0.6}}),
-        ),
-    ] {
-        let (status, saved) = send(
-            &app,
-            Method::POST,
-            &format!("/api/experiments/{exp}/variants"),
-            json!({"name": name, "spec": spec}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CREATED, "{saved}");
-        variants.push(saved["variant"]["id"].as_str().unwrap().to_owned());
-    }
-    let (fast, slow, queued) = (&variants[0], &variants[1], &variants[2]);
+    let (fast, slow, queued) = (FAST, SLOW, FROZEN);
 
     let (status, run) = send(
         &app,
@@ -168,8 +152,8 @@ async fn stop_ends_running_and_queued_trials() {
     );
 
     let after = trials(&app, &exp, &input).await;
-    for variant in [slow, queued] {
-        let trial = of(&after, variant);
+    for model in [slow, queued] {
+        let trial = of(&after, model);
         assert_eq!(trial["status"], "stopped", "{trial}");
         assert_eq!(trial["error"], "operator_stopped", "{trial}");
     }
@@ -207,30 +191,8 @@ async fn stop_ends_running_and_queued_trials() {
     })
     .await;
 
-    wait_until("the stopped call's reservation to settle", || async {
-        let reserved: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM spend_ledger WHERE status = 'reserved'")
-                .fetch_one(&pool)
-                .await
-                .expect("reserved count");
-        (reserved == 0).then_some(())
-    })
-    .await;
-    let (status, limits) = send(&app, Method::GET, "/api/limits/today", Value::Null).await;
-    assert_eq!(status, StatusCode::OK, "{limits}");
-    assert_eq!(limits["caps"][0]["scope"], "global", "{limits}");
-    let cap = limits["caps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["scope"] == "experiment")
-        .cloned()
-        .expect("experiment cap");
-    assert_eq!(cap["capUsd"], 5.0, "{cap}");
-    assert_eq!(cap["capTokens"], 2_000_000, "{cap}");
-
     write_artifact(
         "experiment_stop.json",
-        &json!({"trials": after, "rootStatus": root_status, "experimentCap": cap}),
+        &json!({"trials": after, "rootStatus": root_status}),
     );
 }

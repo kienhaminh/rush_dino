@@ -1,7 +1,5 @@
 use std::future::Future;
 
-use crate::spend::Origin;
-
 /// Why a provider call was made; recorded on every `llm_call` span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
@@ -11,14 +9,18 @@ pub enum Purpose {
     Compaction,
     KgExtraction,
     WebFetch,
-    PlanNode,
+    WorkflowNode,
     Verifier,
     Delegation,
     AgentTurn,
     Cron,
     Inbox,
-    TrialJudge,
     Drift,
+    Dreaming,
+    RunTitle,
+    WorkflowReport,
+    TurnAck,
+    TaskPlanning,
 }
 
 impl Purpose {
@@ -30,14 +32,18 @@ impl Purpose {
             Self::Compaction => "compaction",
             Self::KgExtraction => "kg_extraction",
             Self::WebFetch => "web_fetch",
-            Self::PlanNode => "plan_node",
+            Self::WorkflowNode => "workflow_node",
             Self::Verifier => "verifier",
             Self::Delegation => "delegation",
             Self::AgentTurn => "agent_turn",
             Self::Cron => "cron",
             Self::Inbox => "inbox",
-            Self::TrialJudge => "trial_judge",
             Self::Drift => "drift",
+            Self::Dreaming => "dreaming",
+            Self::RunTitle => "run_title",
+            Self::WorkflowReport => "workflow_report",
+            Self::TurnAck => "turn_ack",
+            Self::TaskPlanning => "task_planning",
         }
     }
 
@@ -49,20 +55,12 @@ impl Purpose {
                 | Self::Compaction
                 | Self::KgExtraction
                 | Self::WebFetch
-                | Self::TrialJudge
+                | Self::Dreaming
+                | Self::RunTitle
+                | Self::WorkflowReport
+                | Self::TurnAck
+                | Self::TaskPlanning
         )
-    }
-
-    fn of_origin(origin: Origin) -> Self {
-        match origin {
-            Origin::Delegation => Self::Delegation,
-            Origin::Cron => Self::Cron,
-            Origin::Inbox => Self::Inbox,
-            Origin::PlanNode => Self::PlanNode,
-            Origin::Interactive | Origin::Background | Origin::Experiment | Origin::Task => {
-                Self::Chat
-            }
-        }
     }
 }
 
@@ -71,8 +69,8 @@ tokio::task_local! {
 }
 
 /// Sets the purpose of the ReAct loop (or single call) running inside `future`.
-pub async fn within<F: Future>(purpose: Purpose, future: F) -> F::Output {
-    LOOP.scope(purpose, future).await
+pub fn within<F: Future>(purpose: Purpose, future: F) -> impl Future<Output = F::Output> {
+    LOOP.scope(purpose, future)
 }
 
 pub fn current() -> Option<Purpose> {
@@ -81,9 +79,7 @@ pub fn current() -> Option<Purpose> {
 
 /// Purpose of a ReAct loop iteration: a chat's first call is `chat`, later ones `tool_loop`.
 pub fn of_iteration(iteration: usize) -> Purpose {
-    let purpose = current()
-        .or_else(|| crate::spend::current().map(|scope| Purpose::of_origin(scope.origin())))
-        .unwrap_or(Purpose::Chat);
+    let purpose = current().unwrap_or(Purpose::Chat);
     match purpose {
         Purpose::Chat if iteration > 0 => Purpose::ToolLoop,
         purpose => purpose,

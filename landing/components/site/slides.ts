@@ -7,7 +7,7 @@ export const SLIDES: SlideMeta[] = [
     narration: [
       "Hi, I'm Rex. In RushDino, I'm your assistant.",
       "This is the app. Ask for something and the herd gets to work.",
-      "Anything important waits for your OK. You'll try that in a moment.",
+      "When a choice is yours, I ask you in the chat. You'll see that in a moment.",
     ],
   },
   {
@@ -21,11 +21,11 @@ export const SLIDES: SlideMeta[] = [
   },
   {
     id: "workflows",
-    label: "Plans",
+    label: "Workflows",
     narration: [
-      "Give me a goal and I'll start with a first step. The Plan grows as we learn more.",
+      "Give me a goal and I'll start with a first step. The Workflow grows as we learn more.",
       "When the team finds something new, it adds steps. Watch Ptera do it.",
-      "Before the site changes, I ask. Go ahead, approve or deny it.",
+      "Before the site changes, I ask you. Go ahead and answer.",
     ],
   },
   {
@@ -34,7 +34,7 @@ export const SLIDES: SlideMeta[] = [
     narration: [
       "Some jobs should go the same way every time. Describe the steps and I'll write a Playbook.",
       "Steps and checks always run in order. The team plans the details inside each one.",
-      "It runs every Friday and asks before posting. Try approving it.",
+      "It runs every Friday and asks before posting. Try answering it.",
     ],
   },
   {
@@ -59,8 +59,8 @@ export const SLIDES: SlideMeta[] = [
     label: "Tokens",
     narration: [
       "I reuse what I've already read, so each task needs fewer tokens.",
-      "Long chats get trimmed down so they don't eat your budget.",
-      "And a daily cap stops spending where you set it.",
+      "Long chats get trimmed down so they don't keep growing.",
+      "And every call logs what it cost, so you can see where it went.",
     ],
   },
   {
@@ -84,8 +84,8 @@ export const SLIDES: SlideMeta[] = [
     id: "safety",
     label: "Safety",
     narration: [
-      "I ask before anything risky. Try approving or denying one.",
-      "One switch pauses every plan and automation at once.",
+      "I check every command before it runs, and risky ones wait for you. Try one.",
+      "One switch pauses every Workflow and automation at once.",
       "Experiments run in a sandbox, away from your real files.",
     ],
   },

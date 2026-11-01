@@ -1,0 +1,4 @@
+# Gitignored files scripts/worktree/create.sh (and Claude Code) copy into new worktrees.
+.cargo/config.toml
+.env
+.env.*

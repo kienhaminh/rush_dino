@@ -39,10 +39,9 @@ async fn brain_memory_and_fact_management_e2e() {
         name: "Offline Ollama".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
-    let app = support::create_test_app(home.path(), vec![profile]).await;
+    let app = support::create_test_app(home.path(), vec![profile], "llama3.2").await;
 
     let (status, saved) = send(
         &app,
@@ -53,6 +52,18 @@ async fn brain_memory_and_fact_management_e2e() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(saved["content"], "# Preferences\nConcise answers\n");
+    let (status, refused) = send(
+        &app,
+        Method::PATCH,
+        "/api/system/soul-memory/file",
+        json!({"filename": "IDENTITY.md", "content": "x".repeat(2_001)}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused.to_string().contains("the limit is 2000"),
+        "{refused}"
+    );
 
     let note_path = "/api/system/soul-memory/daily/2024-02-29";
     let (status, note) = send(

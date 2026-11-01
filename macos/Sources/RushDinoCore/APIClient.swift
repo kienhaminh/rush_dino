@@ -70,17 +70,77 @@ public final class APIClient: Sendable {
         try await get("/api/conversations/\(Self.pathSegment(conversationID))")
     }
 
-    public func getPlans() async throws -> PlanListResponse {
-        try await get("/api/plans")
+    public func getPanelState(conversationID: String, messageID: String, panelID: String) async throws -> PanelStateResponse {
+        try await get(panelPath(conversationID: conversationID, messageID: messageID, panelID: panelID) + "/state")
     }
 
-    public func getPlan(_ planID: String) async throws -> PlanDetail {
-        try await get("/api/plans/\(Self.pathSegment(planID))")
+    public func savePanelState(
+        conversationID: String,
+        messageID: String,
+        panelID: String,
+        sourceHash: String,
+        expectedVersion: Int,
+        values: PanelState
+    ) async throws -> PanelStateResponse {
+        let body = try JSONEncoder().encode(PanelStateSaveRequest(
+            sourceHash: sourceHash, expectedVersion: expectedVersion, values: values
+        ))
+        let data = try await request(
+            "PUT", panelPath(conversationID: conversationID, messageID: messageID, panelID: panelID) + "/state",
+            body: body
+        )
+        return try JSONDecoder().decode(PanelStateResponse.self, from: data)
     }
 
-    public func sendPlanCommand(_ planID: String, command: PlanCommandRequest) async throws {
+    public func performPanelAction(
+        conversationID: String,
+        messageID: String,
+        panelID: String,
+        sourceHash: String,
+        actionID: String
+    ) async throws -> PanelActionResponse {
+        let body = try JSONEncoder().encode(PanelActionRequest(sourceHash: sourceHash, actionId: actionID))
+        let data = try await request(
+            "POST", panelPath(conversationID: conversationID, messageID: messageID, panelID: panelID) + "/actions",
+            body: body
+        )
+        return try JSONDecoder().decode(PanelActionResponse.self, from: data)
+    }
+
+    private func panelPath(conversationID: String, messageID: String, panelID: String) -> String {
+        "/api/conversations/\(Self.pathSegment(conversationID))/messages/\(Self.pathSegment(messageID))"
+            + "/panels/\(Self.pathSegment(panelID))"
+    }
+
+    public func getWorkflows() async throws -> WorkflowListResponse {
+        try await get("/api/workflows")
+    }
+
+    public func getWorkflow(_ workflowID: String) async throws -> WorkflowDetail {
+        try await get("/api/workflows/\(Self.pathSegment(workflowID))")
+    }
+
+    public func getWorkflowTemplates(projectID: String) async throws -> WorkflowTemplateListResponse {
+        try await get("/api/workflow-templates?projectId=\(Self.pathSegment(projectID))")
+    }
+
+    /// Sends one immutable template command in the context of a Project.
+    @discardableResult
+    public func sendWorkflowTemplateCommand(
+        projectID: String,
+        action: String,
+        arguments: [String: JSONValue]
+    ) async throws -> JSONValue {
+        var body = arguments
+        body["action"] = .string(action)
+        body["commandId"] = .string(UUID().uuidString)
+        body["projectId"] = .string(projectID)
+        return try await postJSON("/api/workflow-templates/commands", body: .object(body))
+    }
+
+    public func sendWorkflowCommand(_ workflowID: String, command: WorkflowCommandRequest) async throws {
         let body = try JSONEncoder().encode(command)
-        _ = try await request("POST", "/api/plans/\(Self.pathSegment(planID))/commands", body: body)
+        _ = try await request("POST", "/api/workflows/\(Self.pathSegment(workflowID))/commands", body: body)
     }
 
     public func getMetrics(range: MetricsRange, tzOffsetMinutes: Int) async throws -> MetricsResponse {
@@ -141,12 +201,6 @@ public final class APIClient: Sendable {
         try await get("/api/projects/\(Self.pathSegment(id))")
     }
 
-    public func createProjectConversation(projectID: String, title: String? = nil) async throws -> ConversationSummary {
-        let body = try JSONEncoder().encode(CreateProjectConversationRequest(title: title))
-        let data = try await self.request("POST", "/api/projects/\(Self.pathSegment(projectID))/conversations", body: body)
-        return try JSONDecoder().decode(ConversationSummary.self, from: data)
-    }
-
     public func createProject(_ request: CreateProjectRequest) async throws -> ProjectSummary {
         let body = try JSONEncoder().encode(request)
         let data = try await self.request("POST", "/api/projects", body: body)
@@ -163,26 +217,18 @@ public final class APIClient: Sendable {
         _ = try await request("DELETE", "/api/projects/\(Self.pathSegment(id))", body: nil)
     }
 
-    public func getProjectPlans(_ id: String) async throws -> PlanListResponse {
-        try await get("/api/projects/\(Self.pathSegment(id))/plans")
-    }
-
-    public func linkProjectPlan(projectID: String, planID: String) async throws {
-        let req = LinkPlanRequest(planId: planID)
+    public func linkProjectWorkflow(projectID: String, workflowID: String) async throws {
+        let req = LinkWorkflowRequest(workflowId: workflowID)
         let body = try JSONEncoder().encode(req)
-        _ = try await request("POST", "/api/projects/\(Self.pathSegment(projectID))/plans", body: body)
+        _ = try await request("POST", "/api/projects/\(Self.pathSegment(projectID))/workflows", body: body)
     }
 
-    public func unlinkProjectPlan(projectID: String, planID: String) async throws {
+    public func unlinkProjectWorkflow(projectID: String, workflowID: String) async throws {
         _ = try await request(
             "DELETE",
-            "/api/projects/\(Self.pathSegment(projectID))/plans/\(Self.pathSegment(planID))",
+            "/api/projects/\(Self.pathSegment(projectID))/workflows/\(Self.pathSegment(workflowID))",
             body: nil
         )
-    }
-
-    public func getProjectFolders(_ id: String) async throws -> ProjectFolderListResponse {
-        try await get("/api/projects/\(Self.pathSegment(id))/folders")
     }
 
     public func addProjectFolder(projectID: String, path: String, name: String? = nil) async throws -> ProjectFolder {
@@ -221,7 +267,7 @@ public final class APIClient: Sendable {
     }
 
     public func createTodayBrainNote() async throws -> BrainMemoryFile {
-        let date = Date().formatted(.iso8601.year().month().day().dateSeparator(.dash))
+        let date = ServerDate.utcDay(Date())
         let path = "/api/system/soul-memory/daily/\(date)"
         let body = try JSONEncoder().encode(BrainFileRequest(filename: nil, content: ""))
         let data = try await request("PUT", path, body: body)
@@ -254,10 +300,6 @@ public final class APIClient: Sendable {
         return try JSONDecoder().decode(KillSwitchState.self, from: data)
     }
 
-    public func getLimitsToday() async throws -> LimitsToday {
-        try await get("/api/limits/today")
-    }
-
     public func getCronJobs() async throws -> CronJobListResponse {
         try await get("/api/cron")
     }
@@ -267,25 +309,79 @@ public final class APIClient: Sendable {
         return try JSONDecoder().decode(CronJob.self, from: data)
     }
 
+    public func getCronRuns(_ id: String, limit: Int) async throws -> [CronRun] {
+        let response: CronRunListResponse = try await get("/api/cron/\(Self.pathSegment(id))/runs?limit=\(limit)")
+        return response.items
+    }
+
+    public func pauseCronJob(_ id: String) async throws -> CronJob {
+        let data = try await request("POST", "/api/cron/\(Self.pathSegment(id))/pause", body: nil)
+        return try JSONDecoder().decode(CronJob.self, from: data)
+    }
+
+    public func runCronJob(_ id: String) async throws -> CronRunStarted {
+        let data = try await request("POST", "/api/cron/\(Self.pathSegment(id))/run", body: nil)
+        return try JSONDecoder().decode(CronRunStarted.self, from: data)
+    }
+
+    public func deleteCronJob(_ id: String) async throws {
+        _ = try await request("DELETE", "/api/cron/\(Self.pathSegment(id))", body: nil)
+    }
+
+    /// The agent's Lottie avatar file, or `nil` when it has none.
+    public func getAgentAvatar(_ id: String) async throws -> Data? {
+        do {
+            return try await request("GET", "/api/agents/\(Self.pathSegment(id))/avatar.lottie.json", body: nil)
+        } catch let error as APIError where error.statusCode == 404 {
+            return nil
+        }
+    }
+
+    /// Ids of the agents with work running now.
+    public func getWorkingAgentIDs() async throws -> Set<String> {
+        let progress = try await getJSON("/api/agents/progress?lookback_minutes=10&per_column=1")
+        let lanes = progress["lanes"]?.arrayValue ?? []
+        return Set(lanes.compactMap { lane in
+            (lane["summary"]?["nowCount"]?.intValue ?? 0) > 0 ? lane["agentId"]?.stringValue : nil
+        })
+    }
+
     public func resumeAgent(_ id: String) async throws -> AgentSummary {
         let data = try await request("POST", "/api/agents/\(Self.pathSegment(id))/resume", body: nil)
         return try JSONDecoder().decode(AgentSummary.self, from: data)
     }
 
-    /// Sets or clears (`nil`) both per-Project cap overrides.
-    public func setProjectCaps(_ id: String, dailyUsdCap: Double?, dailyTokensCap: Int?) async throws -> ProjectSummary {
-        let body: JSONValue = .object([
-            "dailyUsdCap": dailyUsdCap.map { .number($0) } ?? .null,
-            "dailyTokensCap": dailyTokensCap.map { .number(Double($0)) } ?? .null,
-        ])
-        let data = try await request("PATCH", "/api/projects/\(Self.pathSegment(id))", body: try JSONEncoder().encode(body))
-        return try JSONDecoder().decode(ProjectSummary.self, from: data)
+    public func getStudios() async throws -> StudioListResponse {
+        try await get("/api/studios")
     }
 
-    public func refreshEpoch(conversationID: String) async throws -> EpochRefresh {
-        let path = "/api/conversations/\(Self.pathSegment(conversationID))/epoch/refresh"
-        let data = try await request("POST", path, body: Data("{}".utf8))
-        return try JSONDecoder().decode(EpochRefresh.self, from: data)
+    public func getStudio(_ id: String) async throws -> StudioDetail {
+        try await get("/api/studios/\(Self.pathSegment(id))")
+    }
+
+    public func decideStudioRevision(_ id: String, revision: Int, decision: StudioDecision) async throws {
+        _ = try await send(
+            "POST", "/api/studios/\(Self.pathSegment(id))/revisions/\(revision)/decision",
+            body: .object(["decision": .string(decision.rawValue)])
+        )
+    }
+
+    public func activateStudioRevision(_ id: String, revision: Int) async throws {
+        _ = try await send("POST", "/api/studios/\(Self.pathSegment(id))/revisions/\(revision)/activate", body: .object([:]))
+    }
+
+    public func deleteStudio(_ id: String) async throws {
+        _ = try await request("DELETE", "/api/studios/\(Self.pathSegment(id))", body: nil)
+    }
+
+    /// One file of a ready revision with the policy the frame must apply.
+    public func getStudioFile(_ address: StudioAddress) async throws -> StudioFile {
+        let (data, response) = try await exchange("GET", address.apiPath, body: nil)
+        return StudioFile(
+            bytes: data,
+            contentType: response.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream",
+            contentSecurityPolicy: response.value(forHTTPHeaderField: StudioFile.policyHeader)
+        )
     }
 
     public static func pathSegment(_ value: String) -> String {
@@ -296,6 +392,12 @@ public final class APIClient: Sendable {
     }
 
     private func request(_ method: String, _ path: String, body: Data?, timeout: TimeInterval = 30) async throws -> Data {
+        try await exchange(method, path, body: body, timeout: timeout).0
+    }
+
+    private func exchange(
+        _ method: String, _ path: String, body: Data?, timeout: TimeInterval = 30
+    ) async throws -> (Data, HTTPURLResponse) {
         guard let url = URL(string: baseURL + path) else {
             throw APIError(message: "Invalid URL \(baseURL)\(path)")
         }
@@ -311,8 +413,9 @@ public final class APIClient: Sendable {
             forHTTPHeaderField: "Authorization"
         )
         let (data, response) = try await session.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else {
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        guard let http, (200..<300).contains(status) else {
             // Response bodies can contain provider, workspace, or user data;
             // only command errors and a refused workspace keep their message.
             let parsed = JSONValue.parse(data)
@@ -325,6 +428,17 @@ public final class APIClient: Sendable {
                 : "Server returned HTTP \(status)"
             throw APIError(message: message, statusCode: status, code: code)
         }
-        return data
+        return (data, http)
     }
+}
+
+private struct PanelStateSaveRequest: Encodable {
+    let sourceHash: String
+    let expectedVersion: Int
+    let values: PanelState
+}
+
+private struct PanelActionRequest: Encodable {
+    let sourceHash: String
+    let actionId: String
 }

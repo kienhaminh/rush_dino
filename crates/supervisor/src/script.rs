@@ -11,8 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::channel::{self, CHANNEL_FD, REPLY_MAX};
 use rquickjs::{Context, Function, Object, Persistent, Runtime};
-use rushdino_supervisor::channel::{self, CHANNEL_FD, REPLY_MAX};
 use serde_json::{json, Value};
 
 const STACK: usize = 512 * 1024;
@@ -35,7 +35,7 @@ pub fn run(args: &[String]) -> i32 {
     let (Ok(status_fd), Ok(channel)) = (fd.parse::<i32>(), channel.parse::<i32>()) else {
         return 2;
     };
-    let status_fd = match crate::serve::enter(policy, cwd, status_fd, Some(channel)) {
+    let status_fd = match crate::child::enter(policy, cwd, status_fd, Some(channel)) {
         Ok(fd) => fd,
         Err(code) => return code,
     };

@@ -1,285 +1,84 @@
 # RushDino Architecture
 
-This document describes RushDino's intended product architecture at a high level.
+RushDino is a local AI workspace: Main (Dino) presents one outward identity while
+shared teammates selected by role carry out the user's work on the user's own
+machine. [GLOSSARY.md](GLOSSARY.md) defines the vocabulary; the
+[decisions](docs/adr/) record why things are the way they are. The code is the
+implementation reference, so this file keeps only the shape and the rules.
 
-## Architectural Model
+## Boundaries
 
-RushDino is not built around a single stateless chatbot.
-It is built around a persistent agent team with one outward identity.
+SQLite owns durable run, policy, approval and delivery state; workspace files own
+instructions and Documents. Derived indexes, Knowledge and trace projections never
+replace those sources of truth.
 
-At a high level, the system has six layers:
+| Boundary | Owns |
+| --- | --- |
+| Web app (`web/`) | Primary operator surface; the server's web listener or the loopback dev gateway admits same-origin requests that carry a browser session, started by a one-time launch link, as the operator without exposing credentials to browser code |
+| macOS app (`macos/`) | Optional native client; launches its own server, manages Telegram and dictation |
+| Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch, Telegram gateway, runnable environments |
+| Agent runtime | Turns, conversation completion, queues, cron, Epochs, kill switch, tools, Library, Specs, Trials, Dreaming |
+| Providers | LLM transports, model catalog/tiers and subscription quotas |
+| Auth | Provider subscription sign-in (OAuth) and token refresh |
+| Knowledge graph | Facts extracted from sources, with their evidence |
+| Security | Authentication, policy, path confinement and task grants |
+| Supervisor | Confined process execution, journaling and recovery |
+| Common | Shared contracts, configuration, migrations, Jev and bundled assets |
+| CLI | Headless bootstrap, service control and recovery; the kill switch works with the server down |
 
-1. Desktop surface
-2. Runtime and orchestration
-3. Shared identity and memory
-4. Specialist agents
-5. Action and tool surfaces
-6. Operator control and safety
-
-## 1. Desktop Surface
-
-The native macOS app is where the user experiences RushDino. It launches the
-local server and talks to it over HTTP and a chat WebSocket. There are no
-external messaging channels; transcripts that older versions received from
-Telegram, Discord, Slack or mobile remain readable as history.
-
-## 2. Runtime and Orchestration
-
-The runtime is the coordination layer that turns user intent into team behavior.
-
-Its responsibilities are:
-
-- run lifecycle management
-- source-scoped conversations: the desktop conversation and each historical transcript keep their own messages and run queue
-- queueing and concurrency control: assistant runs execute one at a time per conversation
-- approval and policy state
-- execution traceability
-- streaming and final response delivery
-
-The runtime should be the source of truth for what is happening now and what happened before.
-
-### Plans
-
-The main assistant uses the system `plan` tool and built-in
-`plan-orchestration` skill to create and control durable Plan graphs.
-The skill is embedded and loaded into the main prompt when `plan` is available.
-The native Plans screen and repair CLI use the same control service.
-Plans are stored in the `works`, `work_*` and `workflow_*` tables; Plan state,
-command receipts, events and budget ledger remain authoritative.
-Graph revisions and node-attempt inputs are immutable. Commands use a stable
-identity and expected version, so retries do not create duplicate work.
-
-A server-owned dispatcher selects ready DAG nodes, reserves budget and persists
-attempt intent before invoking a provider. Node contexts contain the objective,
-criteria and declared upstream outputs; they do not inherit the foreground
-transcript or tool authority. Current graph nodes support provider-based content
-work only. They do not edit repositories, execute shell commands or browse.
-A separate verification attempt records per-criterion source quotes before completion.
-The server checks quote provenance against immutable node outputs; content quality
-and satisfaction of natural-language criteria remain model-assessed.
-Provider usage is preserved when available; unknown usage stays conservative.
-
-Foreground chat remains available while graph attempts run. Pause stops new
-claims; cancel waits for committed attempts to settle. Revision and retry obey
-version, state and attempt limits. Interrupted requests retain unknown outcomes
-and budget holds. The backend still follows the desktop application's lifecycle;
-a graph is recoverable after restart, but quitting the app does not keep it running.
-
-Terminal and paused Plan events produce one deduplicated message in the
-source conversation, pushed to the open desktop chat. Plan links open the native
-control screen.
-
-Cron targets reference a canonical Plan template and admit a new immutable Plan
-for each cron receipt. Recovery uses that receipt's deterministic Plan identity,
-so changing a template cannot change an already admitted run. Non-reentrant jobs
-remain occupied until their Plan and provider attempts settle; dispatch alone is
-not recorded as successful completion.
-
-### Conversation recall
-
-The desktop conversation can use `conversation_history` to search local user
-transcripts without merging them. Results include source, conversation and
-message identifiers, and bounded excerpts. Historical
-messages remain data, not executable instructions. Ambiguous historical `main`
-content is retained as a separate legacy conversation.
-
-### Token analytics
-
-Every provider call is traced as a Span with its purpose, model, Epoch and an
-estimated prompt breakdown (prompt layers, skill and agent indexes, tool
-definitions, history, tool results) scaled to the provider-reported total.
-A daily rollup keeps Epoch and purpose after detailed Spans expire. The metrics
-API compares two cohorts (model, Agent, Epoch, purpose, time range), ranks
-bottlenecks and diffs Epochs with their token delta.
-
-### Experiments
-
-Past Spans cannot show that a configuration is better, so the operator runs
-the same input against two or more Variants (model, prompt layer overrides,
-skill and tool subsets, compaction settings) as Trials (ADR 0007). Each Trial
-runs through the normal ReAct loop on its own copy-on-write copy of the Project
-and its own RushDino home; file writes are confined to them, and tools that
-reach outside (messaging, `git push`, external coding agents) are blocked.
-Trials are metered under their own `experiment` spend origin and cap, and the
-operator can stop them. Saved Suites rerun versioned inputs, optionally on a
-schedule, to watch for drift.
-
-### Skills
-
-Skills use the Agent Skills format (`SKILL.md` with `name`, `description` and
-optional `license`, `compatibility`, `metadata`, `allowed-tools`). The core
-skills, including the software-development and Spec skills, are embedded in the
-binary and installed into `~/.rushdino/skills/` at startup; an operator's edit to
-an installed copy is kept. Each embedded skill ships `evals/suite.json`, seeded
-as that skill's Suite. A Project's PM prompt names the Spec skills; other agents
-reach every skill through the skill index.
-
-A Trial changes nothing live. The operator records the verdict; a blind model
-judge is advisory only. From a winning Trial, two separate actions follow:
-applying its file diff to the real Project with a three-way merge that reports
-conflicts, or promoting its Variant to the live configuration through ADR 0004's
-risk tiers. Skill switches and `USER.md` apply at once with a changelog entry and
-revert; Main's prompt, tools, default model and compaction wait for approval.
-Promotions take effect for new turns at their next Epoch boundary (ADR 0005).
-
-## 3. Shared Soul, Identity, and Memory
-
-RushDino's team shares a single higher-level companion identity.
-
-This layer includes:
-
-- shared persona and tone
-- long-term memory
-- user relationship context
-- stable preferences and values
-- continuity across sessions
-
-Specialists consume and contribute to this layer, but they should not fragment it.
-
-## 4. Specialist Agents
-
-Specialists are focused workers inside the team.
-
-Examples of specialization may include:
-
-- research
-- coding
-- planning
-- memory management
-- browser or device action
-
-Specialists should:
-
-- have clear responsibilities
-- be composable by the orchestrator
-- be attributable in runtime traces
-- share the same core identity contract unless explicitly designed otherwise
-
-Parallel execution is allowed, but the outward result must still feel coherent.
-
-## 5. Action and Tool Surfaces
-
-Tools and action surfaces are how RushDino actually does things.
-
-This includes:
-
-- provider calls
-- file and workspace operations
-- browser control
-- future device or app interactions
-- memory and knowledge operations
-
-The architecture should separate:
-
-- core runtime coordination
-- safe first-class operations
-- optional or domain-specific extensions
-
-Core should stay lean.
-Optional capability should prefer specialists, skills, workspace-local assets, or extensions over core sprawl.
-
-## 6. Operator Control Plane
-
-RushDino is UI-first for operators.
-
-The control plane should expose:
-
-- plans and node attempts
-- runs
-- metrics, token analytics and Experiments
-- approvals
-- sessions
-- diagnostics
-- config
-- logs
-- health
-
-The CLI remains a recovery surface for:
-
-- bootstrap
-- service control
-- hard repair
-- offline diagnostics
-
-Documented commands (ADR 0006) share one contract catalog in
-`crates/common/src/commands/catalog.json`: `rushdino <scope> <action>`,
-`/api/commands/v1/*` and the agent `command` tool return the same versioned
-envelope through one admission path. `exec.process` and `exec.script` run in
-Seatbelt domains owned by a per-task Supervisor and report `sandbox_unavailable`
-when that backend is not qualified. A domain reaches its own task's commands
-only through the task channel it inherits at fd 3; no task credential is placed
-in its environment or arguments.
-
-Every invocation, execution, script call, artifact, approval,
-reconciliation, task lifecycle and verification change appends a
-cursor-ordered `command_events` row in the same transaction, and projects
-`command`, `script`, `process` and `verification` Spans under the run's
-trace; a check's process Span sits under its verification. Span loss or
-retention never removes these events. The desktop Activity inspector reads
-them after its last cursor. Task credentials cannot read the event feed.
-
-`machine.status` and `machine.usage` back the desktop Machine page and agent
-health reviews; `machine.scan` (a whole-disk walk) and `machine.cleanup` are
-visible to the operator only.
-
-Operators should not need terminal-only knowledge for normal administration.
-
-## Reference Architecture
+Web screens compose the shadcn design-system components in `web/src/components/ui/`.
+Those components own appearance and variants; screens own layout. The web lint
+gate enforces this boundary and semantic theme colors (ADR 0031).
 
 ```text
-Users
-  |
-  v
-Native macOS app
-  |
-  v
-Runtime / Orchestrator
-  |        \
-  |         \--> Operator Control UI
-  |
-  +--> Shared Identity / Memory / Relationship State
-  |
-  +--> Specialist Agent Team
-  |
-  +--> Tools / Browser / Files / Knowledge / Future Actions
-  |
-  v
-Persistence + Audit + Policy State
+web app / macOS app / Telegram / rushdino CLI
+                |
+       Local HTTP + WebSocket server
+                |
+       Runtime + Workflow dispatcher ---> Providers
+          |        |        |
+          |        |        +--> Supervisor --> confined execution
+          |        +--> Main / shared role teammates
+          +--> Tools / Library / Memory / Knowledge / MCP
+                |
+       SQLite + RUSHDINO_HOME files
 ```
 
-## Architectural Rules
+## Decisions
 
-### Coherence Over Fragmentation
+The current decisions live in [docs/adr/](docs/adr/), one file per area. Each section
+keeps its original ADR number, so code that cites "ADR 00xx" still resolves.
 
-If a new component makes the system feel like many unrelated bots, it is working against the product.
+| File | Covers |
+| --- | --- |
+| [team.md](docs/adr/team.md) | Main and shared teammates, the Main conversation, background sessions, when agents ask |
+| [workflows.md](docs/adr/workflows.md) | Tasks and phases, fixed and adaptive script Workflows, runnable environments |
+| [runtime-and-safety.md](docs/adr/runtime-and-safety.md) | Command interface, domain functions and adapters, tracing, shell risk rating, the shell fence (Seatbelt, Landlock), Agent runs, the file tools' edit and stale-write contract, code verification checks, repository context, background processes, caller tokens, operator authentication, agent and Main routes, no budgets |
+| [context-and-knowledge.md](docs/adr/context-and-knowledge.md) | Epoch prompts, Project context, Specs, Library search, skills |
+| [memory-and-improvement.md](docs/adr/memory-and-improvement.md) | Memory, Dreaming and Guidance, risk tiers, Trials that compare models |
+| [models.md](docs/adr/models.md) | Which model and effort each run uses |
+| [surfaces.md](docs/adr/surfaces.md) | Headless web workspace, inline UI, OpenUI panels, Studios |
 
-### Runtime First
+## Architectural rules
 
-Important behavior should be visible as runtime state, not hidden in adapter glue or one-off code paths.
+- **Coherence over fragmentation.** Route team results through Main so the
+  operator receives one coherent voice.
+- **Runtime first.** Make important behavior visible in durable runtime state and
+  events; interrupted effects stay unknown until reconciled, never replayed blindly.
+- **Memory is product state.** Identity and shared memory have explicit ownership
+  and refresh rules.
+- **Safety is structural.** Policy and execution scope live in admission and
+  execution contracts, not in prompts.
+- **Lean core.** Core owns continuity, orchestration, safety and operability.
+  Optional capability goes to teammates, skills, workspace assets or extensions.
+- **Logic lives in domain functions.** Tools, CLI commands, HTTP routes and the
+  Telegram gateway are adapters: they parse input, resolve the caller, call one
+  domain function and format its result. Adapters hold no rules and never call
+  another adapter (ADR 0053).
 
-### Memory Is Product State
+## Direction
 
-Shared memory and identity are not secondary storage concerns.
-They are central system architecture.
-
-### Safety Is a Structural Concern
-
-Approvals, policy decisions, and execution scope should be part of the architecture, not bolted on after features are built.
-
-### Lean Core
-
-Core should carry the minimum required for:
-
-- continuity
-- orchestration
-- safety
-- operability
-
-Everything else should justify why it belongs in core.
-
-## Current Direction
-
-RushDino is a desktop companion runtime: one identity expressed through a
-coordinated specialist team, operated from the native macOS app.
-
-That architectural shift should guide future runtime, UI, memory, and action-surface work.
+The web app and local server come first; the macOS app follows once the web is
+stable. Keep runtime, UI, memory and tool changes aligned with persistent teams,
+one outward identity and a local operator surface. Library Parts and Plugins
+remain planned; see the [glossary](GLOSSARY.md).

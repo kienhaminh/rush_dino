@@ -14,7 +14,8 @@
 //! - a restart overwrites an operator's edit, or does not restore a deleted file;
 //! - a skill ships no Suite, a restart duplicates Suites or versions, or
 //!   changed inputs get no new version;
-//! - a Suite fixture names a tool a Trial runs live, so it is never used;
+//! - a Suite fixture names a tool a Trial runs live, so it is never used, or a tool no agent
+//!   holds (stand in for a `rushdino` command with a CLI fixture instead);
 //! - a Project's PM is not pointed at the spec skills, or Main is;
 //! - a built-in skill can be overwritten through the API.
 use std::collections::BTreeSet;
@@ -34,7 +35,8 @@ const SPEC_SKILLS: [&str; 6] = [
     "project-glossary",
     "spec-verification",
 ];
-const GENERAL_SKILLS: [&str; 11] = [
+const GENERAL_SKILLS: [&str; 14] = [
+    "setup-project-docs",
     "implement",
     "testing",
     "diagnosing-bugs",
@@ -46,9 +48,11 @@ const GENERAL_SKILLS: [&str; 11] = [
     "handoff",
     "retro",
     "writing",
+    "image-generator",
+    "avatar",
 ];
 /// Tools a Trial runs for real; a fixture for one of them is never returned.
-const TRIAL_LIVE_TOOLS: [&str; 15] = [
+const TRIAL_LIVE_TOOLS: [&str; 17] = [
     "write",
     "edit",
     "glob",
@@ -64,7 +68,11 @@ const TRIAL_LIVE_TOOLS: [&str; 15] = [
     "memory_search",
     "cron_list",
     "cron_manage",
+    "skill_search",
+    "skill_load",
 ];
+/// Basic tools a Trial blocks, the only ones a tool fixture can stand in for.
+const TRIAL_FIXTURE_TOOLS: [&str; 2] = ["request_user_input", "delegate"];
 const LEGACY: &str = "---\nname: release-notes\ndescription: Write release notes from merged changes.\n\
 tools: read, grep\ncategory: writing\ntags: release, notes\n---\n\n# Release notes\n\nList the changes.\n";
 
@@ -82,14 +90,29 @@ fn sha(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
-async fn system_prompt(h: &ToolHarness, conversation: &str) -> String {
-    h.tool(conversation, "library_search", json!({"query": "login"}))
+fn turn_context(request: &Value) -> String {
+    request["messages"]
+        .as_array()
+        .expect("provider messages")
+        .iter()
+        .filter(|message| {
+            message["role"] == "system"
+                || message["role"] == "developer"
+                || (message["role"] == "user"
+                    && message["content"].as_str().is_some_and(|content| {
+                        content.contains("## Project\n") || content.contains("# Project context")
+                    }))
+        })
+        .filter_map(|message| message["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+async fn system_prompt(h: &ToolHarness, project_pm: &str) -> String {
+    let (_, request) = h
+        .tool_request(project_pm, "library_search", json!({"query": "login"}))
         .await;
-    let requests = h.requests.lock().unwrap();
-    requests.last().expect("request")["messages"][0]["content"]
-        .as_str()
-        .expect("system prompt")
-        .to_owned()
+    turn_context(&request)
 }
 
 async fn skill_suites(h: &ToolHarness) -> Vec<Value> {
@@ -234,6 +257,46 @@ async fn bundled_skills_install_with_suites_and_guide_the_pm() {
         Some("conversation_history")
     );
 
+    // A skill lists the teammates that have it, and its Suite when it ships one.
+    let (status, teammate) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/agents",
+            Some(json!({"name": "note taker", "description": "Takes notes",
+                        "systemPrompt": "You take notes.", "skills": "standup, testing"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{teammate}");
+    let listed = h.api.get("/api/skills").await;
+    let skill = |name: &str| {
+        listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == name)
+            .cloned()
+            .unwrap()
+    };
+    let taker = json!([{"id": "note-taker", "name": "Note Taker"}]);
+    assert_eq!(skill("standup")["usedBy"], taker);
+    assert_eq!(skill("testing")["usedBy"], taker);
+    assert_eq!(skill("handoff")["usedBy"], json!([]));
+    assert!(
+        skill("standup")["evals"].is_null(),
+        "an operator's skill has no Suite"
+    );
+    let testing_evals = skill("testing")["evals"].clone();
+    assert!(
+        testing_evals["inputs"].as_u64().unwrap() >= 1,
+        "{testing_evals}"
+    );
+    assert!(testing_evals["lastRun"].is_null(), "{testing_evals}");
+    evidence.record(
+        "skills.used_by_and_evals",
+        json!({"standup": skill("standup"), "testing": skill("testing")}),
+    );
+
     // Each bundled skill ships one Suite whose fixtures reach blocked tools.
     let suites = skill_suites(&h).await;
     evidence.record("suites", json!(suites));
@@ -260,15 +323,29 @@ async fn bundled_skills_install_with_suites_and_guide_the_pm() {
                     "{}: fixture for live tool {tool}",
                     suite["skill"]
                 );
+                assert!(
+                    TRIAL_FIXTURE_TOOLS.contains(&tool.as_str()),
+                    "{}: fixture for {tool}, which no agent holds",
+                    suite["skill"]
+                );
+            }
+            for fixture in input["cli"].as_array().into_iter().flatten() {
+                assert!(
+                    fixture["command"]
+                        .as_str()
+                        .is_some_and(|c| c.starts_with("rushdino ")),
+                    "{}: {fixture}",
+                    suite["skill"]
+                );
             }
         }
     }
 
     // The PM of a Project is pointed at the spec skills; Main is not.
-    let (project, conversation) = h.create_project("Alpha").await;
-    let prompt = system_prompt(&h, &conversation).await;
+    let (project, pm_agent_id) = h.create_project("Alpha").await;
+    let prompt = system_prompt(&h, &pm_agent_id).await;
     evidence.record("prompt.project", json!(prompt));
-    assert!(prompt.contains("# Project Workflow"), "{prompt}");
+    assert!(prompt.contains("# Project context"), "{prompt}");
     let managed = home.path().join("projects").join(&project).join("library");
     assert!(prompt.contains(&format!("`{}`", managed.display())));
     for skill in SPEC_SKILLS {
@@ -277,15 +354,12 @@ async fn bundled_skills_install_with_suites_and_guide_the_pm() {
             "workflow misses {skill}"
         );
     }
-    for skill in SPEC_SKILLS.iter().chain(&GENERAL_SKILLS) {
-        assert!(
-            prompt.contains(&format!("\n- {skill}: ")),
-            "index misses {skill}"
-        );
-    }
-    assert!(prompt.contains("`specs`") && prompt.contains("`covers`"));
+    assert!(
+        !prompt.contains("\n- setup-project-docs: "),
+        "installed skills are discovered live rather than frozen into the prompt"
+    );
     let main = system_prompt(&h, rushdino_common::models::DESKTOP_CONVERSATION_ID).await;
-    assert!(!main.contains("# Project Workflow"));
+    assert!(!main.contains("# Project context"));
 
     // A restart keeps edits, restores deletions, and versions only changed Suites.
     let edited = std::fs::read_to_string(skills_dir.join("testing/SKILL.md"))

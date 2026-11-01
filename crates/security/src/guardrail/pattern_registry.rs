@@ -26,10 +26,9 @@ struct CompiledPattern {
     pattern_type: SecretType,
 }
 
-/// Registry of secret/PII detection patterns. Shared by DataRedactor and OutputScanner.
+/// Registry of secret/PII detection patterns. Shared by trace and command-output redaction.
 pub struct PatternRegistry {
     patterns: Vec<CompiledPattern>,
-    sensitivity: Sensitivity,
 }
 
 impl Default for PatternRegistry {
@@ -60,6 +59,12 @@ impl PatternRegistry {
                 regex: r"ghp_[A-Za-z0-9]{34,}".into(),
                 pattern_type: SecretType::ApiKey,
             },
+            // RushDino caller tokens (ADR 0061)
+            PatternEntry {
+                name: "rushdino_caller_token".into(),
+                regex: r"rdct_[0-9a-f]{64}".into(),
+                pattern_type: SecretType::ApiKey,
+            },
             // AWS access keys
             PatternEntry {
                 name: "aws_access_key".into(),
@@ -76,6 +81,12 @@ impl PatternRegistry {
             PatternEntry {
                 name: "password_in_config".into(),
                 regex: r#"(?i)(?:password|passwd|secret|token)\s*[=:]\s*["']?[^\s"']{8,}"#.into(),
+                pattern_type: SecretType::Password,
+            },
+            // Credentials in a database URL (`postgres://user:pass@host`)
+            PatternEntry {
+                name: "database_url_credentials".into(),
+                regex: r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?)://[^\s:/@]+:[^\s/@]+@".into(),
                 pattern_type: SecretType::Password,
             },
         ];
@@ -119,19 +130,7 @@ impl PatternRegistry {
             })
             .collect();
 
-        Self {
-            patterns,
-            sensitivity,
-        }
-    }
-
-    pub fn add_pattern(&mut self, entry: PatternEntry) -> Result<(), regex::Error> {
-        let compiled = Regex::new(&entry.regex)?;
-        self.patterns.push(CompiledPattern {
-            regex: compiled,
-            pattern_type: entry.pattern_type,
-        });
-        Ok(())
+        Self { patterns }
     }
 
     /// Scan text and return all matches, deduplicating overlapping ranges.
@@ -195,10 +194,6 @@ impl PatternRegistry {
             result.replace_range(m.start..m.end, &replacement);
         }
         result
-    }
-
-    pub fn sensitivity(&self) -> Sensitivity {
-        self.sensitivity
     }
 }
 

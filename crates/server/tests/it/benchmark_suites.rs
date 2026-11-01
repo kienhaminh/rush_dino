@@ -1,13 +1,13 @@
 //! Benchmark suites over the HTTP API, with two mock models on two profiles
 //! and a mock web page:
-//! - a three-input suite runs against two Variants as one Experiment and
-//!   returns per-Variant aggregates over the suite that match the mock usage;
+//! - a three-input suite runs with two models as one Experiment and returns
+//!   per-model aggregates over the suite that match the mock usage;
 //! - the first run records the page's `web_fetch` response as a suite fixture;
 //!   a later run gets the same bytes after the page changed, with no network
 //!   request and no summary call;
 //! - a drift schedule is created disabled and never fires until the operator
-//!   enables it; each firing runs the suite once against a Variant of the
-//!   current configuration, its calls carry the `drift` purpose, and a claimed
+//!   enables it; each firing runs the suite once with the current chat
+//!   model, its calls carry the `drift` purpose, and a claimed
 //!   firing never runs twice;
 //! - two scheduled runs a day apart (the first run's spans moved back one
 //!   day) compare in `/api/metrics/compare` by suite version, with manual
@@ -17,12 +17,12 @@
 //! `$CARGO_TARGET_TMPDIR/benchmark_suites.json`.
 //!
 //! Failure modes this guards:
-//! - suite aggregates mix Variants, other runs or inputs of the Experiment;
+//! - suite aggregates mix models, other runs or inputs of the Experiment;
 //! - inputs run out of order, or a run misses an input;
 //! - fixtures are not recorded, are overwritten by a later response, or are
 //!   not replayed, so a later run sees changed web content;
 //! - a schedule fires while disabled, before its interval, or twice for one slot;
-//! - scheduled runs use a Variant other than the live configuration, or their
+//! - scheduled runs use a model other than the chat model, or their
 //!   calls land under `chat`/`tool_loop` instead of `drift`;
 //! - the suite filter in the comparison includes manual runs or other versions;
 //! - a drift run changes the configuration.
@@ -50,7 +50,7 @@ use serde_json::{json, Value};
 use support::{
     server::{open_db, wait_until, write_artifact},
     signed::serve,
-    two_part_plan::text_of,
+    text_of,
 };
 
 const MODEL_A: &str = "gpt-6-astra";
@@ -91,7 +91,7 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
     let system = messages.first().map(text_of).unwrap_or_default();
     let first_user = messages
         .iter()
-        .find(|m| m["role"] == "user")
+        .find(|m| m["role"] == "user" && !support::is_runtime_context(m))
         .map(text_of)
         .unwrap_or_default();
     let after_tools = messages.last().is_some_and(|m| m["role"] == "tool");
@@ -128,18 +128,6 @@ async fn page(State(mock): State<Shared>) -> ([(&'static str, &'static str); 1],
     )
 }
 
-async fn create_variant(app: &Router, experiment: &str, name: &str, profile: &str) -> String {
-    let (status, saved) = send(
-        app,
-        Method::POST,
-        &format!("/api/experiments/{experiment}/variants"),
-        json!({"name": name, "spec": {"profileId": profile, "tools": ["write", "read", "web_fetch"]}}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{saved}");
-    saved["variant"]["id"].as_str().unwrap().to_owned()
-}
-
 async fn finished_run(app: &Router, run: &str) -> Value {
     let uri = format!("/api/suite-runs/{run}");
     wait_until("suite run to finish", || async {
@@ -149,13 +137,13 @@ async fn finished_run(app: &Router, run: &str) -> Value {
     .await
 }
 
-fn variant_results<'a>(results: &'a Value, variant: &str) -> &'a Value {
-    results["variants"]
+fn model_results<'a>(results: &'a Value, model: &str) -> &'a Value {
+    results["models"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|v| v["variantId"] == variant)
-        .expect("variant results")
+        .find(|m| m["model"] == model)
+        .expect("model results")
 }
 
 fn conversations(results: &Value) -> Vec<String> {
@@ -163,8 +151,8 @@ fn conversations(results: &Value) -> Vec<String> {
         .as_array()
         .unwrap()
         .iter()
-        .flat_map(|input| input["variants"].as_array().unwrap().iter())
-        .flat_map(|variant| variant["trials"].as_array().unwrap().iter())
+        .flat_map(|input| input["models"].as_array().unwrap().iter())
+        .flat_map(|model| model["trials"].as_array().unwrap().iter())
         .map(|trial| trial["conversationId"].as_str().unwrap().to_owned())
         .collect()
 }
@@ -194,12 +182,12 @@ async fn llm_purposes(pool: &sqlx::SqlitePool, conversations: &[String]) -> (usi
     (summaries, purposes)
 }
 
-/// A Variant's aggregate over the three inputs, one Trial each, plus `summaries`
+/// A model's aggregate over the three inputs, one Trial each, plus `summaries`
 /// `web_fetch` summary calls.
 fn assert_suite_figures(entry: &Value, model: &str, summaries: i64) {
     let (prompt, cached, completion) = usage(model);
     let (s_prompt, _, s_completion) = usage("summary");
-    assert_eq!(entry["model"]["model"], model, "{entry}");
+    assert_eq!(entry["model"], model, "{entry}");
     assert_eq!(entry["trials"], 3, "{entry}");
     assert_eq!(entry["statusCounts"], json!({"completed": 3}), "{entry}");
     let figures = &entry["figures"];
@@ -222,17 +210,13 @@ fn assert_suite_figures(entry: &Value, model: &str, summaries: i64) {
     assert_eq!(entry["perTrial"]["toolCalls"]["mean"], 1.0, "{entry}");
 }
 
-fn assert_inputs_in_order(results: &Value, variants: usize) {
+fn assert_inputs_in_order(results: &Value, models: usize) {
     let inputs = results["inputs"].as_array().unwrap();
     assert_eq!(inputs.len(), 3, "{results}");
     for (position, input) in inputs.iter().enumerate() {
         assert_eq!(input["position"], position, "{input}");
         assert_eq!(input["input"]["input"], INPUTS[position], "{input}");
-        assert_eq!(
-            input["variants"].as_array().unwrap().len(),
-            variants,
-            "{input}"
-        );
+        assert_eq!(input["models"].as_array().unwrap().len(), models, "{input}");
     }
     assert_eq!(
         results["run"]["inputIds"],
@@ -246,8 +230,8 @@ fn assert_inputs_in_order(results: &Value, variants: usize) {
 /// The `web_fetch` results the run's fetch input got.
 async fn fetch_results(pool: &sqlx::SqlitePool, results: &Value) -> Vec<String> {
     let mut out = Vec::new();
-    for variant in results["inputs"][0]["variants"].as_array().unwrap() {
-        for trial in variant["trials"].as_array().unwrap() {
+    for model in results["inputs"][0]["models"].as_array().unwrap() {
+        for trial in model["trials"].as_array().unwrap() {
             out.extend(tool_results(pool, trial["conversationId"].as_str().unwrap()).await);
         }
     }
@@ -317,7 +301,7 @@ async fn compare(app: &Router, query: &str) -> Value {
 }
 
 #[tokio::test]
-async fn suites_run_against_variants_and_drift_on_schedule() {
+async fn suites_run_with_models_and_drift_on_schedule() {
     let home = tempfile::tempdir().expect("temp home");
     let mock: Shared = Arc::default();
     *mock.fact.lock().unwrap() = 42;
@@ -333,11 +317,8 @@ async fn suites_run_against_variants_and_drift_on_schedule() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let config_path = home.path().join("config.toml");
     let mut config = AppConfig::load_from_path(&config_path).expect("default config");
-    config.profiles = vec![
-        profile("mock-a", MODEL_A, &base),
-        profile("mock-b", MODEL_B, &base),
-    ];
-    config.default_profile_id = Some("mock-a".to_owned());
+    config.profiles = vec![profile("mock-a", &base), profile("mock-b", &base)];
+    config.chat_model_choice = Some(crate::support::chat_on("mock-a", MODEL_A));
     config.knowledge_graph.enabled = false;
     let mut credentials = CredentialsConfig::default();
     for id in ["mock-a", "mock-b"] {
@@ -361,39 +342,36 @@ async fn suites_run_against_variants_and_drift_on_schedule() {
     assert_eq!(suite["latestVersion"], 1, "{suite}");
     let suite_id = suite["id"].as_str().unwrap().to_owned();
 
-    // A three-input suite against two Variants.
-    let (_, experiment) = send(
+    // A three-input suite with two models.
+    let exp = crate::experiment_trials::create_experiment(
         &app,
-        Method::POST,
-        "/api/experiments",
-        json!({"name": "Suite vs two models"}),
+        "Suite vs two models",
+        &["mock-a", "mock-b"],
     )
     .await;
-    let exp = experiment["id"].as_str().unwrap().to_owned();
-    let a = create_variant(&app, &exp, "Astra", "mock-a").await;
-    let b = create_variant(&app, &exp, "Sol", "mock-b").await;
     let first = run_suite(&app, &exp, json!({"suiteId": suite_id, "repeats": 1})).await;
     assert_eq!(first["run"]["version"], 1);
     assert!(first["run"]["scheduleId"].is_null());
     assert_inputs_in_order(&first, 2);
-    let variants = first["variants"].as_array().unwrap();
-    assert_eq!(variants.len(), 2, "{first}");
+    let models = first["models"].as_array().unwrap();
+    assert_eq!(models.len(), 2, "{first}");
+    assert_eq!(models[0]["model"], MODEL_A, "{first}");
     let mut summaries = 0;
-    for (variant, model) in [(&a, MODEL_A), (&b, MODEL_B)] {
-        let entry = variant_results(&first, variant);
+    for model in [MODEL_A, MODEL_B] {
+        let entry = model_results(&first, model);
         let own: Vec<String> = first["inputs"]
             .as_array()
             .unwrap()
             .iter()
-            .flat_map(|i| i["variants"].as_array().unwrap().iter())
-            .filter(|v| v["variantId"] == variant.as_str())
-            .flat_map(|v| v["trials"].as_array().unwrap().iter())
+            .flat_map(|i| i["models"].as_array().unwrap().iter())
+            .filter(|m| m["model"] == model)
+            .flat_map(|m| m["trials"].as_array().unwrap().iter())
             .map(|t| t["conversationId"].as_str().unwrap().to_owned())
             .collect();
-        let (variant_summaries, purposes) = llm_purposes(&pool, &own).await;
-        assert_eq!(purposes, vec!["chat", "tool_loop"], "{variant}");
-        assert_suite_figures(entry, model, variant_summaries as i64);
-        summaries += variant_summaries;
+        let (model_summaries, purposes) = llm_purposes(&pool, &own).await;
+        assert_eq!(purposes, vec!["chat", "tool_loop"], "{model}");
+        assert_suite_figures(entry, model, model_summaries as i64);
+        summaries += model_summaries;
     }
     assert_eq!(summaries, 1, "one Trial fetched, the other got the cache");
     assert_eq!(mock.page_hits.load(Ordering::SeqCst), 1);
@@ -418,6 +396,50 @@ async fn suites_run_against_variants_and_drift_on_schedule() {
     artifact.insert("manualRun".into(), first.clone());
     artifact.insert("fixtures".into(), fixtures.clone());
 
+    // The skills list reports a skill's suite and how its latest run ended.
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        "/api/skills",
+        json!({"name": "standup", "description": "Summarise yesterday.", "instructions": "# Standup"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    sqlx::query("UPDATE benchmark_suites SET skill = 'standup' WHERE id = ?")
+        .bind(&suite_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let standup_evals = || async {
+        let (_, skills) = send(&app, Method::GET, "/api/skills", Value::Null).await;
+        skills["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|skill| skill["name"] == "standup")
+            .unwrap()["evals"]
+            .clone()
+    };
+    let evals = standup_evals().await;
+    assert_eq!(evals["inputs"], INPUTS.len(), "{evals}");
+    assert_eq!(evals["lastRun"]["status"], "passed", "{evals}");
+    assert_eq!(evals["lastRun"]["experimentId"], exp.as_str(), "{evals}");
+    sqlx::query(
+        "UPDATE trials SET status = 'failed' WHERE id = (
+           SELECT t.id FROM trials t JOIN suite_run_inputs i ON i.input_id = t.input_id
+           WHERE i.run_id = ? LIMIT 1)",
+    )
+    .bind(first["run"]["id"].as_str().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(standup_evals().await["lastRun"]["status"], "failed");
+    sqlx::query("UPDATE benchmark_suites SET skill = NULL WHERE id = ?")
+        .bind(&suite_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
     // The page changes; a later run replays the recorded response.
     *mock.fact.lock().unwrap() = 43;
     let summaries_before = mock.summaries.load(Ordering::SeqCst);
@@ -432,8 +454,8 @@ async fn suites_run_against_variants_and_drift_on_schedule() {
     for replayed in fetch_results(&pool, &second).await {
         assert_eq!(replayed, recorded[0], "a later run saw changed web content");
     }
-    assert_suite_figures(variant_results(&second, &a), MODEL_A, 0);
-    assert_suite_figures(variant_results(&second, &b), MODEL_B, 0);
+    assert_suite_figures(model_results(&second, MODEL_A), MODEL_A, 0);
+    assert_suite_figures(model_results(&second, MODEL_B), MODEL_B, 0);
     let (_, fixtures_after) = send(
         &app,
         Method::GET,
@@ -491,8 +513,8 @@ async fn suites_run_against_variants_and_drift_on_schedule() {
         .is_empty());
     let drift_one = finished_run(&app, &fired[0].id).await;
     assert_inputs_in_order(&drift_one, 1);
-    let current = &drift_one["variants"][0];
-    assert_eq!(current["name"], "Current configuration", "{current}");
+    let current = &drift_one["models"][0];
+    assert_eq!(current["profileId"], "mock-a", "{current}");
     assert_suite_figures(current, MODEL_A, 0);
     let one = conversations(&drift_one);
     assert_eq!(
@@ -511,8 +533,8 @@ async fn suites_run_against_variants_and_drift_on_schedule() {
         drift_one["run"]["experimentId"]
     );
     assert_eq!(
-        drift_two["variants"][0]["variantId"], current["variantId"],
-        "the unchanged configuration resolved to another Variant"
+        drift_two["models"][0]["model"], current["model"],
+        "the unchanged configuration resolved to another model"
     );
     let two = conversations(&drift_two);
     assert_eq!(

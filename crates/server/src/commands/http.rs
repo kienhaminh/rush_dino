@@ -22,50 +22,54 @@ fn respond(result: CommandResult) -> Response {
 /// Carries a task credential; accepted only on command routes.
 pub const TASK_TOKEN_HEADER: &str = "x-rushdino-task-token";
 
-/// The signed operator. Command routes require it even when HMAC is
-/// disabled for the legacy API.
+/// The authenticated operator, or the agent its caller token stands in for (ADR 0061).
 fn operator(
     state: &AppState,
     principal: &Option<Extension<AuthenticatedOperator>>,
 ) -> Option<String> {
-    match (state.orchestration.principal(), principal) {
-        (Some(expected), Some(Extension(actual))) if expected.id == actual.id => {
+    match principal {
+        Some(Extension(actual)) if state.orchestration.principal().id == actual.id => {
             Some(format!("operator:{}", actual.id))
         }
         _ => None,
     }
 }
 
-/// A task credential or the signed operator; a failing task credential
-/// never falls back to operator authority.
+/// A task credential, or the operator narrowed to the agent its caller token names (ADR 0061); a
+/// failing task credential never falls back to operator authority.
 async fn caller(
     state: &AppState,
     principal: &Option<Extension<AuthenticatedOperator>>,
     headers: &HeaderMap,
-) -> Result<Caller, Response> {
+    agent: &crate::routes::RequestCaller,
+) -> Result<Caller, CommandError> {
     if let Some(token) = headers.get(TASK_TOKEN_HEADER) {
         let token = token.to_str().unwrap_or_default();
-        return match state.commands.tasks().by_token(token).await {
-            Ok(binding) => Ok(Caller::Task(binding)),
-            Err(error) => Err(rejected(error)),
-        };
+        return state
+            .commands
+            .tasks()
+            .by_token(token)
+            .await
+            .map(Caller::Task);
     }
-    match operator(state, principal) {
-        Some(_) => Ok(Caller::Operator),
-        None => Err(unauthenticated()),
+    if operator(state, principal).is_none() {
+        return Err(unauthenticated());
+    }
+    match agent.caller() {
+        Some(agent) => state
+            .commands
+            .agent_principal(&agent)
+            .await
+            .map_err(|error| CommandError::invalid(error.to_string())),
+        None => Ok(Caller::Operator),
     }
 }
 
-fn unauthenticated() -> Response {
-    respond(CommandResult::failed(
-        None,
-        None,
-        None,
-        CommandError::new(
-            ErrorCode::Unauthenticated,
-            "sign the request with the configured operator credential",
-        ),
-    ))
+fn unauthenticated() -> CommandError {
+    CommandError::new(
+        ErrorCode::Unauthenticated,
+        "sign the request with the configured operator credential",
+    )
 }
 
 fn query_value(key: &str, raw: String) -> Value {
@@ -106,11 +110,12 @@ pub async fn list(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    match caller(&state, &principal, &headers).await {
+    match caller(&state, &principal, &headers, &agent).await {
         Ok(caller) => invoke_get(&state, caller, "catalog.list", query, Map::new()).await,
-        Err(response) => response,
+        Err(error) => rejected(error),
     }
 }
 
@@ -119,12 +124,13 @@ pub async fn describe(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Path(command_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    let caller = match caller(&state, &principal, &headers).await {
+    let caller = match caller(&state, &principal, &headers, &agent).await {
         Ok(caller) => caller,
-        Err(response) => return response,
+        Err(error) => return rejected(error),
     };
     let mut arguments = Map::new();
     arguments.insert("commandId".to_owned(), Value::String(command_id));
@@ -146,11 +152,12 @@ pub async fn invoke(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     body: Bytes,
 ) -> Response {
-    let caller = match caller(&state, &principal, &headers).await {
+    let caller = match caller(&state, &principal, &headers, &agent).await {
         Ok(caller) => caller,
-        Err(response) => return response,
+        Err(error) => return rejected(error),
     };
     let request = match body_json(&body) {
         Ok(request) => request,
@@ -171,9 +178,10 @@ pub async fn tasks(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     body: Bytes,
 ) -> Response {
-    match caller(&state, &principal, &headers).await {
+    match caller(&state, &principal, &headers, &agent).await {
         Ok(Caller::Operator) => {}
         Ok(_) => {
             return respond(CommandResult::failed(
@@ -184,9 +192,9 @@ pub async fn tasks(
                     ErrorCode::CapabilityDenied,
                     "task credentials cannot admit tasks",
                 ),
-            ))
+            ));
         }
-        Err(response) => return response,
+        Err(error) => return rejected(error),
     }
     match body_json(&body) {
         Ok(request) => admit(&state, &principal, request).await,
@@ -200,7 +208,7 @@ async fn admit(
     request: Value,
 ) -> Response {
     let Some(principal) = operator(state, principal) else {
-        return unauthenticated();
+        return rejected(unauthenticated());
     };
     let engine = match state.engine() {
         Ok(engine) => engine,
@@ -210,7 +218,7 @@ async fn admit(
                 Some(1),
                 None,
                 CommandError::new(ErrorCode::ExecutionFailed, error.to_string()),
-            ))
+            ));
         }
     };
     respond(
@@ -228,12 +236,13 @@ pub async fn receipt(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Path(request_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    let caller = match caller(&state, &principal, &headers).await {
+    let caller = match caller(&state, &principal, &headers, &agent).await {
         Ok(caller) => caller,
-        Err(response) => return response,
+        Err(error) => return rejected(error),
     };
     let task_id = query.get("taskId").map(String::as_str);
     let outcome = state
@@ -257,13 +266,14 @@ async fn inspector(
     state: &AppState,
     principal: &Option<Extension<AuthenticatedOperator>>,
     headers: &HeaderMap,
-) -> Result<(), Response> {
-    match caller(state, principal, headers).await? {
+    agent: &crate::routes::RequestCaller,
+) -> Result<(), CommandError> {
+    match caller(state, principal, headers, agent).await? {
         Caller::Operator => Ok(()),
-        _ => Err(rejected(CommandError::new(
+        _ => Err(CommandError::new(
             ErrorCode::CapabilityDenied,
             "only the operator inspects task executions",
-        ))),
+        )),
     }
 }
 
@@ -289,11 +299,12 @@ pub async fn task_events(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Path(task_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    if let Err(response) = inspector(&state, &principal, &headers).await {
-        return response;
+    if let Err(error) = inspector(&state, &principal, &headers, &agent).await {
+        return rejected(error);
     }
     let outcome = async {
         let cursor = number(&query, "cursor")?.unwrap_or(0);
@@ -316,11 +327,12 @@ pub async fn task_execution(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Path((task_id, execution_id)): Path<(String, String)>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    if let Err(response) = inspector(&state, &principal, &headers).await {
-        return response;
+    if let Err(error) = inspector(&state, &principal, &headers, &agent).await {
+        return rejected(error);
     }
     let outcome = async {
         let offsets = (
@@ -346,11 +358,12 @@ pub async fn task_artifact(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Path((task_id, artifact_id)): Path<(String, String)>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    if let Err(response) = inspector(&state, &principal, &headers).await {
-        return response;
+    if let Err(error) = inspector(&state, &principal, &headers, &agent).await {
+        return rejected(error);
     }
     let outcome = async {
         state

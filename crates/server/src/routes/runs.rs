@@ -7,8 +7,8 @@ use axum::{
 use serde::Deserialize;
 use uuid::Uuid;
 
-use rushdino_agent::{InputRequestResult, RunKind, RunListFilter, RunSnapshot, RunState};
-use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, Result};
+use rushdino_agent::{InputRequestResult, RunKind, RunListFilter, RunSnapshot, RunStart, RunState};
+use rushdino_common::Result;
 
 use crate::state::AppState;
 
@@ -16,10 +16,16 @@ use crate::state::AppState;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateRunRequest {
     pub message: String,
+    #[serde(default)]
+    pub skill_names: Vec<String>,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
-    /// The project the caller is working in; must match the conversation's binding.
     pub project_id: Option<String>,
+    #[serde(alias = "profile_id")]
+    pub profile_id: Option<String>,
+    pub model: Option<String>,
+    #[serde(alias = "thinking_mode")]
+    pub thinking_mode: Option<rushdino_providers::types::ThinkingLevel>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -42,19 +48,50 @@ pub struct WaitQuery {
 
 pub async fn create_run(
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
     Json(payload): Json<CreateRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
     let engine = state.engine()?;
+    let selected_skills = engine.select_run_skills(payload.skill_names)?;
     let session_id = payload
         .session_id
         .unwrap_or_else(|| format!("ui-run-{}", Uuid::new_v4()));
     let conversation_id = payload.conversation_id.as_deref().unwrap_or("desktop");
-    engine
-        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
+    let mut overrides = if payload.project_id.is_some() {
+        crate::run_overrides::resolve_project_run_overrides(
+            &state,
+            payload.profile_id,
+            payload.model,
+            payload.thinking_mode,
+        )
         .await?
-        .admit_project(payload.project_id.as_deref())?;
-    let (run, _result_rx) = engine
-        .submit_http_run(&session_id, conversation_id, &payload.message)
+    } else {
+        crate::run_overrides::resolve_run_overrides(
+            &state,
+            payload.profile_id,
+            payload.model,
+            payload.thinking_mode,
+        )
+        .await?
+    };
+    overrides.selected_skills = selected_skills;
+    let project_id = match payload.project_id.as_deref() {
+        Some(project) => {
+            Some(crate::project_store::resolve_project(state.pool().as_ref(), project).await?)
+        }
+        None => None,
+    };
+    let run = engine
+        .start_run(
+            agent.caller().as_ref(),
+            RunStart {
+                session_id: &session_id,
+                conversation_id,
+                message: &payload.message,
+                project: project_id.as_deref(),
+                overrides,
+            },
+        )
         .await?;
     Ok(Json(run))
 }
@@ -62,17 +99,22 @@ pub async fn create_run(
 pub async fn list_runs(
     Query(query): Query<RunsQuery>,
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<serde_json::Value>> {
     let engine = state.engine()?;
     let items = engine
-        .list_runs(RunListFilter {
-            kind: query.kind,
-            state: query.state,
-            source: query.source,
-            session_id: query.session_id,
-            conversation_id: query.conversation_id,
-            limit: query.limit.unwrap_or(50),
-        })
+        .list_runs(
+            RunListFilter {
+                kind: query.kind,
+                state: query.state,
+                source: query.source,
+                session_id: query.session_id,
+                conversation_id: query.conversation_id,
+                reach: None,
+                limit: query.limit.unwrap_or(50),
+            },
+            agent.caller().as_ref(),
+        )
         .await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }
@@ -80,26 +122,35 @@ pub async fn list_runs(
 pub async fn get_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<rushdino_agent::RunDetail>> {
     let engine = state.engine()?;
-    let detail = engine.get_run_detail(&run_id, 100).await?;
+    let detail = engine
+        .get_run_detail(&run_id, 100, agent.caller().as_ref())
+        .await?;
     Ok(Json(detail))
+}
+
+/// Titles a completed run in a few words, once, and returns the title.
+pub async fn summarize_run(
+    Path(run_id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>> {
+    let summary = state.engine()?.summarize_run(&run_id).await?;
+    Ok(Json(serde_json::json!({ "summary": summary })))
 }
 
 pub async fn abort_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<RunSnapshot>> {
     let engine = state.engine()?;
+    engine
+        .ensure_sees_run(&run_id, agent.caller().as_ref())
+        .await?;
     let snapshot = engine.abort_run(&run_id).await?;
     state.commands.abort_run(&run_id).await?;
-
-    if let Some(approval) = state.gate.find_pending_for_run(&run_id).await {
-        let _ = state
-            .gate
-            .resolve(&approval.session_id, &approval.request_id, false)
-            .await;
-    }
 
     if let Some(request) = state.input_gate.find_pending_for_run(&run_id).await {
         let _ = state
@@ -116,6 +167,7 @@ pub async fn wait_for_run(
     Path(run_id): Path<String>,
     Query(query): Query<WaitQuery>,
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<RunSnapshot>> {
     let engine = state.engine()?;
     let snapshot = engine
@@ -123,6 +175,7 @@ pub async fn wait_for_run(
             &run_id,
             Duration::from_millis(query.timeout_ms.unwrap_or(25_000)),
             query.require_terminal.unwrap_or(false),
+            agent.caller().as_ref(),
         )
         .await?;
     Ok(Json(snapshot))
@@ -132,10 +185,15 @@ pub async fn list_session_runs(
     Path(session_id): Path<String>,
     Query(query): Query<RunsQuery>,
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<serde_json::Value>> {
     let engine = state.engine()?;
     let items = engine
-        .list_session_runs(&session_id, query.limit.unwrap_or(20))
+        .session_runs(
+            &session_id,
+            agent.caller().as_ref(),
+            query.limit.unwrap_or(20),
+        )
         .await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }

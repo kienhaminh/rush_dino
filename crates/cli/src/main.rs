@@ -2,6 +2,7 @@ mod api_client;
 mod commands;
 mod journal;
 mod service;
+mod tailscale;
 
 use clap::{Parser, Subcommand};
 
@@ -16,53 +17,102 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
-    Init,
+    /// Set up ~/.rushdino: directories, bundled skills and config
+    Init(commands::init::InitArgs),
+    /// Start the server as a background service
     Start {
+        /// Run in this terminal instead of as a service
         #[arg(short, long)]
         foreground: bool,
     },
+    /// Stop the server
     Stop,
+    /// Stop and start the server
     Restart,
+    /// Show whether the server is running and healthy
     Status,
+    /// Open the web workspace with a one-time launch link
+    Open(commands::open::OpenArgs),
+    /// Install a newer release
     Upgrade {
+        /// Take the newest beta release
         #[arg(long, conflicts_with = "version")]
         beta: bool,
+        /// Install this release version
         #[arg(long)]
         version: Option<String>,
     },
+    /// Install an older release
     Downgrade {
+        /// Release version to install
         #[arg(long)]
         version: String,
     },
+    /// Set API keys and provider profiles
+    ///
+    /// With no arguments on a terminal it asks for a provider profile. Secrets go to
+    /// `credentials.toml`; profiles go to `config.toml`.
     Configure(commands::configure::ConfigureArgs),
+    /// Show the running server's health
     Health,
+    /// Diagnose the running system
     Doctor(commands::doctor::DoctorArgs),
+    /// Delete ~/.rushdino and start fresh
     Reset,
+    /// Stop the service and delete ~/.rushdino
     Uninstall,
-    Config,
-    Sessions(commands::sessions::SessionsArgs),
-    Memory,
-    Agent,
-    Agents(commands::agents::AgentsArgs),
-    Browser,
-    Plan(commands::plan::PlanArgs),
+    /// Chat sessions: list, get, history and search past conversations
+    #[command(alias = "sessions")]
+    Session(commands::sessions::SessionsArgs),
+    /// Projects and their specs; `list`, `get` and `folder` come from the command catalog
+    #[command(alias = "projects")]
+    Project(commands::projects::ProjectsArgs),
+    /// The Workflow catalog and durable Workflow runs
+    Workflow(commands::workflow::WorkflowArgs),
+    /// Durable tasks: list, create and start, pause, resume or cancel
+    #[command(alias = "tasks")]
+    Task(commands::tasks::TasksArgs),
+    /// Teammates: list, create and assign work
+    #[command(alias = "agents")]
+    Agent(commands::agents::AgentsArgs),
+    /// Generate images
+    #[command(alias = "images")]
+    Image(commands::images::ImageArgs),
+    /// Repository context for any folder, without the server: map, symbol, status, diff
+    Repo(commands::repo::RepoArgs),
+    /// Search memory files and Observations
+    Memory(commands::search::MemoryArgs),
+    /// Search a project's library
+    Knowledge(commands::search::KnowledgeArgs),
+    /// Skills: list, install and remove
+    #[command(alias = "skills")]
+    Skill(commands::skills::SkillsArgs),
+    /// Runs: list, start, wait for and abort
+    #[command(alias = "runs")]
+    Run(commands::runs::RunsArgs),
+    /// Schedule recurring work
     Cron(commands::cron::CronArgs),
-    Approvals(commands::approval::ApprovalsArgs),
+    /// Run a project branch in its own worktree and reach it at a *.localhost URL
+    Env(commands::env::EnvArgs),
+    /// Background processes: start, list, status, logs, wait for output and stop
+    #[command(alias = "processes")]
+    Process(commands::process::ProcessArgs),
+    /// Read or change one config.toml value on the running server
+    Config(commands::config::ConfigArgs),
     /// Halt or resume all autonomous work; works while the server is down
     KillSwitch(commands::kill_switch::KillSwitchArgs),
 }
 
-#[cfg(test)]
-#[path = "main_tests.rs"]
-mod tests;
-
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args
-        .get(1)
-        .is_some_and(|word| commands::scoped::handles(word))
-    {
+    if let Some(dir) = std::env::var_os(rushdino_agent::experiments::cli_fixtures::TRIAL_CLI_ENV) {
+        std::process::exit(commands::trial_cli::run(
+            std::path::Path::new(&dir),
+            args.get(1..).unwrap_or_default(),
+        ));
+    }
+    if commands::scoped::handles(&args) {
         std::process::exit(commands::scoped::run(args).await);
     }
     if let Err(err) = run().await {
@@ -75,7 +125,7 @@ async fn run() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Command::Init => commands::init::run().await,
+        Command::Init(args) => commands::init::run(args).await,
         Command::Start { foreground } => commands::start::run(foreground).await,
         Command::Stop => commands::stop::run().await,
         Command::Restart => {
@@ -83,6 +133,7 @@ async fn run() -> Result<()> {
             commands::start::run(false).await
         }
         Command::Status => commands::status::run().await,
+        Command::Open(args) => commands::open::run(args).await,
         Command::Upgrade { beta, version } => commands::upgrade::run(beta, version).await,
         Command::Downgrade { version } => commands::downgrade::run(version).await,
         Command::Configure(args) => commands::configure::run(args).await,
@@ -90,15 +141,21 @@ async fn run() -> Result<()> {
         Command::Doctor(args) => commands::doctor::run(args).await,
         Command::Reset => commands::reset::run().await,
         Command::Uninstall => commands::uninstall::run().await,
-        Command::Config => commands::config::run().await,
-        Command::Sessions(args) => commands::sessions::run(args).await,
-        Command::Memory => commands::memory::run().await,
-        Command::Agent => commands::agent::run().await,
-        Command::Agents(args) => commands::agents::run(args).await,
-        Command::Browser => commands::browser::run().await,
-        Command::Plan(args) => commands::plan::run(args).await,
+        Command::Session(args) => commands::sessions::run(args).await,
+        Command::Project(args) => commands::projects::run(args).await,
+        Command::Workflow(args) => commands::workflow::run(args).await,
+        Command::Task(args) => commands::tasks::run(args).await,
+        Command::Agent(args) => commands::agents::run(args).await,
+        Command::Image(args) => commands::images::run(args).await,
+        Command::Repo(args) => commands::repo::run(args),
+        Command::Memory(args) => commands::search::memory(args).await,
+        Command::Knowledge(args) => commands::search::knowledge(args).await,
+        Command::Skill(args) => commands::skills::run(args).await,
+        Command::Run(args) => commands::runs::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
-        Command::Approvals(args) => commands::approval::run(args).await,
+        Command::Env(args) => commands::env::run(args).await,
+        Command::Process(args) => commands::process::run(args).await,
+        Command::Config(args) => commands::config::run(args).await,
         Command::KillSwitch(args) => commands::kill_switch::run(args).await,
     }
 }

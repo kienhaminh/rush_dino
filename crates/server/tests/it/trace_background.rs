@@ -3,18 +3,17 @@
 //! - A message delivered to an inbox-enabled Agent is one `request` root,
 //!   attributed to that Agent, with its `llm_call` children.
 //! - A delegation made inside that inbox turn is a `delegation` span under it.
-//! - `session_send` and `cron_manage run_now` called from a chat turn open a
-//!   child span under the turn's root, not a second root.
+//! - A delegation chain at the maximum depth runs on a worker-sized stack.
 //!
 //! Failure modes this guards:
 //! - the dispatcher runs its loop untraced, so the Agent's work is invisible;
 //! - the inbox root lacks the Agent, so filtering by Agent misses it;
 //! - a delegate inside the inbox turn has no scope and records no span;
-//! - a nested session or cron loop opens its own root beside the turn;
-//! - a nested span never closes, leaving the tree `running`.
+//! - a nested span never closes, leaving the tree `running`;
+//! - nested ReAct loops outgrow a 2 MiB stack and abort the process.
 //!
-//! Writes `trace_inbox.json`, `trace_inbox_delegation.json`,
-//! `trace_session_send.json`, and `trace_cron_tool.json` to `$CARGO_TARGET_TMPDIR`.
+//! Writes `trace_inbox.json`, `trace_inbox_delegation.json` and
+//! `trace_inbox_max_depth_delegation.json` to `$CARGO_TARGET_TMPDIR`.
 use std::time::Duration;
 
 use axum::{response::Response, routing::post, Json, Router};
@@ -22,7 +21,7 @@ use serde_json::{json, Value};
 
 use crate::support::server::write_artifact;
 use crate::trace_autonomous::{
-    children_of, get, post_json, start_app_with, text, text_of, tool_call, turn,
+    children_of, get, post_json, start_app_with, text, text_of, tool_call,
 };
 
 async fn mock_completions(Json(body): Json<Value>) -> Response {
@@ -38,6 +37,23 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
     if system.contains("You scout facts for the team.") {
         return text("scouted: three facts");
     }
+    if let Some(level) = system
+        .split("You relay work at level ")
+        .nth(1)
+        .and_then(|rest| rest.chars().next())
+        .and_then(|digit| digit.to_digit(10))
+    {
+        if level == RELAY_LEVELS {
+            return text("bottom reached");
+        }
+        if last["role"] == "tool" {
+            return text(&format!("relay {level} done"));
+        }
+        return tool_call(
+            "delegate",
+            json!({"agent_name": format!("relay{}", level + 1), "task": "Go one level down"}),
+        );
+    }
     if system.contains("You carry mail for the team.") {
         if last["role"] == "tool" {
             return text("mail delivered with facts");
@@ -46,6 +62,12 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
             return tool_call(
                 "delegate",
                 json!({"agent_name": "scout", "task": "Find three facts"}),
+            );
+        }
+        if last_user.contains("relay down") {
+            return tool_call(
+                "delegate",
+                json!({"agent_name": "relay1", "task": "Go one level down"}),
             );
         }
         return text("mail delivered");
@@ -234,97 +256,86 @@ async fn delegation_inside_an_inbox_turn_is_a_child_span_of_it() {
     );
 }
 
-/// Runs one desktop turn and returns the single root trace it produced.
-async fn single_turn_trace(client: &reqwest::Client, base: &str, message: &str) -> (Value, Value) {
-    turn(base, message).await;
-    settled_single_root(client, base, "limit=50").await
+/// Delegation depth the relay chain reaches: the server's maximum.
+const RELAY_LEVELS: u32 = rushdino_agent::tools::delegate_to_agent::MAX_DELEGATION_DEPTH as u32;
+
+/// The deepest delegation chain an inbox turn can start, on a thread with tokio's default
+/// 2 MiB worker stack: every nested ReAct loop is polled on that one stack.
+#[test]
+fn delegation_at_the_max_depth_inside_an_inbox_turn_fits_a_worker_stack() {
+    std::thread::Builder::new()
+        .name("worker-sized".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime")
+                .block_on(delegation_at_the_max_depth())
+        })
+        .expect("spawn thread")
+        .join()
+        .expect("delegation chain completes without overflowing the stack");
 }
 
-fn nested_span<'a>(root: &'a Value, name: &str) -> &'a Value {
-    children_of(root)
-        .into_iter()
-        .find(|child| child["span"]["kind"] == "request" && child["span"]["name"] == name)
-        .unwrap_or_else(|| panic!("{name} span under the turn: {root}"))
-}
-
-#[tokio::test]
-async fn session_send_from_a_turn_is_a_child_span_of_that_turn() {
+async fn delegation_at_the_max_depth() {
     let home = tempfile::tempdir().expect("temp home");
     let base = start_app(home.path()).await;
     let client = reqwest::Client::new();
-
-    let (list, tree) = single_turn_trace(&client, &base, "relay to side session").await;
-
-    let root = &tree["root"];
-    assert_eq!(root["span"]["conversationId"], "desktop", "{root}");
-    assert_eq!(root["span"]["status"], "ok", "{root}");
-    assert!(
-        children_of(root)
-            .iter()
-            .any(|child| child["span"]["kind"] == "tool_call"
-                && child["span"]["name"] == "session_send"
-                && child["span"]["status"] == "ok"),
-        "{root}"
-    );
-    let session = nested_span(root, "session: side-session");
-    let span = &session["span"];
-    assert_eq!(span["parentSpanId"], root["span"]["spanId"], "{span}");
-    assert_eq!(span["conversationId"], "side-session", "{span}");
-    assert_eq!(span["status"], "ok", "{span}");
-    assert_eq!(span["inputExcerpt"], "relay ping", "{span}");
-    assert_eq!(span["outputExcerpt"], "relay pong", "{span}");
-    let calls = children_of(session);
-    assert_eq!(calls.len(), 1, "{session}");
-    assert_eq!(calls[0]["span"]["kind"], "llm_call");
-    assert_eq!(calls[0]["span"]["conversationId"], "side-session");
-
-    write_artifact(
-        "trace_session_send.json",
-        &json!({"roots": list, "trace": tree}),
-    );
-}
-
-#[tokio::test]
-async fn cron_run_now_from_a_turn_is_a_child_span_of_that_turn() {
-    let home = tempfile::tempdir().expect("temp home");
-    let base = start_app(home.path()).await;
-    let client = reqwest::Client::new();
-    let cron = post_json(
+    for level in 1..=RELAY_LEVELS {
+        create_agent(
+            &client,
+            &base,
+            json!({
+                "name": format!("relay{level}"),
+                "description": "Relays work",
+                "systemPrompt": format!("You relay work at level {level}."),
+                "tools": "delegate"
+            }),
+        )
+        .await;
+    }
+    create_agent(
         &client,
-        format!("{base}/api/cron"),
+        &base,
         json!({
-            "name": "Morning digest",
-            "schedule": {"kind": "every", "interval_seconds": 3600},
-            "target": {"kind": "agent_turn", "message": "cron ping", "title": "Morning digest"},
-            "enabled": false
+            "name": "courier",
+            "description": "Carries mail",
+            "systemPrompt": "You carry mail for the team.",
+            "tools": "delegate",
+            "inboxEnabled": true
         }),
     )
     .await;
-    let cron_id = cron["id"].as_str().expect("cron id").to_owned();
 
-    let (list, tree) = single_turn_trace(&client, &base, &format!("run cron {cron_id} now")).await;
+    assign(&client, &base, "courier", "relay down the chain").await;
+    let (list, tree) = settled_single_root(&client, &base, "agentId=courier&limit=10").await;
 
     let root = &tree["root"];
-    assert_eq!(root["span"]["conversationId"], "desktop", "{root}");
     assert_eq!(root["span"]["status"], "ok", "{root}");
-    let nested = nested_span(root, "cron: Morning digest");
-    let span = &nested["span"];
-    assert_eq!(span["parentSpanId"], root["span"]["spanId"], "{span}");
-    assert_eq!(span["cronJobId"], cron_id, "{span}");
-    assert_eq!(span["attributes"]["trigger"], "manual", "{span}");
-    assert_eq!(span["attributes"]["cronJobName"], "Morning digest");
-    assert_eq!(span["status"], "ok", "{span}");
-    assert_eq!(span["outputExcerpt"], "cron done", "{span}");
-    let calls = children_of(nested);
-    assert_eq!(calls.len(), 1, "{nested}");
-    assert_eq!(calls[0]["span"]["kind"], "llm_call");
-    assert_eq!(calls[0]["span"]["cronJobId"], cron_id);
-
-    let cron_roots = get(&client, format!("{base}/api/traces?cronJobId={cron_id}")).await;
-    assert_eq!(cron_roots["total"], 0, "no second root: {cron_roots}");
+    assert_eq!(
+        root["span"]["outputExcerpt"], "mail delivered with facts",
+        "{root}"
+    );
+    let mut parent = root;
+    for level in 1..=RELAY_LEVELS {
+        let delegation = children_of(parent)
+            .into_iter()
+            .find(|child| child["span"]["kind"] == "delegation")
+            .unwrap_or_else(|| panic!("delegation at level {level}: {parent}"));
+        assert_eq!(delegation["span"]["name"], format!("relay{level}"));
+        assert_eq!(delegation["span"]["status"], "ok", "{delegation}");
+        let output = if level == RELAY_LEVELS {
+            "bottom reached".to_owned()
+        } else {
+            format!("relay {level} done")
+        };
+        assert_eq!(delegation["span"]["outputExcerpt"], output, "{delegation}");
+        parent = delegation;
+    }
 
     write_artifact(
-        "trace_cron_tool.json",
-        &json!({"cronJobId": cron_id, "roots": list, "trace": tree}),
+        "trace_inbox_max_depth_delegation.json",
+        &json!({"roots": list, "trace": tree}),
     );
 }

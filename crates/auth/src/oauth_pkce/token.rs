@@ -1,13 +1,12 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use reqwest::Client;
 use serde::Deserialize;
 
 use rushdino_common::{AppError, Result};
 
+use super::REDIRECT_URI;
+
 const TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
-const REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
 
 #[derive(Deserialize)]
 struct TokenResponse {
@@ -30,7 +29,10 @@ pub async fn refresh_access_token(client: &Client, refresh_token: &str) -> Resul
     ];
 
     let res = client
-        .post(TOKEN_URL)
+        .post(super::token_url(
+            "RUSHDINO_OPENAI_OAUTH_TOKEN_URL",
+            TOKEN_URL,
+        ))
         .form(&params)
         .send()
         .await
@@ -52,10 +54,7 @@ pub async fn refresh_access_token(client: &Client, refresh_token: &str) -> Resul
         .await
         .map_err(|e| AppError::Provider(format!("token refresh parse error: {e}")))?;
 
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+    let now = rushdino_common::time::unix_secs() as i64;
 
     Ok(OAuthTokens {
         access_token: token.access_token,
@@ -74,7 +73,10 @@ pub async fn exchange_code(client: &Client, code: &str, verifier: &str) -> Resul
     ];
 
     let res = client
-        .post(TOKEN_URL)
+        .post(super::token_url(
+            "RUSHDINO_OPENAI_OAUTH_TOKEN_URL",
+            TOKEN_URL,
+        ))
         .form(&params)
         .send()
         .await
@@ -96,10 +98,7 @@ pub async fn exchange_code(client: &Client, code: &str, verifier: &str) -> Resul
         .await
         .map_err(|e| AppError::Provider(format!("token parse error: {e}")))?;
 
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+    let now = rushdino_common::time::unix_secs() as i64;
 
     Ok(OAuthTokens {
         access_token: token.access_token,

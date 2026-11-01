@@ -1,0 +1,359 @@
+.settings-page {
+  min-height: 0;
+  padding: 34px 32px 32px;
+}
+.settings-column {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+}
+.settings-page .page-heading {
+  margin-bottom: 0;
+  align-items: center;
+  gap: 16px;
+}
+.settings-page .page-heading h1 {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+  line-height: 26px;
+}
+.settings-page .page-heading p {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 16px;
+}
+.settings-group {
+  margin-top: 26px;
+}
+.settings-group-title {
+  display: flex;
+  min-height: 24px;
+  align-items: center;
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.settings-row {
+  display: flex;
+  min-width: 0;
+  min-height: 68px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px 0;
+}
+.settings-list > .settings-row + .settings-row,
+.settings-list > .settings-provider + .settings-openrouter,
+.settings-openrouter > .settings-provider + .settings-openrouter-add,
+.settings-openrouter > .settings-provider + .settings-provider,
+.settings-list > .settings-provider + .settings-provider {
+  border-top: 1px solid var(--border);
+}
+.settings-row-content {
+  min-width: 0;
+  flex: 1;
+}
+.settings-row-name {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.settings-row-description {
+  max-width: 470px;
+  margin-top: 6px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 17px;
+}
+.settings-server-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  line-height: 16px;
+}
+.settings-connection {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.settings-connection::before {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+  content: "";
+}
+.settings-connection[data-state="connected"]::before {
+  background: var(--settings-connected);
+}
+.settings-connection[data-state="disconnected"]::before {
+  background: var(--destructive);
+}
+.settings-page {
+  --settings-connected: var(--success-fill);
+  --settings-success: var(--success);
+  --settings-warning: var(--attention-fill);
+}
+.settings-server-address,
+.settings-path {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.settings-path {
+  max-width: 70%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+/* The four identity files are plain rows: a name and an Edit action. */
+.settings-identity-row {
+  min-height: 44px;
+  padding: 8px 0;
+}
+.settings-save-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-top: 12px;
+}
+.settings-provider > .settings-row {
+  gap: 12px;
+}
+.settings-provider-logo {
+  display: block;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  object-fit: contain;
+}
+.dark .settings-provider-logo[data-neutral="true"] {
+  filter: invert(1);
+}
+.settings-provider-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.settings-provider-status::before {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+  content: "";
+}
+.settings-provider-status[data-state="connected"] {
+  color: var(--settings-success);
+}
+.settings-provider-status[data-state="connected"]::before {
+  background: var(--settings-connected);
+}
+.settings-provider-status[data-state="failed"] {
+  color: var(--destructive);
+}
+.settings-provider-status[data-state="failed"]::before {
+  background: var(--destructive);
+}
+.settings-provider-status[data-state="checking"]::before {
+  background: var(--primary);
+  animation: settings-provider-pulse 1.2s ease-in-out infinite;
+}
+@keyframes settings-provider-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+.settings-provider-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.settings-provider-detail {
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.settings-provider-feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 12px;
+  color: var(--destructive);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.settings-provider-feedback[hidden] {
+  display: none;
+}
+.settings-provider-feedback svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-top: 1px;
+}
+.settings-footnote {
+  margin-top: 12px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 17px;
+}
+@media (max-width: 767px) {
+  .settings-page {
+    padding: 24px 20px 28px;
+  }
+  .settings-page .page-heading {
+    align-items: flex-start;
+  }
+  .settings-appearance-row,
+  .settings-openrouter-add {
+    flex-wrap: wrap;
+  }
+  .settings-appearance-row > .settings-row-content {
+    flex-basis: 100%;
+  }
+  /* Leave room for the logo so it stays beside the name. */
+  .settings-openrouter-add > .settings-row-content {
+    flex-basis: calc(100% - 32px);
+  }
+  .settings-path {
+    max-width: 60%;
+  }
+}
+/* Profile detail sits under the profile's name, so it reads as part of that row. */
+.settings-provider-nested {
+  padding: 0 0 15px 32px;
+}
+.settings-free-models > .settings-row {
+  min-height: 56px;
+  padding: 10px 0;
+}
+.settings-free-models > .settings-row + .settings-row {
+  border-top: 1px solid var(--border);
+}
+.settings-free-model-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.settings-free-model-tags > * {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+.settings-free-model-id {
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+
+/* Settings content uses a centered column and grouped cards. */
+.settings-page {
+  padding: 52px 40px 48px;
+}
+.settings-column {
+  max-width: 728px;
+}
+.settings-page .page-heading h1 {
+  font-size: 28px;
+  line-height: 34px;
+}
+.settings-group {
+  margin-top: 36px;
+}
+.settings-group-title {
+  margin-bottom: 12px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.settings-list {
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+}
+.settings-save-row {
+  padding-bottom: 16px;
+}
+@media (max-width: 767px) {
+  .settings-page {
+    padding: 28px 16px 32px;
+  }
+  .settings-page .page-heading h1 {
+    font-size: 24px;
+    line-height: 30px;
+  }
+  .settings-list {
+    padding-inline: 12px;
+    border-radius: 12px;
+  }
+  .settings-group {
+    margin-top: 28px;
+  }
+  .settings-row,
+  .settings-form .settings-field {
+    gap: 12px;
+  }
+}
+
+.workspace-shell .quiet-header[data-settings]::before {
+  display: none;
+}
+
+.settings-provider-usage {
+  margin: 0 0 16px 32px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.settings-provider-usage-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-weight: 500;
+}
+.settings-provider-usage-windows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 16px;
+}
+.settings-provider-usage-windows:empty {
+  display: none;
+}
+.settings-provider-usage-window {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-provider-usage-heading strong,
+.settings-provider-usage-window strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+@media (max-width: 640px) {
+  .settings-provider-usage {
+    margin-left: 0;
+  }
+  .settings-provider-usage-windows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

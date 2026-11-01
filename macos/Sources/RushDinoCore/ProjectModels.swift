@@ -2,10 +2,6 @@ import Foundation
 
 public struct ProjectListResponse: Decodable, Sendable {
     public let items: [ProjectSummary]
-
-    public init(items: [ProjectSummary]) {
-        self.items = items
-    }
 }
 
 public struct ProjectFolder: Codable, Identifiable, Hashable, Sendable {
@@ -15,24 +11,8 @@ public struct ProjectFolder: Codable, Identifiable, Hashable, Sendable {
     public let name: String
     public let createdAt: String
 
-    public init(id: String, projectId: String, path: String, name: String, createdAt: String) {
-        self.id = id
-        self.projectId = projectId
-        self.path = path
-        self.name = name
-        self.createdAt = createdAt
-    }
-
     enum CodingKeys: String, CodingKey {
         case id, projectId, path, name, createdAt
-    }
-}
-
-public struct ProjectFolderListResponse: Decodable, Sendable {
-    public let items: [ProjectFolder]
-
-    public init(items: [ProjectFolder]) {
-        self.items = items
     }
 }
 
@@ -55,49 +35,27 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
     public let name: String
     public let description: String
     public let path: String
-    public let planCount: Int
+    public let workflowCount: Int
     public let folders: [ProjectFolder]?
     public let createdAt: String
     public let updatedAt: String
-    /// Per-Project overrides; nil falls back to the `[limits]` default.
-    public let dailyUsdCap: Double?
-    public let dailyTokensCap: Int?
-
-    public init(
-        id: String,
-        name: String,
-        description: String,
-        path: String,
-        planCount: Int,
-        folders: [ProjectFolder]? = nil,
-        createdAt: String,
-        updatedAt: String,
-        dailyUsdCap: Double? = nil,
-        dailyTokensCap: Int? = nil
-    ) {
-        self.id = id
-        self.name = name
-        self.description = description
-        self.path = path
-        self.planCount = planCount
-        self.folders = folders
-        self.createdAt = createdAt
-        self.updatedAt = updatedAt
-        self.dailyUsdCap = dailyUsdCap
-        self.dailyTokensCap = dailyTokensCap
-    }
+    public let pmAgentId: String?
+    /// Legacy Project PM session, retained for historical reads.
+    public let pmSessionId: String?
+    public let pmState: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, description, path, planCount, folders, createdAt, updatedAt, dailyUsdCap, dailyTokensCap
+        case id, name, description, path, workflowCount, folders, createdAt, updatedAt
+        case pmAgentId, pmSessionId, pmState
     }
 }
 
 public struct ProjectDetail: Decodable, Identifiable, Sendable {
     public let project: ProjectSummary
-    public let plans: [PlanSummary]
-    /// Conversations bound to this project, newest first.
+    public let workflows: [WorkflowSummary]
+    /// Historical conversations associated with this project, newest first.
     public let conversations: [ConversationSummary]
-    /// Recent runs in those conversations, whether or not a Plan exists.
+    /// Recent runs in those conversations, whether or not a Workflow exists.
     public let activity: [ProjectActivity]
 
     public var id: String { project.id }
@@ -105,12 +63,12 @@ public struct ProjectDetail: Decodable, Identifiable, Sendable {
 
     public init(
         project: ProjectSummary,
-        plans: [PlanSummary],
+        workflows: [WorkflowSummary],
         conversations: [ConversationSummary] = [],
         activity: [ProjectActivity] = []
     ) {
         self.project = project
-        self.plans = plans
+        self.workflows = workflows
         self.conversations = conversations
         self.activity = activity
     }
@@ -118,13 +76,13 @@ public struct ProjectDetail: Decodable, Identifiable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         project = try container.decode(ProjectSummary.self, forKey: .project)
-        plans = try container.decode([PlanSummary].self, forKey: .plans)
+        workflows = try container.decode([WorkflowSummary].self, forKey: .workflows)
         conversations = try container.decodeIfPresent([ConversationSummary].self, forKey: .conversations) ?? []
         activity = try container.decodeIfPresent([ProjectActivity].self, forKey: .activity) ?? []
     }
 
     enum CodingKeys: String, CodingKey {
-        case project, plans, conversations, activity
+        case project, workflows, conversations, activity
     }
 }
 
@@ -147,24 +105,6 @@ public struct ProjectActivityExecutions: Decodable, Hashable, Sendable {
     public let failed: Int
     public let unknown: Int
     public let cleanupUnconfirmed: Int
-}
-
-public enum ProjectConversationPicker {
-    /// The project's most recently updated bound conversation.
-    public static func pick(projectID: String, from conversations: [ConversationSummary]) -> String? {
-        conversations
-            .filter { $0.projectID == projectID }
-            .max { ($0.updatedAt ?? "") < ($1.updatedAt ?? "") }?
-            .id
-    }
-}
-
-public struct CreateProjectConversationRequest: Encodable, Sendable {
-    public let title: String?
-
-    public init(title: String? = nil) {
-        self.title = title
-    }
 }
 
 public struct CreateProjectRequest: Encodable, Sendable {
@@ -199,14 +139,27 @@ public struct UpdateProjectRequest: Encodable, Sendable {
     }
 }
 
-public struct LinkPlanRequest: Encodable, Sendable {
-    public let planId: String
+public struct LinkWorkflowRequest: Encodable, Sendable {
+    public let workflowId: String
 
-    public init(planId: String) {
-        self.planId = planId
+    public init(workflowId: String) {
+        self.workflowId = workflowId
     }
 
     enum CodingKeys: String, CodingKey {
-        case planId
+        case workflowId
+    }
+}
+
+extension ProjectActivity {
+    public var isActive: Bool {
+        completedAt == nil && [
+            "queued", "running", "awaiting_input", "awaiting_approval", "blocked", "initializing"
+        ].contains(state.lowercased())
+    }
+
+    public var isGeneratingSpecs: Bool {
+        guard isActive else { return false }
+        return title.localizedCaseInsensitiveContains("Generate") && title.localizedCaseInsensitiveContains("Spec")
     }
 }

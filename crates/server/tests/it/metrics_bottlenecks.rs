@@ -18,6 +18,7 @@
 //!
 //! Writes `metrics_bottlenecks.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{
     server::{open_db, wait_until, write_artifact},
     signed::{serve, Signed},
@@ -37,18 +38,6 @@ const MODEL: &str = "gpt-4.1-mini";
 const SKILL: &str = "release-notes";
 const SKILL_DESCRIPTION: &str = "Summarise release notes into a changelog entry";
 const BIG_CHARS: usize = 40_000;
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
-    }
-}
 
 fn estimated_prompt_tokens(body: &Value) -> u64 {
     let tokens = |text: &str| (text.chars().count() as u64 / 4).max(1);
@@ -126,15 +115,19 @@ async fn start(home: &Path) -> Signed {
     .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
+    // Exercise static-index accounting for sessions without skill discovery.
+    config.capabilities.disabled_tools = vec!["skill_search".into(), "skill_load".into()];
     config.profiles = vec![ProviderProfile {
         id: "mock".to_owned(),
         name: "mock".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: MODEL.to_owned(),
         base_url: Some(format!("{mock}/v1")),
     }];
-    config.default_profile_id = Some("mock".to_owned());
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "mock".to_owned(),
+        model: MODEL.to_owned(),
+    });
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
         "mock".to_owned(),

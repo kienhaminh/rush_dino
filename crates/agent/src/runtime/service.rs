@@ -13,6 +13,7 @@ use rushdino_common::Result;
 use crate::runtime::{
     store::{FieldUpdate, RunPatch, RunStore},
     RunDetail, RunKind, RunListFilter, RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,
+    COMMAND_TASK_SOURCE, PROJECT_SYNTHESIS_SOURCE,
 };
 use crate::system_broker::InputRequestStatus;
 
@@ -26,6 +27,9 @@ pub struct AssistantRunParams<'a> {
     pub model: &'a str,
     pub fallback_profile_id: Option<&'a str>,
     pub origin: RunOriginMetadata,
+    pub parent_session_id: Option<&'a str>,
+    pub parent_run_id: Option<&'a str>,
+    pub selected_skills: &'a [crate::skill_manager::LoadedSkill],
 }
 
 #[derive(Debug, Clone)]
@@ -60,12 +64,19 @@ impl ConversationLane {
     }
 }
 
+type Lane = Arc<Mutex<ConversationLane>>;
+
 pub struct AgentRuntime {
     store: RunStore,
-    lanes: Mutex<HashMap<String, ConversationLane>>,
+    /// One lock per lane: work in one conversation never waits on another's database writes.
+    /// The map itself is locked only to look a lane up.
+    lanes: std::sync::Mutex<HashMap<String, Lane>>,
     waiters: Mutex<HashMap<String, Arc<Notify>>>,
+    inbox_notify: Arc<Notify>,
     /// Background Trial runs by Experiment.
     trial_tasks: std::sync::Mutex<HashMap<String, Vec<TrialBatch>>>,
+    /// The caller tokens of agents' running shell commands and background processes (ADR 0061).
+    caller_tokens: Arc<crate::caller_tokens::CallerTokens>,
 }
 
 /// One background run of an input's Trials and the signal that stops it.
@@ -93,16 +104,50 @@ impl AgentRuntime {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self {
             store: RunStore::new(pool),
-            lanes: Mutex::new(HashMap::new()),
+            lanes: std::sync::Mutex::new(HashMap::new()),
             waiters: Mutex::new(HashMap::new()),
+            inbox_notify: Arc::new(Notify::new()),
             trial_tasks: Default::default(),
+            caller_tokens: crate::caller_tokens::CallerTokens::new(),
         }
     }
 
-    pub async fn reconcile_incomplete_runs(&self) -> Result<()> {
-        self.store.reconcile_incomplete_runs().await
+    pub fn caller_tokens(&self) -> &Arc<crate::caller_tokens::CallerTokens> {
+        &self.caller_tokens
     }
 
+    pub(crate) fn inbox_notify(&self) -> Arc<Notify> {
+        self.inbox_notify.clone()
+    }
+
+    pub async fn reconcile_incomplete_runs(&self, booted_at: &str) -> Result<()> {
+        self.store.reconcile_incomplete_runs(booted_at).await
+    }
+
+    /// A runtime over a migrated in-memory database, with its pool.
+    #[cfg(test)]
+    pub(crate) async fn in_memory() -> (Self, Arc<SqlitePool>) {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect runtime test sqlite");
+        rushdino_common::db::run_migrations(&pool)
+            .await
+            .expect("run migrations");
+        let pool = Arc::new(pool);
+        (Self::new(pool.clone()), pool)
+    }
+
+    /// Fails the next `count` run reads as a transient database error.
+    #[cfg(test)]
+    pub(crate) fn fail_next_reads(&self, count: usize) {
+        self.store
+            .failing_reads
+            .store(count, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[cfg(test)]
     pub async fn submit_assistant_run(
         &self,
         session_id: &str,
@@ -121,18 +166,37 @@ impl AgentRuntime {
             model,
             fallback_profile_id: None,
             origin: RunOriginMetadata::default(),
+            parent_session_id: None,
+            parent_run_id: None,
+            selected_skills: &[],
         })
         .await
     }
 
-    pub async fn submit_assistant_run_with_origin(
+    #[cfg(test)]
+    async fn submit_assistant_run_with_origin(
         &self,
         p: AssistantRunParams<'_>,
     ) -> Result<(RunSnapshot, bool)> {
         let run_id = Uuid::new_v4().to_string();
         let conversation_id = p.conversation_id.to_owned();
-        self.store.insert_run(assistant_record(&run_id, p)).await?;
-        self.start_admitted_run(&run_id, &conversation_id).await
+        let source = p.origin.source.clone();
+        self.insert_assistant_run(&run_id, p).await?;
+        self.start_admitted_run(&run_id, &conversation_id, source.as_deref())
+            .await
+    }
+
+    /// Writes a queued assistant run; it enters the conversation lane only
+    /// through `start_admitted_run`.
+    pub async fn insert_assistant_run(
+        &self,
+        run_id: &str,
+        p: AssistantRunParams<'_>,
+    ) -> Result<()> {
+        self.store
+            .insert_run(assistant_record(run_id, p))
+            .await
+            .map(|_| ())
     }
 
     /// Writes a queued assistant run on the caller's connection; it enters
@@ -145,15 +209,51 @@ impl AgentRuntime {
         RunStore::insert_run_in(conn, &assistant_record(run_id, p)).await
     }
 
+    /// Enters `run_id` in its lane. `source` is the one its caller inserted
+    /// the run with; it decides the run's fate only when the row cannot be
+    /// read.
     pub async fn start_admitted_run(
         &self,
         run_id: &str,
         conversation_id: &str,
+        source: Option<&str>,
     ) -> Result<(RunSnapshot, bool)> {
-        let (start_now, queue_position) = self.enqueue_run(conversation_id, run_id).await;
+        // The run's lane comes from its row; the row is read again under the lane's lock, so
+        // a session reset of that conversation never lands between them.
+        let first = self.store.get_run(run_id).await;
+        let source_lane = match &first {
+            Ok(run) => lane_id(run.source.as_deref(), conversation_id, run_id),
+            Err(_) => conversation_id.to_owned(),
+        };
+        let lane = self.lane(&source_lane);
+        let mut guard = lane.lock().await;
+        let read = match first {
+            Ok(_) => self.store.get_run(run_id).await,
+            Err(error) => Err(error),
+        };
+        let run = match read {
+            Ok(run) => run,
+            Err(error) => {
+                // Outside a lane, a run is failed, except a Project synthesis:
+                // it stays queued for the next dispatch pass. The failure
+                // write does not read the row, which may still be unreadable.
+                if source != Some(PROJECT_SYNTHESIS_SOURCE) {
+                    match self.store.fail_queued_run(run_id, UNADMITTED_ERROR).await {
+                        Ok(true) => self.notify_run(run_id).await,
+                        Ok(false) => {}
+                        Err(error) => {
+                            tracing::warn!(run_id = %run_id, %error, "failed to fail an unread run");
+                        }
+                    }
+                }
+                self.retire_if_idle(&source_lane, &lane, &guard);
+                return Err(error);
+            }
+        };
+        let (start_now, queue_position) = enqueue_run(&mut guard, run_id);
         let next = if start_now {
             self.mark_running(run_id, "Run entered active execution.")
-                .await?
+                .await
         } else {
             self.store
                 .patch_run(
@@ -168,10 +268,34 @@ impl AgentRuntime {
                         ..RunPatch::default()
                     },
                 )
-                .await?
+                .await
         };
+        let next = match next {
+            Ok(next) => next,
+            Err(error) => {
+                // Nothing else moved the lane while its lock was held, so the
+                // admission is undone exactly.
+                if start_now {
+                    guard.active_run_id = None;
+                } else {
+                    guard.queue.retain(|id| id != run_id);
+                }
+                self.retire_if_idle(&source_lane, &lane, &guard);
+                if !run.is_project_synthesis() {
+                    self.fail_unadmitted(run_id).await;
+                }
+                return Err(error);
+            }
+        };
+        drop(guard);
         self.notify_run(run_id).await;
         Ok((next, start_now))
+    }
+
+    async fn fail_unadmitted(&self, run_id: &str) {
+        if let Err(error) = self.mark_failed(run_id, UNADMITTED_ERROR).await {
+            tracing::debug!(run_id = %run_id, %error, "failed to fail an unadmitted run");
+        }
     }
 
     pub async fn mark_running(&self, run_id: &str, message: &str) -> Result<RunSnapshot> {
@@ -236,88 +360,6 @@ impl AgentRuntime {
                     }),
                     event_message: Some(message),
                     event_tool_name: Some(tool_name.to_owned()),
-                    ..RunPatch::default()
-                },
-            )
-            .await?;
-        self.notify_run(run_id).await;
-        Ok(snapshot)
-    }
-
-    pub async fn mark_awaiting_approval(
-        &self,
-        run_id: &str,
-        tool_name: &str,
-        policy: RunPolicySnapshot,
-    ) -> Result<RunSnapshot> {
-        let snapshot = self
-            .store
-            .patch_run(
-                run_id,
-                RunPatch {
-                    state: Some(RunState::AwaitingApproval),
-                    active_tool: FieldUpdate::Set(tool_name.to_owned()),
-                    policy: Some(policy),
-                    event_type: Some("approval_requested".to_owned()),
-                    event_message: Some(format!(
-                        "Run is waiting for operator approval before `{tool_name}` can continue."
-                    )),
-                    event_tool_name: Some(tool_name.to_owned()),
-                    ..RunPatch::default()
-                },
-            )
-            .await?;
-        self.notify_run(run_id).await;
-        Ok(snapshot)
-    }
-
-    pub async fn record_approval_resolution(
-        &self,
-        run_id: &str,
-        approved: bool,
-        reason: Option<String>,
-    ) -> Result<RunSnapshot> {
-        let current = self.store.get_run(run_id).await?;
-        let policy = RunPolicySnapshot {
-            decision: if approved { "allow" } else { "deny" }.to_owned(),
-            approval_state: if approved { "approved" } else { "denied" }.to_owned(),
-            sandbox_state: current.policy.sandbox_state.clone(),
-            effective_scope: current.policy.effective_scope.clone(),
-            reason: reason.or_else(|| current.policy.reason.clone()),
-        };
-        let snapshot = self
-            .store
-            .patch_run(
-                run_id,
-                RunPatch {
-                    state: Some(if approved {
-                        RunState::Running
-                    } else if current.abort_requested {
-                        RunState::Aborted
-                    } else {
-                        RunState::Blocked
-                    }),
-                    active_tool: if approved {
-                        FieldUpdate::Keep
-                    } else {
-                        FieldUpdate::Clear
-                    },
-                    policy: Some(policy),
-                    set_completed_at: !approved && current.abort_requested,
-                    event_type: Some(if approved {
-                        "approval_approved".to_owned()
-                    } else if current.abort_requested {
-                        "aborted".to_owned()
-                    } else {
-                        "approval_denied".to_owned()
-                    }),
-                    event_message: Some(if approved {
-                        "Operator approved the pending action.".to_owned()
-                    } else if current.abort_requested {
-                        "Operator aborted the run while approval was pending.".to_owned()
-                    } else {
-                        "Operator denied the pending action.".to_owned()
-                    }),
                     ..RunPatch::default()
                 },
             )
@@ -396,6 +438,10 @@ impl AgentRuntime {
             .await?;
         self.notify_run(run_id).await;
         Ok(snapshot)
+    }
+
+    pub async fn set_summary(&self, run_id: &str, summary: &str) -> Result<()> {
+        self.store.set_summary(run_id, summary).await
     }
 
     pub async fn mark_completed(&self, run_id: &str, output_text: &str) -> Result<RunSnapshot> {
@@ -479,69 +525,35 @@ impl AgentRuntime {
         Ok(snapshot)
     }
 
-    pub async fn mark_blocked(&self, run_id: &str, reason: &str) -> Result<RunSnapshot> {
-        let current = self.store.get_run(run_id).await?;
-        let policy = RunPolicySnapshot {
-            reason: Some(reason.to_owned()),
-            ..current.policy.clone()
-        };
-        let snapshot = self
-            .store
-            .patch_run(
-                run_id,
-                RunPatch {
-                    state: Some(if current.abort_requested {
-                        RunState::Aborted
-                    } else {
-                        RunState::Blocked
-                    }),
-                    active_tool: FieldUpdate::Clear,
-                    policy: Some(policy),
-                    error: FieldUpdate::Set(reason.to_owned()),
-                    set_completed_at: current.abort_requested,
-                    event_type: Some(if current.abort_requested {
-                        "aborted".to_owned()
-                    } else {
-                        "blocked".to_owned()
-                    }),
-                    event_message: Some(reason.to_owned()),
-                    ..RunPatch::default()
-                },
-            )
-            .await?;
-        self.notify_run(run_id).await;
-        Ok(snapshot)
-    }
-
-    pub async fn record_event(
-        &self,
-        run_id: &str,
-        event_type: &str,
-        message: impl Into<String>,
-    ) -> Result<RunSnapshot> {
-        let snapshot = self
-            .store
-            .patch_run(
-                run_id,
-                RunPatch {
-                    event_type: Some(event_type.to_owned()),
-                    event_message: Some(message.into()),
-                    ..RunPatch::default()
-                },
-            )
-            .await?;
-        self.notify_run(run_id).await;
-        Ok(snapshot)
-    }
-
     pub async fn finish_assistant_run(&self, run_id: &str) -> Result<Option<String>> {
-        let current = self.store.get_run(run_id).await?;
+        let current = match self.store.get_run(run_id).await {
+            Ok(current) => current,
+            Err(error) if row_missing(&error) => {
+                // A session reset deleted the run as it finished; the lane it
+                // holds must still move on.
+                let mut lane_id = None;
+                for (id, lane) in self.lane_snapshot() {
+                    if lane.lock().await.active_run_id.as_deref() == Some(run_id) {
+                        lane_id = Some(id);
+                        break;
+                    }
+                }
+                let next_run = match lane_id {
+                    Some(lane_id) => self.advance_lane(&lane_id, run_id).await?,
+                    None => None,
+                };
+                self.notify_run(run_id).await;
+                return Ok(next_run);
+            }
+            Err(error) => return Err(error),
+        };
         let Some(conversation_id) = current.conversation_id.as_deref() else {
             self.notify_run(run_id).await;
             return Ok(None);
         };
 
-        let next_run = self.advance_lane(conversation_id, run_id).await?;
+        let lane_id = lane_id(current.source.as_deref(), conversation_id, run_id);
+        let next_run = self.advance_lane(&lane_id, run_id).await?;
         self.notify_run(run_id).await;
         Ok(next_run)
     }
@@ -557,7 +569,8 @@ impl AgentRuntime {
 
         if snapshot.state == RunState::Queued {
             let removed = if let Some(conversation_id) = snapshot.conversation_id.as_deref() {
-                self.remove_queued_run(conversation_id, run_id).await?
+                let lane_id = lane_id(snapshot.source.as_deref(), conversation_id, run_id);
+                self.remove_queued_run(&lane_id, run_id).await?
             } else {
                 false
             };
@@ -634,33 +647,45 @@ impl AgentRuntime {
         require_terminal: bool,
     ) -> Result<RunSnapshot> {
         let started = Instant::now();
-        loop {
-            let snapshot = self.store.get_run(run_id).await?;
+        let waiter = self.waiter_for(run_id).await;
+        let result = loop {
+            // Registered before the state is read, so a change in between is not missed.
+            let notified = waiter.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let snapshot = match self.store.get_run(run_id).await {
+                Ok(snapshot) => snapshot,
+                Err(error) => break Err(error),
+            };
             if if require_terminal {
                 snapshot.state.is_terminal()
             } else {
                 snapshot.state.is_wait_target()
             } {
-                return Ok(snapshot);
+                break Ok(snapshot);
             }
 
             let remaining = timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
-                return Ok(snapshot);
+                break Ok(snapshot);
             }
-
-            let waiter = self.waiter_for(run_id).await;
-            if tokio::time::timeout(remaining, waiter.notified())
-                .await
-                .is_err()
-            {
-                return self.store.get_run(run_id).await;
+            if tokio::time::timeout(remaining, notified).await.is_err() {
+                break self.store.get_run(run_id).await;
             }
-        }
+        };
+        self.release_waiter(run_id, waiter).await;
+        result
     }
 
     pub async fn get_run(&self, run_id: &str) -> Result<RunSnapshot> {
         self.store.get_run(run_id).await
+    }
+
+    pub async fn get_selected_skills(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<crate::skill_manager::LoadedSkill>> {
+        self.store.get_selected_skills(run_id).await
     }
 
     pub async fn get_run_detail(&self, run_id: &str, event_limit: i64) -> Result<RunDetail> {
@@ -685,8 +710,34 @@ impl AgentRuntime {
             .await
     }
 
-    pub async fn delete_session_runs(&self, conversation_id: &str) -> Result<()> {
-        self.store.delete_by_conversation_id(conversation_id).await
+    /// Deletes the runs a session reset clears and takes them out of the
+    /// conversation queue. Returns the ids it took out of the queue: their
+    /// held jobs are the caller's to drop. The active run keeps its worker,
+    /// which moves the lane on when it ends.
+    pub async fn delete_session_runs(&self, conversation_id: &str) -> Result<Vec<String>> {
+        let (deleted, dequeued) = {
+            let lane = self.lane(conversation_id);
+            let mut guard = lane.lock().await;
+            let deleted = self
+                .store
+                .delete_by_conversation_id(conversation_id)
+                .await?;
+            let mut dequeued = Vec::new();
+            guard.queue.retain(|id| {
+                let gone = deleted.contains(id);
+                if gone {
+                    dequeued.push(id.clone());
+                }
+                !gone
+            });
+            self.renumber_queue(&guard).await?;
+            self.retire_if_idle(conversation_id, &lane, &guard);
+            (deleted, dequeued)
+        };
+        for run_id in &deleted {
+            self.notify_run(run_id).await;
+        }
+        Ok(dequeued)
     }
 
     pub async fn counts(&self) -> Result<RunCounts> {
@@ -723,18 +774,12 @@ impl AgentRuntime {
         })
     }
 
-    async fn enqueue_run(&self, conversation_id: &str, run_id: &str) -> (bool, usize) {
-        let mut lanes = self.lanes.lock().await;
-        let lane = lanes
-            .entry(conversation_id.to_owned())
-            .or_insert_with(ConversationLane::new);
-        if lane.active_run_id.is_none() {
-            lane.active_run_id = Some(run_id.to_owned());
-            return (true, 0);
-        }
-
-        lane.queue.push_back(run_id.to_owned());
-        (false, lane.queue.len())
+    pub(crate) async fn is_admitted(&self, conversation_id: &str, run_id: &str) -> bool {
+        let Some(lane) = self.existing_lane(conversation_id) else {
+            return false;
+        };
+        let lane = lane.lock().await;
+        lane.active_run_id.as_deref() == Some(run_id) || lane.queue.iter().any(|id| id == run_id)
     }
 
     async fn advance_lane(
@@ -742,81 +787,111 @@ impl AgentRuntime {
         conversation_id: &str,
         completed_run_id: &str,
     ) -> Result<Option<String>> {
-        let next_run = {
-            let mut lanes = self.lanes.lock().await;
-            let Some(lane) = lanes.get_mut(conversation_id) else {
+        let Some(lane) = self.existing_lane(conversation_id) else {
+            return Ok(None);
+        };
+        let mut guard = lane.lock().await;
+        let mut completed_run_id = completed_run_id.to_owned();
+        loop {
+            if guard.active_run_id.as_deref() == Some(completed_run_id.as_str()) {
+                guard.active_run_id = None;
+            }
+            let next_run = guard.queue.pop_front();
+            if let Some(next_run_id) = next_run.clone() {
+                guard.active_run_id = Some(next_run_id);
+            }
+
+            self.renumber_queue(&guard).await?;
+
+            let Some(next_run_id) = next_run else {
+                self.retire_if_idle(conversation_id, &lane, &guard);
                 return Ok(None);
             };
-
-            if lane.active_run_id.as_deref() == Some(completed_run_id) {
-                lane.active_run_id = None;
+            match self
+                .mark_running(
+                    &next_run_id,
+                    "Run dequeued and started after the previous item finished.",
+                )
+                .await
+            {
+                Ok(_) => return Ok(Some(next_run_id)),
+                // The queued run's row is gone; pass over it.
+                Err(error) if row_missing(&error) => completed_run_id = next_run_id,
+                Err(error) => return Err(error),
             }
-
-            let next_run = lane.queue.pop_front();
-            if let Some(next_run_id) = next_run.clone() {
-                lane.active_run_id = Some(next_run_id);
-            } else if lane.active_run_id.is_none() {
-                lanes.remove(conversation_id);
-            }
-            next_run
-        };
-
-        self.renumber_queue(conversation_id).await?;
-
-        if let Some(next_run_id) = next_run.clone() {
-            self.mark_running(
-                &next_run_id,
-                "Run dequeued and started after the previous item finished.",
-            )
-            .await?;
         }
-
-        Ok(next_run)
     }
 
     async fn remove_queued_run(&self, conversation_id: &str, run_id: &str) -> Result<bool> {
-        let removed = {
-            let mut lanes = self.lanes.lock().await;
-            let Some(lane) = lanes.get_mut(conversation_id) else {
-                return Ok(false);
-            };
-            let before = lane.queue.len();
-            lane.queue.retain(|candidate| candidate != run_id);
-            let removed = before != lane.queue.len();
-            if lane.queue.is_empty() && lane.active_run_id.is_none() {
-                lanes.remove(conversation_id);
-            }
-            removed
+        let Some(lane) = self.existing_lane(conversation_id) else {
+            return Ok(false);
         };
+        let mut guard = lane.lock().await;
+        let before = guard.queue.len();
+        guard.queue.retain(|candidate| candidate != run_id);
+        let removed = before != guard.queue.len();
         if removed {
-            self.renumber_queue(conversation_id).await?;
+            self.renumber_queue(&guard).await?;
         }
+        self.retire_if_idle(conversation_id, &lane, &guard);
         Ok(removed)
     }
 
-    async fn renumber_queue(&self, conversation_id: &str) -> Result<()> {
-        let queue = {
-            let lanes = self.lanes.lock().await;
-            lanes
-                .get(conversation_id)
-                .map(|lane| lane.queue.iter().cloned().collect::<Vec<_>>())
-                .unwrap_or_default()
-        };
-
-        for (index, run_id) in queue.iter().enumerate() {
-            self.store
-                .patch_run(
-                    run_id,
-                    RunPatch {
-                        queue_position: FieldUpdate::Set((index + 1) as i64),
-                        ..RunPatch::default()
-                    },
-                )
-                .await?;
-            self.notify_run(run_id).await;
+    /// Writes queue positions in one transaction; the caller holds the lane's lock.
+    async fn renumber_queue(&self, lane: &ConversationLane) -> Result<()> {
+        let positions: Vec<(String, i64)> = lane
+            .queue
+            .iter()
+            .enumerate()
+            .map(|(index, run_id)| (run_id.clone(), (index + 1) as i64))
+            .collect();
+        // A run whose row is gone is passed over when its turn comes.
+        for run_id in self.store.set_queue_positions(&positions).await? {
+            self.notify_run(&run_id).await;
         }
-
         Ok(())
+    }
+
+    fn lane(&self, lane_id: &str) -> Lane {
+        self.lanes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .entry(lane_id.to_owned())
+            .or_insert_with(|| Arc::new(Mutex::new(ConversationLane::new())))
+            .clone()
+    }
+
+    fn existing_lane(&self, lane_id: &str) -> Option<Lane> {
+        self.lanes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(lane_id)
+            .cloned()
+    }
+
+    fn lane_snapshot(&self) -> Vec<(String, Lane)> {
+        self.lanes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .map(|(id, lane)| (id.clone(), lane.clone()))
+            .collect()
+    }
+
+    /// Drops an idle lane from the map unless someone else is about to use it.
+    fn retire_if_idle(&self, lane_id: &str, lane: &Lane, guard: &ConversationLane) {
+        if guard.active_run_id.is_some() || !guard.queue.is_empty() {
+            return;
+        }
+        let mut lanes = self.lanes.lock().unwrap_or_else(|error| error.into_inner());
+        // One reference is the map's and one is the caller's; any other is waiting for the lock.
+        if lanes
+            .get(lane_id)
+            .is_some_and(|held| Arc::ptr_eq(held, lane))
+            && Arc::strong_count(lane) <= 2
+        {
+            lanes.remove(lane_id);
+        }
     }
 
     async fn waiter_for(&self, run_id: &str) -> Arc<Notify> {
@@ -827,11 +902,50 @@ impl AgentRuntime {
             .clone()
     }
 
+    /// Drops the run's entry once its last waiter leaves.
+    async fn release_waiter(&self, run_id: &str, waiter: Arc<Notify>) {
+        let mut waiters = self.waiters.lock().await;
+        // One reference is the map's and one is `waiter`.
+        if Arc::strong_count(&waiter) <= 2 {
+            waiters.remove(run_id);
+        }
+    }
+
+    /// How many runs have someone waiting on them.
+    #[cfg(test)]
+    pub(crate) async fn waiting_runs(&self) -> usize {
+        self.waiters.lock().await.len()
+    }
+
     async fn notify_run(&self, run_id: &str) {
         if let Some(waiter) = self.waiters.lock().await.get(run_id).cloned() {
             waiter.notify_waiters();
         }
     }
+}
+
+fn enqueue_run(lane: &mut ConversationLane, run_id: &str) -> (bool, usize) {
+    if lane.active_run_id.is_none() {
+        lane.active_run_id = Some(run_id.to_owned());
+        return (true, 0);
+    }
+    lane.queue.push_back(run_id.to_owned());
+    (false, lane.queue.len())
+}
+
+const UNADMITTED_ERROR: &str = "The run could not enter its conversation lane.";
+
+/// The lane a run enters: its own for a command task, else its conversation's.
+fn lane_id(source: Option<&str>, conversation_id: &str, run_id: &str) -> String {
+    if source == Some(COMMAND_TASK_SOURCE) {
+        format!("command-task:{run_id}")
+    } else {
+        conversation_id.to_owned()
+    }
+}
+
+fn row_missing(error: &rushdino_common::AppError) -> bool {
+    matches!(error, rushdino_common::AppError::Db(error) if matches!(**error, sqlx::Error::RowNotFound))
 }
 
 pub use crate::runtime::store::NewRunRecord;
@@ -856,5 +970,8 @@ fn assistant_record(run_id: &str, p: AssistantRunParams<'_>) -> NewRunRecord {
         queue_position: None,
         policy: RunPolicySnapshot::default(),
         trace_id: Some(Uuid::new_v4().to_string()),
+        parent_session_id: p.parent_session_id.map(ToOwned::to_owned),
+        parent_run_id: p.parent_run_id.map(ToOwned::to_owned),
+        selected_skills: p.selected_skills.to_vec(),
     }
 }

@@ -1,41 +1,41 @@
 //! Kill switch and auto-pause, end to end over HMAC-signed HTTP against a mock
-//! provider. Engaging the switch pauses the executing Plan with `kill_switch`,
-//! drops the in-flight provider call, keeps cron from firing and leaves
-//! interactive turns answering; releasing resumes only that Plan and lets the
-//! due cron job fire. Engaging in the database while the server is down after a
-//! crash pauses the interrupted Plan at start, the switch survives a real
-//! restart, and a release written while down resumes the Plan at start.
+//! provider and schema 4 script Workflows. Four looping blocker scripts hold
+//! every dispatcher slot, so the Workflows started after them are executing
+//! with no attempt in flight. Engaging the switch pauses all executing Workflows
+//! with `kill_switch`, stops the in-flight scripts, keeps cron from firing and
+//! leaves interactive turns answering. A killed script attempt may have had
+//! effects, so its Workflow becomes `unknown` and is not resumed; releasing
+//! resumes only the Workflows the switch paused with nothing in flight and lets
+//! the due cron job fire. Engaging in the database while the server is down
+//! after a crash pauses the idle Workflow at start, the switch survives a real
+//! restart, and a release written while down resumes the Workflow at start.
 //! A cron job and an Agent whose provider always fails are paused after the
 //! configured number of failures, and resuming resets them.
 //! Each test writes a JSON artifact to `$CARGO_TARGET_TMPDIR`.
 //!
 //! Failure modes this guards:
-//! - the in-flight provider request keeps running after the switch engages;
-//! - a killed attempt fails the Plan, marks it unknown, or counts toward `maxAttempts`;
-//! - release resumes a Plan the operator paused;
+//! - an in-flight script keeps running after the switch engages;
+//! - a killed script attempt is reported as finished or silently retried;
+//! - a Workflow paused with nothing in flight fails, or counts an attempt;
+//! - release resumes a Workflow the operator paused, or one left `unknown`;
 //! - an operator Resume succeeds while the switch is engaged;
 //! - the scheduler fires or a manual cron run reaches the provider while engaged;
 //! - interactive turns are refused while engaged;
 //! - the switch is kept only in memory and resets on restart;
-//! - a state change made while the server was down is not applied to Plans;
-//! - crash recovery turns a `kill_switch` pause into `unknown`;
+//! - a state change made while the server was down is not applied to Workflows;
+//! - crash recovery turns an idle `kill_switch` pause into `unknown`;
 //! - re-enabling a cron job by update keeps its auto-pause;
 //! - kill-switch blocks count as cron failures;
 //! - auto-pause never triggers, triggers early, or resume keeps the counter.
 use crate::support;
 
 use std::{
-    convert::Infallible,
     path::Path,
-    sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc, Mutex,
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
 use axum::{
-    body::{Body, Bytes},
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -51,6 +51,10 @@ use serde_json::{json, Value};
 use support::{
     server::{open_db, start_server, wait_until, write_artifact},
     signed::{serve, Signed},
+    text_of,
+    two_part_workflow::{
+        enable_scripts, script_graph, script_node, slot_blocker_graph, DISPATCH_SLOTS as SLOTS,
+    },
 };
 
 const MODEL: &str = "gpt-6-astra";
@@ -58,9 +62,6 @@ const SECRET: &str = "kill-switch-operator-secret";
 
 #[derive(Default)]
 struct Mock {
-    hang: AtomicBool,
-    hung: AtomicUsize,
-    cancelled: AtomicUsize,
     labels: Mutex<Vec<String>>,
 }
 
@@ -75,47 +76,12 @@ impl Mock {
     }
 }
 
-struct CancelGuard(Arc<Mock>);
-
-impl Drop for CancelGuard {
-    fn drop(&mut self) {
-        self.0.cancelled.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
-    }
-}
-
-fn plan_graph(objective: &str) -> Value {
-    json!({
-        "schemaVersion": 2,
-        "objective": objective,
-        "criteria": ["Part A is written"],
-        "maxConcurrency": 1,
-        "nodes": [
-            {"id": "a", "capability": "agent", "instructions": "Write part A.", "dependsOn": [], "inputs": [], "outputs": ["part-a"], "timeoutSeconds": 120, "maxAttempts": 1}
-        ]
-    })
-}
-
-fn verification(user: &str) -> String {
-    let request: Value = serde_json::from_str(user).expect("node request JSON");
-    let quote = request["inputs"]["outputs"]["a"].clone();
-    json!({
-        "passed": true,
-        "criteria": [{"criterion": "Part A is written", "passed": true, "evidence": [{"nodeId": "a", "quote": quote}]}],
-        "summary": "Part A is written."
-    })
-    .to_string()
+fn note_graph(objective: &str) -> Value {
+    script_graph(
+        objective,
+        &["Part A is written"],
+        vec![script_node("a", &[], "Part A: the opening.", 60)],
+    )
 }
 
 fn sse(delta: Value) -> Response {
@@ -133,69 +99,15 @@ fn text(content: &str) -> Response {
     }))
 }
 
-fn tool_call(name: &str, arguments: Value) -> Response {
-    sse(json!({
-        "id": "x", "object": "chat.completion.chunk",
-        "choices": [{"index": 0, "delta": {"tool_calls": [{
-            "index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()), "type": "function",
-            "function": {"name": name, "arguments": arguments.to_string()},
-        }]}, "finish_reason": "tool_calls"}],
-    }))
-}
-
-/// Streams SSE comments until the client disconnects; the guard records the drop.
-fn hanging(mock: Arc<Mock>) -> Response {
-    mock.hung.fetch_add(1, Ordering::SeqCst);
-    let stream = futures::stream::unfold(CancelGuard(mock), |guard| async move {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        Some((
-            Ok::<_, Infallible>(Bytes::from_static(b": waiting\n\n")),
-            guard,
-        ))
-    });
-    Response::builder()
-        .header("content-type", "text/event-stream")
-        .body(Body::from_stream(stream))
-        .unwrap()
-}
-
 async fn completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>) -> Response {
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    let system = messages.first().map(text_of).unwrap_or_default();
-    let last = messages.last().cloned().unwrap_or_default();
     let last_user = messages
         .iter()
         .rev()
         .find(|m| m["role"] == "user")
         .map(text_of)
         .unwrap_or_default();
-    let (label, response) = if system.contains("isolated plan node") {
-        if last_user.contains("Evaluate every success criterion") {
-            ("verify", text(&verification(&last_user)))
-        } else if mock.hang.load(Ordering::SeqCst) {
-            ("node-hung", hanging(mock.clone()))
-        } else {
-            ("node", text("Part A: the opening."))
-        }
-    } else if last["role"] == "tool" {
-        ("chat", text("Plan drafted."))
-    } else if last_user.contains("draft second plan") {
-        (
-            "chat",
-            tool_call(
-                "plan",
-                json!({"action": "create", "graph": plan_graph("Write a second note")}),
-            ),
-        )
-    } else if last_user.contains("draft plan") {
-        (
-            "chat",
-            tool_call(
-                "plan",
-                json!({"action": "create", "graph": plan_graph("Write a note")}),
-            ),
-        )
-    } else if last_user.contains("cron ping") {
+    let (label, response) = if last_user.contains("cron ping") {
         ("cron", text("cron done"))
     } else {
         ("chat", text("Still here."))
@@ -224,33 +136,56 @@ impl Signed {
         .await
     }
 
-    async fn plan(&self, id: &str) -> Value {
-        self.get(&format!("/api/plans/{id}")).await
+    async fn workflow(&self, id: &str) -> Value {
+        self.get(&format!("/api/workflows/{id}")).await
     }
 
-    /// Creates a Plan through the `plan` tool and starts it.
-    async fn start_new_plan(&self, message: &str) -> String {
-        let before = self.get("/api/plans").await["items"]
-            .as_array()
-            .map_or(0, Vec::len);
-        self.chat(message).await;
-        let plans = self.get("/api/plans").await;
-        let items = plans["items"].as_array().expect("plan items");
-        assert_eq!(items.len(), before + 1, "{plans}");
-        let plan = items[0]["planId"].as_str().expect("plan id").to_owned();
-        self.post(
-            &format!("/api/plans/{plan}/commands"),
-            json!({"action": "start", "commandId": format!("start-{plan}"), "expectedVersion": items[0]["planVersion"]}),
-        )
+    async fn project(&self) -> String {
+        let project = self
+            .post("/api/projects", json!({"name": "Kill switch"}))
+            .await;
+        project["id"].as_str().expect("project id").to_owned()
+    }
+
+    /// Creates a Workflow in `project` and starts it.
+    async fn start_new_workflow(&self, project: &str, graph: Value) -> String {
+        let created = self
+            .post(
+                "/api/workflows",
+                json!({"commandId": format!("create-{}", uuid::Uuid::new_v4()), "expectedVersion": 0, "projectId": project, "graph": graph}),
+            )
+            .await;
+        let workflow = created["workflowId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("workflow id: {created}"))
+            .to_owned();
+        let (status, started) = self.command(&workflow, "start").await;
+        assert_eq!(status, StatusCode::OK, "{started}");
+        workflow
+    }
+
+    /// Starts the blockers and waits until they hold every dispatcher slot.
+    async fn fill_slots(&self, project: &str) -> String {
+        let blocker = self.start_new_workflow(project, slot_blocker_graph()).await;
+        wait_until("the blockers to hold every slot", || async {
+            let detail = self.workflow(&blocker).await;
+            let running = detail["attempts"].as_array().map_or(0, |attempts| {
+                attempts
+                    .iter()
+                    .filter(|attempt| attempt["status"] == "running")
+                    .count()
+            });
+            (running == SLOTS).then_some(())
+        })
         .await;
-        plan
+        blocker
     }
 
-    async fn command(&self, plan: &str, action: &str) -> (StatusCode, Value) {
-        let version = self.plan(plan).await["planVersion"].clone();
+    async fn command(&self, workflow: &str, action: &str) -> (StatusCode, Value) {
+        let version = self.workflow(workflow).await["workflowVersion"].clone();
         self.call(
             reqwest::Method::POST,
-            &format!("/api/plans/{plan}/commands"),
+            &format!("/api/workflows/{workflow}/commands"),
             Some(json!({"action": action, "commandId": format!("{action}-{}", uuid::Uuid::new_v4()), "expectedVersion": version})),
         )
         .await
@@ -261,17 +196,38 @@ impl Signed {
             .await
     }
 
-    async fn wait_for_plan_reason(&self, plan: &str, state: &str, reason: &str) -> Value {
+    async fn wait_for_workflow_reason(&self, workflow: &str, state: &str, reason: &str) -> Value {
         let mut last = Value::Null;
         for _ in 0..300 {
-            last = self.plan(plan).await;
+            last = self.workflow(workflow).await;
             if last["state"] == state && last["reason"] == reason {
                 return last;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        panic!("plan never reached {state}/{reason}: {last}")
+        panic!("workflow never reached {state}/{reason}: {last}")
     }
+}
+
+/// The blocker's attempts after a kill: each closed as `unknown`, so its
+/// Workflow waits for reconciliation instead of a retry.
+fn assert_killed_blocker(blocker: &Value, reason: &str) {
+    assert_eq!(blocker["state"], "unknown", "{blocker}");
+    assert_eq!(blocker["reason"], reason, "{blocker}");
+    let attempts = blocker["attempts"].as_array().expect("blocker attempts");
+    assert_eq!(attempts.len(), SLOTS, "{blocker}");
+    assert!(
+        attempts
+            .iter()
+            .all(|attempt| attempt["status"] == "unknown"),
+        "{blocker}"
+    );
+    assert!(
+        blocker["availableActions"]
+            .as_array()
+            .is_some_and(|actions| actions.contains(&json!("reconcile"))),
+        "{blocker}"
+    );
 }
 
 fn mock_config(home: &Path, kind: Provider, base_url: String) -> (AppConfig, CredentialsConfig) {
@@ -282,14 +238,16 @@ fn mock_config(home: &Path, kind: Provider, base_url: String) -> (AppConfig, Cre
         name: "mock".to_owned(),
         provider_kind: kind,
         auth_method: AuthMethod::ApiKey,
-        default_model: MODEL.to_owned(),
         base_url: Some(base_url),
     }];
-    config.default_profile_id = Some("mock".to_owned());
-    config.security.hmac_auth_enabled = true;
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "mock".to_owned(),
+        model: MODEL.to_owned(),
+    });
     config.knowledge_graph.enabled = false;
     config.data_dir = home.to_path_buf();
     config.db_path = home.join("data.db");
+    enable_scripts(&mut config);
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
         ..Default::default()
@@ -327,7 +285,6 @@ async fn cron_runs(api: &Api, job: &str) -> Vec<Value> {
 async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only_its_plans() {
     let home = tempfile::tempdir().expect("temp home");
     let mock = Arc::new(Mock::default());
-    mock.hang.store(true, Ordering::SeqCst);
     let (config, credentials) = mock_config(
         home.path(),
         Provider::OpenAI,
@@ -336,6 +293,7 @@ async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only
     let app = support::build_test_app(home.path(), config, credentials).await;
     let api = Api::new(serve(app).await, SECRET);
     let db = open_db(home.path()).await;
+    let project = api.project().await;
 
     let cron = api
         .post(
@@ -350,19 +308,19 @@ async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only
         .await;
     let job = cron["id"].as_str().expect("cron id").to_owned();
 
-    let killed_plan = api.start_new_plan("draft plan").await;
-    wait_until("first node call to hang", || async {
-        (mock.hung.load(Ordering::SeqCst) == 1).then_some(())
-    })
-    .await;
-    let operator_plan = api.start_new_plan("draft second plan").await;
-    wait_until("second node call to hang", || async {
-        (mock.hung.load(Ordering::SeqCst) == 2).then_some(())
-    })
-    .await;
+    let blocker = api.fill_slots(&project).await;
+    let killed_plan = api
+        .start_new_workflow(&project, note_graph("Write a note"))
+        .await;
+    let operator_plan = api
+        .start_new_workflow(&project, note_graph("Write a second note"))
+        .await;
     let (status, paused_by_operator) = api.command(&operator_plan, "pause").await;
     assert_eq!(status, StatusCode::OK, "{paused_by_operator}");
     assert_eq!(paused_by_operator["reason"], "paused");
+    let queued = api.workflow(&killed_plan).await;
+    assert_eq!(queued["state"], "executing", "{queued}");
+    assert_eq!(queued["attempts"], json!([]), "{queued}");
 
     let make_due = || async {
         sqlx::query("UPDATE cron_jobs SET next_run_at=? WHERE id=?")
@@ -376,23 +334,51 @@ async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only
     let engaged = api.kill_switch(true).await;
     assert_eq!(engaged["engaged"], true, "{engaged}");
     assert_eq!(engaged["changedBy"], "operator:api", "{engaged}");
-    assert_eq!(engaged["pausedPlans"], json!([killed_plan]), "{engaged}");
+    // The blocker's killed scripts may settle it as `unknown` before the pause
+    // sweep, so it is listed only when the sweep wins that race.
+    let paused_ids = engaged["pausedWorkflows"]
+        .as_array()
+        .expect("paused Workflows");
+    assert!(paused_ids.contains(&json!(killed_plan)), "{engaged}");
+    assert!(
+        paused_ids
+            .iter()
+            .all(|id| *id == json!(killed_plan) || *id == json!(blocker)),
+        "{engaged}"
+    );
 
-    wait_until("both in-flight provider calls to be dropped", || async {
-        (mock.cancelled.load(Ordering::SeqCst) == 2).then_some(())
+    let killed = wait_until("every killed attempt to settle", || async {
+        let detail = api.workflow(&blocker).await;
+        (detail["state"] == "unknown"
+            && detail["attempts"]
+                .as_array()
+                .is_some_and(|attempts| attempts.iter().all(|a| a["status"] != "running")))
+        .then_some(detail)
     })
     .await;
-    api.wait_for_plan_reason(&killed_plan, "waiting_for_input", "kill_switch")
+    assert_killed_blocker(&killed, "node_outcome_unknown");
+    for attempt in killed["attempts"].as_array().unwrap() {
+        assert!(
+            attempt["error"]
+                .as_str()
+                .is_some_and(|error| error.starts_with("kill_switch")),
+            "{killed}"
+        );
+    }
+    let stopped = wait_until("the looping scripts to be stopped", || async {
+        let live: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM command_executions WHERE state IN ('queued', 'running')",
+        )
+        .fetch_one(&db)
+        .await
+        .expect("live executions");
+        (live == 0).then_some(live)
+    })
+    .await;
+    let paused = api
+        .wait_for_workflow_reason(&killed_plan, "waiting_for_input", "kill_switch")
         .await;
-    let paused = wait_until("the killed attempt to be closed", || async {
-        let detail = api.plan(&killed_plan).await;
-        (detail["attempts"][0]["status"] == "failed").then_some(detail)
-    })
-    .await;
-    assert_eq!(paused["reason"], "kill_switch", "{paused}");
-    let attempts = paused["attempts"].as_array().expect("attempts");
-    assert_eq!(attempts.len(), 1, "{paused}");
-    assert_eq!(attempts[0]["error"], "kill_switch", "{paused}");
+    assert_eq!(paused["attempts"], json!([]), "{paused}");
     assert!(
         paused["availableActions"]
             .as_array()
@@ -400,7 +386,7 @@ async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only
             .contains(&json!("resume")),
         "{paused}"
     );
-    let still_operator_paused = api.plan(&operator_plan).await;
+    let still_operator_paused = api.workflow(&operator_plan).await;
     assert_eq!(still_operator_paused["reason"], "paused");
 
     tokio::time::sleep(Duration::from_millis(1500)).await;
@@ -435,16 +421,21 @@ async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only
     let state = api.get("/api/system/kill-switch").await;
     assert_eq!(state["engaged"], true, "{state}");
 
-    mock.hang.store(false, Ordering::SeqCst);
     make_due().await;
     let released = api.kill_switch(false).await;
     assert_eq!(released["engaged"], false, "{released}");
-    assert_eq!(released["resumedPlans"], json!([killed_plan]), "{released}");
+    assert_eq!(
+        released["resumedWorkflows"],
+        json!([killed_plan]),
+        "{released}"
+    );
 
     let completed = api
-        .wait_for_plan_reason(&killed_plan, "completed", "criteria_verified")
+        .wait_for_workflow_reason(&killed_plan, "completed", "criteria_verified")
         .await;
-    let operator_after = api.plan(&operator_plan).await;
+    let blocker_after = api.workflow(&blocker).await;
+    assert_killed_blocker(&blocker_after, "node_outcome_unknown");
+    let operator_after = api.workflow(&operator_plan).await;
     assert_eq!(
         operator_after["state"], "waiting_for_input",
         "{operator_after}"
@@ -463,14 +454,15 @@ async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only
         "kill_switch.json",
         &json!({
             "engage": engaged,
-            "pausedPlan": {"planId": killed_plan, "state": paused["state"], "reason": paused["reason"], "attempts": paused["attempts"]},
-            "cancelledProviderCalls": mock.cancelled.load(Ordering::SeqCst),
+            "killedBlocker": {"workflowId": blocker, "state": killed["state"], "reason": killed["reason"], "attempts": killed["attempts"]},
+            "liveExecutionsAfterEngage": stopped,
+            "pausedWorkflow": {"workflowId": killed_plan, "state": paused["state"], "reason": paused["reason"], "attempts": paused["attempts"]},
             "blockedManualCronRun": blocked[0],
             "interactiveWhileEngaged": interactive["content"],
             "operatorResumeWhileEngaged": refused,
             "release": released,
-            "resumedPlan": {"state": completed["state"], "reason": completed["reason"]},
-            "operatorPausedPlan": {"planId": operator_plan, "state": operator_after["state"], "reason": operator_after["reason"]},
+            "resumedWorkflow": {"state": completed["state"], "reason": completed["reason"]},
+            "operatorPausedPlan": {"workflowId": operator_plan, "state": operator_after["state"], "reason": operator_after["reason"]},
             "cronRunsAfterRelease": fired,
             "providerCalls": *mock.labels.lock().unwrap(),
         }),
@@ -481,7 +473,6 @@ async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only
 async fn kill_switch_stays_engaged_across_a_server_restart() {
     let home = tempfile::tempdir().expect("temp home");
     let mock = Arc::new(Mock::default());
-    mock.hang.store(true, Ordering::SeqCst);
     let (mut config, credentials) = mock_config(
         home.path(),
         Provider::OpenAI,
@@ -506,11 +497,15 @@ async fn kill_switch_stays_engaged_across_a_server_restart() {
     .expect("seed agent");
 
     let first = start_server(home.path(), port, SECRET).await;
-    let plan = first.api.start_new_plan("draft plan").await;
-    wait_until("node call to hang", || async {
-        (mock.hung.load(Ordering::SeqCst) == 1).then_some(())
-    })
-    .await;
+    let project = first.api.project().await;
+    let blocker = first.api.fill_slots(&project).await;
+    let workflow = first
+        .api
+        .start_new_workflow(&project, note_graph("Write a note"))
+        .await;
+    let queued = first.api.workflow(&workflow).await;
+    assert_eq!(queued["state"], "executing", "{queued}");
+    assert_eq!(queued["attempts"], json!([]), "{queued}");
     first.kill().await;
 
     let db = open_db(home.path()).await;
@@ -525,13 +520,14 @@ async fn kill_switch_stays_engaged_across_a_server_restart() {
     assert_eq!(after_crash["changedBy"], "operator:cli", "{after_crash}");
     let recovered = second
         .api
-        .wait_for_plan_reason(&plan, "waiting_for_input", "kill_switch")
+        .wait_for_workflow_reason(&workflow, "waiting_for_input", "kill_switch")
         .await;
-    assert_eq!(recovered["attempts"][0]["status"], "failed", "{recovered}");
-    assert_eq!(
-        recovered["attempts"][0]["error"], "kill_switch",
-        "{recovered}"
-    );
+    assert_eq!(recovered["attempts"], json!([]), "{recovered}");
+    let interrupted = second
+        .api
+        .wait_for_workflow_reason(&blocker, "unknown", "interrupted_node")
+        .await;
+    assert_killed_blocker(&interrupted, "interrupted_node");
     second.kill().await;
 
     let third = start_server(home.path(), port, SECRET).await;
@@ -544,7 +540,7 @@ async fn kill_switch_stays_engaged_across_a_server_restart() {
     );
     let still_paused = third
         .api
-        .wait_for_plan_reason(&plan, "waiting_for_input", "kill_switch")
+        .wait_for_workflow_reason(&workflow, "waiting_for_input", "kill_switch")
         .await;
     third.kill().await;
 
@@ -553,15 +549,16 @@ async fn kill_switch_stays_engaged_across_a_server_restart() {
         .await
         .expect("release while down");
     db.close().await;
-    mock.hang.store(false, Ordering::SeqCst);
 
     let fourth = start_server(home.path(), port, SECRET).await;
     let released = fourth.api.get("/api/system/kill-switch").await;
     assert_eq!(released["engaged"], false, "{released}");
     let completed = fourth
         .api
-        .wait_for_plan_reason(&plan, "completed", "criteria_verified")
+        .wait_for_workflow_reason(&workflow, "completed", "criteria_verified")
         .await;
+    let blocker_after = fourth.api.workflow(&blocker).await;
+    assert_killed_blocker(&blocker_after, "interrupted_node");
     fourth.kill().await;
 
     write_artifact(
@@ -570,6 +567,7 @@ async fn kill_switch_stays_engaged_across_a_server_restart() {
             "engagedWhileDown": engaged,
             "afterCrashRestart": after_crash,
             "planAfterCrashRestart": {"state": recovered["state"], "reason": recovered["reason"], "attempts": recovered["attempts"]},
+            "interruptedBlocker": {"state": interrupted["state"], "reason": interrupted["reason"], "attempts": interrupted["attempts"]},
             "afterSecondRestart": after_restart,
             "planAfterSecondRestart": {"state": still_paused["state"], "reason": still_paused["reason"]},
             "releasedWhileDown": released,

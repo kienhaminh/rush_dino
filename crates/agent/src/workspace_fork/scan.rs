@@ -236,7 +236,7 @@ pub(super) fn entry(path: &Path) -> Result<Option<Entry>> {
         return Ok(Some(Entry {
             kind: EntryKind::Symlink,
             size: bytes.len() as u64,
-            digest: format!("{:x}", Sha256::digest(bytes)),
+            digest: rushdino_common::digest::sha256_hex(bytes),
         }));
     }
     if !meta.is_file() {

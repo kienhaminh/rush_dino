@@ -19,7 +19,6 @@ pub const SKILL_PATHS: &[&str] = &[
     "skill-creator/scripts/run_eval.py",
     "skill-creator/scripts/run_loop.py",
     "skill-creator/scripts/utils.py",
-    "image-generator/SKILL.md",
     "rushdino-cli/SKILL.md",
 ];
 
@@ -33,7 +32,17 @@ macro_rules! embedded {
 /// they are available on the first turn and offline. `(relative path, content)`.
 pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
     "NOTICE.md",
-    "plan-orchestration/SKILL.md",
+    "workflow-orchestration/SKILL.md",
+    "agent-cli/SKILL.md",
+    "agent-generator/SKILL.md",
+    "image-generator/SKILL.md",
+    "image-generator/evals/suite.json",
+    "avatar/SKILL.md",
+    "avatar/evals/suite.json",
+    "avatar/references/temperament.md",
+    "avatar/references/body-kit.md",
+    "avatar/references/motion.md",
+    "avatar/scripts/anatomy_check.mjs",
     "code-review/SKILL.md",
     "code-review/evals/suite.json",
     "codebase-design/SKILL.md",
@@ -54,6 +63,9 @@ pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
     "resolving-merge-conflicts/evals/suite.json",
     "retro/SKILL.md",
     "retro/evals/suite.json",
+    "setup-project-docs/SKILL.md",
+    "setup-project-docs/domain.md",
+    "setup-project-docs/evals/suite.json",
     "spec-authoring/SKILL.md",
     "spec-authoring/evals/suite.json",
     "spec-bootstrap/SKILL.md",
@@ -62,6 +74,7 @@ pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
     "spec-grilling/evals/suite.json",
     "spec-verification/SKILL.md",
     "spec-verification/evals/suite.json",
+    "team-coordination/SKILL.md",
     "testing/SKILL.md",
     "testing/evals/suite.json",
     "triage/SKILL.md",
@@ -72,6 +85,8 @@ pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
 
 /// Embedded skills that ship a Suite at `<name>/evals/suite.json`.
 pub const SUITE_SKILLS: &[&str] = &[
+    "image-generator",
+    "avatar",
     "code-review",
     "codebase-design",
     "diagnosing-bugs",
@@ -82,6 +97,7 @@ pub const SUITE_SKILLS: &[&str] = &[
     "prototype",
     "resolving-merge-conflicts",
     "retro",
+    "setup-project-docs",
     "spec-authoring",
     "spec-bootstrap",
     "spec-grilling",
@@ -91,7 +107,8 @@ pub const SUITE_SKILLS: &[&str] = &[
     "writing",
 ];
 
-pub const PLAN_ORCHESTRATION_SKILL: &str = include_str!("skills/plan-orchestration/SKILL.md");
+pub const WORKFLOW_ORCHESTRATION_SKILL: &str =
+    include_str!("skills/workflow-orchestration/SKILL.md");
 
 /// The embedded Suite of skill `name`, as `{description, inputs}` JSON.
 pub fn embedded_suite(name: &str) -> Option<&'static str> {

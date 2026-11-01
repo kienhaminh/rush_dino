@@ -1,17 +1,18 @@
 import Foundation
 
 public enum TraceSpanKind: Hashable, Sendable, Decodable {
-    case request, planRun, nodeAttempt, delegation, codingAgentRun, llmCall, toolCall, control
+    case request, workflowRun, nodeAttempt, delegation, agentRun, llmCall, toolCall, control
     case command, script, process, verification
     case unknown(String)
 
     public init(rawValue: String) {
         switch rawValue {
         case "request": self = .request
-        case "plan_run": self = .planRun
+        case "workflow_run": self = .workflowRun
         case "node_attempt": self = .nodeAttempt
         case "delegation": self = .delegation
-        case "coding_agent_run": self = .codingAgentRun
+        // Spans recorded before ADR 0056 carry the old kind name.
+        case "agent_run", "coding_agent_run": self = .agentRun
         case "llm_call": self = .llmCall
         case "tool_call": self = .toolCall
         case "control": self = .control
@@ -30,10 +31,10 @@ public enum TraceSpanKind: Hashable, Sendable, Decodable {
     public var rawValue: String {
         switch self {
         case .request: "request"
-        case .planRun: "plan_run"
+        case .workflowRun: "workflow_run"
         case .nodeAttempt: "node_attempt"
         case .delegation: "delegation"
-        case .codingAgentRun: "coding_agent_run"
+        case .agentRun: "agent_run"
         case .llmCall: "llm_call"
         case .toolCall: "tool_call"
         case .control: "control"
@@ -48,10 +49,10 @@ public enum TraceSpanKind: Hashable, Sendable, Decodable {
     public var label: String {
         switch self {
         case .request: "Request"
-        case .planRun: "Plan run"
+        case .workflowRun: "Workflow run"
         case .nodeAttempt: "Node attempt"
         case .delegation: "Delegation"
-        case .codingAgentRun: "Coding agent"
+        case .agentRun: "Agent run"
         case .llmCall: "LLM call"
         case .toolCall: "Tool call"
         case .control: "Control"
@@ -150,7 +151,7 @@ public struct TraceSpan: Decodable, Identifiable, Hashable, Sendable {
     public let name: String
     public let status: TraceStatus
     public let conversationId: String?
-    public let planId: String?
+    public let workflowId: String?
     public let nodeAttemptId: String?
     public let cronJobId: String?
     public let projectId: String?
@@ -176,7 +177,7 @@ public struct TraceSpan: Decodable, Identifiable, Hashable, Sendable {
     public var id: String { spanId }
 
     enum CodingKeys: String, CodingKey {
-        case spanId, traceId, parentSpanId, kind, name, status, conversationId, planId, nodeAttemptId
+        case spanId, traceId, parentSpanId, kind, name, status, conversationId, workflowId, nodeAttemptId
         case cronJobId, projectId, agentId, epochId, failureClass, attributes, retentionPin, provider
         case model, authMethod, promptTokens, completionTokens, cacheReadTokens, cacheWriteTokens
         case costMicroUsd, durationMs, inputExcerpt, outputExcerpt, startedAt, endedAt
@@ -191,7 +192,7 @@ public struct TraceSpan: Decodable, Identifiable, Hashable, Sendable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? kind.rawValue
         status = try c.decode(TraceStatus.self, forKey: .status)
         conversationId = try c.decodeIfPresent(String.self, forKey: .conversationId)
-        planId = try c.decodeIfPresent(String.self, forKey: .planId)
+        workflowId = try c.decodeIfPresent(String.self, forKey: .workflowId)
         nodeAttemptId = try c.decodeIfPresent(String.self, forKey: .nodeAttemptId)
         cronJobId = try c.decodeIfPresent(String.self, forKey: .cronJobId)
         projectId = try c.decodeIfPresent(String.self, forKey: .projectId)
@@ -278,7 +279,7 @@ public struct TraceRoot: Decodable, Identifiable, Hashable, Sendable {
     public let failureClass: TraceFailureClass?
     public let cronJobId: String?
     public let conversationId: String?
-    public let planId: String?
+    public let workflowId: String?
     public let agentId: String?
     public let provider: String?
     public let model: String?
@@ -306,7 +307,7 @@ public struct TraceListResponse: Decodable, Sendable {
 public struct TraceQuery: Hashable, Sendable {
     public var status: TraceStatus?
     public var conversationId: String?
-    public var planId: String?
+    public var workflowId: String?
     public var agentId: String?
     public var cronJobId: String?
     public var from: Date?
@@ -317,7 +318,7 @@ public struct TraceQuery: Hashable, Sendable {
     public init(
         status: TraceStatus? = nil,
         conversationId: String? = nil,
-        planId: String? = nil,
+        workflowId: String? = nil,
         agentId: String? = nil,
         cronJobId: String? = nil,
         from: Date? = nil,
@@ -327,7 +328,7 @@ public struct TraceQuery: Hashable, Sendable {
     ) {
         self.status = status
         self.conversationId = conversationId
-        self.planId = planId
+        self.workflowId = workflowId
         self.agentId = agentId
         self.cronJobId = cronJobId
         self.from = from
@@ -340,7 +341,7 @@ public struct TraceQuery: Hashable, Sendable {
         let items: [(String, String?)] = [
             ("status", status?.rawValue),
             ("conversationId", conversationId),
-            ("planId", planId),
+            ("workflowId", workflowId),
             ("agentId", agentId),
             ("cronJobId", cronJobId),
             ("from", from?.ISO8601Format()),

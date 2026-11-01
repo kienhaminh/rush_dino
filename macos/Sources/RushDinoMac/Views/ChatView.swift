@@ -1,25 +1,38 @@
 import RushDinoCore
 import SwiftUI
 
-/// Chat area: turn-structured transcript and composer. Pending approvals and
-/// input requests live in the Decisions panel; the transcript only points there.
+/// Chat area: the transcript and the composer. The agent's questions are cards at the end of the
+/// transcript.
 ///
-/// Operator messages sit in right-aligned cards; each agent reply is plain
-/// prose with its tool calls folded into "N steps" lines.
-///
-/// The transcript follows new content like `tail -f`. Scrolling up breaks
-/// follow; returning to the bottom (or the "Latest" chip) restores it.
+/// Operator messages sit in tinted bubbles on the right; agent replies use the reading column.
+/// A live run is a single status bubble.
 struct ChatView: View {
     @Bindable var store: AppStore
-    /// Narrow side-panel mode: tighter gutters, and the decision notice
-    /// navigates to the full chat screen (the Decisions panel only exists there).
+    var focused: FocusState<WorkspaceInput?>.Binding
+
+    private var gutter: CGFloat { 24 }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ChatTranscriptView(store: store) { focused.wrappedValue = .composer }
+            ComposerView(store: store, focused: focused)
+                .padding(.horizontal, gutter)
+                .padding(.bottom, 16)
+        }
+        .enableHotReload()
+    }
+}
+
+/// The scrolling transcript. It follows new content like `tail -f`: scrolling up breaks follow,
+/// and returning to the bottom (or the "Latest" chip) restores it.
+struct ChatTranscriptView: View {
+    @Bindable var store: AppStore
     var compact = false
-    @FocusState private var composerFocused: Bool
+    let focusComposer: () -> Void
     @State private var follow = true
-    @State private var distanceFromBottom: CGFloat = 0
+    @State private var nearBottom = true
     @State private var userScrolling = false
-    @State private var scrollWidth: CGFloat = 0
-    @State private var scrollContentWidth: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// How close to the bottom (pt) counts as "at the bottom".
     private static let followSlack: CGFloat = 32
@@ -27,45 +40,33 @@ struct ChatView: View {
 
     private var isEmpty: Bool { store.messages.isEmpty }
 
-    /// This chat is blocked on something in the Decisions panel.
-    private var waitingOnDecision: Bool {
-        !store.pendingApprovals.isEmpty || !store.pendingInputRequests.isEmpty
-    }
-
-    private var gutter: CGFloat { compact ? 16 : 40 }
-
-    private var scrollerWidth: CGFloat {
-        isEmpty ? 0 : max(scrollWidth - scrollContentWidth, 0)
-    }
+    private var gutter: CGFloat { compact ? 16 : 24 }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if isEmpty {
-                // Outside the scroll view: nothing to scroll, so no scrollbar.
+        if isEmpty && store.historyLoading {
+            DinoLoader(label: "Loading conversation…")
+        } else if isEmpty {
+            // Outside the scroll view: nothing to scroll, so no scrollbar.
+            if store.needsProviderConnection {
+                VStack(spacing: 14) {
+                    MascotAvatar(size: compact ? 56 : 88)
+                    Text(AppStore.executionOfflineMessage)
+                        .font(.system(size: compact ? Theme.headline : Theme.title + 2, weight: .semibold))
+                    Button("Connect provider") { store.openSettings(.providers) }
+                        .buttonStyle(.primary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
                 EmptyChatState(compact: compact) {
                     store.composerText = $0
-                    composerFocused = true
+                    focusComposer()
                 }
                 .padding(.horizontal, gutter)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                messageScroll
             }
-            if store.conversationPendingChanges {
-                PendingChangesNotice(applying: store.epochRefreshPending) {
-                    Task { await store.applyPendingChanges() }
-                }
-                .frame(maxWidth: Theme.column)
-                .padding(.horizontal, gutter)
-                .padding(.trailing, scrollerWidth)
-                .padding(.bottom, 8)
-            }
-            ComposerView(store: store, focused: $composerFocused)
-                .padding(.horizontal, gutter)
-                .padding(.trailing, scrollerWidth)
-                .padding(.bottom, 20)
+        } else {
+            messageScroll
         }
-        .enableHotReload()
     }
 
     private var messageScroll: some View {
@@ -74,19 +75,23 @@ struct ChatView: View {
                 transcript
                     .frame(maxWidth: Theme.column)
                     .padding(.horizontal, gutter)
-                    .padding(.top, 28)
-                    .padding(.bottom, 12)
+                    .padding(.top, compact ? 12 : 16)
+                    .padding(.bottom, 30)
                     .frame(maxWidth: .infinity)
                 Color.clear.frame(height: 1).id(Self.bottomId)
             }
+            .scrollIndicators(.never)
             .clipped()
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { scrollWidth = $0 }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.width } action: { _, width in
-                scrollContentWidth = width
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 22)
+                }
             }
             .modifier(FollowTracking(
                 follow: $follow,
-                distanceFromBottom: $distanceFromBottom,
+                nearBottom: $nearBottom,
                 userScrolling: $userScrolling,
                 slack: Self.followSlack
             ))
@@ -97,17 +102,17 @@ struct ChatView: View {
                 }
             }
             .onChange(of: store.messages) { pin(proxy) }
-            .onChange(of: store.pendingApprovals.count) { pin(proxy) }
-            .onChange(of: store.pendingInputRequests.count) { pin(proxy) }
+            .onChange(of: store.waitingQuestions.count) { pin(proxy) }
+            .onChange(of: store.answeredQuestions.count) { pin(proxy) }
+            .onChange(of: store.isSending) { pin(proxy) }
             .overlay(alignment: .bottom) {
-                if !follow && distanceFromBottom > Self.followSlack {
+                if !follow && !nearBottom {
                     Button {
                         follow = true
-                        withAnimation { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
+                        withAnimation(controlMotion(reduceMotion, 0.2)) { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
                     } label: {
                         Label("Latest", systemImage: "arrow.down")
                     }
-                    .buttonStyle(.bordered)
                     .controlSize(.small)
                     .padding(.bottom, 8)
                 }
@@ -122,98 +127,89 @@ struct ChatView: View {
     private var transcript: some View {
         let turns = ChatTranscript.turns(store.messages)
         let unanswered = ChatTranscript.unansweredTraces(turns)
+        let worked = ChatTranscript.workDurations(turns)
         let lastUser = store.messages.last { $0.role == .user }
-        let idle = !store.isSending && !store.chatBusy
-        return VStack(alignment: .leading, spacing: 28) {
-            LazyVStack(alignment: .leading, spacing: 28) {
-                ForEach(turns) { turn in
+        let live = store.isSending || store.chatBusy
+        let streamingID = store.streamingMessageId
+        let answered = store.answeredQuestions.filter {
+            $0.conversationId == nil || $0.conversationId == store.selectedConversationID
+        }
+        let anchored = Set(turns.flatMap(\.messageIDs))
+        let hasLiveTurn = turns.contains { turn in
+            if case .agent(let agent) = turn, let streamingID { return agent.messageIDs.contains(streamingID) }
+            return false
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            if let day = store.messages.first?.createdAt.flatMap(dayLabel) {
+                Text(day)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Theme.textSubtle)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 6)
+            }
+            LazyVStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(turns.enumerated()), id: \.element.id) { index, turn in
                     switch turn {
                     case .user(let message):
                         UserTurn(
                             message: message,
-                            edit: idle && message.id == lastUser?.id ? {
-                                store.editInComposer(message.content)
-                                composerFocused = true
-                            } : nil,
-                            openTrace: unanswered[message.id].map { id in { store.openTurnTrace(id) } }
+                            edit: !live && message.id == lastUser?.id ? {
+                                store.editInComposer(message.content, projectID: message.projectId)
+                                focusComposer()
+                            } : nil
                         )
+                        .padding(.top, index > 0 ? 6 : 0)
+                        if !live, let traceId = unanswered[message.id] {
+                            FailureBubble(
+                                retry: message.id == lastUser?.id ? {
+                                    store.sendMessage(message.content, projectID: message.projectId)
+                                } : nil,
+                                openTrace: { store.openTurnTrace(traceId) }
+                            )
+                        }
                     case .agent(let agent):
                         AgentTurnView(
                             turn: agent,
-                            streamingSince: store.streamingMessageId.map(agent.messageIDs.contains) == true
+                            store: store,
+                            conversationID: store.selectedConversationID,
+                            streamingSince: streamingID.map(agent.messageIDs.contains) == true
                                 ? store.streamingStartedAt ?? Date() : nil,
                             stopped: agent.messageIDs.contains(where: store.stoppedMessageIDs.contains),
-                            askAgain: idle && turn.id == turns.last?.id
-                                ? lastUser.map { user in { store.sendMessage(user.content) } } : nil,
-                            openTrace: agent.traceId == nil ? nil : { store.openTrace(for: agent) },
-                            inspectTask: { task, execution in
-                                store.openTaskActivity(taskID: task, executionID: execution)
-                            }
+                            worked: worked[agent.id],
+                            askAgain: !live && turn.id == turns.last?.id
+                                ? lastUser.map { user in { store.sendMessage(user.content, projectID: user.projectId) } } : nil,
+                            openTrace: agent.traceId == nil ? nil : { store.openTrace(for: agent) }
                         )
                     }
+                    ForEach(answered.filter { question in
+                        question.afterMessageID.map(turn.messageIDs.contains) == true
+                    }) { AnsweredQuestionLine(question: $0) }
                 }
-            }
-            if waitingOnDecision {
-                DecisionNotice {
-                    if compact {
-                        store.loadDestination(.chat)
-                    } else {
-                        store.decisionsVisible = true
-                    }
+                if live && !hasLiveTurn {
+                    TurnTrace(steps: [], since: store.streamingStartedAt ?? Date())
                 }
+                ForEach(answered.filter { question in
+                    question.afterMessageID.map { !anchored.contains($0) } ?? true
+                }) { AnsweredQuestionLine(question: $0) }
+                PendingRequests(store: store)
             }
         }
     }
 }
 
-/// Inline pointer to the Decisions panel while this chat waits on the operator.
-private struct DecisionNotice: View {
-    let show: () -> Void
-
-    var body: some View {
-        Button(action: show) {
-            HStack(spacing: 8) {
-                Image(systemName: "hand.raised.fill").foregroundStyle(Theme.amber)
-                Text("Waiting for your decision")
-                    .foregroundStyle(Theme.bone)
-                Text("Open Decisions →").foregroundStyle(Theme.ash)
-            }
-            .font(.system(size: Theme.secondary))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .card(fill: Theme.gateSurface)
+private extension TranscriptTurn {
+    var messageIDs: [String] {
+        switch self {
+        case .user(let message): [message.id]
+        case .agent(let turn): turn.messageIDs
         }
-        .buttonStyle(.plain)
     }
 }
 
-/// Skills, memory, agents, or tools changed since this chat's Epoch was bound.
-private struct PendingChangesNotice: View {
-    let applying: Bool
-    let apply: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Circle().fill(Theme.amber).frame(width: 6, height: 6)
-            Text("Pending changes apply at the next boundary")
-                .foregroundStyle(Theme.bone)
-            Spacer(minLength: 8)
-            Button("Apply changes now", action: apply)
-                .controlSize(.small)
-                .disabled(applying)
-        }
-        .font(.system(size: Theme.secondary))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .card(fill: Theme.gateSurface)
-        .help("Skills, memory, agents, preferences, or tools changed. Applying now rebuilds this chat's prompt; the next turn misses the prompt cache once.")
-    }
-}
-
-/// Tracks distance from the bottom and breaks follow on a user scroll-up.
+/// Tracks whether the transcript sits at the bottom and breaks follow on a user scroll-up.
 private struct FollowTracking: ViewModifier {
     @Binding var follow: Bool
-    @Binding var distanceFromBottom: CGFloat
+    @Binding var nearBottom: Bool
     @Binding var userScrolling: Bool
     let slack: CGFloat
 
@@ -222,12 +218,13 @@ private struct FollowTracking: ViewModifier {
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .onScrollPhaseChange { _, phase in
                 userScrolling = phase == .interacting || phase == .tracking || phase == .decelerating
+                if phase == .interacting && !nearBottom { follow = false }
             }
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentSize.height - geometry.visibleRect.maxY
-            } action: { _, distance in
-                distanceFromBottom = distance
-                if distance <= slack {
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentSize.height - geometry.visibleRect.maxY <= slack
+            } action: { _, near in
+                nearBottom = near
+                if near {
                     follow = true
                 } else if userScrolling {
                     follow = false
@@ -242,6 +239,7 @@ private struct EmptyChatState: View {
     var compact = false
     let pick: (String) -> Void
     @State private var starters = Array(Self.pool.shuffled().prefix(3))
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let pool: [(String, String)] = [
         ("What can you do on this machine?", "sparkles"),
@@ -263,15 +261,16 @@ private struct EmptyChatState: View {
     var body: some View {
         VStack(spacing: compact ? 16 : 24) {
             VStack(spacing: compact ? 4 : 8) {
+                MascotAvatar(size: compact ? 56 : 88)
                 Text(greeting)
                     .font(.system(size: compact ? Theme.headline : Theme.title + 6, weight: .semibold))
                 Text("What can I help you with today?")
                     .font(.system(size: compact ? Theme.secondary : Theme.body))
-                    .foregroundStyle(Theme.bone.opacity(0.85))
+                    .foregroundStyle(Theme.text)
                 if !compact {
-                    Text("Pick a suggestion or type below. Messages go only to the model provider you choose in Settings.")
+                    Text("Pick a suggestion or choose a provider and model in the composer.")
                         .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 440)
                         .padding(.top, 2)
@@ -284,7 +283,7 @@ private struct EmptyChatState: View {
             }
             .frame(maxWidth: 420)
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(controlMotion(reduceMotion, 0.2)) {
                     starters = Array(Self.pool.filter { item in !starters.contains { $0.0 == item.0 } }
                         .shuffled().prefix(3))
                 }
@@ -292,8 +291,8 @@ private struct EmptyChatState: View {
                 Label("More ideas", systemImage: "arrow.triangle.2.circlepath")
                     .font(.system(size: Theme.micro))
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(Theme.ash)
+            .buttonStyle(.ghost)
+            .foregroundStyle(Theme.textMuted)
         }
         .frame(maxWidth: .infinity)
     }
@@ -305,30 +304,33 @@ private struct StarterCard: View {
     let symbol: String
     let pick: () -> Void
     @State private var hovering = false
+    @FocusState private var focused: Bool
 
     var body: some View {
         Button(action: pick) {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
                     .font(.system(size: 12))
-                    .foregroundStyle(Theme.moss)
+                    .foregroundStyle(Theme.accent)
                     .frame(width: 16)
                 Text(prompt)
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.bone)
+                    .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up.left")
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                     .opacity(hovering ? 1 : 0)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .card(fill: hovering ? Theme.ridge : Theme.muted)
-            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .card(fill: hovering ? Theme.selection : Theme.fill)
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.sm))
         }
         .buttonStyle(.plain)
+        .focused($focused)
+        .focusRing(focused, radius: Theme.Radius.md)
         .onHover { hovering = $0 }
     }
 }

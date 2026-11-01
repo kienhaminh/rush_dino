@@ -2,7 +2,9 @@
 //! their observation, session input and the one stop path every trigger
 //! uses.
 mod backend;
+pub(super) mod commands;
 mod sessions;
+mod stops;
 mod store;
 
 use std::{
@@ -28,12 +30,11 @@ pub(crate) mod reason {
     pub const PARENT_ABORT: &str = "parent_abort";
     pub const GRANT_REVOKED: &str = "grant_revoked";
     pub const KILL_SWITCH: &str = "kill_switch";
-    pub const APPROVAL_REVOKED: &str = "approval_revoked";
     pub const HOST_LOST: &str = "host_lost";
     pub const VERIFICATION: &str = "verification";
 }
 
-use super::TaskBinding;
+use super::{workspace, TaskBinding};
 
 /// A script's host bridge is a channel the server held; it cannot be
 /// reopened, so a worker that outlived its server is stopped.
@@ -41,7 +42,6 @@ const HOST_LOST: &str = "the script's host bridge ended with the previous server
 const OBSERVE: Duration = Duration::from_millis(100);
 const RESEND_STOP: Duration = Duration::from_secs(1);
 const UNREACHABLE_LIMIT: u32 = 50;
-pub(crate) const BACKEND: &str = "seatbelt_label";
 
 pub struct ProcessService {
     pub(crate) backend: Backend,
@@ -148,7 +148,7 @@ impl ProcessService {
             }
             self.store.interrupt(&task_id).await;
             if let Err(error) =
-                super::scripts::reconcile_calls(self.store.pool(), &id, &task_id).await
+                super::script::reconcile_calls(self.store.pool(), &id, &task_id).await
             {
                 tracing::warn!(%error, id, "script host calls were not reconciled");
             }
@@ -278,7 +278,7 @@ impl ProcessService {
         } else {
             launch.timeout_ms
         };
-        let deadline_at = deadline.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let deadline_at = rushdino_common::time::rfc3339_millis(deadline);
         let admitted = self
             .store
             .admit_intent(
@@ -417,7 +417,7 @@ impl ProcessService {
                 "outputMaxBytes": output_max,
             },
             "receipt": {
-                "backend": BACKEND,
+                "backend": self.backend.policy(),
                 "protocolVersion": receipt["protocol"],
                 "domainId": receipt["domain"],
                 "bootId": receipt["boot"],
@@ -564,7 +564,7 @@ impl ProcessService {
     ) -> Result<Value, CommandError> {
         let mut snapshot = self.snapshot(row, offsets, max)?;
         if row.get::<String, _>("kind") == "script" {
-            snapshot["script"] = super::scripts::outcome(self.store.pool(), row).await?;
+            snapshot["script"] = super::script::outcome(self.store.pool(), row).await?;
         }
         Ok(snapshot)
     }
@@ -637,7 +637,7 @@ impl ProcessService {
                 "outputMaxBytes": row.get::<i64, _>("output_max_bytes"),
             },
             "receipt": {
-                "backend": BACKEND,
+                "backend": self.backend.policy(),
                 "domainId": row.get::<Option<String>, _>("domain_id"),
                 "bootId": row.get::<Option<String>, _>("supervisor_boot"),
                 "policySha256": row.get::<Option<String>, _>("policy_sha256"),
@@ -666,20 +666,11 @@ impl ProcessService {
                 .bind(&task.project_id)
                 .fetch_optional(self.store.pool())
                 .await
-                .map_err(|error| {
-                    tracing::error!(%error, "workspace lookup failed");
-                    CommandError::new(ErrorCode::ExecutionFailed, "workspace lookup failed")
-                })?;
+                .map_err(workspace::lookup_failed)?;
         let root = path
             .and_then(|p| Path::new(&p).canonicalize().ok())
             .filter(|p| p.is_dir())
-            .ok_or_else(|| {
-                CommandError::new(
-                    ErrorCode::NotFound,
-                    "no workspace with this id belongs to the task's project",
-                )
-                .with_details(json!({"workspaceId": workspace_id}))
-            })?;
+            .ok_or_else(|| workspace::not_found(workspace_id))?;
         let relative = cwd.unwrap_or("");
         let candidate = Path::new(relative);
         if candidate.is_absolute()

@@ -13,9 +13,9 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::{
-    artifact_store::{reference, Encoding, NewArtifact},
-    parse_arguments, tasks,
-    workspaces::{resolve, task_of, RootSpec},
+    artifact::{reference, Encoding, NewArtifact},
+    parse_arguments, task,
+    workspace::{resolve, task_of, RootSpec},
     CommandHandler, Invocation,
 };
 
@@ -482,7 +482,7 @@ async fn apply(
                     "newDigest": planned.new_digest,
                 });
                 runtime
-                    .block_on(tasks::record_effect(
+                    .block_on(task::record_effect(
                         &pool,
                         &task.task_id,
                         &request_id,
@@ -536,7 +536,7 @@ impl CommandHandler for Write {
             _ => {
                 return Err(CommandError::invalid(
                     "give exactly one of expectedDigest or createOnly: true",
-                ))
+                ));
             }
         };
         let (bytes, source) = match (arguments.content, arguments.content_artifact_id) {
@@ -564,7 +564,7 @@ impl CommandHandler for Write {
             _ => {
                 return Err(CommandError::invalid(
                     "give exactly one of content or contentArtifactId; encoding applies to content only",
-                ))
+                ));
             }
         };
         let applied = apply(

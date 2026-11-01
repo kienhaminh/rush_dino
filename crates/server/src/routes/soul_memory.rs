@@ -258,6 +258,7 @@ pub async fn patch_core_file(
         )));
     }
 
+    rushdino_common::core_files::check_size(&req.filename, &req.content)?;
     let data_dir = state.config().data_dir.clone();
     let path = data_dir.join(&req.filename);
 
@@ -297,28 +298,4 @@ pub async fn put_daily_memory_file(
     let label = format!("memory/daily/{filename}");
     let snapshot = read_file_snapshot(&path, &label)?;
     Ok(Json(snapshot))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp_data_dir() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("rushdino-soul-memory-{}", uuid::Uuid::new_v4()))
-    }
-
-    #[test]
-    fn reads_root_memory_snapshot() {
-        let data_dir = temp_data_dir();
-        fs::create_dir_all(&data_dir).expect("data dir");
-        fs::write(data_dir.join("MEMORY.md"), "# MEMORY\n\nroot\n").expect("root memory");
-
-        let snapshot = read_memory_snapshot(&data_dir).expect("memory snapshot");
-
-        assert!(snapshot.exists);
-        assert_eq!(snapshot.name, "MEMORY.md");
-        assert!(snapshot.content.contains("root"));
-
-        let _ = fs::remove_dir_all(data_dir);
-    }
 }

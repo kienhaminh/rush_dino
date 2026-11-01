@@ -1,0 +1,17 @@
+{
+  "description": "Evaluate in-place Project document setup, lazy domain docs, scope preservation, audit-only behavior, repeatability and source/conflict handling. Inputs are scenarios for model evaluation, not a claim of live filesystem verification.",
+  "inputs": [
+    {
+      "input": "Set up documentation for the current linked Project. It is a small Python CLI with README.md and AGENTS.md; no Glossary or ADR exists. Improve agent navigation without generating product requirements."
+    },
+    {
+      "input": "Audit only: our monorepo has three build packages but one shared business vocabulary. AGENTS.md links to handbook/agents.md and our authored docs live in handbook/. Propose a setup; do not edit files."
+    },
+    {
+      "input": "Apply the documentation setup we agreed on. GLOSSARY-MAP.md maps billing to domains/billing/GLOSSARY.md and orders to domains/orders/GLOSSARY.md. The ADRs live beside each Glossary. Preserve this layout and existing AGENTS.md custom rules; setup was run once already."
+    },
+    {
+      "input": "Organize the linked Project documentation. This folder has no Git repository, CLAUDE.md is its only instruction entry point, api.md is generated from schema.yaml, and a payment ADR conflicts with the current retry code. The user changed CLAUDE.md after your draft. Preserve their changes and show any unresolved decisions."
+    }
+  ]
+}

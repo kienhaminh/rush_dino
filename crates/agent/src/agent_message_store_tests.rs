@@ -1,106 +1,77 @@
-use std::{str::FromStr, sync::Arc};
+use super::{inbox_conversation_id, inbox_queue_key, origin_of_conversation};
 
-use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::SqlitePool;
-
-use super::{AgentMessageState, AgentMessageStore};
-
-async fn make_store() -> Arc<AgentMessageStore> {
-    let opts = SqliteConnectOptions::from_str("sqlite::memory:")
-        .unwrap()
-        .foreign_keys(true);
-    let pool = Arc::new(SqlitePool::connect_with(opts).await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
-    Arc::new(AgentMessageStore::new(pool))
+#[test]
+fn a_message_queues_per_teammate_and_origin_conversation() {
+    assert_eq!(inbox_queue_key("ankylo", Some("desktop")), "ankylo@desktop");
+    assert_eq!(inbox_queue_key("ankylo", Some("chat-7")), "ankylo@chat-7");
+    // Without an origin (the HTTP route, a legacy row) the teammate keeps one queue.
+    assert_eq!(inbox_queue_key("ankylo", None), "ankylo");
 }
 
-#[tokio::test]
-async fn send_persists_processing_metadata() {
-    let store = make_store().await;
-
-    let message = store
-        .send(
-            "main",
-            "writer",
-            "Please summarize this.",
-            AgentMessageState::Pending,
-            None,
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(message.state, AgentMessageState::Pending);
-    assert_eq!(message.reply_to_message_id, None);
-    assert_eq!(message.failure_reason, None);
-
-    let inbox = store.inbox("writer", true).await.unwrap();
-    assert_eq!(inbox.len(), 1);
-    assert_eq!(inbox[0].id, message.id);
-    assert_eq!(inbox[0].state, AgentMessageState::Pending);
+#[test]
+fn a_reply_from_an_inbox_turn_keeps_the_conversation_the_work_came_from() {
+    assert_eq!(origin_of_conversation(Some("desktop")), Some("desktop"));
+    assert_eq!(
+        origin_of_conversation(Some("inbox-rex@desktop")),
+        Some("desktop")
+    );
+    assert_eq!(origin_of_conversation(Some("inbox-rex")), None);
+    assert_eq!(origin_of_conversation(None), None);
 }
 
-#[tokio::test]
-async fn claim_next_pending_marks_message_processing_once() {
-    let store = make_store().await;
-    let pending = store
-        .send(
-            "main",
-            "writer",
-            "Reply with a short acknowledgement.",
-            AgentMessageState::Pending,
-            None,
-        )
-        .await
-        .unwrap();
-
-    let claimed = store.claim_next_pending("writer").await.unwrap().unwrap();
-    assert_eq!(claimed.id, pending.id);
-    assert_eq!(claimed.state, AgentMessageState::Processing);
-
-    let second_claim = store.claim_next_pending("writer").await.unwrap();
-    assert!(
-        second_claim.is_none(),
-        "message should only be claimable once"
+#[test]
+fn each_queue_has_its_own_inbox_conversation() {
+    assert_eq!(
+        inbox_conversation_id("Ankylo", "Ankylo@desktop"),
+        "inbox-ankylo@desktop"
+    );
+    assert_eq!(inbox_conversation_id("Ankylo", "Ankylo"), "inbox-ankylo");
+    assert_eq!(
+        inbox_conversation_id("Code Reviewer", "Code Reviewer"),
+        "inbox-code-reviewer"
     );
 }
 
 #[tokio::test]
-async fn mark_processed_and_failed_update_message_state() {
-    let store = make_store().await;
-    let pending = store
-        .send(
-            "main",
-            "writer",
-            "Reply with 'done'.",
-            AgentMessageState::Pending,
-            None,
+async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
+    use crate::tools::bash::{with_tool_execution_context, ToolExecutionContext};
+
+    let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = std::sync::Arc::new(pool);
+    let store = super::AgentMessageStore::new(pool.clone());
+    let context = |conversation: &str| ToolExecutionContext {
+        actor_id: "main".into(),
+        session_id: None,
+        conversation_id: Some(conversation.into()),
+        run_id: None,
+        delegation_depth: 0,
+        turn: crate::caller::Turn::Agent,
+        workspace_override: None,
+        root_run_id: None,
+        root_chat: None,
+        parent_context: None,
+        ws_event_tx: None,
+    };
+    for conversation in ["desktop", "chat-7"] {
+        with_tool_execution_context(
+            context(conversation),
+            store.send(
+                "main",
+                "ankylo",
+                "fix it",
+                super::AgentMessageState::Pending,
+                None,
+            ),
         )
         .await
         .unwrap();
-    let _ = store.claim_next_pending("writer").await.unwrap();
-
-    store.mark_processed(&pending.id).await.unwrap();
-    let processed = store.get(&pending.id).await.unwrap().unwrap();
-    assert_eq!(processed.state, AgentMessageState::Processed);
-    assert_eq!(processed.failure_reason, None);
-
-    let failed = store
-        .send(
-            "main",
-            "writer",
-            "This one should fail.",
-            AgentMessageState::Pending,
-            None,
-        )
-        .await
-        .unwrap();
-    let _ = store.claim_next_pending("writer").await.unwrap();
-
-    store
-        .mark_failed(&failed.id, "provider error")
-        .await
-        .unwrap();
-    let failed_row = store.get(&failed.id).await.unwrap().unwrap();
-    assert_eq!(failed_row.state, AgentMessageState::Failed);
-    assert_eq!(failed_row.failure_reason.as_deref(), Some("provider error"));
+    }
+    let mut keys: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT queue_key FROM agent_messages WHERE to_agent='ankylo'")
+            .fetch_all(pool.as_ref())
+            .await
+            .unwrap();
+    keys.sort();
+    assert_eq!(keys, ["ankylo@chat-7", "ankylo@desktop"]);
 }

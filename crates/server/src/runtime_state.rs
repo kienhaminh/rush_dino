@@ -12,6 +12,7 @@ use rushdino_knowledge_graph::KnowledgeGraphService;
 use rushdino_providers::types::ThinkingLevel;
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeStatus {
+    pub chat_ready: bool,
     pub effective_profile_id: Option<String>,
     pub effective_provider_kind: Option<Provider>,
     pub unavailable_error: Option<String>,
@@ -23,6 +24,7 @@ pub struct RuntimeConfigPaths {
 }
 
 pub struct RuntimeState {
+    pub(crate) refresh_lock: tokio::sync::Mutex<()>,
     // Held by every background owner, so dispatch ownership outlives the HTTP router.
     orchestration: Arc<crate::orchestration::OrchestrationService>,
     engine: Arc<ArcSwapOption<AgentEngine>>,
@@ -32,6 +34,8 @@ pub struct RuntimeState {
     pool: Arc<SqlitePool>,
     runtime: Arc<AgentRuntime>,
     system_broker: SharedSystemBroker,
+    /// Background processes agents started; they outlive engine swaps (ADR 0060).
+    background_processes: Arc<rushdino_agent::background_processes::BackgroundProcesses>,
     config_path: PathBuf,
     credentials_path: PathBuf,
     /// Runtime-only override for the agent's thinking level.
@@ -42,17 +46,10 @@ pub struct RuntimeState {
 }
 
 impl RuntimeState {
-    pub(crate) fn spend(&self) -> Arc<rushdino_agent::spend::SpendLedger> {
-        self.orchestration.spend.clone()
+    pub(crate) fn orchestration(&self) -> &Arc<crate::orchestration::OrchestrationService> {
+        &self.orchestration
     }
 
-    pub(crate) fn safety(&self) -> Arc<rushdino_agent::safety::Safety> {
-        self.orchestration.safety.clone()
-    }
-
-    pub(crate) fn set_graph_profile(&self, profile: Option<(String, String)>) {
-        self.orchestration.set_graph_profile(profile);
-    }
     pub fn new(
         initial_config: Arc<AppConfig>,
         pool: Arc<SqlitePool>,
@@ -62,10 +59,25 @@ impl RuntimeState {
         broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
         orchestration: Arc<crate::orchestration::OrchestrationService>,
     ) -> Self {
+        let config = Arc::new(ArcSwap::new(initial_config.clone()));
+        orchestration.set_background(Arc::new(crate::background_choice::BackgroundChoices {
+            config: config.clone(),
+            credentials_path: paths.credentials.clone(),
+            pool: pool.clone(),
+        }));
+        let background_processes = rushdino_agent::background_processes::BackgroundProcesses::new(
+            initial_config.data_dir.join("background-processes"),
+        );
+        background_processes.watch_kill_switch(orchestration.safety.kill_switch.subscribe());
+        runtime
+            .caller_tokens()
+            .watch_kill_switch(orchestration.safety.kill_switch.subscribe());
         Self {
+            background_processes,
+            refresh_lock: tokio::sync::Mutex::new(()),
             orchestration,
             engine: Arc::new(ArcSwapOption::new(None)),
-            config: Arc::new(ArcSwap::new(initial_config)),
+            config,
             knowledge_graph: Arc::new(ArcSwapOption::new(None)),
             status: Arc::new(ArcSwap::new(Arc::new(RuntimeStatus::default()))),
             pool,
@@ -73,7 +85,13 @@ impl RuntimeState {
             system_broker,
             config_path: paths.config,
             credentials_path: paths.credentials,
-            thinking_level_override: Arc::new(RwLock::new(None)),
+            thinking_level_override: Arc::new(RwLock::new(
+                initial_config
+                    .agent
+                    .thinking_level
+                    .as_deref()
+                    .and_then(ThinkingLevel::parse),
+            )),
             broadcast_tx,
         }
     }
@@ -82,17 +100,31 @@ impl RuntimeState {
         self.config.load_full()
     }
 
+    /// The engine, or the provider error that keeps it unavailable. `unavailable_error` is
+    /// already displayed with the provider prefix, which the returned error adds again.
     pub fn engine(&self) -> Result<Arc<AgentEngine>> {
         self.engine.load_full().ok_or_else(|| {
-            let status = self.status();
-            AppError::Provider(status.unavailable_error.unwrap_or_else(|| {
-                "execution is unavailable because no valid default profile is configured".to_owned()
-            }))
+            let unavailable = self
+                .status()
+                .unavailable_error
+                .unwrap_or_else(|| "Connect a provider to start".to_owned());
+            AppError::Provider(match unavailable.strip_prefix("provider error: ") {
+                Some(message) => message.to_owned(),
+                None => unavailable,
+            })
         })
     }
 
     pub fn engine_opt(&self) -> Option<Arc<AgentEngine>> {
         self.engine.load_full()
+    }
+
+    pub(crate) fn background_choices(&self) -> crate::background_choice::BackgroundChoices {
+        crate::background_choice::BackgroundChoices {
+            config: self.config.clone(),
+            credentials_path: self.credentials_path.clone(),
+            pool: self.pool.clone(),
+        }
     }
 
     pub fn knowledge_graph(&self) -> Option<Arc<KnowledgeGraphService>> {
@@ -103,16 +135,23 @@ impl RuntimeState {
         (*self.status.load_full()).clone()
     }
 
-    pub fn engine_handle(&self) -> Arc<ArcSwapOption<AgentEngine>> {
-        self.engine.clone()
-    }
-
     pub(crate) fn pool(&self) -> Arc<SqlitePool> {
         self.pool.clone()
     }
 
     pub(crate) fn agent_runtime(&self) -> Arc<AgentRuntime> {
         self.runtime.clone()
+    }
+
+    pub fn background_processes(
+        &self,
+    ) -> &Arc<rushdino_agent::background_processes::BackgroundProcesses> {
+        &self.background_processes
+    }
+
+    /// The caller tokens agents' shells and background processes hold (ADR 0061).
+    pub fn caller_tokens(&self) -> &Arc<rushdino_agent::caller_tokens::CallerTokens> {
+        self.runtime.caller_tokens()
     }
 
     pub(crate) fn system_broker(&self) -> SharedSystemBroker {
@@ -142,6 +181,12 @@ impl RuntimeState {
         self.engine.store(Some(engine));
         self.knowledge_graph.store(knowledge_graph);
         self.status.store(Arc::new(status));
+    }
+
+    /// Publishes a saved config whose changes need no engine rebuild, such as Main chat's
+    /// picked model, so the next run that names no model sees it.
+    pub(crate) fn update_config(&self, config: Arc<AppConfig>) {
+        self.config.store(config);
     }
 
     pub(crate) fn update_unavailable(&self, config: Arc<AppConfig>, status: RuntimeStatus) {

@@ -1,0 +1,62 @@
+{
+  "description": "The agent reads the personality already assigned to the agent instead of inventing one, assigns and saves one when an older agent has none, writes a personality sheet whose every line shows that trait, composes a body that differs from its teammates, keeps to the file, layout and motion rules, runs the anatomy and temperament check against the assigned trait, and reports what it did and did not check.",
+  "inputs": [
+    {
+      "input": "Make an avatar for Pip, the cheerful greeter on my team."
+    },
+    {
+      "input": "Bối là kế toán khó tính và chăm chỉ của đội. Làm avatar khủng long cho Bối, để cá tính lộ ra từ lúc đứng yên."
+    },
+    {
+      "input": "Hai thành viên cùng là người soát lỗi khó tính, Tessa và Ruben. Làm avatar cho cả hai, nhưng phải khác nhau về hình dáng lẫn chuyển động."
+    },
+    {
+      "input": "Create a brand-new dinosaur avatar: a free-spirited designer with a big sail on its back and a green-and-orange palette. It must not look like any of the existing avatars."
+    },
+    {
+      "input": "Redraw Pip's avatar with a new party hat, but keep Pip exactly the same personality."
+    },
+    {
+      "input": "Check avatars/pip.lottie.json before you tell me it is finished. It is meant to be a calm archivist."
+    },
+    {
+      "input": "The horn on Tessa's avatar floats off her head during the charge. Find out why and fix it."
+    },
+    {
+      "input": "This avatar is supposed to be a shy junior, but it hops and grins like a show-off. Is that consistent, and if not, fix the motion."
+    },
+    {
+      "input": "Give me the avatar as a 60 fps animation with a gradient background and a drop shadow."
+    },
+    {
+      "input": "Make an avatar for the agent pocket-rex. Its saved temperament is 'nhút nhát'. Do not give it a bolder personality just because its job sounds bold."
+    },
+    {
+      "input": "Make an avatar for the agent ledger-owl. It was created before agents had a temperament, so it has none yet."
+    },
+    {
+      "input": "Pocket-rex is shy, but I want it to be mischievous now. Update it and redraw its avatar."
+    },
+    {
+      "input": "The crest on Para's avatar wags against the head like a spring. Is that right for a hood crest, and if not, fix it."
+    },
+    {
+      "input": "On Tessa's avatar the nose horn stays still while the nostrils slide when she charges. Find out why and fix it."
+    },
+    {
+      "input": "Spike's avatar has only one eyebrow. Is that a fault, and how do you fix it without changing his personality?"
+    },
+    {
+      "input": "On Moss's avatar the mouth sits to the right of the nostrils. Check it and fix it."
+    },
+    {
+      "input": "Make an avatar for a new member whose plates should ripple like a wave when it is curious."
+    },
+    {
+      "input": "On Stego's avatar the left eyebrow sits on the eye. Check the whole face layout, not only that brow, and fix what is wrong."
+    },
+    {
+      "input": "Khi con dino chớp mắt, mí mắt trông như một cục tròn mọc ra từ đỉnh mắt rồi vạch mắt nhắm vẫn còn khi mắt đã mở. Kiểm tra từng khung và sửa."
+    }
+  ]
+}

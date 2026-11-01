@@ -6,7 +6,7 @@ metadata:
   author: RushDino
   version: "1"
   source: mattpocock/skills diagnosing-bugs
-allowed-tools: read write edit glob grep bash library_search
+allowed-tools: read write edit glob grep bash
 ---
 
 # Diagnosing bugs

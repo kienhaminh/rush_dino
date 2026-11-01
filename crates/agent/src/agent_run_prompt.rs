@@ -17,10 +17,13 @@ pub(crate) fn agent_run_messages(
     );
     if !tool_names.is_empty() {
         environment.push_str(&format!(
-            "\n\n## Available Tools\nYou have access to: {}.\n\
-             Do not attempt to call tools not in this list.",
+            "\n\n## Available Tools\nYour tool scope is: {}.",
             tool_names.join(", ")
         ));
+        environment.push_str("\nDo not attempt to call tools outside this scope.");
+        if tool_names.iter().any(|name| name == "bash") {
+            environment.push_str(TEAM_CLI);
+        }
     }
     let layers = vec![agent_prompt.to_owned(), environment];
     let mut system = Message::new(new_id(), Role::System, layers.join("\n\n"));
@@ -39,6 +42,25 @@ pub(crate) fn agent_run_messages(
     }
     messages
 }
+
+/// How a team agent on the basic harness reaches RushDino (ADR 0045).
+const TEAM_CLI: &str = "\nRushDino itself is driven with the `rushdino` CLI in bash, run as you: \
+    `rushdino agent message <teammate> --message ...` messages a teammate, `rushdino agent inbox` \
+    reads your unread messages, `rushdino memory search \"<terms>\"` answers from Memory yourself \
+    in two layers (`project`: this Project only, it wins for this Project's work; `global`: the \
+    user across all work; never carry one Project's Memory into another), and \
+    `rushdino session search` (results marked with the same layers) and \
+    `rushdino knowledge search` (documents, the source of truth, and derived facts, in the same \
+    layers) recall past \
+    work and documents. `rushdino image generate --prompt \"...\" --name <snake_case>` makes an \
+    image; it takes minutes, so set the bash call's timeoutSeconds. Add \
+    `--json` to read results; `rushdino --help` lists the rest. In a code folder, `rushdino repo \
+    map|symbol|status` outline the code, find definitions and uses, and show the git state. \
+    Start servers and watchers with `rushdino process start --name <name> -- <command>` (never \
+    `&` in bash) and stop them when done. After changing code, run its checks \
+    (`rushdino project checks` lists them) and report the work done only when they pass or you \
+    explain the failure. Report a command done only when its \
+    result succeeded.";
 
 fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()

@@ -9,11 +9,33 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellExecRequest {
     pub command: String,
+    /// The directory the command may write in, and where it starts when `host_cwd` is unset.
+    pub workspace: PathBuf,
+    /// The runtime home, whose credentials and database the command cannot touch.
+    pub runtime_home: PathBuf,
+    /// Further directories the command may write in: the folders linked to the Project the
+    /// agent works for. The server drops any that is not a project directory.
+    pub writable: Vec<PathBuf>,
     pub host_cwd: Option<PathBuf>,
     pub timeout_secs: u64,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
     pub run_id: Option<String>,
+    /// The agent the command runs for; its shell gets a caller token bound to it (ADR 0061).
+    pub caller: Option<crate::caller::Caller>,
+}
+
+/// How a shell command of a `ShellExecRequest` starts: its resolved directory, the fence it runs
+/// in (none where the fence is unavailable) and the environment it adds.
+#[derive(Debug)]
+pub struct ShellLaunch {
+    pub workspace: PathBuf,
+    pub cwd: PathBuf,
+    pub fence: Option<crate::seatbelt::Fence>,
+    pub env: Vec<(String, String)>,
+    /// The caller token in `env`, for an agent's command; whoever runs the command holds it until
+    /// the command ends, which revokes it (ADR 0061).
+    pub caller_token: Option<crate::caller_tokens::CallerToken>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,27 +47,6 @@ pub struct ShellExecResult {
     /// Indicates where the command output originated, used by the guardrail
     /// pipeline to determine whether PromptShield scanning is warranted.
     pub source_tag: SourceTag,
-}
-
-/// Trusted provenance for a command issued by the main agent's `work` tool.
-/// These values come from the persisted chat/run and provider tool call, never
-/// from model supplied tool arguments.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlanToolContext {
-    pub conversation_id: String,
-    pub run_id: String,
-    pub tool_call_id: String,
-}
-
-/// Trusted caller identity for a `command` tool call, taken from the run.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandCallContext {
-    pub run_id: String,
-    pub conversation_id: Option<String>,
-    pub tool_call_id: String,
-    pub delegated: bool,
-    /// The trace and span the tool call runs under.
-    pub trace: Option<(String, String)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -61,9 +62,12 @@ pub enum InputFieldType {
     Text,
     Textarea,
     Select,
+    Radio,
     Multiselect,
     Boolean,
+    Checkbox,
     Number,
+    Date,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -71,6 +75,22 @@ pub enum InputFieldType {
 pub struct InputFieldOption {
     pub label: String,
     pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InputFieldCondition {
+    pub field: String,
+    pub equals: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InputFormSection {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -98,15 +118,19 @@ pub struct InputFieldSpec {
     pub max_length: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<InputFieldOption>,
-    /// When true the UI renders this field as a password input (masked).
-    /// Set for API keys, passwords, tokens, or any other sensitive value.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub secret: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible_when: Option<InputFieldCondition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InputRequestSpec {
+    #[serde(default = "default_input_schema_version")]
+    pub version: u32,
+    #[serde(default = "default_input_columns")]
+    pub columns: u8,
     pub kind: InputRequestKind,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,6 +140,16 @@ pub struct InputRequestSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel_label: Option<String>,
     pub fields: Vec<InputFieldSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<InputFormSection>,
+}
+
+fn default_input_schema_version() -> u32 {
+    1
+}
+
+fn default_input_columns() -> u8 {
+    1
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -167,55 +201,46 @@ impl InputRequestResult {
     }
 }
 
-/// A task handed to a local coding-agent CLI such as Claude Code.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CodingAgentTask {
-    pub agent: String,
+#[derive(Debug, Clone)]
+pub struct ImageGenerationRequest {
     pub prompt: String,
-    pub cwd: PathBuf,
-    /// The agent's own session id from an earlier outcome, to continue it.
-    pub resume_session_id: Option<String>,
-    pub timeout_secs: u64,
-    pub session_id: Option<String>,
-    pub conversation_id: Option<String>,
+    pub resolution: String,
+    pub aspect_ratio: Option<String>,
     pub run_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CodingAgentOutcome {
-    pub agent_session_id: Option<String>,
-    pub is_error: bool,
-    pub result: String,
-    /// One line per tool the agent used, e.g. `Bash: cargo test`.
-    pub activity: Vec<String>,
 }
 
 #[async_trait]
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
-    async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult>;
-    /// Execute a Plan command through the orchestration authority.
-    ///
-    /// The default keeps broker mocks and non-server embeddings source
-    /// compatible while ensuring an unwired broker fails explicitly.
-    async fn plan(&self, _context: PlanToolContext, _args: Value) -> Result<Value> {
+    /// Resolves where and how `request`'s command would start, with the same refusals, directory
+    /// and fence as `execute_shell`, without running it.
+    async fn prepare_shell(&self, _request: &ShellExecRequest) -> Result<ShellLaunch> {
         Err(rushdino_common::AppError::Agent(
-            "work commands are unavailable through this broker".to_owned(),
+            "background processes are unavailable through this broker".to_owned(),
         ))
     }
-    /// Read a durable Plan record through the orchestration authority.
+    async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult>;
+    async fn discard_run_decisions(&self, _run_id: &str) -> Result<()> {
+        Ok(())
+    }
+    /// Withdraws input request `request_id` whose asker stopped waiting; nothing when it is no
+    /// longer pending.
+    async fn withdraw_user_input(&self, _request_id: &str) -> Result<()> {
+        Ok(())
+    }
+    /// Read a durable Workflow record through the orchestration authority.
     ///
-    /// Cron jobs use this to inspect their referenced Plan without depending
-    /// on the retired plan runner.
-    async fn inspect_plan(&self, _plan_id: &str) -> Result<Value> {
+    /// Cron jobs use this to inspect their referenced Workflow without depending
+    /// on the retired workflow runner.
+    async fn inspect_workflow(&self, _workflow_id: &str) -> Result<Value> {
         Err(rushdino_common::AppError::Agent(
             "work inspection is unavailable through this broker".to_owned(),
         ))
     }
-    /// Start a scheduled Plan run through the orchestration authority.
-    async fn start_scheduled_plan(
+    /// Start a scheduled Workflow run through the orchestration authority.
+    async fn start_scheduled_workflow(
         &self,
-        _plan_id: &str,
+        _workflow_id: &str,
         _cron_run_id: &str,
         _input: Option<&str>,
     ) -> Result<Value> {
@@ -223,25 +248,36 @@ pub trait SystemBroker: Send + Sync {
             "scheduled work is unavailable through this broker".to_owned(),
         ))
     }
-    /// Admit a documented command envelope; failures are envelopes too.
-    async fn command(&self, _context: CommandCallContext, _request: Value) -> Result<Value> {
-        Err(rushdino_common::AppError::Agent(
-            "commands are unavailable through this broker".to_owned(),
-        ))
-    }
     /// Whether `run_id` executes under a command task, whose file access
     /// goes through the `files` commands only.
     async fn runs_command_task(&self, _run_id: &str) -> Result<bool> {
         Ok(false)
     }
-    async fn run_coding_agent(&self, _task: CodingAgentTask) -> Result<CodingAgentOutcome> {
-        Err(rushdino_common::AppError::Agent(
-            "coding agents are unavailable through this broker".to_owned(),
+    async fn codex_image_available(&self) -> Result<bool> {
+        Ok(false)
+    }
+    async fn generate_codex_image(&self, _request: ImageGenerationRequest) -> Result<Vec<u8>> {
+        Err(rushdino_common::AppError::ProviderFailed(
+            rushdino_common::provider_failure::ProviderFailure {
+                kind: rushdino_common::provider_failure::ProviderErrorKind::Unavailable,
+                http_status: None,
+                message: "Codex image generation is unavailable through this broker".to_owned(),
+            },
         ))
     }
-    /// Substitute any `secret://uuid` tokens in `input` with their stored values.
-    /// Used by file-writing tools so secrets flow into files without passing through the LLM.
-    async fn resolve_secrets(&self, input: String) -> String;
+    async fn generate_antigravity_image(
+        &self,
+        _request: ImageGenerationRequest,
+    ) -> Result<Vec<u8>> {
+        Err(rushdino_common::AppError::ProviderFailed(
+            rushdino_common::provider_failure::ProviderFailure {
+                kind: rushdino_common::provider_failure::ProviderErrorKind::Unavailable,
+                http_status: None,
+                message: "Antigravity image generation is unavailable through this broker"
+                    .to_owned(),
+            },
+        ))
+    }
 }
 
 pub type SharedSystemBroker = Arc<dyn SystemBroker>;

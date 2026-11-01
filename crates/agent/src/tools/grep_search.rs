@@ -90,6 +90,10 @@ impl Tool for GrepSearchTool {
         "grep"
     }
 
+    fn concurrency_safe(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Search file contents using regex patterns. Returns matches with file paths and line numbers. \
          Supports three output modes: `files` (file paths only), `content` (matching lines with context), \
@@ -310,90 +314,77 @@ impl Tool for GrepSearchTool {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn searches_files_in_temp_dir() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("hello.rs"),
-            "fn main() {\n    println!(\"hello\");\n}\n",
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("lib.rs"),
-            "pub fn greet() {\n    println!(\"greet\");\n}\n",
-        )
-        .unwrap();
-        fs::write(dir.path().join("notes.txt"), "no rust here").unwrap();
-
-        let tool = GrepSearchTool::new(dir.path().to_path_buf());
-
-        // Files mode
-        let result = tool
-            .execute(json!({"pattern": "println!", "glob": "*.rs"}))
-            .await
-            .unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        assert_eq!(parsed["count"], 2);
-
-        // Content mode
-        let result = tool
-            .execute(json!({"pattern": "fn main", "outputMode": "content"}))
-            .await
-            .unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        assert_eq!(parsed["count"], 1);
-        let first = &parsed["results"][0];
-        assert_eq!(first["line"], 1);
-        assert!(first["text"].as_str().unwrap().contains("fn main"));
-
-        // Count mode
-        let result = tool
-            .execute(json!({"pattern": "println!", "outputMode": "count"}))
-            .await
-            .unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        assert_eq!(parsed["filesMatched"], 2);
-    }
+    type Check = fn(&str, &Value);
+    type Files = &'static [(&'static str, &'static str)];
 
     #[tokio::test]
-    async fn case_insensitive_search() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("test.txt"), "Hello World\nhello world\n").unwrap();
-
-        let tool = GrepSearchTool::new(dir.path().to_path_buf());
-        let result = tool
-            .execute(json!({
-                "pattern": "hello",
-                "caseInsensitive": true,
-                "outputMode": "content"
-            }))
-            .await
-            .unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        assert_eq!(parsed["count"], 2);
-    }
-
-    #[tokio::test]
-    async fn context_lines_included() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("code.rs"),
-            "line1\nline2\nMATCH\nline4\nline5\n",
-        )
-        .unwrap();
-
-        let tool = GrepSearchTool::new(dir.path().to_path_buf());
-        let result = tool
-            .execute(json!({
-                "pattern": "MATCH",
-                "outputMode": "content",
-                "contextLines": 1
-            }))
-            .await
-            .unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        let first = &parsed["results"][0];
-        assert_eq!(first["contextBefore"].as_array().unwrap().len(), 1);
-        assert_eq!(first["contextAfter"].as_array().unwrap().len(), 1);
+    async fn grep_options_shape_the_matches() {
+        const RUST_FILES: &[(&str, &str)] = &[
+            ("hello.rs", "fn main() {\n    println!(\"hello\");\n}\n"),
+            ("lib.rs", "pub fn greet() {\n    println!(\"greet\");\n}\n"),
+            ("notes.txt", "no rust here"),
+        ];
+        let cases: [(&str, Files, Value, Check); 5] = [
+            (
+                "files mode with a glob",
+                RUST_FILES,
+                json!({"pattern": "println!", "glob": "*.rs"}),
+                |label, parsed| assert_eq!(parsed["count"], 2, "{label}"),
+            ),
+            (
+                "content mode",
+                RUST_FILES,
+                json!({"pattern": "fn main", "outputMode": "content"}),
+                |label, parsed| {
+                    assert_eq!(parsed["count"], 1, "{label}");
+                    let first = &parsed["results"][0];
+                    assert_eq!(first["line"], 1, "{label}");
+                    assert!(
+                        first["text"].as_str().unwrap().contains("fn main"),
+                        "{label}"
+                    );
+                },
+            ),
+            (
+                "count mode",
+                RUST_FILES,
+                json!({"pattern": "println!", "outputMode": "count"}),
+                |label, parsed| assert_eq!(parsed["filesMatched"], 2, "{label}"),
+            ),
+            (
+                "case insensitive",
+                &[("test.txt", "Hello World\nhello world\n")],
+                json!({"pattern": "hello", "caseInsensitive": true, "outputMode": "content"}),
+                |label, parsed| assert_eq!(parsed["count"], 2, "{label}"),
+            ),
+            (
+                "context lines",
+                &[("code.rs", "line1\nline2\nMATCH\nline4\nline5\n")],
+                json!({"pattern": "MATCH", "outputMode": "content", "contextLines": 1}),
+                |label, parsed| {
+                    let first = &parsed["results"][0];
+                    assert_eq!(
+                        first["contextBefore"].as_array().unwrap().len(),
+                        1,
+                        "{label}"
+                    );
+                    assert_eq!(
+                        first["contextAfter"].as_array().unwrap().len(),
+                        1,
+                        "{label}"
+                    );
+                },
+            ),
+        ];
+        for (label, files, args, check) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            for (name, content) in files {
+                fs::write(dir.path().join(name), content).unwrap();
+            }
+            let tool = GrepSearchTool::new(dir.path().to_path_buf());
+            let result = tool.execute(args).await.unwrap();
+            let parsed: Value = serde_json::from_str(&result).unwrap();
+            check(label, &parsed);
+        }
     }
 }

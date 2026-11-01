@@ -1,0 +1,125 @@
+//! Which provider, model and thinking level a run uses: the request's profile and model, or
+//! Main chat's pick and the background choice. Shared by every surface that starts a run.
+use rushdino_agent::engine::AssistantRunOverrides;
+use rushdino_common::CredentialsConfig;
+use rushdino_providers::{types::ThinkingLevel, ProviderService};
+
+use crate::{
+    provider_runtime::{provider_kind_label, resolve_selected_provider},
+    state::AppState,
+};
+
+pub(crate) async fn resolve_run_overrides(
+    state: &AppState,
+    profile_id: Option<String>,
+    model: Option<String>,
+    thinking_mode: Option<ThinkingLevel>,
+) -> rushdino_common::Result<AssistantRunOverrides> {
+    let mut overrides = AssistantRunOverrides {
+        thinking_level: thinking_mode.clone(),
+        ..AssistantRunOverrides::default()
+    };
+
+    let config = state.config();
+    let requested_profile = profile_id.filter(|value| !value.trim().is_empty());
+    if requested_profile.is_some() || model.is_some() {
+        overrides.model_selection = Some(if model.is_some() {
+            rushdino_common::config::ModelSelection::Manual
+        } else {
+            rushdino_common::config::ModelSelection::Auto
+        });
+    }
+    let profile_id = match &requested_profile {
+        Some(profile_id) => profile_id.clone(),
+        None => {
+            state
+                .runtime
+                .background_choices()
+                .resolve()
+                .await?
+                .profile_id
+        }
+    };
+    // A run that names no model takes Main chat's picked model for that profile.
+    let model = model.or_else(|| config.chat_model_for(&profile_id).map(str::to_owned));
+    let profile_overrides = resolve_profile_override(
+        config.as_ref(),
+        &state.credentials_path,
+        &profile_id,
+        model.as_deref(),
+        thinking_mode,
+    )
+    .await?;
+    overrides.provider = profile_overrides.provider;
+    overrides.provider_name = profile_overrides.provider_name;
+    overrides.model = profile_overrides.model;
+    // Persist the resolved profile even when it came from BackgroundChoices.
+    // Durable child Project runs must be able to replay the same provider after
+    // this foreground run has ended and its in-memory Provider is gone.
+    overrides.profile_id = profile_overrides.profile_id;
+    Ok(overrides)
+}
+
+/// Project requests run later in the inbox, so pin the profile resolved when
+/// the request was admitted. The UI's automatic/manual choice and model must
+/// not be replaced by whichever profile Main selects before execution.
+pub(crate) async fn resolve_project_run_overrides(
+    state: &AppState,
+    profile_id: Option<String>,
+    model: Option<String>,
+    thinking_mode: Option<ThinkingLevel>,
+) -> rushdino_common::Result<AssistantRunOverrides> {
+    let requested_profile = profile_id
+        .as_deref()
+        .is_some_and(|profile_id| !profile_id.trim().is_empty());
+    let explicit_model = model.is_some();
+    let mut overrides = resolve_run_overrides(state, profile_id, model, thinking_mode).await?;
+    if overrides.profile_id.is_none() {
+        overrides.profile_id = Some(
+            state
+                .runtime
+                .background_choices()
+                .resolve()
+                .await?
+                .profile_id,
+        );
+    }
+    if explicit_model && !requested_profile {
+        overrides.model_selection = Some(rushdino_common::config::ModelSelection::Manual);
+    }
+    Ok(overrides)
+}
+
+pub(crate) async fn resolve_profile_override(
+    config: &rushdino_common::AppConfig,
+    credentials_path: &std::path::Path,
+    profile_id: &str,
+    model: Option<&str>,
+    thinking_mode: Option<ThinkingLevel>,
+) -> rushdino_common::Result<AssistantRunOverrides> {
+    let mut credentials = CredentialsConfig::load_from_path(credentials_path)?;
+    let resolved = resolve_selected_provider(
+        config,
+        &mut credentials,
+        credentials_path,
+        profile_id,
+        model,
+    )
+    .await?;
+    let provider = ProviderService::from_config(&resolved.provider_config)?;
+    let model = provider.model().to_owned();
+
+    Ok(AssistantRunOverrides {
+        model_selection: None,
+        provider: Some(std::sync::Arc::new(provider)),
+        provider_name: Some(provider_kind_label(&resolved.provider_kind).to_owned()),
+        model: Some(model),
+        profile_id: Some(resolved.profile_id),
+        thinking_level: thinking_mode,
+        selected_skills: Vec::new(),
+    })
+}
+
+#[cfg(test)]
+#[path = "run_overrides_tests.rs"]
+mod tests;

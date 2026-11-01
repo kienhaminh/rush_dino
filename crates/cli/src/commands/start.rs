@@ -1,20 +1,26 @@
-use rushdino_common::{init, AppConfig, AppError, Result};
+use rushdino_common::{init, AppConfig, AppError, CredentialsConfig, Result};
 
 pub async fn run(foreground: bool) -> Result<()> {
     init::ensure_rushdino_dir()?;
 
     if foreground {
         println!("Running in foreground mode...");
-        return rushdino_server::run_server().await;
+        return rushdino_server::run_server(None).await;
     }
 
-    let config = AppConfig::load_and_reconcile()?;
+    let config = AppConfig::load()?;
     let home = init::default_home_dir();
     let log_path = home.join("logs/rushdino.log");
 
     println!("\n🦕 Starting RushDino Server");
     println!("🌐 API Endpoint: http://{}:{}", config.host, config.port);
-    println!("🧠 Provider: {:?}", config.active_provider);
+    let credentials =
+        CredentialsConfig::load_from_path(&home.join("credentials.toml"))?.with_env_fallbacks();
+    println!(
+        "🧠 Provider profiles: {}; model selection: {}",
+        config.profiles.len(),
+        super::configure::selection_summary(&config, &credentials)
+    );
 
     let binary =
         std::env::current_exe().map_err(|e| AppError::Agent(format!("cannot find binary: {e}")))?;
@@ -26,7 +32,9 @@ pub async fn run(foreground: bool) -> Result<()> {
     )?;
 
     println!("\n🚀 RushDino started as system service!");
-    println!("Web UI: http://{}:{}", config.host, config.port);
+    if config.web.enabled {
+        println!("Web UI: run `rushdino open` (`rushdino open --tailnet --print` for a link to use on another device)");
+    }
     println!("Log: {}", log_path.display());
     Ok(())
 }

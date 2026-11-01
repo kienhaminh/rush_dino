@@ -51,8 +51,8 @@ function status(id: string, p: number, decision: Decision | null): Status {
 function footer(p: number, decision: Decision | null) {
   if (decision === "denied") return "You said no, so the site wasn't touched.";
   if (p >= DONE) return "Done. The page is ready for Friday.";
-  if (p === 6) return "Approved. Anky is updating the site with Claude Code.";
-  if (p === WAITING) return "Updating the site needs your OK.";
+  if (p === 6) return "You said go. Anky is updating the site with Claude Code.";
+  if (p === WAITING) return "Dino asks before the site changes.";
   if (p === 4) return "Copy and checklist are ready. Next, the site.";
   if (p === 3) return "Ptera found two pages that still say 2025. Two steps added.";
   return "Rex started with one step: gather the facts.";
@@ -61,17 +61,17 @@ function footer(p: number, decision: Decision | null) {
 export function Workflows() {
   const active = useActiveSlide() === "workflows";
   return (
-    <Slide id="workflows" label="Plans">
+    <Slide id="workflows" label="Workflows">
       <SlideHeader title="The team plans as it goes.">
-        Give RushDino a goal and it starts with a first step. As the team learns more, it adds the next steps, and
-        anything important waits for you. You can pause a Plan any time.
+        Give RushDino a goal and it starts with a first step. As the team learns more, it adds the next steps, and it
+        asks you when a choice is yours. You can pause a Workflow any time.
       </SlideHeader>
-      <PlanCanvas running={active} />
+      <WorkflowCanvas running={active} />
     </Slide>
   );
 }
 
-function PlanCanvas({ running }: { running: boolean }) {
+function WorkflowCanvas({ running }: { running: boolean }) {
   const reduced = useReducedMotion();
   const [phase, setPhase] = useState(0);
   const [typed, setTyped] = useState(0);
@@ -134,7 +134,7 @@ function PlanCanvas({ running }: { running: boolean }) {
         <div className="grid-paper absolute inset-0 opacity-60 [mask-image:radial-gradient(ellipse_at_center,black_40%,transparent_85%)]" />
         <div className="relative flex items-center justify-between gap-3 border-b border-line px-4 py-2.5 text-[13px]">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-fg text-[10px] font-semibold text-canvas">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-surface text-[10px] font-semibold text-accent-text">
               You
             </span>
             <span className="min-w-0 truncate">
@@ -153,7 +153,7 @@ function PlanCanvas({ running }: { running: boolean }) {
                       exit={{ opacity: 0, y: -4 }}
                       className={`inline-block ${version > 1 ? "text-accent-text" : "text-fg-subtle"}`}
                     >
-                      Plan version {version}
+                      Workflow version {version}
                     </motion.span>
                   </AnimatePresence>
                 </>
@@ -290,7 +290,7 @@ function PlanCanvas({ running }: { running: boolean }) {
           </AnimatePresence>
         </div>
       </div>
-      <p className="mt-2 text-[13px] text-fg-subtle">Sample Plan with 4 agents</p>
+      <p className="mt-2 text-[13px] text-fg-subtle">Sample Workflow with 4 agents</p>
     </div>
   );
 }
@@ -334,7 +334,7 @@ function NodeCard({ node, status, onDecide }: { node: Node; status: Status; onDe
       </div>
       {status === "waiting" && (
         <div className="mt-2 flex items-center justify-between gap-2 border-t border-attention-fill/30 pt-2">
-          <span className="text-[12px] font-semibold whitespace-nowrap text-attention">Needs your OK</span>
+          <span className="text-[12px] font-semibold whitespace-nowrap text-attention">Asking you</span>
           <Decide onDecide={onDecide} />
         </div>
       )}

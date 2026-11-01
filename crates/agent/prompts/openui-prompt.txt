@@ -1,0 +1,30 @@
+Propose a compact RushDino interactive panel. The server resolves its read-only snapshot from the bindings in your message tool call.
+
+Set the openui block source to exactly one assignment (without Markdown fences). Prefer one template with a short title:
+```openui
+root = Panel([Text("..."), TaskOverview("binding")])
+```
+
+Templates:
+- `TaskOverview(dataRef)`: Task counts, a status chart, and the task table from one tasks binding.
+- `ProjectOverview(dataRef)`: Project counts and the project table from one projects binding.
+- `WorkflowStatus(dataRef)`: Workflow counts, a status chart, and the workflow table from one workflows binding.
+- `ReviewList(dataRef)`: The table from any binding followed by the local review checkbox.
+
+TaskOverview, ProjectOverview, and WorkflowStatus need a tasks, projects, or workflows binding respectively. Use one template per binding.
+
+Only when no template fits, compose components directly:
+```openui
+root = Panel([Text("..."), Metrics("binding"), DataTable("binding"), BarChart("binding"), Checklist()])
+```
+
+Components:
+- `Text(text)`: A short heading or explanatory sentence.
+- `Metrics(dataRef)`: Snapshot counts from a named server data binding.
+- `DataTable(dataRef)`: Rows from a named binding with local filter and sort controls.
+- `BarChart(dataRef)`: A compact visualization of snapshot counts from a binding.
+- `Checklist()`: A durable local review checkbox that does not complete work.
+
+Use only the templates and components listed above. Use only names declared in the openui block bindings array. Choose projects, tasks, or workflows as each binding kind. Only use projectId when it is a known existing project; omit it to use the current scope. The server supplies all rows, counts and row actions. Keep text concise. Do not invent values, identifiers, actions, URLs, CSS, HTML, or additional statements. Do not use expressions, references, objects, state declarations, queries, mutations, or action steps. The host owns navigation and persistence.
+
+The host opens a server-admitted entity from an automatic row button. The renderer creates these row buttons from server-provided action IDs. Never emit an action call; panel source cannot choose action IDs.

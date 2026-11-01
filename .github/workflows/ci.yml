@@ -19,12 +19,46 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hakari,cargo-machete
+      - name: Workspace hack is current
+        run: |
+          cargo hakari generate --diff
+          cargo hakari manage-deps --dry-run
       - name: Check
         run: cargo check --workspace
       - name: Clippy
-        run: cargo clippy --workspace -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Dead code
+        run: python3 scripts/deadcode.py
+      - name: Script tests
+        run: |
+          command -v sqlite3 || { sudo apt-get update && sudo apt-get install -y sqlite3; }
+          python3 -m unittest discover -s scripts/tests
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: web/package.json
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Lint
+        run: bun run lint
+      - name: Format
+        run: bun run format:check
+      - name: Test
+        run: bun run test
+      - name: Build
+        run: bun run build
 
   desktop-macos:
     runs-on: macos-26

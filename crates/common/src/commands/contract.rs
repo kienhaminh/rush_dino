@@ -2,7 +2,6 @@ use std::{collections::BTreeSet, fmt::Write, sync::OnceLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -84,7 +83,7 @@ pub struct CommandContract {
     pub required_capabilities: Vec<String>,
     pub resources: Vec<ResourceSelector>,
     pub preconditions: Vec<String>,
-    pub approval: String,
+    pub authority: String,
     pub idempotency: String,
     pub recovery: String,
     pub completion_signals: Vec<String>,
@@ -155,7 +154,7 @@ impl Catalog {
             }
         }
         let canonical = canonical_json(&serde_json::to_value(&catalog).expect("catalog value"));
-        catalog.hash = format!("sha256:{:x}", Sha256::digest(canonical.as_bytes()));
+        catalog.hash = format!("sha256:{}", crate::digest::sha256_hex(&canonical));
         Ok(catalog)
     }
 
@@ -231,7 +230,7 @@ impl CommandContract {
         let missing = |field: &str| Err(format!("{} lacks {field}", self.id));
         for (field, text) in [
             ("purpose", &self.purpose),
-            ("approval", &self.approval),
+            ("authority", &self.authority),
             ("idempotency", &self.idempotency),
             ("recovery", &self.recovery),
             ("artifactPolicy", &self.artifact_policy),
@@ -323,7 +322,7 @@ impl CommandContract {
             let _ = writeln!(out, "  # {}", example.description);
             let _ = writeln!(out, "  {}", example.cli);
         }
-        let _ = writeln!(out, "\nExit codes: 0 succeeded, 2 invalid invocation, 3 authority or approval refusal, 4 state or request conflict, 5 execution failure, 6 pending after bounded wait, 7 unavailable transport/backend or unknown outcome.");
+        let _ = writeln!(out, "\nExit codes: 0 succeeded, 2 invalid invocation, 3 authority refusal, 4 state or request conflict, 5 execution failure, 6 pending after bounded wait, 7 unavailable transport/backend or unknown outcome.");
         out
     }
 
@@ -358,7 +357,7 @@ impl CommandContract {
         list(out, "Resources", &resources);
         list(out, "Required capabilities", &self.required_capabilities);
         list(out, "Preconditions", &self.preconditions);
-        let _ = writeln!(out, "Approval: {}", self.approval);
+        let _ = writeln!(out, "Authority: {}", self.authority);
         let _ = writeln!(out, "Retry and request identity: {}", self.idempotency);
         let _ = writeln!(out, "Recovery: {}", self.recovery);
         list(out, "Completion signals", &self.completion_signals);
@@ -462,3 +461,7 @@ pub fn canonical_json(value: &Value) -> String {
         other => other.to_string(),
     }
 }
+
+#[cfg(test)]
+#[path = "contract_tests.rs"]
+mod tests;

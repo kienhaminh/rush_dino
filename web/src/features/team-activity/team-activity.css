@@ -1,0 +1,504 @@
+.team-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+  flex-shrink: 0;
+}
+.team-dot.team-dot-live {
+  background: var(--success-fill);
+}
+.team-dot.team-dot-queued {
+  background: var(--attention-fill);
+}
+.team-dot.team-dot-failed {
+  background: var(--destructive);
+}
+.team-key {
+  display: inline-block;
+  width: 16px;
+  border-top: 1.5px solid var(--muted-foreground);
+}
+.team-key.is-reply {
+  border-top-style: dashed;
+}
+/* Under the diagram, out of the way of the filters. */
+.team-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.team-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* The sequence: a sticky row of lanes over one scrolling body of arrows. */
+.team-seq {
+  --time: 64px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  overflow: hidden;
+}
+.team-seq-scroll {
+  overflow-x: auto;
+}
+.team-seq-head,
+.team-seq-row {
+  display: grid;
+  grid-template-columns: var(--time) minmax(calc(var(--lanes) * 92px), 1fr);
+}
+.team-seq-head {
+  grid-template-columns: var(--time) repeat(var(--lanes), minmax(92px, 1fr));
+  border-bottom: 1px solid var(--border);
+}
+.team-seq-lane {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 4px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.team-seq-lane:hover {
+  background: var(--muted);
+}
+.team-seq-lane[aria-pressed="true"] .team-seq-avatar {
+  box-shadow:
+    0 0 0 2px var(--card),
+    0 0 0 3.5px var(--primary);
+}
+.team-seq-lane:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.team-seq-avatar {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 10px;
+  color: var(--muted-foreground);
+}
+.team-seq-lane-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+}
+.team-seq-body {
+  max-height: max(420px, calc(100vh - 210px));
+  overflow-y: auto;
+  padding: 6px 0 12px;
+  min-width: max-content;
+  width: 100%;
+}
+.team-seq-older {
+  display: flex;
+  justify-content: center;
+  padding-bottom: 4px;
+}
+.team-seq-day {
+  display: grid;
+  grid-template-columns: var(--time) 1fr;
+  padding: 10px 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.team-seq-day span {
+  grid-column: 2;
+  padding-left: 4px;
+}
+.team-seq-row {
+  position: relative;
+  width: 100%;
+  height: 36px;
+  align-items: center;
+  text-align: left;
+  cursor: pointer;
+}
+.team-seq-row:hover {
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+.team-seq-row[aria-pressed="true"] {
+  background: var(--muted);
+}
+.team-seq-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.team-seq-row time {
+  padding-left: 14px;
+  white-space: nowrap;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.team-seq-track {
+  position: relative;
+  height: 100%;
+}
+.team-seq-line {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  border-left: 1px solid var(--border);
+}
+
+/* One arrow: a rule from sender to receiver with a head at the receiver. */
+.team-seq-arrow {
+  --arrow: color-mix(in srgb, var(--foreground) 45%, transparent);
+  position: absolute;
+  top: 22px;
+  height: 0;
+  border-top: 1.5px solid var(--arrow);
+}
+.team-seq-arrow[data-reply] {
+  border-top-style: dashed;
+}
+.team-seq-arrow[data-state="processing"] {
+  --arrow: var(--success-fill);
+}
+.team-seq-arrow[data-state="pending"] {
+  --arrow: var(--attention-fill);
+}
+.team-seq-arrow[data-state="failed"] {
+  --arrow: var(--destructive);
+}
+.team-seq-row[aria-pressed="true"] .team-seq-arrow[data-state="processed"],
+.team-seq-row:hover .team-seq-arrow[data-state="processed"] {
+  --arrow: var(--foreground);
+}
+.team-seq-arrow::before,
+.team-seq-arrow::after {
+  content: "";
+  position: absolute;
+  top: -4.75px;
+}
+/* The sender's end is a dot, the receiver's an open head. */
+.team-seq-arrow::before {
+  width: 7px;
+  height: 7px;
+  margin-top: 0.75px;
+  border-radius: 50%;
+  background: var(--arrow);
+}
+.team-seq-arrow::after {
+  width: 8px;
+  height: 8px;
+  border-top: 1.5px solid var(--arrow);
+  border-right: 1.5px solid var(--arrow);
+}
+.team-seq-arrow[data-dir="right"]::before {
+  left: -3.5px;
+}
+.team-seq-arrow[data-dir="right"]::after {
+  right: 1px;
+  transform: rotate(45deg);
+}
+.team-seq-arrow[data-dir="left"]::before {
+  right: -3.5px;
+}
+.team-seq-arrow[data-dir="left"]::after {
+  left: 1px;
+  transform: rotate(-135deg);
+}
+.team-seq-arrow[data-dir="self"] {
+  top: 12px;
+  height: 12px;
+  border: 1.5px solid var(--arrow);
+  border-left: 0;
+  border-radius: 0 6px 6px 0;
+}
+.team-seq-arrow[data-dir="self"]::before {
+  display: none;
+}
+.team-seq-arrow[data-dir="self"]::after {
+  top: 6px;
+  left: 0;
+  transform: rotate(-135deg);
+}
+/* A burst: heads at both ends, a thicker rule, and a count for a label. */
+.team-seq-arrow[data-dir="both"] {
+  border-top-width: 3px;
+  border-top-style: double;
+}
+.team-seq-arrow[data-dir="both"]::before,
+.team-seq-arrow[data-dir="both"]::after {
+  width: 8px;
+  height: 8px;
+  margin-top: -0.75px;
+  border-radius: 0;
+  background: none;
+  border-top: 1.5px solid var(--arrow);
+  border-right: 1.5px solid var(--arrow);
+}
+.team-seq-arrow[data-dir="both"]::before {
+  left: 1px;
+  transform: rotate(-135deg);
+}
+.team-seq-arrow[data-dir="both"]::after {
+  right: 1px;
+  transform: rotate(45deg);
+}
+.team-seq-burst .team-seq-label {
+  font-weight: 500;
+}
+/* A burst's arrow stays neutral; its flagged states are counted beside it. */
+.team-seq-burst .team-seq-arrow {
+  --arrow: color-mix(in srgb, var(--foreground) 45%, transparent);
+}
+.team-seq-burst .team-seq-label b.team-seq-flag {
+  margin: 0 0 0 6px;
+  font-weight: 600;
+}
+.team-seq-flag[data-state="failed"] {
+  color: var(--destructive);
+}
+.team-seq-flag[data-state="processing"] {
+  color: var(--success-fill);
+}
+.team-seq-flag[data-state="pending"] {
+  color: var(--attention-fill);
+}
+.team-seq-burst-chev {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  transition: transform 150ms ease;
+}
+.team-seq-burst[aria-expanded="true"] .team-seq-burst-chev {
+  transform: rotate(180deg);
+}
+.team-seq-burst-rows {
+  background: color-mix(in srgb, var(--muted) 35%, transparent);
+  box-shadow:
+    inset 0 1px 0 var(--border),
+    inset 0 -1px 0 var(--border);
+}
+@media (prefers-reduced-motion: reduce) {
+  .team-seq-burst-chev {
+    transition: none;
+  }
+}
+.team-seq-label {
+  position: absolute;
+  bottom: 4px;
+  left: 10px;
+  right: 10px;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: color-mix(in srgb, var(--foreground) 75%, transparent);
+}
+.team-seq-arrow[data-dir="self"] .team-seq-label {
+  bottom: auto;
+  top: -2px;
+  left: calc(100% + 6px);
+  right: auto;
+  max-width: 220px;
+}
+.team-seq-label b {
+  margin-right: 5px;
+  font-weight: 600;
+  color: var(--arrow);
+}
+
+/* One row: count, filters, refresh. Narrow, the filters take a row of
+   their own and share it equally. */
+.team-toolbar {
+  container-type: inline-size;
+  margin-bottom: 8px;
+}
+.team-toolbar-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "count filters refresh";
+  align-items: center;
+  gap: 6px;
+}
+.team-count {
+  grid-area: count;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.team-filters {
+  grid-area: filters;
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.team-refresh {
+  grid-area: refresh;
+}
+@container (max-width: 520px) {
+  .team-toolbar-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "count refresh"
+      "filters filters";
+  }
+  .team-filters > [data-slot="select-trigger"] {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+}
+
+.team-exchange-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.team-exchange-parties {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.team-exchange-parties svg {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.team-exchange-time {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.team-reply-body {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--foreground) 78%, transparent);
+}
+
+.team-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -4px -6px 0 0;
+}
+.team-detail-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.team-detail-head a {
+  font-weight: 600;
+}
+.team-detail-meta {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+.team-detail-link {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.team-detail-link:hover {
+  text-decoration-color: currentColor;
+}
+.team-detail-body {
+  margin: 12px 0 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.team-detail-failure {
+  margin-bottom: 14px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--danger-surface);
+  font-size: 12px;
+  color: var(--destructive);
+}
+.team-detail-replies-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 12px;
+  margin-bottom: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+}
+.team-detail-replies-title span {
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+.team-replies {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.team-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  margin: 0 -10px;
+  border-radius: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+.team-reply:hover {
+  background: var(--muted);
+}
+.team-reply:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* The opened message sits under its arrow, across the lanes. */
+.team-seq-detail {
+  position: relative;
+  margin: 2px 16px 10px calc(var(--time) + 4px);
+  max-width: 720px;
+  padding: 12px 16px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--popover, var(--card));
+  box-shadow: 0 6px 20px rgb(15 16 20 / 0.06);
+}

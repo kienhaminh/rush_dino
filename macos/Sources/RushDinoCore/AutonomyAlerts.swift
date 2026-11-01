@@ -7,15 +7,16 @@ public enum PausedItemKind: String, Hashable, Sendable {
 /// The only events the desktop notifies about.
 public enum AutonomyAlert: Hashable, Sendable {
     case killSwitch(engaged: Bool)
-    case capReached(name: String)
     case autoPaused(kind: PausedItemKind, name: String)
+    /// A dream left changes waiting for approval; one per dream.
+    case dreamApprovals(count: Int)
 
     public var title: String {
         switch self {
         case .killSwitch(let engaged): engaged ? "Master switch off" : "Master switch on"
-        case .capReached: "Daily spend cap reached"
         case .autoPaused(.cronJob, _): "Automation auto-paused"
         case .autoPaused(.agent, _): "Agent auto-paused"
+        case .dreamApprovals: "Learning needs your approval"
         }
     }
 
@@ -23,8 +24,9 @@ public enum AutonomyAlert: Hashable, Sendable {
         switch self {
         case .killSwitch(true): "All autonomous work is off."
         case .killSwitch(false): "Autonomous work can run again."
-        case .capReached(let name): "\(name): background work stops until the cap resets or is raised."
         case .autoPaused(_, let name): "\(name) failed repeatedly and was paused."
+        case .dreamApprovals(let count):
+            count == 1 ? "A dream proposed 1 change. Review it on Learning." : "A dream proposed \(count) changes. Review them on Learning."
         }
     }
 }
@@ -38,27 +40,22 @@ public struct AutonomySnapshot: Equatable, Sendable {
         let pausedAt: String?
     }
 
-    struct Caps: Equatable {
-        let day: String
-        let exceeded: [String: String]
-    }
-
     var killSwitchEngaged: Bool?
-    var caps: Caps?
     var cronPaused: Set<PausedItem>?
     var agentsPaused: Set<PausedItem>?
+    /// Dreams that notified, with their proposal counts.
+    var dreamsNotified: [String: Int]?
 
-    public init(killSwitch: KillSwitchState?, limits: LimitsToday?, cronJobs: [CronJob]?, agents: [AgentSummary]?) {
-        killSwitchEngaged = killSwitch?.engaged
-        caps = limits.map { limits in
-            Caps(
-                day: limits.day,
-                exceeded: Dictionary(
-                    limits.caps.filter(\.exceeded).map { ($0.id, $0.displayName) },
-                    uniquingKeysWith: { first, _ in first }
-                )
+    public init(
+        killSwitch: KillSwitchState?, cronJobs: [CronJob]?, agents: [AgentSummary]?, dreams: [DreamRun]? = nil
+    ) {
+        dreamsNotified = dreams.map { runs in
+            Dictionary(
+                runs.filter { $0.notifiedAt != nil }.map { ($0.id, $0.approvals ?? 0) },
+                uniquingKeysWith: { first, _ in first }
             )
         }
+        killSwitchEngaged = killSwitch?.engaged
         cronPaused = cronJobs.map { jobs in
             Set(jobs.filter(\.health.autoPaused).map {
                 PausedItem(kind: .cronJob, id: $0.id, name: $0.name, pausedAt: $0.health.pausedAt)
@@ -76,9 +73,9 @@ public struct AutonomySnapshot: Equatable, Sendable {
         guard let previous else { return self }
         var merged = self
         merged.killSwitchEngaged = killSwitchEngaged ?? previous.killSwitchEngaged
-        merged.caps = caps ?? previous.caps
         merged.cronPaused = cronPaused ?? previous.cronPaused
         merged.agentsPaused = agentsPaused ?? previous.agentsPaused
+        merged.dreamsNotified = dreamsNotified ?? previous.dreamsNotified
         return merged
     }
 
@@ -88,16 +85,15 @@ public struct AutonomySnapshot: Equatable, Sendable {
         if let before = old.killSwitchEngaged, let after = new.killSwitchEngaged, before != after {
             alerts.append(.killSwitch(engaged: after))
         }
-        if let before = old.caps, let after = new.caps {
-            let known = before.day == after.day ? before.exceeded : [:]
-            for (key, name) in after.exceeded.sorted(by: { $0.key < $1.key }) where known[key] == nil {
-                alerts.append(.capReached(name: name))
-            }
-        }
         for (before, after) in [(old.cronPaused, new.cronPaused), (old.agentsPaused, new.agentsPaused)] {
             guard let before, let after else { continue }
             for item in after.subtracting(before).sorted(by: { $0.id < $1.id }) {
                 alerts.append(.autoPaused(kind: item.kind, name: item.name))
+            }
+        }
+        if let before = old.dreamsNotified, let after = new.dreamsNotified {
+            for (id, count) in after.sorted(by: { $0.key < $1.key }) where before[id] == nil {
+                alerts.append(.dreamApprovals(count: count))
             }
         }
         return alerts

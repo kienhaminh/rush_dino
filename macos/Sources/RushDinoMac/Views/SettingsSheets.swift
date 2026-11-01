@@ -16,9 +16,9 @@ struct SecretEntrySheet: View {
                 Meta(text: context)
             }
             SecureField("Paste the new value", text: $value)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.field)
             if let error = store.settingsError {
-                Text(error).font(.system(size: Theme.micro)).foregroundStyle(Theme.brick)
+                Text(error).font(.system(size: Theme.micro)).foregroundStyle(Theme.danger)
             }
             HStack {
                 Spacer()
@@ -31,6 +31,7 @@ struct SecretEntrySheet: View {
                         }
                     }
                 }
+                .buttonStyle(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.settingsBusy)
             }

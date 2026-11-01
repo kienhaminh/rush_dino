@@ -1,5 +1,5 @@
-//! The tools a Trial sees: the Variant's tool set with the same definitions,
-//! run for real only where their effects stay in the Trial's copy and home.
+//! The tools a Trial sees: Main's tool set with the same definitions, run for
+//! real only where their effects stay in the Trial's copy and home.
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -12,7 +12,10 @@ use serde_json::Value;
 
 use rushdino_common::{AppError, Result};
 
-use super::trials::TrialStore;
+use super::{
+    cli_fixtures::{self, TrialCli, TRIAL_CLI_ENV},
+    trials::TrialStore,
+};
 use crate::{
     seatbelt::{self, Confinement},
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
@@ -25,29 +28,22 @@ pub const TRIAL_UNAVAILABLE: &str = "not available in a trial";
 /// Where a Trial's tools may act.
 pub struct TrialEnv<'a> {
     pub copy: &'a Path,
-    /// Live tools rebuilt against the Trial home, by name.
-    pub home_tools: HashMap<String, Arc<dyn Tool>>,
     /// `None` where Seatbelt is unavailable; `bash` is then blocked.
     pub shell: Option<Arc<ConfinedShell>>,
     pub fixtures: &'a BTreeMap<String, String>,
     pub cache: &'a Arc<WebCache>,
+    /// Answers the `rushdino` calls of `bash`.
+    pub cli: Arc<TrialCli>,
 }
 
-/// Tools that start or wake another agent turn, touch state outside the
-/// Trial's copy and home (the network, other agents), or cannot be confined
-/// are blocked.
+/// Tools that start or wake another agent turn, ask the user, touch state
+/// outside the Trial's copy and home (the network, other agents), or cannot be
+/// confined are blocked. Skills are read from the live install, as in Main.
 fn behaviour(name: &str, env: &TrialEnv<'_>) -> Behaviour {
-    if let Some(tool) = env.home_tools.get(name) {
-        return Behaviour::Home(tool.clone());
-    }
     match name {
-        "write"
-        | "edit"
-        | "glob"
-        | "grep"
-        | "message"
-        | "conversation_history"
-        | "knowledge_graph" => Behaviour::Run,
+        "write" | "edit" | "glob" | "grep" | "message" | "skill_search" | "skill_load" => {
+            Behaviour::Run
+        }
         "read" => Behaviour::ReadIn(env.copy.to_path_buf()),
         "web_search" | "web_fetch" => Behaviour::Cached(env.cache.clone()),
         "bash" => match &env.shell {
@@ -58,16 +54,12 @@ fn behaviour(name: &str, env: &TrialEnv<'_>) -> Behaviour {
     }
 }
 
-/// Actions of a home tool that would wake an agent turn.
-fn blocked_action(name: &str, args: &Value) -> bool {
-    name == "cron_manage" && args.get("action").and_then(Value::as_str) == Some("run_now")
-}
-
 /// `bash` under Seatbelt: writes only to the copy and the Trial home, no network.
+/// `rushdino` resolves to the Trial's CLI shim, and `RUSHDINO_HOME` is the Trial home.
 pub struct ConfinedShell {
     copy: PathBuf,
     confinement: Confinement,
-    tmp: PathBuf,
+    env: Vec<(&'static str, PathBuf)>,
     timeout: Duration,
 }
 
@@ -77,18 +69,28 @@ impl ConfinedShell {
         copy: &Path,
         home: &Path,
         live_home: &Path,
+        cli: &TrialCli,
         timeout: Duration,
     ) -> Result<Option<Arc<Self>>> {
         if !seatbelt::available() {
             return Ok(None);
         }
         let (copy, home) = (copy.canonicalize()?, home.canonicalize()?);
+        let path = std::env::join_paths(std::iter::once(cli.bin_dir()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+        ))
+        .map_err(|e| AppError::Agent(format!("trial PATH: {e}")))?;
         Ok(Some(Arc::new(Self {
             confinement: Confinement {
                 writable: vec![copy.clone(), home.clone()],
                 unreadable: vec![live_home.canonicalize()?],
             },
-            tmp: home.join("tmp"),
+            env: vec![
+                ("TMPDIR", home.join("tmp")),
+                ("RUSHDINO_HOME", home.clone()),
+                (TRIAL_CLI_ENV, cli.dir().to_path_buf()),
+                ("PATH", PathBuf::from(path)),
+            ],
             copy,
             timeout,
         })))
@@ -109,14 +111,8 @@ impl ConfinedShell {
             Some(cwd) => self.copy.join(cwd),
             None => self.copy.clone(),
         };
-        let output = seatbelt::run(
-            command,
-            &cwd,
-            &self.confinement,
-            &[("TMPDIR", &self.tmp)],
-            self.timeout,
-        )
-        .await?;
+        let env: Vec<(&str, &Path)> = self.env.iter().map(|(k, v)| (*k, v.as_path())).collect();
+        let output = seatbelt::run(command, &cwd, &self.confinement, &env, self.timeout).await?;
         Ok(format!(
             "status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}",
             output.status,
@@ -167,6 +163,10 @@ pub fn trial_tools(
     {
         let tool: Arc<dyn Tool> = Arc::new(TrialTool {
             behaviour: behaviour(inner.name(), env),
+            cli: (inner.name() == "bash").then(|| CliIntercept {
+                cli: env.cli.clone(),
+                cwd: env.copy.to_path_buf(),
+            }),
             inner: inner.clone(),
         });
         registry.insert(tool.clone());
@@ -177,7 +177,6 @@ pub fn trial_tools(
 
 enum Behaviour {
     Run,
-    Home(Arc<dyn Tool>),
     Confined(Arc<ConfinedShell>),
     ReadIn(PathBuf),
     Cached(Arc<WebCache>),
@@ -187,6 +186,32 @@ enum Behaviour {
 struct TrialTool {
     inner: Arc<dyn Tool>,
     behaviour: Behaviour,
+    /// Set for `bash`: a plain `rushdino` call is answered from the CLI fixtures, with or
+    /// without a shell; compound commands reach the shim through the confined shell.
+    cli: Option<CliIntercept>,
+}
+
+struct CliIntercept {
+    cli: Arc<TrialCli>,
+    cwd: PathBuf,
+}
+
+impl CliIntercept {
+    fn answer(&self, args: &Value) -> Option<String> {
+        let command = args
+            .get("command")
+            .or_else(|| args.get("cmd"))
+            .and_then(Value::as_str)?;
+        let argv = cli_fixtures::direct_invocation(command)?;
+        let reply = self.cli.answer(&argv);
+        Some(format!(
+            "status: exit status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}",
+            reply.exit_code,
+            self.cwd.display(),
+            reply.stdout,
+            reply.stderr
+        ))
+    }
 }
 
 #[async_trait]
@@ -207,13 +232,20 @@ impl Tool for TrialTool {
         self.inner.max_calls_per_turn()
     }
 
+    fn concurrency_safe(&self) -> bool {
+        self.inner.concurrency_safe()
+    }
+
+    fn timeout(&self) -> Option<std::time::Duration> {
+        self.inner.timeout()
+    }
+
     async fn execute(&self, mut args: Value) -> Result<String> {
+        if let Some(answer) = self.cli.as_ref().and_then(|cli| cli.answer(&args)) {
+            return Ok(answer);
+        }
         match &self.behaviour {
             Behaviour::Run => self.inner.execute(args).await,
-            Behaviour::Home(_) if blocked_action(self.name(), &args) => {
-                Ok(format!("{}: {TRIAL_UNAVAILABLE}", self.name()))
-            }
-            Behaviour::Home(tool) => tool.execute(args).await,
             Behaviour::Confined(shell) => shell.execute(&args).await,
             Behaviour::ReadIn(workspace) => {
                 if let Some(path) = args.get("path").and_then(Value::as_str) {

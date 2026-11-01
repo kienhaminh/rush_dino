@@ -1,4 +1,4 @@
-//! Benchmark suites, their runs against an Experiment's Variants, and the
+//! Benchmark suites, their runs with an Experiment's models, and the
 //! operator's drift schedules.
 use std::sync::Arc;
 
@@ -12,21 +12,18 @@ use serde::{Deserialize, Serialize};
 
 use rushdino_agent::{
     experiments::{
-        results::SuiteRunResults, ScheduleUpdate, Suite, SuiteInput, SuiteRun, SuiteSchedule,
-        SuiteVersion, VariantRequest, VariantView, WebFixture, CODE_SUITE_ARCHIVED,
+        results::SuiteRunResults, ExperimentModel, ScheduleUpdate, Suite, SuiteInput, SuiteRun,
+        SuiteSchedule, SuiteVersion, WebFixture, CODE_SUITE_ARCHIVED,
     },
     AgentEngine, SuiteInputRun,
 };
 use rushdino_common::{AppConfig, AppError, RefusalKind, Result};
 
 use super::trials::{
-    active_experiment, project_path, repeats_of, select_variants, trial_runs, variant_providers,
-    workspace_for, TrialsResponse,
+    model_providers, models_to_run, project_path, repeats_of, trial_runs, workspace_for,
+    TrialsResponse,
 };
 use crate::state::AppState;
-
-/// Name of the Variant a scheduled run resolves from the live configuration.
-pub const CURRENT_CONFIGURATION: &str = "Current configuration";
 
 const DEFAULT_INTERVAL_HOURS: i64 = 24;
 
@@ -51,8 +48,6 @@ pub struct RunSuiteRequest {
     pub suite_id: String,
     /// Defaults to the latest version.
     pub version: Option<i64>,
-    /// Defaults to every active Variant of the Experiment.
-    pub variant_ids: Option<Vec<String>>,
     pub repeats: Option<u32>,
 }
 
@@ -195,23 +190,22 @@ pub async fn get_web_fixtures(
     Ok(Json(Items { items }))
 }
 
-/// Runs every input of a suite version against the Experiment's Variants.
+/// Runs every input of a suite version with each of the Experiment's models.
 pub async fn run_suite(
     Path(id): Path<String>,
     State(state): State<AppState>,
     Json(payload): Json<RunSuiteRequest>,
 ) -> Result<(StatusCode, Json<SuiteRunQueued>)> {
     let engine = state.engine()?;
-    let experiment = active_experiment(&engine, &id).await?;
-    let variants = select_variants(experiment, payload.variant_ids.as_deref())?;
+    let models = models_to_run(engine.active_experiment(&id).await?.models)?;
     let queued = start_run(
         &state,
         &engine,
-        RunPlan {
+        RunWorkflow {
             experiment_id: &id,
             suite_id: &payload.suite_id,
             version: payload.version,
-            variants,
+            models,
             repeats: payload.repeats,
             schedule_id: None,
         },
@@ -250,9 +244,10 @@ pub async fn create_schedule(
         .create_experiment(
             &format!("Drift: {}", suite.name),
             &format!(
-                "Scheduled runs of suite {} against the current configuration",
+                "Scheduled runs of suite {} with the current chat model",
                 suite.id
             ),
+            &[],
         )
         .await?;
     let schedule = engine
@@ -303,31 +298,21 @@ fn valid_interval(hours: i64) -> Result<i64> {
     Ok(hours)
 }
 
-/// Runs the schedule's suite against a Variant of the current configuration.
+/// Runs the schedule's suite with the chat model current at the firing.
 pub(crate) async fn start_scheduled(
     state: &AppState,
     engine: &Arc<AgentEngine>,
     schedule: &SuiteSchedule,
 ) -> Result<SuiteRun> {
-    let request = VariantRequest::default();
-    let model = super::experiments::resolve_model(state, &request)?;
-    let saved = engine
-        .save_variant(
-            &schedule.experiment_id,
-            Some(CURRENT_CONFIGURATION.to_owned()),
-            model,
-            request,
-            None,
-        )
-        .await?;
+    let model = super::experiments::resolve_model(state, &Default::default())?;
     let queued = start_run(
         state,
         engine,
-        RunPlan {
+        RunWorkflow {
             experiment_id: &schedule.experiment_id,
             suite_id: &schedule.suite_id,
             version: schedule.version,
-            variants: vec![saved.variant],
+            models: vec![model],
             repeats: schedule.repeats,
             schedule_id: Some(&schedule.id),
         },
@@ -336,11 +321,11 @@ pub(crate) async fn start_scheduled(
     Ok(queued.run)
 }
 
-struct RunPlan<'a> {
+struct RunWorkflow<'a> {
     experiment_id: &'a str,
     suite_id: &'a str,
     version: Option<i64>,
-    variants: Vec<VariantView>,
+    models: Vec<ExperimentModel>,
     repeats: Option<u32>,
     schedule_id: Option<&'a str>,
 }
@@ -348,21 +333,21 @@ struct RunPlan<'a> {
 async fn start_run(
     state: &AppState,
     engine: &Arc<AgentEngine>,
-    plan: RunPlan<'_>,
+    request: RunWorkflow<'_>,
 ) -> Result<SuiteRunQueued> {
     let suites = engine.suites();
-    archived(&suites.suite(plan.suite_id).await?)?;
-    let version = suites.version(plan.suite_id, plan.version).await?;
+    archived(&suites.suite(request.suite_id).await?)?;
+    let version = suites.version(request.suite_id, request.version).await?;
     let config = AppConfig::load_from_path(&state.config_path)?;
-    let repeats = repeats_of(plan.repeats, &config)?;
+    let repeats = repeats_of(request.repeats, &config)?;
     let mut workspaces = Vec::with_capacity(version.inputs.len());
     for input in &version.inputs {
         workspaces.push(workspace_for(state, &config, input.project_id.as_deref()).await?);
     }
-    let providers = variant_providers(state, &config, &plan.variants).await?;
+    let providers = model_providers(state, &config, &request.models).await?;
 
     let run = suites
-        .create_run(&version, plan.experiment_id, plan.schedule_id)
+        .create_run(&version, request.experiment_id, request.schedule_id)
         .await?;
     let mut queued = Vec::with_capacity(version.inputs.len());
     let mut inputs = Vec::with_capacity(version.inputs.len());
@@ -371,20 +356,23 @@ async fn start_run(
         let input = engine
             .trials()
             .create_input(
-                plan.experiment_id,
+                request.experiment_id,
                 &suite_input.input,
                 suite_input.project_id.as_deref(),
                 &suite_input.fixtures,
+                &suite_input.cli,
             )
             .await?;
         suites.add_run_input(&run.id, position, &input.id).await?;
         suites.seed_web_cache(&run, position, &input.id).await?;
-        let trials = engine.queue_trials(&input, &plan.variants, repeats).await?;
+        let trials = engine
+            .queue_trials(&input, &request.models, repeats)
+            .await?;
         inputs.push(SuiteInputRun {
             position,
             input: input.clone(),
             workspace,
-            runs: trial_runs(&trials, &plan.variants, &providers),
+            runs: trial_runs(&trials, &request.models, &providers),
         });
         queued.push(TrialsResponse { input, trials });
     }

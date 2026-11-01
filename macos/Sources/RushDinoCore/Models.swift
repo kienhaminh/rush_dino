@@ -9,48 +9,65 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     public var role: ChatRole
     public var content: String
     public var createdAt: String?
+    public var projectId: String?
     /// Calls an assistant message asked for; their results follow as tool messages.
     public var toolCalls: [ToolCallInfo]?
     /// Set on tool messages streamed live over the socket.
     public var liveStep: ToolStep?
     public var traceId: String?
+    /// Typed interactive document delivered with this assistant reply.
+    public var panel: PanelDocument?
 
     public init(
         role: ChatRole,
         content: String,
         id: String = UUID().uuidString,
         createdAt: String? = nil,
-        liveStep: ToolStep? = nil
+        projectId: String? = nil,
+        liveStep: ToolStep? = nil,
+        panel: PanelDocument? = nil
     ) {
         self.id = id
         self.role = role
         self.content = content
         self.createdAt = createdAt
+        self.projectId = projectId
         self.liveStep = liveStep
+        self.panel = panel
     }
 
     enum CodingKeys: String, CodingKey {
         case id, role, content
         case createdAt = "created_at"
+        case projectId
         case toolCalls = "tool_calls"
         case traceId
     }
 
     private enum ServerKeys: String, CodingKey {
         case richContent = "rich_content"
+        case messageID = "message_id"
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         // Server-loaded messages may arrive without ids; views key off them.
-        let id = try container.decodeIfPresent(String.self, forKey: .id) ?? ""
+        let server = try decoder.container(keyedBy: ServerKeys.self)
+        let id = try container.decodeIfPresent(String.self, forKey: .id)
+            ?? server.decodeIfPresent(String.self, forKey: .messageID)
+            ?? ""
         self.id = id.isEmpty ? UUID().uuidString : id
         role = try container.decode(ChatRole.self, forKey: .role)
-        let server = try decoder.container(keyedBy: ServerKeys.self)
         let rich = try? server.decodeIfPresent(JSONValue.self, forKey: .richContent)
-        content = try RichContent.markdown(of: rich ?? nil)
-            ?? container.decodeIfPresent(String.self, forKey: .content) ?? ""
+        let decodedRich = RichContent.decode(rich ?? nil)
+        if let markdown = decodedRich?.markdown {
+            content = markdown
+        } else {
+            content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
+        }
+        panel = decodedRich?.panel
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
+        projectId = try container.decodeIfPresent(String.self, forKey: .projectId)
         toolCalls = try? container.decodeIfPresent([ToolCallInfo].self, forKey: .toolCalls)
         traceId = try container.decodeIfPresent(String.self, forKey: .traceId)
     }
@@ -69,10 +86,6 @@ public struct ConversationDetail: Decodable, Sendable {
     /// first received them closed.
     public let pendingInputRequests: [InputRequest]?
     public let latestMetrics: ConversationMetrics?
-    /// Nil until the first turn binds an Epoch.
-    public let epochId: String?
-    /// Skills, memory, agents, preferences, or tools differ from the bound Epoch.
-    public let pendingChanges: Bool?
 }
 
 /// Token usage of the conversation's last recorded turn.
@@ -165,37 +178,39 @@ public enum ConversationSelection {
 public struct HealthResponse: Decodable, Sendable {
     public let status: String
     public let provider: String?
-}
+    public let chatReady: Bool?
+    public let connectionRequired: Bool?
+    /// Whether shell commands run in the Seatbelt sandbox; nil from a server that does not say.
+    public let shellSandbox: Bool?
 
-/// A pending approval from `GET /api/approvals`, across every conversation
-/// and channel. Resolved through `POST /api/approval/:id` with its session.
-public struct ApprovalQueueItem: Decodable, Identifiable, Hashable, Sendable {
-    public let requestId: String
-    public let sessionId: String
-    public let conversationId: String
-    public let runId: String?
-    public let tool: String
-    public let args: JSONValue?
-    public var id: String { requestId }
-}
-
-/// A pending tool approval requested by the agent.
-public struct PendingApproval: Identifiable, Hashable, Sendable {
-    public let requestId: String
-    public let tool: String
-    public let arguments: JSONValue
-    public var id: String { requestId }
+    enum CodingKeys: String, CodingKey {
+        case status, provider
+        case chatReady = "chat_ready"
+        case connectionRequired = "connection_required"
+        case shellSandbox = "shell_sandbox"
+    }
 }
 
 // MARK: - Structured input requests
 
 public enum InputFieldType: String, Decodable, Sendable {
-    case text, textarea, select, multiselect, boolean, number
+    case text, textarea, select, multiselect, boolean, number, radio, checkbox, date
 }
 
 public struct InputFieldOption: Decodable, Hashable, Sendable {
     public let label: String
     public let value: String
+}
+
+public struct InputFieldCondition: Decodable, Hashable, Sendable {
+    public let field: String
+    public let equals: JSONValue
+}
+
+public struct InputFormSection: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let description: String?
 }
 
 public struct InputFieldSpec: Decodable, Identifiable, Hashable, Sendable {
@@ -207,11 +222,16 @@ public struct InputFieldSpec: Decodable, Identifiable, Hashable, Sendable {
     public let placeholder: String?
     public let defaultValue: JSONValue?
     public let options: [InputFieldOption]
-    public let secret: Bool
+    public let section: String?
+    public let visibleWhen: InputFieldCondition?
+    public let min: Int?
+    public let max: Int?
+    public let minLength: Int?
+    public let maxLength: Int?
     public var id: String { name }
 
     enum CodingKeys: String, CodingKey {
-        case name, label, description, type, required, placeholder, defaultValue, options, secret
+        case name, label, description, type, required, placeholder, defaultValue, options, section, visibleWhen, min, max, minLength, maxLength
     }
 
     public init(from decoder: Decoder) throws {
@@ -224,16 +244,42 @@ public struct InputFieldSpec: Decodable, Identifiable, Hashable, Sendable {
         placeholder = try container.decodeIfPresent(String.self, forKey: .placeholder)
         defaultValue = try container.decodeIfPresent(JSONValue.self, forKey: .defaultValue)
         options = try container.decodeIfPresent([InputFieldOption].self, forKey: .options) ?? []
-        secret = try container.decodeIfPresent(Bool.self, forKey: .secret) ?? false
+        section = try container.decodeIfPresent(String.self, forKey: .section)
+        visibleWhen = try container.decodeIfPresent(InputFieldCondition.self, forKey: .visibleWhen)
+        min = try container.decodeIfPresent(Int.self, forKey: .min)
+        max = try container.decodeIfPresent(Int.self, forKey: .max)
+        minLength = try container.decodeIfPresent(Int.self, forKey: .minLength)
+        maxLength = try container.decodeIfPresent(Int.self, forKey: .maxLength)
     }
 }
 
 public struct InputRequestSpec: Decodable, Hashable, Sendable {
+    public let kind: String
+    public let version: Int
+    public let columns: Int
+    public let sections: [InputFormSection]
     public let title: String
     public let description: String?
     public let submitLabel: String?
     public let cancelLabel: String?
     public let fields: [InputFieldSpec]
+
+    enum CodingKeys: String, CodingKey {
+        case kind, version, columns, sections, title, description, submitLabel, cancelLabel, fields
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decodeIfPresent(String.self, forKey: .kind) ?? "form"
+        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        columns = try container.decodeIfPresent(Int.self, forKey: .columns) ?? 1
+        sections = try container.decodeIfPresent([InputFormSection].self, forKey: .sections) ?? []
+        title = try container.decode(String.self, forKey: .title)
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        submitLabel = try container.decodeIfPresent(String.self, forKey: .submitLabel)
+        cancelLabel = try container.decodeIfPresent(String.self, forKey: .cancelLabel)
+        fields = try container.decode([InputFieldSpec].self, forKey: .fields)
+    }
 }
 
 public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
@@ -267,11 +313,14 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
 
 /// Sidebar navigation destinations (workspace sections).
 public enum Destination: String, CaseIterable, Hashable, Sendable {
-    case chat, search, automations, agents, sessions, plans, brain, approvals, metrics, experiments, machine
+    case chat, search, automations, agents, skills, studios, sessions, workflows, brain, learning, experiments, machine
 
     /// Sections listed under the chat row, in sidebar order.
-    public static let sections: [Destination] = [
-        .plans, .automations, .agents, .brain, .metrics, .experiments, .machine,
+    public static let sections: [Destination] = [.workflows] + workspaceSections
+
+    /// Sections under the sidebar's Workspace heading.
+    public static let workspaceSections: [Destination] = [
+        .automations, .agents, .studios, .skills, .brain, .learning, .experiments, .machine,
     ]
 
     public var title: String {
@@ -280,11 +329,12 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .search: "Search"
         case .automations: "Automations"
         case .agents: "Agents"
+        case .skills: "Skills"
+        case .studios: "Studios"
         case .sessions: "Agent Sessions"
-        case .plans: "Plans"
+        case .workflows: "Workflows"
         case .brain: "Brain"
-        case .approvals: "Approvals"
-        case .metrics: "Metrics"
+        case .learning: "Learning"
         case .experiments: "Experiments"
         case .machine: "Machine"
         }
@@ -293,15 +343,16 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
     /// SF Symbol shown in the sidebar.
     public var symbol: String {
         switch self {
-        case .chat: "bubble.left.and.bubble.right"
+        case .chat: "bubble.left"
         case .search: "magnifyingglass"
-        case .automations: "calendar.badge.clock"
+        case .automations: "clock"
         case .agents: "person.2"
+        case .skills: "curlybraces"
+        case .studios: "macwindow"
         case .sessions: "tray"
-        case .plans: "arrow.triangle.branch"
-        case .brain: "brain.head.profile"
-        case .approvals: "checkmark.shield"
-        case .metrics: "chart.bar.xaxis"
+        case .workflows: "arrow.triangle.branch"
+        case .brain: "brain"
+        case .learning: "sparkles"
         case .experiments: "flask"
         case .machine: "desktopcomputer"
         }
@@ -312,9 +363,8 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .agents: "/api/agents"
         case .sessions: "/api/agent-sessions"
-        case .plans: "/api/plans"
-        case .brain, .metrics, .experiments, .machine: nil
-        case .approvals: "/api/approvals"
+        case .workflows: "/api/workflows"
+        case .skills, .studios, .brain, .learning, .experiments, .machine: nil
         case .automations: "/api/cron"
         case .chat, .search: nil
         }

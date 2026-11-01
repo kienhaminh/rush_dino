@@ -8,6 +8,8 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 use rushdino_common::{AppError, Result};
 
+use super::cli_fixtures::CliFixture;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SuiteInput {
@@ -16,6 +18,9 @@ pub struct SuiteInput {
     /// Recorded results for blocked tools, by tool name.
     #[serde(default)]
     pub fixtures: BTreeMap<String, String>,
+    /// Answers for the `rushdino` commands the agent runs (ADR 0055).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cli: Vec<CliFixture>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -29,6 +34,25 @@ pub struct Suite {
     pub skill: Option<String>,
     pub created_at: String,
     pub archived_at: Option<String>,
+}
+
+/// The eval suite of a skill: how many inputs it has and how its latest run ended.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillEvals {
+    pub suite_id: String,
+    pub inputs: usize,
+    pub last_run: Option<SkillEvalRun>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillEvalRun {
+    pub run_id: String,
+    pub experiment_id: String,
+    /// `running` while a Trial is open, else `passed` when every Trial completed, else `failed`.
+    pub status: String,
+    pub at: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -183,6 +207,66 @@ impl SuiteStore {
         .fetch_all(self.pool.as_ref())
         .await?;
         rows.iter().map(map_suite).collect()
+    }
+
+    /// The suite of every skill that has one, by skill name.
+    pub async fn skill_evals(&self) -> Result<BTreeMap<String, SkillEvals>> {
+        let suites = sqlx::query(
+            "SELECT s.skill AS skill, s.id AS id, json_array_length(v.inputs_json) AS inputs
+             FROM benchmark_suites s
+             JOIN suite_versions v ON v.suite_id = s.id
+               AND v.version = (SELECT MAX(version) FROM suite_versions WHERE suite_id = s.id)
+             WHERE s.skill IS NOT NULL",
+        )
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        let runs = sqlx::query(
+            "SELECT r.suite_id AS suite_id, r.id AS run_id, r.experiment_id AS experiment_id,
+                    r.created_at AS at,
+                    COALESCE(SUM(t.status IN ('queued', 'running')), 0) AS open,
+                    COALESCE(SUM(t.status IN ('failed', 'stopped')), 0) AS bad
+             FROM suite_runs r
+             JOIN suite_run_inputs i ON i.run_id = r.id
+             JOIN trials t ON t.input_id = i.input_id
+             WHERE r.id = (SELECT id FROM suite_runs WHERE suite_id = r.suite_id
+                           ORDER BY created_at DESC, id DESC LIMIT 1)
+             GROUP BY r.id",
+        )
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        let mut last_runs = BTreeMap::new();
+        for row in &runs {
+            let (open, bad): (i64, i64) = (row.try_get("open")?, row.try_get("bad")?);
+            let status = match (open, bad) {
+                (0, 0) => "passed",
+                (0, _) => "failed",
+                _ => "running",
+            };
+            last_runs.insert(
+                row.try_get::<String, _>("suite_id")?,
+                SkillEvalRun {
+                    run_id: row.try_get("run_id")?,
+                    experiment_id: row.try_get("experiment_id")?,
+                    status: status.to_owned(),
+                    at: row.try_get("at")?,
+                },
+            );
+        }
+        suites
+            .iter()
+            .map(|row| {
+                let id: String = row.try_get("id")?;
+                let inputs: i64 = row.try_get("inputs")?;
+                Ok((
+                    row.try_get("skill")?,
+                    SkillEvals {
+                        last_run: last_runs.remove(&id),
+                        suite_id: id,
+                        inputs: usize::try_from(inputs).unwrap_or_default(),
+                    },
+                ))
+            })
+            .collect()
     }
 
     pub async fn suite(&self, id: &str) -> Result<Suite> {

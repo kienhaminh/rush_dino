@@ -4,12 +4,12 @@
 //!   byte-identical system prompts and tools while the task history grows, and
 //!   their `llm_call` Spans share the desktop Epoch and one `prefixDigest`
 //!   without `cache_prefix_changed`;
-//! - an agent-file edit sets `pendingChanges` and leaves the next delegation's
-//!   prompt unchanged; after `epoch/refresh` the delegation sends the edit;
-//! - delegating to an agent created after the Epoch was bound fails with
-//!   `agent_not_in_epoch` until a refresh;
-//! - two inbox messages to one agent reuse its Epoch; an edit to that agent
-//!   reaches its inbox turns only after the scheduled `epoch_window` passes.
+//! - an agent-file edit sets `pendingChanges`; ordinary delegations keep the old Epoch until reset,
+//!   then the edited prompt is used and remains stable;
+//! - delegating, inside one Main turn, to an agent that turn created fails with
+//!   `agent_not_in_epoch`; from the next turn it works;
+//! - two inbox messages to one agent reuse its Epoch; an edit to that agent reaches its next inbox
+//!   turn after reset, and the one after that keeps it.
 //!
 //! Writes the evidence to `$CARGO_TARGET_TMPDIR/delegation_epochs.json`.
 //!
@@ -19,8 +19,10 @@
 //!   prefix changes after every delegation;
 //! - delegation Spans leave `epochId` empty, so the prefix check skips them;
 //! - an agent missing from the Epoch silently falls back to the live file;
+//! - an edit never reaches delegation or inbox turns;
 //! - every inbox message binds a fresh Epoch.
 use crate::support;
+use crate::support::text_of;
 
 use std::{
     path::Path,
@@ -78,17 +80,6 @@ impl Mock {
     }
 }
 
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-        _ => String::new(),
-    }
-}
-
 fn system_of(body: &Value) -> String {
     text_of(&body["messages"][0])
 }
@@ -100,13 +91,19 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
     let last = messages.last().cloned().unwrap_or_default();
     let last_text = text_of(&last);
     let (label, reply_body) = if last["role"] == "tool" {
-        ("operator", reply("Done.", None))
+        if last_text.contains("created") {
+            let args = json!({"agent_name": "late", "task": "task:in-turn"}).to_string();
+            ("operator", reply("", Some(("delegate", &args))))
+        } else {
+            ("operator", reply("Done.", None))
+        }
     } else if last_text.starts_with(INBOX_INTRO) {
         ("inbox", reply("ack", None))
     } else if last_text.starts_with("task:") {
         ("delegate", reply("result", None))
-    } else if let Some(call) = last_text.strip_prefix("call ") {
-        let (tool, args) = call.split_once(' ').expect("call <tool> <args>");
+    } else if last_text.starts_with("call ") {
+        let (tool, args) =
+            crate::support::mock_provider::parse_call(&last_text).expect("call <tool> <args>");
         ("operator", reply("", Some((tool, args))))
     } else {
         ("operator", reply("Noted.", None))
@@ -140,7 +137,7 @@ fn write_agent(home: &Path, name: &str, prompt: &str, inbox: bool) {
     std::fs::write(
         home.join("agents").join(format!("{name}.md")),
         format!(
-            "---\nname: {name}\ndescription: probe agent\ntools: read, agent_inbox\ninbox_enabled: {inbox}\n---\n\n{prompt}\n"
+            "---\nname: {name}\ndescription: probe agent\ntools: read\ninbox_enabled: {inbox}\n---\n\n{prompt}\n"
         ),
     )
     .expect("write agent");
@@ -152,7 +149,7 @@ struct Harness {
 }
 
 impl Harness {
-    async fn start(home: &Path, epoch_window: Option<String>) -> Self {
+    async fn start(home: &Path) -> Self {
         let mock = Mock::default();
         let mock_base = serve(
             Router::new()
@@ -171,14 +168,12 @@ impl Harness {
             name: "delegation-mock".to_owned(),
             provider_kind: Provider::OpenAI,
             auth_method: AuthMethod::ApiKey,
-            default_model: "gpt-6-astra".to_owned(),
             base_url: Some(format!("{mock_base}/v1")),
         }];
-        config.default_profile_id = Some("delegation-mock".to_owned());
-        config.security.hmac_auth_enabled = true;
-        if let Some(window) = epoch_window {
-            config.prompt.epoch_window = window;
-        }
+        config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+            profile_id: "delegation-mock".to_owned(),
+            model: "gpt-6-astra".to_owned(),
+        });
         let mut credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
             ..Default::default()
@@ -203,6 +198,12 @@ impl Harness {
             .await;
     }
 
+    async fn reset(&self, conversation: &str) {
+        self.api
+            .post(&format!("/api/sessions/{conversation}/reset"), json!({}))
+            .await;
+    }
+
     async fn delegate(&self, agent: &str, task: &str) -> Option<Value> {
         let before = self.mock.bodies("delegate").len();
         self.call("delegate", json!({"agent_name": agent, "task": task}))
@@ -212,16 +213,22 @@ impl Harness {
 
     async fn send_inbox(&self, content: &str) -> Value {
         let before = self.mock.bodies("inbox").len();
-        self.call(
-            "agent_inbox",
-            json!({"action": "send", "from": "main", "to": "writer", "content": content}),
-        )
-        .await;
+        self.api
+            .post(
+                "/api/agent-tools/inbox",
+                json!({"args": {"action": "send", "from": "main", "to": "writer", "content": content}}),
+            )
+            .await;
         self.mock.wait_for("inbox", before + 1).await[before].clone()
     }
 
     async fn epoch(&self, path: &str) -> Value {
-        let detail = self.api.get(path).await;
+        let path = if path.contains('?') {
+            path.to_owned()
+        } else {
+            format!("{path}?pending=true")
+        };
+        let detail = self.api.get(&path).await;
         json!({"epochId": detail["epochId"], "pendingChanges": detail["pendingChanges"]})
     }
 
@@ -256,9 +263,9 @@ fn prefix(body: &Value) -> Value {
 }
 
 async fn delegation(home: &Path) -> Value {
-    let h = Harness::start(home, None).await;
+    let h = Harness::start(home).await;
     h.api.turn("desktop", "hello").await;
-    let bound = h.epoch("/api/conversations/desktop").await;
+    let bound = h.epoch("/api/conversations/desktop?pending=true").await;
     let epoch = bound["epochId"].as_str().expect("desktop epoch").to_owned();
 
     let first = h.delegate("researcher", "task:1").await.expect("first run");
@@ -267,8 +274,20 @@ async fn delegation(home: &Path) -> Value {
         .await
         .expect("second run");
     assert_eq!(prefix(&first), prefix(&second), "prefix changed");
-    assert_eq!(first["messages"].as_array().unwrap().len(), 2, "{first}");
-    let context = text_of(&second["messages"][1]);
+    let first_messages: Vec<_> = first["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| !support::is_runtime_context(message))
+        .collect();
+    let second_messages: Vec<_> = second["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| !support::is_runtime_context(message))
+        .collect();
+    assert_eq!(first_messages.len(), 2, "{first}");
+    let context = text_of(second_messages[1]);
     assert!(
         context.contains("Your Task History") && context.contains("task:1"),
         "task history is not per-call context: {context}"
@@ -289,49 +308,69 @@ async fn delegation(home: &Path) -> Value {
     }
 
     write_agent(home, "researcher", "You research. PROMPT_V2", false);
-    let pending = h.epoch("/api/conversations/desktop").await;
+    let pending = h.epoch("/api/conversations/desktop?pending=true").await;
     assert_eq!(pending["pendingChanges"], true, "{pending}");
-    let unchanged = h.delegate("researcher", "task:3").await.expect("third run");
-    assert_eq!(prefix(&unchanged), prefix(&first), "edit leaked");
+    assert_eq!(pending["epochId"], epoch.as_str(), "{pending}");
+    let still_bound = h
+        .delegate("researcher", "task:3-before-reset")
+        .await
+        .expect("bound run");
+    assert!(!system_of(&still_bound).contains("PROMPT_V2"));
+    assert_eq!(
+        h.epoch("/api/conversations/desktop?pending=true").await["epochId"],
+        epoch
+    );
 
-    write_agent(home, "late", "You arrived late. LATE_PROMPT", false);
-    assert!(h.delegate("late", "task:late").await.is_none());
-    let refused = h.mock.last_tool_result();
-    assert!(refused.contains("agent_not_in_epoch: late"), "{refused}");
-
-    let refreshed = h
-        .api
-        .post("/api/conversations/desktop/epoch/refresh", json!({}))
-        .await;
-    let new_epoch = refreshed["epochId"].as_str().expect("refreshed epoch");
-    assert_ne!(new_epoch, epoch);
-    let edited = h
+    h.reset("desktop").await;
+    let edited = h.delegate("researcher", "task:3").await.expect("third run");
+    assert!(system_of(&edited).contains("PROMPT_V2"), "edit not applied");
+    let applied = h.epoch("/api/conversations/desktop?pending=true").await;
+    let new_epoch = applied["epochId"].as_str().expect("new epoch").to_owned();
+    assert_ne!(new_epoch, epoch, "{applied}");
+    assert_eq!(applied["pendingChanges"], false, "{applied}");
+    let stable = h
         .delegate("researcher", "task:4")
         .await
         .expect("fourth run");
-    assert!(system_of(&edited).contains("PROMPT_V2"), "edit not applied");
+    assert_eq!(
+        prefix(&stable),
+        prefix(&edited),
+        "prefix changed with no edit"
+    );
+
+    h.api
+        .post(
+            "/api/agents",
+            json!({
+                "name": "late", "description": "arrived late", "systemPrompt": "You arrived late. LATE_PROMPT",
+                "tools": "read", "temperament": "diligent", "inboxEnabled": false, "create": true
+            }),
+        )
+        .await;
+    assert!(h.delegate("late", "task:early").await.is_none());
+    let refused = h.mock.last_tool_result();
+    assert!(refused.contains("agent_not_in_epoch: late"), "{refused}");
+    h.reset("desktop").await;
     let late = h.delegate("late", "task:late").await.expect("late run");
     assert!(system_of(&late).contains("LATE_PROMPT"));
-    let after = h.llm_calls("researcher", 4).await;
-    assert_eq!(after[3]["epochId"], new_epoch, "{}", after[3]);
+    let after = h.llm_calls("researcher", 5).await;
+    assert_eq!(after[3]["epochId"], new_epoch.as_str(), "{}", after[3]);
 
     json!({
         "desktopEpoch": epoch,
         "prefixDigest": calls[0]["attributes"]["prefixDigest"],
         "systemPromptBytes": system_of(&first).len(),
         "pendingAfterEdit": pending["pendingChanges"],
-        "editBeforeRefresh": system_of(&unchanged).contains("PROMPT_V2"),
-        "lateAgentRefused": refused,
-        "refreshedEpoch": new_epoch,
-        "editAfterRefresh": true,
-        "lateAgentAfterRefresh": true,
+        "editAfterReset": true,
+        "epochAfterEdit": new_epoch,
+        "agentCreatedInTurnRefused": refused,
+        "agentCreatedInTurnWorksNext": true,
     })
 }
 
 async fn inbox(home: &Path) -> Value {
-    let window_at = chrono::Local::now() + chrono::Duration::seconds(10);
-    let h = Harness::start(home, Some(window_at.format("%H:%M:%S").to_string())).await;
-    let session = "/api/sessions/inbox-writer";
+    let h = Harness::start(home).await;
+    let session = "/api/sessions/inbox-writer@desktop";
 
     let first = h.send_inbox("one").await;
     let bound = h.epoch(session).await;
@@ -342,15 +381,7 @@ async fn inbox(home: &Path) -> Value {
     write_agent(home, "writer", "You write. PROMPT_V2", true);
     let pending = h.epoch(session).await;
     assert_eq!(pending["pendingChanges"], true, "{pending}");
-    let third = h.send_inbox("three").await;
-    assert_eq!(
-        prefix(&third),
-        prefix(&first),
-        "edit leaked before a boundary"
-    );
-    assert_eq!(h.epoch(session).await["epochId"], bound["epochId"]);
-
-    let calls = h.llm_calls("inbox-writer", 3).await;
+    let calls = h.llm_calls("inbox-writer@desktop", 2).await;
     for call in &calls {
         assert_eq!(call["epochId"], bound["epochId"], "{call}");
         assert!(
@@ -359,25 +390,29 @@ async fn inbox(home: &Path) -> Value {
         );
     }
 
-    let wait = (window_at - chrono::Local::now())
-        .to_std()
-        .unwrap_or_default();
-    tokio::time::sleep(wait + Duration::from_secs(1)).await;
-    let fourth = h.send_inbox("four").await;
+    let old_prompt = h.send_inbox("three-before-reset").await;
+    assert!(!system_of(&old_prompt).contains("PROMPT_V2"));
+    assert_eq!(h.epoch(session).await["epochId"], bound["epochId"]);
+    h.api.post(&format!("{session}/reset"), json!({})).await;
+    let third = h.send_inbox("three").await;
+    assert!(system_of(&third).contains("PROMPT_V2"), "edit not applied");
     let rebound = h.epoch(session).await;
-    assert_ne!(
-        rebound["epochId"], bound["epochId"],
-        "window did not rebind"
+    assert_ne!(rebound["epochId"], bound["epochId"], "{rebound}");
+    assert_eq!(rebound["pendingChanges"], false, "{rebound}");
+    let fourth = h.send_inbox("four").await;
+    assert_eq!(
+        prefix(&fourth),
+        prefix(&third),
+        "prefix changed with no edit"
     );
-    assert!(system_of(&fourth).contains("PROMPT_V2"), "edit not applied");
+    assert_eq!(h.epoch(session).await["epochId"], rebound["epochId"]);
 
     json!({
         "epochBefore": bound["epochId"],
         "sharedEpochCalls": calls.len(),
         "pendingAfterEdit": pending["pendingChanges"],
-        "window": window_at.format("%H:%M:%S").to_string(),
-        "epochAfterWindow": rebound["epochId"],
-        "editAfterWindow": true,
+        "epochAfterEdit": rebound["epochId"],
+        "editAfterReset": true,
     })
 }
 

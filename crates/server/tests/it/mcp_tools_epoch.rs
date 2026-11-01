@@ -3,9 +3,10 @@
 //! provider record everything:
 //! - the provider request lists the discovered MCP tool;
 //! - turns with an unchanged MCP tool set keep `epochId` and byte-identical `tools`;
-//! - after the MCP server adds a tool and is rediscovered, the next turn has a
-//!   new `epochId`, and both the system prompt and `tools` name the new tool;
+//! - after the MCP server adds a tool and is rediscovered, ordinary turns keep
+//!   the bound `epochId`, prompt and `tools`; after reset, the new tool appears;
 //! - `/api/system/tools` lists MCP tools, and a model call runs on the MCP server.
+//!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/mcp_tools_epoch.json`.
 //!
 //! Failure modes this guards:
@@ -15,6 +16,7 @@
 //! - MCP tool order varies between requests and breaks the cache;
 //! - MCP tools are advertised but cannot be executed or listed.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{signed, signed::serve};
 
 use std::{
@@ -39,10 +41,7 @@ use rushdino_common::{
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-};
+use tokio_tungstenite::tungstenite::Message;
 
 const SECRET: &str = "mcp-tools-epoch-operator-secret";
 
@@ -114,14 +113,25 @@ struct ProviderMock {
 async fn completions(State(mock): State<ProviderMock>, Json(body): Json<Value>) -> String {
     let last = body["messages"]
         .as_array()
-        .and_then(|messages| messages.last())
+        .and_then(|messages| {
+            messages
+                .iter()
+                .rev()
+                .find(|message| !support::is_runtime_context(message))
+        })
         .cloned()
         .unwrap_or_default();
-    let delta = if last["role"] == "user" && last["content"] == "use lookup" {
+    let wants_lookup = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .any(|message| message["role"] == "user" && message["content"] == "use lookup");
+    let delta = if wants_lookup && last["role"] == "user" {
         json!({
             "id": "x", "object": "chat.completion.chunk",
             "choices": [{"index": 0, "delta": {"tool_calls": [{
-                "index": 0, "id": "call_lookup", "type": "function",
+                "index": 0, "id": format!("call_lookup_{}", uuid::Uuid::new_v4()), "type": "function",
                 "function": {"name": "probe__lookup", "arguments": "{\"query\":\"seven\"}"},
             }]}, "finish_reason": "tool_calls"}],
         })
@@ -140,15 +150,7 @@ async fn completions(State(mock): State<ProviderMock>, Json(body): Json<Value>) 
 }
 
 fn system_of(body: &Value) -> String {
-    let first = &body["messages"][0];
-    match &first["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-        _ => String::new(),
-    }
+    text_of(&body["messages"][0])
 }
 
 fn tool_names(body: &Value) -> Vec<String> {
@@ -206,15 +208,7 @@ impl Harness {
     }
 
     async fn turn(&self, message: &str) -> (Value, String) {
-        let ws_url = self.base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-        let mut request = ws_url.into_client_request().expect("websocket request");
-        request.headers_mut().insert(
-            "authorization",
-            signed::authorization(SECRET, "GET", "/api/ws/chat", b"")
-                .parse()
-                .unwrap(),
-        );
-        let (mut socket, _) = connect_async(request).await.expect("connect websocket");
+        let mut socket = signed::connect_chat(&self.base, SECRET).await;
         socket
             .send(Message::Text(
                 json!({"conversation_id": "desktop", "message": message}).to_string(),
@@ -252,6 +246,15 @@ impl Harness {
             detail["epochId"].as_str().expect("epochId").to_owned(),
         )
     }
+
+    async fn reset(&self) {
+        self.request(
+            reqwest::Method::POST,
+            "/api/sessions/desktop/reset",
+            Some(json!({})),
+        )
+        .await;
+    }
 }
 
 #[tokio::test]
@@ -285,11 +288,12 @@ async fn mcp_tool_changes_cross_an_epoch_boundary() {
         name: "mcp-mock".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: "gpt-6-astra".to_owned(),
         base_url: Some(format!("{provider_base}/v1")),
     }];
-    config.default_profile_id = Some("mcp-mock".to_owned());
-    config.security.hmac_auth_enabled = true;
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "mcp-mock".to_owned(),
+        model: "gpt-6-astra".to_owned(),
+    });
     config.mcp_servers = vec![McpServerConfig {
         name: "probe".to_owned(),
         url: format!("{mcp_base}/sse"),
@@ -343,22 +347,30 @@ async fn mcp_tool_changes_cross_an_epoch_boundary() {
     h.wait_for_mcp_tools(2).await;
 
     let (third, epoch_three) = h.turn("third").await;
-    assert_ne!(
+    assert_eq!(
         epoch_three, epoch_two,
-        "MCP change did not rebind the epoch"
+        "MCP rediscovery refreshed a bound prompt before reset"
+    );
+    assert_eq!(system_of(&third), system_of(&second));
+
+    h.reset().await;
+    let (fourth, epoch_four) = h.turn("fourth").await;
+    assert_ne!(
+        epoch_four, epoch_three,
+        "reset did not rebind the prompt after MCP rediscovery"
     );
     assert!(
-        tool_names(&third).contains(&"probe__search".to_owned()),
-        "new MCP tool not sent: {:?}",
-        tool_names(&third)
+        tool_names(&fourth).contains(&"probe__search".to_owned()),
+        "new MCP tool not sent after reset: {:?}",
+        tool_names(&fourth)
     );
     assert!(
-        system_of(&third).contains("probe__search"),
+        system_of(&fourth).contains("probe__search"),
         "L1 tooling section missed the new MCP tool"
     );
-    let (fourth, epoch_four) = h.turn("fourth").await;
-    assert_eq!(epoch_four, epoch_three, "epoch changed twice");
-    assert_eq!(third["tools"], fourth["tools"]);
+    let (fifth, epoch_five) = h.turn("fifth").await;
+    assert_eq!(epoch_five, epoch_four, "epoch changed twice");
+    assert_eq!(fourth["tools"], fifth["tools"]);
 
     let registered = h
         .request(reqwest::Method::GET, "/api/system/tools", None)
@@ -385,7 +397,12 @@ async fn mcp_tool_changes_cross_an_epoch_boundary() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|m| m["role"] == "tool")
+        .find(|m| {
+            m["role"] == "tool"
+                && m["tool_call_id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("call_lookup_"))
+        })
         .map(|m| m["content"].to_string())
         .unwrap_or_default();
     assert!(
@@ -395,8 +412,9 @@ async fn mcp_tool_changes_cross_an_epoch_boundary() {
 
     let artifact = json!({
         "toolsBeforeChange": tool_names(&first),
-        "toolsAfterChange": tool_names(&third),
-        "epochs": [epoch_one, epoch_two, epoch_three, epoch_four],
+        "toolsWhileBound": tool_names(&third),
+        "toolsAfterReset": tool_names(&fourth),
+        "epochs": [epoch_one, epoch_two, epoch_three, epoch_four, epoch_five],
         "systemNamesNewTool": true,
         "mcpCalls": calls,
     });

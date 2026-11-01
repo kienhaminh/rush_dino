@@ -1,16 +1,14 @@
-use axum::{extract::Path, extract::State, Json};
+use axum::{extract::Path, extract::Query, extract::State, Json};
 use serde::Serialize;
+use sqlx::Row;
 use tracing::debug;
 
-use rushdino_agent::{
-    epoch::{EpochRefresh, EpochStatus},
-    InputRequest, RunSnapshot, RunState,
-};
+use rushdino_agent::{epoch::EpochStatus, InputRequest, RunSnapshot, RunState};
 use rushdino_common::{
     models::{Conversation, LOCAL_CONVERSATION_OWNER_ID},
     AppError, Result,
 };
-use rushdino_providers::catalog::context_window_for_model;
+use rushdino_providers::catalog::context_budget;
 
 use crate::{state::AppState, usage_pricing::compute_usage_costs};
 
@@ -38,12 +36,21 @@ pub struct ConversationMetrics {
 pub struct ConversationDetail {
     pub id: String,
     pub project_id: Option<String>,
-    pub messages: Vec<rushdino_common::models::Message>,
+    pub messages: Vec<ConversationMessage>,
     pub pending_input_requests: Vec<InputRequest>,
     pub latest_metrics: Option<ConversationMetrics>,
     pub active_run: Option<RunSnapshot>,
     #[serde(flatten)]
     pub epoch: EpochStatus,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationMessage {
+    #[serde(flatten)]
+    pub message: rushdino_common::models::Message,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -84,15 +91,43 @@ pub async fn create_conversation(
     Ok(Json(conversation))
 }
 
+/// `?pending=true` adds `pendingChanges`, which rebuilds the next prompt to compare it.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct EpochQuery {
+    #[serde(default)]
+    pub pending: bool,
+}
+
 pub async fn get_conversation(
     Path(id): Path<String>,
     State(state): State<AppState>,
+    Query(query): Query<EpochQuery>,
 ) -> Result<Json<ConversationDetail>> {
     let engine = state.engine()?;
     let conversation = engine
         .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
         .await?;
     let messages = engine.get_conversation_messages(&id).await?;
+    let projects: std::collections::HashMap<String, String> = sqlx::query(
+        "SELECT run_id,project_id FROM runtime_run_projects WHERE origin_conversation_id=?",
+    )
+    .bind(&id)
+    .fetch_all(state.pool().as_ref())
+    .await?
+    .into_iter()
+    .flat_map(|row| {
+        let run: String = row.get("run_id");
+        let project: String = row.get("project_id");
+        ["user", "ack", "result"].map(|phase| (format!("project-{phase}-{run}"), project.clone()))
+    })
+    .collect();
+    let messages = messages
+        .into_iter()
+        .map(|message| ConversationMessage {
+            project_id: projects.get(&message.id).cloned(),
+            message,
+        })
+        .collect();
     let pending_input_requests = state.input_gate.list_pending_for_conversation(&id).await;
     let latest_metrics = build_latest_metrics(&engine, &id).await.ok().flatten();
     let active_run = engine
@@ -105,7 +140,14 @@ pub async fn get_conversation(
                 RunState::Running | RunState::AwaitingApproval | RunState::AwaitingInput
             )
         });
-    let epoch = engine.conversation_epoch_status(&id).await?;
+    // A Project-bound Studio session's work runs in the Project's Main.
+    let active_run = match active_run {
+        None if conversation.source == rushdino_agent::studios::STUDIO_SESSION_SOURCE => {
+            engine.project_requests.open_studio_request(&id).await?
+        }
+        run => run,
+    };
+    let epoch = engine.conversation_epoch_status(&id, query.pending).await?;
     Ok(Json(ConversationDetail {
         id,
         project_id: conversation.project_id,
@@ -117,18 +159,6 @@ pub async fn get_conversation(
     }))
 }
 
-/// POST /api/conversations/:id/epoch/refresh — apply pending changes now.
-pub async fn refresh_epoch(
-    Path(id): Path<String>,
-    State(state): State<AppState>,
-) -> Result<Json<EpochRefresh>> {
-    let engine = state.engine()?;
-    engine
-        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
-        .await?;
-    Ok(Json(engine.refresh_conversation_epoch(&id).await?))
-}
-
 async fn build_latest_metrics(
     engine: &rushdino_agent::AgentEngine,
     conversation_id: &str,
@@ -136,7 +166,8 @@ async fn build_latest_metrics(
     let Some(usage) = engine.latest_usage_metric(conversation_id).await? else {
         return Ok(None);
     };
-    let limit_tokens = context_window_for_model(&usage.model).map(|v| v as i64);
+    let limit_tokens =
+        Some(context_budget(&usage.model, engine.config().max_context_tokens) as i64);
     let (input_cost, output_cost) = compute_usage_costs(
         &usage.provider,
         &usage.model,

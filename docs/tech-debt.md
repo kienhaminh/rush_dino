@@ -1,0 +1,305 @@
+# Tech debt
+
+Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add the reason and the way to close it in the commit or issue that records it. Earlier detail is in `git log -p docs/tech-debt.md`.
+
+## Shared interactive panels
+
+- **Panel appearance is sent at mount.**
+- **The native panel still draws a box.**
+- **Select popups can clip in a short web panel.**
+- **Native wheel scrolling over an inline panel is unverified.**
+- **Real-model panel layout reliability across providers is unmeasured.**
+- **VoiceOver, full focus traversal, cold-start timings and panel memory footprint remain release gates.**
+
+## Inline UI (ADR 0038)
+
+- **Input values reset on reload.**
+- **macOS shows the fallback text.**
+- **No streaming compile.**
+- **Inline components carry no entity data or actions.**
+- **Real-model use is unmeasured.**
+
+## Shell safety (ADR 0017, 0018)
+
+- **The Jev risk bars rest on a small sample.**
+- **Every command that is not plainly read-only waits up to two seconds for Jev and is sent, redacted, to TypeSafe.**
+- **The shell danger detector is a heuristic; without a TypeSafe key nothing else judges a command.**
+- **The fence does not stop reading secrets outside the runtime home, network egress, or deletes inside the workspace.**
+- **On macOS the fence depends on `sandbox-exec`, which Apple marks deprecated.**
+- **The Landlock fence lists split folders when a command starts** (ADR 0018): an entry created later directly in the runtime home or one of its ancestors (or a temp root that holds the runtime home) is closed to a running command or Background process, and a command whose workspace is the runtime home (Main outside a Project) cannot create new files directly in it. Mount namespaces would lift this where unprivileged user namespaces are allowed.
+- **The Landlock fence does not cover `chmod`, `chown`, timestamps or extended attributes, nor listing:** a command can change the mode of the runtime's database or a file outside its roots, and see the names in `.supervisor`.
+- **On Linux a package cache that does not exist yet cannot be created inside the fence;** Seatbelt allows creating a listed cache.
+- **Linux before 6.2 (Landlock ABI below 3) has no fence,** so every command there asks unless it reads no file contents.
+- **Environment setup hooks are fenced by Seatbelt only;** on Linux they run unfenced.
+- **Only `/healthz` and the macOS Settings show the shell fence;** the web Settings does not show which fence applies (`shell_fence`) or that every command asks without one.
+- **Package caches outside `HOME_CACHES` fail on their first write.**
+- **SwiftPM fails inside the fence**
+- **Project folder shell-write eligibility is checked at execution.**
+- **`bash_sandbox` writes to the real home.**
+
+## Runnable environments
+
+- **Reads stay open in service domains.**
+- **Handoff runs outside the fence and past the kill switch.**
+- **Pull requests need GitHub.**
+- **Final rows wait 30 days.**
+- **Setup is not supervised.**
+- **Service logs stop at 64 MiB per launch.**
+- **The kill switch does not stop environment services.**
+- **Only released environments expire.**
+- **A server restart stops ready environments.**
+- **Workflows cannot restart an environment.**
+- **Probes are not evidence artifacts.**
+- **Project search walks environment worktrees.**
+- **`env rm` leaves the Supervisor idling.**
+- **Automatic ports can race.**
+- **The dedicated proxy is best effort.**
+- **Unbuilt declaration sections are refused.**
+- **`postgres-template` uses one fixed admin login.**
+- **A Postgres environment needs the admin URL to go away.**
+- **`sqlite-copy` copies the whole file.**
+- **Seed shares setup's timeout and log.**
+- **v3 has no `agent.run` with an environment.**
+
+## Model selection (ADR 0019)
+
+- **The last chat pick lives only as long as desktop run history.**
+- **Auto adds up to two seconds to each Main chat message.**
+- **The missing-key warning is untested in the app.**
+
+## Studios (ADR 0035)
+
+- **Agents cannot build, read or act on a Studio** (ADR 0045): the `studio` and `studio_action` tools were removed with the basic harness, and there is no CLI for Studios yet; Studios get their own agent mechanism later.
+- **Bridge file writes record no document version.**
+- **The macOS app does not show `projectFiles`.**
+- **Action calls reach the page by polling.**
+- **Runs do not record the Studio revision.**
+- **Frame keys change when the server restarts.**
+- **Browser coverage of the frame lives in the bridge smoke.**
+- **Older ready revisions fall out of the Studio page.**
+- **Nothing tests that Studio files are removed outside the write lock.**
+- **Studio action polls without `host` share one legacy host.**
+- **Studio store cleanups: string `status`, duplicated `content_type` and test helpers.**
+
+## Agent tools (audit, 2026-10-23)
+
+- **A Workflow step cannot create a directory.**
+- **A failed Workflow tells Main only which step failed.**
+- **A dev rebuild breaks every Workflow script until restart.**
+
+## File tools (ADR 0057)
+
+- **Read records are in memory only; a restart makes every agent re-read before it edits.**
+- **A change through `bash` (or the `files` commands) is not recorded, so the next `edit` of that file asks for a re-read.**
+- **`StalePolicy` is fixed at its default (read required for edit and overwrite); there is no config key.**
+- **A file with mixed line endings is matched byte for byte, so an LF `oldText` misses its CRLF lines.**
+
+## Code verification (ADR 0058)
+
+- **Checks are never run for the agent.** The runtime only names them; whether they ran and passed rests on the agent and the completion rule. No result is recorded or shown to the operator.
+- **A change made through `bash` (a generator, `sed`, `git apply`) gets no reminder;** only `edit` and `write` are seen.
+- **Detection covers Cargo, JavaScript packages, Python, Go, Make and just.** Gradle, Maven, .NET, Swift packages, CMake and CI files are not read; neither are linters configured without a script (ESLint, Prettier, Biome config files alone).
+- **Instruction commands are taken whole from fenced blocks under a matching heading.** A block mixing setup and checks lists the setup too, and commands written only in prose are missed.
+
+## Repository context (ADR 0059)
+
+- **Symbols come from line-based extraction, not a parser.** A header split before the name, items generated by macros or decorators, and code after a brace inside a regex literal or an unusual string form are missed or misplaced. Languages beyond Rust, TypeScript/JavaScript, Python, Go and Swift get no symbols.
+- **References are textual.** Every whole-word match counts, including same-named symbols of other types and words in comments or strings. There is no language server; rust-analyzer or typescript-language-server could answer definitions and references exactly where installed, at the cost of a long-lived process per workspace.
+- **Outside a git repository only the folder's own `.gitignore` is read, without negations.**
+- **git commands have no timeout,** so `repo status` on a very large or networked repository waits as long as git does.
+- **Nothing reminds an agent to use the repo commands when it is reading file after file;** only the prompt line and the skills mention them.
+
+## Background processes (ADR 0060)
+
+- **A shell that drops its caller token and still signs as the operator starts an unconfined, unjudged process** (ADR 0061, 0063); see the residual entry under Agent runs.
+- **A crashed server's leftovers are reaped only while their shell still runs;** a group whose leader already exited is not verified and keeps running.
+- **Processes have no idle timeout and no UI;** only their lifetime, a stop, a reset, the kill switch or a server stop ends them, and the operator sees them only through `rushdino process`.
+- **Output lives only in memory;** it is gone when the server stops, and nothing is traced as a span.
+- **A delegate's process outlives its delegation** until its lifetime ends or the root conversation is reset.
+- **The `&` hint reads the command's text:** a trailing `&` or `nohup` inside a script `bash` runs is not seen.
+
+## Agent runs
+
+- **Some former tool actions have an HTTP route but no CLI command** (ADR 0045): Workflow nodes, attempts, events (`/api/workflows/:id/nodes`, `.../nodes/:node_id/attempts`, `.../events`), start, revise and delete; cron update; Task update; agent resume.
+- **A reasoning command task's agent cannot act** (ADR 0045): it acted only through the removed `command` tool, and `bash` and the file tools refuse a command task; its admission and the operator's catalog routes still work.
+- **Project coordinators cannot ask the operator a question**: `request_user_input` is Main's alone under the basic harness.
+- **Background sessions are read-only by instruction, not by tool** (ADR 0013): every kind holds `bash` and `read`, so only the danger detector and the fence stand before a file write; only their `rushdino` calls are held to reads (ADR 0064).
+- **A background session reads every agent `GET`** (ADR 0013): Tasks, Workflows, cron jobs, Projects, agents and the processes it may see, beyond what its kind of UI action needs; a per-kind list of reading routes would narrow it.
+- **A scheduled turn is never Main, even one the operator wrote** (ADR 0064): cron jobs do not record who created them, and any agent may create one, so every scheduled turn gets the agent tier. Recording the author would let an operator-written job run as Main.
+- **Recall still reads the operator's general conversations for agents outside a Project** (ADR 0047, 0064): `session search`, and its `read`/`get` of a conversation it found, page through whole messages (tool results included) of general sessions that `session list|get` no longer show such an agent. Recall is the deliberate, labelled knowledge path, but the text is the same; narrowing recall to excerpts for agents other than Main would close it.
+- **Without Seatbelt a Trial answers only plain `rushdino` calls** (ADR 0055): `bash` is blocked there, so a pipe or script that runs `rushdino` gets the `bash` fixture or "not available in a trial".
+- **A Trial's CLI fixtures and call log sit in its writable home** (ADR 0055): the agent's shell can edit them and skew its own record; they could move outside the Trial home behind a broker.
+- **Trial results do not split a model's figures by Epoch** (ADR 0007): each Trial records the Epoch it ran, but results group by model only, so an input rerun after a prompt change mixes both harnesses into one model's mean and spread; run it in a new Experiment to keep them apart.
+- **The Trial shim links to whichever `rushdino` is installed** (ADR 0055): a CLI older than its trial mode still cannot reach the server from a Trial, but fails with a connection error instead of naming the unmatched command.
+- **A process that can read `credentials.toml` can still sign as the operator** (ADR 0061, 0063): operator authentication is always on, so this needs the file: an agent's shell on a host where neither fence (Seatbelt, Landlock) applies (there every command that could read it first asks in chat), or any other process of the same user. Closing it needs the secret out of the user's reach, such as the system keychain or an operator socket outside the fence.
+- **A process that can read the browser's cookie store can reuse a browser session** (ADR 0063) for up to 30 days; rotating the API secret by hand (delete `api_secret` and restart) ends every session. There is no per-session revocation or sign-out yet.
+- **Some agent routes read beyond the agent's Project** (ADR 0063): `GET /api/projects`, `/api/projects/:id` and `GET /api/agents` do not take the caller, so an agent in one Project can read another's Projects. Each should narrow to the caller's Project (ADR 0053).
+- **The CLI route check reads paths, not bodies** (`cli_routes`): a command that sends fields its route refuses still passes, as `session spawn` did before it was removed.
+- **`PATCH /api/config` keeps its validation and reloads in the route** (ADR 0053); only Main's key allowlist and the redaction live in the config domain (`config::agent_access`, ADR 0064).
+- **An Environment Main creates is recorded as the operator's** (ADR 0064): the route passes the default owner, not the caller.
+- **`rushdino start --foreground` leaves `RUSH_DINO_API_SECRET` in the server's environment** when it is set; only the `rushdino-server` binary removes it before starting threads.
+- **Main writes `IDENTITY.md` and `SOUL.md` with `write`**, which skips the core-file size check; an oversized file is only cut in the prompt.
+- **The web chat poll still returns the whole message history every second** while a run is active; add a `since` cursor or push updates.
+- **The context budget reads only the static OpenAI and Anthropic catalog.** OpenRouter, OpenCode and Vercel models, whose catalogs carry a context window, fall back to the 272k cap (ADR 0040). The token estimate (characters / 4) also leaves out tool schemas.
+- **agent-cli still hand-documents older CLI commands.**
+- **The eval shows Dino over-asks and under-delivers in places.**
+- **A streamed turn drops the text the model writes before a tool call.**
+
+## Domain functions and adapters (ADR 0053)
+
+Adapters that still hold rules; move each into the named domain function.
+
+- **`routes/agents.rs` reads and writes agent definition and workspace files**, validates ids and file names and builds file records in the handler; move into `AgentManager`.
+- **`routes/agent_view.rs` and `routes/agent_runtime_view.rs` query `project_pm` and assemble tool sections**; move into the agent crate next to `ProjectTeam` and the tool registry.
+- **`routes/soul_memory.rs` checks core-file names and daily-memory dates and writes the files**; move into the `memory` module.
+- **`routes/runs.rs` `create_run` chooses the run overrides and resolves the Project** before `AgentEngine::start_run`; move both into it.
+- **`POST /api/cron` neither refuses a delegated agent scheduling a Workflow nor binds a job to the caller's Project**, which the removed cron tool did; take the caller in `cron_manager`.
+- **SQL runs in handlers** in `routes/panels.rs`, `routes/metrics*.rs`, `routes/conversations.rs`, `routes/pinned_instructions.rs`, `routes/trials.rs` and `routes/agent_view.rs`; move each query into its store.
+- **Catalog handlers query tables directly** (`commands/project.rs` `project.list`) instead of `project_store`.
+- **`routes/library.rs` refreshes Documents and swallows the error in the handler**; move into `Library`.
+- **The Telegram gateway (`crates/server/src/telegram/`) and the WebSocket handler (`ws.rs`) were audited only for authentication** (ADR 0063): the chat WebSocket sits behind the same middleware (signed, or a browser session on the web listener; a caller token gets `operator_only`), and the Telegram gateway has no local listener (it long-polls Telegram, which authenticates with the bot token, and admits only paired users). Their domain rules were not reviewed.
+
+## Telegram
+
+- **The Telegram agent can't orchestrate parallel sessions or report progress.**
+- **A message sent mid-run can't steer the run.**
+
+## Memory (ADR 0035)
+
+- **Guidance holding a command can still auto-apply.**
+- **A detected instruction over the pin budget is dropped without telling the user.**
+- **Memory search still counts every Observation as unconsolidated.**
+- **Memory search scores every Observation of the scope in Rust.**
+- **The `main_questions` log outlives `ask_main`.** Nothing writes it any more; dreams still read it and the startup still clears it. Drop the table, the question dream stage and the `QuestionAnswer` Observation kind once old logs are drained.
+- **No test covers how a teammate inside an Isolated Project sees global Memory** through `rushdino memory search`.
+- **`knowledge_graph.auto_context` no longer does anything** (ADR 0051): facts are not injected; they reach agents through `rushdino knowledge search` and the recall hint.
+- **"Library" survives in code, API, UI and tool names** (ADR 0052): the `library` module and tables, `/api/projects/:id/library`, the web Library view and the `projects/<id>/library` folder. Rename to Knowledge/Documents in one pass.
+- **The recall hint matches words, not meaning**, and reads every memory file and active record on each turn; it misses paraphrases and grows with Memory.
+- **Memory search matches Memory records by shared words in Rust**, reading every active record of the scope; no ranking by relevance or tier.
+- **No E2E checks that a Project pin is timed by its message's `created_at`.**
+- **Late-judgment checks in `pinned_detection` read `pinned_instructions.superseded_by`.**
+- **The dream scheduler waits a real minute.**
+- **A dream with no evaluator configured defers only through a path no E2E reaches.**
+- **Guidance delivery ignores `target` and differs by prompt.**
+- **Merged and split Guidance skip the comprehension test.**
+- **A comprehension answer that is not JSON counts as a misread.**
+- **Dreams have no group stage (planned).**
+- **Rejection memory keys on the claim key, not the Issue.**
+- **"Root run" is approximated per user turn.**
+- **Derived Memory reaches no system prompt, and no dream proposes an AGENTS.md edit.**
+- **Library merges and splits are not proposed, and moves are only logged.**
+- **Only Project agents' `write` and `edit` count as agent writes to the Library.**
+- **Measurement is global-only.**
+- **The Isolated flag has no UI.**
+- **Raising strips Project entities by model and a name check.**
+- **Promotion reads only `add` and `attach`.**
+- **The command detector is a cautious heuristic.**
+- **Near-misses come from the scope's recent requests.**
+- **The Learning page journal has no Project scope.**
+- **A Telegram group member's message is attributed only by a unit test.**
+- **A Verifier failure never reverts Guidance.**
+- **An unanswered reply holds the measured checkpoint.**
+- **"Newly admitted" means admitted within the observation window.**
+
+## Providers and auth
+
+- **The macOS app still expects a profile default model (ADR 0038).**
+- **Codex subscription calls ignore the output cap.**
+- **An OpenRouter denial is matched by elimination.**
+- **OpenCode prices are a bundled snapshot.**
+- **OpenCode routing was checked against mock servers only.**
+- **OpenCode Gemini models are not offered.**
+- **OpenRouter browser sign-in works only behind the Bun gateway.**
+- **OpenRouter sign-in is outside `rushdino_auth::sign_in`.**
+
+## Tests and tooling
+
+- **Linux test runs never exercise Seatbelt (ADR 0062).** There, script Workflows, Task processes and environment services run on the unconfined test Supervisor; confinement itself is tested only on a Mac: `crates/supervisor/tests` (macOS only), the CLI `contained_process`, `process_sessions`, `execution_recovery`, `desktop_traces`, `script_worker`, `verified_checks` and `verification_settle` suites (which check `sandbox_unavailable` elsewhere), and `jev_shell::the_server_asks_when_jev_rates_a_command_risky` (ignored off macOS: without the fence every command asks and Jev is never consulted).
+- **macOS-only server modules:** `antigravity_images`, `codex_images` and `dictation` drive macOS CLIs and are compiled only there.
+- **As root, `machine_health` skips its unreadable-folder checks:** mode 000 does not stop root from reading, so the npm-cache `unreadable` state and the scan's unreadable count cannot be set up.
+
+- **Several Telegram, desktop-trace and recovery tests are flaky under a full parallel run.**
+- **`feat/dreaming` history needs a rewrite before release.**
+- **`jev_memory` sets `TYPESAFE_ENDPOINT` on the test process.**
+- **Untested: the streamed ReAct Project checkpoint flush, auto-pause inside a Trial home, the fence's deny-all fallback.**
+- **Eval scenarios share one desktop conversation.**
+- **`triages_bug_reports` grades a judgement the node makes.**
+- **The window-chrome smoke is outside the gate.**
+
+## Left in the dev snapshot
+
+- **Commit `b983841f` holds unported macOS work: chat run lifecycle, narrow layouts and accessibility labels, Settings server connection, small UI hints.**
+
+## Web workspace
+
+- **Legacy tool logs lack outcome detail and are excluded from tool activity charts.**
+- **Web has not ported the native Automations, Brain, Learning, Experiments, Machine and Channels screens.**
+
+## Typed Workflows
+
+- **Web Workflow revision does not author graph topology or contracts.**
+- **JSON contracts use a bounded subset of JSON Schema.**
+- **Retired graph capabilities have no script replacement yet (ADR 0036).**
+- **Retired graph executors are still compiled (ADR 0036).**
+- **Spec criteria are not verified for script Workflows (ADR 0036).**
+- **A script Workflow is admitted for a Project with no workspace path.**
+- **A script outside a Task has no `rd.context.workflow`.**
+- **Graph recovery is not isolated per Workflow.**
+- **`fixtures_reach_their_states_and_settle` (eval) fails now and then.**
+- **Required node inputs are not checked at create.**
+- **The tier ceiling knows the caller only roughly.**
+- **Schema 3 node issues the eval found, left to the v2/v3 removal (PR #334).**
+
+## Project document visibility
+
+- **Project documentation instructions still disagree.**
+
+## Team visibility
+
+- **Ordinary async inbox replies do not wake Main.**
+- **Team Activity shows inbox exchanges only; isolated Workflow sessions appear in traces, not the feed.**
+- **`agent.run` reports only the files its `write` and `edit` calls named** (ADR 0056); files its shell changed are missing from `changedFiles`.
+- **An `agent.run` session's shell does not get its environment's variables** (ADR 0056): the `RUSHDINO_ENV_*` facts reach the agent in its prompt, and database variables not at all.
+
+## Task processing
+
+- **Workflow `spentUsd` covers retained spans only (ADR 0033).**
+- **Tasks report no cost (ADR 0033).**
+- **A Task waits as long as its script nodes may run.**
+- **Script batches have no model-backed edit node.**
+- **Planner-written scripts are checked only for what fails for certain.**
+- **`max_planning_attempts` is not enforced.**
+- **Long runtime homes can exceed macOS's Unix socket path limit.**
+- **A Task planner test can fail under heavy load.**
+- **Two workflow tests can fail in a full workspace run.**
+- **CLI version probes can time out under concurrent browser load.**
+- **The Task planner has no structured output.**
+- **Task completion can rest on self-reports, and unrecoverable violations loop.**
+- **Read-only Tasks can still write files.**
+- **One schema slip fails an agent-session node.**
+- **Verification phases cannot see earlier phase deliverables.**
+- **A throwing final script validator still replans.**
+- **Script Tasks cannot hand work to teammates.**
+- **Resume after a planner failure leaves the old phase behind.**
+- **Factory runs still require bounded handoffs.**
+- **The PM planner writes its plan as free JSON.**
+
+## Server API
+
+- **Unknown run ids answer 500.**
+- **Reading a project needs a provider.**
+
+## Schema
+
+- **`trial_applies` has a writer and no reader.**
+
+## Docs ahead of code
+
+Decisions in `docs/adr/` that the code does not yet follow.
+
+- **`manual` still routes an API request that names a profile but no model.** The run is forced to `auto`, so Jev routes it with a TypeSafe key set (models.md says manual means no routing). The web always sends a model.
+- **Studio export/import and tool-scope widening are not built** (surfaces.md, ADR 0035).
+- **Spans are not pinned to open Issues, and no LLM labels quality failures** (runtime-and-safety.md, ADR 0003).
+- **Document versions: ADR 0022 says managed Git, ADR 0011 (proposed) and ADR 0035 say DB-backed.** Decide before building Library merges and splits.
+- **The web app does not follow DESIGN.md type and token names.** It uses the system font at 13px instead of Inter/JetBrains Mono at 15px, and shadcn token names instead of the semantic tokens; `Theme.swift` says `raised`/`sunken` and `pink` where DESIGN.md says `surfaceRaised`/`surfaceSunken` and `rose` (DESIGN.md itself names both pink and rose).
+- **`rushdino configure --help` omits `vercel`** although the provider parser accepts it.

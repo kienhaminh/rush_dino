@@ -6,7 +6,6 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use sha2::Digest;
 
 use rushdino_common::Result;
 
@@ -150,7 +149,7 @@ fn base_text(path: &Path, base: &Entry) -> Option<String> {
         return None;
     }
     let bytes = fs::read(path).ok()?;
-    if format!("{:x}", sha2::Sha256::digest(&bytes)) != base.digest {
+    if rushdino_common::digest::sha256_hex(&bytes) != base.digest {
         return None;
     }
     text_of(bytes)

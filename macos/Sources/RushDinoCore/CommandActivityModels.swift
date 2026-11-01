@@ -347,7 +347,7 @@ public struct ExecutionNode: Hashable, Sendable, Identifiable {
     /// Seconds until the execution's deadline while it has not ended.
     public func remainingWait(now: Date = Date()) -> TimeInterval? {
         guard !Self.terminal.contains(state), let deadlineAt,
-              let deadline = CommandTimeline.date(deadlineAt) else { return nil }
+              let deadline = ServerDate.parse(deadlineAt) else { return nil }
         return max(0, deadline.timeIntervalSince(now).rounded())
     }
 }
@@ -516,16 +516,6 @@ public struct CommandTimeline: Sendable {
             $0.executionId == id && ($0.kind == .executionState || $0.kind == .executionReconciled)
         }
     }
-
-    public func artifacts(of id: String) -> [CommandEvent] {
-        events.filter { $0.kind == .artifactAvailable && $0.parentExecutionId == id }
-    }
-
-    static func date(_ text: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: text) ?? ISO8601DateFormatter().date(from: text)
-    }
 }
 
 /// `GET /api/commands/v1/tasks/:task/executions/:execution`.
@@ -551,24 +541,4 @@ public struct ArtifactInspection: Decodable, Sendable {
     public let contentEncoding: String
     public let truncated: Bool
     public let nextOffsetBytes: Int?
-}
-
-/// The parts of a `command` tool result an operator acts on.
-public struct CommandStepSummary: Hashable, Sendable {
-    public let commandId: String?
-    public let status: String
-    public let executionId: String?
-    public let taskId: String?
-    public let errorCode: String?
-
-    public init?(result: String?) {
-        guard let result, result.first == "{" else { return nil }
-        let envelope = JSONValue.parse(Data(result.utf8))
-        guard let status = envelope["status"]?.stringValue else { return nil }
-        self.status = status
-        commandId = envelope["commandId"]?.stringValue
-        executionId = envelope["executionId"]?.stringValue
-        taskId = envelope["trace"]?["taskId"]?.stringValue
-        errorCode = envelope["error"]?["code"]?.stringValue
-    }
 }

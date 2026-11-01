@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -29,7 +28,7 @@ impl CommandRequest {
             "taskId": self.task_id,
             "arguments": self.arguments,
         });
-        format!("{:x}", Sha256::digest(canonical.to_string().as_bytes()))
+        crate::digest::sha256_hex(canonical.to_string())
     }
 }
 
@@ -42,7 +41,6 @@ fn empty_object() -> Value {
 pub enum CommandStatus {
     Succeeded,
     Accepted,
-    AwaitingApproval,
     Failed,
     Unknown,
 }
@@ -80,7 +78,6 @@ pub enum ErrorCode {
     NotFound,
     Expired,
     LimitExceeded,
-    BudgetExceeded,
     ExecutionFailed,
     SandboxUnavailable,
     TransportUnavailable,
@@ -92,7 +89,6 @@ pub enum ErrorCode {
     UnsupportedSnapshot,
     SessionClosed,
     Halted,
-    ApprovalStale,
     ExecutionStale,
     EvidenceInsufficient,
     VersionConflict,
@@ -118,7 +114,6 @@ impl ErrorCode {
             | Self::TaskActive
             | Self::RequestConflict
             | Self::LimitExceeded
-            | Self::BudgetExceeded
             | Self::Halted => 409,
             Self::PayloadTooLarge => 413,
             Self::ExecutionFailed => 500,
@@ -130,7 +125,6 @@ impl ErrorCode {
             Self::OutputLimit => 413,
             Self::UnsupportedSnapshot
             | Self::SessionClosed
-            | Self::ApprovalStale
             | Self::ExecutionStale
             | Self::EvidenceInsufficient
             | Self::VersionConflict => 409,
@@ -156,7 +150,6 @@ impl ErrorCode {
             | Self::NotFound
             | Self::Expired
             | Self::LimitExceeded
-            | Self::BudgetExceeded
             | Self::Halted => 4,
             Self::ExecutionFailed => 5,
             Self::SandboxUnavailable | Self::TransportUnavailable => 7,
@@ -164,7 +157,6 @@ impl ErrorCode {
             Self::ContentConflict
             | Self::UnsupportedSnapshot
             | Self::SessionClosed
-            | Self::ApprovalStale
             | Self::ExecutionStale
             | Self::EvidenceInsufficient
             | Self::VersionConflict => 4,
@@ -191,14 +183,13 @@ impl ErrorCode {
             | Self::Expired
             | Self::ExecutionFailed => Recovery::InspectState,
             Self::TaskActive => Recovery::ReturnToReasoning,
-            Self::TaskInactive | Self::LimitExceeded | Self::BudgetExceeded => Recovery::Stop,
+            Self::TaskInactive | Self::LimitExceeded => Recovery::Stop,
             Self::CommandUnavailable | Self::SandboxUnavailable => Recovery::ReturnToReasoning,
             Self::TransportUnavailable | Self::Halted => Recovery::Wait,
             Self::PathDenied => Recovery::RequestPermission,
             Self::ContentConflict
             | Self::UnsupportedSnapshot
             | Self::SessionClosed
-            | Self::ApprovalStale
             | Self::ExecutionStale
             | Self::EvidenceInsufficient
             | Self::VersionConflict => Recovery::InspectState,
@@ -222,8 +213,7 @@ impl CommandError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         let mut message: String = message.into();
         if message.len() > 512 {
-            let cut = (0..=512).rev().find(|i| message.is_char_boundary(*i));
-            message.truncate(cut.unwrap_or(0));
+            message.truncate(message.floor_char_boundary(512));
         }
         Self {
             code,
@@ -323,7 +313,7 @@ impl CommandResult {
     pub fn exit_code(&self) -> i32 {
         match self.status {
             CommandStatus::Succeeded => 0,
-            CommandStatus::Accepted | CommandStatus::AwaitingApproval => 6,
+            CommandStatus::Accepted => 6,
             CommandStatus::Unknown => 7,
             CommandStatus::Failed => self
                 .error
@@ -336,7 +326,7 @@ impl CommandResult {
     pub fn http_status(&self) -> u16 {
         match (&self.status, &self.error) {
             (CommandStatus::Succeeded, _) => 200,
-            (CommandStatus::Accepted | CommandStatus::AwaitingApproval, _) => 202,
+            (CommandStatus::Accepted, _) => 202,
             (_, Some(error)) => error.code.http_status(),
             _ => 500,
         }

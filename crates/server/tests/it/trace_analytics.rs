@@ -21,6 +21,7 @@
 //! Writes `trace_purposes.json`, `trace_prompt_breakdown.json`, and
 //! `trace_breakdown_unscaled.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{
     server::{open_db, wait_until, write_artifact},
     signed::serve,
@@ -72,18 +73,6 @@ impl Mock {
 
     fn served(&self) -> usize {
         self.requests.lock().unwrap().len()
-    }
-}
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
     }
 }
 
@@ -210,15 +199,19 @@ async fn start(home: &Path, mock: Mock, configure: impl FnOnce(&mut AppConfig)) 
     .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
+    // Exercise static-index accounting for sessions without skill discovery.
+    config.capabilities.disabled_tools = vec!["skill_search".into(), "skill_load".into()];
     config.profiles = vec![ProviderProfile {
         id: "analytics-mock".to_owned(),
         name: "analytics-mock".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "gpt-5.4".to_owned(),
         base_url: Some(mock_base),
     }];
-    config.default_profile_id = Some("analytics-mock".to_owned());
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "analytics-mock".to_owned(),
+        model: "gpt-5.4".to_owned(),
+    });
     configure(&mut config);
     let app = support::build_test_app(home, config, CredentialsConfig::default()).await;
     serve(app).await
@@ -441,8 +434,27 @@ async fn prompt_breakdown_sums_to_reported_tokens_and_tracks_changes() {
     let (chat_one, loop_one) = (&turn_one[0], &turn_one[1]);
     assert_eq!(chat_one.attributes["purpose"], "chat");
     assert_eq!(loop_one.attributes["purpose"], "tool_loop");
-    for span in [chat_one, loop_one] {
+    for (span, request) in [chat_one, loop_one].into_iter().zip(mock.labelled("main")) {
         assert_sums_to_prompt_tokens(span);
+        let mut sent: Vec<&str> = request["tools"]
+            .as_array()
+            .expect("sent tools")
+            .iter()
+            .map(|tool| tool["function"]["name"].as_str().expect("tool name"))
+            .collect();
+        let mut recorded: Vec<&str> = span.attributes["promptBreakdown"]["toolDefinitions"]
+            ["loaded"]
+            .as_array()
+            .expect("complete sent-tool inventory")
+            .iter()
+            .map(|tool| tool["name"].as_str().expect("recorded tool name"))
+            .collect();
+        sent.sort_unstable();
+        recorded.sort_unstable();
+        assert_eq!(
+            recorded, sent,
+            "trace must record every tool sent to the provider"
+        );
     }
     assert_eq!(
         part(chat_one, "toolResults"),
@@ -486,7 +498,7 @@ async fn prompt_breakdown_sums_to_reported_tokens_and_tracks_changes() {
         }),
     )
     .await;
-    post_json(&base, "/api/conversations/desktop/epoch/refresh", json!({})).await;
+    post_json(&base, "/api/sessions/desktop/reset", json!({})).await;
     chat(&base, "Say hello.").await;
     let turn_two = llm_spans_when(&pool, 3).await;
     let chat_two = &turn_two[2];

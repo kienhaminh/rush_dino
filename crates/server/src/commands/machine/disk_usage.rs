@@ -13,6 +13,7 @@ use std::{
 };
 
 use rushdino_common::commands::{CommandError, ErrorCode};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// Entries smaller than this are grouped instead of listed.
@@ -21,13 +22,14 @@ const MAX_LISTED: usize = 50;
 /// Folders at this depth or shallower are split into parallel jobs.
 const SPLIT_DEPTH: usize = 3;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 enum Kind {
     Dir,
     File,
     Group,
 }
 
+#[derive(Serialize, Deserialize)]
 struct Node {
     name: String,
     kind: Kind,
@@ -102,7 +104,10 @@ struct Progress {
     unreadable: AtomicU64,
 }
 
+#[derive(Serialize, Deserialize)]
 struct Finished {
+    #[serde(default)]
+    root: Option<PathBuf>,
     started_at: String,
     finished_at: String,
     entries: u64,
@@ -119,18 +124,79 @@ struct State {
 
 pub(crate) struct DiskScanner {
     root: PathBuf,
+    snapshot_path: Option<PathBuf>,
     workers: usize,
     state: Mutex<State>,
 }
 
 impl DiskScanner {
-    pub(crate) fn new(root: PathBuf) -> Arc<Self> {
+    pub(crate) fn new(root: PathBuf, snapshot_path: Option<PathBuf>) -> Arc<Self> {
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let initial_last = snapshot_path
+            .as_deref()
+            .and_then(|path| Self::load_snapshot(&root, path));
         Arc::new(Self {
             root,
+            snapshot_path,
             workers: (cores / 2).clamp(1, 4),
-            state: Mutex::default(),
+            state: Mutex::new(State {
+                running: None,
+                last: initial_last.map(Arc::new),
+                failure: None,
+            }),
         })
+    }
+
+    fn load_snapshot(root: &Path, path: &Path) -> Option<Finished> {
+        let content = fs::read_to_string(path).ok()?;
+        let finished: Finished = serde_json::from_str(&content)
+            .map_err(|e| {
+                tracing::warn!(error = %e, path = %path.display(), "failed to parse disk scan snapshot");
+            })
+            .ok()?;
+        if let Some(ref snapshot_root) = finished.root {
+            if snapshot_root != root {
+                tracing::info!(
+                    snapshot_root = %snapshot_root.display(),
+                    current_root = %root.display(),
+                    "ignoring disk scan snapshot from a different scan root"
+                );
+                return None;
+            }
+        }
+        tracing::info!(
+            entries = finished.entries,
+            finished_at = %finished.finished_at,
+            path = %path.display(),
+            "loaded disk scan snapshot from disk"
+        );
+        Some(finished)
+    }
+
+    fn save_snapshot(path: &Path, finished: &Finished) {
+        if let Some(parent) = path.parent() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                tracing::warn!(error = %e, path = %parent.display(), "failed to create snapshot directory");
+                return;
+            }
+        }
+        let serialized = match serde_json::to_string(finished) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(error = %e, "failed to serialize disk scan snapshot");
+                return;
+            }
+        };
+        let tmp_path = path.with_extension("tmp");
+        if let Err(e) = fs::write(&tmp_path, serialized) {
+            tracing::warn!(error = %e, path = %tmp_path.display(), "failed to write disk scan snapshot tmp file");
+            return;
+        }
+        if let Err(e) = fs::rename(&tmp_path, path) {
+            tracing::warn!(error = %e, from = %tmp_path.display(), to = %path.display(), "failed to rename disk scan snapshot");
+        } else {
+            tracing::info!(path = %path.display(), entries = finished.entries, "saved disk scan snapshot to disk");
+        }
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -163,13 +229,18 @@ impl DiskScanner {
         state.running = None;
         match result {
             Ok(tree) => {
-                state.last = Some(Arc::new(Finished {
+                let finished = Arc::new(Finished {
+                    root: Some(self.root.clone()),
                     started_at,
                     finished_at: chrono::Utc::now().to_rfc3339(),
                     entries: progress.entries.load(Ordering::Relaxed),
                     unreadable: progress.unreadable.load(Ordering::Relaxed),
                     tree,
-                }));
+                });
+                state.last = Some(finished.clone());
+                if let Some(path) = &self.snapshot_path {
+                    Self::save_snapshot(path, &finished);
+                }
             }
             Err(error) => {
                 tracing::warn!(%error, "machine disk scan failed");
@@ -425,4 +496,91 @@ fn counted(meta: &fs::Metadata, progress: &Progress) -> u64 {
     progress.entries.fetch_add(1, Ordering::Relaxed);
     progress.bytes.fetch_add(size, Ordering::Relaxed);
     size
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_snapshot_save_and_load() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("scan_root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("file1.bin"), vec![0u8; 2 << 20]).unwrap();
+        fs::write(root.join("file2.bin"), vec![0u8; 1 << 20]).unwrap();
+
+        let snapshot_file = temp.path().join("snapshot.json");
+        let scanner = DiskScanner::new(root.clone(), Some(snapshot_file.clone()));
+
+        // Initially no snapshot exists
+        let initial_status = scanner.status(&scanner.state());
+        assert_eq!(initial_status["state"], "idle");
+
+        // Run scan synchronously by calling run directly
+        let progress = Arc::new(Progress::default());
+        scanner.run("2026-10-06T12:00:00Z".into(), progress);
+
+        // Snapshot file should now exist on disk
+        assert!(snapshot_file.exists());
+
+        // A new scanner instance pointing to the same snapshot file loads the snapshot
+        let loaded_scanner = DiskScanner::new(root.clone(), Some(snapshot_file.clone()));
+        let loaded_status = loaded_scanner.status(&loaded_scanner.state());
+        assert_eq!(loaded_status["state"], "done");
+        assert_eq!(loaded_status["entries"], 3); // root dir + 2 files
+
+        // Usage works on the loaded scanner without running a scan
+        let usage = loaded_scanner.usage(None).unwrap();
+        assert_eq!(usage["scan"]["state"], "done");
+        let children = usage["children"].as_array().unwrap();
+        assert_eq!(children.len(), 2);
+    }
+
+    #[test]
+    fn test_snapshot_different_root_ignored() {
+        let temp = tempfile::tempdir().unwrap();
+        let root1 = temp.path().join("root1");
+        let root2 = temp.path().join("root2");
+        fs::create_dir_all(&root1).unwrap();
+        fs::create_dir_all(&root2).unwrap();
+        fs::write(root1.join("a.bin"), vec![0u8; 1 << 20]).unwrap();
+
+        let snapshot_file = temp.path().join("snapshot.json");
+        let scanner1 = DiskScanner::new(root1.clone(), Some(snapshot_file.clone()));
+        scanner1.run("2026-10-06T12:00:00Z".into(), Arc::new(Progress::default()));
+
+        // Scanner 2 has a different root, so it ignores root1's snapshot
+        let scanner2 = DiskScanner::new(root2, Some(snapshot_file));
+        let status2 = scanner2.status(&scanner2.state());
+        assert_eq!(status2["state"], "idle");
+    }
+
+    #[test]
+    fn test_rescan_updates_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("initial.bin"), vec![0u8; 1 << 20]).unwrap();
+
+        let snapshot_file = temp.path().join("snapshot.json");
+        let scanner = DiskScanner::new(root.clone(), Some(snapshot_file.clone()));
+        scanner.run("2026-10-06T12:00:00Z".into(), Arc::new(Progress::default()));
+
+        // Add a new file and rescan
+        fs::write(root.join("added.bin"), vec![0u8; 2 << 20]).unwrap();
+        scanner.run("2026-10-06T12:05:00Z".into(), Arc::new(Progress::default()));
+
+        // New scanner loads the updated snapshot with the added file
+        let reloaded = DiskScanner::new(root, Some(snapshot_file));
+        let usage = reloaded.usage(None).unwrap();
+        let names: Vec<&str> = usage["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"added.bin"));
+        assert!(names.contains(&"initial.bin"));
+    }
 }

@@ -378,7 +378,7 @@ fn agent_identity_from_template(template: AgentTemplate) -> AgentProgressAgentId
     }
 }
 
-fn humanize_agent_name(raw: &str) -> String {
+pub(crate) fn humanize_agent_name(raw: &str) -> String {
     raw.split('-')
         .filter(|part| !part.is_empty())
         .map(|part| {

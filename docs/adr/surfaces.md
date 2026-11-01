@@ -1,0 +1,176 @@
+# Operator surfaces and generated UI
+
+The operator reaches RushDino through one browser workspace that the server
+itself hosts, reachable remotely only over Tailscale. Inside a conversation,
+agents present replies with inline components written in the reply itself;
+authoritative snapshots of live Projects, Tasks and Workflows stay in
+server-owned OpenUI panels. Neither may run model-written code. Work that needs
+real code gets a Studio: a sandboxed app that agents build and the operator
+permits, behind its own origin, CSP and bridge.
+
+## The server hosts the browser workspace (ADR 0031)
+
+- One binary. The server embeds the built web app and serves it on its own
+  listener when the web workspace is enabled. It is off by default; init asks,
+  or a flag decides.
+- That listener is the gateway and applies the same checks: an allowed `Host`,
+  a matching `Origin`, same-origin fetch metadata, and a same-origin `Origin`
+  for writes. An API request also needs the listener's browser session cookie,
+  which only a one-time launch link from `rushdino open` starts (ADR 0063); a
+  request carrying a caller token is refused. Admitted API requests run as the
+  operator. The API listener always requires HMAC.
+- Tailscale is the only remote way in. Enabling the workspace requires a running
+  Tailscale with a MagicDNS name and publishes through Tailscale Serve. The
+  listener binds only loopback or Tailscale addresses, and Funnel requests are
+  refused so the workspace is never public. Tailnet ACLs decide who reaches it;
+  a browser there still needs a launch link (`rushdino open --tailnet --print`).
+- All tailnet traffic arrives on loopback and shares one rate-limit bucket.
+- The Bun gateway stays for frontend development and a desktop-launched backend,
+  with the same launch link and its own in-memory sessions (ADR 0063).
+- Local development reuses `~/.rushdino` by default, including config, provider
+  credentials and database, so starting dev preserves the operator's setup.
+  An explicit `RUSHDINO_HOME` selects a different home; tests use isolated homes.
+- Workspace navigation uses hash routes under `/`; a direct path entry is
+  normalized before the router starts so links never accumulate a second route
+  prefix. Each browser must open its own one-time launch link for a session.
+- The web design system is built on the installed shadcn Base Nova components.
+  Appearance belongs in component variants, with theme values in the shared
+  tokens; screens own layout. `@shadcn/lint` enforces theme colors and component
+  contracts across all screens, with a zero-warning lint gate. Component source
+  owns its variants; fixed mascot artwork keeps its literal palette.
+
+Why: a headless server has no Bun, and the loopback-only Bun gateway left
+servers reached over SSH or Tailscale without a UI. An SSH tunnel was rejected
+as the supported path because each operator would have to get forwarding and
+ports right.
+
+## Inline components are the default way to present a reply (ADR 0038)
+
+- A final reply stays Markdown. A line starting with a known component tag opens
+  an interface block; prose and components alternate freely. Code fences,
+  unknown tags and lowercase HTML stay text.
+- The server compiles the reply once, when it is recorded, into UI blocks. The
+  compiler is pure (no database, network or tool context) and repairs rather
+  than rejects; repairs go to tracing, never to the UI. A reply without
+  component tags compiles exactly as before.
+- The catalog is fixed and versioned: layout, content, charts, inputs, a send
+  button and state declarations. Spacing and tone are design tokens, never raw
+  CSS. There is no escape hatch for arbitrary markup or code.
+- Props take strings, flags or expressions. Expressions are data plus
+  arithmetic over declared names and a short list of pure functions: no loops,
+  assignment, lambdas, network, HTML or JavaScript.
+- The compiler's bounds on size, depth, node count and literals are the security
+  boundary. The compiled block is data the client interprets with the app's own
+  components, in the page and without an iframe; nothing the model wrote
+  executes.
+- State lives in the message, is shared by every block of the reply, and
+  recomputes locally without a model call. Input values are not saved:
+  reopening starts from the declared initial state.
+- Inputs never call the agent. Only a send button, on an operator click, posts
+  its message as an ordinary user message in the same conversation. The
+  input-request broker is not used, because nothing awaits an answer once the
+  reply is recorded.
+- Inline data is model-authored presentation, not a record: it never creates
+  actions, identifiers or Open buttons.
+- Every UI block carries a text fallback at its initial state, storage stays
+  readable by older binaries, and clients without a renderer show the fallback.
+- The web and server evaluators must give the same answers, held to shared
+  parity cases, because the client computes what the server used for the
+  fallback.
+- Readers never see raw component tags. Compilation happens once, when the
+  reply lands; a client that streams reply text must hide component lines until
+  then. Streaming compilation is later work.
+
+Why: the compiled block is data, not code, so it renders in the page with the
+app's own components instead of an iframe, and nothing the model wrote runs.
+
+## OpenUI panels show live entities with server-owned data and controls (ADR 0034)
+
+- Panels are no longer the default reply presentation (ADR 0038) but remain the
+  only way to show authoritative Project, Task and Workflow snapshots with
+  admitted actions.
+- Only Local Main attaches a panel, at most one per completed message, through the message tool, giving layout source and named entity references. The server resolves
+  bounded snapshots inside the conversation's Project scope; the model cannot
+  supply authoritative rows, identifiers, hashes or actions. What is recorded is
+  the tool's admitted result, not its arguments.
+- Web and macOS render the same offline bundle in an isolated frame (sandboxed
+  iframe, WKWebView), inline below the agent's explanation. On web a panel has
+  no chrome (no border, header or footer) and its frame grows to its content, so
+  it reads as part of the reply.
+- A panel mounts only near the viewport and unmounts when scrolled away, keeping
+  its height; until mounted it shows the server text snapshot. A long
+  transcript therefore holds a bounded number of renderers.
+- Before rendering, only a bounded static component-call tree is admitted. The
+  registry has no network, HTML, JavaScript or mutation capability; no arbitrary
+  expressions, Query/Mutation or generated code is admitted.
+- Agents choose a fixed template first, supplying only a title and a binding,
+  so layouts stay consistent across models; the Worker checks that each entity
+  template is bound to its own entity kind. Free composition is the fallback.
+- The message stores an immutable source and snapshot with a complete
+  server-generated text snapshot. Storage stays readable by older binaries.
+  Snapshots hold at most 200 rows, counts describe those rows, and reopening
+  does not refresh data.
+- Interaction state is separate, versioned and persistent across restarts,
+  shared between web and native with optimistic concurrency; conflicts reload and
+  are disclosed. It is not Task or Workflow business state. Live sync between
+  clients is not part of the contract.
+- Actions go through authenticated host APIs and require the stored panel, a
+  matching source hash, an admitted action and a current in-scope entity. The
+  catalog only opens existing entities: no Runs, commands, or bypass of the
+  input-request broker. Existing forms keep their lifecycle.
+- This is final-message presentation, not streaming. Telegram and internal agent
+  sessions keep their text behavior.
+
+Why: panels show records and offer actions, so both come from the server,
+never from the model.
+
+## Studios are sandboxed agent-built apps (ADR 0035, Studios)
+
+- A Studio is a local app inside RushDino: a manifest of permissions plus an
+  HTML, JavaScript and CSS bundle. Agents write and change it; the operator
+  approves what it may reach. The sandbox, not code review, is the security
+  boundary. The no-code rule for panels does not apply to Studios.
+- Isolated runtime with an opaque origin: on web an iframe sandboxed without
+  `allow-same-origin`, on macOS a WKWebView with its own URL scheme and no
+  shared website data; each document has its own CSP. The opaque origin fails
+  the API's Host and Origin checks, so a Studio can never call the API or reach
+  operator credentials. Its read-only frame file loads are protected by a frame
+  key instead.
+- One bridge: a Studio reaches RushDino only through the versioned Studio
+  bridge, validated against approved permissions. It offers the Studio's own
+  storage, the bound Project's files, messages to the session's agents, and
+  publication of app state and Studio actions.
+- Permissions, not code, need approval. Each change is an immutable Studio
+  revision. A revision keeping the approved permissions takes effect at once
+  and the open Studio reloads; one that widens them waits for operator
+  approval. Earlier revisions stay available for rollback.
+- No network by default. Approved manifest domains become the only allowed
+  sources for connections, media and assets. Nothing else leaves the machine.
+- Host capability stays with agents. A Studio cannot run commands or call host
+  tools; such work goes through a Run in the Studio session. Planned (not
+  built): the approved revision may widen that Run's tool scope under the same
+  approval. Disabled tools, agent
+  allowlists, the kill switch and the dangerous-command check (ADR 0017) still
+  apply.
+- Pairing through Studio actions: an open Studio publishes a bounded state
+  summary and named, schema-typed actions for its session's agents. Actions
+  exist only while the Studio is open and never reach other conversations.
+  Agents cannot read the state or call an action yet: the `studio` and
+  `studio_action` tools were removed (ADR 0045), and Studios get their own
+  agent mechanism later. Operator input in the app may submit messages that admit
+  ordinary Runs. In a Project-bound session that is a Project request
+  (ADR 0026): the Project's Main coordinates it and selects teammates, with the
+  Studio session as root chat, so the answer returns there.
+- A Studio is installed once per workspace. Opening it may bind the session to
+  one Project, scoped exactly like a Project session. Each Studio and Project
+  pair has its own conversation.
+- Local sharing only. Planned (not built): export carries manifest and bundle without data; an import
+  starts with no approved permissions. A marketplace waits until packages can be
+  signed and reviewed.
+
+Why: no fixed component set covers every kind of work, so a Studio must be
+code, and only a real sandbox makes code safe to share the surface with.
+Rejected: a manifest over the panel registry (every new kind of work would wait
+for new components), reviewing every code change (stalls pairing and is a weaker
+boundary), host tools callable from the app (bypasses the Run, trace and
+recovery model), and Studio as a Plugin (it contributes nothing to the runtime).

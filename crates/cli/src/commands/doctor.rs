@@ -42,7 +42,6 @@ pub async fn run(args: DoctorArgs) -> Result<()> {
 
     let findings = doctor.as_array().cloned().unwrap_or_default();
     let incidents = summary["incidents"].as_array().cloned().unwrap_or_default();
-    let pending_count = summary["approvals"]["pending_count"].as_i64().unwrap_or(0);
 
     if args.json {
         println!(
@@ -50,31 +49,22 @@ pub async fn run(args: DoctorArgs) -> Result<()> {
             json!({
                 "findings": findings,
                 "incidents": incidents,
-                "pending_approvals": pending_count,
             })
         );
         return Ok(());
     }
 
-    print_report(&findings, &incidents, pending_count);
+    print_report(&findings, &incidents);
     Ok(())
 }
 
 /// Renders the human-readable doctor report to stdout.
-fn print_report(findings: &[Value], incidents: &[Value], pending_count: i64) {
+fn print_report(findings: &[Value], incidents: &[Value]) {
     println!("{} {}", "🩺".bold(), "RushDino Doctor".blue().bold());
     println!("{}", "========================================".dimmed());
 
     print_system_diagnostics(findings);
     print_recent_incidents(incidents);
-
-    if pending_count > 0 {
-        println!(
-            "\n{} {}",
-            "Pending Approvals:".bold(),
-            pending_count.to_string().yellow()
-        );
-    }
 
     print_summary(findings);
 }

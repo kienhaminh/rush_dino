@@ -1,16 +1,12 @@
-use std::{
-    path::Path,
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{path::Path, sync::Arc};
 
 use rushdino_agent::{
     engine_deps::EngineBuildInput, AgentConfig, AgentEngine, KnowledgeGraphAccess,
 };
-use rushdino_auth::{refresh_access_token, refresh_anthropic_token};
 use rushdino_common::jev::JevClient;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    service_usage::ServiceUsageStore,
     AppConfig, AppError, CredentialsConfig, Result,
 };
 use rushdino_knowledge_graph::KnowledgeGraphService;
@@ -32,49 +28,6 @@ pub struct ResolvedRuntimeProvider {
     pub provider_config: ProviderConfig,
 }
 
-pub fn runtime_status_from_config(
-    config: &AppConfig,
-    credentials: &CredentialsConfig,
-) -> RuntimeStatus {
-    let effective_profile_id = config.default_profile_id.clone().or_else(|| {
-        if credentials.effective_openai_key().is_some()
-            || credentials.effective_openai_oauth().is_some()
-        {
-            Some("openai".to_owned())
-        } else if credentials.effective_anthropic_key().is_some()
-            || credentials.effective_anthropic_oauth().is_some()
-        {
-            Some("anthropic".to_owned())
-        } else {
-            config
-                .profiles
-                .iter()
-                .find(|p| p.provider_kind == Provider::Ollama)
-                .map(|p| p.id.clone())
-        }
-    });
-
-    let effective_provider_kind = effective_profile_id.as_ref().and_then(|profile_id| {
-        config
-            .profiles
-            .iter()
-            .find(|profile| profile.id == *profile_id)
-            .map(|profile| profile.provider_kind.clone())
-            .or_else(|| match profile_id.to_lowercase().as_str() {
-                "openai" | "openai-oauth" => Some(Provider::OpenAI),
-                "anthropic" | "anthropic-oauth" => Some(Provider::Anthropic),
-                "ollama" => Some(Provider::Ollama),
-                _ => None,
-            })
-    });
-
-    RuntimeStatus {
-        effective_profile_id,
-        effective_provider_kind,
-        unavailable_error: None,
-    }
-}
-
 pub fn collect_trace_secrets(credentials: &CredentialsConfig) -> Vec<String> {
     let mut secrets = Vec::new();
     for key in [
@@ -84,6 +37,7 @@ pub fn collect_trace_secrets(credentials: &CredentialsConfig) -> Vec<String> {
         credentials.typesafe_api_key.as_ref(),
         credentials.gemini_api_key.as_ref(),
         credentials.api_secret.as_ref(),
+        credentials.telegram_bot_token.as_ref(),
     ] {
         if let Some(value) = key.map(|s| s.trim()).filter(|v| !v.is_empty()) {
             secrets.push(value.to_owned());
@@ -103,126 +57,49 @@ pub fn collect_trace_secrets(credentials: &CredentialsConfig) -> Vec<String> {
     secrets
 }
 
-pub fn validate_default_profile_execution(
-    config: &AppConfig,
-    credentials: &CredentialsConfig,
-) -> Result<(String, Provider)> {
-    if let Some(profile_id) = config
-        .default_profile_id
-        .as_ref()
-        .filter(|id| !id.trim().is_empty())
-    {
-        if profile_id.eq_ignore_ascii_case("openai") {
-            if credentials.effective_openai_key().is_some()
-                || credentials.effective_openai_oauth().is_some()
-            {
-                return Ok(("openai".to_owned(), Provider::OpenAI));
-            }
-        } else if profile_id.eq_ignore_ascii_case("anthropic") {
-            if credentials.effective_anthropic_key().is_some()
-                || credentials.effective_anthropic_oauth().is_some()
-            {
-                return Ok(("anthropic".to_owned(), Provider::Anthropic));
-            }
-        } else if profile_id.eq_ignore_ascii_case("ollama") {
-            return Ok(("ollama".to_owned(), Provider::Ollama));
-        }
-
-        let profile = require_profile(config, profile_id)?;
-        let secrets = credentials.profiles.get(&profile.id);
-
-        if profile.default_model.trim().is_empty() {
-            return Err(AppError::Provider(format!(
-                "default profile '{}' has an empty default model",
-                profile.id
-            )));
-        }
-
-        match profile.provider_kind {
-            Provider::Ollama => return Ok((profile.id.clone(), profile.provider_kind.clone())),
-            Provider::OpenAI | Provider::Anthropic => {
-                if profile.auth_method == AuthMethod::OAuth {
-                    if !has_openai_oauth_runtime_credentials(secrets) {
-                        return Err(AppError::Provider(format!(
-                            "default profile '{}' requires OAuth login — no access token found",
-                            profile.id
-                        )));
-                    }
-                } else {
-                    let api_key = secrets
-                        .and_then(|secret| secret.api_key.as_deref())
-                        .map(str::trim)
-                        .unwrap_or("");
-                    if api_key.is_empty() {
-                        return Err(AppError::Provider(format!(
-                            "default profile '{}' requires an API key",
-                            profile.id
-                        )));
-                    }
-                }
-                return Ok((profile.id.clone(), profile.provider_kind.clone()));
-            }
-        }
-    }
-
-    if credentials.effective_openai_key().is_some()
-        || credentials.effective_openai_oauth().is_some()
-    {
-        return Ok(("openai".to_owned(), Provider::OpenAI));
-    }
-    if credentials.effective_anthropic_key().is_some()
-        || credentials.effective_anthropic_oauth().is_some()
-    {
-        return Ok(("anthropic".to_owned(), Provider::Anthropic));
-    }
-    if let Some(p) = config
-        .profiles
-        .iter()
-        .find(|p| p.provider_kind == Provider::Ollama)
-    {
-        return Ok((p.id.clone(), Provider::Ollama));
-    }
-
-    Err(AppError::Provider(
-        "default_profile_id is not set; execution requires a configured default profile or active credentials".to_owned(),
-    ))
-}
-
 /// Reload configuration and rebuild the agent engine.
 pub async fn refresh_runtime_from_disk(
     runtime: &RuntimeState,
     mcp_manager: Option<&McpManager>,
 ) -> Result<()> {
+    let _refresh = runtime.refresh_lock.lock().await;
     let config = Arc::new(AppConfig::load_from_path(runtime.config_path())?);
-    let mut credentials = CredentialsConfig::load_from_path(runtime.credentials_path())?;
-    let mut status = runtime_status_from_config(config.as_ref(), &credentials);
-    let resolve_res = resolve_default_profile_provider(
+    let credentials =
+        CredentialsConfig::load_from_path(runtime.credentials_path())?.with_env_fallbacks();
+    let mut status = RuntimeStatus::default();
+    let resolve_res = crate::background_choice::resolve(
         config.as_ref(),
-        &mut credentials,
         runtime.credentials_path(),
+        runtime.pool().as_ref(),
     )
     .await;
 
     match resolve_res {
         Ok(resolved) => {
             let pool = runtime.pool();
+            let service_usage = Arc::new(ServiceUsageStore::new(pool.clone()));
             let provider = Arc::new(ProviderService::from_config(&resolved.provider_config)?);
 
-            let jev = credentials
-                .typesafe_api_key
-                .clone()
+            let jev = config
+                .agent
+                .jev
+                .then(|| credentials.typesafe_api_key.clone())
+                .flatten()
                 .filter(|key| !key.trim().is_empty())
                 .or_else(|| {
                     std::env::var("TYPESAFE_API_KEY")
                         .ok()
                         .filter(|key| !key.trim().is_empty())
                 })
-                .map(|key| JevClient::new(key).map(Arc::new))
+                .map(|key| {
+                    JevClient::new(key)
+                        .map(|client| Arc::new(client.with_usage_store(service_usage.clone())))
+                })
                 .transpose()?;
             let background_spans: Arc<std::sync::OnceLock<rushdino_agent::tracing::SpanOpener>> =
                 Arc::default();
             let knowledge_graph_service = config.knowledge_graph.enabled.then(|| {
-                let spend = runtime.spend();
+                let kill = runtime.orchestration().safety.kill_switch.clone();
                 let spans = background_spans.clone();
                 let service = KnowledgeGraphService::new(
                     (*pool).clone(),
@@ -230,15 +107,11 @@ pub async fn refresh_runtime_from_disk(
                     config.knowledge_graph.clone(),
                 )
                 .with_chat_hook(Arc::new(move |provider, request| {
-                    let scope = rushdino_agent::spend::SpendScope::new(
-                        spend.clone(),
-                        rushdino_agent::spend::Origin::Background,
-                        Some("knowledge_graph".to_owned()),
-                    );
+                    let kill = kill.clone();
                     let spans = spans.clone();
                     Box::pin(async move {
-                        rushdino_agent::spend::scoped(
-                            scope,
+                        rushdino_agent::safety::guarded::killable(
+                            kill,
                             rushdino_agent::tracing::traced::chat(
                                 &provider,
                                 request,
@@ -260,6 +133,9 @@ pub async fn refresh_runtime_from_disk(
             });
 
             let auth_method = match &resolved.provider_config {
+                ProviderConfig::OpenRouter { .. }
+                | ProviderConfig::OpenCode { .. }
+                | ProviderConfig::Vercel { .. } => AuthMethod::ApiKey,
                 ProviderConfig::OpenAI { auth, .. } => match auth {
                     OpenAIAuth::ApiKey { .. } => AuthMethod::ApiKey,
                     OpenAIAuth::Codex { .. } => AuthMethod::OAuth,
@@ -281,6 +157,15 @@ pub async fn refresh_runtime_from_disk(
                     DEFAULT_BOOTSTRAP_MAX_CHARS, DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS,
                 };
                 AgentConfig {
+                    model_selection: config.effective_model_selection(&credentials),
+                    tool_evaluation: config.agent.tool_evaluation,
+                    acknowledge_tool_work: config.agent.acknowledge_tool_work,
+                    thinking_level: config
+                        .agent
+                        .thinking_level
+                        .as_deref()
+                        .and_then(rushdino_providers::types::ThinkingLevel::parse)
+                        .unwrap_or(rushdino_providers::types::ThinkingLevel::Medium),
                     bootstrap_max_chars: config
                         .bootstrap
                         .max_chars_per_file
@@ -289,13 +174,17 @@ pub async fn refresh_runtime_from_disk(
                         .bootstrap
                         .max_total_chars
                         .unwrap_or(DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS),
-                    max_context_tokens: config.agent.max_context_tokens.unwrap_or(200_000),
+                    max_context_tokens: config
+                        .agent
+                        .max_context_tokens
+                        .unwrap_or(rushdino_providers::catalog::DEFAULT_CONTEXT_CAP),
                     max_iterations: config
                         .agent
                         .max_iterations
                         .unwrap_or(AgentConfig::default().max_iterations),
                     repeated_tool_calls: config.limits.repeated_tool_calls,
                     compaction: config.compaction.clone(),
+                    pinned_instructions_max_chars: config.prompt.pinned_instructions_max_chars,
                     ..AgentConfig::default()
                 }
             };
@@ -305,21 +194,21 @@ pub async fn refresh_runtime_from_disk(
                     pool,
                     home_dir: config.data_dir.clone(),
                     brave_api_key: credentials.brave_api_key.clone(),
+                    brave_search_endpoint: config.brave_search_endpoint.clone(),
+                    allowed_external_hosts: config.security.allowed_external_hosts.clone(),
                     gemini_api_key: credentials.gemini_api_key.clone(),
                     config: agent_config,
                     runtime: runtime.agent_runtime(),
                     system_broker: runtime.system_broker(),
                     knowledge_graph: knowledge_graph_bridge,
                     jev,
-                    // No per-agent sandbox policy at global engine build time.
-                    guardrail_pipeline: None,
                     broadcast_tx: runtime.broadcast_tx(),
                     tracing_config: config.tracing.clone(),
                     trace_secrets: collect_trace_secrets(&credentials),
-                    spend: runtime.spend(),
-                    safety: runtime.safety(),
-                    prompt_config: config.prompt.clone(),
+                    safety: runtime.orchestration().safety.clone(),
                     capabilities: config.capabilities.clone(),
+                    background: Some(Arc::new(runtime.background_choices())),
+                    background_processes: runtime.background_processes().clone(),
                 },
                 provider_kind_label(&resolved.provider_kind).to_owned(),
                 auth_method,
@@ -330,25 +219,27 @@ pub async fn refresh_runtime_from_disk(
                 mgr.register_into(&engine_inner.tool_registry);
             }
             let engine = Arc::new(engine_inner);
+            if let Some(previous) = runtime.engine_opt() {
+                previous.stop_background_work().await;
+            }
+            engine.start_background_work();
             let _ = background_spans.set(rushdino_agent::tracing::SpanOpener::new(
                 engine.trace_store().clone(),
                 engine.trace_identity(),
             ));
 
-            runtime.set_graph_profile(Some((
-                resolved.profile_id.clone(),
-                engine.plan_model().to_owned(),
-            )));
-
             status.effective_profile_id = Some(resolved.profile_id);
             status.effective_provider_kind = Some(resolved.provider_kind);
             status.unavailable_error = None;
+            status.chat_ready = true;
             runtime.update_available(config, engine, knowledge_graph_service, status);
         }
         Err(err) => {
-            runtime.set_graph_profile(None);
+            if let Some(previous) = runtime.engine_opt() {
+                previous.stop_background_work().await;
+            }
             status.unavailable_error = Some(err.to_string());
-            tracing::warn!("runtime refresh unavailable: {err}");
+            tracing::info!("provider connection required: {err}");
             runtime.update_unavailable(config, status);
         }
     }
@@ -356,62 +247,143 @@ pub async fn refresh_runtime_from_disk(
     Ok(())
 }
 
-pub async fn resolve_default_profile_provider(
+pub async fn resolve_first_provider(
     config: &AppConfig,
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
 ) -> Result<ResolvedRuntimeProvider> {
-    if let Some(profile_id) = config
-        .default_profile_id
-        .as_ref()
-        .filter(|id| !id.trim().is_empty())
-    {
-        return resolve_profile_provider(config, credentials, credentials_path, profile_id).await;
+    let mut first_error = None;
+    for profile in &config.profiles {
+        match resolve_profile_provider(config, credentials, credentials_path, &profile.id).await {
+            Ok(resolved) => return Ok(resolved),
+            Err(err) => first_error = first_error.or(Some(err)),
+        }
     }
-
-    // Auto-selection priority: OpenAI -> Anthropic -> Ollama
-    if let Some(p) = try_resolve_openai(config, credentials, credentials_path).await? {
-        return Ok(p);
+    if let Some(resolved) = try_resolve_openai(config, credentials, credentials_path).await? {
+        return Ok(resolved);
     }
-
-    if let Some(p) = try_resolve_anthropic(config, credentials, credentials_path).await? {
-        return Ok(p);
+    if let Some(resolved) = try_resolve_anthropic(config, credentials, credentials_path).await? {
+        return Ok(resolved);
     }
-
-    if let Some(profile) = config
-        .profiles
-        .iter()
-        .find(|p| p.provider_kind == Provider::Ollama)
-    {
-        return resolve_profile_provider(config, credentials, credentials_path, &profile.id).await;
-    }
-
-    Err(AppError::Provider(
-        "default_profile_id is not set; execution requires a configured default profile or active credentials".to_owned(),
-    ))
+    Err(first_error.unwrap_or_else(|| AppError::Provider("Connect a provider to start".to_owned())))
 }
 
+pub async fn resolve_selected_provider(
+    config: &AppConfig,
+    credentials: &mut CredentialsConfig,
+    credentials_path: &Path,
+    profile_id: &str,
+    model: Option<&str>,
+) -> Result<ResolvedRuntimeProvider> {
+    let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
+        return resolve_profile_provider(config, credentials, credentials_path, profile_id).await;
+    };
+    let (profile, mut catalog) =
+        crate::routes::providers::load_profile_catalog(config, profile_id)?;
+    let listed = |catalog: &[rushdino_providers::types::ModelInfo]| {
+        catalog.iter().any(|entry| entry.id == model)
+    };
+    if !listed(&catalog) {
+        catalog = match profile.provider_kind {
+            Provider::OpenRouter => {
+                crate::openrouter_catalog::OpenRouterCatalog::new(config.data_dir.clone())
+                    .models(&profile, false)
+                    .await?
+                    .models
+            }
+            Provider::Vercel => {
+                crate::vercel_catalog::VercelCatalog::new(config.data_dir.clone())
+                    .models(&profile, false)
+                    .await?
+                    .models
+            }
+            Provider::OpenCode => {
+                crate::opencode_catalog::OpenCodeCatalog::new(
+                    config.data_dir.clone(),
+                    config.opencode_metadata_url.clone(),
+                )
+                .models(&profile, false)
+                .await?
+                .models
+            }
+            _ => catalog,
+        };
+    }
+    if !accepts_unlisted_models(&profile) && !listed(&catalog) {
+        return Err(AppError::Validation(format!(
+            "Model '{model}' is unavailable for this provider"
+        )));
+    }
+    resolve_profile_model(config, credentials, credentials_path, profile_id, model).await
+}
+
+/// Whether `profile` runs models no catalog lists: a local Ollama, or a custom endpoint.
+pub(crate) fn accepts_unlisted_models(profile: &ProviderProfile) -> bool {
+    match profile.provider_kind {
+        Provider::Ollama => true,
+        Provider::OpenAI | Provider::Anthropic => profile.base_url.is_some(),
+        Provider::OpenRouter | Provider::OpenCode | Provider::Vercel => false,
+    }
+}
+
+/// The provider `profile_id` names, running the model Main chat picked for it.
 pub async fn resolve_profile_provider(
     config: &AppConfig,
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
     profile_id: &str,
 ) -> Result<ResolvedRuntimeProvider> {
-    if profile_id.eq_ignore_ascii_case("openai") {
-        if let Some(p) = try_resolve_openai(config, credentials, credentials_path).await? {
-            return Ok(p);
-        }
+    resolve_profile(config, credentials, credentials_path, profile_id, None).await
+}
+
+/// The provider `profile_id` names, running `model` whether or not its catalog lists it.
+pub async fn resolve_profile_model(
+    config: &AppConfig,
+    credentials: &mut CredentialsConfig,
+    credentials_path: &Path,
+    profile_id: &str,
+    model: &str,
+) -> Result<ResolvedRuntimeProvider> {
+    resolve_profile(
+        config,
+        credentials,
+        credentials_path,
+        profile_id,
+        Some(model),
+    )
+    .await
+}
+
+async fn resolve_profile(
+    config: &AppConfig,
+    credentials: &mut CredentialsConfig,
+    credentials_path: &Path,
+    profile_id: &str,
+    model: Option<&str>,
+) -> Result<ResolvedRuntimeProvider> {
+    let key_derived = if profile_id.eq_ignore_ascii_case("openai") {
+        try_resolve_openai(config, credentials, credentials_path).await?
     } else if profile_id.eq_ignore_ascii_case("anthropic") {
-        if let Some(p) = try_resolve_anthropic(config, credentials, credentials_path).await? {
-            return Ok(p);
-        }
+        try_resolve_anthropic(config, credentials, credentials_path).await?
     } else if profile_id.eq_ignore_ascii_case("ollama") {
-        return Ok(resolve_ollama(config));
+        Some(resolve_ollama(config))
+    } else {
+        None
+    };
+    if let Some(mut resolved) = key_derived {
+        if let Some(model) = model {
+            set_model(&mut resolved.provider_config, model);
+        }
+        return Ok(resolved);
     }
 
     let profile = require_profile(config, profile_id)?;
+    let model = match model {
+        Some(model) => model,
+        None => profile_model(config, profile)?,
+    };
     let provider_config =
-        provider_config_from_profile(config, credentials, credentials_path, profile).await?;
+        provider_config_from_profile(config, credentials, credentials_path, profile, model).await?;
 
     Ok(ResolvedRuntimeProvider {
         profile_id: profile.id.clone(),
@@ -420,14 +392,60 @@ pub async fn resolve_profile_provider(
     })
 }
 
+/// The model Main chat picked for `profile`; a profile has no model of its own.
+pub(crate) fn profile_model<'a>(
+    config: &'a AppConfig,
+    profile: &ProviderProfile,
+) -> Result<&'a str> {
+    config.chat_model_for(&profile.id).ok_or_else(|| {
+        AppError::Provider(format!("Choose a model for {} in chat first", profile.name))
+    })
+}
+
+fn set_model(provider_config: &mut ProviderConfig, model: &str) {
+    match provider_config {
+        ProviderConfig::OpenAI {
+            model: selected, ..
+        }
+        | ProviderConfig::Anthropic {
+            model: selected, ..
+        }
+        | ProviderConfig::Ollama {
+            model: selected, ..
+        }
+        | ProviderConfig::OpenRouter {
+            model: selected, ..
+        }
+        | ProviderConfig::OpenCode {
+            model: selected, ..
+        }
+        | ProviderConfig::Vercel {
+            model: selected, ..
+        } => *selected = model.to_owned(),
+    }
+}
+
 fn require_profile<'a>(config: &'a AppConfig, profile_id: &str) -> Result<&'a ProviderProfile> {
     config
         .profiles
         .iter()
         .find(|profile| profile.id == profile_id)
-        .ok_or_else(|| {
-            AppError::Provider(format!("default profile '{}' does not exist", profile_id))
-        })
+        .ok_or_else(|| AppError::Provider(format!("provider '{}' does not exist", profile_id)))
+}
+
+/// An API key for `kind`'s own endpoint; a profile's key for a custom endpoint never goes there.
+fn official_api_key<'a>(
+    config: &AppConfig,
+    credentials: &'a CredentialsConfig,
+    kind: &Provider,
+) -> Option<&'a str> {
+    let official: Vec<ProviderProfile> = config
+        .profiles
+        .iter()
+        .filter(|profile| profile.base_url.is_none())
+        .cloned()
+        .collect();
+    credentials.secret_for(&official, kind, &AuthMethod::ApiKey)
 }
 
 async fn try_resolve_openai(
@@ -435,7 +453,7 @@ async fn try_resolve_openai(
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
 ) -> Result<Option<ResolvedRuntimeProvider>> {
-    if let Some(api_key) = credentials.effective_openai_key() {
+    if let Some(api_key) = official_api_key(config, credentials, &Provider::OpenAI) {
         let model = if !config.openai.model.trim().is_empty() {
             config.openai.model.clone()
         } else {
@@ -457,13 +475,12 @@ async fn try_resolve_openai(
     for profile in &config.profiles {
         if profile.provider_kind == Provider::OpenAI && profile.auth_method == AuthMethod::OAuth {
             if let Ok(access_token) =
-                resolve_openai_oauth_api_key(credentials, credentials_path, profile).await
+                rushdino_auth::valid_access_token(profile, credentials, credentials_path).await
             {
-                let model = if !profile.default_model.trim().is_empty() {
-                    profile.default_model.clone()
-                } else {
-                    config.openai.model.clone()
+                let Some(model) = config.chat_model_for(&profile.id) else {
+                    continue;
                 };
+                let model = model.to_owned();
                 return Ok(Some(ResolvedRuntimeProvider {
                     profile_id: profile.id.clone(),
                     provider_kind: Provider::OpenAI,
@@ -477,20 +494,6 @@ async fn try_resolve_openai(
         }
     }
 
-    if let Some(access_token) = credentials.effective_openai_oauth() {
-        return Ok(Some(ResolvedRuntimeProvider {
-            profile_id: "openai".to_owned(),
-            provider_kind: Provider::OpenAI,
-            provider_config: ProviderConfig::OpenAI {
-                auth: OpenAIAuth::Codex {
-                    access_token: access_token.to_owned(),
-                },
-                model: config.openai.model.clone(),
-                base_url: None,
-            },
-        }));
-    }
-
     Ok(None)
 }
 
@@ -499,7 +502,7 @@ async fn try_resolve_anthropic(
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
 ) -> Result<Option<ResolvedRuntimeProvider>> {
-    if let Some(api_key) = credentials.effective_anthropic_key() {
+    if let Some(api_key) = official_api_key(config, credentials, &Provider::Anthropic) {
         let model = if !config.anthropic.model.trim().is_empty() {
             config.anthropic.model.clone()
         } else {
@@ -522,13 +525,12 @@ async fn try_resolve_anthropic(
         if profile.provider_kind == Provider::Anthropic && profile.auth_method == AuthMethod::OAuth
         {
             if let Ok(access_token) =
-                resolve_anthropic_oauth_api_key(credentials, credentials_path, profile).await
+                rushdino_auth::valid_access_token(profile, credentials, credentials_path).await
             {
-                let model = if !profile.default_model.trim().is_empty() {
-                    profile.default_model.clone()
-                } else {
-                    config.anthropic.model.clone()
+                let Some(model) = config.chat_model_for(&profile.id) else {
+                    continue;
                 };
+                let model = model.to_owned();
                 return Ok(Some(ResolvedRuntimeProvider {
                     profile_id: profile.id.clone(),
                     provider_kind: Provider::Anthropic,
@@ -540,20 +542,6 @@ async fn try_resolve_anthropic(
                 }));
             }
         }
-    }
-
-    if let Some(access_token) = credentials.effective_anthropic_oauth() {
-        return Ok(Some(ResolvedRuntimeProvider {
-            profile_id: "anthropic".to_owned(),
-            provider_kind: Provider::Anthropic,
-            provider_config: ProviderConfig::Anthropic {
-                auth: AnthropicAuth::OAuth {
-                    access_token: access_token.to_owned(),
-                },
-                model: config.anthropic.model.clone(),
-                base_url: None,
-            },
-        }));
     }
 
     Ok(None)
@@ -577,39 +565,80 @@ fn resolve_ollama(config: &AppConfig) -> ResolvedRuntimeProvider {
     }
 }
 
-async fn provider_config_from_profile(
-    _config: &AppConfig,
+pub(crate) async fn provider_config_from_profile(
+    config: &AppConfig,
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
     profile: &ProviderProfile,
+    model: &str,
 ) -> Result<ProviderConfig> {
-    if profile.default_model.trim().is_empty() {
+    let model = model.trim();
+    if model.is_empty() {
         return Err(AppError::Provider(format!(
-            "default profile '{}' has an empty default model",
-            profile.id
+            "Choose a model for {} in chat first",
+            profile.name
         )));
     }
+    let model = model.to_owned();
 
     match profile.provider_kind {
+        Provider::OpenRouter => {
+            if profile.auth_method != AuthMethod::ApiKey {
+                return Err(AppError::Validation(
+                    "OpenRouter requires API-key authentication".into(),
+                ));
+            }
+            Ok(ProviderConfig::OpenRouter {
+                api_key: require_api_key(credentials.profiles.get(&profile.id), &profile.id)?,
+                model: model.clone(),
+                base_url: Some(crate::openrouter_catalog::base_url(profile)?),
+            })
+        }
+        Provider::OpenCode => {
+            if profile.auth_method != AuthMethod::ApiKey {
+                return Err(AppError::Validation(
+                    "OpenCode requires API-key authentication".into(),
+                ));
+            }
+            Ok(ProviderConfig::OpenCode {
+                api_key: require_api_key(credentials.profiles.get(&profile.id), &profile.id)?,
+                model: model.clone(),
+                base_url: profile.base_url.clone(),
+                routes: crate::opencode_catalog::cached_routes(&config.data_dir, profile),
+            })
+        }
+        Provider::Vercel => {
+            if profile.auth_method != AuthMethod::ApiKey {
+                return Err(AppError::Validation(
+                    "Vercel AI Gateway requires API-key authentication".into(),
+                ));
+            }
+            Ok(ProviderConfig::Vercel {
+                api_key: require_api_key(credentials.profiles.get(&profile.id), &profile.id)?,
+                model: model.clone(),
+                base_url: Some(crate::vercel_catalog::base_url(profile)?),
+            })
+        }
         Provider::Ollama => Ok(ProviderConfig::Ollama {
             base_url: normalize_ollama_base_url(profile.base_url.as_deref()),
-            model: profile.default_model.clone(),
+            model: model.clone(),
             api_key: None,
         }),
         Provider::OpenAI => {
             if profile.auth_method == AuthMethod::OAuth {
                 let access_token =
-                    resolve_openai_oauth_api_key(credentials, credentials_path, profile).await?;
+                    rushdino_auth::valid_access_token(profile, credentials, credentials_path)
+                        .await?;
                 Ok(ProviderConfig::OpenAI {
                     auth: OpenAIAuth::Codex { access_token },
-                    model: profile.default_model.clone(),
+                    model: model.clone(),
                     base_url: None,
                 })
             } else {
                 let api_key = require_api_key(credentials.profiles.get(&profile.id), &profile.id)?;
                 Ok(ProviderConfig::OpenAI {
                     auth: OpenAIAuth::ApiKey { api_key },
-                    model: profile.default_model.clone(),
+                    model: model.clone(),
                     base_url: profile.base_url.clone(),
                 })
             }
@@ -617,7 +646,8 @@ async fn provider_config_from_profile(
         Provider::Anthropic => {
             let auth = if profile.auth_method == AuthMethod::OAuth {
                 let access_token =
-                    resolve_anthropic_oauth_api_key(credentials, credentials_path, profile).await?;
+                    rushdino_auth::valid_access_token(profile, credentials, credentials_path)
+                        .await?;
                 AnthropicAuth::OAuth { access_token }
             } else {
                 let api_key = require_api_key(credentials.profiles.get(&profile.id), &profile.id)?;
@@ -625,7 +655,7 @@ async fn provider_config_from_profile(
             };
             Ok(ProviderConfig::Anthropic {
                 auth,
-                model: profile.default_model.clone(),
+                model: model.clone(),
                 base_url: profile.base_url.clone(),
             })
         }
@@ -639,136 +669,11 @@ fn require_api_key(secrets: Option<&ProfileSecrets>, profile_id: &str) -> Result
         .unwrap_or("");
     if api_key.is_empty() {
         return Err(AppError::Provider(format!(
-            "default profile '{}' requires an API key",
+            "provider '{}' requires an API key",
             profile_id
         )));
     }
     Ok(api_key.to_owned())
-}
-
-fn has_openai_oauth_runtime_credentials(secrets: Option<&ProfileSecrets>) -> bool {
-    secrets
-        .and_then(|secret| secret.access_token.as_deref())
-        .map(str::trim)
-        .is_some_and(|value| !value.is_empty())
-}
-
-async fn resolve_openai_oauth_api_key(
-    credentials: &mut CredentialsConfig,
-    credentials_path: &Path,
-    profile: &ProviderProfile,
-) -> Result<String> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-
-    let secrets = credentials.profiles.get(&profile.id);
-
-    let access_token = secrets
-        .and_then(|s| s.access_token.as_deref())
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_owned);
-    let expires_at = secrets.and_then(|s| s.token_expires_at);
-    let is_expired = expires_at.is_some_and(|exp| exp <= now);
-
-    if let Some(token) = access_token {
-        if !is_expired {
-            return Ok(token);
-        }
-
-        let refresh_token = secrets
-            .and_then(|s| s.refresh_token.as_deref())
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned);
-
-        if let Some(ref_token) = refresh_token {
-            let client = reqwest::Client::new();
-            match refresh_access_token(&client, &ref_token).await {
-                Ok(new_tokens) => {
-                    let entry = credentials.profiles.entry(profile.id.clone()).or_default();
-                    entry.access_token = Some(new_tokens.access_token.clone());
-                    entry.refresh_token = Some(new_tokens.refresh_token);
-                    entry.token_expires_at = Some(new_tokens.expires_at);
-                    credentials.save_to_path(credentials_path)?;
-                    return Ok(new_tokens.access_token);
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        "OAuth token refresh failed for profile '{}': {err}; falling back to cached access token",
-                        profile.id
-                    );
-                    return Ok(token);
-                }
-            }
-        }
-    }
-
-    Err(AppError::Provider(format!(
-        "default profile '{}' is connected with OAuth but no valid credentials were found — please log in again",
-        profile.id
-    )))
-}
-
-async fn resolve_anthropic_oauth_api_key(
-    credentials: &mut CredentialsConfig,
-    credentials_path: &Path,
-    profile: &ProviderProfile,
-) -> Result<String> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-
-    let secrets = credentials.profiles.get(&profile.id);
-
-    let access_token = secrets
-        .and_then(|s| s.access_token.as_deref())
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_owned);
-    let expires_at = secrets.and_then(|s| s.token_expires_at);
-    let is_expired = expires_at.is_some_and(|exp| exp <= now);
-
-    if let Some(token) = access_token {
-        if !is_expired {
-            return Ok(token);
-        }
-
-        let refresh_token = secrets
-            .and_then(|s| s.refresh_token.as_deref())
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned);
-
-        if let Some(ref_token) = refresh_token {
-            let client = reqwest::Client::new();
-            match refresh_anthropic_token(&client, &ref_token).await {
-                Ok(new_tokens) => {
-                    let entry = credentials.profiles.entry(profile.id.clone()).or_default();
-                    entry.access_token = Some(new_tokens.access_token.clone());
-                    entry.refresh_token = Some(new_tokens.refresh_token);
-                    entry.token_expires_at = Some(new_tokens.expires_at);
-                    credentials.save_to_path(credentials_path)?;
-                    return Ok(new_tokens.access_token);
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        "Anthropic OAuth token refresh failed for profile '{}': {err}; falling back to cached access token",
-                        profile.id
-                    );
-                    return Ok(token);
-                }
-            }
-        }
-    }
-
-    Err(AppError::Provider(format!(
-        "default profile '{}' is connected with Anthropic OAuth but no valid credentials were found — please log in again",
-        profile.id
-    )))
 }
 
 fn normalize_ollama_base_url(base_url: Option<&str>) -> String {
@@ -788,9 +693,8 @@ pub fn provider_kind_label(kind: &Provider) -> &'static str {
         Provider::Ollama => "ollama",
         Provider::OpenAI => "openai",
         Provider::Anthropic => "anthropic",
+        Provider::OpenRouter => "openrouter",
+        Provider::OpenCode => "opencode",
+        Provider::Vercel => "vercel",
     }
 }
-
-#[cfg(test)]
-#[path = "provider_runtime_tests.rs"]
-mod tests;

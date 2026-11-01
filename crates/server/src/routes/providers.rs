@@ -1,37 +1,53 @@
 use std::time::{Duration, Instant};
 
 use crate::state::AppState;
-use crate::state::{PendingOAuthSession, PendingOAuthStore};
+use crate::state::{OAuthOutcome, PendingOAuthSession, PendingOAuthStore};
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{header::HeaderName, HeaderValue},
     response::{IntoResponse, Response},
     Json,
 };
 use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    config::{AuthMethod, Provider, ProviderProfile},
+    models::{Message, Role},
     AppConfig, AppError, CredentialsConfig, Result,
 };
-use rushdino_providers::types::ModelInfo;
+use rushdino_providers::types::{ChatRequest, ModelInfo, ThinkingLevel};
+use rushdino_providers::ProviderService;
 use serde::{Deserialize, Serialize};
 
 const OAUTH_PENDING_TTL: Duration = Duration::from_secs(300);
+const CONNECTION_TEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// Room for reasoning models, which spend tokens thinking before any text.
+const CONNECTION_TEST_MAX_TOKENS: u32 = 1024;
+const CONNECTION_TEST_MAX_OUTPUT_BYTES: usize = 1024;
+const CONNECTION_TEST_SYSTEM_PROMPT: &str = "This is a connection test. Reply briefly.";
+const CONNECTION_TEST_PROMPT: &str = "Reply with OK.";
+const CONNECTION_TEST_UNEXPECTED_REPLY: &str =
+    "The provider answered, but not with a short text reply. Check the chosen model.";
+const CONNECTION_TEST_TIMED_OUT: &str =
+    "Connection test timed out. Check the provider endpoint and try again.";
 
-#[derive(Debug, Deserialize)]
-pub struct CreateProfileRequest {
-    pub name: String,
-    pub provider_kind: Provider,
-    pub auth_method: AuthMethod,
-    pub default_model: String,
-    pub base_url: Option<String>,
-    pub api_key: Option<String>,
+/// Why a connection test failed after the provider was reached or could not be.
+enum ConnectionTestError {
+    App(AppError),
+    /// The provider replied with tool calls or more output than a test allows.
+    UnexpectedReply,
 }
+
+impl From<AppError> for ConnectionTestError {
+    fn from(error: AppError) -> Self {
+        Self::App(error)
+    }
+}
+
+pub use rushdino_common::config::NewProfile as CreateProfileRequest;
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateProfileRequest {
     pub name: String,
     pub auth_method: AuthMethod,
-    pub default_model: String,
     pub base_url: Option<String>,
     pub api_key: Option<String>,
 }
@@ -40,6 +56,21 @@ pub struct UpdateProfileRequest {
 pub struct StartOAuthResponse {
     pub session_id: String,
     pub auth_url: String,
+    /// Whether RushDino receives the provider's redirect itself, so nothing needs pasting.
+    pub callback_listening: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OAuthStatusQuery {
+    pub session_id: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OAuthStatusResponse {
+    /// `waiting`, `connected`, `failed` or `expired`.
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -51,6 +82,17 @@ pub struct VerifyProviderResponse {
     pub remote_verified: bool,
     pub message: String,
     pub model_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestConnectionResponse {
+    pub ok: bool,
+    pub message: String,
+    pub remote_verified: bool,
+    pub verification: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 pub(crate) const MODEL_SOURCE_HEADER: HeaderName =
@@ -66,59 +108,54 @@ pub struct CompleteOAuthRequest {
 
 fn profile_supports_oauth_connect(profile: &ProviderProfile) -> bool {
     profile.auth_method == AuthMethod::OAuth
-        && matches!(
-            profile.provider_kind,
-            Provider::OpenAI | Provider::Anthropic
-        )
+        && rushdino_auth::supports_sign_in(&profile.provider_kind)
 }
 
 pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<ProviderProfile>>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
-    if !config.profiles.is_empty() {
-        return Ok(Json(config.profiles.clone()));
-    }
-
     let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-    let mut profiles = Vec::new();
+    Ok(Json(available_profiles(&config, &credentials)))
+}
 
-    if credentials.effective_openai_key().is_some()
-        || credentials.effective_openai_oauth().is_some()
+pub(crate) fn available_profiles(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+) -> Vec<ProviderProfile> {
+    let mut profiles = config.profiles.clone();
+
+    if !profiles
+        .iter()
+        .any(|profile| profile.provider_kind == Provider::OpenAI)
+        && credentials
+            .secret_for(&config.profiles, &Provider::OpenAI, &AuthMethod::ApiKey)
+            .is_some()
     {
         profiles.push(ProviderProfile {
             id: "openai".to_owned(),
             name: "OpenAI".to_owned(),
             provider_kind: Provider::OpenAI,
             auth_method: AuthMethod::ApiKey,
-            default_model: config.openai.model.clone(),
             base_url: None,
         });
     }
 
-    if credentials.effective_anthropic_key().is_some()
-        || credentials.effective_anthropic_oauth().is_some()
+    if !profiles
+        .iter()
+        .any(|profile| profile.provider_kind == Provider::Anthropic)
+        && credentials
+            .secret_for(&config.profiles, &Provider::Anthropic, &AuthMethod::ApiKey)
+            .is_some()
     {
         profiles.push(ProviderProfile {
             id: "anthropic".to_owned(),
             name: "Anthropic".to_owned(),
             provider_kind: Provider::Anthropic,
             auth_method: AuthMethod::ApiKey,
-            default_model: config.anthropic.model.clone(),
             base_url: None,
         });
     }
 
-    if !config.ollama.base_url.trim().is_empty() {
-        profiles.push(ProviderProfile {
-            id: "ollama".to_owned(),
-            name: "Ollama".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            default_model: config.ollama.model.clone(),
-            base_url: Some(config.ollama.base_url.clone()),
-        });
-    }
-
-    Ok(Json(profiles))
+    profiles
 }
 
 pub async fn create_profile(
@@ -130,30 +167,13 @@ pub async fn create_profile(
     let mut config = AppConfig::load_from_path(&state.config_path)?;
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
 
-    let id = uuid::Uuid::new_v4().to_string();
+    let profile = payload.add_to(
+        uuid::Uuid::new_v4().to_string(),
+        &mut config,
+        &mut credentials,
+    );
 
-    let profile = ProviderProfile {
-        id: id.clone(),
-        name: payload.name,
-        provider_kind: payload.provider_kind,
-        auth_method: payload.auth_method,
-        default_model: payload.default_model,
-        base_url: payload.base_url,
-    };
-
-    config.profiles.push(profile.clone());
-    if config.default_profile_id.is_none() {
-        config.default_profile_id = Some(id.clone());
-    }
-
-    if let Some(api_key) = payload.api_key {
-        let api_key = state.secret_vault.resolve_in_string(&api_key).await;
-        let secrets = ProfileSecrets {
-            api_key: Some(api_key),
-            ..Default::default()
-        };
-        credentials.profiles.insert(id.clone(), secrets);
-    }
+    validate_base_url(&profile)?;
 
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;
@@ -161,41 +181,13 @@ pub async fn create_profile(
     // Refresh engine with new config
     let _ = crate::refresh_engine_provider(&state).await;
 
+    sync_openrouter_profile(&state, &profile);
+
     Ok(Json(profile))
 }
 
 fn validate_create_profile_request(payload: &CreateProfileRequest) -> Result<()> {
-    if payload.default_model.trim().is_empty() {
-        return Err(AppError::Validation("default_model is required".to_owned()));
-    }
-
-    match payload.provider_kind {
-        Provider::Ollama => {
-            if payload.auth_method == AuthMethod::OAuth {
-                return Err(AppError::Validation(
-                    "ollama profiles do not support OAuth".to_owned(),
-                ));
-            }
-        }
-        Provider::OpenAI | Provider::Anthropic => match payload.auth_method {
-            AuthMethod::ApiKey => {
-                let api_key = payload.api_key.as_deref().map(str::trim).unwrap_or("");
-                if api_key.is_empty() {
-                    return Err(AppError::Validation(
-                        "API key is required for API-key profiles".to_owned(),
-                    ));
-                }
-            }
-            AuthMethod::OAuth => {}
-            AuthMethod::None => {
-                return Err(AppError::Validation(
-                    "provider profiles must use API key or OAuth authentication".to_owned(),
-                ));
-            }
-        },
-    }
-
-    Ok(())
+    payload.validate()
 }
 
 pub async fn update_profile(
@@ -212,13 +204,23 @@ pub async fn update_profile(
         .find(|p| p.id == id)
         .ok_or_else(|| AppError::Validation(format!("Profile not found: {}", id)))?;
 
+    let key_only = match profile.provider_kind {
+        Provider::OpenRouter => Some("OpenRouter"),
+        Provider::OpenCode => Some("OpenCode"),
+        Provider::Vercel => Some("Vercel AI Gateway"),
+        _ => None,
+    };
+    if let Some(name) = key_only.filter(|_| payload.auth_method != AuthMethod::ApiKey) {
+        return Err(AppError::Validation(format!(
+            "{name} requires API-key authentication"
+        )));
+    }
+
     profile.name = payload.name;
     profile.auth_method = payload.auth_method;
-    profile.default_model = payload.default_model;
     profile.base_url = payload.base_url;
 
     if let Some(api_key) = payload.api_key {
-        let api_key = state.secret_vault.resolve_in_string(&api_key).await;
         let mut secrets = credentials.profiles.entry(id.clone()).or_default().clone();
         if api_key.is_empty() {
             secrets.api_key = None;
@@ -230,13 +232,56 @@ pub async fn update_profile(
 
     let updated_profile = profile.clone();
 
+    validate_base_url(&updated_profile)?;
+
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;
 
     // Refresh engine with new config
     let _ = crate::refresh_engine_provider(&state).await;
 
+    crate::provider_connections::clear(&config.data_dir, &updated_profile.id).await;
+    sync_openrouter_profile(&state, &updated_profile);
+
     Ok(Json(updated_profile))
+}
+
+fn validate_base_url(profile: &ProviderProfile) -> Result<()> {
+    match profile.provider_kind {
+        Provider::OpenRouter => crate::openrouter_catalog::base_url(profile).map(drop),
+        Provider::Vercel => crate::vercel_catalog::base_url(profile).map(drop),
+        Provider::OpenCode => {
+            rushdino_providers::opencode::resolve_base_url(profile.base_url.as_deref()).map(drop)
+        }
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn sync_openrouter_profile(state: &AppState, profile: &ProviderProfile) {
+    if profile.provider_kind == Provider::OpenRouter {
+        let catalog = state.openrouter_catalog.clone();
+        let profile = profile.clone();
+        tokio::spawn(async move {
+            let _ = catalog.models(&profile, false).await;
+        });
+    }
+    if profile.provider_kind == Provider::Vercel {
+        let catalog = state.vercel_catalog.clone();
+        let profile = profile.clone();
+        tokio::spawn(async move {
+            let _ = catalog.models(&profile, false).await;
+        });
+    }
+    if profile.provider_kind == Provider::OpenCode {
+        let state = state.clone();
+        let profile = profile.clone();
+        tokio::spawn(async move {
+            // The engine's route table is read from the cache, so rebuild it after a sync.
+            if state.opencode_catalog.models(&profile, true).await.is_ok() {
+                let _ = crate::refresh_engine_provider(&state).await;
+            }
+        });
+    }
 }
 
 fn get_oauth_profile(config: &AppConfig, profile_id: &str) -> Result<ProviderProfile> {
@@ -277,11 +322,7 @@ pub async fn connect_profile_oauth_start(
 ) -> Result<Json<StartOAuthResponse>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
     let profile = get_oauth_profile(&config, &profile_id)?;
-    let login = match profile.provider_kind {
-        Provider::OpenAI => rushdino_auth::oauth_pkce::start_login(),
-        Provider::Anthropic => rushdino_auth::oauth_pkce::anthropic::start_anthropic_login(),
-        _ => unreachable!(),
-    };
+    let login = rushdino_auth::start(&profile.provider_kind)?;
     let session_id = uuid::Uuid::new_v4().to_string();
     let auth_url = login.auth_url.clone();
     state
@@ -292,9 +333,20 @@ pub async fn connect_profile_oauth_start(
         )
         .await;
 
+    let callback_listening = match rushdino_auth::local_callback(&profile.provider_kind) {
+        Some((port, path)) => {
+            state
+                .oauth_callback
+                .ensure_listening(&state, port, path, OAUTH_PENDING_TTL)
+                .await
+        }
+        None => false,
+    };
+
     Ok(Json(StartOAuthResponse {
         session_id,
         auth_url,
+        callback_listening,
     }))
 }
 
@@ -303,60 +355,92 @@ pub async fn connect_profile_oauth_complete(
     Path(profile_id): Path<String>,
     Json(payload): Json<CompleteOAuthRequest>,
 ) -> Result<Json<serde_json::Value>> {
-    let config = AppConfig::load_from_path(&state.config_path)?;
-    let profile = get_oauth_profile(&config, &profile_id)?;
-    let pending = consume_pending_oauth_session(
-        &state.pending_oauth,
-        &payload.session_id,
-        OAUTH_PENDING_TTL,
-        Instant::now(),
-    )
-    .await?;
-
-    if pending.profile_id != profile.id {
+    let pending = state
+        .pending_oauth
+        .get(&payload.session_id)
+        .await
+        .ok_or_else(|| {
+            AppError::Validation("OAuth session expired or was not found. Start again.".into())
+        })?;
+    if pending.profile_id != profile_id {
         return Err(AppError::Validation(
             "OAuth session does not match the selected profile. Start again.".into(),
         ));
     }
-
-    let client = reqwest::Client::new();
-    let tokens = match profile.provider_kind {
-        Provider::OpenAI => {
-            let code = rushdino_auth::oauth_pkce::extract_authorization_code(
-                &payload.redirect_url,
-                &pending.state,
-            )?;
-            rushdino_auth::oauth_pkce::complete_login(&client, &code, &pending.verifier).await?
-        }
-        Provider::Anthropic => {
-            let code = rushdino_auth::oauth_pkce::anthropic::extract_anthropic_code(
-                &payload.redirect_url,
-                &pending.verifier,
-            )?;
-            rushdino_auth::oauth_pkce::anthropic::complete_anthropic_login(
-                &client,
-                &code,
-                &pending.verifier,
-            )
-            .await?
-        }
-        _ => unreachable!(),
-    };
-    let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-    let mut secrets = credentials
-        .profiles
-        .entry(profile.id.clone())
-        .or_default()
-        .clone();
-    secrets.access_token = Some(tokens.access_token);
-    secrets.refresh_token = Some(tokens.refresh_token);
-    secrets.token_expires_at = Some(tokens.expires_at);
-    credentials.profiles.insert(profile.id.clone(), secrets);
-    credentials.save_to_path(&state.credentials_path)?;
-
-    let _ = crate::refresh_engine_provider(&state).await;
-
+    finish_oauth_sign_in(&state, &payload.session_id, &payload.redirect_url).await?;
     Ok(Json(serde_json::json!({ "status": "connected" })))
+}
+
+/// Exchanges the redirect of pending sign-in `session_id`, pasted or received at the local
+/// callback, and records how it ended for the web to read.
+pub(crate) async fn finish_oauth_sign_in(
+    state: &AppState,
+    session_id: &str,
+    redirect: &str,
+) -> Result<()> {
+    let result = async {
+        let config = AppConfig::load_from_path(&state.config_path)?;
+        let pending = consume_pending_oauth_session(
+            &state.pending_oauth,
+            session_id,
+            OAUTH_PENDING_TTL,
+            Instant::now(),
+        )
+        .await?;
+        let profile = get_oauth_profile(&config, &pending.profile_id)?;
+        let login = rushdino_auth::oauth_pkce::PendingOAuthLogin {
+            verifier: pending.verifier,
+            state: pending.state,
+            auth_url: pending.auth_url,
+        };
+        rushdino_auth::complete(&profile, &login, redirect, &state.credentials_path).await?;
+        crate::provider_connections::clear(&config.data_dir, &profile.id).await;
+        let _ = crate::refresh_engine_provider(state).await;
+        Ok(())
+    }
+    .await;
+    let outcome = match &result {
+        Ok(()) => OAuthOutcome::Connected,
+        Err(AppError::Validation(message)) => OAuthOutcome::Failed(message.clone()),
+        Err(_) => OAuthOutcome::Failed("Sign-in didn't finish. Start again.".into()),
+    };
+    state
+        .pending_oauth
+        .record_outcome(session_id.to_owned(), outcome)
+        .await;
+    result
+}
+
+pub async fn connect_profile_oauth_status(
+    State(state): State<AppState>,
+    Path(profile_id): Path<String>,
+    Query(query): Query<OAuthStatusQuery>,
+) -> Result<Json<OAuthStatusResponse>> {
+    if let Some(pending) = state.pending_oauth.get(&query.session_id).await {
+        if pending.profile_id != profile_id {
+            return Err(AppError::NotFound("OAuth session not found".into()));
+        }
+        return Ok(Json(OAuthStatusResponse {
+            status: "waiting",
+            message: None,
+        }));
+    }
+    Ok(Json(
+        match state.pending_oauth.outcome(&query.session_id).await {
+            Some(OAuthOutcome::Connected) => OAuthStatusResponse {
+                status: "connected",
+                message: None,
+            },
+            Some(OAuthOutcome::Failed(message)) => OAuthStatusResponse {
+                status: "failed",
+                message: Some(message),
+            },
+            None => OAuthStatusResponse {
+                status: "expired",
+                message: None,
+            },
+        },
+    ))
 }
 
 pub async fn delete_profile(
@@ -366,20 +450,20 @@ pub async fn delete_profile(
     let mut config = AppConfig::load_from_path(&state.config_path)?;
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
 
-    if config.default_profile_id.as_deref() == Some(id.as_str()) {
-        config.default_profile_id = None;
-    }
     config.fallback_profile_ids.retain(|fid| fid != &id);
     config.profiles.retain(|p| p.id != id);
-    credentials.profiles.remove(&id);
-
-    // If default profile was deleted, pick the first available one as default
-    if config.default_profile_id.is_none() {
-        config.default_profile_id = config.profiles.first().map(|p| p.id.clone());
+    if config
+        .chat_model_choice
+        .as_ref()
+        .is_some_and(|choice| choice.profile_id == id)
+    {
+        config.chat_model_choice = None;
     }
+    credentials.profiles.remove(&id);
 
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;
+    crate::provider_connections::clear(&config.data_dir, &id).await;
 
     // Refresh engine with new config
     let _ = crate::refresh_engine_provider(&state).await;
@@ -392,8 +476,20 @@ pub async fn list_provider_models(
     Path(profile_id): Path<String>,
 ) -> Result<Response> {
     let config = AppConfig::load_from_path(&state.config_path)?;
-    let (_, models) = load_profile_catalog(&config, &profile_id)?;
-    Ok(catalog_response(models))
+    let (profile, models) = load_profile_catalog(&config, &profile_id)?;
+    if profile.provider_kind == Provider::OpenRouter {
+        let result = state.openrouter_catalog.models(&profile, false).await?;
+        return Ok(catalog_response(result.models, result.source));
+    }
+    if profile.provider_kind == Provider::OpenCode {
+        let result = state.opencode_catalog.models(&profile, false).await?;
+        return Ok(catalog_response(result.models, result.source));
+    }
+    if profile.provider_kind == Provider::Vercel {
+        let result = state.vercel_catalog.models(&profile, false).await?;
+        return Ok(catalog_response(result.models, result.source));
+    }
+    Ok(catalog_response(models, "static_catalog"))
 }
 
 pub async fn verify_provider_connection(
@@ -401,17 +497,233 @@ pub async fn verify_provider_connection(
     Path(profile_id): Path<String>,
 ) -> Result<Json<VerifyProviderResponse>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
-    let (_, models) = load_profile_catalog(&config, &profile_id)?;
+    let (profile, mut models) = load_profile_catalog(&config, &profile_id)?;
+    let mut source = "static_catalog";
+    if profile.provider_kind == Provider::OpenRouter {
+        let result = state.openrouter_catalog.models(&profile, true).await?;
+        models = result.models;
+        source = result.source;
+    }
+    if profile.provider_kind == Provider::OpenCode {
+        let result = state.opencode_catalog.models(&profile, true).await?;
+        models = result.models;
+        source = result.source;
+    }
+    if profile.provider_kind == Provider::Vercel {
+        let result = state.vercel_catalog.models(&profile, true).await?;
+        models = result.models;
+        source = result.source;
+    }
 
     Ok(Json(VerifyProviderResponse {
         // `ok` remains false for compatibility with callers that used it as a
         // readiness signal. Loading a local catalog does not verify a provider.
         ok: false,
-        source: "static_catalog".to_owned(),
+        source: source.to_owned(),
         verification: "not_performed".to_owned(),
         remote_verified: false,
-        message: "The local model catalog is available. No provider request or credential validation was performed; catalog entries do not establish remote availability, account entitlement, or inference readiness.".to_owned(),
+        message: if profile.provider_kind == Provider::OpenRouter {
+            "OpenRouter model catalog is available. Catalog sync does not verify API-key validity or inference readiness."
+        } else if profile.provider_kind == Provider::Vercel {
+            "Vercel AI Gateway model catalog is available. Catalog sync does not verify API-key validity or inference readiness."
+        } else {
+            "The local model catalog is available. No provider request or credential validation was performed; catalog entries do not establish remote availability, account entitlement, or inference readiness."
+        }.to_owned(),
         model_count: models.len(),
+    }))
+}
+
+pub async fn provider_connection(
+    State(state): State<AppState>,
+    Path(profile_id): Path<String>,
+) -> Result<Json<Option<crate::provider_connections::ConnectionCheck>>> {
+    let config = AppConfig::load_from_path(&state.config_path)?;
+    let (profile, _) = load_profile_catalog(&config, &profile_id)
+        .map_err(|_| AppError::NotFound(format!("Profile not found: {profile_id}")))?;
+    Ok(Json(
+        crate::provider_connections::read(&config.data_dir, &profile).await,
+    ))
+}
+
+pub async fn test_provider_connection(
+    State(state): State<AppState>,
+    Path(profile_id): Path<String>,
+) -> Result<Json<TestConnectionResponse>> {
+    let config = AppConfig::load_from_path(&state.config_path)?;
+    let saved_profile = config
+        .profiles
+        .iter()
+        .find(|profile| profile.id == profile_id)
+        .cloned();
+    let (profile, is_saved_profile) = match saved_profile {
+        Some(profile) => (profile, true),
+        None => (
+            load_profile_catalog(&config, &profile_id)
+                .map(|(profile, _)| profile)
+                .map_err(|_| AppError::NotFound(format!("Profile not found: {profile_id}")))?,
+            false,
+        ),
+    };
+    // A test runs the model Main chat picked; with none there is nothing to test yet.
+    if is_saved_profile && config.chat_model_for(&profile.id).is_none() {
+        return Ok(Json(TestConnectionResponse {
+            ok: false,
+            message: format!(
+                "Choose a model for {} in chat first, then test again.",
+                profile.name
+            ),
+            remote_verified: false,
+            verification: "failed".to_owned(),
+            model: None,
+        }));
+    }
+    let profile_id_for_resolution = profile_id.clone();
+    let result = tokio::time::timeout(CONNECTION_TEST_TIMEOUT, async {
+        let mut credentials =
+            CredentialsConfig::load_from_path(&state.credentials_path)?.with_env_fallbacks();
+        let provider_config = if is_saved_profile {
+            crate::provider_runtime::provider_config_from_profile(
+                &config,
+                &mut credentials,
+                &state.credentials_path,
+                &profile,
+                crate::provider_runtime::profile_model(&config, &profile)?,
+            )
+            .await?
+        } else {
+            crate::provider_runtime::resolve_profile_provider(
+                &config,
+                &mut credentials,
+                &state.credentials_path,
+                &profile_id_for_resolution,
+            )
+            .await?
+            .provider_config
+        };
+        let provider = ProviderService::from_config(&provider_config)?;
+        let model = provider.model().to_owned();
+        let mut stream = provider
+            .stream_chat(ChatRequest {
+                messages: vec![
+                    Message::new(
+                        "provider-connection-test-system",
+                        Role::System,
+                        CONNECTION_TEST_SYSTEM_PROMPT,
+                    ),
+                    Message::new(
+                        "provider-connection-test",
+                        Role::User,
+                        CONNECTION_TEST_PROMPT,
+                    ),
+                ],
+                tools: None,
+                temperature: None,
+                max_tokens: Some(CONNECTION_TEST_MAX_TOKENS),
+                model: None,
+                thinking_level: Some(ThinkingLevel::Off),
+                prompt_cache_key: None,
+                system_layers: None,
+            })
+            .await?;
+        let mut output_bytes = 0usize;
+        let mut received_text = false;
+        let mut completed = false;
+        while let Some(chunk) = stream.recv().await {
+            if let Some(error) = chunk.error {
+                return Err(AppError::ProviderFailed(error).into());
+            }
+            if !chunk.tool_calls.is_empty() {
+                return Err(ConnectionTestError::UnexpectedReply);
+            }
+            output_bytes = output_bytes.saturating_add(chunk.delta.len());
+            if output_bytes > CONNECTION_TEST_MAX_OUTPUT_BYTES {
+                return Err(ConnectionTestError::UnexpectedReply);
+            }
+            received_text |= !chunk.delta.trim().is_empty()
+                || chunk
+                    .thinking_delta
+                    .as_deref()
+                    .is_some_and(|thinking| !thinking.trim().is_empty());
+            if chunk.done {
+                completed = true;
+                break;
+            }
+        }
+        drop(stream);
+        if !completed || !received_text {
+            return Err(AppError::Provider(
+                "provider returned no complete text for a connection test".to_owned(),
+            )
+            .into());
+        }
+        Ok::<String, ConnectionTestError>(model)
+    })
+    .await;
+
+    let (ok, message, model) = match result {
+        Ok(Ok(model)) => (
+            true,
+            "Connection successful. Provider inference was verified.".to_owned(),
+            Some(model),
+        ),
+        Ok(Err(ConnectionTestError::UnexpectedReply)) => {
+            (false, CONNECTION_TEST_UNEXPECTED_REPLY.to_owned(), None)
+        }
+        Ok(Err(ConnectionTestError::App(AppError::ProviderFailed(failure)))) => {
+            let message = match (failure.kind, failure.http_status) {
+                (rushdino_common::ProviderErrorKind::Rejected, Some(401 | 403)) => {
+                    "Connection test failed. Check the profile credentials."
+                }
+                (rushdino_common::ProviderErrorKind::Rejected, _) => {
+                    "The provider rejected the test request. Check the model and endpoint."
+                }
+                (rushdino_common::ProviderErrorKind::RateLimited, _) => {
+                    "The provider rate limit was reached. Try again shortly."
+                }
+                (rushdino_common::ProviderErrorKind::Unavailable, _) => {
+                    "The provider is temporarily unavailable. Try again shortly."
+                }
+                (rushdino_common::ProviderErrorKind::ConnectFailed, _) => {
+                    "Could not reach the provider. Check the endpoint and network."
+                }
+                (rushdino_common::ProviderErrorKind::Timeout, _) => CONNECTION_TEST_TIMED_OUT,
+                (rushdino_common::ProviderErrorKind::StreamError, _) => {
+                    "The provider response was incomplete. Try again."
+                }
+                (rushdino_common::ProviderErrorKind::AccountVerificationRequired, _) => {
+                    "Vercel AI Gateway needs a credit card on file before it serves requests. Add one in your Vercel dashboard, then test again."
+                }
+                (rushdino_common::ProviderErrorKind::FreeTierRestricted, _) => {
+                    "OpenCode free models only work inside OpenCode itself. Pick a paid OpenCode Zen model, then test again."
+                }
+            };
+            (false, message.to_owned(), None)
+        }
+        Ok(Err(_)) => (
+            false,
+            "Connection test failed. Check the profile credentials and provider settings."
+                .to_owned(),
+            None,
+        ),
+        Err(_) => (false, CONNECTION_TEST_TIMED_OUT.to_owned(), None),
+    };
+    crate::provider_connections::record(
+        &config.data_dir,
+        &profile,
+        crate::provider_connections::ConnectionCheck {
+            connected: ok,
+            message: message.clone(),
+            model: model.clone(),
+            checked_at: chrono::Utc::now().timestamp_millis(),
+        },
+    )
+    .await;
+    Ok(Json(TestConnectionResponse {
+        ok,
+        message,
+        remote_verified: ok,
+        verification: if ok { "verified" } else { "failed" }.to_owned(),
+        model,
     }))
 }
 
@@ -425,7 +737,6 @@ pub(crate) fn load_profile_catalog(
             name: "OpenAI".to_owned(),
             provider_kind: Provider::OpenAI,
             auth_method: AuthMethod::ApiKey,
-            default_model: config.openai.model.clone(),
             base_url: None,
         };
         let defaults = rushdino_providers::catalog::get_static_models_for_auth(
@@ -440,7 +751,6 @@ pub(crate) fn load_profile_catalog(
             name: "Anthropic".to_owned(),
             provider_kind: Provider::Anthropic,
             auth_method: AuthMethod::ApiKey,
-            default_model: config.anthropic.model.clone(),
             base_url: None,
         };
         let defaults = rushdino_providers::catalog::get_static_models_for_auth(
@@ -455,7 +765,6 @@ pub(crate) fn load_profile_catalog(
             name: "Ollama".to_owned(),
             provider_kind: Provider::Ollama,
             auth_method: AuthMethod::None,
-            default_model: config.ollama.model.clone(),
             base_url: Some(config.ollama.base_url.clone()),
         };
         let defaults = rushdino_providers::catalog::get_static_models_for_auth(
@@ -472,19 +781,27 @@ pub(crate) fn load_profile_catalog(
         .cloned()
         .ok_or_else(|| AppError::Validation(format!("Profile not found: {}", profile_id)))?;
 
-    let defaults = rushdino_providers::catalog::get_static_models_for_auth(
-        profile.provider_kind.clone(),
-        &profile.auth_method,
-    );
+    let defaults = if profile.provider_kind == Provider::OpenRouter {
+        crate::openrouter_catalog::cached_models(&config.data_dir, &profile)
+    } else if profile.provider_kind == Provider::OpenCode {
+        crate::opencode_catalog::cached_models(&config.data_dir, &profile)
+    } else if profile.provider_kind == Provider::Vercel {
+        crate::vercel_catalog::cached_models(&config.data_dir, &profile)
+    } else {
+        rushdino_providers::catalog::get_static_models_for_auth(
+            profile.provider_kind.clone(),
+            &profile.auth_method,
+        )
+    };
 
     Ok((profile, defaults))
 }
 
-fn catalog_response(models: Vec<ModelInfo>) -> Response {
+fn catalog_response(models: Vec<ModelInfo>, source: &'static str) -> Response {
     let mut response = Json(models).into_response();
     response.headers_mut().insert(
         MODEL_SOURCE_HEADER.clone(),
-        HeaderValue::from_static("static_catalog"),
+        HeaderValue::from_static(source),
     );
     response.headers_mut().insert(
         REMOTE_VERIFIED_HEADER.clone(),
@@ -515,76 +832,66 @@ mod tests {
             name: "Test".to_owned(),
             provider_kind,
             auth_method,
-            default_model: "gpt-5.3-codex".to_owned(),
             base_url: None,
         }
     }
 
     #[test]
-    fn oauth_connect_supports_openai_oauth_profiles() {
-        assert!(profile_supports_oauth_connect(&profile(
-            Provider::OpenAI,
-            AuthMethod::OAuth,
-        )));
+    fn oauth_connect_is_offered_only_for_oauth_profiles() {
+        for (provider, auth, supported) in [
+            (Provider::OpenAI, AuthMethod::OAuth, true),
+            (Provider::Anthropic, AuthMethod::OAuth, true),
+            (Provider::OpenAI, AuthMethod::ApiKey, false),
+        ] {
+            let label = format!("{provider:?} {auth:?}");
+            assert_eq!(
+                profile_supports_oauth_connect(&profile(provider, auth)),
+                supported,
+                "{label}"
+            );
+        }
     }
 
     #[test]
-    fn oauth_connect_rejects_non_oauth_profiles() {
-        assert!(!profile_supports_oauth_connect(&profile(
-            Provider::OpenAI,
-            AuthMethod::ApiKey,
-        )));
-    }
-
-    #[test]
-    fn oauth_connect_supports_anthropic_oauth_profiles() {
-        assert!(profile_supports_oauth_connect(&profile(
-            Provider::Anthropic,
-            AuthMethod::OAuth,
-        )));
-    }
-
-    #[test]
-    fn create_profile_requires_api_key_for_api_key_auth() {
-        let err = validate_create_profile_request(&CreateProfileRequest {
-            name: "OpenAI".to_owned(),
-            provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
-            default_model: "gpt-5.4".to_owned(),
-            base_url: None,
-            api_key: None,
-        })
-        .expect_err("missing API key should be rejected");
-
-        assert!(matches!(err, AppError::Validation(_)));
-    }
-
-    #[test]
-    fn create_profile_allows_oauth_without_api_key() {
-        validate_create_profile_request(&CreateProfileRequest {
-            name: "OpenAI OAuth".to_owned(),
-            provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::OAuth,
-            default_model: "gpt-5.4".to_owned(),
-            base_url: None,
-            api_key: None,
-        })
-        .expect("OAuth profiles should not require an API key");
-    }
-
-    #[test]
-    fn create_profile_rejects_oauth_for_ollama() {
-        let err = validate_create_profile_request(&CreateProfileRequest {
-            name: "Ollama".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::OAuth,
-            default_model: "llama3.2".to_owned(),
-            base_url: Some("http://localhost:11434".to_owned()),
-            api_key: None,
-        })
-        .expect_err("Ollama should not accept OAuth");
-
-        assert!(matches!(err, AppError::Validation(_)));
+    fn create_profile_requires_an_api_key_only_for_api_key_auth() {
+        for (case, provider_kind, auth_method, base_url, valid) in [
+            (
+                "API-key auth without a key",
+                Provider::OpenAI,
+                AuthMethod::ApiKey,
+                None,
+                false,
+            ),
+            (
+                "OAuth without a key",
+                Provider::OpenAI,
+                AuthMethod::OAuth,
+                None,
+                true,
+            ),
+            (
+                "OAuth for Ollama",
+                Provider::Ollama,
+                AuthMethod::OAuth,
+                Some("http://localhost:11434".to_owned()),
+                false,
+            ),
+        ] {
+            let result = validate_create_profile_request(&CreateProfileRequest {
+                name: case.to_owned(),
+                provider_kind,
+                auth_method,
+                base_url,
+                api_key: None,
+            });
+            match result {
+                Ok(()) => assert!(valid, "{case}: accepted"),
+                Err(err) => {
+                    assert!(!valid, "{case}: rejected with {err}");
+                    assert!(matches!(err, AppError::Validation(_)), "{case}: {err}");
+                }
+            }
+        }
     }
 
     #[tokio::test]

@@ -1,0 +1,363 @@
+//! A Workflow bound to Specs is admitted only when it covers every criterion of
+//! the approved revision. Production `build_app_with_state`, real migrations,
+//! HMAC, a recorded LLM at the HTTP seam for the PM, and schema 4 script
+//! Workflows. Evidence goes to `$CARGO_TARGET_TMPDIR/project_workflow_specs/`.
+//!
+//! Failure modes this guards:
+//! - a Workflow leaves a Spec criterion uncovered and not marked out of scope;
+//! - a Workflow binds a stale or unknown revision, or covers a criterion the
+//!   revision does not have;
+//! - a Workflow created for a Project loses its Project attribution;
+//! - a covering Workflow is refused or does not run to completion;
+//! - a scheduled run keeps binding the revision its template was admitted on,
+//!   is not attributed to the Project, or does not finish;
+//! - a scheduled run whose Spec gained an uncovered criterion starts anyway,
+//!   or fails without naming the criterion;
+//! - a scheduled run fails because its Spec dropped a criterion the source
+//!   Workflow covers or marks out of scope.
+use crate::support::{
+    spec_flow::{approve, create_workflow, graph, start, wait_terminal, Evidence, LOGIN},
+    tool_llm::ToolHarness,
+    two_part_workflow::{enable_scripts, script_graph, script_node},
+};
+
+use reqwest::{Method, StatusCode};
+use serde_json::{json, Value};
+
+async fn run_workflow(h: &ToolHarness, conversation: &str, specs: Value) -> Value {
+    let id = create_workflow(h, conversation, specs).await;
+    start(h, &id).await;
+    wait_terminal(h, &id).await
+}
+
+/// Creates a Workflow bound to `project` through the route `rushdino workflow create` calls.
+async fn create(h: &ToolHarness, project: &str, graph: Value) -> (StatusCode, Value) {
+    h.api
+        .call(
+            Method::POST,
+            "/api/workflows",
+            Some(json!({
+                "commandId": format!("create-{}", uuid::Uuid::new_v4()),
+                "expectedVersion": 0,
+                "projectId": project,
+                "graph": graph,
+            })),
+        )
+        .await
+}
+
+fn unscoped_graph() -> Value {
+    script_graph(
+        "Prepare a short project note",
+        &["The note is written"],
+        vec![script_node("note", &[], "The note.", 60)],
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_operator_binds_a_workflow_to_an_explicit_project() {
+    let mut evidence = Evidence(Vec::new());
+    let home = tempfile::tempdir().expect("home");
+    let h = ToolHarness::start(home.path(), enable_scripts).await;
+    let (project, conversation) = h.create_project("Bound from Main").await;
+    approve(&h, &project, &conversation, LOGIN).await;
+    let graph = graph(json!([{
+        "slug": "login",
+        "revision": 1,
+        "outOfScope": ["AC-3"]
+    }]));
+    let (status, created) = create(&h, &project, graph.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let workflow_id = created["workflowId"].as_str().expect("created workflow id");
+    assert_eq!(created["projectId"], project);
+    evidence.record("created", created.clone());
+
+    let invalid_graph = crate::support::spec_flow::graph(json!([{
+        "slug": "login",
+        "revision": 2,
+        "outOfScope": ["AC-3"]
+    }]));
+    let (status, refused) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/workflows/{workflow_id}/commands"),
+            Some(json!({
+                "action": "revise",
+                "commandId": "invalid-spec-revision",
+                "expectedVersion": 1,
+                "graph": invalid_graph
+            })),
+        )
+        .await;
+    evidence.record("invalid_revision", refused.clone());
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let unchanged = h.api.get(&format!("/api/workflows/{workflow_id}")).await;
+    assert_eq!(unchanged["workflowVersion"], 1, "{unchanged}");
+
+    let (status, revised) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/workflows/{workflow_id}/commands"),
+            Some(json!({
+                "action": "revise",
+                "commandId": "valid-spec-revision",
+                "expectedVersion": 1,
+                "graph": graph
+            })),
+        )
+        .await;
+    evidence.record("valid_revision", revised.clone());
+    assert_eq!(status, StatusCode::OK, "{revised}");
+    assert_eq!(revised["workflowVersion"], 2, "{revised}");
+
+    let listed = h
+        .api
+        .get(&format!("/api/projects/{project}/workflows"))
+        .await;
+    evidence.record("project_workflows", listed.clone());
+    assert!(
+        listed["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["workflowId"] == workflow_id)),
+        "{listed}"
+    );
+    let detail = h.api.get(&format!("/api/workflows/{workflow_id}")).await;
+    evidence.record("workflow_detail", detail.clone());
+    assert_eq!(detail["workflowId"], workflow_id);
+    let binding: (String, Option<String>) =
+        sqlx::query_as("SELECT project_id, agent_id FROM work_project_context WHERE work_id=?")
+            .bind(workflow_id)
+            .fetch_one(h.state.pool().as_ref())
+            .await
+            .expect("canonical Project binding");
+    assert_eq!(binding, (project, None));
+
+    evidence.write(
+        "project_workflow_explicit_binding",
+        "project_workflow_specs::the_operator_binds_a_workflow_to_an_explicit_project",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn refused_project_binding_does_not_create_orphan_workflows() {
+    let mut evidence = Evidence(Vec::new());
+    let home = tempfile::tempdir().expect("home");
+    let h = ToolHarness::start(home.path(), enable_scripts).await;
+    let (project_a, _) = h.create_project("Alpha").await;
+    let graph = unscoped_graph();
+
+    let (_, unknown) = create(&h, "missing-project", graph).await;
+    let unknown = unknown.to_string();
+    evidence.record("unknown_project", json!(unknown));
+    assert!(unknown.contains("Project not found"), "{unknown}");
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM works")
+        .fetch_one(h.state.pool().as_ref())
+        .await
+        .expect("Workflow count");
+    evidence.record("work_count", json!(count));
+    assert_eq!(count, 0, "refused requests must not persist orphan work");
+    let workflows = h
+        .api
+        .get(&format!("/api/projects/{project_a}/workflows"))
+        .await;
+    assert_eq!(workflows["items"].as_array().map(Vec::len), Some(0));
+
+    evidence.write(
+        "project_workflow_refused_binding",
+        "project_workflow_specs::refused_project_binding_does_not_create_orphan_workflows",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn plans_cover_their_specs_and_run() {
+    let mut evidence = Evidence(Vec::new());
+    let home = tempfile::tempdir().expect("home");
+    let h = ToolHarness::start(home.path(), enable_scripts).await;
+    let (a, conv_a) = h.create_project("Alpha").await;
+
+    approve(&h, &a, &conv_a, LOGIN).await;
+
+    // Admission refuses a Workflow that does not match the approved revision.
+    for (case, specs, expected) in [
+        (
+            "uncovered",
+            json!([{"slug": "login", "revision": 1}]),
+            "AC-3 covered by no node",
+        ),
+        (
+            "stale",
+            json!([{"slug": "login", "revision": 2}]),
+            "approved at r1, not r2",
+        ),
+        (
+            "unknown_criterion",
+            json!([{"slug": "login", "revision": 1, "outOfScope": ["AC-3", "AC-9"]}]),
+            "has no AC-9",
+        ),
+        (
+            "unknown_spec",
+            json!([{"slug": "billing", "revision": 1}]),
+            "spec_cover_invalid",
+        ),
+    ] {
+        let (_, refused) = create(&h, &a, graph(specs)).await;
+        let refused = refused.to_string();
+        evidence.record(&format!("refused.{case}"), json!(refused));
+        assert!(refused.contains(expected), "{case}: {refused}");
+    }
+    let workflows = h.api.get(&format!("/api/projects/{a}/workflows")).await;
+    assert_eq!(
+        workflows["items"].as_array().map(Vec::len),
+        Some(0),
+        "{workflows}"
+    );
+
+    // A Workflow covering every in-scope criterion is admitted and runs.
+    let bound = json!([{"slug": "login", "revision": 1, "outOfScope": ["AC-3"]}]);
+    let workflow = run_workflow(&h, &conv_a, bound).await;
+    evidence.record("verified", workflow.clone());
+    assert_eq!(workflow["state"], "completed", "{workflow}");
+    assert_eq!(workflow["graph"]["specs"][0]["revision"], 1, "{workflow}");
+    let workflows = h.api.get(&format!("/api/projects/{a}/workflows")).await;
+    assert_eq!(
+        workflows["items"].as_array().map(Vec::len),
+        Some(1),
+        "{workflows}"
+    );
+
+    evidence.write(
+        "project_workflow_specs",
+        "project_workflow_specs::plans_cover_their_specs_and_verify_them",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn scheduled_runs_bind_the_current_revision() {
+    let mut evidence = Evidence(Vec::new());
+    let home = tempfile::tempdir().expect("home");
+    let h = ToolHarness::start(home.path(), enable_scripts).await;
+    let (a, conv_a) = h.create_project("Alpha").await;
+    approve(&h, &a, &conv_a, LOGIN).await;
+
+    let template = create_workflow(
+        &h,
+        &conv_a,
+        json!([{"slug": "login", "revision": 1, "outOfScope": ["AC-3"]}]),
+    )
+    .await;
+    let template_context: (String, Option<String>) =
+        sqlx::query_as("SELECT project_id, agent_id FROM work_project_context WHERE work_id = ?")
+            .bind(&template)
+            .fetch_one(h.state.pool().as_ref())
+            .await
+            .expect("template Project context");
+    assert_eq!(template_context, (a.clone(), None));
+    let mut jobs = Vec::new();
+    for name in [
+        "nightly login check",
+        "weekly login check",
+        "monthly login check",
+    ] {
+        let job = h
+            .api
+            .post(
+                "/api/cron",
+                json!({
+                    "name": name,
+                    "schedule": {"kind": "at", "run_at": "2099-01-01T00:00:00Z"},
+                    "target": {"kind": "workflow_run", "workflow_id": template},
+                }),
+            )
+            .await;
+        jobs.push(job["id"].as_str().expect("cron job id").to_owned());
+    }
+    let (job, later, last) = (&jobs[0], &jobs[1], &jobs[2]);
+
+    // r2 rewords a criterion under the same ids: the copy binds r2 and runs.
+    approve(&h, &a, &conv_a, &LOGIN.replace("30 minutes", "15 minutes")).await;
+    let (status, run) = h
+        .api
+        .call(Method::POST, &format!("/api/cron/{job}/run"), None)
+        .await;
+    evidence.record("rebound.run", run.clone());
+    assert_eq!(status, StatusCode::OK, "{run}");
+    let scheduled = run["workflowId"]
+        .as_str()
+        .expect("scheduled workflow")
+        .to_owned();
+    let scheduled_context: (String, Option<String>) =
+        sqlx::query_as("SELECT project_id, agent_id FROM work_project_context WHERE work_id = ?")
+            .bind(&scheduled)
+            .fetch_one(h.state.pool().as_ref())
+            .await
+            .expect("scheduled Workflow Project context");
+    assert_eq!(scheduled_context, (a.clone(), None));
+    let detail = h.api.get(&format!("/api/workflows/{scheduled}")).await;
+    evidence.record("rebound.workflow", detail["graph"]["specs"].clone());
+    assert_eq!(detail["graph"]["specs"][0]["revision"], 2, "{detail}");
+    let workflows = h.api.get(&format!("/api/projects/{a}/workflows")).await;
+    assert!(
+        workflows["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|p| p["workflowId"] == scheduled.as_str())),
+        "{workflows}"
+    );
+    let finished = wait_terminal(&h, &scheduled).await;
+    evidence.record("rebound.finished", finished["state"].clone());
+    assert_eq!(finished["state"], "completed", "{finished}");
+
+    // r3 adds a criterion the source Workflow does not cover: the run fails naming it.
+    approve(
+        &h,
+        &a,
+        &conv_a,
+        &format!("{LOGIN}- AC-4: unlocks are audited.\n"),
+    )
+    .await;
+    let (status, refused) = h
+        .api
+        .call(Method::POST, &format!("/api/cron/{later}/run"), None)
+        .await;
+    evidence.record("uncovered.run", refused.clone());
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(refused.to_string().contains("AC-4"), "{refused}");
+    let runs = h.api.get(&format!("/api/cron/{later}/runs")).await;
+    evidence.record("uncovered.runs", runs.clone());
+    let latest = runs["items"][0].clone();
+    assert_eq!(latest["status"], "error", "{runs}");
+    assert!(
+        latest["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("AC-4") && e.contains(&template)),
+        "{runs}"
+    );
+
+    // r4 drops AC-3 and AC-4: references to them fall away and the run starts.
+    let dropped = LOGIN.replace("- AC-3: lockouts are audited.\n", "");
+    approve(&h, &a, &conv_a, &dropped).await;
+    let (status, run) = h
+        .api
+        .call(Method::POST, &format!("/api/cron/{last}/run"), None)
+        .await;
+    evidence.record("dropped.run", run.clone());
+    assert_eq!(status, StatusCode::OK, "{run}");
+    let dropped_plan = run["workflowId"]
+        .as_str()
+        .expect("scheduled workflow")
+        .to_owned();
+    let detail = h.api.get(&format!("/api/workflows/{dropped_plan}")).await;
+    evidence.record("dropped.workflow", detail["graph"]["specs"].clone());
+    assert_eq!(detail["graph"]["specs"][0]["revision"], 4, "{detail}");
+    assert!(
+        detail["graph"]["specs"][0]["outOfScope"].is_null(),
+        "{detail}"
+    );
+
+    evidence.write(
+        "project_workflow_specs_scheduled",
+        "project_workflow_specs::scheduled_runs_bind_the_current_revision",
+    );
+}

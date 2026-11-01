@@ -27,3 +27,4 @@ pub fn detect() -> Result<Box<dyn ServiceManager>> {
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod systemd_unit;

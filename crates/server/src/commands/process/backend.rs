@@ -9,9 +9,9 @@ use std::{
 };
 
 use rushdino_common::config::ProcessConfig;
+use rushdino_common::digest::sha256_hex;
 use rushdino_supervisor::protocol::{self, PROTOCOL};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 const READY: Duration = Duration::from_secs(5);
 const CALL: Duration = Duration::from_secs(15);
@@ -20,6 +20,8 @@ const CALL: Duration = Duration::from_secs(15);
 struct Helper {
     path: PathBuf,
     sha256: String,
+    /// The confinement the helper must name in every hello.
+    policy: &'static str,
 }
 
 pub(crate) struct Supervisor {
@@ -61,9 +63,7 @@ pub struct Backend {
 }
 
 fn sha256_file(path: &Path) -> Option<String> {
-    std::fs::read(path)
-        .ok()
-        .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+    std::fs::read(path).ok().map(sha256_hex)
 }
 
 fn qualified_host() -> Result<(), String> {
@@ -86,11 +86,7 @@ fn qualified_host() -> Result<(), String> {
     Ok(())
 }
 
-fn verify_helper(config: &ProcessConfig) -> Result<Helper, String> {
-    if !config.enabled {
-        return Err("process execution is disabled".into());
-    }
-    qualified_host()?;
+fn helper_path(config: &ProcessConfig) -> Result<PathBuf, String> {
     let path = match &config.supervisor_path {
         Some(path) => path.clone(),
         None => std::env::current_exe()
@@ -100,9 +96,23 @@ fn verify_helper(config: &ProcessConfig) -> Result<Helper, String> {
     if !path.is_absolute() {
         return Err("the Supervisor path must be absolute".into());
     }
-    let path = path
-        .canonicalize()
-        .map_err(|_| "the Supervisor helper is missing".to_owned())?;
+    path.canonicalize()
+        .map_err(|_| "the Supervisor helper is missing".to_owned())
+}
+
+fn verify_helper(config: &ProcessConfig) -> Result<Helper, String> {
+    if !config.enabled {
+        return Err("process execution is disabled".into());
+    }
+    let host = qualified_host();
+    #[cfg(all(feature = "test-backend", target_os = "linux"))]
+    if host.is_err() {
+        if let Some(helper) = test_helper(config) {
+            return Ok(helper);
+        }
+    }
+    host?;
+    let path = helper_path(config)?;
     let signed = std::process::Command::new("/usr/bin/codesign")
         .args(["--verify", "--strict"])
         .arg(&path)
@@ -112,7 +122,35 @@ fn verify_helper(config: &ProcessConfig) -> Result<Helper, String> {
         return Err("the Supervisor helper fails code signature verification".into());
     }
     let sha256 = sha256_file(&path).ok_or("the Supervisor helper is unreadable")?;
-    Ok(Helper { path, sha256 })
+    Ok(Helper {
+        path,
+        sha256,
+        policy: rushdino_supervisor::SEATBELT_LABEL,
+    })
+}
+
+/// The unconfined test helper (ADR 0062), only in test builds on Linux and
+/// only when the configured helper describes itself as that backend.
+#[cfg(all(feature = "test-backend", target_os = "linux"))]
+fn test_helper(config: &ProcessConfig) -> Option<Helper> {
+    let path = helper_path(config).ok()?;
+    let described = std::process::Command::new(&path)
+        .arg("describe-backend")
+        .env_clear()
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let name = String::from_utf8_lossy(&described.stdout);
+    if !described.status.success() || name.trim() != rushdino_supervisor::UNCONFINED_TEST {
+        return None;
+    }
+    tracing::warn!(path = %path.display(), "process backend is the unconfined test helper");
+    let sha256 = sha256_file(&path)?;
+    Some(Helper {
+        path,
+        sha256,
+        policy: rushdino_supervisor::UNCONFINED_TEST,
+    })
 }
 
 impl Backend {
@@ -137,6 +175,13 @@ impl Backend {
         self.helper.is_ok()
     }
 
+    /// The confinement executions run under, as receipts name it.
+    pub(crate) fn policy(&self) -> &'static str {
+        self.helper
+            .as_ref()
+            .map_or(rushdino_supervisor::SEATBELT_LABEL, |h| h.policy)
+    }
+
     pub(crate) fn helper_sha256(&self) -> Option<&str> {
         self.helper.as_ref().ok().map(|h| h.sha256.as_str())
     }
@@ -155,7 +200,7 @@ impl Backend {
     }
 
     pub(crate) fn supervisor_home(&self, task_id: &str) -> PathBuf {
-        let digest = format!("{:x}", Sha256::digest(task_id.as_bytes()));
+        let digest = sha256_hex(task_id);
         self.supervisor_root().join(&digest[..16])
     }
 
@@ -230,11 +275,20 @@ impl Backend {
         if reply["helper_sha256"] != helper.sha256.as_str() {
             return Err("the running Supervisor is not the verified helper".into());
         }
+        if reply["backend"] != helper.policy {
+            return Err("the running Supervisor provides another confinement".into());
+        }
         *supervisor
             .hello
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = reply;
         Ok(())
+    }
+
+    /// One request to the Supervisor serving `task_id`, started on first use.
+    pub(crate) async fn call_task(&self, task_id: &str, body: Value) -> Result<Value, String> {
+        let supervisor = self.supervisor(task_id).await?;
+        self.request(&supervisor, body).await
     }
 
     pub(crate) async fn request(
@@ -305,3 +359,7 @@ fn prepare_home(home: &Path) -> Result<Vec<u8>, String> {
     std::io::Write::write_all(&mut file, &key).map_err(|e| e.to_string())?;
     Ok(key)
 }
+
+#[cfg(test)]
+#[path = "backend_tests.rs"]
+mod tests;

@@ -14,7 +14,7 @@ use crate::state::AppState;
 pub struct TraceListParams {
     pub status: Option<String>,
     pub conversation_id: Option<String>,
-    pub plan_id: Option<String>,
+    pub workflow_id: Option<String>,
     pub agent_id: Option<String>,
     pub cron_job_id: Option<String>,
     pub from: Option<String>,
@@ -51,7 +51,7 @@ pub async fn list_traces(
         &TraceListFilter {
             status: params.status,
             conversation_id: params.conversation_id,
-            plan_id: params.plan_id,
+            workflow_id: params.workflow_id,
             agent_id: params.agent_id,
             cron_job_id: params.cron_job_id,
             from: params.from,

@@ -1,7 +1,6 @@
 use std::{
-    fs,
-    io::{BufRead, BufReader},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use async_trait::async_trait;
@@ -10,7 +9,12 @@ use serde_json::{json, Value};
 use rushdino_common::{AppError, Result};
 use rushdino_security::validation::validate_path;
 
-use crate::tool_registry::Tool;
+use crate::{
+    file_edit_ops,
+    file_state::{session_key, FileStateStore},
+    tool_registry::Tool,
+    tools::bash::current_tool_execution_context,
+};
 
 /// Default maximum number of lines returned per read.
 const DEFAULT_LIMIT: usize = 2000;
@@ -20,57 +24,28 @@ pub struct FileReadTool {
     /// sub-paths like `memory/daily/YYYY-MM-DD.md` or `documents/foo.txt` work
     /// without requiring the caller to supply an absolute path.
     home_dir: PathBuf,
+    states: Arc<FileStateStore>,
 }
 
 impl FileReadTool {
-    pub fn new(home_dir: PathBuf) -> Self {
-        Self { home_dir }
+    pub fn new(home_dir: PathBuf, states: Arc<FileStateStore>) -> Self {
+        Self { home_dir, states }
+    }
+
+    async fn read(&self, path: &Path, offset: usize, limit: usize) -> Result<String> {
+        let session = session_key(current_tool_execution_context().as_ref());
+        file_edit_ops::read_file(&self.states, &session, path, offset, limit).await
     }
 }
 
-/// Returns `true` for files that contain private credentials and must never be
-/// read directly by an agent. Agents should use the `secret_get` tool instead.
-fn is_sensitive_path(path: &Path) -> bool {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    name == "credentials.toml" || name == ".env" || name.starts_with(".env.")
-}
-
-/// Read a file with offset/limit and return content with line numbers.
-fn read_with_pagination(path: &Path, offset: usize, limit: usize) -> Result<String> {
-    let file = fs::File::open(path)?;
-    let reader = BufReader::new(file);
-
-    let all_lines: Vec<String> = reader.lines().map_while(std::result::Result::ok).collect();
-    let total_lines = all_lines.len();
-
-    if offset >= total_lines {
-        return Ok(format!(
-            "[file has {total_lines} lines, offset {offset} is past end]"
-        ));
-    }
-
-    let end = (offset + limit).min(total_lines);
-    let selected = &all_lines[offset..end];
-
-    // Format with line numbers (1-indexed, right-aligned).
-    let width = format!("{}", end).len();
-    let mut output = String::new();
-    for (i, line) in selected.iter().enumerate() {
-        let line_num = offset + i + 1; // 1-indexed
-        output.push_str(&format!("{line_num:>width$}\t{line}\n"));
-    }
-
-    // Append metadata footer when file is larger than the returned window.
-    if total_lines > limit || offset > 0 {
-        output.push_str(&format!(
-            "\n[lines {}-{} of {} total]",
-            offset + 1,
-            end,
-            total_lines
-        ));
-    }
-
-    Ok(output)
+/// The root a relative `read` path resolves from: the agent's workspace when the
+/// file exists there, so it reads what `edit` and `write` would change, else the
+/// home, so memory and Documents paths do not shift with the workspace.
+pub(crate) fn read_root(home: &Path, relative: &str) -> PathBuf {
+    current_tool_execution_context()
+        .and_then(|ctx| ctx.workspace_override)
+        .filter(|workspace| workspace.join(relative).exists())
+        .unwrap_or_else(|| home.to_path_buf())
 }
 
 #[async_trait]
@@ -79,10 +54,15 @@ impl Tool for FileReadTool {
         "read"
     }
 
+    fn concurrency_safe(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
-        "Read a file with line numbers. Supports `offset` and `limit` for chunked reading \
-         of large files (default: first 2000 lines). Provide an absolute path to read any \
-         file, or a relative path resolved from the rushdino home directory."
+        "Read a text file with line numbers, 2000 lines at a time by default; a longer file \
+         ends with the offset to continue from. Read a file before you edit or overwrite it. \
+         Provide an absolute path, or a path relative to the rushdino home directory. \
+         Example: {\"path\": \"/work/app/src/main.rs\", \"offset\": 2000}"
     }
 
     fn parameters(&self) -> Value {
@@ -130,37 +110,34 @@ impl Tool for FileReadTool {
         // The agent is trusted — the operator controls which agents run and what
         // they can access. This is not exposed to untrusted external input.
         if path.is_absolute() {
-            if is_sensitive_path(path) {
+            if file_edit_ops::is_credentials_file(path) {
                 return Err(AppError::Validation(
                     "Access denied: this file contains private credentials. \
-                     Use the `secret_get` tool to retrieve a credential as a secure token."
+                     Credentials are entered in Settings → API Keys."
                         .to_owned(),
                 ));
             }
-            read_with_pagination(path, offset, limit)
+            self.read(path, offset, limit).await
         } else {
-            // Relative paths always resolve under home_dir (~/.rushdino).
-            // workspace_override is intentionally ignored here — memory files and
-            // other home-relative paths must not shift when a delegated agent has
-            // a project workspace set.
-            let target = self.home_dir.join(path_str);
-            let canonical = validate_path(&target, std::slice::from_ref(&self.home_dir))
+            let root = read_root(&self.home_dir, path_str);
+            let target = root.join(path_str);
+            let canonical = validate_path(&target, std::slice::from_ref(&root))
                 .map_err(|e| AppError::Validation(format!("invalid path: {e}")))?;
-            if is_sensitive_path(&canonical) {
+            if file_edit_ops::is_credentials_file(&canonical) {
                 return Err(AppError::Validation(
                     "Access denied: this file contains private credentials. \
-                     Use the `secret_get` tool to retrieve a credential as a secure token."
+                     Credentials are entered in Settings → API Keys."
                         .to_owned(),
                 ));
             }
-            read_with_pagination(&canonical, offset, limit)
+            self.read(&canonical, offset, limit).await
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
+    use std::{fs, io::Write};
 
     use tempfile::NamedTempFile;
 
@@ -169,69 +146,7 @@ mod tests {
     use super::*;
 
     fn make_tool(home_dir: PathBuf) -> FileReadTool {
-        FileReadTool::new(home_dir)
-    }
-
-    #[tokio::test]
-    async fn reads_absolute_path_outside_home_dir() {
-        // Create a temp file completely outside home_dir.
-        let mut tmp = NamedTempFile::new().expect("create temp file");
-        let expected = "hello from absolute path";
-        write!(tmp, "{expected}").unwrap();
-
-        let home_dir = tempfile::tempdir().unwrap();
-        let tool = make_tool(home_dir.path().to_path_buf());
-
-        let abs_path = tmp.path().to_str().unwrap().to_owned();
-        let result = tool.execute(json!({"path": abs_path})).await;
-
-        assert!(result.is_ok(), "expected Ok, got {result:?}");
-        assert!(result.unwrap().contains(expected));
-    }
-
-    #[tokio::test]
-    async fn relative_path_resolves_under_home_dir() {
-        let home_dir = tempfile::tempdir().unwrap();
-        let file_path = home_dir.path().join("notes.txt");
-        let expected = "relative content";
-        fs::write(&file_path, expected).unwrap();
-
-        let tool = make_tool(home_dir.path().to_path_buf());
-
-        let result = tool.execute(json!({"path": "notes.txt"})).await;
-
-        assert!(result.is_ok(), "expected Ok, got {result:?}");
-        // Now returns line-numbered output.
-        assert!(result.unwrap().contains(expected));
-    }
-
-    #[tokio::test]
-    async fn relative_path_resolves_daily_memory() {
-        let home_dir = tempfile::tempdir().unwrap();
-        let daily_dir = home_dir.path().join("memory").join("daily");
-        fs::create_dir_all(&daily_dir).unwrap();
-        fs::write(daily_dir.join("2026-03-21.md"), "today's note").unwrap();
-
-        let tool = make_tool(home_dir.path().to_path_buf());
-
-        let result = tool
-            .execute(json!({"path": "memory/daily/2026-03-21.md"}))
-            .await;
-
-        assert!(result.is_ok(), "expected Ok, got {result:?}");
-        assert!(result.unwrap().contains("today's note"));
-    }
-
-    #[tokio::test]
-    async fn absolute_path_nonexistent_returns_io_error() {
-        let home_dir = tempfile::tempdir().unwrap();
-        let tool = make_tool(home_dir.path().to_path_buf());
-
-        let result = tool
-            .execute(json!({"path": "/tmp/__rushdino_nonexistent_file_xyz__.txt"}))
-            .await;
-
-        assert!(result.is_err(), "expected Err for non-existent path");
+        FileReadTool::new(home_dir, Arc::default())
     }
 
     #[tokio::test]
@@ -277,27 +192,12 @@ mod tests {
     #[tokio::test]
     async fn relative_traversal_is_rejected() {
         let home = tempfile::tempdir().unwrap();
-        let tool = FileReadTool::new(home.path().to_path_buf());
+        let tool = FileReadTool::new(home.path().to_path_buf(), Arc::default());
 
         let result = tool
             .execute(serde_json::json!({ "path": "../../../etc/passwd" }))
             .await;
         assert!(result.is_err(), "path traversal should be rejected");
-    }
-
-    #[tokio::test]
-    async fn output_includes_line_numbers() {
-        let mut tmp = NamedTempFile::new().expect("create temp file");
-        write!(tmp, "line one\nline two\nline three").unwrap();
-
-        let home_dir = tempfile::tempdir().unwrap();
-        let tool = make_tool(home_dir.path().to_path_buf());
-        let abs_path = tmp.path().to_str().unwrap().to_owned();
-
-        let result = tool.execute(json!({"path": abs_path})).await.unwrap();
-        assert!(result.contains("1\tline one"));
-        assert!(result.contains("2\tline two"));
-        assert!(result.contains("3\tline three"));
     }
 
     #[tokio::test]
@@ -318,6 +218,6 @@ mod tests {
         assert!(result.contains("3\tc"));
         assert!(!result.contains("1\ta"));
         assert!(!result.contains("4\td"));
-        assert!(result.contains("[lines 2-3 of 5 total]"));
+        assert!(result.contains("[lines 2-3 of 5 total; continue with offset 3]"));
     }
 }

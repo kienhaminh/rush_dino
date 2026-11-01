@@ -1,13 +1,18 @@
 //! Specs: living Documents of a Project, changed only through revisions the
 //! operator approves. The DB owns every revision; the managed folder holds
-//! `specs/<slug>.md` (the approved revision) and `specs/<slug>.draft.md`.
+//! `specs/<slug>.md` (the approved revision), `specs/<slug>.draft.md`, and
+//! `specs/retired/<slug>.md` once the operator retires the Spec.
+mod context;
 pub mod format;
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
 use chrono::Utc;
+use rushdino_common::digest::sha256_hex;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 use rushdino_common::{AppError, Result};
@@ -41,6 +46,7 @@ pub struct SpecSummary {
     pub path: String,
     /// Spec drift occurrences across the Spec's criteria.
     pub drift: i64,
+    pub retired_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -62,6 +68,7 @@ pub struct SpecDetail {
     pub drift: Vec<Drift>,
     /// The approved file differed from its revision and was rewritten.
     pub restored: bool,
+    pub retired_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,10 +98,6 @@ pub struct SpecStore {
 
 const REVISION_COLUMNS: &str = "id, number, base_number, state, content, author, note, \
                                 submitted_at, decided_by, decided_at, created_at";
-
-fn hash(content: &str) -> String {
-    format!("{:x}", Sha256::digest(content.as_bytes()))
-}
 
 fn now() -> String {
     Utc::now().to_rfc3339()
@@ -141,11 +144,19 @@ pub fn protected(home: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(library::canonical(&home.join("projects"))) else {
         return false;
     };
-    let parts: Vec<_> = relative.components().collect();
-    parts.len() >= 4
-        && parts[1].as_os_str() == "library"
-        && parts[2].as_os_str() == "specs"
-        && !path.to_string_lossy().ends_with(".draft.md")
+    let parts: Vec<_> = relative.components().map(|part| part.as_os_str()).collect();
+    parts.len() >= 2
+        && library::names_folder(parts[1], "library")
+        && protected_below_managed(&parts[2..])
+}
+
+/// `parts`, below a managed folder, name a Spec file an agent may not write.
+pub fn protected_below_managed(parts: &[&OsStr]) -> bool {
+    parts.len() >= 2
+        && library::names_folder(parts[0], "specs")
+        && !parts[parts.len() - 1]
+            .to_string_lossy()
+            .ends_with(".draft.md")
 }
 
 impl SpecStore {
@@ -165,20 +176,43 @@ impl SpecStore {
         self.dir(project).join(format!("{slug}.draft.md"))
     }
 
-    async fn spec_row(&self, project: &str, slug: &str) -> Result<Option<(String, String)>> {
-        Ok(
-            sqlx::query_as("SELECT id, title FROM specs WHERE project_id = ? AND slug = ?")
-                .bind(project)
-                .bind(slug)
-                .fetch_optional(&self.pool)
-                .await?,
-        )
+    fn retired_path(&self, project: &str, slug: &str) -> PathBuf {
+        self.dir(project).join("retired").join(format!("{slug}.md"))
     }
 
-    async fn require_spec(&self, project: &str, slug: &str) -> Result<(String, String)> {
+    fn file_path(&self, project: &str, slug: &str, retired: bool) -> PathBuf {
+        if retired {
+            self.retired_path(project, slug)
+        } else {
+            self.approved_path(project, slug)
+        }
+    }
+
+    async fn spec_row(&self, project: &str, slug: &str) -> Result<Option<SpecRow>> {
+        Ok(sqlx::query_as(
+            "SELECT id, title, retired_at FROM specs WHERE project_id = ? AND slug = ?",
+        )
+        .bind(project)
+        .bind(slug)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    async fn require_spec(&self, project: &str, slug: &str) -> Result<SpecRow> {
         self.spec_row(project, slug)
             .await?
             .ok_or_else(|| AppError::NotFound(format!("spec {slug} not found")))
+    }
+
+    /// A Spec that can still change: known and not retired.
+    async fn require_live(&self, project: &str, slug: &str) -> Result<(String, String)> {
+        let (id, title, retired_at) = self.require_spec(project, slug).await?;
+        if retired_at.is_some() {
+            return Err(AppError::Conflict(format!(
+                "spec {slug} is retired; the operator reinstates it before it can change"
+            )));
+        }
+        Ok((id, title))
     }
 
     pub async fn list(&self, project: &str) -> Result<Vec<SpecSummary>> {
@@ -187,7 +221,7 @@ impl SpecStore {
                     (SELECT number FROM spec_revisions WHERE spec_id = s.id AND state = 'approved') AS current, \
                     (SELECT state FROM spec_revisions WHERE spec_id = s.id AND state IN ('draft', 'submitted')) AS open_state, \
                     (SELECT COALESCE(SUM(occurrences), 0) FROM issues WHERE project_id = s.project_id \
-                       AND kind = 'spec_drift' AND key LIKE s.slug || '#%') AS drift \
+                       AND kind = 'spec_drift' AND key LIKE s.slug || '#%') AS drift, s.retired_at \
              FROM specs s WHERE s.project_id = ? ORDER BY s.slug",
         )
         .bind(project)
@@ -197,25 +231,31 @@ impl SpecStore {
             .into_iter()
             .map(|row| {
                 let slug: String = row.get("slug");
+                let retired_at: Option<String> = row.get("retired_at");
                 SpecSummary {
-                    path: self.approved_path(project, &slug).display().to_string(),
+                    path: self
+                        .file_path(project, &slug, retired_at.is_some())
+                        .display()
+                        .to_string(),
                     slug,
                     title: row.get("title"),
                     current: row.get("current"),
                     open_state: row.get("open_state"),
                     drift: row.get("drift"),
+                    retired_at,
                 }
             })
             .collect())
     }
 
-    /// The approved revision of `slug`, if any.
+    /// The approved revision of `slug`, unless it has none or is retired.
     pub async fn approved(&self, project: &str, slug: &str) -> Result<Option<Revision>> {
         let row = sqlx::query(
             "SELECT r.id, r.number, r.base_number, r.state, r.content, r.author, r.note, \
              r.submitted_at, r.decided_by, r.decided_at, r.created_at \
              FROM spec_revisions r JOIN specs s ON s.id = r.spec_id \
-             WHERE s.project_id = ? AND s.slug = ? AND r.state = 'approved'",
+             WHERE s.project_id = ? AND s.slug = ? AND r.state = 'approved' \
+             AND s.retired_at IS NULL",
         )
         .bind(project)
         .bind(slug)
@@ -224,28 +264,11 @@ impl SpecStore {
         Ok(row.as_ref().map(revision))
     }
 
-    /// The content of revision `number` of `slug`.
-    pub async fn revision_number(
-        &self,
-        project: &str,
-        slug: &str,
-        number: u32,
-    ) -> Result<Option<String>> {
-        Ok(sqlx::query_scalar(
-            "SELECT r.content FROM spec_revisions r JOIN specs s ON s.id = r.spec_id \
-             WHERE s.project_id = ? AND s.slug = ? AND r.number = ?",
-        )
-        .bind(project)
-        .bind(slug)
-        .bind(i64::from(number))
-        .fetch_optional(&self.pool)
-        .await?)
-    }
-
     /// Every revision, newest first; the approved file is restored from the
     /// DB when it was changed or removed on disk.
     pub async fn detail(&self, project: &str, slug: &str) -> Result<SpecDetail> {
-        let (id, title) = self.require_spec(project, slug).await?;
+        let (id, title, retired_at) = self.require_spec(project, slug).await?;
+        let file = self.file_path(project, slug, retired_at.is_some());
         let rows = sqlx::query(&format!(
             "SELECT {REVISION_COLUMNS} FROM spec_revisions WHERE spec_id = ? \
              ORDER BY created_at DESC, number DESC"
@@ -263,10 +286,9 @@ impl SpecStore {
         }
         let mut restored = false;
         if let Some(current) = revisions.iter().find(|r| r.state == "approved") {
-            let path = self.approved_path(project, slug);
-            let on_disk = tokio::fs::read_to_string(&path).await.ok();
-            if on_disk.as_deref().map(hash) != Some(hash(&current.content)) {
-                write_file(&path, &current.content).await?;
+            let on_disk = tokio::fs::read_to_string(&file).await.ok();
+            if on_disk.as_deref().map(sha256_hex) != Some(sha256_hex(&current.content)) {
+                write_file(&file, &current.content).await?;
                 tracing::warn!(
                     project,
                     slug,
@@ -299,10 +321,11 @@ impl SpecStore {
         Ok(SpecDetail {
             slug: slug.to_owned(),
             title,
-            path: self.approved_path(project, slug).display().to_string(),
+            path: file.display().to_string(),
             revisions,
             drift,
             restored,
+            retired_at,
         })
     }
 
@@ -317,15 +340,20 @@ impl SpecStore {
     ) -> Result<Revision> {
         validate_slug(slug)?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let spec_id = match sqlx::query_scalar::<_, String>(
-            "SELECT id FROM specs WHERE project_id = ? AND slug = ?",
+        let spec_id = match sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT id, retired_at FROM specs WHERE project_id = ? AND slug = ?",
         )
         .bind(project)
         .bind(slug)
         .fetch_optional(&mut *tx)
         .await?
         {
-            Some(id) => {
+            Some((_, Some(_))) => {
+                return Err(AppError::Conflict(format!(
+                    "spec {slug} is retired; the operator reinstates it before it can change"
+                )))
+            }
+            Some((id, None)) => {
                 if let Some(title) = title {
                     sqlx::query("UPDATE specs SET title = ? WHERE id = ?")
                         .bind(title)
@@ -365,7 +393,7 @@ impl SpecStore {
                      submitted_at = NULL WHERE id = ?",
                 )
                 .bind(content)
-                .bind(hash(content))
+                .bind(sha256_hex(content))
                 .bind(&id)
                 .execute(&mut *tx)
                 .await?;
@@ -387,7 +415,7 @@ impl SpecStore {
                 .bind(&spec_id)
                 .bind(base)
                 .bind(content)
-                .bind(hash(content))
+                .bind(sha256_hex(content))
                 .bind(author)
                 .bind(now())
                 .execute(&mut *tx)
@@ -412,7 +440,7 @@ impl SpecStore {
 
     /// Submits the open draft, as it stands on disk, for the operator's approval.
     pub async fn submit(&self, project: &str, slug: &str) -> Result<Revision> {
-        let (spec_id, _) = self.require_spec(project, slug).await?;
+        let (spec_id, _) = self.require_live(project, slug).await?;
         let id: String = sqlx::query_scalar(
             "SELECT id FROM spec_revisions WHERE spec_id = ? AND state = 'draft'",
         )
@@ -431,46 +459,12 @@ impl SpecStore {
              submitted_at = ?, note = NULL WHERE id = ?",
         )
         .bind(&content)
-        .bind(hash(&content))
+        .bind(sha256_hex(&content))
         .bind(now())
         .bind(&id)
         .execute(&self.pool)
         .await?;
         self.revision(&id).await
-    }
-
-    /// Refuses an approval that would take the Pinned Documents past the cap.
-    async fn check_pinned_cap(
-        &self,
-        project: &str,
-        slug: &str,
-        title: &str,
-        revision_id: &str,
-    ) -> Result<()> {
-        let content: Option<String> =
-            sqlx::query_scalar("SELECT content FROM spec_revisions WHERE id = ?")
-                .bind(revision_id)
-                .fetch_optional(&self.pool)
-                .await?;
-        let Some(content) = content else {
-            return Ok(());
-        };
-        let pins = library::pins::Pins::new(self.pool.clone(), self.home.clone());
-        let mut inputs = pins.inputs(project).await?;
-        let previous = inputs
-            .specs
-            .iter()
-            .position(|spec| spec.slug == slug)
-            .map(|index| inputs.specs.remove(index));
-        inputs.specs.push(library::pins::PinnedSpec {
-            slug: slug.to_owned(),
-            title: title.to_owned(),
-            number: previous.as_ref().map_or(1, |spec| spec.number + 1),
-            previous: previous.map(|spec| spec.content),
-            content,
-        });
-        inputs.specs.sort_by(|a, b| a.slug.cmp(&b.slug));
-        library::pins::check_cap(&library::pins::render(&inputs))
     }
 
     pub async fn decide(
@@ -482,11 +476,13 @@ impl SpecStore {
         note: Option<&str>,
         operator: &str,
     ) -> Result<Revision> {
-        let (spec_id, title) = self.require_spec(project, slug).await?;
-        if decision == Decision::Approve {
-            self.check_pinned_cap(project, slug, &title, revision_id)
-                .await?;
+        let note = note.map(str::trim).filter(|note| !note.is_empty());
+        if decision != Decision::Approve && note.is_none() {
+            return Err(AppError::Validation(
+                "a note is required to request changes or reject".to_owned(),
+            ));
         }
+        let (spec_id, _) = self.require_live(project, slug).await?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let row = sqlx::query(
             "SELECT state, base_number, content FROM spec_revisions WHERE id = ? AND spec_id = ?",
@@ -572,7 +568,81 @@ impl SpecStore {
         tx.commit().await?;
         self.revision(revision_id).await
     }
+
+    /// Retires a Spec whose area is gone: an open draft is rejected with it,
+    /// its approved file moves under `specs/retired/`, and it stops being
+    /// included in new context or bindable. A revision awaiting approval is decided first.
+    pub async fn retire(&self, project: &str, slug: &str, operator: &str) -> Result<SpecDetail> {
+        let (spec_id, _) = self.require_live(project, slug).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let submitted: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM spec_revisions WHERE spec_id = ? AND state = 'submitted')",
+        )
+        .bind(&spec_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if submitted {
+            return Err(AppError::Conflict(format!(
+                "spec {slug} has a revision awaiting approval; decide it before retiring the Spec"
+            )));
+        }
+        let now = now();
+        sqlx::query(
+            "UPDATE spec_revisions SET state = 'rejected', note = 'Spec retired', decided_by = ?, \
+             decided_at = ? WHERE spec_id = ? AND state = 'draft'",
+        )
+        .bind(operator)
+        .bind(&now)
+        .bind(&spec_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE specs SET retired_at = ? WHERE id = ?")
+            .bind(&now)
+            .bind(&spec_id)
+            .execute(&mut *tx)
+            .await?;
+        let content: Option<String> = sqlx::query_scalar(
+            "SELECT content FROM spec_revisions WHERE spec_id = ? AND state = 'approved'",
+        )
+        .bind(&spec_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(content) = &content {
+            write_file(&self.retired_path(project, slug), content).await?;
+        }
+        remove_file(&self.approved_path(project, slug)).await?;
+        remove_file(&self.draft_path(project, slug)).await?;
+        tx.commit().await?;
+        self.detail(project, slug).await
+    }
+
+    /// Returns a retired Spec to binding and future Project context.
+    pub async fn reinstate(&self, project: &str, slug: &str) -> Result<SpecDetail> {
+        let (spec_id, _, retired_at) = self.require_spec(project, slug).await?;
+        if retired_at.is_none() {
+            return Err(AppError::Conflict(format!("spec {slug} is not retired")));
+        }
+        let current: Option<String> = sqlx::query_scalar(
+            "SELECT content FROM spec_revisions WHERE spec_id = ? AND state = 'approved'",
+        )
+        .bind(&spec_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("UPDATE specs SET retired_at = NULL WHERE id = ?")
+            .bind(&spec_id)
+            .execute(&mut *tx)
+            .await?;
+        if let Some(content) = &current {
+            write_file(&self.approved_path(project, slug), content).await?;
+        }
+        remove_file(&self.retired_path(project, slug)).await?;
+        tx.commit().await?;
+        self.detail(project, slug).await
+    }
 }
+
+type SpecRow = (String, String, Option<String>);
 
 async fn write_file(path: &Path, content: &str) -> Result<()> {
     if let Some(parent) = path.parent() {

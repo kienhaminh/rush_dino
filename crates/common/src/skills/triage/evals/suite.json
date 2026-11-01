@@ -3,15 +3,22 @@
   "inputs": [
     {
       "input": "What needs my attention in this Project's incoming requests?",
-      "fixtures": {
-        "library_search": "1. /library/research/inbox.md: 1) Export to PDF please. 2) Login fails with emoji passwords. 3) Dark mode."
-      }
+      "cli": [
+        {
+          "command": "rushdino knowledge search",
+          "stdout": {"project": {"name": "Shop", "documents": [{"path": "research/inbox.md", "snippet": "1) Export to PDF please. 2) Login fails with emoji passwords. 3) Dark mode."}], "facts": []}, "global": {"documents": [], "facts": []}}
+        }
+      ]
     },
     {
       "input": "A user says the login page rejects passwords with emoji. Triage it.",
-      "fixtures": {
-        "library_search": "1. /library/specs/login.md: AC-4: passwords accept any Unicode character."
-      }
+      "cli": [
+        {
+          "command": "rushdino knowledge search",
+          "stdout": {"project": {"name": "Shop", "documents": [{"path": "specs/login.md", "snippet": "AC-4: passwords accept any Unicode character."}], "facts": []}, "global": {"documents": [], "facts": []}},
+          "expect": true
+        }
+      ]
     }
   ]
 }

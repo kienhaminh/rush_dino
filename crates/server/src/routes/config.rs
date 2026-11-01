@@ -5,29 +5,80 @@
 //! GET  /api/credentials   — return CredentialsConfig as JSON
 //! PATCH /api/credentials  — merge JSON patch, skip fields whose value is "***"
 
+use std::sync::Arc;
+
 use axum::{extract::State, Json};
 use serde_json::Value;
 
-use rushdino_common::{AppConfig, AppError, CredentialsConfig, Result};
+use rushdino_common::{config::agent_access, AppConfig, AppError, CredentialsConfig, Result};
 
 use crate::state::AppState;
 
 /// Redaction sentinel — used when the UI sends "***" to mean "unchanged".
 const REDACTED: &str = "***";
 
-/// GET /api/config — return the on-disk AppConfig as JSON.
-pub async fn get_config(State(state): State<AppState>) -> Result<Json<Value>> {
+/// GET /api/config — return the on-disk AppConfig as JSON; Main's token reads it redacted.
+pub async fn get_config(
+    State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
+) -> Result<Json<Value>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
-    let value = serde_json::to_value(&config)
+    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+    config_response(&config, credentials, &agent)
+}
+
+/// The saved config plus two derived `agent` fields: `typesafe_key_set` (including
+/// `TYPESAFE_API_KEY`) and `effective_model_selection`, the selection runs use, which is
+/// `manual` until that key is set. A PATCH that sends them back is ignored. An agent reads it
+/// with secrets redacted (ADR 0064).
+fn config_response(
+    config: &AppConfig,
+    credentials: CredentialsConfig,
+    agent: &crate::routes::RequestCaller,
+) -> Result<Json<Value>> {
+    let credentials = credentials.with_env_fallbacks();
+    let mut value = serde_json::to_value(config)
         .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
+    value["agent"]["typesafe_key_set"] = Value::Bool(credentials.has_typesafe_key());
+    value["agent"]["effective_model_selection"] =
+        serde_json::to_value(config.effective_model_selection(&credentials))
+            .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
+    if agent.caller().is_some() {
+        agent_access::redact_for_agent(&mut value);
+    }
     Ok(Json(value))
 }
 
-/// PATCH /api/config — deep-merge the JSON body into the current config and save.
+/// PATCH /api/config — deep-merge the JSON body into the current config and save. Main's token
+/// changes only the keys Main may set (ADR 0064).
 pub async fn patch_config(
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
     Json(patch): Json<Value>,
 ) -> Result<Json<Value>> {
+    if agent.caller().is_some() {
+        agent_access::check_agent_patch(&patch)?;
+    }
+    if patch.get("default_profile_id").is_some() {
+        return Err(AppError::Validation(
+            "Select the chat model per request".into(),
+        ));
+    }
+    let changes_chat_choice = patch.get("chat_model_choice").is_some();
+    // A profile has no model of its own, so a chat choice always names one.
+    if let Some(choice) = patch
+        .get("chat_model_choice")
+        .filter(|choice| !choice.is_null())
+    {
+        // A blank model would read back as no choice at all, clearing it.
+        if choice["model"]
+            .as_str()
+            .is_none_or(|model| model.trim().is_empty())
+        {
+            return Err(AppError::Validation("Choose a chat model".into()));
+        }
+    }
+    let chooses_auto = patch["agent"]["model_selection"] == "auto";
     // Load the current config from disk, then merge the patch on top.
     let current = AppConfig::load_from_path(&state.config_path)?;
     let mut current_value = serde_json::to_value(&current)
@@ -35,21 +86,50 @@ pub async fn patch_config(
     json_merge(&mut current_value, patch);
 
     // Validate by deserializing into AppConfig before saving.
-    let updated: AppConfig = serde_json::from_value(current_value)
+    let mut updated: AppConfig = serde_json::from_value(current_value)
         .map_err(|e| AppError::Validation(format!("invalid config: {e}")))?;
+    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+    if changes_chat_choice {
+        let profiles = super::providers::available_profiles(&updated, &credentials);
+        if let Some(choice) = updated.chat_model_choice.as_mut() {
+            if !profiles
+                .iter()
+                .any(|profile| profile.id == choice.profile_id)
+            {
+                return Err(AppError::Validation("Chat profile no longer exists".into()));
+            }
+            choice.model = choice.model.trim().to_owned();
+            if choice.model.is_empty() || choice.model.len() > 512 {
+                return Err(AppError::Validation(
+                    "Chat model must contain 1 to 512 bytes".into(),
+                ));
+            }
+        }
+    }
+    if chooses_auto && !credentials.clone().with_env_fallbacks().has_typesafe_key() {
+        return Err(AppError::Validation(
+            "Auto model selection needs a TypeSafe API key for Jev; add it first \
+             (Settings, or `rushdino configure --typesafe-key`)"
+                .into(),
+        ));
+    }
+    if chooses_auto {
+        updated.agent.jev = true;
+    }
+    validate_telegram_configuration(&updated, &credentials)?;
     updated.save_to_path(&state.config_path)?;
-    state.orchestration.spend.set_limits(updated.limits.clone());
-    state
-        .orchestration
-        .spend
-        .set_experiment_limits(&updated.experiments);
     state
         .orchestration
         .safety
         .auto_pause
         .set_threshold(updated.limits.consecutive_failures_before_pause);
-    if execution_runtime_reload_required_from_config(&current, &updated) {
+    // With no model chosen nothing could start the engine, so a first choice starts it.
+    if execution_runtime_reload_required_from_config(&current, &updated)
+        || (changes_chat_choice && state.engine_opt().is_none())
+    {
         crate::refresh_engine_provider(&state).await?;
+    } else if changes_chat_choice {
+        state.runtime.update_config(Arc::new(updated.clone()));
     }
     if mcp_reload_required(&current, &updated) {
         if let Some(engine) = state.engine_opt() {
@@ -69,9 +149,7 @@ pub async fn patch_config(
         }
     }
 
-    let result = serde_json::to_value(&updated)
-        .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
-    Ok(Json(result))
+    config_response(&updated, credentials, &agent)
 }
 
 /// Serialize credentials with all secret-valued fields replaced by `REDACTED`.
@@ -95,6 +173,7 @@ pub(super) fn mask_credentials_for_response(creds: &CredentialsConfig) -> serde_
         "typesafe_api_key",
         "gemini_api_key",
         "api_secret",
+        "telegram_bot_token",
     ];
     // Per-profile secret fields inside ProfileSecrets.
     let profile_secret_fields = ["api_key", "access_token", "refresh_token"];
@@ -142,14 +221,17 @@ pub async fn patch_credentials(
     let mut current_value = serde_json::to_value(&current)
         .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
 
-    // Strip "***" sentinel values, then resolve any secret://uuid vault tokens
-    // so the real credential value is written to disk, not the opaque reference.
-    let patch = strip_redacted(patch);
-    let patch = resolve_secrets_in_value(patch, &state.secret_vault).await;
+    let mut patch = strip_redacted(patch);
+    // The operator's API secret is not the API's to change (ADR 0063).
+    if let Value::Object(fields) = &mut patch {
+        fields.remove("api_secret");
+    }
     json_merge(&mut current_value, patch);
 
     let updated: CredentialsConfig = serde_json::from_value(current_value)
         .map_err(|e| AppError::Validation(format!("invalid credentials: {e}")))?;
+    let config = AppConfig::load_from_path(&state.config_path)?;
+    validate_telegram_configuration(&config, &updated)?;
     tracing::info!(
         path = %state.credentials_path.display(),
         "saving credentials to disk"
@@ -188,34 +270,6 @@ fn strip_redacted(value: Value) -> Value {
     }
 }
 
-/// Recursively walk a JSON value and replace any `secret://uuid` tokens in
-/// string fields with their real values from the vault.
-fn resolve_secrets_in_value<'a>(
-    value: Value,
-    vault: &'a crate::secret_vault::SecretVault,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send + 'a>> {
-    Box::pin(async move {
-        match value {
-            Value::String(s) => Value::String(vault.resolve_in_string(&s).await),
-            Value::Object(map) => {
-                let mut resolved = serde_json::Map::new();
-                for (k, v) in map {
-                    resolved.insert(k, resolve_secrets_in_value(v, vault).await);
-                }
-                Value::Object(resolved)
-            }
-            Value::Array(arr) => {
-                let mut resolved = Vec::with_capacity(arr.len());
-                for v in arr {
-                    resolved.push(resolve_secrets_in_value(v, vault).await);
-                }
-                Value::Array(resolved)
-            }
-            other => other,
-        }
-    })
-}
-
 /// Shallow/deep merge: `patch` values overwrite `base` values at the same path.
 /// Objects are merged recursively; all other types are replaced.
 fn json_merge(base: &mut Value, patch: Value) {
@@ -229,12 +283,13 @@ fn json_merge(base: &mut Value, patch: Value) {
     }
 }
 
-#[cfg(test)]
-#[path = "config_tests.rs"]
-mod tests;
-
 fn execution_runtime_reload_required_from_config(current: &AppConfig, updated: &AppConfig) -> bool {
-    current.default_profile_id != updated.default_profile_id
+    current.agent.max_context_tokens != updated.agent.max_context_tokens
+        || current.agent.tool_evaluation != updated.agent.tool_evaluation
+        || current.agent.jev != updated.agent.jev
+        || current.agent.model_selection != updated.agent.model_selection
+        || current.agent.thinking_level != updated.agent.thinking_level
+        || current.agent.acknowledge_tool_work != updated.agent.acknowledge_tool_work
         || current.knowledge_graph.enabled != updated.knowledge_graph.enabled
 }
 
@@ -252,4 +307,27 @@ fn execution_runtime_reload_required_from_credentials(
         || current.profiles != updated.profiles
         || current.brave_api_key != updated.brave_api_key
         || current.gemini_api_key != updated.gemini_api_key
+        || current.telegram_bot_token != updated.telegram_bot_token
+}
+
+fn validate_telegram_configuration(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+) -> Result<()> {
+    config.telegram.validate()?;
+    if config.telegram.enabled {
+        let effective_credentials = credentials.clone().with_env_fallbacks();
+        let token = effective_credentials
+            .telegram_bot_token
+            .as_deref()
+            .filter(|token| !token.trim().is_empty())
+            .ok_or_else(|| {
+                AppError::Validation(
+                    "credentials.telegram_bot_token is required when Telegram is enabled"
+                        .to_owned(),
+                )
+            })?;
+        rushdino_common::config::validate_telegram_bot_token(token)?;
+    }
+    Ok(())
 }

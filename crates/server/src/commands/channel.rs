@@ -83,7 +83,7 @@ async fn serve(
         if !origin.script {
             return Ok(());
         }
-        return super::scripts::host(service, origin, stream).await;
+        return super::script::host(service, origin, stream).await;
     }
     let result = service.invoke_in_domain(&origin.task_id, first).await;
     write_frame(

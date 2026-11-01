@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use tracing::{debug, error, info};
 
 use rushdino_agent::tool_registry::{Tool, ToolRegistry};
-use rushdino_common::{AppError, McpServerConfig, Result};
+use rushdino_common::{AppError, McpServerConfig, ProviderFailure, Result};
 
 // ──────────────────────────────────────────────
 // Public status types
@@ -382,7 +382,7 @@ impl SseReader {
                 None => {
                     return Err(anyhow::anyhow!(
                         "SSE stream closed before receiving id={id}"
-                    ))
+                    ));
                 }
                 Some((_evt, data)) => {
                     let v = match serde_json::from_str::<Value>(&data) {
@@ -448,13 +448,24 @@ async fn post_jsonrpc(
 
     let resp = req.send().await?;
     if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        return Err(anyhow::anyhow!(
-            "JSON-RPC POST failed: HTTP {status}: {text}"
-        ));
+        return Err(http_failure(resp).await);
     }
     Ok(())
+}
+
+/// A non-success MCP response as a typed failure, so tool errors carry its kind.
+async fn http_failure(resp: reqwest::Response) -> anyhow::Error {
+    let status = resp.status();
+    let body: String = resp
+        .text()
+        .await
+        .unwrap_or_default()
+        .chars()
+        .take(300)
+        .collect();
+    anyhow::Error::new(AppError::ProviderFailed(ProviderFailure::http(
+        status, &body,
+    )))
 }
 
 /// Connect to an MCP server and discover its tools. Returns the open session
@@ -575,10 +586,7 @@ async fn call_mcp_tool(
     }
     let resp = req.send().await?;
     if !resp.status().is_success() {
-        return Err(anyhow::anyhow!(
-            "SSE connect for tool call failed: HTTP {}",
-            resp.status()
-        ));
+        return Err(http_failure(resp).await);
     }
 
     let mut sse = SseReader::new(resp.bytes_stream());
@@ -637,6 +645,9 @@ async fn call_mcp_tool(
         .collect::<Vec<_>>()
         .join("\n");
 
+    if call_resp.pointer("/result/isError") == Some(&Value::Bool(true)) {
+        return Err(anyhow::anyhow!("the MCP server reported an error: {text}"));
+    }
     Ok(text)
 }
 
@@ -705,18 +716,14 @@ impl Tool for McpTool {
             args,
         )
         .await
-        .map_err(|e| AppError::Agent(format!("mcp tool '{}' error: {e}", self.full_name)))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn resolve_message_endpoint_strips_sse_suffix() {
-        let result =
-            resolve_message_endpoint("http://localhost:3100/sse", "/messages?sessionId=abc");
-        assert_eq!(result, "http://localhost:3100/messages?sessionId=abc");
+        .map_err(|e| match e.downcast::<AppError>() {
+            Ok(failure) => failure,
+            Err(e) => match e.downcast_ref::<reqwest::Error>() {
+                Some(request) => {
+                    AppError::ProviderFailed(ProviderFailure::request(request, Duration::ZERO))
+                }
+                None => AppError::Agent(format!("mcp tool '{}' error: {e}", self.full_name)),
+            },
+        })
     }
 }

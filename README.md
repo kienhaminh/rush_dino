@@ -1,64 +1,91 @@
 # RushDino
 
 <p align="center">
-  <img src="./logo.png" alt="RushDino logo" width="320" />
+  <img src="./assets/mascot/full-body.png" alt="Pocket Rex, the RushDino mascot" width="280" />
 </p>
 
-RushDino is an **open-source local AI assistant platform** written in Rust, designed to run powerful agents on your own machine with fast, privacy‑preserving workflows. It focuses on being **developer-friendly, extensible, and easy to integrate** into your existing tools and automation.
+RushDino is a local AI workspace. A persistent agent team with one outward identity carries out your work across projects on your own machine, backed by full tracing, quality control and self-improvement from measured results.
 
-## Product Docs
+## How it runs
 
-- [Vision](./VISION.md)
-- [Security](./SECURITY.md)
-- [Architecture](./ARCHITECTURE.md)
+- **Web app** (`web/`): the primary development interface, served by the local Rust backend.
+- **macOS app** (`macos/`): the optional native SwiftUI client. It launches its own local Rust server and manages Telegram connections.
+- **Local server** (`rushdino-server`): serves the API and chat WebSocket. The app starts it on a free loopback port with a secret made for that launch; `rushdino start` runs it headless on port `28847`.
+- **Telegram**: an optional chat with your main assistant, in a private chat or in allowed groups. Connect it under Channels in the macOS app.
+- **CLI** (`rushdino`): bootstrap, service control and recovery, with Workflow, agent and cron commands for when the app is unavailable.
 
-## Quickstart (pre-built binary)
+Runtime data lives in `~/.rushdino` (`config.toml`, `credentials.toml` and the SQLite database). `credentials.toml` holds the operator's API secret, which every request to the server is signed with; `rushdino init` or the first server start writes it. Set `RUSHDINO_HOME` to use another directory.
 
-**Linux x86_64 (glibc 2.39+, e.g. Ubuntu 24.04+):**
+## Run web and backend locally
+
+Requires Rust stable, Python 3 and Bun. Install web dependencies once, then run:
 
 ```bash
-# One-liner installer
-curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | bash
-
+(cd web && bun install --frozen-lockfile)
+./scripts/build-and-run.sh         # Bun/Vite HMR + backend with Rust-only rebuilds
+./scripts/dev-watch.sh             # alias for the same development session
+./scripts/build-and-run.sh build   # build only
 ```
 
-After installing, run `rushdino init` then `rushdino start`.
+Open the one-time launch link it prints (it starts your browser session and lands on
+Vite at `http://127.0.0.1:5173`); `rushdino open --url <gateway>` with the same
+`RUSHDINO_HOME` makes another. Development defaults to `~/.rushdino`, reusing your
+config, provider credentials and database. Stop an existing RushDino service with
+`rushdino stop` before starting dev. Set `RUSHDINO_HOME` to use another directory.
+Ports and watcher behavior are in [docs/agents/development.md](docs/agents/development.md).
 
-## Quickstart (from source)
+## Optional macOS client
 
-1. Install Rust stable
-2. Build the backend:
-   - `./scripts/install.sh`
-3. Initialize config:
-   - `rushdino init`
-4. Start server in foreground:
-   - `rushdino start`
+Requires Xcode in addition to Rust and Bun:
 
-On macOS, build and run the native SwiftUI app (`macos/`) with
-`./scripts/build-and-run.sh`. The standalone server exposes APIs on port
-`28847`; it no longer serves a browser UI.
+```bash
+./scripts/build-and-run.sh --macos
+./scripts/dev-watch.sh --macos
+```
 
-## Release
+Native modes remain available through `--macos`, for example
+`./scripts/build-and-run.sh --macos smoke`. The native implementation lives in
+`scripts/build-macos.sh`. Or open `macos/RushDino.xcodeproj` in Xcode.
 
-- Build a stable release: `./scripts/release.sh patch --latest`
-- Build a beta release: `./scripts/release.sh patch --beta`
+## Run the server headless
 
-## Upgrade and Downgrade
+Pre-built CLI: Linux x86_64 with glibc 2.39+ (for example, Ubuntu 24.04+). Linux ARM64, including Raspberry Pi, is not yet validated. Native supervised process/script execution currently requires the macOS confinement backend; Linux does not have full execution parity.
 
-- Upgrade to latest stable: `rushdino upgrade`
-- Upgrade to latest beta: `rushdino upgrade --beta`
-- Upgrade to a pinned release: `rushdino upgrade --version 1.2.3`
-- Downgrade to a pinned release: `rushdino downgrade --version 1.2.3`
+Install:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | bash
+```
+
+From a source checkout, `./scripts/install.sh` builds and installs the CLI instead (with Bun installed it also builds the web UI into the binary). Then:
+
+```bash
+rushdino init --web               # needs Tailscale; or --no-web; on a terminal, init asks
+rushdino configure --provider anthropic --api-key-stdin < key.txt
+rushdino configure --typesafe-key <key> --model-selection auto   # optional: Jev picks each message's model
+rushdino start              # add --foreground to stay attached
+rushdino open               # open the web workspace with a one-time launch link
+```
+
+`rushdino configure` with no arguments asks for a provider and the model selection on a terminal; `--provider ollama --model <name>` needs no key. Runs that name no model use the model picked in Main chat; `auto` lets Jev pick instead and needs a TypeSafe key ([ADR 0032](docs/adr/models.md)). `--web` serves the browser workspace on `127.0.0.1:28848` and publishes it to your tailnet as `https://<machine>.<tailnet>.ts.net/` through `tailscale serve`. It requires [Tailscale](https://tailscale.com/download) installed and connected (`tailscale up`), with MagicDNS and HTTPS certificates enabled for the tailnet; without Tailscale, init refuses to turn the web UI on. A browser gets in only through a one-time launch link: `rushdino open` opens one on this machine, and `rushdino open --tailnet --print` prints one to open on another device. The session lasts 30 days. Restrict who reaches the machine with Tailscale ACLs; Funnel requests are refused ([ADR 0031](docs/adr/surfaces.md), [ADR 0063](docs/adr/runtime-and-safety.md)). On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
 
 ## CLI
 
-- `rushdino init`
-- `rushdino start`
-- `rushdino stop`
-- `rushdino restart`
-- `rushdino status`
-- `rushdino upgrade`
-- `rushdino downgrade --version <version>`
+Run `rushdino --help` for commands. Service control (`init`, `start`, `stop`, `status`, `open`, `health`, `doctor`, `upgrade`) sits beside one command per object: `session`, `project`, `workflow`, `task`, `agent`, `memory`, `knowledge`, `skill`, `run`, `cron`, `env`, `config` and `kill-switch`, each with actions such as `list`, `get`, `create` and `search`.
+
+## Development
+
+Follow [AGENTS.md](./AGENTS.md) and [CODING_STANDARDS.md](./CODING_STANDARDS.md). Release with `./scripts/release.sh patch --latest` (stable) or `./scripts/release.sh patch --beta`.
+
+## Docs
+
+Docs keep only what code cannot show: decisions, vision, vocabulary and procedures.
+
+- [Architecture](./ARCHITECTURE.md): boundaries, rules and an index of decisions
+- [Architecture decisions](./docs/adr/)
+- [Domain terms](./GLOSSARY.md)
+- [Design system](./DESIGN.md)
+- [Known gaps](./docs/tech-debt.md)
 
 ## License
 

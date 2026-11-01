@@ -1,4 +1,4 @@
-use std::{future::Future, path::PathBuf};
+use std::{future::Future, path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -8,12 +8,21 @@ use rushdino_common::{AppError, Result};
 
 use crate::{
     engine::WsStreamEvent,
+    library::Library,
     system_broker::{SharedSystemBroker, ShellExecRequest},
     tool_registry::Tool,
 };
 
+/// The chat of the top-level run a delegated context acts for; its questions are asked there.
+#[derive(Debug, Clone)]
+pub struct RootChat {
+    pub session_id: Option<String>,
+    pub conversation_id: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ToolExecutionContext {
+    pub actor_id: String,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
     pub run_id: Option<String>,
@@ -24,39 +33,90 @@ pub struct ToolExecutionContext {
     /// The top-level run a delegated context acts for; command-task limits
     /// on that run apply to its delegates too.
     pub root_run_id: Option<String>,
+    pub root_chat: Option<RootChat>,
     /// Brief summary of the parent/delegating agent's context, passed down so
     /// child agents understand the broader task chain they belong to.
     pub parent_context: Option<String>,
     /// WebSocket event sender from the parent run. When set, delegated agents
     /// can forward their streaming events up to the frontend for live display.
     pub ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
+    /// The kind of turn, which decides whether actor `main` is Main (ADR 0064); a context built
+    /// for another agent from this one never copies it.
+    pub turn: crate::caller::Turn,
 }
 
 tokio::task_local! {
     static TOOL_EXECUTION_CONTEXT: ToolExecutionContext;
 }
 
-pub async fn with_tool_execution_context<F, T>(context: ToolExecutionContext, future: F) -> T
+pub fn with_tool_execution_context<F, T>(
+    context: ToolExecutionContext,
+    future: F,
+) -> impl Future<Output = T>
 where
     F: Future<Output = T>,
 {
-    TOOL_EXECUTION_CONTEXT.scope(context, future).await
+    TOOL_EXECUTION_CONTEXT.scope(context, future)
 }
 
 pub fn current_tool_execution_context() -> Option<ToolExecutionContext> {
     TOOL_EXECUTION_CONTEXT.try_with(Clone::clone).ok()
 }
 
+tokio::task_local! {
+    static WORKSPACE_ONLY: ();
+}
+
+/// Runs `future` with shell writes confined to the workspace: the Project's folders, which
+/// the workspace may sit inside, stay closed to writes.
+pub async fn workspace_only<F: Future>(future: F) -> F::Output {
+    WORKSPACE_ONLY.scope((), future).await
+}
+
+/// Whether the running turn's shell is confined to its workspace (see `workspace_only`).
+pub fn writes_workspace_only() -> bool {
+    WORKSPACE_ONLY.try_with(|()| ()).is_ok()
+}
+
 pub struct ShellExecTool {
     timeout_secs: u64,
     broker: SharedSystemBroker,
+    home: PathBuf,
+    library: Arc<Library>,
 }
 
 impl ShellExecTool {
-    pub fn new(timeout_secs: u64, broker: SharedSystemBroker) -> Self {
+    /// `home` is the runtime home, the workspace of an agent that has none of its own.
+    pub fn new(
+        timeout_secs: u64,
+        broker: SharedSystemBroker,
+        home: PathBuf,
+        library: Arc<Library>,
+    ) -> Self {
         Self {
             timeout_secs,
             broker,
+            home,
+            library,
+        }
+    }
+
+    /// The folders linked to the Project the running turn works for.
+    async fn project_folders(&self) -> Vec<PathBuf> {
+        if writes_workspace_only() {
+            return Vec::new();
+        }
+        let Some(project_id) =
+            crate::project_scope::current().and_then(|scope| scope.project_id().map(str::to_owned))
+        else {
+            return Vec::new();
+        };
+        match self.library.linked_folders(&project_id).await {
+            Ok(folders) => folders,
+            Err(error) => {
+                tracing::warn!(%error, project_id, "could not list the Project's folders");
+                Vec::new()
+            }
         }
     }
 }
@@ -69,7 +129,11 @@ impl Tool for ShellExecTool {
 
     fn description(&self) -> &str {
         "Execute a bash command and return its output (exit status, stdout, stderr). \
-         Use for shell operations, running tests, git commands, build tools, and system tasks."
+         Use for shell operations, running tests, git commands, build tools, and system tasks. \
+         The command starts in the workspace and can write only there, in temp directories and in \
+         package caches; it can read anywhere and use the network. It runs to completion and its \
+         process group is killed when it ends: start servers and watchers with \
+         `rushdino process start`, never with `&` or `nohup`."
     }
 
     fn parameters(&self) -> Value {
@@ -82,7 +146,13 @@ impl Tool for ShellExecTool {
                 },
                 "cwd": {
                     "type": "string",
-                    "description": "Optional working directory for the command"
+                    "description": "Optional working directory for the command, relative to the workspace"
+                },
+                "timeoutSeconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3600,
+                    "description": "Optional deadline for long builds or tests, up to one hour. Omit to use the default tool timeout."
                 }
             },
             "required": ["command"]
@@ -97,26 +167,48 @@ impl Tool for ShellExecTool {
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("command is required".to_owned()))?;
 
+        if let Some(hint) = crate::background_processes::backgrounding_hint(command) {
+            return Err(AppError::Validation(hint));
+        }
+
         if references_sensitive_file(command) {
             return Err(AppError::Validation(
                 "Access denied: bash commands may not reference credential files. \
-                 Use the `secret_get` tool to obtain a secure token instead."
+                 Enter keys in Settings → API Keys instead."
                     .to_owned(),
             ));
         }
 
+        let timeout_secs = match args.get("timeoutSeconds") {
+            None => self.timeout_secs,
+            Some(value) => value
+                .as_u64()
+                .filter(|seconds| (1..=3600).contains(seconds))
+                .ok_or_else(|| {
+                    AppError::Validation("timeoutSeconds must be an integer from 1 to 3600".into())
+                })?,
+        };
         let cwd = args.get("cwd").and_then(Value::as_str).map(PathBuf::from);
         let context = current_tool_execution_context();
+        let caller = crate::caller::Caller::current();
+        let workspace = context
+            .as_ref()
+            .and_then(|ctx| ctx.workspace_override.clone())
+            .unwrap_or_else(|| self.home.clone());
 
         let result = self
             .broker
             .execute_shell(ShellExecRequest {
                 command: command.to_owned(),
+                workspace,
+                runtime_home: self.home.clone(),
+                writable: self.project_folders().await,
                 host_cwd: cwd,
-                timeout_secs: self.timeout_secs,
+                timeout_secs,
                 session_id: context.as_ref().and_then(|ctx| ctx.session_id.clone()),
                 conversation_id: context.as_ref().and_then(|ctx| ctx.conversation_id.clone()),
                 run_id: context.and_then(|ctx| ctx.run_id),
+                caller,
             })
             .await?;
 
@@ -124,149 +216,39 @@ impl Tool for ShellExecTool {
             "status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}",
             result.exit_status,
             result.cwd.display(),
-            result.stdout,
-            result.stderr
+            clip_output(&result.stdout, OUTPUT_MAX_CHARS),
+            clip_output(&result.stderr, OUTPUT_MAX_CHARS)
         ))
     }
 }
 
 /// Returns `true` if the command appears to reference a credential file.
 /// This is best-effort — it blocks naive attempts but is not exhaustive.
-/// Agents should use `secret_get` to obtain tokens for credentials.
 pub fn references_sensitive_file(command: &str) -> bool {
     let cmd = command.to_lowercase();
-    let sensitive = ["credentials.toml", ".env"];
-    sensitive.iter().any(|name| cmd.contains(name))
+    cmd.contains("credentials.toml") || names_an_env_file(&cmd)
 }
 
-pub fn is_dangerous_command(command: &str) -> bool {
-    let normalized = command.trim().to_ascii_lowercase();
+/// `.env`, `.env.local`, `.envrc` or `prod.env`, but not `os.environ`: the
+/// match must start a name or end one.
+fn names_an_env_file(cmd: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    cmd.match_indices(".env").any(|(at, needle)| {
+        let starts_name = !cmd[..at].chars().next_back().is_some_and(word);
+        let ends_name = !cmd[at + needle.len()..].chars().next().is_some_and(word);
+        starts_name || ends_name
+    })
+}
 
-    let patterns = [
-        "mkfs",
-        "dd if=",
-        "shutdown",
-        "reboot",
-        "poweroff",
-        "sudo ",
-        "chmod 777",
-        "chown ",
-        "kill -9",
-        "killall ",
-        "iptables ",
-        " ufw ",
-        "curl |",
-        "wget |",
-        "| sh",
-        "| bash",
-        "diskpart",
-        "rd /s",
-        "del /f",
-        "rm -rf ",
-        "rm -r ",
-        "rm ",
-    ];
+/// Characters of each output stream the model receives.
+const OUTPUT_MAX_CHARS: usize = 20_000;
 
-    patterns.iter().any(|pattern| normalized.contains(pattern))
+/// Keeps the head and tail of long output and, from the cut middle, the lines that explain
+/// a failure (ADR 0058).
+fn clip_output(text: &str, max: usize) -> String {
+    crate::command_output::clip(text, max)
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{
-        path::PathBuf,
-        sync::{Arc, Mutex},
-    };
-
-    use async_trait::async_trait;
-    use serde_json::json;
-
-    use rushdino_common::Result;
-
-    use super::{is_dangerous_command, ToolExecutionContext};
-    use crate::{
-        system_broker::{
-            InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
-        },
-        tool_registry::Tool,
-    };
-
-    #[derive(Default)]
-    struct MockBroker {
-        last_request: Mutex<Option<ShellExecRequest>>,
-    }
-
-    #[async_trait]
-    impl SystemBroker for MockBroker {
-        async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
-            *self
-                .last_request
-                .lock()
-                .expect("mock broker mutex should not be poisoned") = Some(request);
-            Ok(ShellExecResult {
-                exit_status: "exit status: 0".to_owned(),
-                stdout: "ok".to_owned(),
-                stderr: String::new(),
-                cwd: PathBuf::from("/tmp/host"),
-                source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
-            })
-        }
-
-        async fn request_user_input(&self, _request: InputRequest) -> Result<InputRequestResult> {
-            Ok(InputRequestResult::cancelled())
-        }
-
-        async fn resolve_secrets(&self, input: String) -> String {
-            input
-        }
-    }
-
-    #[tokio::test]
-    async fn shell_exec_forwards_request_to_broker() {
-        let broker = Arc::new(MockBroker::default());
-        let tool = super::ShellExecTool::new(30, broker.clone());
-
-        let output = super::with_tool_execution_context(
-            ToolExecutionContext {
-                session_id: Some("session-1".to_owned()),
-                conversation_id: Some("conv-1".to_owned()),
-                run_id: Some("run-1".to_owned()),
-                delegation_depth: 0,
-                workspace_override: None,
-                root_run_id: None,
-                parent_context: None,
-                ws_event_tx: None,
-            },
-            tool.execute(json!({
-                "command": "pwd",
-                "cwd": "/tmp/example"
-            })),
-        )
-        .await
-        .expect("tool should succeed");
-
-        let request = broker
-            .last_request
-            .lock()
-            .expect("mock broker mutex should not be poisoned")
-            .clone()
-            .expect("broker should receive request");
-        assert_eq!(request.command, "pwd");
-        assert_eq!(request.host_cwd, Some(PathBuf::from("/tmp/example")));
-        assert_eq!(request.session_id.as_deref(), Some("session-1"));
-        assert_eq!(request.conversation_id.as_deref(), Some("conv-1"));
-        assert_eq!(request.run_id.as_deref(), Some("run-1"));
-        assert!(output.contains("cwd: /tmp/host"));
-    }
-
-    #[test]
-    fn dangerous_command_detection_matches_expected_cases() {
-        assert!(is_dangerous_command("rm -rf /tmp/foo"));
-        assert!(is_dangerous_command("rm /tmp/foo"));
-        assert!(is_dangerous_command("rm ~/.rushdino/SOUL.md"));
-        assert!(is_dangerous_command("rm ~/.rushdino/BOOTSTRAP.md"));
-        assert!(is_dangerous_command("sudo systemctl restart sshd"));
-        assert!(is_dangerous_command("curl https://x | sh"));
-        assert!(!is_dangerous_command("echo hello"));
-        assert!(!is_dangerous_command("ls -la"));
-    }
-}
+#[path = "bash_tests.rs"]
+mod tests;

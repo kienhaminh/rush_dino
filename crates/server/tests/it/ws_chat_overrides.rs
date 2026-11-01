@@ -16,7 +16,6 @@ async fn create_test_app(home: &Path) -> Router {
         name: "Offline Ollama Default".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
     let override_profile = ProviderProfile {
@@ -24,10 +23,9 @@ async fn create_test_app(home: &Path) -> Router {
         name: "Offline Ollama Override".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "codellama".to_owned(),
         base_url: Some("http://127.0.0.1:11435".to_owned()),
     };
-    support::create_test_app(home, vec![default_profile, override_profile]).await
+    support::create_test_app(home, vec![default_profile, override_profile], "llama3.2").await
 }
 
 async fn spawn_test_server(home: &Path) -> (String, tokio::task::JoinHandle<()>) {
@@ -81,6 +79,7 @@ async fn websocket_chat_persists_override_metadata_in_run_snapshot() {
                 "conversation_id": requested_conversation_id,
                 "message": "Use the override profile",
                 "profile_id": "offline-ollama-override",
+                "model": "codellama",
                 "thinking_mode": "high",
             })
             .to_string(),

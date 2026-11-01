@@ -1,54 +1,18 @@
 import Foundation
 import RushDinoCore
 
-/// Project workspace state. Projects and plans load independently;
-/// request IDs drop stale responses when the selection changes mid-flight.
+/// Project workspace state; request IDs drop stale responses when the selection changes mid-flight.
 extension AppStore {
     func openProject(_ id: String) {
         selection = .project(id)
         if selectedProjectID != id {
             selectedProjectID = id
             projectDetail = nil
-            projectPlans = []
+            projectWorkflows = []
         }
         Task {
             await loadProjectDetail(id)
         }
-    }
-
-    /// Selects the project's bound conversation, creating one on first use.
-    func openProjectConversation(_ project: ProjectSummary) async {
-        guard let api else { return }
-        let known = conversations + (projectDetail?.conversations ?? [])
-        if let id = ProjectConversationPicker.pick(projectID: project.id, from: known) {
-            selectConversation(id: id)
-            return
-        }
-        projectCommandPending = true
-        defer { projectCommandPending = false }
-        do {
-            let created = try await api.createProjectConversation(projectID: project.id, title: project.name)
-            await reloadConversations()
-            selectConversation(id: created.id)
-        } catch {
-            projectError = "Could not open the project conversation: \(error.localizedDescription)"
-        }
-    }
-
-    /// Sends `prompt` in the project's conversation, opening it first. If the
-    /// socket never connects, the prompt stays in the composer.
-    func askInProjectChat(_ project: ProjectSummary, prompt: String) async {
-        await openProjectConversation(project)
-        guard selectedConversation?.projectID == project.id else { return }
-        let conversationID = selectedConversationID
-        composerText = prompt
-        var attempts = 0
-        while socket == nil || chatBusy || isSending, attempts < 50 {
-            attempts += 1
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        guard selectedConversationID == conversationID, composerText == prompt else { return }
-        sendMessage()
     }
 
     func loadProjects() async {
@@ -68,7 +32,7 @@ extension AppStore {
                     selection = .workspace(.chat)
                     selectedProjectID = nil
                     projectDetail = nil
-                    projectPlans = []
+                    projectWorkflows = []
                 }
             }
         } catch {
@@ -79,7 +43,8 @@ extension AppStore {
     }
 
     func loadProjectDetail(_ id: String) async {
-        guard let api else { return }
+        guard let api, !Task.isCancelled,
+              case .project(let currentID) = selection, currentID == id else { return }
         let requestID = UUID()
         projectDetailRequestID = requestID
         selectedProjectID = id
@@ -91,9 +56,12 @@ extension AppStore {
                   case .project(let currentID) = selection,
                   currentID == id else { return }
             projectDetail = detail
-            projectPlans = detail.plans
+            projectWorkflows = detail.workflows
             projectDetailLoading = false
             projectError = nil
+            let current = { !Task.isCancelled && requestID == self.projectDetailRequestID && self.selection == .project(id) }
+            if let specs = try? await api.getSpecs(projectID: id), current() { projectSpecs[id] = specs }
+            if let uploads = try? await api.getUploads(projectID: id), current() { projectUploads[id] = uploads }
         } catch {
             guard !Task.isCancelled, requestID == projectDetailRequestID else { return }
             projectDetailLoading = false
@@ -101,20 +69,14 @@ extension AppStore {
         }
     }
 
-    func loadProjectPlans(_ id: String) async {
+    func refreshProjectUploads(_ id: String) async throws {
         guard let api else { return }
-        do {
-            let response = try await api.getProjectPlans(id)
-            guard !Task.isCancelled,
-                  case .project(let currentID) = selection,
-                  currentID == id else { return }
-            projectPlans = response.items
-            if let detail = projectDetail, detail.id == id {
-                projectDetail = ProjectDetail(project: detail.project, plans: response.items)
-            }
-        } catch {
-            // Non-fatal background refresh
-        }
+        projectUploads[id] = try await api.getUploads(projectID: id)
+    }
+
+    /// Opens the trace of a Project run, scoped to the conversation the run belongs to.
+    func openRunTrace(_ run: ProjectActivity) {
+        traceTarget = TraceTarget(traceID: run.traceId, scope: TraceQuery(conversationId: run.conversationId))
     }
 
     @discardableResult
@@ -165,9 +127,11 @@ extension AppStore {
             if selectedProjectID == id {
                 selectedProjectID = nil
                 projectDetail = nil
-                projectPlans = []
+                projectWorkflows = []
                 selection = .workspace(.chat)
             }
+            projectSpecs[id] = nil
+            projectUploads[id] = nil
             await loadProjects()
             return true
         } catch {
@@ -178,35 +142,35 @@ extension AppStore {
     }
 
     @discardableResult
-    func linkPlanToProject(projectID: String, planID: String) async -> Bool {
+    func linkWorkflowToProject(projectID: String, workflowID: String) async -> Bool {
         guard let api else { return false }
         projectCommandPending = true
         do {
-            try await api.linkProjectPlan(projectID: projectID, planID: planID)
+            try await api.linkProjectWorkflow(projectID: projectID, workflowID: workflowID)
             projectCommandPending = false
             await loadProjectDetail(projectID)
             await loadProjects()
             return true
         } catch {
             projectCommandPending = false
-            projectError = "Failed to link plan: \(error.localizedDescription)"
+            projectError = "Failed to link workflow: \(error.localizedDescription)"
             return false
         }
     }
 
     @discardableResult
-    func unlinkPlanFromProject(projectID: String, planID: String) async -> Bool {
+    func unlinkWorkflowFromProject(projectID: String, workflowID: String) async -> Bool {
         guard let api else { return false }
         projectCommandPending = true
         do {
-            try await api.unlinkProjectPlan(projectID: projectID, planID: planID)
+            try await api.unlinkProjectWorkflow(projectID: projectID, workflowID: workflowID)
             projectCommandPending = false
             await loadProjectDetail(projectID)
             await loadProjects()
             return true
         } catch {
             projectCommandPending = false
-            projectError = "Failed to unlink plan: \(error.localizedDescription)"
+            projectError = "Failed to unlink workflow: \(error.localizedDescription)"
             return false
         }
     }
@@ -247,5 +211,21 @@ extension AppStore {
 
     func dismissProjectError() {
         projectError = nil
+    }
+
+    func isGeneratingSpecs(for project: ProjectSummary) -> Bool {
+        isGeneratingSpecs(projectID: project.id, projectName: project.name)
+    }
+
+    func isGeneratingSpecs(projectID: String, projectName: String? = nil) -> Bool {
+        let inBackgroundRuns = backgroundRuns.contains { run in
+            run.isGeneratingSpecs && run.targetsProject(id: projectID, name: projectName)
+        }
+        if inBackgroundRuns { return true }
+
+        if let activity = projectDetail?.activity, selectedProjectID == projectID {
+            return activity.contains { $0.isGeneratingSpecs }
+        }
+        return false
     }
 }

@@ -1,0 +1,111 @@
+use super::*;
+
+#[test]
+fn legacy_disabled_workflow_capabilities_keep_their_settings() {
+    let home = tempfile::tempdir().expect("home");
+    let path = home.path().join("config.toml");
+    fs::write(
+        &path,
+        "[capabilities]\ndisabled_tools = [\"plan\", \"shell\", \"planning\"]\ndisabled_skills = [\"plan-orchestration\", \"planning-notes\"]\n",
+    )
+    .expect("write config");
+
+    let config = AppConfig::load_from_path(&path).expect("load config");
+
+    assert_eq!(
+        config.capabilities.disabled_tools,
+        ["workflow", "shell", "planning"]
+    );
+    assert_eq!(
+        config.capabilities.disabled_skills,
+        ["workflow-orchestration", "planning-notes"]
+    );
+}
+
+#[test]
+fn retired_agent_tool_keys_still_load() {
+    let config =
+        load("[agent]\ntool_scope = \"full\"\ntool_selection = \"jev\"\nmax_iterations = 7\n");
+    assert_eq!(config.agent.max_iterations, Some(7));
+}
+
+#[test]
+fn a_retired_hmac_off_switch_still_loads() {
+    // Operator authentication is always on (ADR 0063); an upgraded config keeps loading.
+    let config = load("[security]\nhmac_auth_enabled = false\nallowed_origins = []\n");
+    assert!(config.security.allowed_origins.is_empty());
+}
+
+#[test]
+fn retired_coding_agent_keys_still_load() {
+    let config = load("[coding_agents]\nbin_dirs = [\"/opt/agents/bin\"]\nhome = \"/Users/op\"\n");
+    assert_eq!(
+        config.local_clis.bin_dirs,
+        [std::path::PathBuf::from("/opt/agents/bin")]
+    );
+    assert_eq!(
+        config.local_clis.home.as_deref(),
+        Some(std::path::Path::new("/Users/op"))
+    );
+}
+
+const PROFILE: &str = "[[profiles]]\nid = \"router\"\nname = \"Router\"\nprovider_kind = \"openrouter\"\nauth_method = \"apikey\"\ndefault_model = \"openrouter/auto\"\n";
+
+fn load(toml: &str) -> AppConfig {
+    let home = tempfile::tempdir().expect("home");
+    let path = home.path().join("config.toml");
+    fs::write(&path, toml).expect("write config");
+    AppConfig::load_from_path(&path).expect("load config")
+}
+
+fn choice(config: &AppConfig) -> Option<(&str, &str)> {
+    config
+        .chat_model_choice
+        .as_ref()
+        .map(|choice| (choice.profile_id.as_str(), choice.model.as_str()))
+}
+
+#[test]
+fn a_chat_choice_that_followed_the_profile_default_keeps_that_model() {
+    let config = load(&format!(
+        "{PROFILE}\n[chat_model_choice]\nprofile_id = \"router\"\n"
+    ));
+    assert_eq!(choice(&config), Some(("router", "openrouter/auto")));
+}
+
+#[test]
+fn a_chat_choice_with_its_own_model_keeps_it() {
+    let config = load(&format!(
+        "{PROFILE}\n[chat_model_choice]\nprofile_id = \"router\"\nmodel = \"x/y:free\"\n"
+    ));
+    assert_eq!(choice(&config), Some(("router", "x/y:free")));
+}
+
+#[test]
+fn a_chat_choice_with_no_model_to_follow_is_dropped() {
+    let config = load("[chat_model_choice]\nprofile_id = \"gone\"\n");
+    assert_eq!(choice(&config), None);
+}
+
+#[test]
+fn a_config_that_never_chose_keeps_chatting_with_the_first_profile_default() {
+    let config = load(PROFILE);
+    assert_eq!(choice(&config), Some(("router", "openrouter/auto")));
+}
+
+#[test]
+fn a_saved_config_has_no_profile_default_model() {
+    let home = tempfile::tempdir().expect("home");
+    let path = home.path().join("config.toml");
+    fs::write(&path, PROFILE).expect("write config");
+    AppConfig::load_from_path(&path)
+        .expect("load config")
+        .save_to_path(&path)
+        .expect("save config");
+    let saved = fs::read_to_string(&path).expect("read config");
+    assert!(!saved.contains("default_model"), "{saved}");
+    assert_eq!(
+        choice(&AppConfig::load_from_path(&path).expect("reload")),
+        Some(("router", "openrouter/auto"))
+    );
+}

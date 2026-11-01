@@ -20,8 +20,8 @@ export function Hero() {
         <div>
           <h1 className="display text-fg">Hand it off to RushDino.</h1>
           <p className="mt-5 max-w-[32rem] text-[17px] leading-relaxed text-fg-muted sm:text-lg short:mt-4">
-            Tell it what needs doing. It splits the job up, puts its agents to work and checks with you before anything
-            important.
+            Tell it what needs doing. It splits the job up, puts its agents to work and asks you when a choice is
+            yours.
           </p>
           <div className="mt-6 flex flex-wrap items-center gap-3 short:mt-4">
             <DownloadSoon />

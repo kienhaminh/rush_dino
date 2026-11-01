@@ -6,7 +6,7 @@ metadata:
   author: RushDino
   version: "1"
   source: mattpocock/skills code-review
-allowed-tools: bash read glob grep spec library_search delegate
+allowed-tools: bash read glob grep delegate
 ---
 
 # Code review
@@ -15,12 +15,13 @@ Two axes, reported separately: **Standards** (does the code follow this reposito
 
 ## 1. Pin the fixed point
 
-Use the commit, branch or tag you were given; ask if none was. Check it resolves (`git rev-parse`) and that `git diff <fixed-point>...HEAD` is non-empty, and note `git log <fixed-point>..HEAD --oneline`.
+Use the commit, branch or tag you were given; ask if none was. Check it resolves (`git rev-parse`) and that `git diff <fixed-point>...HEAD` is non-empty, and note `git log <fixed-point>..HEAD --oneline`. For work in progress, `rushdino repo status --dir <folder>` lists the staged, unstaged and untracked files with a diff stat, and `rushdino repo diff [<path>] [--staged]` shows a bounded diff. When a hunk changes a function or type, `rushdino repo symbol <name> --refs` lists its callers to check they still fit.
 
 ## 2. Gather both sources
 
-- **Spec**: the approved Spec revision and criteria the work covers (`spec` `get`), or the brief. If there is none, the Spec axis reports "no spec available".
+- **Spec**: the approved Spec revision and criteria the work covers (`rushdino project spec get --project <id> <slug> --json`), or the brief. If there is none, the Spec axis reports "no spec available".
 - **Standards**: the repository's own documents (AGENTS.md, CONTRIBUTING, coding standards), plus the smell baseline below. A documented standard always overrides the baseline.
+- **Checks**: run the commands `rushdino project checks --dir <folder> --json` lists, fast ones first, each in its `cwd`. A failing check is a Standards finding with its first error line; a check that cannot run is reported as unverified, not passed.
 
 ## 3. Review each axis
 

@@ -1,0 +1,266 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertCircle, LoaderCircle, Search } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
+import { Modal } from "../../components/Modal";
+import { ErrorNotice } from "../../components/AsyncContent";
+import { messageOf } from "../../lib/http";
+import { projectKeys, projectsApi, workflowKeys, workflowsApi } from "./api";
+
+export function ProjectWorkflowLink({
+  projectId,
+  onClose,
+}: {
+  projectId: string;
+  onClose: () => void;
+}) {
+  const client = useQueryClient();
+  const [search, setSearch] = useState("");
+  const [selectedWorkflowId, setSelectedWorkflowId] = useState("");
+  const workflowsQuery = useQuery({
+    queryKey: workflowKeys.all,
+    queryFn: ({ signal }) => workflowsApi.list(signal),
+  });
+  const projectQuery = useQuery({
+    queryKey: projectKeys.detail(projectId),
+    queryFn: ({ signal }) => projectsApi.get(projectId, signal),
+  });
+  const link = useMutation({
+    mutationFn: (workflowId: string) =>
+      projectsApi.linkWorkflow(projectId, workflowId),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: projectKeys.all });
+      onClose();
+    },
+  });
+
+  const workflows = workflowsQuery.data?.items ?? [];
+  const linkedWorkflowIds = new Set(
+    projectQuery.data?.workflows.map((workflow) => workflow.workflowId) ?? [],
+  );
+  const unlinkedWorkflows = workflows.filter(
+    (workflow) => !linkedWorkflowIds.has(workflow.workflowId),
+  );
+  const term = search.trim().toLocaleLowerCase();
+  const filteredWorkflows = unlinkedWorkflows.filter(
+    (workflow) =>
+      !term ||
+      [workflow.objective, workflow.workflowId, workflow.state].some((value) =>
+        value.toLocaleLowerCase().includes(term),
+      ),
+  );
+  const selectedWorkflow = unlinkedWorkflows.find(
+    (workflow) => workflow.workflowId === selectedWorkflowId,
+  );
+  const hasQueryError = workflowsQuery.isError || projectQuery.isError;
+  const isQueryFetching = workflowsQuery.isFetching || projectQuery.isFetching;
+
+  return (
+    <Modal
+      title="Link execution"
+      busy={link.isPending}
+      onClose={onClose}
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={link.isPending}
+            onClick={onClose}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            disabled={
+              !selectedWorkflow ||
+              link.isPending ||
+              hasQueryError ||
+              isQueryFetching
+            }
+            onClick={() => {
+              if (selectedWorkflow) link.mutate(selectedWorkflow.workflowId);
+            }}
+          >
+            {link.isPending ? (
+              <>
+                <LoaderCircle
+                  data-icon="inline-start"
+                  className="animate-spin"
+                />
+                Linking…
+              </>
+            ) : (
+              "Link execution"
+            )}
+          </Button>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        {workflowsQuery.isPending || projectQuery.isPending ? (
+          <div
+            className="flex items-center gap-2 py-6 text-sm text-muted-foreground"
+            role="status"
+          >
+            <Spinner />
+            Loading execution choices…
+          </div>
+        ) : hasQueryError ? (
+          <div className="flex flex-col gap-3">
+            <Alert variant="destructive">
+              <AlertCircle />
+              <AlertTitle>Unable to load execution choices</AlertTitle>
+              {workflowsQuery.isError ? (
+                <AlertDescription>
+                  Executions: {messageOf(workflowsQuery.error)}
+                </AlertDescription>
+              ) : null}
+              {projectQuery.isError ? (
+                <AlertDescription>
+                  Project executions: {messageOf(projectQuery.error)}
+                </AlertDescription>
+              ) : null}
+            </Alert>
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isQueryFetching}
+                onClick={() => {
+                  if (workflowsQuery.isError) void workflowsQuery.refetch();
+                  if (projectQuery.isError) void projectQuery.refetch();
+                }}
+              >
+                {isQueryFetching ? "Retrying…" : "Try again"}
+              </Button>
+            </div>
+          </div>
+        ) : workflows.length === 0 ? (
+          <Empty variant="outline" className="min-h-40">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <AlertCircle />
+              </EmptyMedia>
+              <EmptyTitle>No executions available</EmptyTitle>
+              <EmptyDescription>
+                There are no executions available to link to this project.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : unlinkedWorkflows.length === 0 ? (
+          <Empty variant="outline" className="min-h-40">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <AlertCircle />
+              </EmptyMedia>
+              <EmptyTitle>No unlinked executions</EmptyTitle>
+              <EmptyDescription>
+                Every available execution is already linked to this project.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <>
+            <FieldGroup spacing="comfortable">
+              <Field>
+                <FieldLabel htmlFor="workflow-search">
+                  Search executions
+                </FieldLabel>
+                <InputGroup>
+                  <InputGroupAddon>
+                    <Search aria-hidden="true" />
+                  </InputGroupAddon>
+                  <InputGroupInput
+                    id="workflow-search"
+                    type="search"
+                    value={search}
+                    onChange={(event) => {
+                      const nextSearch = event.currentTarget.value;
+                      const term = nextSearch.trim().toLocaleLowerCase();
+                      setSearch(nextSearch);
+                      if (
+                        selectedWorkflow &&
+                        ![
+                          selectedWorkflow.objective,
+                          selectedWorkflow.workflowId,
+                          selectedWorkflow.state,
+                        ].some((value) =>
+                          value.toLocaleLowerCase().includes(term),
+                        )
+                      ) {
+                        setSelectedWorkflowId("");
+                      }
+                    }}
+                    placeholder="Search by objective or status"
+                  />
+                </InputGroup>
+              </Field>
+              {filteredWorkflows.length ? (
+                <Field>
+                  <FieldLabel htmlFor="workflow-choice">Execution</FieldLabel>
+                  <Select
+                    value={selectedWorkflowId || null}
+                    onValueChange={(value) =>
+                      setSelectedWorkflowId(value ?? "")
+                    }
+                  >
+                    <SelectTrigger id="workflow-choice" className="w-full">
+                      <SelectValue placeholder="Choose an execution" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {filteredWorkflows.map((workflow) => (
+                          <SelectItem
+                            key={workflow.workflowId}
+                            value={workflow.workflowId}
+                          >
+                            <span className="min-w-0 flex-1 truncate">
+                              {workflow.objective}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              {workflow.state.replaceAll("_", " ")}
+                            </span>
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              ) : (
+                <p className="py-3 text-sm text-muted-foreground" role="status">
+                  No executions match your search.
+                </p>
+              )}
+            </FieldGroup>
+          </>
+        )}
+
+        <ErrorNotice error={link.error} />
+      </div>
+    </Modal>
+  );
+}

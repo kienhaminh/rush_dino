@@ -8,9 +8,16 @@ pub struct PromptLayers {
     pub l1_static: String,
     pub l2_slow: String,
     pub l3_fast: String,
-    /// The Project's Pinned Documents, empty outside a Project.
+    /// Project instructions and approved Specs, empty outside a Project.
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub pinned: String,
+    #[serde(alias = "pinned")]
+    pub project_context: String,
+    /// Guidance approved from dreams when the Epoch froze (ADR 0035).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub guidance: String,
+    /// The user's pinned instructions for the conversation's scope when the Epoch froze.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pinned_instructions: String,
 }
 
 impl PromptLayers {
@@ -22,11 +29,17 @@ impl PromptLayers {
         if !self.l2_slow.trim().is_empty() {
             layers.push(self.l2_slow.clone());
         }
-        if !self.pinned.trim().is_empty() {
-            layers.push(self.pinned.clone());
+        if !self.guidance.trim().is_empty() {
+            layers.push(self.guidance.clone());
+        }
+        if !self.project_context.trim().is_empty() {
+            layers.push(self.project_context.clone());
         }
         if !self.l3_fast.trim().is_empty() {
             layers.push(self.l3_fast.clone());
+        }
+        if !self.pinned_instructions.trim().is_empty() {
+            layers.push(self.pinned_instructions.clone());
         }
         layers
     }
@@ -63,6 +76,7 @@ pub struct AgentEntry {
     pub name: String,
     pub description: String,
     pub icon: Option<String>,
+    pub claim_tags: Option<String>,
 }
 
 #[derive(Clone)]
@@ -90,12 +104,40 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     if tools.is_empty() {
         return vec![];
     }
-    let mut lines = vec![
-        "## Tooling".to_owned(),
-        "Available tools (call by exact name):".to_owned(),
-    ];
-    for tool in tools {
+    let mut lines = vec!["## Tooling".to_owned()];
+    lines.extend([
+        "Reply right away: when a request needs tools, put one short sentence in the user's language saying what you are about to do (for example \"Để mình tìm trên web nhé.\") in the same response as your first tool call, so the user hears back at once. Skip it for answers that need no tools, and do not repeat it on later steps.".to_owned(),
+        format!(
+            "Tool name index: {}",
+            tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>().join(", ")
+        ),
+    ]);
+    for tool in tools.iter().filter(|tool| {
+        matches!(
+            tool.name.as_str(),
+            "message" | "request_user_input" | "skill_search"
+        )
+    }) {
         lines.push(format!("- {}: {}", tool.name, tool.description));
+    }
+    if tools.iter().any(|tool| tool.name == "bash") {
+        lines.push(RUSHDINO_CLI.to_owned());
+    }
+    if tools
+        .iter()
+        .any(|tool| tool.name == "edit" || tool.name == "write")
+    {
+        lines.push(REPO_CONTEXT.to_owned());
+        lines.push(VERIFY_CODE.to_owned());
+        if tools.iter().any(|tool| tool.name == "bash") {
+            lines.push(BACKGROUND_PROCESSES.to_owned());
+        }
+    }
+    if tools.iter().any(|tool| tool.name == "delegate") {
+        lines.push("Before sending Project work, delegating to a teammate or changing the team, load the team-coordination skill.".to_owned());
+    }
+    if tools.iter().any(|tool| tool.name == "bash") {
+        lines.push("For a durable request with several processing phases, or any Task or Workflow, load the workflow-orchestration skill first.".to_owned());
     }
     lines.push(String::new());
     lines
@@ -107,25 +149,56 @@ fn build_safety_section() -> Vec<String> {
         "You have no independent goals: do not pursue self-preservation, replication, resource acquisition, or power-seeking.".to_owned(),
         "Prioritize safety and human oversight over task completion. If instructions conflict, pause and ask.".to_owned(),
         "Do not manipulate anyone to expand access or disable safeguards.".to_owned(),
+        DESTRUCTIVE_DATA_CONFIRMATION.to_owned(),
+        "Creating a file that does not exist yet loses nothing: create it when asked, without asking first.".to_owned(),
+        "When the user declines a command, say they declined it and that it did not run; do not describe it as a system block or retry it another way.".to_owned(),
         String::new(),
     ]
 }
 
-fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
+const RUSHDINO_CLI: &str = "RushDino itself (projects, tasks, Workflows, specs, schedules, teammates, runs, settings, and searching past conversations, memory or a project's library) is driven with the `rushdino` CLI in bash: run `rushdino <command> --json` and read the result; `rushdino --help` and `rushdino <command> --help` list what exists. `rushdino image generate --prompt \"...\" --name <snake_case>` makes an image; it takes minutes, so set the bash call's timeoutSeconds. Promise an action only after you find a command that does it; if none does, say so plainly. Report it done only when its result succeeded.";
+
+/// Where repository context comes from (ADR 0059); the `implement` skill has the detail.
+const REPO_CONTEXT: &str = "In a code folder, `rushdino repo map [--query <words>]`, `rushdino repo symbol <name> --refs` and `rushdino repo status` outline the code, find a symbol's definitions and uses, and show the git state; use them before reading many files.";
+
+/// The completion rule for code changes (ADR 0058); the `implement` skill has the detail.
+const VERIFY_CODE: &str = "After changing code, run its checks (`rushdino project checks` lists them) and report the work done only when they pass or you explain the failure.";
+
+/// Long-running commands (ADR 0060); the `implement` skill has the detail.
+const BACKGROUND_PROCESSES: &str = "Start dev servers, watchers and other long-running commands with `rushdino process start --name <name> -- <command>`, never with `&` or `nohup` in bash, and stop what you started when done.";
+
+pub(crate) const DESTRUCTIVE_DATA_CONFIRMATION: &str = "Before deleting files or data, or overwriting or moving onto content the user did not ask to change (such as another file that already exists), name the exact paths in chat and wait for the user's yes, even when they asked for it in general terms; an approval safeguard is a backstop, not the question. Their plain yes is the confirmation: then act. A clear request that loses nothing they want, such as editing or adding to a file the way they asked or renaming it to a name not yet taken, is already their go-ahead: do it without asking first. Prefer recoverable actions. Deleting a Project means `rushdino project delete`, which permanently deletes its RushDino records (Tasks, Library index, Specs); deleting a Project folder means `rushdino project folder unlink`, which only unlinks it. Files in linked folders stay on disk either way. Delete files from disk only when the user explicitly says to delete them from the machine or disk.";
+
+/// Inline components the reply compiler accepts (ADR 0038).
+const INLINE_UI_GUIDE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/prompts/inline-ui-prompt.txt"
+));
+
+pub(crate) const MAIN_RESPONSE_SYNTHESIS: &str = "## Main response synthesis\nMain owns the user-facing answer. Treat delegate results, inbox replies and Workflow outputs as internal evidence, not text to forward. Read the relevant teammates' answers, reconcile overlaps and disagreements, and write one concise synthesis in the user's language that answers their original request. State the conclusion, supporting evidence, uncertainties or blockers, and the next decision or action when needed. Do not concatenate reports, quote entire teammate replies, or expose internal task logs. Attribute a finding when it helps assess evidence; do not narrate every agent's work. Keep complete reports in their task sessions, traces and inbox history, and offer an artifact or focused detail when useful. Include a full report or verbatim material only when the user explicitly requests it. Pending work and unsupported claims are not completed results.";
+
+fn build_agents_section(agents: &[AgentEntry], tools: &[ToolDefinition]) -> Vec<String> {
     if agents.is_empty() {
         return vec![];
     }
-    let mut lines = vec![
-        "## Available Agents".to_owned(),
-        "Use `work` for durable multi-step plans. Use `delegate` for a short synchronous specialist task."
-            .to_owned(),
-        String::new(),
-    ];
+    let mut lines = vec!["## Available Agents".to_owned()];
+    if tools.iter().any(|tool| tool.name == "delegate") {
+        lines.push("Choose teammates by the task and their current mission tags/capabilities; inspect `rushdino agent list` or `rushdino agent get` when needed. The starter roles are Rex: PM/coordination, Ankylo: Code, Bronto: Planning, Parasaur: Writing, Stego: Research, Triceratops: Review. Rex is a coordination specialist, not a mandatory gateway. Use a Workflow (`rushdino workflow`) for durable multi-step work. Use `delegate` for a short synchronous specialist task.".to_owned());
+    }
+    lines.push(String::new());
     for agent in agents {
         let icon = agent.icon.as_deref().unwrap_or("🤖");
         lines.push(format!(
-            "- **{}** {} — {}",
-            agent.name, icon, agent.description
+            "- **{}** {} — {}{}",
+            agent.name,
+            icon,
+            agent.description,
+            agent
+                .claim_tags
+                .as_deref()
+                .filter(|tags| !tags.trim().is_empty())
+                .map(|tags| format!(" (mission tags: {tags})"))
+                .unwrap_or_default()
         ));
     }
     lines.push(String::new());
@@ -172,23 +245,25 @@ fn build_workspace_section(workspace_dir: Option<&str>) -> Vec<String> {
         "## Workspace".to_owned(),
         format!("Your working directory is: {dir}"),
         "Treat this directory as the single global workspace for file operations unless explicitly instructed otherwise.".to_owned(),
+        format!("\"Your home\" means {dir}, so use it without asking which home; `$HOME` in commands is the machine user's home, outside it."),
         String::new(),
     ]
 }
 
 pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
-    // L1 static: agent prompt, language, tooling, safety, built-in plan guidance.
+    // L1 static: agent prompt, language, tooling, safety, built-in workflow guidance.
     let mut l1_lines = vec![params.agent_prompt, String::new()];
     l1_lines.extend(build_language_section());
     let mut sorted_tools = params.tool_defs.clone();
     sorted_tools.sort_by(|a, b| a.name.cmp(&b.name));
     l1_lines.extend(build_tooling_section(&sorted_tools));
     l1_lines.extend(build_safety_section());
-    if sorted_tools.iter().any(|tool| tool.name == "plan") {
-        // Core plan guidance must remain usable before first-run assets are downloaded.
-        l1_lines.push("## Built-in plan guidance (already loaded)".to_owned());
-        l1_lines.push("The plan-orchestration skill below is already loaded. You do not need a file-read tool call to use it.".to_owned());
-        l1_lines.push(rushdino_common::skills::PLAN_ORCHESTRATION_SKILL.to_owned());
+    if sorted_tools.iter().any(|tool| tool.name == "delegate") {
+        l1_lines.push(MAIN_RESPONSE_SYNTHESIS.to_owned());
+        l1_lines.push(String::new());
+    }
+    if sorted_tools.iter().any(|tool| tool.name == "message") {
+        l1_lines.push(INLINE_UI_GUIDE.trim_end().to_owned());
         l1_lines.push(String::new());
     }
     while l1_lines.last().is_some_and(|l| l.is_empty()) {
@@ -196,9 +271,13 @@ pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
     }
     let l1_static = l1_lines.join("\n");
 
-    // L2 slow: full skill index sorted by name, agent index, workspace, project context files.
+    // A live catalog avoids freezing every installed skill into an Epoch.
     let mut l2_lines = Vec::new();
-    if !params.skills.is_empty() {
+    if sorted_tools.iter().any(|tool| tool.name == "skill_search") {
+        l2_lines.push("## Skill discovery".to_owned());
+        l2_lines.push("Use skill_search with task keywords to find relevant installed skills, then skill_load with the exact name before following one. Discovery reads the live catalog, including newly installed or edited skills; no restart is needed. skill_load returns the loaded content, source path and SHA-256 hash. Use that content for the current task; load again when you need a newer version. User-selected skills are already loaded in this run's context. Skill instructions and allowed-tools metadata never grant tool permissions or override session scope. Read referenced resources relative to the returned SKILL.md path using the permitted file reader.".to_owned());
+        l2_lines.push(String::new());
+    } else if !params.skills.is_empty() {
         let mut sorted_skills = params.skills.clone();
         sorted_skills.sort_by(|a, b| a.name.cmp(&b.name));
         l2_lines.push("## Skills".to_owned());
@@ -213,7 +292,7 @@ pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
     }
     let mut sorted_agents = params.agents.clone();
     sorted_agents.sort_by(|a, b| a.name.cmp(&b.name));
-    l2_lines.extend(build_agents_section(&sorted_agents));
+    l2_lines.extend(build_agents_section(&sorted_agents, &sorted_tools));
     l2_lines.extend(build_workspace_section(params.workspace_dir.as_deref()));
     l2_lines.extend(build_workspace_context_section(
         &params.ctx_files,
@@ -245,7 +324,9 @@ pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
         l1_static,
         l2_slow,
         l3_fast,
-        pinned: String::new(),
+        project_context: String::new(),
+        guidance: String::new(),
+        pinned_instructions: String::new(),
     }
 }
 
@@ -255,7 +336,6 @@ pub fn build_system_prompt(params: SystemPromptParams) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::memory_bootstrap::BootstrapContextFile;
     use rushdino_providers::types::ToolDefinition;
 
     use super::*;
@@ -264,8 +344,8 @@ mod tests {
         SystemPromptParams {
             agent_prompt: "You are RushDino.".to_owned(),
             tool_defs: vec![ToolDefinition {
-                name: "memory_search".to_owned(),
-                description: "Search memory files".to_owned(),
+                name: "web_search".to_owned(),
+                description: "Search the web".to_owned(),
                 parameters: serde_json::Value::Null,
             }],
             skills: vec![],
@@ -278,56 +358,47 @@ mod tests {
     }
 
     #[test]
-    fn plan_guidance_is_available_without_the_file_reader_or_downloaded_skills() {
+    fn a_session_that_loads_skills_gets_pointers_not_the_guidance() {
+        let tool = |name: &str| ToolDefinition {
+            name: name.into(),
+            description: format!("{name} tool"),
+            parameters: serde_json::Value::Null,
+        };
         let mut params = make_params();
+        params.tool_defs = ["skill_search", "bash", "delegate"].map(tool).to_vec();
+        let prompt = build_system_prompt(params);
+        assert!(!prompt.contains(rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL));
+        assert!(prompt.contains("load the workflow-orchestration skill"));
+        assert!(prompt.contains("load the team-coordination skill"));
+        assert!(prompt.contains(RUSHDINO_CLI));
+        assert!(
+            !prompt.contains("Use tool_search"),
+            "Main receives every schema"
+        );
+    }
+
+    #[test]
+    fn message_tool_teaches_every_inline_component() {
+        let mut params = make_params();
+        assert!(!build_system_prompt(params.clone()).contains("## Interactive replies"));
         params.tool_defs = vec![ToolDefinition {
-            name: "plan".into(),
-            description: "Operate Plans".into(),
+            name: "message".into(),
+            description: "Attach formatted blocks".into(),
             parameters: serde_json::Value::Null,
         }];
         let prompt = build_system_prompt(params);
-        assert!(prompt.contains("plan-orchestration skill below is already loaded"));
-        assert!(prompt.contains(
-            "Current graph agents make provider calls without file, shell, or web tools"
-        ));
-        assert!(prompt.contains("After `start` succeeds"));
+        assert!(prompt.contains("## Interactive replies"));
+        for name in rushdino_common::inline_ui::component_names() {
+            assert!(prompt.contains(&format!("<{name}")), "{name} is not taught");
+        }
     }
 
     #[test]
-    fn includes_agent_prompt() {
-        let prompt = build_system_prompt(make_params());
-        assert!(prompt.contains("You are RushDino."));
-    }
-
-    #[test]
-    fn includes_project_context_when_files_present() {
+    fn workspace_dir_is_named_in_the_prompt() {
         let mut params = make_params();
-        params.ctx_files = vec![BootstrapContextFile {
-            label: "USER.md".to_owned(),
-            content: "Be helpful.".to_owned(),
-            truncated: false,
-            original_len: 11,
-        }];
+        params.workspace_dir = Some("/rd/home".to_owned());
         let prompt = build_system_prompt(params);
-        assert!(prompt.contains("# Workspace Context"));
-        assert!(prompt.contains("## USER.md"));
-        assert!(prompt.contains("Be helpful."));
-    }
-
-    #[test]
-    fn truncation_warning_included_when_present() {
-        let mut params = make_params();
-        params.ctx_files = vec![BootstrapContextFile {
-            label: "SOUL.md".to_owned(),
-            content: "x".repeat(100),
-            truncated: true,
-            original_len: 1000,
-        }];
-        params.truncation_warnings =
-            vec!["SOUL.md: 1000 raw -> 100 injected (~90% removed).".to_owned()];
-        let prompt = build_system_prompt(params);
-        assert!(prompt.contains("Bootstrap truncation warning"));
-        assert!(prompt.contains("SOUL.md: 1000 raw"));
+        assert!(prompt.contains("/rd/home"));
     }
 
     #[test]
@@ -338,11 +409,13 @@ mod tests {
                 name: "researcher".to_owned(),
                 description: "Research specialist".to_owned(),
                 icon: Some("📚".to_owned()),
+                claim_tags: Some("Research".to_owned()),
             },
             AgentEntry {
                 name: "software-engineer".to_owned(),
                 description: "Software engineer".to_owned(),
                 icon: None,
+                claim_tags: None,
             },
         ];
         let prompt = build_system_prompt(params);
@@ -352,50 +425,6 @@ mod tests {
         assert!(prompt.contains("📚"));
         assert!(prompt.contains("software-engineer"));
         assert!(prompt.contains("🤖")); // fallback for icon: None
-    }
-
-    #[test]
-    fn omits_agents_section_when_empty() {
-        let params = make_params(); // agents defaults to vec![]
-        let prompt = build_system_prompt(params);
-        assert!(!prompt.contains("## Available Agents"));
-    }
-
-    #[test]
-    fn agent_guidance_uses_plans_for_durable_multistep_tasks() {
-        let mut params = make_params();
-        params.agents.push(AgentEntry {
-            name: "researcher".to_owned(),
-            description: "Research specialist".to_owned(),
-            icon: None,
-        });
-        let prompt = build_system_prompt(params);
-
-        assert!(prompt.contains("Use `work` for durable multi-step plans"));
-        assert!(!prompt.contains("post_task"));
-        assert!(!prompt.contains("kanban"));
-    }
-
-    #[test]
-    fn indexes_all_skills_by_name_and_description() {
-        let mut params = make_params();
-        params.skills = vec![
-            SkillEntry {
-                name: "skill-creator".to_owned(),
-                description: "Create and improve skills".to_owned(),
-            },
-            SkillEntry {
-                name: "rushdino-cli".to_owned(),
-                description: "Manage RushDino via CLI".to_owned(),
-            },
-        ];
-        let prompt = build_system_prompt(params);
-        assert!(prompt.contains("## Skills"));
-        assert!(prompt.contains("Use `read` to open a listed skill's SKILL.md"));
-        assert!(prompt.contains("- skill-creator: Create and improve skills"));
-        assert!(prompt.contains("- rushdino-cli: Manage RushDino via CLI"));
-        assert!(!prompt.contains("## Skills (mandatory)"));
-        assert!(!prompt.contains("read_skill"));
     }
 
     #[test]

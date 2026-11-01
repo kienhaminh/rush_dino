@@ -11,9 +11,8 @@
 //! - user text breaks FTS5 query syntax;
 //! - `read` or `grep` reach another Project's Library by path;
 //! - Knowledge from one Project leaks into another Project's queries;
-//! - an agent the PM delegates to loses the Project scope;
-//! - work outside any Project (no scope) can search Libraries;
-//! - deleting a Project leaves its index rows behind.
+//! - deleting a Project leaves its index rows behind;
+//! - an unlinked folder is still found by search.
 use crate::support::tool_llm::ToolHarness;
 
 use std::{path::Path, time::Instant};
@@ -30,18 +29,6 @@ fn hit_paths(result: &str) -> Vec<String> {
         .iter()
         .map(|hit| hit["path"].as_str().unwrap().to_owned())
         .collect()
-}
-
-fn fact_subjects(result: &str) -> Vec<String> {
-    let result: Value = serde_json::from_str(result).unwrap_or_else(|_| panic!("{result}"));
-    let mut subjects: Vec<String> = result["facts"]
-        .as_array()
-        .expect("facts")
-        .iter()
-        .map(|fact| fact["subject"].as_str().unwrap().to_owned())
-        .collect();
-    subjects.sort();
-    subjects
 }
 
 fn write(path: &Path, content: &str) {
@@ -102,14 +89,8 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     .await;
     let api = &h.api;
 
-    let a = api.post("/api/projects", json!({"name": "Alpha"})).await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let b = api.post("/api/projects", json!({"name": "Beta"})).await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let (a, pm_a) = h.create_project("Alpha").await;
+    let (b, pm_b) = h.create_project("Beta").await;
     for (project, folder) in [(&a, &folder_a), (&b, &folder_b)] {
         let (status, body) = api
             .call(
@@ -120,18 +101,8 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
             .await;
         assert!(status.is_success(), "{body}");
     }
-    let conv_a = api
-        .post(&format!("/api/projects/{a}/conversations"), json!({}))
-        .await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let conv_b = api
-        .post(&format!("/api/projects/{b}/conversations"), json!({}))
-        .await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let conv_a = pm_a;
+    let conv_b = pm_b;
     let main = "desktop";
 
     // Alpha: a Spec in its managed folder and a linked Git repo with an ignored file.
@@ -170,7 +141,7 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
 
     let started = Instant::now();
     let found = h
-        .tool(&conv_a, "library_search", json!({"query": "zebracorn"}))
+        .library_search(&conv_a, json!({"query": "zebracorn"}))
         .await;
     let cold_run_ms = started.elapsed().as_millis();
     let paths = hit_paths(&found);
@@ -182,38 +153,9 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     assert!(paths.iter().any(|p| p.ends_with("specs/login.md")));
     assert!(paths.iter().any(|p| p.ends_with("docs/overview.md")));
 
-    // A delegated agent keeps the Project scope of the run that delegated.
-    std::fs::write(
-        home.path().join("agents/librarian.md"),
-        "---\nname: librarian\ndescription: searches the Library\ntools: library_search\n---\n\nYou search.\n",
-    )
-    .unwrap();
-    let before = h.requests.lock().unwrap().len();
-    let task = json!({"tool": "library_search", "args": {"query": "zebracorn"}}).to_string();
-    h.tool(
-        &conv_a,
-        "delegate",
-        json!({"agent_name": "librarian", "task": task}),
-    )
-    .await;
-    let delegated: Vec<String> = h.requests.lock().unwrap()[before..]
-        .iter()
-        .filter_map(|request| request["messages"].as_array().cloned())
-        .flatten()
-        .filter(|m| m["role"] == "tool")
-        .filter_map(|m| m["content"].as_str().map(str::to_owned))
-        .filter(|content| content.contains("\"hits\""))
-        .collect();
-    evidence.record("alpha.delegated_search", json!({"results": delegated}));
-    assert!(!delegated.is_empty(), "the delegate never searched");
-    assert!(
-        delegated.iter().all(|result| hit_paths(result).len() == 2),
-        "{delegated:?}"
-    );
-
     let started = Instant::now();
     let found = h
-        .tool(&conv_a, "library_search", json!({"query": "quokkaline"}))
+        .library_search(&conv_a, json!({"query": "quokkaline"}))
         .await;
     let warm_run_ms = started.elapsed().as_millis();
     evidence.record(
@@ -230,13 +172,11 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     );
 
     let found = h
-        .tool(
-            &conv_b,
-            "library_search",
-            json!({"query": "quokkaline zebracorn"}),
-        )
+        .library_search(&conv_b, json!({"query": "quokkaline zebracorn"}))
         .await;
     evidence.record("beta.search", json!({"result": found}));
+    let searched: Value = serde_json::from_str(&found).unwrap();
+    assert_eq!(searched["knowledge"]["project"]["name"], "Beta", "{found}");
     let paths = hit_paths(&found);
     assert_eq!(paths.len(), 2, "{found}");
     assert!(paths
@@ -246,11 +186,7 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     assert!(paths.iter().any(|p| p.ends_with("README.md")));
 
     let found = h
-        .tool(
-            main,
-            "library_search",
-            json!({"query": "zebracorn quokkaline"}),
-        )
+        .library_search(main, json!({"query": "zebracorn quokkaline"}))
         .await;
     evidence.record("main.search", json!({"result": found}));
     assert_eq!(
@@ -258,13 +194,19 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         4,
         "Main sees every Project: {found}"
     );
+    // Every hit names its Project, so Main never reads one Project's document as another's.
+    let labelled: Value = serde_json::from_str(&found).unwrap();
+    let mut owners: Vec<String> = labelled["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| hit["projectName"].as_str().unwrap().to_owned())
+        .collect();
+    owners.sort();
+    assert_eq!(owners, ["Alpha", "Alpha", "Beta", "Beta"], "{found}");
 
     let found = h
-        .tool(
-            &conv_a,
-            "library_search",
-            json!({"query": "\"AND (zebracorn* OR"}),
-        )
+        .library_search(&conv_a, json!({"query": "\"AND (zebracorn* OR"}))
         .await;
     evidence.record("alpha.query_syntax", json!({"result": found}));
     assert_eq!(hit_paths(&found).len(), 2, "{found}");
@@ -280,10 +222,10 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         "Fresh narwhalite decision.",
     );
     let stale = h
-        .tool(&conv_a, "library_search", json!({"query": "zebracorn"}))
+        .library_search(&conv_a, json!({"query": "zebracorn"}))
         .await;
     let fresh = h
-        .tool(&conv_a, "library_search", json!({"query": "narwhalite"}))
+        .library_search(&conv_a, json!({"query": "narwhalite"}))
         .await;
     evidence.record(
         "alpha.freshness",
@@ -302,7 +244,11 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         )
         .await;
     let denied_grep = h
-        .tool(&conv_a, "grep", json!({"pattern": "quokkaline"}))
+        .tool(
+            &conv_a,
+            "grep",
+            json!({"pattern": "quokkaline", "path": managed_b.to_str().unwrap()}),
+        )
         .await;
     let own_read = h
         .tool(
@@ -341,18 +287,76 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     seed_fact(&pool, "AlphaService", Some(&a)).await;
     seed_fact(&pool, "BetaService", Some(&b)).await;
     seed_fact(&pool, "GlobalService", None).await;
-    let facts_a = h
-        .tool(&conv_a, "knowledge_graph", json!({"query": "uses"}))
+
+    // `rushdino knowledge search` (ADR 0052): Documents and facts in labelled layers. From Main,
+    // each Project's own Documents and facts sit in its layer and global facts in `global`.
+    let (status, knowledge) = api
+        .call(
+            Method::POST,
+            "/api/agent-tools/knowledge",
+            Some(json!({"args": {"query": "uses"}})),
+        )
         .await;
-    let facts_main = h
-        .tool(main, "knowledge_graph", json!({"query": "uses"}))
+    assert!(status.is_success(), "{knowledge}");
+    evidence.record("knowledge.search", knowledge.clone());
+    let subjects = |facts: &Value| -> Vec<String> {
+        facts
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|fact| fact["subject"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(subjects(&knowledge["global"]["facts"]), ["GlobalService"]);
+    assert_eq!(knowledge["global"]["documents"], json!([]));
+    let layer = |name: &str| {
+        knowledge["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|layer| layer["name"] == name)
+            .unwrap_or_else(|| panic!("no {name} layer: {knowledge}"))
+            .clone()
+    };
+    assert_eq!(subjects(&layer("Alpha")["facts"]), ["AlphaService"]);
+    assert_eq!(subjects(&layer("Beta")["facts"]), ["BetaService"]);
+    assert!(knowledge["precedence"]
+        .as_str()
+        .unwrap()
+        .contains("document wins"));
+    // Documents land in their own Project's layer.
+    let (_, documents) = api
+        .call(
+            Method::POST,
+            "/api/agent-tools/knowledge",
+            Some(json!({"args": {"query": "zebracorn quokkaline"}})),
+        )
         .await;
-    evidence.record("knowledge", json!({"alpha": facts_a, "main": facts_main}));
-    assert_eq!(fact_subjects(&facts_a), ["AlphaService", "GlobalService"]);
+    let layers = documents["projects"].as_array().unwrap();
+    assert!(!layers.is_empty(), "{documents}");
+    for layer in layers {
+        for hit in layer["documents"].as_array().unwrap() {
+            assert_eq!(hit["projectId"], layer["projectId"], "{documents}");
+        }
+    }
+    let beta = layers.iter().find(|layer| layer["name"] == "Beta").unwrap();
     assert_eq!(
-        fact_subjects(&facts_main),
-        ["AlphaService", "BetaService", "GlobalService"]
+        beta["documents"].as_array().unwrap().len(),
+        2,
+        "{documents}"
     );
+    // Inside Project Alpha, only Alpha's layer and global facts.
+    let (_, inside) = api
+        .call(
+            Method::POST,
+            "/api/agent-tools/knowledge",
+            Some(json!({"args": {"query": "uses"}, "projectId": a})),
+        )
+        .await;
+    assert_eq!(inside["project"]["name"], "Alpha", "{inside}");
+    assert_eq!(subjects(&inside["project"]["facts"]), ["AlphaService"]);
+    assert!(inside.get("projects").is_none(), "{inside}");
+    assert!(!inside.to_string().contains("BetaService"), "{inside}");
 
     // Deleting a Project drops its index rows.
     let (status, _) = api
@@ -407,4 +411,49 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         ));
     }
     std::fs::write(dir.join("SHA256SUMS"), sums).expect("write sums");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unlinked_folder_leaves_the_library() {
+    let home = tempfile::tempdir().expect("home");
+    let folder = tempfile::tempdir().expect("folder");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (project, pm) = h.create_project("Gamma").await;
+    write(&folder.path().join("README.md"), "Gamma okapibrine readme.");
+    let (status, linked) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/projects/{project}/folders"),
+            Some(json!({"path": folder.path().to_str().unwrap()})),
+        )
+        .await;
+    assert!(status.is_success(), "{linked}");
+    let found = h.library_search(&pm, json!({"query": "okapibrine"})).await;
+    assert_eq!(hit_paths(&found).len(), 1, "{found}");
+
+    let folder_id = linked["id"].as_str().expect("folder id");
+    let (status, body) = h
+        .api
+        .call(
+            Method::DELETE,
+            &format!("/api/projects/{project}/folders/{folder_id}"),
+            None,
+        )
+        .await;
+    assert!(status.is_success(), "{body}");
+
+    let after = h.library_search(&pm, json!({"query": "okapibrine"})).await;
+    assert!(
+        hit_paths(&after).is_empty(),
+        "unlinked folder still found: {after}"
+    );
+    let indexed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM library_files WHERE root = ?")
+        .bind(folder_id)
+        .fetch_one(h.state.pool().as_ref())
+        .await
+        .expect("count");
+    assert_eq!(indexed, 0);
+    assert!(folder.path().join("README.md").exists());
+    h.stop().await;
 }

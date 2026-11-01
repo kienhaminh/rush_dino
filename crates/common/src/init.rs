@@ -18,22 +18,42 @@ pub fn canonical_home_dir() -> PathBuf {
         .join(".rushdino")
 }
 
-pub fn canonical_data_dir(home: &Path) -> PathBuf {
-    home.to_path_buf()
-}
-
-pub fn canonical_db_path(home: &Path) -> PathBuf {
-    home.join("data.db")
-}
-
 pub fn default_home_dir() -> PathBuf {
     canonical_home_dir()
 }
 
+/// Prepares the home directory the app and the CLI use.
 pub fn ensure_rushdino_dir() -> Result<PathBuf> {
     let home = canonical_home_dir();
-    ensure_rushdino_dir_at(&home)?;
+    ensure_app_home(&home)?;
     Ok(home)
+}
+
+/// Prepares `home` as [`ensure_rushdino_dir_at`] does, and gives a home with no teammates the
+/// starter team. Existing homes receive the shared PM once; later individual
+/// removals stay removed while the home has other teammates.
+pub fn ensure_app_home(home: &Path) -> Result<()> {
+    ensure_rushdino_dir_at(home)?;
+    if !has_teammates(&home.join("agents"))? {
+        crate::starter_team::seed(home)?;
+    }
+    crate::starter_team::ensure_shared_pm(home)?;
+    Ok(())
+}
+
+fn has_teammates(agents: &Path) -> Result<bool> {
+    for entry in fs::read_dir(agents)? {
+        let path = entry?.path();
+        if path.is_file()
+            && matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("md" | "toml")
+            )
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
@@ -47,12 +67,13 @@ pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
         "memory",
         "memory/daily",
         "agents",
+        "studios",
     ] {
         fs::create_dir_all(home.join(dir))?;
     }
 
-    // The main agent needs its plan skill on the very first turn, including
-    // offline installs where the background asset sync cannot run.
+    // Core guidance must be available on the first turn, including offline
+    // installs where the background asset sync cannot run.
     crate::asset_sync::ensure_bundled_core_skills(home)?;
 
     write_if_missing(
@@ -65,7 +86,7 @@ pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
     )?;
     secure_if_unix(&home.join("credentials.toml"))?;
 
-    // Default Identity Files (The Herculius Pack)
+    // Default workspace identity files.
 
     write_if_missing(
         &home.join("SOUL.md"),
@@ -113,8 +134,6 @@ pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
     )?;
 
     ensure_memory_file(home)?;
-
-    // Other bundled agent templates and skills are synchronized from GitHub.
 
     Ok(())
 }

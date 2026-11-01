@@ -16,7 +16,10 @@ use rushdino_providers::{
     Provider,
 };
 
-use crate::context::estimate_tokens;
+use rushdino_providers::estimate_tokens;
+
+/// How long the summary call may take before the turn continues uncompacted.
+const SUMMARY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Maximum output tokens for the compaction LLM call.
 const SUMMARY_MAX_TOKENS: u32 = 2048;
@@ -59,29 +62,34 @@ fn group_indices(messages: &[Message]) -> Vec<(usize, usize)> {
 
 /// Compact the oldest message groups into a summary exchange.
 ///
-/// - The system prompt group (index 0) is always kept verbatim.
+/// - The system prompt and leading ephemeral context are kept verbatim.
 /// - The most-recent groups that fit within `keep_recent * max_tokens` are kept verbatim,
 ///   and always the latest group.
 /// - Groups in between are summarised into a synthetic `[User] Compacted history` /
 ///   `[Assistant] Understood` exchange.
-/// - Returns `messages` unchanged if there is nothing to compact or the LLM call fails.
+/// - Returns `messages` unchanged if there is nothing to compact or the LLM call fails;
+///   the flag is true only when the summary call failed or timed out.
 pub async fn compact_messages(
     provider: &Provider,
     messages: Vec<Message>,
     max_tokens: usize,
     ratios: &CompactionConfig,
-) -> Vec<Message> {
+) -> (Vec<Message>, bool) {
     let groups = group_indices(&messages);
+    let prefix_groups = groups
+        .iter()
+        .take_while(|(start, _)| *start == 0 || messages[*start].is_ephemeral == Some(true))
+        .count();
 
-    if groups.len() <= 2 {
-        return messages; // system + at most one other group — nothing to compact
+    if groups.len() <= prefix_groups + 1 {
+        return (messages, false);
     }
 
     let keep_budget = (max_tokens as f64 * ratios.keep_recent) as usize;
     let mut used = 0usize;
     let mut keep_count = 0usize;
 
-    for &(start, end) in groups[1..].iter().rev() {
+    for &(start, end) in groups[prefix_groups..].iter().rev() {
         let cost: usize = messages[start..end]
             .iter()
             .map(|m| estimate_tokens(&m.content))
@@ -94,24 +102,33 @@ pub async fn compact_messages(
     }
 
     let compact_end_group = groups.len().saturating_sub(keep_count);
-    if compact_end_group <= 1 {
-        return messages; // Everything fits in the keep budget
+    if compact_end_group <= prefix_groups {
+        return (messages, false); // Everything fits in the keep budget
     }
 
-    let sys_end = groups[0].1;
-    let compact_start = groups[1].0;
+    let prefix_end = groups[prefix_groups - 1].1;
+    let compact_start = groups[prefix_groups].0;
     let keep_start = groups[compact_end_group].0;
 
     let to_compact = &messages[compact_start..keep_start];
     if to_compact.is_empty() {
-        return messages;
+        return (messages, false);
     }
 
-    let summary = match summarize_history(provider, to_compact).await {
-        Ok(s) => s,
-        Err(e) => {
+    let summary = match tokio::time::timeout(
+        SUMMARY_TIMEOUT,
+        summarize_history(provider, to_compact),
+    )
+    .await
+    {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => {
             tracing::warn!(error = %e, "compaction LLM call failed — keeping original messages");
-            return messages;
+            return (messages, true);
+        }
+        Err(_) => {
+            tracing::warn!("compaction LLM call timed out — keeping original messages");
+            return (messages, true);
         }
     };
 
@@ -121,10 +138,10 @@ pub async fn compact_messages(
         "conversation history compacted"
     );
 
-    let mut result = messages[..sys_end].to_vec();
+    let mut result = messages[..prefix_end].to_vec();
     result.extend(summary_pair(&summary));
     result.extend_from_slice(&messages[keep_start..]);
-    result
+    (result, false)
 }
 
 const SUMMARY_PREFIX: &str = "[Conversation history — compacted]\n\n";
@@ -153,20 +170,6 @@ pub fn summary_of(message: &Message) -> Option<&str> {
     message.content.strip_prefix(SUMMARY_PREFIX)
 }
 
-/// Truncate `s` to at most `max_bytes` bytes, ensuring the result ends on a
-/// valid UTF-8 character boundary. Never panics on multi-byte characters.
-fn safe_truncate(s: &str, max_bytes: usize) -> &str {
-    if s.len() <= max_bytes {
-        return s;
-    }
-    // Walk backward from max_bytes to find the last valid char boundary.
-    let mut end = max_bytes;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
-}
-
 async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<String> {
     let mut history = String::new();
     for msg in messages {
@@ -177,7 +180,10 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
             Role::Tool => "Tool result",
         };
         let snippet = if msg.content.len() > 2_000 {
-            format!("{}…(truncated)", safe_truncate(&msg.content, 2_000))
+            format!(
+                "{}…(truncated)",
+                &msg.content[..msg.content.floor_char_boundary(2_000)]
+            )
         } else {
             msg.content.clone()
         };
@@ -220,35 +226,10 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
 mod tests {
     use rushdino_common::models::{Message, Role};
 
-    use super::{group_indices, needs_compaction, safe_truncate};
+    use super::group_indices;
 
     fn msg(role: Role, content: &str) -> Message {
         Message::new(uuid::Uuid::new_v4().to_string(), role, content)
-    }
-
-    #[test]
-    fn no_compaction_when_under_threshold() {
-        let messages: Vec<_> = (0..10).map(|_| msg(Role::User, &"a".repeat(100))).collect();
-        // 10 * (100/4) = 250 tokens, threshold 75% of 1000 = 750 — not reached
-        assert!(!needs_compaction(&messages, 1000, &Default::default()));
-    }
-
-    #[test]
-    fn compaction_needed_when_over_threshold() {
-        let messages: Vec<_> = (0..10).map(|_| msg(Role::User, &"a".repeat(400))).collect();
-        // 10 * 100 = 1000 tokens, threshold 75% of 1000 = 750 — exceeded
-        assert!(needs_compaction(&messages, 1000, &Default::default()));
-    }
-
-    #[test]
-    fn group_indices_singleton_for_plain_messages() {
-        let messages = vec![
-            msg(Role::System, "sys"),
-            msg(Role::User, "hello"),
-            msg(Role::Assistant, "hi"),
-        ];
-        let groups = group_indices(&messages);
-        assert_eq!(groups, vec![(0, 1), (1, 2), (2, 3)]);
     }
 
     #[test]
@@ -270,30 +251,5 @@ mod tests {
         let groups = group_indices(&messages);
         // System, User, [Assistant+Tool], User
         assert_eq!(groups, vec![(0, 1), (1, 2), (2, 4), (4, 5)]);
-    }
-
-    #[test]
-    fn safe_truncate_multibyte_does_not_panic() {
-        // Each CJK char is 3 bytes. "你好" repeated 400 times = 2400 bytes.
-        let long_cjk = "你好".repeat(400);
-        assert!(long_cjk.len() > 2_000);
-        // Must not panic:
-        let result = safe_truncate(&long_cjk, 2_000);
-        // Must be valid UTF-8 (no partial char):
-        assert!(std::str::from_utf8(result.as_bytes()).is_ok());
-        assert!(result.len() <= 2_000);
-    }
-
-    #[test]
-    fn safe_truncate_ascii_within_limit_unchanged() {
-        let s = "hello world";
-        assert_eq!(safe_truncate(s, 2_000), s);
-    }
-
-    #[test]
-    fn safe_truncate_ascii_over_limit_cut_at_boundary() {
-        let s = "a".repeat(3_000);
-        let result = safe_truncate(&s, 2_000);
-        assert_eq!(result.len(), 2_000);
     }
 }

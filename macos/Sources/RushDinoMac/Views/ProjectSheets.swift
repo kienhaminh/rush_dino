@@ -17,66 +17,71 @@ struct NewProjectSheet: View {
         VStack(spacing: 0) {
             HStack {
                 Text("New Project")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: Theme.headline, weight: .semibold))
                 Spacer()
                 Button {
                     isPresented = false
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.icon)
+                .controlSize(.mini)
                 .hoverHint("Close")
+                .accessibilityLabel("Close project sheet")
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 24)
             .padding(.vertical, 16)
 
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
 
             if let errorMessage {
                 Text(errorMessage)
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.brick)
-                    .padding(.horizontal, 20)
+                    .foregroundStyle(Theme.danger)
+                    .padding(.horizontal, 24)
                     .padding(.top, 12)
             }
 
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("PROJECT NAME *")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
-                    TextField("e.g. RushDino Mobile, Data Pipeline", text: $name)
-                        .textFieldStyle(.roundedBorder)
-                }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Project name *")
+                            .font(.system(size: Theme.secondary, weight: .medium))
+                            .foregroundStyle(Theme.textMuted)
+                        TextField("e.g. RushDino Mobile, Data Pipeline", text: $name)
+                            .accessibilityLabel("Project name, required")
+                            .textFieldStyle(.field)
+                    }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("DESCRIPTION")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
-                    TextField("Brief summary of what this project is for", text: $description)
-                        .textFieldStyle(.roundedBorder)
-                }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Description")
+                            .font(.system(size: Theme.secondary, weight: .medium))
+                            .foregroundStyle(Theme.textMuted)
+                        TextField("Brief summary of what this project is for", text: $description)
+                            .accessibilityLabel("Description")
+                            .textFieldStyle(.field)
+                    }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("WORKSPACE DIRECTORY (OPTIONAL)")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
-                    HStack(spacing: 8) {
-                        TextField("/path/to/project/folder", text: $path)
-                            .textFieldStyle(.roundedBorder)
-                        Button("Browse…") {
-                            chooseDirectory()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Workspace directory (optional)")
+                            .font(.system(size: Theme.secondary, weight: .medium))
+                            .foregroundStyle(Theme.textMuted)
+                        HStack(spacing: 8) {
+                            TextField("/path/to/project/folder", text: $path)
+                                .accessibilityLabel("Workspace directory")
+                                .textFieldStyle(.field)
+                            Button("Browse…") {
+                                chooseDirectory()
+                            }
                         }
                     }
                 }
+                .padding(24)
             }
-            .padding(20)
+            .frame(maxHeight: .infinity)
 
-            Spacer()
-
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
 
             HStack {
                 Button("Cancel") {
@@ -97,15 +102,15 @@ struct NewProjectSheet: View {
                         Text("Create Project")
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isCreating)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
         }
         .frame(width: 480, height: 380)
-        .background(Theme.panel)
+        .background(Theme.surface)
     }
 
     private func chooseDirectory() {
@@ -171,84 +176,88 @@ struct EditProjectSheet: View {
         VStack(spacing: 0) {
             HStack {
                 Text("Project Settings")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: Theme.headline, weight: .semibold))
                 Spacer()
                 Button {
                     isPresented = false
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.icon)
+                .controlSize(.mini)
                 .hoverHint("Close")
+                .accessibilityLabel("Close project sheet")
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 24)
             .padding(.vertical, 16)
 
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
 
             if let errorMessage {
                 Text(errorMessage)
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.brick)
-                    .padding(.horizontal, 20)
+                    .foregroundStyle(Theme.danger)
+                    .padding(.horizontal, 24)
                     .padding(.top, 12)
             }
 
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("PROJECT NAME *")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
-                    TextField("Project Name", text: $name)
-                        .textFieldStyle(.roundedBorder)
-                }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Project name *")
+                            .font(.system(size: Theme.secondary, weight: .medium))
+                            .foregroundStyle(Theme.textMuted)
+                        TextField("Project Name", text: $name)
+                            .accessibilityLabel("Project name, required")
+                            .textFieldStyle(.field)
+                    }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("DESCRIPTION")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
-                    TextField("Description", text: $description)
-                        .textFieldStyle(.roundedBorder)
-                }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Description")
+                            .font(.system(size: Theme.secondary, weight: .medium))
+                            .foregroundStyle(Theme.textMuted)
+                        TextField("Description", text: $description)
+                            .accessibilityLabel("Description")
+                            .textFieldStyle(.field)
+                    }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("WORKSPACE DIRECTORY")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
-                    HStack(spacing: 8) {
-                        TextField("/path/to/project/folder", text: $path)
-                            .textFieldStyle(.roundedBorder)
-                        Button("Browse…") {
-                            chooseDirectory()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Workspace directory")
+                            .font(.system(size: Theme.secondary, weight: .medium))
+                            .foregroundStyle(Theme.textMuted)
+                        HStack(spacing: 8) {
+                            TextField("/path/to/project/folder", text: $path)
+                                .accessibilityLabel("Workspace directory")
+                                .textFieldStyle(.field)
+                            Button("Browse…") {
+                                chooseDirectory()
+                            }
+                        }
+                    }
+
+                    Divider().padding(.vertical, 4)
+
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Delete Project")
+                                .font(.system(size: Theme.secondary, weight: .semibold))
+                                .foregroundStyle(Theme.danger)
+                            Text("Removes project and workflow links. Workflows themselves are preserved.")
+                                .font(.system(size: Theme.micro))
+                                .foregroundStyle(Theme.textMuted)
+                        }
+                        Spacer()
+                        Button("Delete…", role: .destructive) {
+                            confirmingDelete = true
                         }
                     }
                 }
-
-                Divider().padding(.vertical, 4)
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Delete Project")
-                            .font(.system(size: Theme.secondary, weight: .semibold))
-                            .foregroundStyle(Theme.brick)
-                        Text("Removes project and plan links. Plans themselves are preserved.")
-                            .font(.system(size: Theme.micro))
-                            .foregroundStyle(Theme.ash)
-                    }
-                    Spacer()
-                    Button("Delete…", role: .destructive) {
-                        confirmingDelete = true
-                    }
-                    .buttonStyle(.bordered)
-                }
+                .padding(24)
             }
-            .padding(20)
+            .frame(maxHeight: .infinity)
 
-            Spacer()
-
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
 
             HStack {
                 Button("Cancel") {
@@ -269,15 +278,15 @@ struct EditProjectSheet: View {
                         Text("Save Changes")
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSaving)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
         }
         .frame(width: 500, height: 440)
-        .background(Theme.panel)
+        .background(Theme.surface)
         .confirmationDialog(
             "Delete \(project.name)?",
             isPresented: $confirmingDelete,
@@ -290,7 +299,7 @@ struct EditProjectSheet: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This removes the project workspace and plan associations. Plans will not be deleted.")
+            Text("This removes the project workspace and workflow associations. Workflows will not be deleted.")
         }
     }
 
@@ -342,31 +351,31 @@ struct EditProjectSheet: View {
     }
 }
 
-/// Sheet to link existing plans into this project.
-struct LinkPlanSheet: View {
+/// Sheet to link existing workflows into this project.
+struct LinkWorkflowSheet: View {
     @Bindable var store: AppStore
     let projectID: String
     @Binding var isPresented: Bool
 
     @State private var query = ""
-    @State private var linkingPlanID: String?
+    @State private var linkingWorkflowID: String?
 
-    private var availablePlans: [PlanSummary] {
-        let linkedIDs = Set(store.projectPlans.map(\.planId))
-        let candidates = store.plans.filter { !linkedIDs.contains($0.planId) }
+    private var availableWorkflows: [WorkflowSummary] {
+        let linkedIDs = Set(store.projectWorkflows.map(\.workflowId))
+        let candidates = store.workflows.filter { !linkedIDs.contains($0.workflowId) }
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty else {
             return candidates
         }
         let lower = query.lowercased()
         return candidates.filter {
-            $0.objective.lowercased().contains(lower) || $0.planId.lowercased().contains(lower)
+            $0.objective.lowercased().contains(lower) || $0.workflowId.lowercased().contains(lower)
         }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Link Existing Plans")
+                Text("Link Existing Workflows")
                     .font(.system(size: 16, weight: .semibold))
                 Spacer()
                 Button {
@@ -374,110 +383,112 @@ struct LinkPlanSheet: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.icon)
+                .controlSize(.mini)
                 .hoverHint("Close")
+                .accessibilityLabel("Close workflow sheet")
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
 
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(Theme.ash)
-                TextField("Search plans…", text: $query)
+                    .foregroundStyle(Theme.textMuted)
+                TextField("Search workflows…", text: $query)
                     .textFieldStyle(.plain)
                 if !query.isEmpty {
                     Button { query = "" } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(Theme.ash)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.icon)
+                    .controlSize(.mini)
                     .hoverHint("Clear")
+                    .accessibilityLabel("Clear workflow search")
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(Theme.ink, in: RoundedRectangle(cornerRadius: 8))
+            .background(Theme.sunken, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
             .padding(.horizontal, 20)
             .padding(.top, 14)
             .padding(.bottom, 8)
 
-            if availablePlans.isEmpty {
+            if availableWorkflows.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.branch")
                         .font(.system(size: 24))
-                        .foregroundStyle(Theme.ash)
-                    Text("No plans available to link")
+                        .foregroundStyle(Theme.textMuted)
+                    Text("No workflows available to link")
                         .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 8) {
-                        ForEach(availablePlans) { plan in
+                        ForEach(availableWorkflows) { workflow in
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(plan.objective)
+                                    Text(workflow.objective)
                                         .font(.system(size: Theme.secondary, weight: .medium))
                                         .lineLimit(2)
                                     HStack(spacing: 6) {
-                                        PlanStatus(state: plan.state)
-                                        if let createdAt = plan.createdAt {
+                                        WorkflowStatus(state: workflow.state)
+                                        if let createdAt = workflow.createdAt {
                                             Text(createdAt.prefix(10))
                                                 .font(.system(size: Theme.micro))
-                                                .foregroundStyle(Theme.ash)
+                                                .foregroundStyle(Theme.textMuted)
                                         }
                                     }
                                 }
                                 Spacer()
                                 Button {
                                     Task {
-                                        linkingPlanID = plan.planId
-                                        _ = await store.linkPlanToProject(
+                                        linkingWorkflowID = workflow.workflowId
+                                        _ = await store.linkWorkflowToProject(
                                             projectID: projectID,
-                                            planID: plan.planId
+                                            workflowID: workflow.workflowId
                                         )
-                                        linkingPlanID = nil
+                                        linkingWorkflowID = nil
                                     }
                                 } label: {
-                                    if linkingPlanID == plan.planId {
+                                    if linkingWorkflowID == workflow.workflowId {
                                         ProgressView().controlSize(.small)
                                     } else {
                                         Text("Link")
                                     }
                                 }
-                                .buttonStyle(.bordered)
-                                .disabled(linkingPlanID != nil)
+                                .disabled(linkingWorkflowID != nil)
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
-                            .card(fill: Theme.ink)
+                            .card(fill: Theme.sunken)
                         }
                     }
                     .padding(20)
                 }
             }
 
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
 
             HStack {
                 Spacer()
                 Button("Done") {
                     isPresented = false
                 }
+                .buttonStyle(.primary)
                 .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
         }
         .frame(width: 520, height: 480)
-        .background(Theme.panel)
+        .background(Theme.surface)
         .task {
-            await store.loadPlans()
+            await store.loadWorkflows()
         }
     }
 }

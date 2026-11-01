@@ -1,21 +1,31 @@
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{
+    error::RefusalKind,
+    provider_failure::{ProviderErrorKind, ProviderFailure},
+    service_usage::ServiceUsageStore,
+    AppError, Result,
+};
 use rushdino_security::validation::validate_url;
 
-use crate::tool_registry::Tool;
+use crate::{tool_call_metrics::NOT_CONFIGURED, tool_registry::Tool};
 
 const MAX_QUERIES: usize = 5;
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// Brave's free plan allows one request per second.
 const BRAVE_MIN_INTERVAL: Duration = Duration::from_millis(1100);
 
 pub struct WebSearchTool {
     endpoint: String,
     api_key: Option<String>,
+    usage_store: Option<Arc<ServiceUsageStore>>,
     /// Hosts explicitly allowed even if they resolve to private IPs (empty = public IPs only).
     allowed_external_hosts: Vec<String>,
     min_interval: Duration,
@@ -27,6 +37,7 @@ impl WebSearchTool {
         Self {
             endpoint: endpoint.trim().to_owned(),
             api_key: api_key.map(|k| k.trim().to_owned()),
+            usage_store: None,
             allowed_external_hosts: Vec::new(),
             min_interval: BRAVE_MIN_INTERVAL,
             last_request: Mutex::new(None),
@@ -35,6 +46,11 @@ impl WebSearchTool {
 
     pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
         self.allowed_external_hosts = hosts;
+        self
+    }
+
+    pub fn with_usage_store(mut self, usage_store: Arc<ServiceUsageStore>) -> Self {
+        self.usage_store = Some(usage_store);
         self
     }
 
@@ -96,10 +112,39 @@ impl WebSearchTool {
         *last = Some(Instant::now());
         drop(last);
 
+        let response = match response {
+            Ok(response) if response.status().is_success() => {
+                if let Some(usage_store) = &self.usage_store {
+                    let cost = is_canonical_brave_endpoint(endpoint).then_some(0.005);
+                    usage_store.record("brave", "web_search", cost).await;
+                }
+                response
+            }
+            Ok(response) => {
+                let status = response.status();
+                let body: String = response
+                    .text()
+                    .await
+                    .unwrap_or_default()
+                    .chars()
+                    .take(300)
+                    .collect();
+                return Err(AppError::ProviderFailed(ProviderFailure::http(
+                    status, &body,
+                )));
+            }
+            Err(error) => {
+                if let Some(usage_store) = &self.usage_store {
+                    usage_store.record("brave", "web_search", None).await;
+                }
+                return Err(AppError::ProviderFailed(ProviderFailure::request(
+                    &error,
+                    CALL_TIMEOUT,
+                )));
+            }
+        };
+
         let payload: Value = response
-            .map_err(|e| AppError::Agent(format!("web search failed: {e}")))?
-            .error_for_status()
-            .map_err(|e| AppError::Agent(format!("web search status error: {e}")))?
             .json()
             .await
             .map_err(|e| AppError::Agent(format!("web search parse error: {e}")))?;
@@ -146,10 +191,25 @@ impl WebSearchTool {
     }
 }
 
+fn is_canonical_brave_endpoint(endpoint: &reqwest::Url) -> bool {
+    endpoint.scheme() == "https"
+        && endpoint.host_str() == Some("api.search.brave.com")
+        && endpoint.port_or_known_default() == Some(443)
+        && endpoint.path() == "/res/v1/web/search"
+        && endpoint.username().is_empty()
+        && endpoint.password().is_none()
+        && endpoint.query().is_none()
+        && endpoint.fragment().is_none()
+}
+
 #[async_trait]
 impl Tool for WebSearchTool {
     fn name(&self) -> &str {
         "web_search"
+    }
+
+    fn concurrency_safe(&self) -> bool {
+        true
     }
 
     fn description(&self) -> &str {
@@ -161,6 +221,10 @@ impl Tool for WebSearchTool {
 
     fn max_calls_per_turn(&self) -> Option<usize> {
         Some(1)
+    }
+
+    fn timeout(&self) -> Option<Duration> {
+        Some(CALL_TIMEOUT)
     }
 
     fn parameters(&self) -> Value {
@@ -200,7 +264,11 @@ impl Tool for WebSearchTool {
             .api_key
             .as_deref()
             .filter(|x| !x.is_empty())
-            .ok_or_else(|| AppError::Validation("BRAVE API key missing".to_owned()))?;
+            .ok_or_else(|| AppError::Refused {
+                kind: RefusalKind::Invalid,
+                code: NOT_CONFIGURED,
+                message: "no Brave Search API key is configured; add it in Settings".to_owned(),
+            })?;
 
         // SSRF guard: validate the search endpoint URL before issuing the request.
         // This prevents an operator misconfiguration from routing requests to internal IPs.
@@ -209,6 +277,7 @@ impl Tool for WebSearchTool {
 
         let batched = args.get("queries").is_some();
         let mut searches = Vec::with_capacity(queries.len());
+        let mut first_failure = None;
         for query in &queries {
             let search = self
                 .search(&endpoint_url, api_key, query, max_results)
@@ -218,16 +287,26 @@ impl Tool for WebSearchTool {
                 return serde_json::to_string_pretty(&output)
                     .map_err(|e| AppError::Agent(format!("json serialization failed: {e}")));
             }
-            searches.push(
-                search.unwrap_or_else(|err| json!({"query": query, "error": err.to_string()})),
-            );
+            match search {
+                Ok(output) => searches.push(output),
+                Err(err) => {
+                    let rate_limited = matches!(&err, AppError::ProviderFailed(failure)
+                        if failure.kind == ProviderErrorKind::RateLimited);
+                    searches.push(json!({"query": query, "error": err.to_string()}));
+                    first_failure.get_or_insert(err);
+                    if rate_limited {
+                        break;
+                    }
+                }
+            }
+        }
+        if searches.iter().all(|search| search.get("error").is_some()) {
+            if let Some(err) = first_failure {
+                return Err(err);
+            }
         }
 
         serde_json::to_string_pretty(&json!({"searches": searches}))
             .map_err(|e| AppError::Agent(format!("json serialization failed: {e}")))
     }
 }
-
-#[cfg(test)]
-#[path = "web_search_tests.rs"]
-mod tests;

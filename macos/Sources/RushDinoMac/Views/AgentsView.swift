@@ -1,41 +1,36 @@
 import RushDinoCore
 import SwiftUI
 
-/// Agents screen: list on the left, the selected agent beside it. The
-/// main-agent chat panel is window-level, see `MainAgentChatPanel`.
 struct AgentsView: View {
     @Bindable var store: AppStore
+    @AppStorage(HerdViewMode.storageKey) private var viewMode: HerdViewMode = .grid
     @State private var editorTarget: AgentEditorTarget?
     @State private var pendingDelete: AgentSummary?
-    @State private var filter = ""
+    @State private var showingMember = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let error = store.agentError {
-                ErrorBanner(message: error) { store.dismissAgentError() }
-            }
-            HStack(spacing: 0) {
-                agentList
-                    // Finish or cancel the edit before switching agents.
-                    .disabled(editorTarget != nil)
-                    .opacity(editorTarget != nil ? 0.5 : 1)
-                    .frame(width: 260)
-                    .background(Theme.panel)
-                Rectangle().fill(Theme.ridge).frame(width: 1)
-                detail
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        PageScaffold(
+            store: store, symbol: Destination.agents.symbol, title: Destination.agents.title,
+            subtitle: memberCrumb, subtitleIsName: true
+        ) {
+            VStack(spacing: 0) {
+                if let error = store.agentError {
+                    ErrorBanner(message: error) { store.dismissAgentError() }
+                }
+                if showingMember || editorTarget != nil {
+                    memberPage
+                } else {
+                    herd
+                }
             }
         }
         .task { await store.loadAgents() }
-        .onChange(of: store.agents.count > 6) { _, shown in
-            if !shown { filter = "" }
-        }
         .task(id: store.selectedAgentID) {
             guard let id = store.selectedAgentID else { return }
             await store.loadAgentRuntime(id)
         }
         .confirmationDialog(
-            "Delete \(pendingDelete?.name ?? "this agent")?",
+            "Delete \(pendingDelete?.name ?? "this member")?",
             isPresented: Binding(
                 get: { pendingDelete != nil },
                 set: { if !$0 { pendingDelete = nil } }
@@ -43,118 +38,178 @@ struct AgentsView: View {
             titleVisibility: .visible,
             presenting: pendingDelete
         ) { agent in
-            Button("Delete Agent", role: .destructive) {
-                Task { _ = await store.deleteAgent(agent.id) }
+            Button("Delete Member", role: .destructive) {
+                Task {
+                    if await store.deleteAgent(agent.id) {
+                        showingMember = false
+                        editorTarget = nil
+                    }
+                }
             }
         } message: { _ in
             Text("Its definition file and workspace folder are removed from disk. This can't be undone.")
         }
     }
 
-    // MARK: List
+    private var memberCrumb: String? {
+        guard showingMember || editorTarget != nil else { return nil }
+        guard let target = editorTarget else { return selectedAgent?.name }
+        return target.agent?.name ?? "New member"
+    }
 
-    private var agentList: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                PageTitle(text: "Agents", count: store.agents.isEmpty ? nil : store.agents.count)
-                Spacer()
-                iconButton("arrow.clockwise", help: "Reload agents") {
-                    Task { await store.loadAgents() }
-                }
-                iconButton("plus", help: "New agent") {
-                    editorTarget = AgentEditorTarget(agent: nil)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-
-            if store.agents.count > 6 {
-                TextField("Filter", text: $filter)
-                    .textFieldStyle(.roundedBorder)
-                    .padding(.horizontal, 12)
-            }
-
+    private var herd: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            bar
             if store.agents.isEmpty && store.agentListLoading {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                DinoLoader()
             } else if store.agents.isEmpty {
-                emptyList
+                emptyHerd
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(filteredAgents) { agent in
-                            AgentListRow(agent: agent, selected: store.selectedAgentID == agent.id) {
-                                store.openAgent(agent.id)
-                            }
-                            .overlay(alignment: .trailing) {
-                                if agent.health.autoPaused {
-                                    Button("Resume") { Task { await store.resumeAgent(agent.id) } }
-                                        .controlSize(.mini)
-                                        .disabled(store.resumingItemID != nil)
-                                        .padding(.trailing, 8)
-                                }
-                            }
-                            .contextMenu {
-                                Button("Edit") {
-                                    store.openAgent(agent.id)
-                                    editorTarget = AgentEditorTarget(agent: agent)
-                                }
-                                .disabled(store.selectedAgentID != agent.id || store.agentRuntime == nil)
-                                Button("Delete Agent…", role: .destructive) { pendingDelete = agent }
-                            }
-                        }
+                    VStack(alignment: .leading, spacing: 0) {
+                        group("Team", sorted)
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 4)
                 }
+                .scrollIndicators(.never)
             }
         }
+        .padding(.horizontal, 24)
+        .padding(.top, 4)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var filteredAgents: [AgentSummary] {
-        let query = filter.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return store.agents }
-        return store.agents.filter {
-            $0.name.localizedCaseInsensitiveContains(query)
-                || $0.description.localizedCaseInsensitiveContains(query)
+    private var bar: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                PageTitle(text: Destination.agents.title)
+                Text(summaryLine)
+                    .font(.system(size: Theme.secondary))
+                    .foregroundStyle(Theme.textMuted)
+            }
+            Spacer(minLength: 12)
+            HerdViewModePicker(selection: $viewMode)
+            Button { Task { await store.loadAgents() } } label: {
+                Image(systemName: "arrow.clockwise").font(.system(size: 12))
+            }
+            .buttonStyle(.icon)
+            .help("Refresh")
+            .accessibilityLabel("Refresh")
+            .disabled(store.agentListLoading)
+            Button {
+                editorTarget = AgentEditorTarget(agent: nil)
+            } label: {
+                Label("New Agent", systemImage: "plus")
+            }
+            .buttonStyle(.primary)
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 24)
+    }
+
+    private func group(_ title: String, _ agents: [AgentSummary]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionTitle(text: title, size: .panel, count: agents.count)
+                .accessibilityAddTraits(.isHeader)
+            if viewMode == .grid {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 12)], spacing: 12) {
+                    ForEach(agents) { member($0) }
+                }
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(agents) { agent in
+                        member(agent)
+                        if agent.id != agents.last?.id { Rectangle().fill(Theme.border).frame(height: 1) }
+                    }
+                }
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.border))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md))
+            }
+        }
+        .padding(.top, 2)
+        .padding(.bottom, 20)
+    }
+
+    private func member(_ agent: AgentSummary) -> some View {
+        Group {
+            if viewMode == .grid {
+                HerdMemberCard(
+                    agent: agent,
+                    resuming: store.resumingItemID != nil,
+                    open: { openMember(agent) },
+                    resume: { Task { await store.resumeAgent(agent.id) } }
+                )
+            } else {
+                HerdMemberRow(
+                    agent: agent,
+                    resuming: store.resumingItemID != nil,
+                    open: { openMember(agent) },
+                    resume: { Task { await store.resumeAgent(agent.id) } }
+                )
+            }
+        }
+        .contextMenu {
+            Button("Open Member") { openMember(agent) }
+            Button("Delete Member…", role: .destructive) { pendingDelete = agent }
+                .disabled(store.agentCommandPending)
         }
     }
 
-    private var emptyList: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("No agents yet")
-                .font(.system(size: Theme.body, weight: .medium))
-            Text("Agents are teammates with their own instructions and tools. The main agent can hand them work.")
+    private func openMember(_ agent: AgentSummary) {
+        store.openAgent(agent.id)
+        showingMember = true
+    }
+
+    private var sorted: [AgentSummary] {
+        store.agents.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private var summaryLine: String {
+        var parts: [String] = []
+        let count = sorted.count
+        parts.append("\(count) \(count == 1 ? "teammate" : "teammates")")
+        let paused = store.agents.filter { $0.health.autoPaused }.count
+        if paused > 0 { parts.append("\(paused) paused") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var emptyHerd: some View {
+        VStack(spacing: 12) {
+            MascotAvatar(size: 72)
+            Text("Your team starts here")
+                .font(.system(size: Theme.headline, weight: .semibold))
+            Text("Add a member with its own instructions, tools, and skills.")
                 .font(.system(size: Theme.secondary))
-                .foregroundStyle(Theme.ash)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("New Agent") { editorTarget = AgentEditorTarget(agent: nil) }
-                .controlSize(.small)
+                .foregroundStyle(Theme.textMuted)
+                .multilineTextAlignment(.center)
         }
-        .padding(16)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol) }
-            .buttonStyle(.borderless)
-            .hoverHint(help)
-    }
-
-    // MARK: Detail
-
-    @ViewBuilder private var detail: some View {
-        if let target = editorTarget {
-            page(for: target.agent, editing: true)
-                .id("edit-\(target.id)")
-        } else if let agent = selectedAgent {
-            page(for: agent, editing: false)
-        } else if store.agentListLoading {
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            Text(store.agents.isEmpty ? "Create an agent to get started." : "Select an agent to see its instructions, tools, and skills.")
-                .font(.system(size: Theme.secondary))
-                .foregroundStyle(Theme.ash)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private var memberPage: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("Back to Agents", systemImage: "chevron.left") {
+                    showingMember = false
+                    store.dismissAgentError()
+                }
+                .buttonStyle(.ghost)
+                .disabled(editorTarget != nil || store.agentCommandPending)
+                Spacer()
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 4)
+            if let target = editorTarget {
+                page(for: target.agent, editing: true).id("edit-\(target.id)")
+            } else if let agent = selectedAgent {
+                page(for: agent, editing: false)
+            } else {
+                Text("This member is no longer on the team.")
+                    .foregroundStyle(Theme.textMuted)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
     }
 
@@ -170,56 +225,11 @@ struct AgentsView: View {
     }
 
     private var selectedAgent: AgentSummary? {
-        guard let id = store.selectedAgentID else { return nil }
-        return store.agents.first(where: { $0.id == id })
+        store.agents.first { $0.id == store.selectedAgentID }
     }
-
 }
 
-/// What the detail pane is editing: an existing agent, or nil for a new one.
 private struct AgentEditorTarget: Identifiable {
     var id: String { agent?.id ?? "new" }
     let agent: AgentSummary?
-}
-
-private struct AgentListRow: View {
-    let agent: AgentSummary
-    let selected: Bool
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 10) {
-                Text(agent.emoji)
-                    .font(.system(size: Theme.body))
-                    .frame(width: 22)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(agent.name)
-                        .font(.system(size: Theme.secondary, weight: .medium))
-                        .lineLimit(1)
-                    if agent.health.autoPaused {
-                        PauseBadge(text: "Auto-paused: \(agent.health.consecutiveFailures) failures", tint: Theme.brick)
-                    }
-                    Text(agent.description.isEmpty ? "No description" : agent.description)
-                        .font(.system(size: Theme.micro))
-                        .foregroundStyle(Theme.ash)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                selected ? Theme.ridge : hovering ? Theme.muted : .clear,
-                in: RoundedRectangle(cornerRadius: 6)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help(agent.health.autoPaused
-            ? "Failing runs: \(agent.health.failingRunIds.joined(separator: ", "))"
-            : agent.description)
-    }
 }

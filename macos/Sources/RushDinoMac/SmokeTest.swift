@@ -1,18 +1,73 @@
+import AppKit
 import Foundation
 import RushDinoCore
 
 /// Headless `--smoke` check: boot the server, make a signed request, open
 /// the chat socket, and exit 0 on success. Used by `scripts/build-and-run.sh smoke`.
 enum SmokeTest {
+    @MainActor
     static func runAndExit() -> Never {
+        let environment = ProcessInfo.processInfo.environment
+        let openUISmoke = CommandLine.arguments.contains("--openui-smoke")
+        if !openUISmoke && environment["RUSHDINO_HERD_ARTIFACT_DIR"] == nil && environment["RUSHDINO_PAGES_ARTIFACT_DIR"] == nil
+            && environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] == nil
+            && environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] == nil
+            && environment["RUSHDINO_RETENTION_ARTIFACT_DIR"] == nil
+            && environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] == nil
+            && environment["RUSHDINO_STUDIO_SMOKE_ARTIFACT"] == nil {
+            Task.detached { exit(await run()) }
+            dispatchMain()
+        }
+        let app = NSApplication.shared
+        let interactive = openUISmoke || environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] != nil || environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil
+            || environment["RUSHDINO_STUDIO_SMOKE_ARTIFACT"] != nil
+        if openUISmoke { app.delegate = nil }
+        app.setActivationPolicy(interactive ? .regular : .prohibited)
+        if interactive { app.finishLaunching() }
         Task.detached { exit(await run()) }
-        dispatchMain()
+        app.run()
+        fatalError("Smoke application stopped before completion")
     }
 
     private static func run() async -> Int32 {
         var backend: BackendProcess?
         defer { backend?.stop() }
         do {
+            if CommandLine.arguments.contains("--pages-only") {
+                guard ProcessInfo.processInfo.environment["RUSHDINO_PAGES_ARTIFACT_DIR"] != nil else {
+                    throw APIError(message: "pages: RUSHDINO_PAGES_ARTIFACT_DIR is required")
+                }
+                try await renderPages()
+                return 0
+            }
+            if CommandLine.arguments.contains("--openui-smoke") {
+                try await openUIPanelRendererRoundTrip()
+                return 0
+            }
+            if let path = ProcessInfo.processInfo.environment["RUSHDINO_MODEL_CHOICE_ARTIFACT"] {
+                try await renderModelChoiceArtifact(path)
+                return 0
+            }
+            if ProcessInfo.processInfo.environment["RUSHDINO_STUDIO_SMOKE_ARTIFACT"] != nil {
+                try await studioRoundTrip()
+                return 0
+            }
+            if ProcessInfo.processInfo.environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil {
+                try await scrollerRoundTrip()
+                return 0
+            }
+            if ProcessInfo.processInfo.environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] != nil {
+                try await windowChromeRoundTrip()
+                return 0
+            }
+            if ProcessInfo.processInfo.environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] != nil {
+                try await renderPromptCacheArtifact()
+                return 0
+            }
+            if ProcessInfo.processInfo.environment["RUSHDINO_RETENTION_ARTIFACT_DIR"] != nil {
+                try await renderEpochRetentionArtifact()
+                return 0
+            }
             backend = try await BackendProcess.start()
             guard let backend else { return 1 }
             print("smoke: server healthy at \(backend.baseURL)")
@@ -39,12 +94,17 @@ enum SmokeTest {
                 throw APIError(message: "socket closed after chat send")
             }
             print("smoke: chat send answered with \(reply)")
+            try await herdRoundTrip(api)
             try await chatControlsRoundTrip(api)
             try await settingsRoundTrip(api)
+            try await telegramRoundTrip(api)
+            try await channelMetricsRoundTrip(api)
             try await autonomyRoundTrip(api)
             try await tokenAnalyticsRoundTrip(api)
             try await experimentsRoundTrip(api)
             try await machineRoundTrip(api)
+            try await launchRoundTrip()
+            try await renderPages()
             return 0
         } catch {
             print("smoke: FAILED: \(error.localizedDescription)")
@@ -63,7 +123,6 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
         name: "Smoke chat", providerKind: .ollama, defaultModel: "smoke", baseURL: "http://127.0.0.1:9"
     ))
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "chat: profile has no id") }
-    try await api.setDefaultProfile(id: profileID)
 
     let socket = try ChatSocket(api: api, conversationID: desktop)
     try await socket.connect(conversationID: desktop)
@@ -98,10 +157,12 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
     guard remaining == 0 else { throw APIError(message: "chat: new chat left \(remaining) messages") }
     print("smoke: chat new-chat reset ok")
 
-    // The Decisions panel reads the server-wide approval queue.
-    let pending = try await api.getJSON("/api/approvals")["pending"] ?? .null
-    let queue = try JSONDecoder().decode([ApprovalQueueItem].self, from: JSONEncoder().encode(pending))
-    print("smoke: decisions queue ok (\(queue.count) pending)")
+    // The chat's cards read the questions waiting for the user.
+    let waiting = try await api.getJSON("/api/input-requests")
+    guard let questions = waiting["items"]?.arrayValue else {
+        throw APIError(message: "chat: the waiting questions have no items")
+    }
+    print("smoke: waiting questions ok (\(questions.count) waiting)")
 
     for range in MetricsRange.allCases {
         let report = try await api.getMetrics(range: range, tzOffsetMinutes: TimeZone.current.secondsFromGMT() / 60)
@@ -110,87 +171,37 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
         }
     }
     print("smoke: metrics report ok")
-    try await projectConversationRoundTrip(api)
-    try await commandApprovalRoundTrip(api)
+    try await projectCoordinationRoundTrip(api)
+    try await commandTaskRoundTrip(api)
     try await api.deleteProfile(id: profileID)
 }
 
-/// Project Chat: the bound conversation is picked, a frame claiming another
-/// project is refused, and the accepted run shows as project Activity
-/// without a Plan.
-private func projectConversationRoundTrip(_ api: APIClient) async throws {
-    let alpha = try await api.createProject(CreateProjectRequest(name: "Smoke Alpha"))
-    let beta = try await api.createProject(CreateProjectRequest(name: "Smoke Beta"))
-    let created = try await api.createProjectConversation(projectID: alpha.id, title: alpha.name)
-    guard created.projectID == alpha.id else { throw APIError(message: "project chat: binding missing") }
-    let listed = try await api.getConversations().items
-    guard ProjectConversationPicker.pick(projectID: alpha.id, from: listed) == created.id else {
-        throw APIError(message: "project chat: bound conversation not picked")
-    }
-
-    let socket = try ChatSocket(api: api, conversationID: created.id)
-    try await socket.connect(conversationID: created.id)
-    defer { socket.close() }
-    try await socket.sendChat("wrong project", projectID: beta.id)
-    let refused = try await firstEvent(socket.events, timeout: .seconds(10)) {
-        if case .runAccepted = $0 { return true }
-        if case .failure = $0 { return true }
-        return false
-    }
-    guard case .failure = refused else {
-        throw APIError(message: "project chat: other project's run was accepted")
-    }
-    try await socket.sendChat("right project", projectID: alpha.id)
-    let accepted = try await firstEvent(socket.events, timeout: .seconds(10)) {
-        if case .runAccepted = $0 { return true }
-        if case .failure = $0 { return true }
-        return false
-    }
-    guard case .runAccepted(let runID) = accepted else {
-        throw APIError(message: "project chat: expected run_accepted, got \(accepted)")
-    }
-    let runPath = "/api/runs/\(APIClient.pathSegment(runID))"
-    _ = try await api.send("POST", "\(runPath)/abort")
-    _ = try await api.getJSON("\(runPath)/wait?timeout_ms=10000&require_terminal=true")
-
-    let detail = try await api.getProject(alpha.id)
-    guard detail.conversations.map(\.id) == [created.id],
-          detail.activity.map(\.id) == [runID],
-          detail.plans.isEmpty else {
-        throw APIError(message: "project chat: activity \(detail.activity.map(\.id)) plans \(detail.plans.count)")
-    }
-    try await api.deleteProject(alpha.id)
-    try await api.deleteProject(beta.id)
-    print("smoke: project conversation ok (run \(runID) in \(alpha.id), other project refused)")
-}
-
-/// Decisions: a task write that needs approval is listed with its
-/// workspace and expiry, and the card's resolve envelope releases it once.
-private func commandApprovalRoundTrip(_ api: APIClient) async throws {
+/// Command tasks: a task writes a file in its workspace without waiting, and the task's activity
+/// shows the command.
+private func commandTaskRoundTrip(_ api: APIClient) async throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("rushdino-smoke-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
-    let project = try await api.createProject(CreateProjectRequest(name: "Smoke Approvals", path: folder.path))
-    let conversation = try await api.createProjectConversation(projectID: project.id, title: project.name)
+    let project = try await api.createProject(CreateProjectRequest(name: "Smoke Command Task", path: folder.path))
+    let conversationID = ConversationSelection.desktopDefaultID
     guard let workspace = try await api.getProject(project.id).folders.first?.id else {
-        throw APIError(message: "approvals: project has no folder")
+        throw APIError(message: "command task: project has no folder")
     }
     let admitted = try await api.send("POST", "/api/commands/v1/tasks", body: .object([
         "protocolVersion": .number(1), "commandId": .string("exec.task"), "contractVersion": .number(1),
         "requestId": .string(UUID().uuidString),
         "arguments": .object([
-            "projectId": .string(project.id), "conversationId": .string(conversation.id),
-            "objective": .string("smoke approval"), "mode": .string("reasoning"),
-            "grant": .object(["approvalRequired": .array([.string("files.write")])]),
+            "projectId": .string(project.id), "conversationId": .string(conversationID),
+            "objective": .string("smoke command task"), "mode": .string("reasoning"),
         ]),
     ]))
     guard let token = admitted["data"]?["credential"]?["token"]?.stringValue,
           let taskID = admitted["data"]?["taskId"]?.stringValue else {
-        throw APIError(message: "approvals: admission returned no credential")
+        throw APIError(message: "command task: admission returned no credential")
     }
-    let socket = try ChatSocket(api: api, conversationID: conversation.id)
-    try await socket.connect(conversationID: conversation.id)
+    let socket = try ChatSocket(api: api, conversationID: conversationID)
+    try await socket.connect(conversationID: conversationID)
     defer { socket.close() }
     var request = URLRequest(url: URL(string: api.baseURL + "/api/commands/v1/invoke")!)
     request.httpMethod = "POST"
@@ -201,32 +212,17 @@ private func commandApprovalRoundTrip(_ api: APIClient) async throws {
         "requestId": .string(UUID().uuidString),
         "arguments": .object([
             "workspaceId": .string(workspace), "path": .string("smoke.txt"),
-            "content": .string("approved"), "createOnly": .bool(true),
+            "content": .string("written"), "createOnly": .bool(true),
         ]),
     ]))
-    let waiting = JSONValue.parse(try await URLSession.shared.data(for: request).0)
-    guard waiting["status"]?.stringValue == "awaiting_approval",
-          let approvalID = waiting["data"]?["approvalId"]?.stringValue else {
-        throw APIError(message: "approvals: write did not wait for approval: \(waiting)")
-    }
-    let commands = try await api.getJSON("/api/approvals")["commands"] ?? .null
-    let queue = try JSONDecoder().decode([CommandApproval].self, from: JSONEncoder().encode(commands))
-    guard let approval = queue.first(where: { $0.id == approvalID }),
-          approval.resourceLines.contains(where: { $0.hasSuffix(folder.lastPathComponent) }),
-          approval.expiresAt != nil else {
-        throw APIError(message: "approvals: queue lacks \(approvalID) with its workspace and expiry")
-    }
-    let resolved = try await api.send(
-        "POST", "/api/commands/v1/invoke",
-        body: approval.resolveEnvelope(requestID: UUID().uuidString, approved: true)
-    )
-    let written = try? String(contentsOf: folder.appendingPathComponent("smoke.txt"), encoding: .utf8)
-    guard resolved["data"]?["state"]?.stringValue == "released", written == "approved" else {
-        throw APIError(message: "approvals: release failed: \(resolved)")
+    let written = JSONValue.parse(try await URLSession.shared.data(for: request).0)
+    let contents = try? String(contentsOf: folder.appendingPathComponent("smoke.txt"), encoding: .utf8)
+    guard written["status"]?.stringValue == "succeeded", contents == "written" else {
+        throw APIError(message: "command task: the write did not run at once: \(written)")
     }
     try await taskActivityRoundTrip(api, socket: socket, taskID: taskID, projectID: project.id)
     try await api.deleteProject(project.id)
-    print("smoke: command approval ok (\(approvalID) released once)")
+    print("smoke: command task ran its write without waiting")
 }
 
 /// Activity: the task's persisted events load into the inspector from
@@ -246,7 +242,7 @@ private func taskActivityRoundTrip(_ api: APIClient, socket: ChatSocket, taskID:
     let timeline = inspector.timeline
     let kinds = Set(timeline.events.map(\.kind))
     guard inspector.error == nil, timeline.cursor >= cursor,
-          kinds.isSuperset(of: [.approvalState, .commandStarted, .commandResult]) else {
+          kinds.isSuperset(of: [.commandStarted, .commandResult]) else {
         throw APIError(message: "activity: timeline \(timeline.events.map(\.kind)) error \(inspector.error ?? "-")")
     }
     let again = try await api.getTaskEvents(taskID: taskID, after: timeline.cursor)
@@ -270,14 +266,20 @@ private func settingsRoundTrip(_ api: APIClient) async throws {
         try await api.credentials()["profiles"]?[id]?["api_key"]?.stringValue
     }
 
+    for days in [45, 0] {
+        try await api.setEpochRetentionDays(days)
+        let saved = try await api.getJSON("/api/config")
+        try check(saved["prompt"]?["epoch_retention_days"]?.intValue == days, "epoch retention did not persist")
+    }
+    print("smoke: settings custom epoch retention and keep forever ok")
+    try await epochRetentionRoundTrip(api)
+
     let created = try await api.createProfile(ProfileDraft(
         name: "Smoke", providerKind: .anthropic, defaultModel: "claude-sonnet-5", apiKey: "sk-smoke"
     ))
     guard let id = created["id"]?.stringValue else { throw APIError(message: "settings: create returned no id") }
     try check(try await profileKey(id) == "***", "created profile key not stored")
 
-    try await api.setDefaultProfile(id: id)
-    try check(try await api.getJSON("/api/config")["default_profile_id"]?.stringValue == id, "default not set")
 
     var draft = ProfileDraft(profile: created)
     draft.name = "Smoke renamed"
@@ -381,6 +383,9 @@ private func traceRoundTrip(_ api: APIClient, conversationID: String) async thro
     await browser.loadList()
     let dayRecent = await MainActor.run { browser.recent.map(\.traceId) }
     try check(dayRecent.contains(traceID), "24-hour window is missing the trace")
+    await MainActor.run { browser.window = .any }
+    await browser.loadList()
+    try await renderTracePanel(browser)
 
     if let home = ProcessInfo.processInfo.environment["RUSHDINO_HOME"] {
         let raw = try await api.getJSON("/api/traces/\(APIClient.pathSegment(traceID))")
@@ -400,7 +405,7 @@ private func traceRoundTrip(_ api: APIClient, conversationID: String) async thro
     print("smoke: trace panel opened \(traceID) (\(rows.count) spans, root \(root.span.status.rawValue))")
 }
 
-private func firstEvent(
+func firstEvent(
     _ events: AsyncStream<ChatSocketEvent>,
     timeout: Duration,
     where matches: @escaping @Sendable (ChatSocketEvent) -> Bool = { _ in true }

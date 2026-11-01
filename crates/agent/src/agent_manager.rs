@@ -1,4 +1,8 @@
-use std::{collections::HashSet, fs, path::PathBuf};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -21,19 +25,51 @@ pub struct AgentTemplate {
     #[serde(default)]
     pub color: Option<String>,
     /// Optional model identifier (e.g. "gpt-4o", "claude-sonnet-4-20250514"). When set,
-    /// overrides the engine's default model for this agent's requests.
+    /// overrides the chat model choice for this agent's requests.
     #[serde(default)]
     pub model: Option<String>,
+    /// How much capability this agent's work needs: "fast", "balanced" or "deep". It resolves to a
+    /// concrete model of the active provider profile when a turn starts. A pinned `model` wins
+    /// over it; with neither, the agent uses the chat model.
+    #[serde(default)]
+    pub model_tier: Option<String>,
     /// Whether this agent should auto-consume inter-agent inbox messages.
     #[serde(default)]
     pub inbox_enabled: bool,
     /// Informational list of claim tags (e.g. "data, analytics, statistics").
     #[serde(default)]
     pub claim_tags: Option<String>,
+    /// The personality assigned to this agent for life: a primary trait such as "eager" or
+    /// "khó tính", optionally followed by a secondary trait after a comma. Agents created
+    /// before temperaments existed have none until one is assigned.
+    #[serde(default)]
+    pub temperament: Option<String>,
     /// Optional sandbox policy loaded from `{agents_dir}/{name}/sandbox.yaml`.
     /// Present only when the file exists; absent for agents without a sandbox config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox_policy: Option<rushdino_security::policy::types::SandboxPolicy>,
+}
+
+impl AgentTemplate {
+    fn normalize_legacy_names(&mut self) {
+        self.tools = self
+            .tools
+            .take()
+            .map(|tools| normalize_list(&tools, "plan", "workflow"));
+        self.skills = self
+            .skills
+            .take()
+            .map(|skills| normalize_list(&skills, "plan-orchestration", "workflow-orchestration"));
+    }
+}
+
+fn normalize_list(names: &str, legacy: &str, current: &str) -> String {
+    names
+        .split(',')
+        .map(str::trim)
+        .map(|name| if name == legacy { current } else { name })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Parses an agent template from Markdown front-matter format.
@@ -76,8 +112,10 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
     let mut skills: Option<String> = None;
     let mut color: Option<String> = None;
     let mut model: Option<String> = None;
+    let mut model_tier: Option<String> = None;
     let mut inbox_enabled: Option<bool> = None;
     let mut claim_tags: Option<String> = None;
+    let mut temperament: Option<String> = None;
 
     for line in front_matter.lines() {
         if let Some(colon_pos) = line.find(':') {
@@ -91,8 +129,10 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
                 "skills" => skills = Some(value),
                 "color" => color = Some(value),
                 "model" => model = Some(value),
+                "model_tier" => model_tier = Some(value).filter(|v| !v.is_empty()),
                 "inbox_enabled" => inbox_enabled = Some(value == "true"),
                 "claim_tags" => claim_tags = Some(value),
+                "temperament" => temperament = Some(value).filter(|v| !v.is_empty()),
                 _ => {}
             }
         }
@@ -100,7 +140,7 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
 
     let name = name?; // name is required
 
-    Some(AgentTemplate {
+    let mut template = AgentTemplate {
         name,
         description: description.unwrap_or_default(),
         system_prompt,
@@ -109,11 +149,15 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
         skills,
         color,
         model,
+        model_tier,
         inbox_enabled: inbox_enabled.unwrap_or(false),
         claim_tags,
+        temperament,
         // sandbox_policy is populated by AgentManager::get/list after parsing.
         sandbox_policy: None,
-    })
+    };
+    template.normalize_legacy_names();
+    Some(template)
 }
 
 /// Manages agent templates stored as Markdown or TOML files in a directory.
@@ -127,6 +171,10 @@ impl AgentManager {
         Self { agents_dir }
     }
 
+    pub fn agents_dir(&self) -> &Path {
+        &self.agents_dir
+    }
+
     /// Rejects names that could escape the agents directory via path traversal,
     /// or whose conversation id (lowercased, spaces to dashes) would collide
     /// with the operator's desktop conversation.
@@ -136,7 +184,8 @@ impl AgentManager {
                 "invalid agent name: {name:?}"
             )));
         }
-        if name.to_lowercase().replace(' ', "-") == DESKTOP_CONVERSATION_ID {
+        let normalized = name.to_lowercase().replace(' ', "-");
+        if normalized == DESKTOP_CONVERSATION_ID || normalized == "main" {
             return Err(AppError::Validation(format!(
                 "agent name {name:?} is reserved for the desktop conversation"
             )));
@@ -161,6 +210,7 @@ impl AgentManager {
             let content = fs::read_to_string(toml_path).ok()?;
             toml::from_str(&content).ok()?
         };
+        template.normalize_legacy_names();
 
         // Attach sandbox policy if a per-agent sandbox.yaml exists.
         template.sandbox_policy =
@@ -190,6 +240,7 @@ impl AgentManager {
                         continue;
                     };
                     if let Some(mut template) = parse_agent_markdown(&content) {
+                        template.normalize_legacy_names();
                         // Attach sandbox policy if a per-agent sandbox.yaml exists.
                         template.sandbox_policy =
                             rushdino_security::policy::types::SandboxPolicy::load_for_agent(
@@ -206,6 +257,7 @@ impl AgentManager {
                         continue;
                     };
                     if let Ok(mut template) = toml::from_str::<AgentTemplate>(&content) {
+                        template.normalize_legacy_names();
                         // Attach sandbox policy if a per-agent sandbox.yaml exists.
                         template.sandbox_policy =
                             rushdino_security::policy::types::SandboxPolicy::load_for_agent(
@@ -253,10 +305,16 @@ impl AgentManager {
             content.push_str(&format!("icon: {}\n", icon));
         }
         if let Some(tools) = &template.tools {
-            content.push_str(&format!("tools: {}\n", tools));
+            content.push_str(&format!(
+                "tools: {}\n",
+                normalize_list(tools, "plan", "workflow")
+            ));
         }
         if let Some(skills) = &template.skills {
-            content.push_str(&format!("skills: {}\n", skills));
+            content.push_str(&format!(
+                "skills: {}\n",
+                normalize_list(skills, "plan-orchestration", "workflow-orchestration")
+            ));
         }
         if let Some(color) = &template.color {
             content.push_str(&format!("color: {}\n", color));
@@ -264,11 +322,17 @@ impl AgentManager {
         if let Some(model) = &template.model {
             content.push_str(&format!("model: {}\n", model));
         }
+        if let Some(model_tier) = &template.model_tier {
+            content.push_str(&format!("model_tier: {}\n", model_tier));
+        }
         if template.inbox_enabled {
             content.push_str("inbox_enabled: true\n");
         }
         if let Some(claim_tags) = &template.claim_tags {
             content.push_str(&format!("claim_tags: {}\n", claim_tags));
+        }
+        if let Some(temperament) = &template.temperament {
+            content.push_str(&format!("temperament: {}\n", temperament));
         }
         content.push_str("---\n\n");
         content.push_str(&template.system_prompt);
@@ -299,7 +363,3 @@ impl AgentManager {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "agent_manager_tests.rs"]
-mod tests;

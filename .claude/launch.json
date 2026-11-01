@@ -1,0 +1,32 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "landing",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "exec bun run --cwd landing start -p \"${PORT:-3107}\""
+      ],
+      "port": 3107
+    },
+    {
+      "name": "landing-dev",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "exec bun run --cwd landing dev -p \"${PORT:-3107}\""
+      ],
+      "port": 3107
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "RUSHDINO_WEB_PORT=\"${PORT:-3001}\" exec bun --cwd web server.mjs"
+      ],
+      "port": 3001
+    }
+  ]
+}

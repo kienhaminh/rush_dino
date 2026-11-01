@@ -1,42 +1,22 @@
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Instant,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
-use rushdino_security::guardrail::pipeline::GuardrailPipeline;
-use rushdino_security::guardrail::trust_state::TrustState;
 use rushdino_security::rate_limit::EndpointLimiters;
 use tokio::sync::RwLock;
 
-use crate::approval_gate::ApprovalGate;
 use crate::chat_broadcast::ChatBroadcastHub;
 use crate::input_request_gate::InputRequestGate;
 use crate::mcp_manager::McpManager;
-use crate::middleware::HmacAuthState;
+use crate::request_auth::{BrowserSessions, HmacAuthState};
 use crate::runtime_log_store::RuntimeLogStore;
 use crate::runtime_state::{RuntimeState, RuntimeStatus};
-use crate::secret_vault::SharedSecretVault;
 use rushdino_agent::AgentEngine;
 use rushdino_auth::oauth_pkce::PendingOAuthLogin;
 use rushdino_common::{AppConfig, Result};
-
-// ---------------------------------------------------------------------------
-// GuardrailRegistry
-// ---------------------------------------------------------------------------
-
-/// Per-session guardrail pipelines for isolated trust state tracking.
-///
-/// Stored in `AppState` and cloned cheaply via `Arc`. Routes use it to
-/// retrieve the per-session pipeline for trust and policy state queries.
-pub struct GuardrailRegistry {
-    /// Active session pipelines, keyed by session_id.
-    pub pipelines: RwLock<HashMap<String, Arc<GuardrailPipeline>>>,
-    /// Persisted per-agent trust state, keyed by agent_id.
-    /// Used by guardrail API routes when no active session exists for the agent.
-    agent_states: RwLock<HashMap<String, Arc<Mutex<TrustState>>>>,
-}
 
 #[derive(Clone, Debug)]
 pub struct PendingOAuthSession {
@@ -59,9 +39,119 @@ impl PendingOAuthSession {
     }
 }
 
+/// How a sign-in that the browser finished at the local callback ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OAuthOutcome {
+    Connected,
+    Failed(String),
+}
+
 #[derive(Default)]
 pub struct PendingOAuthStore {
     sessions: RwLock<HashMap<String, PendingOAuthSession>>,
+    outcomes: RwLock<HashMap<String, (OAuthOutcome, Instant)>>,
+}
+
+/// How long the web can still read how a callback sign-in ended.
+const OUTCOME_TTL: Duration = Duration::from_secs(600);
+const OPENROUTER_PENDING_LIMIT: usize = 128;
+pub(crate) const OPENROUTER_OAUTH_TTL: Duration = Duration::from_secs(300);
+
+#[derive(Clone, Debug)]
+pub struct PendingOpenRouterOAuthSession {
+    pub profile_id: String,
+    pub verifier: String,
+    pub state: String,
+    pub callback_url: String,
+    pub created_at: Instant,
+    pub(crate) completing: bool,
+}
+
+#[derive(Default)]
+pub struct PendingOpenRouterOAuthStore {
+    sessions: RwLock<HashMap<String, PendingOpenRouterOAuthSession>>,
+}
+
+impl PendingOpenRouterOAuthStore {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub async fn insert(&self, session_id: String, session: PendingOpenRouterOAuthSession) {
+        let mut sessions = self.sessions.write().await;
+        let now = Instant::now();
+        sessions.retain(|_, pending| {
+            now.checked_duration_since(pending.created_at)
+                .unwrap_or_default()
+                < OPENROUTER_OAUTH_TTL
+        });
+        if sessions.len() >= OPENROUTER_PENDING_LIMIT {
+            if let Some(oldest) = sessions
+                .iter()
+                .min_by_key(|(_, pending)| pending.created_at)
+                .map(|(session_id, _)| session_id.clone())
+            {
+                sessions.remove(&oldest);
+            }
+        }
+        sessions.insert(session_id, session);
+    }
+
+    pub async fn get(&self, session_id: &str) -> Option<PendingOpenRouterOAuthSession> {
+        self.sessions.read().await.get(session_id).cloned()
+    }
+
+    pub async fn begin_completion(
+        &self,
+        session_id: &str,
+        max_age: Duration,
+        now: Instant,
+    ) -> Option<PendingOpenRouterOAuthSession> {
+        let mut sessions = self.sessions.write().await;
+        let fresh = sessions.get(session_id).is_some_and(|session| {
+            now.checked_duration_since(session.created_at)
+                .unwrap_or_default()
+                < max_age
+        });
+        if !fresh {
+            sessions.remove(session_id);
+            return None;
+        }
+        let session = sessions.get_mut(session_id)?;
+        if session.completing {
+            return None;
+        }
+        session.completing = true;
+        Some(session.clone())
+    }
+
+    pub async fn cancel(&self, session_id: &str) {
+        self.sessions.write().await.remove(session_id);
+    }
+
+    pub async fn finish_if_active<T>(
+        &self,
+        session_id: &str,
+        commit: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let mut sessions = self.sessions.write().await;
+        let active = sessions.get(session_id).is_some_and(|session| {
+            session.completing
+                && Instant::now()
+                    .checked_duration_since(session.created_at)
+                    .unwrap_or_default()
+                    < OPENROUTER_OAUTH_TTL
+        });
+        if !active {
+            sessions.remove(session_id);
+            return Err(rushdino_common::AppError::Validation(
+                "OpenRouter connect session was cancelled or expired. Start again.".into(),
+            ));
+        }
+        let result = commit();
+        sessions.remove(session_id);
+        result
+    }
 }
 
 impl PendingOAuthStore {
@@ -77,8 +167,33 @@ impl PendingOAuthStore {
         self.sessions.read().await.get(session_id).cloned()
     }
 
-    pub async fn remove(&self, session_id: &str) -> Option<PendingOAuthSession> {
-        self.sessions.write().await.remove(session_id)
+    /// The session whose sign-in was started with OAuth `state`.
+    pub async fn find_by_state(&self, state: &str) -> Option<String> {
+        self.sessions
+            .read()
+            .await
+            .iter()
+            .find(|(_, session)| session.state == state)
+            .map(|(id, _)| id.clone())
+    }
+
+    pub async fn is_empty(&self) -> bool {
+        self.sessions.read().await.is_empty()
+    }
+
+    pub async fn record_outcome(&self, session_id: String, outcome: OAuthOutcome) {
+        let mut outcomes = self.outcomes.write().await;
+        let now = Instant::now();
+        outcomes.retain(|_, (_, at)| now.duration_since(*at) < OUTCOME_TTL);
+        outcomes.insert(session_id, (outcome, now));
+    }
+
+    pub async fn outcome(&self, session_id: &str) -> Option<OAuthOutcome> {
+        let outcomes = self.outcomes.read().await;
+        outcomes
+            .get(session_id)
+            .filter(|(_, at)| at.elapsed() < OUTCOME_TTL)
+            .map(|(outcome, _)| outcome.clone())
     }
 
     pub async fn take_if_fresh(
@@ -97,64 +212,25 @@ impl PendingOAuthStore {
     }
 }
 
-impl GuardrailRegistry {
-    /// Create a new, empty registry wrapped in an `Arc`.
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self {
-            pipelines: RwLock::new(HashMap::new()),
-            agent_states: RwLock::new(HashMap::new()),
-        })
-    }
-
-    /// Return the trust state for an agent, preferring an active session pipeline.
-    /// Creates and stores a default state if none exists.
-    pub async fn get_or_init_agent_state(&self, agent_id: &str) -> Arc<Mutex<TrustState>> {
-        // Prefer the live trust state from an active session pipeline.
-        {
-            let pipelines = self.pipelines.read().await;
-            for pipeline in pipelines.values() {
-                let ts = pipeline.trust_state();
-                if ts.lock().unwrap().agent_id() == agent_id {
-                    return ts;
-                }
-            }
-        }
-        // Fall back to the persisted agent-level state.
-        let mut states = self.agent_states.write().await;
-        states
-            .entry(agent_id.to_owned())
-            .or_insert_with(|| Arc::new(Mutex::new(TrustState::new(agent_id))))
-            .clone()
-    }
-
-    /// Register the guardrail pipeline for a newly started agent session.
-    pub async fn register_session(&self, session_id: &str, pipeline: Arc<GuardrailPipeline>) {
-        self.pipelines
-            .write()
-            .await
-            .insert(session_id.to_owned(), pipeline);
-    }
-
-    /// Remove the guardrail pipeline for a completed or aborted session.
-    pub async fn unregister_session(&self, session_id: &str) {
-        self.pipelines.write().await.remove(session_id);
-    }
-}
-
 #[derive(Clone)]
 pub struct AppState {
+    pub(crate) host_metrics: Arc<crate::host_metrics::HostMetricsCollector>,
+    pub(crate) openrouter_catalog: Arc<crate::openrouter_catalog::OpenRouterCatalog>,
+    pub(crate) opencode_catalog: Arc<crate::opencode_catalog::OpenCodeCatalog>,
+    pub(crate) vercel_catalog: Arc<crate::vercel_catalog::VercelCatalog>,
+    pub(crate) dictation_slots: Arc<tokio::sync::Semaphore>,
     pub runtime: Arc<RuntimeState>,
     pub start_time: Instant,
     /// Path to config.toml — used by config API routes for read/write.
     pub config_path: PathBuf,
     /// Path to credentials.toml — used by config API routes for read/write.
     pub credentials_path: PathBuf,
-    /// Session-scoped tool approval gate for dangerous tool commands.
-    pub gate: Arc<ApprovalGate>,
     /// Session-scoped input request gate for interactive question/form tools.
     pub input_gate: Arc<InputRequestGate>,
-    /// HMAC authentication state — `None` when auth is disabled.
-    pub hmac_auth: Option<Arc<HmacAuthState>>,
+    /// The operator's HMAC secret; operator authentication is always on (ADR 0063).
+    pub hmac_auth: Arc<HmacAuthState>,
+    /// Launch tokens and session cookies of the web listener.
+    pub browser_sessions: Arc<BrowserSessions>,
     pub orchestration: Arc<crate::orchestration::OrchestrationService>,
     pub commands: Arc<crate::commands::CommandService>,
     /// Per-endpoint rate limiters — `None` when rate limiting is disabled.
@@ -163,56 +239,80 @@ pub struct AppState {
     pub runtime_logs: Arc<RuntimeLogStore>,
     /// Broadcast hub for server-originated chat and log events.
     pub chat_broadcast: Arc<ChatBroadcastHub>,
-    /// Guardrail registry: maps session IDs to their per-session guardrail pipelines.
-    pub guardrail_registry: Arc<GuardrailRegistry>,
     /// Temporary OAuth PKCE sessions for UI-driven headless login.
     pub pending_oauth: Arc<PendingOAuthStore>,
+    pub pending_openrouter_oauth: Arc<PendingOpenRouterOAuthStore>,
+    pub(crate) oauth_callback: Arc<crate::oauth_callback::OAuthCallback>,
+    openrouter_oauth_endpoint: Arc<RwLock<String>>,
     /// MCP server manager — manages connections and discovered tools.
     pub mcp_manager: Arc<McpManager>,
-    /// In-memory vault for sensitive values collected via secret input fields.
-    /// Agent receives opaque tokens; real values are resolved server-side before execution.
-    pub secret_vault: SharedSecretVault,
+    /// Runnable environments and the routes of their proxy.
+    pub environments: Arc<crate::environments::EnvironmentService>,
 }
 
-/// All services needed to construct an `AppState`.
+/// All services needed to construct an `AppState`; paths and orchestration come from `runtime`.
 pub struct AppStateConfig {
     pub runtime: Arc<RuntimeState>,
-    pub config_path: PathBuf,
-    pub credentials_path: PathBuf,
-    pub gate: Arc<ApprovalGate>,
     pub input_gate: Arc<InputRequestGate>,
-    pub hmac_auth: Option<Arc<HmacAuthState>>,
-    pub orchestration: Arc<crate::orchestration::OrchestrationService>,
+    pub hmac_auth: Arc<HmacAuthState>,
     pub commands: Arc<crate::commands::CommandService>,
     pub rate_limiters: Option<Arc<EndpointLimiters>>,
     pub runtime_logs: Arc<RuntimeLogStore>,
     pub chat_broadcast: Arc<ChatBroadcastHub>,
-    pub guardrail_registry: Arc<GuardrailRegistry>,
     pub pending_oauth: Arc<PendingOAuthStore>,
     pub mcp_manager: Arc<McpManager>,
-    pub secret_vault: SharedSecretVault,
+    pub environments: Arc<crate::environments::EnvironmentService>,
 }
 
 impl AppState {
     pub fn new(cfg: AppStateConfig) -> Self {
         Self {
+            host_metrics: Arc::new(crate::host_metrics::HostMetricsCollector::default()),
+            openrouter_catalog: Arc::new(crate::openrouter_catalog::OpenRouterCatalog::new(
+                cfg.runtime.config().data_dir.clone(),
+            )),
+            vercel_catalog: Arc::new(crate::vercel_catalog::VercelCatalog::new(
+                cfg.runtime.config().data_dir.clone(),
+            )),
+            opencode_catalog: Arc::new(crate::opencode_catalog::OpenCodeCatalog::new(
+                cfg.runtime.config().data_dir.clone(),
+                cfg.runtime.config().opencode_metadata_url.clone(),
+            )),
+            environments: cfg.environments,
+            config_path: cfg.runtime.config_path().to_path_buf(),
+            credentials_path: cfg.runtime.credentials_path().to_path_buf(),
+            orchestration: cfg.runtime.orchestration().clone(),
             runtime: cfg.runtime,
             start_time: Instant::now(),
-            config_path: cfg.config_path,
-            credentials_path: cfg.credentials_path,
-            gate: cfg.gate,
+            dictation_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             input_gate: cfg.input_gate,
+            browser_sessions: Arc::new(BrowserSessions::new(&cfg.hmac_auth.secret)),
             hmac_auth: cfg.hmac_auth,
-            orchestration: cfg.orchestration,
             commands: cfg.commands,
             rate_limiters: cfg.rate_limiters,
             runtime_logs: cfg.runtime_logs,
             chat_broadcast: cfg.chat_broadcast,
-            guardrail_registry: cfg.guardrail_registry,
             pending_oauth: cfg.pending_oauth,
+            pending_openrouter_oauth: PendingOpenRouterOAuthStore::new(),
+            oauth_callback: Arc::default(),
+            openrouter_oauth_endpoint: Arc::new(RwLock::new(
+                rushdino_auth::oauth_pkce::openrouter::TOKEN_URL.to_owned(),
+            )),
             mcp_manager: cfg.mcp_manager,
-            secret_vault: cfg.secret_vault,
         }
+    }
+
+    /// Points the sign-in callback at `port` instead of the provider's registered one.
+    pub fn set_oauth_callback_port_for_tests(&self, port: u16) {
+        self.oauth_callback.set_port_for_tests(port);
+    }
+
+    pub async fn set_openrouter_oauth_endpoint_for_tests(&self, endpoint: &str) {
+        *self.openrouter_oauth_endpoint.write().await = endpoint.to_owned();
+    }
+
+    pub(crate) async fn openrouter_oauth_endpoint(&self) -> String {
+        self.openrouter_oauth_endpoint.read().await.clone()
     }
 
     pub fn config(&self) -> Arc<AppConfig> {
@@ -225,10 +325,6 @@ impl AppState {
 
     pub fn engine_opt(&self) -> Option<Arc<AgentEngine>> {
         self.runtime.engine_opt()
-    }
-
-    pub fn system_broker(&self) -> rushdino_agent::SharedSystemBroker {
-        self.runtime.system_broker()
     }
 
     pub fn knowledge_graph(&self) -> Option<Arc<rushdino_knowledge_graph::KnowledgeGraphService>> {
@@ -261,53 +357,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pending_oauth_store_returns_fresh_session() {
-        let store = PendingOAuthStore::new();
-        let created_at = std::time::Instant::now();
-        store
-            .insert(
-                "session-1".to_owned(),
-                PendingOAuthSession::from_login(
-                    "profile-1".to_owned(),
-                    pending_login(),
-                    created_at,
-                ),
-            )
-            .await;
+    async fn pending_oauth_store_takes_fresh_sessions_and_drops_expired_ones() {
+        for (case, age_secs, fresh) in [("fresh", 0, true), ("expired", 301, false)] {
+            let store = PendingOAuthStore::new();
+            let created_at = std::time::Instant::now();
+            store
+                .insert(
+                    "session-1".to_owned(),
+                    PendingOAuthSession::from_login(
+                        "profile-1".to_owned(),
+                        pending_login(),
+                        created_at,
+                    ),
+                )
+                .await;
 
-        let session = store
-            .take_if_fresh("session-1", Duration::from_secs(300), created_at)
-            .await
-            .expect("fresh session should exist");
+            let session = store
+                .take_if_fresh(
+                    "session-1",
+                    Duration::from_secs(300),
+                    created_at + Duration::from_secs(age_secs),
+                )
+                .await;
 
-        assert_eq!(session.profile_id, "profile-1");
-        assert!(store.get("session-1").await.is_none());
-    }
-
-    #[tokio::test]
-    async fn pending_oauth_store_expires_old_session() {
-        let store = PendingOAuthStore::new();
-        let created_at = std::time::Instant::now();
-        store
-            .insert(
-                "session-1".to_owned(),
-                PendingOAuthSession::from_login(
-                    "profile-1".to_owned(),
-                    pending_login(),
-                    created_at,
-                ),
-            )
-            .await;
-
-        let session = store
-            .take_if_fresh(
-                "session-1",
-                Duration::from_secs(300),
-                created_at + Duration::from_secs(301),
-            )
-            .await;
-
-        assert!(session.is_none());
-        assert!(store.get("session-1").await.is_none());
+            assert_eq!(
+                session.map(|session| session.profile_id).as_deref(),
+                fresh.then_some("profile-1"),
+                "{case}"
+            );
+            assert!(store.get("session-1").await.is_none(), "{case}: removed");
+        }
     }
 }

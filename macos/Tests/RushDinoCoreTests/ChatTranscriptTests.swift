@@ -28,4 +28,19 @@ final class ChatTranscriptTests: XCTestCase {
         guard case .agent(let turn)? = ChatTranscript.turns(messages).last else { return XCTFail("no agent turn") }
         XCTAssertEqual(turn.steps.map(\.state), [.done])
     }
+
+    func testATurnWorkedFromTheQuestionToItsLastReply() {
+        let messages = [
+            ChatMessage(role: .user, content: "check", id: "u1", createdAt: "2026-10-21T10:00:00Z"),
+            ChatMessage(role: .assistant, content: "Looking.", id: "a1", createdAt: "2026-10-21T10:00:02Z"),
+            ChatMessage(role: .assistant, content: "Done.", id: "a2", createdAt: "2026-10-21T10:00:08.5Z"),
+            ChatMessage(role: .user, content: "again", id: "u2"),
+            ChatMessage(role: .assistant, content: "Sure.", id: "a3", createdAt: "2026-10-21T10:01:00Z"),
+        ]
+        let worked = ChatTranscript.workDurations(ChatTranscript.turns(messages))
+        XCTAssertEqual(worked["a1"], 8.5)
+        XCTAssertNil(worked["a3"], "no start time, no duration")
+        XCTAssertEqual(ChatTranscript.workedLabel(8.5), "8s")
+        XCTAssertEqual(ChatTranscript.workedLabel(65), "65s")
+    }
 }

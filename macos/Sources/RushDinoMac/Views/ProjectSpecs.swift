@@ -1,47 +1,49 @@
 import RushDinoCore
 import SwiftUI
 
-/// A Project's Specs, with revisions awaiting the operator's decision first.
+/// A Project's Specs as rows, revisions awaiting the operator's decision first. Opening one reviews it.
 @MainActor
-struct ProjectSpecsSection: View {
+struct ProjectSpecsList: View {
     @Bindable var store: AppStore
     let projectID: String
+    var query = ""
+    var onlyAwaiting = false
 
-    @State private var specs: [SpecSummary] = []
     @State private var error: String?
     @State private var reviewing: SpecSummary?
 
-    private var ordered: [SpecSummary] {
-        specs.sorted { ($0.awaitsApproval ? 0 : 1, $0.slug) < ($1.awaitsApproval ? 0 : 1, $1.slug) }
+    private var specs: [SpecSummary] {
+        store.projectSpecs[projectID] ?? []
+    }
+
+    private var shown: [SpecSummary] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return specs
+            .filter { (!onlyAwaiting || $0.awaitsApproval)
+                && (needle.isEmpty || $0.title.localizedCaseInsensitiveContains(needle) || $0.slug.localizedCaseInsensitiveContains(needle)) }
+            .sorted { (rank($0), $0.slug) < (rank($1), $1.slug) }
+    }
+
+    private func rank(_ spec: SpecSummary) -> Int {
+        spec.awaitsApproval ? 0 : spec.retired ? 2 : 1
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Eyebrow(text: specs.isEmpty ? "Specs" : "Specs · \(specs.count)")
-                Spacer()
-                Button("Generate Specs", action: generate)
-                    .controlSize(.small)
-                    .disabled(project == nil)
-                    .hoverHint("Ask the PM to draft Specs from this Project's folders and Library")
-            }
+        VStack(alignment: .leading, spacing: 0) {
             if let error {
                 Text(error)
-                    .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.brick)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.danger)
+                    .padding(.bottom, 6)
             }
             if specs.isEmpty {
-                Text("No Specs yet. The PM drafts one when a request changes a feature or area, or generates them on request.")
+                Text("No Specs yet. Main and the team draft one when a request changes a feature or area, or generates them on request.")
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.ash)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(ordered.enumerated()), id: \.element.id) { index, spec in
-                        if index > 0 { Rectangle().fill(Theme.ridge).frame(height: 1) }
-                        SpecRow(spec: spec) { reviewing = spec }
-                    }
-                }
-                .card(fill: Theme.panel)
+                    .foregroundStyle(Theme.textMuted)
+                    .padding(.vertical, 6)
+            }
+            ForEach(shown) { spec in
+                SpecRow(spec: spec) { reviewing = spec }
             }
         }
         .task(id: projectID) {
@@ -59,24 +61,12 @@ struct ProjectSpecsSection: View {
         }
     }
 
-    private var project: ProjectSummary? {
-        store.projects.first { $0.id == projectID }
-    }
-
-    private func generate() {
-        guard let project else { return }
-        Task {
-            await store.askInProjectChat(
-                project,
-                prompt: "Generate Specs for this Project with the spec-bootstrap skill."
-            )
-        }
-    }
-
     private func load() async {
         guard let api = store.api else { return }
         do {
-            specs = try await api.getSpecs(projectID: projectID)
+            let specs = try await api.getSpecs(projectID: projectID)
+            guard !Task.isCancelled else { return }
+            store.projectSpecs[projectID] = specs
             error = nil
         } catch {
             self.error = "Failed to load Specs: \(error.localizedDescription)"
@@ -89,48 +79,43 @@ private struct SpecRow: View {
     let open: () -> Void
 
     var body: some View {
-        Button(action: open) {
+        HoverRow(action: open) {
             HStack(spacing: 10) {
                 Image(systemName: "doc.text")
-                    .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.moss)
-                Text(spec.title)
-                    .font(.system(size: Theme.secondary, weight: .medium))
-                    .foregroundStyle(Theme.bone)
-                    .lineLimit(1)
-                Text(spec.slug)
-                    .font(.system(size: Theme.micro, design: .monospaced))
-                    .foregroundStyle(Theme.ash)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.icon)
+                    .frame(width: 16)
+                HStack(spacing: 6) {
+                    Text(spec.title)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(spec.retired ? Theme.textMuted : Theme.text)
+                        .lineLimit(1)
+                    Text(spec.slug)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Theme.textSubtle)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 8)
                 if spec.drift > 0 {
-                    badge("Drift ×\(spec.drift)", tint: Theme.brick)
+                    TagLabel(text: "Drift ×\(spec.drift)", tone: .danger)
                         .hoverHint("Runs failed this Spec's criteria without a new revision")
                 }
-                if spec.awaitsApproval {
-                    badge("Awaiting approval", tint: Theme.amber)
+                if spec.retired {
+                    TagLabel(text: "Retired")
+                        .hoverHint("Excluded from new context and workflow bindings; reinstate it from the Spec")
+                } else if spec.awaitsApproval {
+                    TagLabel(text: "Awaiting approval", tone: .attention)
                 } else if spec.openState == "draft" {
-                    badge("Draft", tint: Theme.ash)
+                    TagLabel(text: "Draft")
                 }
                 if let current = spec.current {
                     Text("r\(current)")
-                        .font(.system(size: Theme.micro, design: .monospaced))
-                        .foregroundStyle(Theme.ash)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Theme.textSubtle)
+                        .frame(minWidth: 20, alignment: .trailing)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-    }
-
-    private func badge(_ text: String, tint: Color) -> some View {
-        Text(text)
-            .font(.system(size: Theme.micro, weight: .semibold))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(tint.opacity(0.5)))
     }
 }
 
@@ -146,6 +131,7 @@ private struct SpecReviewSheet: View {
     @State private var note = ""
     @State private var error: String?
     @State private var deciding = false
+    @State private var changing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -156,20 +142,19 @@ private struct SpecReviewSheet: View {
                 Button(action: close) {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.icon)
                 .hoverHint("Close")
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
 
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
 
             if let error {
                 Text(error)
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.brick)
+                    .foregroundStyle(Theme.danger)
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
             }
@@ -177,11 +162,11 @@ private struct SpecReviewSheet: View {
             if let detail {
                 content(detail)
             } else {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                DinoLoader()
             }
         }
         .frame(width: 720, height: 620)
-        .background(Theme.ink)
+        .background(Theme.canvas)
         .task { await load() }
     }
 
@@ -192,14 +177,14 @@ private struct SpecReviewSheet: View {
             if !detail.drift.isEmpty {
                 Text("Spec drift: " + detail.drift.map { "\($0.criterion) ×\($0.occurrences)" }.joined(separator: ", "))
                     .font(.system(size: Theme.secondary, weight: .medium))
-                    .foregroundStyle(Theme.brick)
+                    .foregroundStyle(Theme.danger)
             }
             if let shown {
                 Meta(text: caption(shown, detail: detail))
                 if let previous = shown.note, shown.state != "approved" {
                     Text("Last note: \(previous)")
                         .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.amber)
+                        .foregroundStyle(Theme.attention)
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -210,11 +195,11 @@ private struct SpecReviewSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
                 }
-                .card(fill: Theme.panel)
+                .card(fill: Theme.surface)
             }
             if let submitted = detail.submitted {
                 TextField("Note (required to request changes or reject)", text: $note, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.field)
                     .lineLimit(2...4)
                 HStack {
                     Button("Reject", role: .destructive) { decide(submitted, .reject) }
@@ -223,9 +208,22 @@ private struct SpecReviewSheet: View {
                     Button("Request Changes") { decide(submitted, .requestChanges) }
                         .disabled(deciding || trimmedNote.isEmpty)
                     Button("Approve") { decide(submitted, .approve) }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.moss)
+                        .buttonStyle(.primary)
                         .disabled(deciding)
+                }
+            } else if detail.retiredAt != nil {
+                HStack {
+                    Spacer()
+                    Button("Reinstate") { lifecycle(retire: false) }
+                        .disabled(changing)
+                        .hoverHint("Reinstate this Spec and let new Workflows bind it")
+                }
+            } else {
+                HStack {
+                    Spacer()
+                    Button("Retire") { lifecycle(retire: true) }
+                        .disabled(changing)
+                        .hoverHint("The area is gone: stop binding new Workflows to this Spec and reject any open draft. Reversible.")
                 }
             }
         }
@@ -239,6 +237,8 @@ private struct SpecReviewSheet: View {
         case "submitted":
             let base = revision.baseNumber.map { "changes to r\($0)" } ?? "first revision"
             return "Awaiting approval · \(base) · \(revision.criteria.joined(separator: ", "))"
+        case "approved" where detail.retiredAt != nil:
+            return "Retired · last approved r\(revision.number ?? 0) · \(detail.path)"
         case "approved":
             return "Approved r\(revision.number ?? 0) · \(detail.path)"
         default:
@@ -255,9 +255,9 @@ private struct SpecReviewSheet: View {
 
     private func diffLine(_ line: DiffLine) -> some View {
         let (marker, tint): (String, Color) = switch line.kind {
-        case .same: (" ", Theme.bone)
-        case .added: ("+", Theme.moss)
-        case .removed: ("−", Theme.brick)
+        case .same: (" ", Theme.text)
+        case .added: ("+", Theme.success)
+        case .removed: ("−", Theme.danger)
         }
         return Text("\(marker) \(line.text)")
             .font(.system(size: Theme.secondary, design: .monospaced))
@@ -272,6 +272,24 @@ private struct SpecReviewSheet: View {
             detail = try await api.getSpec(projectID: projectID, slug: slug)
         } catch {
             self.error = "Failed to load the Spec: \(error.localizedDescription)"
+        }
+    }
+
+    private func lifecycle(retire: Bool) {
+        guard let api = store.api else { return }
+        changing = true
+        Task {
+            defer { changing = false }
+            do {
+                if retire {
+                    try await api.retireSpec(projectID: projectID, slug: slug)
+                } else {
+                    try await api.reinstateSpec(projectID: projectID, slug: slug)
+                }
+                close()
+            } catch {
+                self.error = "\(retire ? "Retire" : "Reinstate") failed: \(error.localizedDescription)"
+            }
         }
     }
 

@@ -16,10 +16,9 @@ async fn create_test_app(home: &Path) -> axum::Router {
         name: "Offline Ollama".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
-    support::create_test_app(home, vec![profile]).await
+    support::create_test_app(home, vec![profile], "llama3.2").await
 }
 
 async fn send_json(
@@ -51,9 +50,88 @@ async fn send_json(
 }
 
 #[tokio::test]
+async fn project_folder_admission_rejects_unavailable_paths_without_mutation() {
+    let dir = tempfile::tempdir().expect("home");
+    let app = create_test_app(dir.path()).await;
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir(&workspace).expect("workspace");
+    let file = dir.path().join("file.txt");
+    std::fs::write(&file, "not a directory").expect("file");
+    let invalid = [
+        dir.path().join("missing").to_string_lossy().into_owned(),
+        file.to_string_lossy().into_owned(),
+        "relative/folder".to_owned(),
+    ];
+    for path in &invalid {
+        let (status, _) = send_json(
+            &app,
+            Method::POST,
+            "/api/projects",
+            json!({"name":"Invalid", "path":path}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "create accepted {path}");
+    }
+    let (_, list) = send_json(&app, Method::GET, "/api/projects", Value::Null).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 0);
+    let (status, created) = send_json(
+        &app,
+        Method::POST,
+        "/api/projects",
+        json!({"name":"Original", "path":workspace}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = created["id"].as_str().unwrap();
+    for path in &invalid {
+        let (status, _) = send_json(
+            &app,
+            Method::PATCH,
+            &format!("/api/projects/{id}"),
+            json!({"name":"Must not persist", "path":path}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "update accepted {path}");
+        let (status, _) = send_json(
+            &app,
+            Method::POST,
+            &format!("/api/projects/{id}/folders"),
+            json!({"path":path}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "folder accepted {path}");
+    }
+    let (_, detail) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/projects/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(detail["project"]["name"], "Original");
+    assert_eq!(detail["project"]["path"], workspace.to_str().unwrap());
+    assert_eq!(detail["project"]["folders"].as_array().unwrap().len(), 1);
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/projects",
+        json!({"name":"No folder"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "folder remains optional");
+}
+
+#[tokio::test]
 async fn test_project_lifecycle_and_plan_management_e2e() {
     let dir = tempfile::tempdir().expect("create temp dir");
     let app = create_test_app(dir.path()).await;
+
+    let mobile = dir.path().join("mobile");
+    let source = dir.path().join("src");
+    let documentation = dir.path().join("documentation");
+    for folder in [&mobile, &source, &documentation] {
+        std::fs::create_dir(folder).expect("create project folder");
+    }
 
     // 1. Initially projects list is empty
     let (status, body) = send_json(&app, Method::GET, "/api/projects", Value::Null).await;
@@ -79,7 +157,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
         json!({
             "name": "RushDino Mobile",
             "description": "Native iOS/macOS client",
-            "path": "/workspace/mobile"
+            "path": mobile.to_str().unwrap()
         }),
     )
     .await;
@@ -88,8 +166,8 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     assert!(project_id.starts_with("proj_"));
     assert_eq!(created["name"], "RushDino Mobile");
     assert_eq!(created["description"], "Native iOS/macOS client");
-    assert_eq!(created["path"], "/workspace/mobile");
-    assert_eq!(created["planCount"], 0);
+    assert_eq!(created["path"], mobile.to_str().unwrap());
+    assert_eq!(created["workflowCount"], 0);
 
     // 4. List projects shows the newly created project
     let (status, list) = send_json(&app, Method::GET, "/api/projects", Value::Null).await;
@@ -109,7 +187,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["project"]["id"], project_id);
-    assert_eq!(detail["plans"].as_array().map(|a| a.len()), Some(0));
+    assert_eq!(detail["workflows"].as_array().map(|a| a.len()), Some(0));
 
     // 6. Update project
     let (status, updated) = send_json(
@@ -125,25 +203,25 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(updated["name"], "RushDino Desktop & Mobile");
     assert_eq!(updated["description"], "Cross-platform clients");
-    assert_eq!(updated["path"], "/workspace/mobile");
+    assert_eq!(updated["path"], mobile.to_str().unwrap());
 
-    // 7. Test linking a plan
-    // First, link nonexistent plan fails with 404
+    // 7. Test linking a workflow
+    // First, link nonexistent workflow fails with 404
     let (status, _) = send_json(
         &app,
         Method::POST,
-        &format!("/api/projects/{project_id}/plans"),
-        json!({ "planId": "nonexistent_work_id" }),
+        &format!("/api/projects/{project_id}/workflows"),
+        json!({ "workflowId": "nonexistent_work_id" }),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Insert a dummy plan directly into DB to test linking
+    // Insert a dummy workflow directly into DB to test linking
     let db_path = dir.path().join("data.db");
     let pool = rushdino_common::db::init_pool(&db_path)
         .await
         .expect("pool");
-    let plan_id = "work_test_12345";
+    let workflow_id = "work_test_12345";
     let rev_id = "rev_test_12345";
     sqlx::query(
         "INSERT INTO works (
@@ -157,7 +235,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
             '2026-09-26T00:00:00Z', '2026-09-26T00:00:00Z'
         )",
     )
-    .bind(plan_id)
+    .bind(workflow_id)
     .bind(rev_id)
     .execute(&pool)
     .await
@@ -168,7 +246,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
          VALUES (?, 'operator', ?, 1, ?, 'digest_1', '2026-09-26T00:00:00Z')",
     )
     .bind(rev_id)
-    .bind(plan_id)
+    .bind(workflow_id)
     .bind(
         json!({
             "schemaVersion": 1,
@@ -183,12 +261,12 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     .await
     .expect("insert revision");
 
-    // Now link this plan to project
+    // Now link this workflow to project
     let (status, link_res) = send_json(
         &app,
         Method::POST,
-        &format!("/api/projects/{project_id}/plans"),
-        json!({ "planId": plan_id }),
+        &format!("/api/projects/{project_id}/workflows"),
+        json!({ "workflowId": workflow_id }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -198,60 +276,66 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     let (status, _) = send_json(
         &app,
         Method::POST,
-        &format!("/api/projects/{project_id}/plans"),
-        json!({ "planId": plan_id }),
+        &format!("/api/projects/{project_id}/workflows"),
+        json!({ "workflowId": workflow_id }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // List project plans
-    let (status, project_plans) = send_json(
+    // List project workflows
+    let (status, project_workflows) = send_json(
         &app,
         Method::GET,
-        &format!("/api/projects/{project_id}/plans"),
+        &format!("/api/projects/{project_id}/workflows"),
         Value::Null,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let pw_items = project_plans["items"].as_array().expect("items array");
+    let pw_items = project_workflows["items"].as_array().expect("items array");
     assert_eq!(pw_items.len(), 1);
-    assert_eq!(pw_items[0]["planId"], plan_id);
+    assert_eq!(pw_items[0]["workflowId"], workflow_id);
     assert_eq!(pw_items[0]["objective"], "Build release candidate");
 
-    // Project summary shows updated planCount = 1
+    // Project summary shows updated workflowCount = 1
     let (status, list) = send_json(&app, Method::GET, "/api/projects", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(list["items"][0]["planCount"], 1);
+    assert_eq!(list["items"][0]["workflowCount"], 1);
 
-    // 8. Unlink plan
+    // 8. Unlink workflow
     let (status, unlink_res) = send_json(
         &app,
         Method::DELETE,
-        &format!("/api/projects/{project_id}/plans/{plan_id}"),
+        &format!("/api/projects/{project_id}/workflows/{workflow_id}"),
         Value::Null,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(unlink_res["ok"], true);
 
-    // Project plans list is now empty
-    let (status, project_plans) = send_json(
+    // Project workflows list is now empty
+    let (status, project_workflows) = send_json(
         &app,
         Method::GET,
-        &format!("/api/projects/{project_id}/plans"),
+        &format!("/api/projects/{project_id}/workflows"),
         Value::Null,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(project_plans["items"].as_array().map(|a| a.len()), Some(0));
+    assert_eq!(
+        project_workflows["items"].as_array().map(|a| a.len()),
+        Some(0)
+    );
 
-    // But the plan itself still exists in works
+    // But the workflow itself still exists in works
     let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE work_id=?)")
-        .bind(plan_id)
+        .bind(workflow_id)
         .fetch_one(&pool)
         .await
         .expect("query scalar");
-    assert!(exists, "underlying plan must not be deleted when unlinking");
+    assert!(
+        exists,
+        "underlying workflow must not be deleted when unlinking"
+    );
 
     // 9. Folder management for project
     // 9a. Reject empty folder path
@@ -271,13 +355,13 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
         Method::POST,
         &format!("/api/projects/{project_id}/folders"),
         json!({
-            "path": "/workspace/src",
+            "path": source.to_str().unwrap(),
             "name": "Source Code"
         }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(folder1["path"], "/workspace/src");
+    assert_eq!(folder1["path"], source.to_str().unwrap());
     assert_eq!(folder1["name"], "Source Code");
     let folder1_id = folder1["id"].as_str().expect("folder id");
 
@@ -287,12 +371,12 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
         Method::POST,
         &format!("/api/projects/{project_id}/folders"),
         json!({
-            "path": "/workspace/documentation"
+            "path": documentation.to_str().unwrap()
         }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(folder2["path"], "/workspace/documentation");
+    assert_eq!(folder2["path"], documentation.to_str().unwrap());
     assert_eq!(folder2["name"], "documentation");
 
     // 9d. Adding duplicate folder returns existing folder (idempotent)
@@ -301,7 +385,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
         Method::POST,
         &format!("/api/projects/{project_id}/folders"),
         json!({
-            "path": "/workspace/src"
+            "path": source.to_str().unwrap()
         }),
     )
     .await;
@@ -355,6 +439,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(folders_after["items"].as_array().map(|a| a.len()), Some(2));
+    assert!(source.exists(), "removing a folder left it on disk");
 
     // 10. Delete project
     let (status, del_res) = send_json(
@@ -366,6 +451,10 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(del_res["ok"], true);
+    assert!(
+        source.exists(),
+        "deleting a Project left its folders on disk"
+    );
 
     // List is now empty
     let (status, list) = send_json(&app, Method::GET, "/api/projects", Value::Null).await;

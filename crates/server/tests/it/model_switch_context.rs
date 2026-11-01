@@ -29,23 +29,22 @@ async fn mock_completions(State(captured): State<Captured>, Json(body): Json<Val
     format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
-fn profile(id: &str, model: &str, base_url: &str) -> ProviderProfile {
+fn profile(id: &str, base_url: &str) -> ProviderProfile {
     ProviderProfile {
         id: id.to_owned(),
         name: id.to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: model.to_owned(),
         base_url: Some(base_url.to_owned()),
     }
 }
 
-async fn chat(client: &reqwest::Client, base: &str, text: &str) {
+async fn chat(client: &reqwest::Client, base: &str, text: &str, profile: &str) {
     // /api/chat allows a burst of 10, then 2 per second.
     for _ in 0..20 {
         let response = client
             .post(format!("{base}/api/chat"))
-            .json(&json!({ "message": text }))
+            .json(&json!({ "message": text, "profile_id": profile, "model": profile }))
             .send()
             .await
             .expect("send chat");
@@ -66,7 +65,7 @@ fn user_texts(request: &Value) -> Vec<String> {
         .as_array()
         .expect("messages")
         .iter()
-        .filter(|m| m["role"] == "user")
+        .filter(|m| m["role"] == "user" && !support::is_runtime_context(m))
         .filter_map(|m| m["content"].as_str().map(str::to_owned))
         .collect()
 }
@@ -93,30 +92,20 @@ async fn run(home: &Path) -> Value {
     .await;
     let app = support::create_test_app(
         home,
-        vec![
-            profile("model-a", "model-a", &mock),
-            profile("model-b", "model-b", &mock),
-        ],
+        vec![profile("model-a", &mock), profile("model-b", &mock)],
+        "model-a",
     )
     .await;
     let base = serve(app).await;
     let client = reqwest::Client::new();
 
     for i in 1..=10 {
-        chat(&client, &base, &format!("question {i}")).await;
+        chat(&client, &base, &format!("question {i}"), "model-a").await;
     }
     let before_switch = captured.lock().unwrap().last().cloned().expect("request");
     assert_eq!(user_texts(&before_switch).len(), 10);
 
-    let response = client
-        .patch(format!("{base}/api/config"))
-        .json(&json!({ "default_profile_id": "model-b" }))
-        .send()
-        .await
-        .expect("switch model");
-    assert!(response.status().is_success());
-
-    chat(&client, &base, "question 11").await;
+    chat(&client, &base, "question 11", "model-b").await;
     let first_after = captured.lock().unwrap().last().cloned().expect("request");
     assert_eq!(first_after["model"], "model-b");
     let first_role = first_after["messages"][0]["role"].as_str();
@@ -133,7 +122,7 @@ async fn run(home: &Path) -> Value {
         "new model sees the last 8 exchanges plus the new question"
     );
 
-    chat(&client, &base, "question 12").await;
+    chat(&client, &base, "question 12", "model-b").await;
     let second_after = captured.lock().unwrap().last().cloned().expect("request");
     assert_eq!(
         user_texts(&second_after).first().map(String::as_str),

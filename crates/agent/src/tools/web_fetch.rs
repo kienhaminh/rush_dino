@@ -47,26 +47,6 @@ impl WebFetchTool {
         }
     }
 
-    pub fn with_max_chars(mut self, n: usize) -> Self {
-        self.max_chars = n.max(100);
-        self
-    }
-
-    pub fn with_max_response_bytes(mut self, n: usize) -> Self {
-        self.max_response_bytes = n.clamp(32_000, 10_000_000);
-        self
-    }
-
-    pub fn with_timeout_secs(mut self, n: u64) -> Self {
-        self.timeout_secs = n;
-        self
-    }
-
-    pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
-        self.allowed_external_hosts = hosts;
-        self
-    }
-
     /// Attach an LLM provider used to extract key information from HTML pages.
     pub fn with_provider(mut self, provider: Arc<Provider>) -> Self {
         self.provider = Some(provider);
@@ -84,6 +64,10 @@ impl Default for WebFetchTool {
 impl Tool for WebFetchTool {
     fn name(&self) -> &str {
         "web_fetch"
+    }
+
+    fn concurrency_safe(&self) -> bool {
+        true
     }
 
     fn description(&self) -> &str {
@@ -142,7 +126,12 @@ impl Tool for WebFetchTool {
             )
             .send()
             .await
-            .map_err(|e| AppError::Agent(format!("web fetch failed: {e}")))?;
+            .map_err(|e| {
+                AppError::ProviderFailed(rushdino_common::ProviderFailure::request(
+                    &e,
+                    std::time::Duration::from_secs(self.timeout_secs),
+                ))
+            })?;
 
         let status = res.status();
         let content_type = res
@@ -180,8 +169,10 @@ impl Tool for WebFetchTool {
             // Extract <main> or <body> content first, then strip HTML tags.
             let scoped = extract_main_content(&extracted);
             let plain = strip_html(&scoped);
-            extracted = if let Some(provider) = &self.provider {
-                match extract_with_llm(provider, url_str, &plain).await {
+            let provider =
+                crate::model_choice::current_provider().or_else(|| self.provider.clone());
+            extracted = if let Some(provider) = provider {
+                match extract_with_llm(&provider, url_str, &plain).await {
                     Ok(summary) => summary,
                     Err(e) => {
                         tracing::warn!(url = url_str, error = %e, "LLM extraction failed, falling back to stripped text");

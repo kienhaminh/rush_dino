@@ -80,6 +80,11 @@ impl RelPath {
         self.parts.join("/")
     }
 
+    /// The names, outermost first.
+    pub fn parts(&self) -> &[String] {
+        &self.parts
+    }
+
     fn split(&self) -> (&[String], &str) {
         let (name, parents) = self.parts.split_last().expect("non-empty path");
         (parents, name)
@@ -179,6 +184,47 @@ impl WorkspaceRoot {
             ));
         }
         Self::open_checked(root, protected_dirs, false)
+    }
+
+    /// Opens the runtime-owned folder `parts` below the trusted `base`, one
+    /// name at a time from `base`'s descriptor without following links, so
+    /// no link can be swapped in between a check and the open. Missing
+    /// folders are created when `create` is set, a racing creator included;
+    /// otherwise a missing folder is `None`.
+    pub fn open_below(base: &Path, parts: &[&str], create: bool) -> FsResult<Option<Self>> {
+        let mut dir =
+            rustix::fs::open(base, dir_flags(), Mode::empty()).map_err(|errno| match errno {
+                Errno::NOENT | Errno::NOTDIR => {
+                    FsError::NotFound("the base folder is not a directory".into())
+                }
+                errno => errno.into(),
+            })?;
+        let mut path = base.to_path_buf();
+        for &part in parts {
+            if part.is_empty() || part == "." || part == ".." || part.contains('/') {
+                return Err(FsError::Invalid(format!("{part:?} is not a folder name")));
+            }
+            let opened = match rustix::fs::openat(&dir, part, dir_flags(), Mode::empty()) {
+                Err(Errno::NOENT) if create => {
+                    match rustix::fs::mkdirat(&dir, part, Mode::from_raw_mode(0o755)) {
+                        Ok(()) | Err(Errno::EXIST) => {}
+                        Err(errno) => return Err(errno.into()),
+                    }
+                    rustix::fs::openat(&dir, part, dir_flags(), Mode::empty())
+                }
+                Err(Errno::NOENT) => return Ok(None),
+                opened => opened,
+            };
+            dir = opened.map_err(|errno| Self::explain(&dir, part, errno, "a folder"))?;
+            path.push(part);
+        }
+        let identity = Identity::of(&rustix::fs::fstat(&dir)?);
+        Ok(Some(Self {
+            fd: dir,
+            path,
+            identity,
+            protected: Vec::new(),
+        }))
     }
 
     fn open_checked(
@@ -281,6 +327,10 @@ impl WorkspaceRoot {
             }
             Ok(stat) if FileType::from_raw_mode(stat.st_mode) != FileType::Directory => {
                 FsError::NotFound(format!("{what} is not a directory"))
+            }
+            // A directory now, so a link or file was swapped for it after the refused open.
+            Ok(_) if matches!(errno, Errno::NOTDIR | Errno::LOOP) => {
+                FsError::Denied(format!("{what} changed while it was opened"))
             }
             Err(Errno::NOENT) => FsError::NotFound(format!("{what} does not exist")),
             _ => FsError::Io(errno.into()),
@@ -605,3 +655,7 @@ fn file_lock(key: LockKey) -> Arc<Mutex<()>> {
     locks.retain(|_, lock| Arc::strong_count(lock) > 1);
     locks.entry(key).or_default().clone()
 }
+
+#[cfg(test)]
+#[path = "workspace_fs_tests.rs"]
+mod tests;

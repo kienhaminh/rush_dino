@@ -60,7 +60,7 @@ impl CommandHandler for Status {
         if call.is_administrator() {
             status["administration"] = json!({
                 "listen": call.runtime.listen,
-                "hmacAuth": call.runtime.hmac_auth,
+                "hmacAuth": true,
                 "killSwitchEngaged": call.runtime.kill_switch.engaged(),
             });
         }

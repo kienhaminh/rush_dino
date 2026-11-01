@@ -17,7 +17,7 @@ use super::{
 #[derive(Debug, Clone, Default)]
 pub struct Attribution {
     pub conversation_id: Option<String>,
-    pub plan_id: Option<String>,
+    pub workflow_id: Option<String>,
     pub node_attempt_id: Option<String>,
     pub cron_job_id: Option<String>,
     pub project_id: Option<String>,
@@ -30,7 +30,6 @@ pub struct Attribution {
 #[derive(Debug, Clone)]
 pub struct TrialIds {
     pub experiment_id: String,
-    pub variant_id: String,
     pub trial_id: String,
 }
 
@@ -43,7 +42,6 @@ impl TrialIds {
             .filter(serde_json::Value::is_object)
             .unwrap_or_else(|| serde_json::json!({}));
         attributes["experiment_id"] = self.experiment_id.clone().into();
-        attributes["variant_id"] = self.variant_id.clone().into();
         attributes["trial_id"] = self.trial_id.clone().into();
         span.attributes_json = Some(attributes.to_string());
     }
@@ -53,7 +51,7 @@ impl Attribution {
     fn overlay(&self, other: Attribution) -> Attribution {
         Attribution {
             conversation_id: other.conversation_id.or(self.conversation_id.clone()),
-            plan_id: other.plan_id.or(self.plan_id.clone()),
+            workflow_id: other.workflow_id.or(self.workflow_id.clone()),
             node_attempt_id: other.node_attempt_id.or(self.node_attempt_id.clone()),
             cron_job_id: other.cron_job_id.or(self.cron_job_id.clone()),
             project_id: other.project_id.or(self.project_id.clone()),
@@ -155,7 +153,7 @@ impl TraceContext {
         )
     }
 
-    /// Handle to a span recorded earlier, e.g. a Plan run that outlives one dispatch.
+    /// Handle to a span recorded earlier, e.g. a Workflow run that outlives one dispatch.
     pub fn attach(
         store: Arc<TraceStore>,
         trace_id: impl Into<String>,
@@ -238,7 +236,7 @@ impl TraceContext {
             name: start.name.to_owned(),
             status: SpanStatus::Running,
             conversation_id: attribution.conversation_id.clone(),
-            plan_id: attribution.plan_id.clone(),
+            workflow_id: attribution.workflow_id.clone(),
             node_attempt_id: attribution.node_attempt_id.clone(),
             cron_job_id: attribution.cron_job_id.clone(),
             project_id: attribution.project_id.clone(),
@@ -293,7 +291,7 @@ impl TraceContext {
             name: name.to_owned(),
             status,
             conversation_id: attribution.conversation_id,
-            plan_id: attribution.plan_id,
+            workflow_id: attribution.workflow_id,
             node_attempt_id: attribution.node_attempt_id,
             cron_job_id: attribution.cron_job_id,
             project_id: attribution.project_id,
@@ -328,18 +326,6 @@ impl TraceContext {
     fn note_child_failure(&self, span_id: &str, class: Option<FailureClass>) {
         if let Ok(mut slot) = self.failed_child.lock() {
             *slot = Some((span_id.to_owned(), class));
-        }
-    }
-
-    /// Marks the repeated `tool_call` span as the cause of this span's loop stall.
-    pub fn note_loop_stall(&self, tool_span_id: &str) {
-        self.note_child_failure(tool_span_id, Some(FailureClass::LoopStall));
-    }
-
-    fn stalled_child(&self) -> Option<String> {
-        match self.failed_child.lock().ok()?.clone()? {
-            (span_id, Some(FailureClass::LoopStall)) => Some(span_id),
-            _ => None,
         }
     }
 
@@ -467,28 +453,28 @@ impl TraceContext {
         args_excerpt: &str,
         result: &str,
         duration_ms: i64,
-        is_error: bool,
-        loop_stall: bool,
+        failure_kind: Option<&str>,
     ) -> String {
         let mut attributes = serde_json::Map::new();
         attributes.insert("resultBytes".into(), result.len().into());
         attributes.insert(
             "resultTokens".into(),
-            crate::context::estimate_tokens(result).into(),
+            rushdino_providers::estimate_tokens(result).into(),
         );
-        let status = if is_error {
+        let status = if failure_kind.is_some() {
             SpanStatus::Error
         } else {
             SpanStatus::Ok
         };
         let mut span = self.leaf(SpanKind::ToolCall, tool_name, status);
-        if loop_stall {
-            span.failure_class = Some(FailureClass::LoopStall.as_str().to_owned());
-            if let Some(cause) = self.stalled_child() {
-                attributes.insert("causedBySpanId".into(), cause.into());
-            }
-        } else if is_error {
-            span.failure_class = Some(FailureClass::ToolError.as_str().to_owned());
+        if let Some(kind) = failure_kind {
+            let class = if kind == "loop_stall" {
+                FailureClass::LoopStall
+            } else {
+                FailureClass::ToolError
+            };
+            span.failure_class = Some(class.as_str().to_owned());
+            attributes.insert("errorKind".into(), kind.into());
         }
         span.attributes_json = Some(serde_json::Value::Object(attributes).to_string());
         span.provider = Some(self.provider.clone()).filter(|p| !p.is_empty());
@@ -515,7 +501,7 @@ impl TraceContext {
             ),
             None => {
                 let fallback = match self.kind {
-                    SpanKind::CodingAgentRun => Some(FailureClass::ToolError),
+                    SpanKind::AgentRun => Some(FailureClass::ToolError),
                     _ => None,
                 };
                 (classify(output_excerpt.unwrap_or_default(), fallback), None)

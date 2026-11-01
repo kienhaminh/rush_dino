@@ -7,7 +7,6 @@ use crate::{
     engine::AssistantRunJob,
     engine_bootstrap::title_from,
     runtime::{AgentRuntime, AssistantRunParams, RunOriginMetadata, RunSnapshot},
-    spend::{self, Decision, Origin},
 };
 
 impl crate::engine::AgentEngine {
@@ -25,6 +24,7 @@ impl crate::engine::AgentEngine {
             conn,
             run_id,
             AssistantRunParams {
+                selected_skills: &[],
                 session_id: &format!("task-{task_id}"),
                 conversation_id,
                 title: title_from(input),
@@ -33,8 +33,10 @@ impl crate::engine::AgentEngine {
                 model: self.provider.model(),
                 fallback_profile_id: None,
                 origin: RunOriginMetadata {
-                    source: Some("command_task".to_owned()),
+                    source: Some(crate::runtime::COMMAND_TASK_SOURCE.to_owned()),
                 },
+                parent_session_id: None,
+                parent_run_id: None,
             },
         )
         .await
@@ -61,38 +63,14 @@ impl crate::engine::AgentEngine {
             ws_event_tx: None,
             completion_tx: None,
             task_id: Some(task_id.to_owned()),
+            source: Some(crate::runtime::COMMAND_TASK_SOURCE.to_owned()),
         };
-        self.pending_assistant_runs
-            .lock()
-            .await
-            .insert(run_id.to_owned(), job);
-        let (snapshot, start_now) = self
-            .runtime
-            .start_admitted_run(run_id, conversation_id)
-            .await?;
-        if start_now {
-            if let Some(job) = self.pending_assistant_runs.lock().await.remove(run_id) {
-                let engine = self.clone();
-                tokio::spawn(async move { engine.execute_assistant_run(job).await });
-            }
-        }
+        let (snapshot, _) = self.admit_held_run(job).await?;
         Ok(snapshot)
     }
 
     /// The conversation's current Epoch, bound now if it has none.
     pub async fn pin_conversation_epoch(&self, conversation_id: &str) -> Result<String> {
         Ok(self.conversation_epoch(conversation_id).await?.id)
-    }
-
-    /// Whether a task in `project` may start under the global and Project caps.
-    pub async fn task_spend_decision(&self, project: &str) -> Result<Decision> {
-        let metering = self.spend.metering(
-            spend::provider_label(&self.provider),
-            self.provider.model(),
-            self.provider.subscription_auth(),
-        );
-        self.spend
-            .check_project(Origin::Task, metering, project)
-            .await
     }
 }

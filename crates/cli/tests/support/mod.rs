@@ -1,6 +1,8 @@
 //! Shared harness for CLI E2E tests: disposable runtime homes, the production
 //! server on a real listener, the real `rushdino` binary and signed HTTP.
-#![allow(dead_code)]
+
+#[path = "../../../server/tests/support/fake_cli.rs"]
+pub mod fake_cli;
 pub mod process;
 
 use std::{
@@ -73,6 +75,19 @@ pub async fn cli(home: &Path, args: &[&str]) -> Cli {
     cli_env(home, &[], args).await
 }
 
+/// Whether mode bits stop this process from reading a folder; as root they
+/// do not, so checks of an unreadable folder cannot be set up.
+pub fn modes_restrict_reads() -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("probe dir");
+    let locked = dir.path().join("locked");
+    std::fs::create_dir(&locked).expect("probe folder");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let restricted = std::fs::read_dir(&locked).is_err();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    restricted
+}
+
 pub fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
         .expect("free port")
@@ -81,30 +96,25 @@ pub fn free_port() -> u16 {
         .port()
 }
 
-pub fn write_home(
-    home: &Path,
-    port: u16,
-    hmac: bool,
-    secret: &str,
-    llm: Option<&str>,
-) -> AppConfig {
+pub fn write_home(home: &Path, port: u16, secret: &str, llm: Option<&str>) -> AppConfig {
     init::ensure_rushdino_dir_at(home).expect("create home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     config.host = "127.0.0.1".to_owned();
     config.port = port;
     config.data_dir = home.to_path_buf();
     config.db_path = home.join("data.db");
-    config.security.hmac_auth_enabled = hmac;
     if let Some(base) = llm {
         config.profiles = vec![ProviderProfile {
             id: "recorded".to_owned(),
             name: "recorded".to_owned(),
             provider_kind: Provider::Ollama,
             auth_method: AuthMethod::None,
-            default_model: "recorded".to_owned(),
             base_url: Some(base.to_owned()),
         }];
-        config.default_profile_id = Some("recorded".to_owned());
+        config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+            profile_id: "recorded".to_owned(),
+            model: "recorded".to_owned(),
+        });
     }
     config
         .save_to_path(&home.join("config.toml"))
@@ -124,6 +134,8 @@ pub fn write_home(
 pub struct Server {
     shutdown: tokio::sync::oneshot::Sender<()>,
     join: tokio::task::JoinHandle<()>,
+    /// The server's runtime, for what only it issues (caller tokens).
+    pub state: rushdino_server::AppState,
 }
 
 impl Server {
@@ -140,7 +152,7 @@ impl Server {
 }
 
 pub async fn start_server(home: &Path, config: AppConfig) -> Server {
-    let (app, listener) = build_server(home, config).await;
+    let (app, listener, state) = build_server(home, config).await;
     let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
     let join = tokio::spawn(async move {
         axum::serve(
@@ -155,10 +167,17 @@ pub async fn start_server(home: &Path, config: AppConfig) -> Server {
         .await
         .expect("serve")
     });
-    Server { shutdown, join }
+    Server {
+        shutdown,
+        join,
+        state,
+    }
 }
 
-async fn build_server(home: &Path, config: AppConfig) -> (Router, tokio::net::TcpListener) {
+async fn build_server(
+    home: &Path,
+    config: AppConfig,
+) -> (Router, tokio::net::TcpListener, rushdino_server::AppState) {
     std::fs::write(
         home.join("agents").join("software-engineer.md"),
         "---\nname: software-engineer\ndescription: Offline agent\n---\n\nOffline agent.\n",
@@ -172,7 +191,7 @@ async fn build_server(home: &Path, config: AppConfig) -> (Router, tokio::net::Tc
             .expect("open db"),
     );
     let port = config.port;
-    let (app, _state) = rushdino_server::build_app_with_state(
+    let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),
         Arc::new(credentials),
         home.join("config.toml"),
@@ -184,7 +203,7 @@ async fn build_server(home: &Path, config: AppConfig) -> (Router, tokio::net::Tc
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
         .expect("bind server port");
-    (app, listener)
+    (app, listener, state)
 }
 
 /// A production server on its own runtime; `stop` shuts that runtime down,
@@ -216,7 +235,7 @@ pub async fn start_isolated_server(home: &Path, config: AppConfig) -> IsolatedSe
             .build()
             .expect("server runtime");
         runtime.block_on(async move {
-            let (app, listener) = build_server(&home, config).await;
+            let (app, listener, _state) = build_server(&home, config).await;
             let _ = ready.send(());
             axum::serve(
                 listener,

@@ -1,8 +1,8 @@
-mod callback;
 mod pkce;
 mod token;
 
-pub mod anthropic;
+pub(crate) mod anthropic;
+pub mod openrouter;
 
 use std::collections::HashMap;
 
@@ -10,14 +10,14 @@ use reqwest::Client;
 
 use rushdino_common::{AppError, Result};
 
-use callback::run_local_callback_server;
 use pkce::{generate_pkce, random_state};
 use token::exchange_code;
-pub use token::{refresh_access_token, OAuthTokens};
+pub(crate) use token::{refresh_access_token, OAuthTokens};
 
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
-const REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
+/// Where OpenAI sends the browser after sign-in; registered with its client id.
+pub(crate) const REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
 const SCOPE: &str = "openid profile email offline_access";
 
 pub struct PendingOAuthLogin {
@@ -26,12 +26,12 @@ pub struct PendingOAuthLogin {
     pub auth_url: String,
 }
 
-pub struct RedirectInput {
+pub(crate) struct RedirectInput {
     pub code: Option<String>,
     pub state: Option<String>,
 }
 
-pub fn parse_redirect_input(input: &str) -> RedirectInput {
+pub(crate) fn parse_redirect_input(input: &str) -> RedirectInput {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return RedirectInput {
@@ -63,18 +63,14 @@ pub fn parse_redirect_input(input: &str) -> RedirectInput {
     }
 }
 
-pub fn is_remote() -> bool {
-    if std::env::var("SSH_TTY").is_ok() || std::env::var("SSH_CONNECTION").is_ok() {
-        return true;
-    }
-    #[cfg(target_os = "linux")]
-    if std::env::var("DISPLAY").is_err() && std::env::var("WAYLAND_DISPLAY").is_err() {
-        return true;
-    }
-    false
+fn token_url(override_var: &str, default: &str) -> String {
+    std::env::var(override_var)
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+        .unwrap_or_else(|| default.to_owned())
 }
 
-pub fn build_authorize_url(challenge: &str, state: &str) -> String {
+pub(crate) fn build_authorize_url(challenge: &str, state: &str) -> String {
     let mut url = url::Url::parse(AUTHORIZE_URL).expect("static URL is valid");
     url.query_pairs_mut()
         .append_pair("response_type", "code")
@@ -90,7 +86,7 @@ pub fn build_authorize_url(challenge: &str, state: &str) -> String {
     url.to_string()
 }
 
-pub fn start_login() -> PendingOAuthLogin {
+pub(crate) fn start_login() -> PendingOAuthLogin {
     let (verifier, challenge) = generate_pkce();
     let state = random_state();
     let auth_url = build_authorize_url(&challenge, &state);
@@ -101,7 +97,7 @@ pub fn start_login() -> PendingOAuthLogin {
     }
 }
 
-pub fn extract_authorization_code(input: &str, expected_state: &str) -> Result<String> {
+pub(crate) fn extract_authorization_code(input: &str, expected_state: &str) -> Result<String> {
     let parsed = parse_redirect_input(input);
     if let Some(ref parsed_state) = parsed.state {
         if parsed_state != expected_state {
@@ -115,38 +111,12 @@ pub fn extract_authorization_code(input: &str, expected_state: &str) -> Result<S
         .ok_or_else(|| AppError::Provider("No authorization code found in pasted input".into()))
 }
 
-pub async fn complete_login(client: &Client, code: &str, verifier: &str) -> Result<OAuthTokens> {
+pub(crate) async fn complete_login(
+    client: &Client,
+    code: &str,
+    verifier: &str,
+) -> Result<OAuthTokens> {
     exchange_code(client, code, verifier).await
-}
-
-pub async fn run() -> Result<OAuthTokens> {
-    let pending = start_login();
-    let client = Client::new();
-
-    let code = if is_remote() {
-        println!(
-            "\nOpen this URL in your LOCAL browser:\n\n{}\n",
-            pending.auth_url
-        );
-        print!("Paste the redirect URL (or just the code): ");
-        std::io::Write::flush(&mut std::io::stdout()).ok();
-        let mut input = String::new();
-        std::io::stdin()
-            .read_line(&mut input)
-            .map_err(|e| AppError::Provider(format!("stdin error: {e}")))?;
-        extract_authorization_code(&input, &pending.state)?
-    } else {
-        println!("Opening browser for OpenAI OAuth...");
-        println!("If the browser doesn't open, visit:\n{}", pending.auth_url);
-        if let Err(e) = open::that(&pending.auth_url) {
-            tracing::warn!("failed to open browser: {e}");
-        }
-        println!("Waiting for OAuth callback on http://localhost:1455/auth/callback ...");
-        run_local_callback_server(&pending.state).await?
-    };
-
-    println!("Exchanging code for tokens...");
-    complete_login(&client, &code, &pending.verifier).await
 }
 
 #[cfg(test)]
@@ -167,24 +137,27 @@ mod tests {
     }
 
     #[test]
-    fn extract_authorization_code_accepts_full_redirect_url() {
-        let code = extract_authorization_code(
-            "http://localhost:1455/auth/callback?code=abc123&state=expected-state",
-            "expected-state",
-        )
-        .expect("redirect URL should parse");
-
-        assert_eq!(code, "abc123");
-    }
-
-    #[test]
-    fn extract_authorization_code_rejects_state_mismatch() {
-        let error = extract_authorization_code(
-            "http://localhost:1455/auth/callback?code=abc123&state=wrong-state",
-            "expected-state",
-        )
-        .expect_err("state mismatch should fail");
-
-        assert!(error.to_string().contains("state mismatch"));
+    fn extract_authorization_code_checks_the_redirect_state() {
+        for (input, expected) in [
+            (
+                "http://localhost:1455/auth/callback?code=abc123&state=expected-state",
+                Ok("abc123"),
+            ),
+            (
+                "http://localhost:1455/auth/callback?code=abc123&state=wrong-state",
+                Err("state mismatch"),
+            ),
+        ] {
+            match (
+                extract_authorization_code(input, "expected-state"),
+                expected,
+            ) {
+                (Ok(code), Ok(want)) => assert_eq!(code, want, "{input}"),
+                (Err(error), Err(message)) => {
+                    assert!(error.to_string().contains(message), "{input}: {error}")
+                }
+                (actual, _) => panic!("{input}: unexpected {actual:?}"),
+            }
+        }
     }
 }

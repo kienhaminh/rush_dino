@@ -8,14 +8,13 @@ use async_trait::async_trait;
 use rushdino_common::commands::{CommandError, ErrorCode};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use sqlx::Row;
 
 use super::{
-    artifact_store::{Encoding, NewArtifact},
-    parse_arguments,
+    artifact::{Encoding, NewArtifact},
+    errors, parse_arguments,
     process::page,
-    tasks::{conflict, now},
+    task::{conflict, now},
     CommandHandler, CommandService, Invocation,
 };
 
@@ -24,9 +23,9 @@ const NOTE_MAX: usize = 500;
 const OUTPUT_TAIL: u64 = 4096;
 
 fn store_error(error: sqlx::Error) -> CommandError {
-    tracing::error!(%error, "reconciliation persistence failed");
-    CommandError::new(
-        ErrorCode::ExecutionFailed,
+    errors::store_error(
+        error,
+        "reconciliation persistence failed",
         "reconciliation persistence is unavailable",
     )
 }
@@ -220,7 +219,7 @@ impl CommandHandler for Reconcile {
                 "only the signed operator reconciles executions",
             ));
         }
-        let digest = format!("{:x}", Sha256::digest(arguments.to_string().as_bytes()));
+        let digest = rushdino_common::digest::sha256_hex(arguments.to_string());
         let args: Args = parse_arguments(arguments)?;
         if args.evidence.is_empty() || args.evidence.len() > EVIDENCE_MAX {
             return Err(CommandError::invalid(format!(
@@ -290,12 +289,12 @@ impl CommandHandler for Reconcile {
             Disposition::ConfirmedSuccess if !proof.clean_exit => {
                 return Err(insufficient(
                     "an authenticated Supervisor record of a clean root exit with a confirmed stop",
-                ))
+                ));
             }
             Disposition::ConfirmedFailure if !proof.stopped => {
                 return Err(insufficient(
                     "evidence that every member is confirmed stopped",
-                ))
+                ));
             }
             _ => {}
         }
@@ -311,22 +310,7 @@ impl CommandHandler for Reconcile {
             "stopReason": row.get::<Option<String>, _>("stop_reason"),
             "stopEvidence": parse("stop_evidence"),
         });
-        let held = sqlx::query(
-            "SELECT COUNT(*) AS n, COALESCE(SUM(estimated_cost_micro_usd), 0) AS cost, \
-             COALESCE(SUM(estimated_tokens), 0) AS tokens FROM spend_ledger \
-             WHERE origin = 'task' AND source_id = ? AND status IN ('reserved', 'unknown')",
-        )
-        .bind(&task_id)
-        .fetch_one(pool)
-        .await
-        .map_err(store_error)?;
-        let cost = json!({
-            "processUsage": "not metered",
-            "heldReservations": held.get::<i64, _>("n"),
-            "heldEstimatedCostMicroUsd": held.get::<i64, _>("cost"),
-            "heldEstimatedTokens": held.get::<i64, _>("tokens"),
-            "treatment": "task spend without settled usage stays held at its reserved estimate",
-        });
+        let cost = json!({"processUsage": "not metered"});
         let resulting = if args.disposition == Disposition::ConfirmedSuccess {
             "succeeded"
         } else {
@@ -464,7 +448,7 @@ async fn validate(
             let (status, hello) = match reply {
                 Ok(reply) => reply,
                 Err(error) => {
-                    return Ok(json!({"kind": "supervisor", "reachable": false, "error": error}))
+                    return Ok(json!({"kind": "supervisor", "reachable": false, "error": error}));
                 }
             };
             if status.get("error").is_some() {
@@ -523,11 +507,11 @@ async fn validate(
             .await
             .map_err(store_error)?
             .ok_or_else(|| {
-                CommandError::new(
-                    ErrorCode::NotFound,
+                errors::not_found(
                     "no artifact with this id belongs to the execution's task",
+                    "artifactId",
+                    artifact_id,
                 )
-                .with_details(json!({"artifactId": artifact_id}))
             })?;
             Ok(json!({
                 "kind": "artifact",

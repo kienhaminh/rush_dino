@@ -25,6 +25,10 @@ impl ExcerptRedactor {
     }
 
     pub fn redact(&self, text: &str) -> String {
+        self.redact_with_limit(text, self.max_bytes).0
+    }
+
+    pub fn redact_with_limit(&self, text: &str, max_bytes: usize) -> (String, bool) {
         let mut out = text.to_owned();
         for secret in &self.secrets {
             if out.contains(secret.as_str()) {
@@ -32,21 +36,8 @@ impl ExcerptRedactor {
             }
         }
         out = self.registry.redact(&out);
-        truncate_bytes(&out, self.max_bytes)
+        let truncated = out.len() > max_bytes;
+        out.truncate(out.floor_char_boundary(max_bytes));
+        (out, truncated)
     }
-
-    pub fn redact_optional(&self, text: Option<&str>) -> Option<String> {
-        text.map(|t| self.redact(t))
-    }
-}
-
-fn truncate_bytes(text: &str, max_bytes: usize) -> String {
-    if text.len() <= max_bytes {
-        return text.to_owned();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
 }

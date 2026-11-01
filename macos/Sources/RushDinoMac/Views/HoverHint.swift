@@ -86,14 +86,14 @@ private struct HintChip: View {
     var body: some View {
         Text(text)
             .font(.system(size: Theme.micro, weight: .medium))
-            .foregroundStyle(Theme.bone)
+            .foregroundStyle(Theme.text)
             .lineLimit(1)
             .truncationMode(.tail)
             .frame(maxWidth: 200)
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
-            .background(Theme.ridge, in: RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Theme.ash.opacity(0.3)))
+            .background(Theme.border, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.sm).stroke(Theme.border))
             .fixedSize()
     }
 }

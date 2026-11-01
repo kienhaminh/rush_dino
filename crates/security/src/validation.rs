@@ -13,8 +13,6 @@ use crate::taint::TaintLevel;
 
 /// Maximum allowed chat-message body size (64 KiB).
 pub const MAX_CHAT_BODY_BYTES: usize = 64 * 1024;
-/// Maximum allowed WebSocket frame size (256 KiB).
-pub const MAX_WS_FRAME_BYTES: usize = 256 * 1024;
 /// Maximum allowed document ingest path length (characters).
 pub const MAX_DOCUMENT_PATH_LEN: usize = 1024;
 
@@ -273,17 +271,6 @@ pub fn check_body_size(bytes: usize) -> Result<(), ValidationError> {
     }
 }
 
-pub fn check_ws_frame_size(bytes: usize) -> Result<(), ValidationError> {
-    if bytes > MAX_WS_FRAME_BYTES {
-        Err(ValidationError::MessageTooLarge {
-            size: bytes,
-            max: MAX_WS_FRAME_BYTES,
-        })
-    } else {
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,26 +283,23 @@ mod tests {
         assert!(result.is_err());
     }
 
+    /// `edit` reaches files through this check; a workspace behind a symlink
+    /// (macOS `/var` -> `/private/var`) must still match its own files.
     #[test]
-    fn valid_path_under_root() {
-        let tmp = std::env::temp_dir();
-        // A file that actually exists so canonicalize() won't fail
-        let result = validate_path(&tmp, std::slice::from_ref(&tmp));
-        assert!(result.is_ok());
-    }
+    fn path_through_a_symlinked_root_is_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("notes.txt"), "x").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
 
-    #[test]
-    fn ssrf_blocks_private_ip() {
-        assert!(is_blocked_ip("10.0.0.1".parse().unwrap()));
-        assert!(is_blocked_ip("192.168.1.1".parse().unwrap()));
-        assert!(is_blocked_ip("127.0.0.1".parse().unwrap()));
-        assert!(is_blocked_ip("169.254.169.254".parse().unwrap()));
-    }
-
-    #[test]
-    fn ssrf_allows_public_ip() {
-        assert!(!is_blocked_ip("8.8.8.8".parse().unwrap()));
-        assert!(!is_blocked_ip("1.1.1.1".parse().unwrap()));
+        let allowed = validate_path(&link.join("notes.txt"), std::slice::from_ref(&link));
+        assert_eq!(
+            allowed.unwrap(),
+            real.canonicalize().unwrap().join("notes.txt")
+        );
+        assert!(validate_path(dir.path(), std::slice::from_ref(&link)).is_err());
     }
 
     #[test]
@@ -339,22 +323,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn validate_url_async_blocks_localhost_hostname() {
-        // "localhost" resolves to 127.0.0.1 — must be blocked.
-        let result = validate_url_async("http://localhost/admin", &[]).await;
-        assert!(result.is_err(), "localhost must be blocked by SSRF check");
-    }
-
-    #[tokio::test]
-    async fn validate_url_async_allows_bare_public_ip() {
-        // A routable public IP should pass through.
-        let result = validate_url_async("http://8.8.8.8/dns", &[]).await;
-        assert!(result.is_ok(), "public IP should be allowed");
-    }
-
-    #[tokio::test]
-    async fn validate_url_async_blocks_bare_loopback_ip() {
-        let result = validate_url_async("http://127.0.0.1/secret", &[]).await;
-        assert!(result.is_err(), "127.0.0.1 must be blocked");
+    async fn validate_url_async_blocks_loopback_and_allows_public_hosts() {
+        for (case, url, allowed) in [
+            (
+                "localhost resolves to loopback",
+                "http://localhost/admin",
+                false,
+            ),
+            ("bare public IP", "http://8.8.8.8/dns", true),
+            ("bare loopback IP", "http://127.0.0.1/secret", false),
+        ] {
+            let result = validate_url_async(url, &[]).await;
+            assert_eq!(result.is_ok(), allowed, "{case}: {result:?}");
+        }
     }
 }

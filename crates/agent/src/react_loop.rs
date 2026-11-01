@@ -1,9 +1,5 @@
-use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::Instant;
+use std::{collections::HashSet, future::Future, path::PathBuf, pin::Pin, sync::Arc};
 
-use chrono::Utc;
-use futures::future::join_all;
 use uuid::Uuid;
 
 use rushdino_common::{
@@ -11,45 +7,69 @@ use rushdino_common::{
     AppError, Result, RichContent,
 };
 use rushdino_providers::{
-    types::{ChatChunk, ChatRequest, ChatResponse, Usage},
+    types::{ChatChunk, ChatRequest, ChatResponse},
     Provider,
 };
 use tokio::sync::mpsc;
 
-use rushdino_security::{taint::TaintLevel, validation::scan_prompt_injection};
+mod model_turn;
 
+use model_turn::{Delivery, ModelTurns};
+
+pub use crate::tool_dispatch::ToolTimingRecord;
 use crate::{
     compaction::{compact_messages, needs_compaction},
-    context::estimate_tokens,
     engine::AgentConfig,
-    react_loop_guard::RepeatGuard,
+    react_loop_guard::TurnGuard,
+    tool_dispatch::{compute_base_taint, dispatch_tool_calls, DispatchContext, DispatchOutcome},
     tool_registry::{SessionToolContext, ToolRegistry},
-    tools::plan::with_tool_call_id,
 };
 
-/// Timing data for a single tool execution, returned from the react loop for persistence.
-#[derive(Debug, Clone)]
-pub struct ToolTimingRecord {
-    /// The tool call ID — used as message_id in tool_logs (matches the Tool role message id).
-    pub tool_call_id: String,
-    pub tool_name: String,
-    pub arguments: serde_json::Value,
-    pub result: String,
-    pub is_error: bool,
-    pub duration_ms: i64,
-    pub span_id: Option<String>,
+fn tool_task_index(messages: &[Message]) -> Option<usize> {
+    messages
+        .iter()
+        .rposition(|message| message.role == Role::User && message.is_ephemeral != Some(true))
+        .or_else(|| {
+            messages.iter().rposition(|message| {
+                message.role == Role::User
+                    && !message.content.starts_with("[runtime context — ephemeral]")
+            })
+        })
 }
 
-/// Compute the minimum taint level for tool arguments based on the conversation messages.
-///
-/// Any user message makes the baseline at least `UserInput`, because the LLM's tool calls
-/// are influenced by whatever the user sent.
-fn compute_base_taint(messages: &[Message]) -> TaintLevel {
-    if messages.iter().any(|m| m.role == Role::User) {
-        TaintLevel::UserInput
-    } else {
-        TaintLevel::Clean
+fn turn_request(messages: &[Message]) -> Option<&str> {
+    tool_task_index(messages).map(|index| messages[index].content.as_str())
+}
+
+fn tool_assessment_task(messages: &[Message]) -> String {
+    let Some(index) = tool_task_index(messages) else {
+        return String::new();
+    };
+    let mut task = messages[index].content.clone();
+    let mut context: Vec<_> = messages[..index]
+        .iter()
+        .rev()
+        .filter(|message| {
+            matches!(message.role, Role::User | Role::Assistant)
+                && message.is_ephemeral != Some(true)
+                && !message.content.is_empty()
+        })
+        .take(4)
+        .map(|message| {
+            let role = if message.role == Role::User {
+                "User"
+            } else {
+                "Assistant"
+            };
+            format!("{role}: {}", message.content)
+        })
+        .collect();
+    if !context.is_empty() {
+        context.reverse();
+        task.push_str("\n\nRecent conversation context:\n");
+        task.push_str(&context.join("\n"));
     }
+    task
 }
 
 #[derive(Debug, Clone)]
@@ -74,153 +94,31 @@ pub async fn run_react_loop(
     provider: Arc<Provider>,
     registry: Arc<ToolRegistry>,
     session_ctx: Arc<SessionToolContext>,
-    mut messages: Vec<Message>,
+    messages: Vec<Message>,
     config: &AgentConfig,
     event_tx: Option<mpsc::Sender<StreamingEvent>>,
     trace_id: Option<&str>,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
-    let mut last = None;
-    let mut total_usage: Option<Usage> = None;
-    let mut last_presented_content: Option<RichContent> = None;
-    let mut call_counts: HashMap<String, usize> = HashMap::new();
-    let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
-    let mut repeats = RepeatGuard::new(config.repeated_tool_calls);
-
-    for iteration in 0..config.max_iterations {
-        if needs_compaction(&messages, config.max_context_tokens, &config.compaction) {
-            messages = crate::tracing::scope::within(
-                trace,
-                compact_messages(
-                    &provider,
-                    messages,
-                    config.max_context_tokens,
-                    &config.compaction,
-                ),
-            )
-            .await;
-        }
-        // --- Context size log (observability) ---
-        let context_tokens_estimate: usize =
-            messages.iter().map(|m| estimate_tokens(&m.content)).sum();
-        tracing::info!(
-            trace_id = trace_id.unwrap_or("none"),
-            context_tokens_estimate = context_tokens_estimate,
-            message_count = messages.len(),
-            "llm_call_context_size"
-        );
-        // ----------------------------------------
-        let request = build_chat_request(messages.clone(), &session_ctx, config);
-        let call = crate::tracing::LlmCall::start(
-            &request,
-            crate::tracing::purpose::of_iteration(iteration),
-        );
-        let response = crate::spend::chat(&provider, request).await;
-        crate::tracing::hooks::note_llm_call(trace, &call, &response);
-        let response = response?;
-        let iteration_usage = response.usage.clone().unwrap_or_else(|| {
-            estimate_turn_usage(&messages, &response.content, &response.tool_calls)
-        });
-        accumulate_usage(&mut total_usage, &iteration_usage);
-        let mut response = response;
-        response.usage = Some(iteration_usage);
-
-        if response.tool_calls.is_empty() {
-            finalize_response_content(&mut response, last_presented_content.take());
-            let assistant_message = Message {
-                rich_content: response.rich_content.clone(),
-                ..Message::new(
-                    Uuid::new_v4().to_string(),
-                    Role::Assistant,
-                    response.content.clone(),
-                )
-            };
-            messages.push(assistant_message);
-            response.usage = total_usage.clone();
-            return Ok((response, messages, all_timing));
-        }
-
-        let assistant_message = Message {
-            tool_calls: Some(response.tool_calls.clone()).filter(|x| !x.is_empty()),
-            ..Message::new(
-                Uuid::new_v4().to_string(),
-                Role::Assistant,
-                response.content.clone(),
-            )
-        };
-        messages.push(assistant_message);
-
-        let base_taint = compute_base_taint(&messages);
-        let (rich_content, timing) = append_tool_outputs(
-            &mut messages,
-            registry.clone(),
-            response.tool_calls.clone(),
-            base_taint,
-            event_tx.as_ref(),
-            &mut call_counts,
-            trace,
-        )
-        .await;
-        repeats.check(&response.tool_calls, &timing, trace)?;
-        all_timing.extend(timing);
-        if let Some(rc) = rich_content {
-            last_presented_content = Some(rc);
-        }
-
-        last = Some(response);
-
-        // Throttle between iterations to prevent rapid-fire tool cycling.
-        if config.turn_delay_ms > 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(config.turn_delay_ms)).await;
-        }
-    }
-
-    // Max iterations reached — make one final no-tools call so the model can
-    // summarise what it has done and give the user a coherent response.
-    // The persisted conversation history means the user can continue with a follow-up.
-    last.ok_or_else(|| AppError::Agent("empty ReAct execution".to_owned()))?;
-    if let Some(trace) = trace {
-        trace.set_attribute("maxIterationsReached", serde_json::Value::Bool(true));
-    }
-
-    let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config);
-    wrap_up_request.tools = None; // force text response, no more tool calls
-
-    // --- Context size log (observability) ---
-    let context_tokens_estimate: usize = messages.iter().map(|m| estimate_tokens(&m.content)).sum();
-    tracing::info!(
-        trace_id = trace_id.unwrap_or("none"),
-        context_tokens_estimate = context_tokens_estimate,
-        message_count = messages.len(),
-        "llm_call_context_size"
-    );
-    // ----------------------------------------
-    let wrap_up_call = crate::tracing::LlmCall::wrap_up(&wrap_up_request);
-    let wrap_up_result = crate::spend::chat(&provider, wrap_up_request).await;
-    crate::tracing::hooks::note_llm_call(trace, &wrap_up_call, &wrap_up_result);
-    let mut response = wrap_up_result?;
-    let wrap_up_usage = response
-        .usage
-        .clone()
-        .unwrap_or_else(|| estimate_turn_usage(&messages, &response.content, &[]));
-    accumulate_usage(&mut total_usage, &wrap_up_usage);
-    response.usage = total_usage.clone();
-
-    finalize_response_content(&mut response, last_presented_content.take());
-    messages.push(Message {
-        id: Uuid::new_v4().to_string(),
-        role: Role::Assistant,
-        content: response.content.clone(),
-        tool_calls: None,
-        rich_content: response.rich_content.clone(),
-        thinking: None,
-        trace_id: None,
-        cache_breakpoint: None,
-        is_ephemeral: None,
-        system_layers: None,
-        created_at: Utc::now(),
-    });
-    Ok((response, messages, all_timing))
+    let turns = ModelTurns {
+        provider: &provider,
+        delivery: Delivery::Blocking,
+        trace_id,
+        trace,
+        total_usage: None,
+    };
+    let tool_events = event_tx.as_ref();
+    let (response, messages, timing) = drive(
+        &provider,
+        registry,
+        session_ctx,
+        messages,
+        config,
+        tool_events,
+        turns,
+    )
+    .await?;
+    Ok((response, messages, timing))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -228,387 +126,284 @@ pub async fn run_react_loop_streaming(
     provider: Arc<Provider>,
     registry: Arc<ToolRegistry>,
     session_ctx: Arc<SessionToolContext>,
-    mut messages: Vec<Message>,
+    messages: Vec<Message>,
     config: &AgentConfig,
     event_tx: mpsc::Sender<StreamingEvent>,
     trace_id: Option<&str>,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
-    let mut last = None;
-    let mut total_usage: Option<Usage> = None;
-    let mut last_presented_content: Option<RichContent> = None;
-    let mut call_counts: HashMap<String, usize> = HashMap::new();
-    let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
-    let mut repeats = RepeatGuard::new(config.repeated_tool_calls);
+    let turns = ModelTurns {
+        provider: &provider,
+        delivery: Delivery::Streaming(&event_tx),
+        trace_id,
+        trace,
+        total_usage: None,
+    };
+    let tool_events = Some(&event_tx);
+    let (response, messages, timing) = drive(
+        &provider,
+        registry,
+        session_ctx,
+        messages,
+        config,
+        tool_events,
+        turns,
+    )
+    .await?;
+    Ok((response, messages, timing))
+}
 
+async fn drive(
+    provider: &Arc<Provider>,
+    registry: Arc<ToolRegistry>,
+    session_ctx: Arc<SessionToolContext>,
+    mut messages: Vec<Message>,
+    config: &AgentConfig,
+    tool_events: Option<&mpsc::Sender<StreamingEvent>>,
+    mut turns: ModelTurns<'_>,
+) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
+    let trace = turns.trace;
+    let (registry, session_ctx) = session_ctx.for_turn(&registry);
+    let registry = Arc::new(registry);
+    let session_ctx = Arc::new(session_ctx);
+    let mut tool_observer =
+        session_ctx.tool_observer(&tool_assessment_task(&messages), provider, config, trace);
+    let mut last_presented_content: Option<RichContent> = None;
+    let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
+    let mut archived = Vec::new();
+    let mut guard = TurnGuard::new(config.repeated_tool_calls);
+    let mut reminders = crate::code_checks::VerifyReminders::default();
+    let mut verify_note: Option<String> = None;
+
+    let context_budget = rushdino_providers::catalog::context_budget(
+        config.model_override.as_deref().unwrap_or(provider.model()),
+        config.max_context_tokens,
+    );
+
+    // A compaction whose summary call failed is not retried this turn.
+    let mut compaction_stuck = false;
     for iteration in 0..config.max_iterations {
-        if needs_compaction(&messages, config.max_context_tokens, &config.compaction) {
-            messages = crate::tracing::scope::within(
-                trace,
-                compact_messages(
-                    &provider,
-                    messages,
-                    config.max_context_tokens,
-                    &config.compaction,
-                ),
-            )
-            .await;
+        if !compaction_stuck && needs_compaction(&messages, context_budget, &config.compaction) {
+            let (compacted, failed) =
+                compaction(trace, provider, messages.clone(), context_budget, config).await;
+            compaction_stuck = failed;
+            let retained: HashSet<&str> = compacted
+                .iter()
+                .map(|message| message.id.as_str())
+                .collect();
+            let synthetic: HashSet<usize> = messages
+                .iter()
+                .enumerate()
+                .filter(|(_, message)| crate::compaction::summary_of(message).is_some())
+                .flat_map(|(index, _)| [index, index + 1])
+                .collect();
+            archived.extend(
+                messages
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(index, message)| {
+                        !synthetic.contains(index)
+                            && message.role != Role::System
+                            && message.is_ephemeral != Some(true)
+                            && !retained.contains(message.id.as_str())
+                    })
+                    .map(|(_, message)| message),
+            );
+            messages = compacted;
         }
-        // --- Context size log (observability) ---
-        let context_tokens_estimate: usize =
-            messages.iter().map(|m| estimate_tokens(&m.content)).sum();
-        tracing::info!(
-            trace_id = trace_id.unwrap_or("none"),
-            context_tokens_estimate = context_tokens_estimate,
-            message_count = messages.len(),
-            "llm_call_context_size"
-        );
-        // ----------------------------------------
-        let request = build_chat_request(messages.clone(), &session_ctx, config);
+        let mut request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
+        if let Some(note) = verify_note.take() {
+            request.messages.push(ephemeral_note(note));
+        }
         let call = crate::tracing::LlmCall::start(
             &request,
             crate::tracing::purpose::of_iteration(iteration),
         );
-        let mut stream = match crate::spend::stream_chat(&provider, request).await {
-            Ok(stream) => stream,
-            Err(err) => {
-                crate::tracing::hooks::note_llm_failure(trace, &call, &err);
-                return Err(err);
-            }
-        };
+        let response = turns.call(request, &call, &messages).await?;
 
-        let mut content = String::new();
-        let mut thinking = String::new();
-        let mut tool_calls: Vec<ToolCall> = Vec::new();
-        let mut emitted_text = false;
-        // Timing captured from the done chunk.
-        let mut stream_ttft_ms: Option<i64> = None;
-        let mut stream_total_ms: Option<i64> = None;
-        let mut stream_usage: Option<Usage> = None;
-
-        while let Some(chunk) = stream.recv().await {
-            if let Some(failure) = chunk.error {
-                let err = AppError::ProviderFailed(failure);
-                crate::tracing::hooks::note_llm_failure(trace, &call, &err);
-                return Err(err);
-            }
-            if !chunk.tool_calls.is_empty() {
-                if emitted_text {
-                    emitted_text = false;
-                    content.clear();
-                    let _ = event_tx.send(StreamingEvent::AssistantReset).await;
-                }
-                tool_calls.extend(chunk.tool_calls);
-            }
-
-            // Forward thinking delta before text delta and accumulate for persistence
-            if let Some(thinking_delta) = chunk.thinking_delta {
-                thinking.push_str(&thinking_delta);
-                let _ = event_tx
-                    .send(StreamingEvent::ChatChunk(ChatChunk {
-                        delta: String::new(),
-                        tool_calls: Vec::new(),
-                        done: false,
-                        usage: None,
-                        thinking_delta: Some(thinking_delta),
-                        total_ms: None,
-                        ttft_ms: None,
-                        error: None,
-                    }))
-                    .await;
-            }
-
-            if !chunk.delta.is_empty() && tool_calls.is_empty() {
-                emitted_text = true;
-                content.push_str(&chunk.delta);
-                let _ = event_tx
-                    .send(StreamingEvent::ChatChunk(ChatChunk {
-                        delta: chunk.delta,
-                        tool_calls: Vec::new(),
-                        done: false,
-                        usage: None,
-                        thinking_delta: None,
-                        total_ms: None,
-                        ttft_ms: None,
-                        error: None,
-                    }))
-                    .await;
-            }
-
-            if chunk.done {
-                stream_ttft_ms = chunk.ttft_ms;
-                stream_total_ms = chunk.total_ms;
-                stream_usage = chunk.usage;
-                break;
-            }
+        if response.tool_calls.is_empty() {
+            let response = turns
+                .conclude(response, last_presented_content.take(), &mut messages)
+                .await?;
+            return Ok((
+                response,
+                completion_transcript(messages, archived),
+                all_timing,
+            ));
         }
-
-        let iteration_usage = stream_usage
-            .clone()
-            .unwrap_or_else(|| estimate_turn_usage(&messages, &content, &tool_calls));
-        crate::tracing::hooks::note_llm_ok(
-            trace,
-            &call,
-            &ChatResponse {
-                content: content.clone(),
-                tool_calls: tool_calls.clone(),
-                rich_content: None,
-                usage: Some(iteration_usage.clone()),
-                finish_reason: "tool_calls".to_owned(),
-                total_ms: stream_total_ms,
-                ttft_ms: stream_ttft_ms,
-            },
-            stream_usage.as_ref(),
-        );
-        accumulate_usage(&mut total_usage, &iteration_usage);
-
-        if tool_calls.is_empty() {
-            let mut final_response = ChatResponse {
-                content,
-                tool_calls: Vec::new(),
-                rich_content: None,
-                usage: total_usage.clone(),
-                finish_reason: "stop".to_owned(),
-                ttft_ms: stream_ttft_ms,
-                total_ms: stream_total_ms,
-            };
-            finalize_response_content(&mut final_response, last_presented_content.take());
-            messages.push(Message {
-                id: Uuid::new_v4().to_string(),
-                role: Role::Assistant,
-                content: final_response.content.clone(),
-                tool_calls: None,
-                rich_content: final_response.rich_content.clone(),
-                thinking: if thinking.is_empty() {
-                    None
-                } else {
-                    Some(thinking)
-                },
-                trace_id: None,
-                cache_breakpoint: None,
-                is_ephemeral: None,
-                system_layers: None,
-                created_at: Utc::now(),
-            });
-            let _ = event_tx
-                .send(StreamingEvent::ChatChunk(ChatChunk {
-                    delta: String::new(),
-                    tool_calls: Vec::new(),
-                    done: true,
-                    usage: None,
-                    thinking_delta: None,
-                    total_ms: None,
-                    ttft_ms: None,
-                    error: None,
-                }))
-                .await;
-            return Ok((final_response, messages, all_timing));
-        }
-
-        let response = ChatResponse {
-            content,
-            tool_calls: tool_calls.clone(),
-            rich_content: None,
-            usage: Some(iteration_usage),
-            finish_reason: "tool_calls".to_owned(),
-            ttft_ms: stream_ttft_ms,
-            total_ms: stream_total_ms,
-        };
 
         messages.push(Message {
-            id: Uuid::new_v4().to_string(),
-            role: Role::Assistant,
-            content: response.content.clone(),
-            tool_calls: Some(tool_calls),
-            rich_content: None,
-            thinking: if thinking.is_empty() {
-                None
-            } else {
-                Some(thinking)
-            },
-            trace_id: None,
-            cache_breakpoint: None,
-            is_ephemeral: None,
-            system_layers: None,
-            created_at: Utc::now(),
+            tool_calls: Some(response.tool_calls.clone()),
+            thinking: response.thinking.clone(),
+            ..Message::new(
+                Uuid::new_v4().to_string(),
+                Role::Assistant,
+                response.content.clone(),
+            )
         });
-
-        let base_taint = compute_base_taint(&messages);
-        let (rich_content, timing) = append_tool_outputs(
-            &mut messages,
-            registry.clone(),
-            response.tool_calls.clone(),
-            base_taint,
-            Some(&event_tx),
-            &mut call_counts,
-            trace,
+        crate::project_checkpoint::flush(&messages).await?;
+        crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
+        crate::turn_ack::acknowledge(
+            &messages[messages.len() - 1],
+            turn_request(&messages).unwrap_or_default(),
         )
         .await;
-        repeats.check(&response.tool_calls, &timing, trace)?;
-        all_timing.extend(timing);
-        if let Some(rc) = rich_content {
+
+        if let Some(observer) = tool_observer.as_mut() {
+            session_ctx.refresh_tool_observer(observer);
+        }
+        let (outcome, changed) = dispatch_recording_changes(
+            response.tool_calls,
+            DispatchContext {
+                registry: registry.clone(),
+                base_taint: compute_base_taint(&messages),
+                events: tool_events,
+                guard: &mut guard,
+                trace,
+                observer: tool_observer.as_ref(),
+                provider: Some(provider.clone()),
+            },
+        )
+        .await;
+        verify_note = reminders.note_for(&changed);
+        messages.extend(outcome.messages);
+        crate::project_checkpoint::flush(&messages).await?;
+        crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
+        all_timing.extend(outcome.timing);
+        if let Some(rc) = outcome.presented {
             last_presented_content = Some(rc);
         }
-        last = Some(response);
+
+        if guard.stalled() {
+            break;
+        }
 
         if config.turn_delay_ms > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(config.turn_delay_ms)).await;
         }
     }
 
-    // Max iterations reached — make one final no-tools call so the model can
-    // summarise what it has done and stream a coherent response to the user.
+    // Max iterations or a loop stall — make one final no-tools call so the model can
+    // summarise what it has done and give the user a coherent response.
     // The persisted conversation history means the user can continue with a follow-up.
-    last.ok_or_else(|| AppError::Agent("empty ReAct execution".to_owned()))?;
-    if let Some(trace) = trace {
-        trace.set_attribute("maxIterationsReached", serde_json::Value::Bool(true));
+    if config.max_iterations == 0 {
+        return Err(AppError::Agent("empty ReAct execution".to_owned()));
     }
+    note_wrap_up_reason(trace, &guard);
 
-    let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config);
-    wrap_up_request.tools = None; // force text response, no more tool calls
-
-    // --- Context size log (observability) ---
-    let context_tokens_estimate: usize = messages.iter().map(|m| estimate_tokens(&m.content)).sum();
-    tracing::info!(
-        trace_id = trace_id.unwrap_or("none"),
-        context_tokens_estimate = context_tokens_estimate,
-        message_count = messages.len(),
-        "llm_call_context_size"
-    );
-    // ----------------------------------------
+    let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
+    wrap_up_request.tools = None;
+    wrap_up_request
+        .messages
+        .push(wrap_up_notice(guard.stalled(), &all_timing));
     let wrap_up_call = crate::tracing::LlmCall::wrap_up(&wrap_up_request);
-    let mut stream = match crate::spend::stream_chat(&provider, wrap_up_request).await {
-        Ok(stream) => stream,
-        Err(err) => {
-            crate::tracing::hooks::note_llm_failure(trace, &wrap_up_call, &err);
-            return Err(err);
-        }
-    };
-    let mut content = String::new();
-    let mut wrap_up_thinking = String::new();
-    let mut wrap_up_ttft_ms: Option<i64> = None;
-    let mut wrap_up_total_ms: Option<i64> = None;
-    let mut wrap_up_stream_usage: Option<Usage> = None;
-
-    while let Some(chunk) = stream.recv().await {
-        if let Some(failure) = chunk.error {
-            let err = AppError::ProviderFailed(failure);
-            crate::tracing::hooks::note_llm_failure(trace, &wrap_up_call, &err);
-            return Err(err);
-        }
-        if let Some(thinking_delta) = chunk.thinking_delta {
-            wrap_up_thinking.push_str(&thinking_delta);
-            let _ = event_tx
-                .send(StreamingEvent::ChatChunk(ChatChunk {
-                    delta: String::new(),
-                    tool_calls: Vec::new(),
-                    done: false,
-                    usage: None,
-                    thinking_delta: Some(thinking_delta),
-                    total_ms: None,
-                    ttft_ms: None,
-                    error: None,
-                }))
-                .await;
-        }
-        if !chunk.delta.is_empty() {
-            content.push_str(&chunk.delta);
-            let _ = event_tx
-                .send(StreamingEvent::ChatChunk(ChatChunk {
-                    delta: chunk.delta,
-                    tool_calls: Vec::new(),
-                    done: false,
-                    usage: None,
-                    thinking_delta: None,
-                    total_ms: None,
-                    ttft_ms: None,
-                    error: None,
-                }))
-                .await;
-        }
-        if chunk.done {
-            wrap_up_ttft_ms = chunk.ttft_ms;
-            wrap_up_total_ms = chunk.total_ms;
-            wrap_up_stream_usage = chunk.usage;
-            break;
-        }
-    }
-
-    let wrap_up_usage = wrap_up_stream_usage
-        .clone()
-        .unwrap_or_else(|| estimate_turn_usage(&messages, &content, &[]));
-    crate::tracing::hooks::note_llm_ok(
-        trace,
-        &wrap_up_call,
-        &ChatResponse {
-            content: content.clone(),
-            tool_calls: Vec::new(),
-            rich_content: None,
-            usage: Some(wrap_up_usage.clone()),
-            finish_reason: "stop".to_owned(),
-            total_ms: wrap_up_total_ms,
-            ttft_ms: wrap_up_ttft_ms,
-        },
-        wrap_up_stream_usage.as_ref(),
-    );
-    accumulate_usage(&mut total_usage, &wrap_up_usage);
-
-    let mut final_response = ChatResponse {
-        content,
-        tool_calls: Vec::new(),
-        rich_content: None,
-        usage: total_usage.clone(),
-        finish_reason: "stop".to_owned(),
-        ttft_ms: wrap_up_ttft_ms,
-        total_ms: wrap_up_total_ms,
-    };
-    finalize_response_content(&mut final_response, last_presented_content.take());
-    messages.push(Message {
-        id: Uuid::new_v4().to_string(),
-        role: Role::Assistant,
-        content: final_response.content.clone(),
-        tool_calls: None,
-        rich_content: final_response.rich_content.clone(),
-        thinking: if wrap_up_thinking.is_empty() {
-            None
-        } else {
-            Some(wrap_up_thinking)
-        },
-        trace_id: None,
-        cache_breakpoint: None,
-        is_ephemeral: None,
-        system_layers: None,
-        created_at: Utc::now(),
-    });
-    let _ = event_tx
-        .send(StreamingEvent::ChatChunk(ChatChunk {
-            delta: String::new(),
-            tool_calls: Vec::new(),
-            done: true,
-            usage: None,
-            thinking_delta: None,
-            total_ms: None,
-            ttft_ms: None,
-            error: None,
-        }))
-        .await;
-    Ok((final_response, messages, all_timing))
+    let response = turns
+        .call(wrap_up_request, &wrap_up_call, &messages)
+        .await?;
+    let response = turns
+        .conclude(response, last_presented_content.take(), &mut messages)
+        .await?;
+    Ok((
+        response,
+        completion_transcript(messages, archived),
+        all_timing,
+    ))
 }
 
-fn finalize_response_content(response: &mut ChatResponse, presented_content: Option<RichContent>) {
-    let rich_content =
-        presented_content.unwrap_or_else(|| RichContent::from_markdown(response.content.clone()));
-    response.content = rich_content.fallback_text.clone();
-    response.rich_content = Some(rich_content);
+// The helpers below build their futures boxed and outside `drive`, whose poll frame
+// every delegation level repeats on one stack.
+
+fn dispatch_recording_changes<'a>(
+    calls: Vec<ToolCall>,
+    ctx: DispatchContext<'a>,
+) -> impl Future<Output = (DispatchOutcome, Vec<PathBuf>)> + 'a {
+    crate::code_checks::recording_changes(Box::pin(dispatch_tool_calls(calls, ctx)))
+}
+
+fn compaction<'a>(
+    trace: Option<&'a Arc<crate::tracing::TraceContext>>,
+    provider: &'a Arc<Provider>,
+    messages: Vec<Message>,
+    context_budget: usize,
+    config: &'a AgentConfig,
+) -> Pin<Box<impl Future<Output = (Vec<Message>, bool)> + 'a>> {
+    Box::pin(crate::tracing::scope::within(
+        trace,
+        compact_messages(provider, messages, context_budget, &config.compaction),
+    ))
+}
+
+/// Tells the tool-free wrap-up call which file changes this turn actually made,
+/// so a turn stopped mid-task cannot report an edit it never ran.
+fn wrap_up_notice(stalled: bool, timing: &[ToolTimingRecord]) -> Message {
+    let reason = if stalled {
+        "A repeated tool call was refused, so tool use stopped, possibly before the task was done."
+    } else {
+        "The turn reached its tool-call limit, so tool use stopped, possibly before the task was done."
+    };
+    let changes: Vec<_> = ["write", "edit"]
+        .into_iter()
+        .filter_map(|tool| {
+            let count = timing
+                .iter()
+                .filter(|record| record.tool_name == tool && !record.is_error)
+                .count();
+            (count > 0).then(|| {
+                let times = if count == 1 { "time" } else { "times" };
+                format!("`{tool}` succeeded {count} {times} this turn.")
+            })
+        })
+        .collect();
+    let changes = if changes.is_empty() {
+        "No `write` or `edit` call succeeded this turn.".to_owned()
+    } else {
+        changes.join(" ")
+    };
+    ephemeral_note(format!(
+        "[runtime context — ephemeral]\n## Tools stopped\n{reason} {changes} \
+         Report only what the tool results above show. Do not say you created, added, \
+         changed or saved anything that no successful tool result shows; say plainly \
+         what is still undone."
+    ))
+}
+
+/// Runtime context for one model request: never saved, never sent again.
+fn ephemeral_note(content: String) -> Message {
+    let mut message = Message::new(Uuid::new_v4().to_string(), Role::User, content);
+    message.is_ephemeral = Some(true);
+    message
+}
+
+// Compacted originals belong in persistence, never in subsequent model requests.
+fn completion_transcript(mut messages: Vec<Message>, archived: Vec<Message>) -> Vec<Message> {
+    let prefix = messages
+        .iter()
+        .take_while(|message| message.role == Role::System || message.is_ephemeral == Some(true))
+        .count();
+    messages.splice(prefix..prefix, archived);
+    messages
+}
+
+fn note_wrap_up_reason(trace: Option<&Arc<crate::tracing::TraceContext>>, guard: &TurnGuard) {
+    if let Some(trace) = trace {
+        let reason = if guard.stalled() {
+            "loopStall"
+        } else {
+            "maxIterationsReached"
+        };
+        trace.set_attribute(reason, serde_json::Value::Bool(true));
+    }
 }
 
 fn build_chat_request(
     messages: Vec<Message>,
     session_ctx: &SessionToolContext,
     config: &AgentConfig,
+    guard: &TurnGuard,
 ) -> ChatRequest {
     let tools = {
-        let defs = session_ctx.active_definitions();
+        let mut defs = session_ctx.active_definitions();
+        defs.retain(|def| guard.offers(&def.name));
         if defs.is_empty() {
             None
         } else {
@@ -626,484 +421,10 @@ fn build_chat_request(
         system_layers: None,
     };
     crate::prompt_cache::prepare_chat_request(&mut req);
+    crate::runtime_context::add_current_time(&mut req);
     req
 }
 
-fn accumulate_usage(total: &mut Option<Usage>, usage: &Usage) {
-    let context_tokens = Some(usage.prompt_tokens.saturating_add(usage.completion_tokens));
-    match total {
-        Some(current) => {
-            current.prompt_tokens = current.prompt_tokens.saturating_add(usage.prompt_tokens);
-            current.completion_tokens = current
-                .completion_tokens
-                .saturating_add(usage.completion_tokens);
-            current.total_tokens = current.total_tokens.saturating_add(usage.total_tokens);
-            current.cache_read_tokens =
-                add_reported(current.cache_read_tokens, usage.cache_read_tokens);
-            current.cache_write_tokens =
-                add_reported(current.cache_write_tokens, usage.cache_write_tokens);
-            current.context_tokens = context_tokens;
-        }
-        None => {
-            *total = Some(Usage {
-                context_tokens,
-                ..usage.clone()
-            });
-        }
-    }
-}
-
-fn add_reported(a: Option<u32>, b: Option<u32>) -> Option<u32> {
-    match (a, b) {
-        (None, None) => None,
-        _ => Some(a.unwrap_or(0).saturating_add(b.unwrap_or(0))),
-    }
-}
-
-fn estimate_turn_usage(messages: &[Message], content: &str, tool_calls: &[ToolCall]) -> Usage {
-    let prompt_tokens = messages
-        .iter()
-        .map(|message| estimate_tokens(&message.content) as u32)
-        .sum::<u32>();
-    let tool_call_tokens = tool_calls
-        .iter()
-        .map(estimate_tool_call_tokens)
-        .sum::<u32>();
-    let completion_tokens = (estimate_tokens(content) as u32).saturating_add(tool_call_tokens);
-
-    Usage {
-        prompt_tokens,
-        completion_tokens,
-        total_tokens: prompt_tokens.saturating_add(completion_tokens),
-        ..Usage::default()
-    }
-}
-
-fn estimate_tool_call_tokens(call: &ToolCall) -> u32 {
-    let arguments = serde_json::to_string(&call.arguments).unwrap_or_default();
-    let rendered = format!("{} {}", call.name, arguments);
-    estimate_tokens(&rendered) as u32
-}
-
-async fn append_tool_outputs(
-    messages: &mut Vec<Message>,
-    registry: Arc<ToolRegistry>,
-    calls: Vec<ToolCall>,
-    base_taint: TaintLevel,
-    event_tx: Option<&mpsc::Sender<StreamingEvent>>,
-    call_counts: &mut HashMap<String, usize>,
-    trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
-) -> (Option<RichContent>, Vec<ToolTimingRecord>) {
-    // Pre-check rate limits and split calls into allowed vs rate-limited.
-    let mut rate_limited: Vec<(ToolCall, String)> = Vec::new();
-    let mut allowed: Vec<ToolCall> = Vec::new();
-
-    for call in calls {
-        let count = call_counts.entry(call.name.clone()).or_insert(0);
-        let limit = registry
-            .get(&call.name)
-            .and_then(|t| t.max_calls_per_turn());
-        if let Some(max) = limit {
-            if *count >= max {
-                let msg = format!(
-                    "Rate limit: {name} has been called {count} time(s) this turn (max {max}). \
-                     Batch every query into one call next time, and use web_fetch to read \
-                     specific URLs from previous results instead of searching again.",
-                    name = call.name,
-                );
-                rate_limited.push((call, msg));
-                continue;
-            }
-        }
-        *count += 1;
-        allowed.push(call);
-    }
-
-    let futures = allowed.into_iter().map(|call| {
-        let registry = registry.clone();
-        let base_taint = base_taint.clone();
-        let event_tx = event_tx.cloned();
-        async move {
-            if call.name.is_empty() {
-                tracing::warn!(
-                    id = %call.id,
-                    args = %serde_json::to_string(&call.arguments).unwrap_or_default(),
-                    "skipping tool call with empty name — likely a malformed provider response"
-                );
-                return (
-                    call,
-                    "tool call skipped: empty tool name".to_owned(),
-                    true,
-                    0i64,
-                    false,
-                );
-            }
-
-            tracing::info!(
-                tool = %call.name,
-                args = %serde_json::to_string(&call.arguments).unwrap_or_default(),
-                "tool call started"
-            );
-            if let Some(event_tx) = event_tx.as_ref() {
-                let _ = event_tx
-                    .send(StreamingEvent::ToolStart {
-                        tool_call_id: call.id.clone(),
-                        tool_name: call.name.clone(),
-                        args: call.arguments.clone(),
-                    })
-                    .await;
-            }
-
-            // Scan tool arguments for injected content that may have been smuggled
-            // through tool outputs or adversarially crafted user input.
-            let args_str = serde_json::to_string(&call.arguments).unwrap_or_default();
-            let scan = scan_prompt_injection(&args_str);
-            let effective_taint = base_taint.max(scan.taint);
-
-            if effective_taint >= TaintLevel::Malicious {
-                tracing::warn!(
-                    tool = %call.name,
-                    score = scan.score,
-                    "blocking tool execution: malicious taint level in arguments"
-                );
-                let result = (
-                    call,
-                    "tool execution blocked: high-confidence prompt injection detected in arguments"
-                        .to_owned(),
-                    true,
-                    0i64,
-                    false,
-                );
-                if let Some(event_tx) = event_tx.as_ref() {
-                    let _ = event_tx
-                        .send(StreamingEvent::ToolEnd {
-                            tool_call_id: result.0.id.clone(),
-                            tool_name: result.0.name.clone(),
-                            result: result.1.clone(),
-                            is_error: result.2,
-                        })
-                        .await;
-                }
-                return result;
-            }
-
-            if effective_taint >= TaintLevel::Suspicious {
-                tracing::warn!(
-                    tool = %call.name,
-                    score = scan.score,
-                    "suspicious taint in tool arguments; executing with caution"
-                );
-            }
-
-            if let Some(tool) = registry.get(&call.name) {
-                let start = Instant::now();
-                let mut stalled = false;
-                let result =
-                    match with_tool_call_id(call.id.clone(), tool.execute(call.arguments.clone()))
-                        .await
-                    {
-                        Ok(value) => (call, value, false),
-                        Err(err) => {
-                            stalled = matches!(err, AppError::LoopStall(_));
-                            (call, err.to_string(), true)
-                        }
-                    };
-                let duration_ms = start.elapsed().as_millis() as i64;
-                tracing::info!(
-                    tool = %result.0.name,
-                    is_error = result.2,
-                    duration_ms = duration_ms,
-                    result = %result.1.chars().take(200).collect::<String>(),
-                    "tool call finished"
-                );
-                if let Some(event_tx) = event_tx.as_ref() {
-                    let _ = event_tx
-                        .send(StreamingEvent::ToolEnd {
-                            tool_call_id: result.0.id.clone(),
-                            tool_name: result.0.name.clone(),
-                            result: result.1.clone(),
-                            is_error: result.2,
-                        })
-                        .await;
-                }
-                (result.0, result.1, result.2, duration_ms, stalled)
-            } else {
-                tracing::warn!(tool = %call.name, "tool call failed: tool not found");
-                let result = (call, "tool not found".to_owned(), true, 0i64, false);
-                if let Some(event_tx) = event_tx.as_ref() {
-                    let _ = event_tx
-                        .send(StreamingEvent::ToolEnd {
-                            tool_call_id: result.0.id.clone(),
-                            tool_name: result.0.name.clone(),
-                            result: result.1.clone(),
-                            is_error: result.2,
-                        })
-                        .await;
-                }
-                result
-            }
-        }
-    });
-
-    let mut presented_content = None;
-    let mut timing_records: Vec<ToolTimingRecord> = Vec::new();
-
-    // Append rate-limited tool results first.
-    for (call, msg) in &rate_limited {
-        tracing::info!(tool = %call.name, "tool call rate-limited");
-        if let Some(tx) = event_tx {
-            let _ = tx
-                .send(StreamingEvent::ToolStart {
-                    tool_call_id: call.id.clone(),
-                    tool_name: call.name.clone(),
-                    args: call.arguments.clone(),
-                })
-                .await;
-            let _ = tx
-                .send(StreamingEvent::ToolEnd {
-                    tool_call_id: call.id.clone(),
-                    tool_name: call.name.clone(),
-                    result: msg.clone(),
-                    is_error: true,
-                })
-                .await;
-        }
-        let error_payload = format!("[tool_error:{}] {msg}", call.name);
-        let span_id = crate::tracing::hooks::note_tool_call(
-            trace,
-            &call.name,
-            &call.arguments,
-            &error_payload,
-            0,
-            true,
-            false,
-        );
-        timing_records.push(ToolTimingRecord {
-            tool_call_id: call.id.clone(),
-            tool_name: call.name.clone(),
-            arguments: call.arguments.clone(),
-            result: error_payload.clone(),
-            is_error: true,
-            duration_ms: 0,
-            span_id,
-        });
-        messages.push(Message::new(call.id.clone(), Role::Tool, error_payload));
-    }
-
-    // Append normally executed tool results.
-    for (call, output, is_error, duration_ms, stalled) in
-        crate::tracing::scope::within(trace, join_all(futures)).await
-    {
-        if !is_error && call.name == "message" {
-            if let Ok(rich_content) = RichContent::from_tool_value(&call.arguments) {
-                presented_content = Some(rich_content);
-            }
-        }
-        let span_id = crate::tracing::hooks::note_tool_call(
-            trace,
-            &call.name,
-            &call.arguments,
-            &output,
-            duration_ms,
-            is_error,
-            stalled,
-        );
-        let payload = if is_error {
-            format!("[tool_error:{}] {output}", call.name)
-        } else {
-            output
-        };
-        timing_records.push(ToolTimingRecord {
-            tool_call_id: call.id.clone(),
-            tool_name: call.name.clone(),
-            arguments: call.arguments.clone(),
-            result: payload.clone(),
-            is_error,
-            duration_ms,
-            span_id,
-        });
-        messages.push(Message::new(call.id.clone(), Role::Tool, payload));
-    }
-
-    (presented_content, timing_records)
-}
-
 #[cfg(test)]
-mod tests {
-    use std::collections::HashMap;
-    use std::sync::Arc;
-
-    use chrono::Utc;
-    use serde_json::json;
-
-    use rushdino_common::models::Role;
-    use rushdino_security::taint::TaintLevel;
-
-    use super::{
-        accumulate_usage, append_tool_outputs, estimate_turn_usage, Message, ToolCall, Usage,
-    };
-    use crate::{tool_registry::ToolRegistry, tools::present_message::PresentMessageTool};
-
-    #[test]
-    fn context_token_estimate_is_sum_of_message_char_counts_divided_by_4() {
-        use crate::context::estimate_tokens;
-
-        let messages = [
-            Message {
-                id: "1".to_owned(),
-                role: Role::System,
-                content: "a".repeat(400), // 400 chars → 100 tokens
-                tool_calls: None,
-                rich_content: None,
-                thinking: None,
-                trace_id: None,
-                cache_breakpoint: None,
-                is_ephemeral: None,
-                system_layers: None,
-                created_at: Utc::now(),
-            },
-            Message {
-                id: "2".to_owned(),
-                role: Role::User,
-                content: "b".repeat(200), // 200 chars → 50 tokens
-                tool_calls: None,
-                rich_content: None,
-                thinking: None,
-                trace_id: None,
-                cache_breakpoint: None,
-                is_ephemeral: None,
-                system_layers: None,
-                created_at: Utc::now(),
-            },
-        ];
-
-        let token_estimate: usize = messages.iter().map(|m| estimate_tokens(&m.content)).sum();
-        assert_eq!(token_estimate, 150);
-    }
-
-    #[test]
-    fn accumulates_usage_across_iterations() {
-        let mut total = None;
-        accumulate_usage(
-            &mut total,
-            &Usage {
-                prompt_tokens: 10,
-                completion_tokens: 5,
-                total_tokens: 15,
-                ..Usage::default()
-            },
-        );
-        accumulate_usage(
-            &mut total,
-            &Usage {
-                prompt_tokens: 20,
-                completion_tokens: 8,
-                total_tokens: 28,
-                ..Usage::default()
-            },
-        );
-
-        let total = total.expect("usage should be accumulated");
-        assert_eq!(total.prompt_tokens, 30);
-        assert_eq!(total.completion_tokens, 13);
-        assert_eq!(total.total_tokens, 43);
-    }
-
-    #[test]
-    fn estimates_turn_usage_from_messages_and_tool_calls() {
-        let messages = vec![
-            Message {
-                id: "1".to_owned(),
-                role: Role::System,
-                content: "system prompt".to_owned(),
-                tool_calls: None,
-                rich_content: None,
-                thinking: None,
-                trace_id: None,
-                cache_breakpoint: None,
-                is_ephemeral: None,
-                system_layers: None,
-                created_at: Utc::now(),
-            },
-            Message {
-                id: "2".to_owned(),
-                role: Role::User,
-                content: "user prompt".to_owned(),
-                tool_calls: None,
-                rich_content: None,
-                thinking: None,
-                trace_id: None,
-                cache_breakpoint: None,
-                is_ephemeral: None,
-                system_layers: None,
-                created_at: Utc::now(),
-            },
-        ];
-        let tool_calls = vec![ToolCall {
-            id: "call-1".to_owned(),
-            name: "search".to_owned(),
-            arguments: json!({ "q": "metrics" }),
-        }];
-
-        let usage = estimate_turn_usage(&messages, "assistant output", &tool_calls);
-        assert!(usage.prompt_tokens > 0);
-        assert!(usage.completion_tokens > 0);
-        assert_eq!(
-            usage.total_tokens,
-            usage.prompt_tokens + usage.completion_tokens
-        );
-    }
-
-    #[tokio::test]
-    async fn last_present_message_call_wins() {
-        let registry = ToolRegistry::new();
-        registry.register(PresentMessageTool::new());
-
-        let mut messages = Vec::new();
-        let (rich_content, _timing) = append_tool_outputs(
-            &mut messages,
-            Arc::new(registry),
-            vec![
-                ToolCall {
-                    id: "call-1".to_owned(),
-                    name: "message".to_owned(),
-                    arguments: json!({
-                        "fallbackText": "First",
-                        "blocks": [
-                            {
-                                "type": "formatted_text",
-                                "text": "First",
-                                "format": "plain_text"
-                            }
-                        ]
-                    }),
-                },
-                ToolCall {
-                    id: "call-2".to_owned(),
-                    name: "message".to_owned(),
-                    arguments: json!({
-                        "fallbackText": "Second",
-                        "blocks": [
-                            {
-                                "type": "formatted_text",
-                                "text": "Second",
-                                "format": "plain_text"
-                            }
-                        ]
-                    }),
-                },
-            ],
-            TaintLevel::Clean,
-            None,
-            &mut HashMap::new(),
-            None,
-        )
-        .await;
-        let rich_content =
-            rich_content.expect("present_message should capture the last rich payload");
-
-        assert_eq!(rich_content.fallback_text, "Second");
-        assert_eq!(messages.len(), 2);
-        assert!(messages.iter().all(|message| message.role == Role::Tool));
-    }
-}
+#[path = "react_loop_tests.rs"]
+mod tests;

@@ -20,27 +20,34 @@ impl SystemdManager {
     }
 
     fn unit_content(binary: &str, log: &str) -> String {
-        let home = dirs::home_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .to_string_lossy()
-            .into_owned();
-        format!(
-            "[Unit]\n\
-Description=RushDino AI Agent\n\
-After=network.target\n\
-\n\
-[Service]\n\
-Type=simple\n\
-ExecStart={binary} start --foreground\n\
-Restart=on-failure\n\
-RestartSec=5\n\
-StandardOutput=append:{log}\n\
-StandardError=append:{log}\n\
-WorkingDirectory={home}\n\
-\n\
-[Install]\n\
-WantedBy=default.target\n"
-        )
+        let working_dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let rushdino_home = std::env::var_os("RUSHDINO_HOME")
+            .map(PathBuf::from)
+            .map(|home| fs::canonicalize(&home).unwrap_or(home));
+        super::systemd_unit::render(binary, log, &working_dir, rushdino_home.as_deref())
+    }
+
+    /// Keeps the user manager, and so the service, running without a login session.
+    fn ensure_linger() {
+        let Some(user) = std::env::var_os("USER").and_then(|u| u.into_string().ok()) else {
+            return;
+        };
+        let lingering = Command::new("loginctl")
+            .args(["show-user", &user, "--property=Linger", "--value"])
+            .output()
+            .is_ok_and(|o| super::systemd_unit::lingers(&String::from_utf8_lossy(&o.stdout)));
+        if lingering {
+            return;
+        }
+        let enabled = Command::new("loginctl")
+            .args(["enable-linger", &user])
+            .status()
+            .is_ok_and(|status| status.success());
+        if !enabled {
+            eprintln!(
+                "⚠ RushDino stops when you log out and does not start at boot until you run:\n    sudo loginctl enable-linger {user}"
+            );
+        }
     }
 }
 
@@ -85,6 +92,7 @@ impl ServiceManager for SystemdManager {
             )));
         }
 
+        Self::ensure_linger();
         Ok(())
     }
 

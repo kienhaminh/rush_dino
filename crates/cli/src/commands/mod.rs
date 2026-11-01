@@ -1,53 +1,47 @@
-pub mod agent;
 pub mod agents;
-pub mod approval;
-pub mod browser;
 pub mod config;
 pub mod configure;
 pub mod cron;
 pub mod doctor;
 pub mod downgrade;
+pub mod env;
 pub mod health;
+pub mod images;
 pub mod init;
 pub mod kill_switch;
-pub mod memory;
-pub mod plan;
+pub mod open;
+pub mod process;
+pub mod projects;
 pub mod release_updater;
+pub mod repo;
 pub mod reset;
+pub mod runs;
 pub mod scoped;
+pub mod search;
 pub mod sessions;
+pub mod skills;
+pub mod specs;
 pub mod start;
 pub mod status;
 pub mod stop;
+pub mod tasks;
+pub mod trial_cli;
 pub mod uninstall;
 pub mod upgrade;
+pub mod workflow;
+pub mod workflow_catalog;
 
-pub fn rewrite_value(mut doc: String, key: &str, value: &str) -> String {
-    let quoted = format!("{key} = \"{value}\"");
-    for line in doc.lines() {
-        if line.trim_start().starts_with(&format!("{key} =")) {
-            doc = doc.replace(line, &quoted);
-            break;
-        }
-    }
-    doc
+use colored::Colorize;
+use serde_json::Value;
+
+use crate::api_client::ApiClient;
+
+/// A client for the local server, or the reason it cannot be built printed to stderr.
+pub(crate) fn client() -> rushdino_common::Result<ApiClient> {
+    ApiClient::try_new().inspect_err(|e| eprintln!("{} Cannot connect: {e}", "✖".red()))
 }
 
-/// Like `rewrite_value` but appends the key=value line if the key is not already present.
-pub fn upsert_value(doc: String, key: &str, value: &str) -> String {
-    let quoted = format!("{key} = \"{value}\"");
-    for line in doc.lines() {
-        if line.trim_start().starts_with(&format!("{key} =")) {
-            return doc.replace(line, &quoted);
-        }
-    }
-    if doc.is_empty() {
-        format!("{quoted}\n")
-    } else {
-        format!("{}\n{quoted}\n", doc.trim_end_matches('\n'))
-    }
-}
-
-pub fn rewrite_active_provider(doc: String, provider: &str) -> String {
-    rewrite_value(doc, "active_provider", provider)
+pub(crate) fn print_json(value: &Value) -> rushdino_common::Result<()> {
+    println!("{}", serde_json::to_string(value).unwrap_or_default());
+    Ok(())
 }

@@ -8,7 +8,7 @@ use rushdino_common::Result;
 
 use crate::runtime::types::{
     RunDetail, RunEventRecord, RunKind, RunListFilter, RunOriginMetadata, RunPolicySnapshot,
-    RunSnapshot, RunState,
+    RunSnapshot, RunState, PROJECT_SYNTHESIS_SOURCE,
 };
 
 #[derive(Debug, Clone)]
@@ -27,6 +27,9 @@ pub struct NewRunRecord {
     pub queue_position: Option<i64>,
     pub policy: RunPolicySnapshot,
     pub trace_id: Option<String>,
+    pub parent_session_id: Option<String>,
+    pub parent_run_id: Option<String>,
+    pub selected_skills: Vec<crate::skill_manager::LoadedSkill>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -55,20 +58,31 @@ pub struct RunPatch {
 
 pub struct RunStore {
     pool: Arc<SqlitePool>,
+    /// Run reads left to fail as a transient database error.
+    #[cfg(test)]
+    pub(crate) failing_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl RunStore {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            #[cfg(test)]
+            failing_reads: Default::default(),
+        }
     }
 
-    pub async fn reconcile_incomplete_runs(&self) -> Result<()> {
+    /// Fails the runs created before `booted_at` that never reached a terminal state.
+    pub async fn reconcile_incomplete_runs(&self, booted_at: &str) -> Result<()> {
         let now = Utc::now().to_rfc3339();
 
         // Collect IDs of non-terminal runs before the batch update (for event insertion).
         let stale_ids: Vec<String> = sqlx::query(
-            "SELECT id FROM runtime_runs WHERE state NOT IN ('completed', 'failed', 'aborted') LIMIT 500",
+            "SELECT id FROM runtime_runs WHERE state NOT IN ('completed', 'failed', 'aborted') \
+             AND created_at < ?1 AND COALESCE(source,'') != ?2 AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id) LIMIT 500",
         )
+        .bind(booted_at)
+        .bind(PROJECT_SYNTHESIS_SOURCE)
         .fetch_all(self.pool.as_ref())
         .await?
         .into_iter()
@@ -89,10 +103,13 @@ impl RunStore {
                 started_at   = COALESCE(started_at, ?1),
                 completed_at = ?1,
                 updated_at   = ?1
-            WHERE state NOT IN ('completed', 'failed', 'aborted')
+            WHERE state NOT IN ('completed', 'failed', 'aborted') AND created_at < ?2
+              AND COALESCE(source,'') != ?3 AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id)
             "#,
         )
         .bind(&now)
+        .bind(booted_at)
+        .bind(PROJECT_SYNTHESIS_SOURCE)
         .execute(self.pool.as_ref())
         .await?;
 
@@ -129,12 +146,13 @@ impl RunStore {
               id, kind, state, source, session_id, conversation_id, title, input_text,
               output_text, provider, model, fallback_profile_id, queue_position, active_tool,
               policy_decision, approval_state, sandbox_state, effective_scope, reason, error,
-              abort_requested, trace_id, created_at, started_at, completed_at, updated_at
+              selected_skills_json,
+              abort_requested, trace_id, parent_session_id, parent_run_id, created_at, started_at, completed_at, updated_at
             ) VALUES (
               ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
               NULL, ?9, ?10, ?11, ?12, NULL,
-              ?13, ?14, ?15, ?16, ?17, NULL,
-              0, ?18, ?19, NULL, NULL, ?19
+              ?13, ?14, ?15, ?16, ?17, NULL, ?18,
+              0, ?19, ?20, ?21, ?22, NULL, NULL, ?22
             )
             "#,
         )
@@ -155,7 +173,12 @@ impl RunStore {
         .bind(&new_run.policy.sandbox_state)
         .bind(&new_run.policy.effective_scope)
         .bind(&new_run.policy.reason)
+        .bind(serde_json::to_string(&new_run.selected_skills).map_err(|error| {
+            rushdino_common::AppError::Agent(format!("failed to encode selected skill snapshots: {error}"))
+        })?)
         .bind(&new_run.trace_id)
+        .bind(&new_run.parent_session_id)
+        .bind(&new_run.parent_run_id)
         .bind(&now)
         .execute(&mut *conn)
         .await?;
@@ -173,13 +196,27 @@ impl RunStore {
     }
 
     pub async fn get_run(&self, run_id: &str) -> Result<RunSnapshot> {
+        #[cfg(test)]
+        if self
+            .failing_reads
+            .try_update(
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+                |left| left.checked_sub(1),
+            )
+            .is_ok()
+        {
+            return Err(sqlx::Error::PoolTimedOut.into());
+        }
         let row = sqlx::query(
             r#"
             SELECT
               id, kind, state, source, session_id, conversation_id, title, input_text,
               output_text, provider, model, fallback_profile_id, queue_position, active_tool,
               policy_decision, approval_state, sandbox_state, effective_scope, reason, error,
-              abort_requested, trace_id, created_at, started_at, completed_at, updated_at
+              selected_skills_json,
+              abort_requested, trace_id, parent_session_id, parent_run_id, created_at, started_at, completed_at, updated_at,
+              summary
             FROM runtime_runs
             WHERE id = ?1
             "#,
@@ -198,13 +235,23 @@ impl RunStore {
               id, kind, state, source, session_id, conversation_id, title, input_text,
               output_text, provider, model, fallback_profile_id, queue_position, active_tool,
               policy_decision, approval_state, sandbox_state, effective_scope, reason, error,
-              abort_requested, trace_id, created_at, started_at, completed_at, updated_at
+              selected_skills_json,
+              abort_requested, trace_id, parent_session_id, parent_run_id, created_at, started_at, completed_at, updated_at,
+              summary
             FROM runtime_runs
             WHERE (?1 IS NULL OR kind = ?1)
               AND (?2 IS NULL OR state = ?2)
               AND (?3 IS NULL OR source = ?3)
               AND (?4 IS NULL OR session_id = ?4)
               AND (?5 IS NULL OR conversation_id = ?5)
+              AND (?7 = 0 OR (
+                SELECT (?8 IS NOT NULL AND project = ?8) OR (?9 = 1 AND project IS NULL)
+                FROM (SELECT CASE
+                  WHEN EXISTS (SELECT 1 FROM conversations c WHERE c.id = runtime_runs.conversation_id)
+                  THEN (SELECT c.project_id FROM conversations c WHERE c.id = runtime_runs.conversation_id)
+                  ELSE (SELECT c.project_id FROM conversations c WHERE c.id = runtime_runs.session_id)
+                END AS project)
+              ))
             ORDER BY created_at DESC
             LIMIT ?6
             "#,
@@ -215,10 +262,29 @@ impl RunStore {
         .bind(filter.session_id)
         .bind(filter.conversation_id)
         .bind(filter.limit.max(1))
+        .bind(filter.reach.as_ref().is_some_and(|reach| !reach.all))
+        .bind(filter.reach.as_ref().and_then(|reach| reach.project.clone()))
+        .bind(filter.reach.as_ref().is_some_and(|reach| reach.general))
         .fetch_all(self.pool.as_ref())
         .await?;
 
         rows.into_iter().map(map_run_row).collect()
+    }
+
+    pub async fn get_selected_skills(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<crate::skill_manager::LoadedSkill>> {
+        let encoded: String =
+            sqlx::query_scalar("SELECT selected_skills_json FROM runtime_runs WHERE id=?")
+                .bind(run_id)
+                .fetch_one(self.pool.as_ref())
+                .await?;
+        serde_json::from_str(&encoded).map_err(|error| {
+            rushdino_common::AppError::Agent(format!(
+                "run {run_id} has an invalid selected-skill snapshot: {error}"
+            ))
+        })
     }
 
     pub async fn list_events(&self, run_id: &str, limit: i64) -> Result<Vec<RunEventRecord>> {
@@ -247,8 +313,38 @@ impl RunStore {
         Ok(RunDetail { snapshot, events })
     }
 
+    /// Sets each run's queue position in one transaction; returns the ids whose rows exist.
+    pub async fn set_queue_positions(&self, positions: &[(String, i64)]) -> Result<Vec<String>> {
+        if positions.is_empty() {
+            return Ok(Vec::new());
+        }
+        let now = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut updated = Vec::new();
+        for (run_id, position) in positions {
+            let result = sqlx::query(
+                "UPDATE runtime_runs SET queue_position = ?1, updated_at = ?2 WHERE id = ?3",
+            )
+            .bind(position)
+            .bind(&now)
+            .bind(run_id)
+            .execute(&mut *tx)
+            .await?;
+            if result.rows_affected() == 1 {
+                updated.push(run_id.clone());
+            }
+        }
+        tx.commit().await?;
+        Ok(updated)
+    }
+
     pub async fn patch_run(&self, run_id: &str, patch: RunPatch) -> Result<RunSnapshot> {
-        let mut current = self.get_run(run_id).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row = sqlx::query("SELECT * FROM runtime_runs WHERE id=?")
+            .bind(run_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let mut current = map_run_row(row)?;
         let now = Utc::now().to_rfc3339();
 
         if let Some(state) = patch.state {
@@ -327,11 +423,11 @@ impl RunStore {
         .bind(&current.started_at)
         .bind(&current.completed_at)
         .bind(&current.updated_at)
-        .execute(self.pool.as_ref())
+        .execute(&mut *tx)
         .await?;
 
         if let Some(event_type) = patch.event_type {
-            self.insert_event(
+            event_insert(
                 &current.id,
                 &event_type,
                 Some(current.state),
@@ -339,10 +435,55 @@ impl RunStore {
                 patch.event_message,
                 &current.policy,
             )
+            .execute(&mut *tx)
             .await?;
         }
-
+        tx.commit().await?;
         Ok(current)
+    }
+
+    /// Ends a still-queued run as failed, or aborted if an abort was
+    /// requested, without reading it first; false when no queued row matched.
+    pub async fn fail_queued_run(&self, run_id: &str, error: &str) -> Result<bool> {
+        let now = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let state: Option<String> = sqlx::query_scalar(
+            "UPDATE runtime_runs \
+             SET state = CASE WHEN abort_requested THEN 'aborted' ELSE 'failed' END, \
+                 error = ?2, queue_position = NULL, active_tool = NULL, \
+                 started_at = COALESCE(started_at, ?3), completed_at = ?3, updated_at = ?3 \
+             WHERE id = ?1 AND state = 'queued' \
+             RETURNING state",
+        )
+        .bind(run_id)
+        .bind(error)
+        .bind(&now)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(state) = state else {
+            return Ok(false);
+        };
+        let state = RunState::parse(&state)?;
+        let (event_type, message) = if state == RunState::Aborted {
+            (
+                "aborted",
+                "Run was aborted before the failing work was committed.",
+            )
+        } else {
+            ("failed", error)
+        };
+        event_insert(
+            run_id,
+            event_type,
+            Some(state),
+            None,
+            Some(message.to_owned()),
+            &RunPolicySnapshot::default(),
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     async fn insert_event(
@@ -360,17 +501,42 @@ impl RunStore {
         Ok(())
     }
 
-    /// Delete all runs belonging to a conversation (used when resetting a session).
-    pub async fn delete_by_conversation_id(&self, conversation_id: &str) -> Result<()> {
-        sqlx::query("DELETE FROM runtime_runs WHERE conversation_id = ?1")
-            .bind(conversation_id)
+    /// Stores the short title that describes what a finished run did.
+    pub async fn set_summary(&self, run_id: &str, summary: &str) -> Result<()> {
+        sqlx::query("UPDATE runtime_runs SET summary = ?1 WHERE id = ?2")
+            .bind(summary)
+            .bind(run_id)
             .execute(self.pool.as_ref())
             .await?;
         Ok(())
     }
+
+    /// Delete the runs of a conversation when its session is reset, except an
+    /// unfinished Project result synthesis: it still owns the conversation
+    /// lane and delivers its answer after the reset.
+    pub async fn delete_by_conversation_id(&self, conversation_id: &str) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "DELETE FROM runtime_runs WHERE conversation_id = ?1 \
+             AND NOT (COALESCE(source, '') = ?2 \
+                      AND state NOT IN ('completed','failed','aborted')) \
+             RETURNING id",
+        )
+        .bind(conversation_id)
+        .bind(PROJECT_SYNTHESIS_SOURCE)
+        .fetch_all(self.pool.as_ref())
+        .await?)
+    }
 }
 
 fn map_run_row(row: sqlx::sqlite::SqliteRow) -> Result<RunSnapshot> {
+    let selected_skills: Vec<crate::runtime::SelectedSkillProvenance> = serde_json::from_str(
+        row.try_get::<String, _>("selected_skills_json")?.as_str(),
+    )
+    .map_err(|error| {
+        rushdino_common::AppError::Agent(format!(
+            "run selected-skill provenance is invalid: {error}"
+        ))
+    })?;
     Ok(RunSnapshot {
         id: row.get("id"),
         kind: RunKind::parse(row.get::<String, _>("kind").as_str())?,
@@ -400,6 +566,11 @@ fn map_run_row(row: sqlx::sqlite::SqliteRow) -> Result<RunSnapshot> {
         started_at: row.get("started_at"),
         completed_at: row.get("completed_at"),
         updated_at: row.get("updated_at"),
+        parent_session_id: row.try_get("parent_session_id").ok().flatten(),
+        parent_run_id: row.try_get("parent_run_id").ok().flatten(),
+        parent_title: row.try_get("parent_title").ok().flatten(),
+        summary: row.try_get("summary").ok().flatten(),
+        selected_skills,
     })
 }
 
@@ -484,6 +655,9 @@ mod tests {
             queue_position: None,
             policy: RunPolicySnapshot::default(),
             trace_id: Some(trace_id.clone()),
+            parent_session_id: None,
+            parent_run_id: None,
+            selected_skills: vec![],
         };
 
         let snapshot = store.insert_run(record).await.expect("insert run");

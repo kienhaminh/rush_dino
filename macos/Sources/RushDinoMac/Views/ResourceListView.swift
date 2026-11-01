@@ -19,8 +19,7 @@ struct ResourceListView: View {
                 .padding(.vertical, 8)
             }
         }
-        .padding(.horizontal, 32)
-        .padding(.vertical, 16)
+        .pagePadding()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -32,7 +31,7 @@ struct ResourceListView: View {
             }
             rows(items)
         } else {
-            ProgressView().controlSize(.small)
+            DinoLoader()
         }
     }
 
@@ -57,7 +56,7 @@ private struct ResourceRow: View {
             if expanded {
                 Text(item.pretty)
                     .font(.system(size: Theme.micro, design: .monospaced))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                     .textSelection(.enabled)
                     .padding(.top, 4)
             }
@@ -65,7 +64,7 @@ private struct ResourceRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .card(fill: hovering ? Theme.muted : .clear)
+        .card(fill: hovering ? Theme.fill : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { expanded.toggle() }

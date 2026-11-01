@@ -4,6 +4,10 @@ import UserNotifications
 
 /// Posts autonomy alerts as macOS notifications, also while the app is frontmost.
 final class AutonomyNotifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let enabledKey = "notificationsEnabled"
+    /// The Settings switch; alerts are on until the user turns them off.
+    static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+
     private var authorized: Bool?
 
     /// `UNUserNotificationCenter` traps without a bundle (bare `swift run`).
@@ -12,7 +16,7 @@ final class AutonomyNotifier: NSObject, UNUserNotificationCenterDelegate, @unche
     }
 
     @MainActor func post(_ alert: AutonomyAlert) {
-        guard let center else { return }
+        guard Self.isEnabled, let center else { return }
         center.delegate = self
         Task {
             if authorized == nil {

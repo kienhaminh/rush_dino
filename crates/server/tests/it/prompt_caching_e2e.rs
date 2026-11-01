@@ -1,5 +1,5 @@
 //! E2E tests for layered prompts, prefix stability, Anthropic cache breakpoints,
-//! OpenAI prompt_cache_key, ephemeral context handling, and plan node breakpoints.
+//! OpenAI prompt_cache_key, ephemeral context handling, and workflow node breakpoints.
 //! Writes verifiable artifact to `$CARGO_TARGET_TMPDIR/prompt_caching_e2e_artifact.json`.
 
 use crate::support;
@@ -15,7 +15,7 @@ use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     models::Role,
-    orchestration::PlanNode,
+    orchestration::WorkflowNode,
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
@@ -86,7 +86,7 @@ async fn mock_anthropic_handler(
             "id": "msg_plan_node_mock",
             "type": "message",
             "role": "assistant",
-            "content": [{"type": "text", "text": "Mock plan node output."}],
+            "content": [{"type": "text", "text": "Mock workflow node output."}],
             "model": "claude-3-7-sonnet",
             "stop_reason": "end_turn",
             "usage": {
@@ -148,15 +148,14 @@ async fn prompt_caching_e2e_full_verification() {
         name: "Mock Anthropic".to_owned(),
         provider_kind: Provider::Anthropic,
         auth_method: AuthMethod::ApiKey,
-        default_model: "claude-3-7-sonnet".to_owned(),
         base_url: Some(mock_anthropic_base),
     };
 
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("load config");
-    config.default_profile_id = Some(profile_id.clone());
     config.profiles = vec![profile];
+    config.chat_model_choice = Some(crate::support::chat_on(&profile_id, "claude-3-7-sonnet"));
 
     let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
     let base = serve(app).await;
@@ -257,11 +256,17 @@ async fn prompt_caching_e2e_full_verification() {
         assert!(!content.contains("memory context block"));
     }
 
-    // Verification 6: Plan Node prompt sends cache breakpoint through engine
+    // Verification 6: Workflow Node prompt sends cache breakpoint through engine
     let engine = state.engine().expect("runtime engine must be available");
-    let node = PlanNode {
+    let node = WorkflowNode {
+        script: None,
+        validator: None,
+        function: None,
+        input_schema: None,
+        output_schema: None,
+        arguments: serde_json::json!({}),
         id: "node_1".to_owned(),
-        capability: rushdino_common::orchestration::PlanGraphCapability::Agent,
+        capability: rushdino_common::orchestration::WorkflowGraphCapability::Agent,
         agent_id: None,
         instructions: "execute node step".to_owned(),
         depends_on: vec![],
@@ -272,46 +277,50 @@ async fn prompt_caching_e2e_full_verification() {
         covers: Vec::new(),
     };
     let epoch = engine
-        .plan_run_epoch("plan_cache_e2e")
+        .workflow_run_epoch("workflow_cache_e2e")
         .await
-        .expect("plan run epoch");
-    let plan_req = engine
-        .prepare_plan_node(
+        .expect("workflow run epoch");
+    let workflow_req = engine
+        .prepare_workflow_node(
             &epoch,
             &node,
-            "execute plan objective",
+            "execute workflow objective",
             &["step completed".to_string()],
             &json!({"key": "val"}),
         )
-        .expect("prepare_plan_node should succeed");
+        .expect("prepare_workflow_node should succeed");
 
     assert_eq!(
-        plan_req.messages[0].role,
+        workflow_req.messages[0].role,
         Role::System,
         "first message must be system prompt"
     );
     assert_eq!(
-        plan_req.messages[0].cache_breakpoint,
+        workflow_req.messages[0].cache_breakpoint,
         Some(true),
-        "engine.prepare_plan_node must set cache_breakpoint on system message"
+        "engine.prepare_workflow_node must set cache_breakpoint on system message"
     );
     assert!(
-        plan_req.messages[0]
+        workflow_req.messages[0]
             .content
-            .contains("This is one isolated plan node"),
-        "system prompt must contain isolated plan node instruction"
+            .contains("This is one isolated workflow node"),
+        "system prompt must contain isolated workflow node instruction"
     );
 
     let initial_requests_count = recorded_anthropic.lock().unwrap().len();
-    let (exec_reply, exec_usage) = engine
-        .execute_prepared_plan_node(plan_req, None)
+    let provider = engine
+        .background_overrides("execute node step")
         .await
-        .expect("execute_prepared_plan_node should succeed");
+        .provider
+        .expect("background provider");
+    let exec_reply = engine
+        .execute_prepared_workflow_node(workflow_req, &provider, None)
+        .await
+        .expect("execute_prepared_workflow_node should succeed");
     assert!(
         !exec_reply.is_empty(),
-        "plan node reply should not be empty"
+        "workflow node reply should not be empty"
     );
-    assert!(exec_usage.is_some(), "plan node should record token usage");
 
     let recorded_after = recorded_anthropic.lock().unwrap().clone();
     assert_eq!(
@@ -319,28 +328,34 @@ async fn prompt_caching_e2e_full_verification() {
         initial_requests_count + 1,
         "expected one new request sent to Anthropic"
     );
-    let plan_wire_req = recorded_after.last().unwrap();
-    let plan_sys = plan_wire_req
+    let workflow_wire_req = recorded_after.last().unwrap();
+    let workflow_sys = workflow_wire_req
         .get("system")
         .and_then(Value::as_array)
         .expect("wire request must have system array");
-    let has_cache_control = plan_sys
+    let has_cache_control = workflow_sys
         .iter()
         .any(|block| block.get("cache_control").is_some());
     assert!(
         has_cache_control,
-        "plan node system prompt sent over wire must contain cache_control breakpoint"
+        "workflow node system prompt sent over wire must contain cache_control breakpoint"
     );
-    let plan_bp_count = count_breakpoints(plan_wire_req);
+    let workflow_bp_count = count_breakpoints(workflow_wire_req);
     assert_eq!(
-        plan_bp_count, 1,
-        "plan node should have exactly 1 system breakpoint over wire"
+        workflow_bp_count, 1,
+        "workflow node should have exactly 1 system breakpoint over wire"
     );
 
-    // Also verify plan node with explicit agent_id runs through engine and sets breakpoint
-    let engineer_node = PlanNode {
+    // Also verify workflow node with explicit agent_id runs through engine and sets breakpoint
+    let engineer_node = WorkflowNode {
+        script: None,
+        validator: None,
+        function: None,
+        input_schema: None,
+        output_schema: None,
+        arguments: serde_json::json!({}),
         id: "node_engineer".to_owned(),
-        capability: rushdino_common::orchestration::PlanGraphCapability::Agent,
+        capability: rushdino_common::orchestration::WorkflowGraphCapability::Agent,
         agent_id: Some("software-engineer".to_owned()),
         instructions: "write module code".to_owned(),
         depends_on: vec![],
@@ -351,18 +366,18 @@ async fn prompt_caching_e2e_full_verification() {
         covers: Vec::new(),
     };
     let engineer_req = engine
-        .prepare_plan_node(
+        .prepare_workflow_node(
             &epoch,
             &engineer_node,
             "implement feature",
             &["feature works".to_string()],
             &json!({}),
         )
-        .expect("prepare_plan_node with agent_id should succeed");
+        .expect("prepare_workflow_node with agent_id should succeed");
     assert_eq!(
         engineer_req.messages[0].cache_breakpoint,
         Some(true),
-        "engine.prepare_plan_node with agent_id must set cache_breakpoint"
+        "engine.prepare_workflow_node with agent_id must set cache_breakpoint"
     );
     assert!(
         engineer_req.messages[0]
@@ -381,9 +396,9 @@ async fn prompt_caching_e2e_full_verification() {
         "rolling_breakpoint_verified": true,
         "history_prefix_stable": true,
         "ephemeral_not_persisted_to_db": true,
-        "plan_node_breakpoint_verified": true,
-        "plan_node_wire_breakpoint_verified": true,
-        "plan_node_breakpoints_count": plan_bp_count,
+        "workflow_node_breakpoint_verified": true,
+        "workflow_node_wire_breakpoint_verified": true,
+        "workflow_node_breakpoints_count": workflow_bp_count,
         "sample_turn1_system_layers_count": sys_turn1.as_array().map(|a| a.len()),
         "sample_turn2_message_count": t2_msgs.len(),
         "sample_turn3_message_count": t3_msgs.len(),
@@ -440,15 +455,14 @@ async fn openai_prompt_cache_key_e2e() {
         name: "Mock OpenAI".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "gpt-4o".to_owned(),
         base_url: Some(mock_openai_base),
     };
 
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("load config");
-    config.default_profile_id = Some(profile_id);
     config.profiles = vec![profile];
+    config.chat_model_choice = Some(crate::support::chat_on(&profile_id, "gpt-4o"));
 
     let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;
     let base = serve(app).await;

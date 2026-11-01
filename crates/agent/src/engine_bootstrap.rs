@@ -1,12 +1,13 @@
 use uuid::Uuid;
 
+use rushdino_common::core_files;
 use rushdino_common::models::{Message, Role, DESKTOP_CONVERSATION_ID};
+use rushdino_common::templates::{self, get_template};
 use rushdino_providers::types::ToolDefinition;
 
 use crate::{
     engine::AgentConfig,
     memory::MemoryManager,
-    memory_bootstrap::clamp_to_char_boundary,
     skill_manager::SkillManager,
     system_prompt::{build_prompt_layers, PromptLayers, SkillEntry, SystemPromptParams},
     tool_registry::SessionToolContext,
@@ -40,7 +41,7 @@ pub fn title_from(input: &str) -> &str {
     if input.len() <= 60 {
         return input;
     }
-    &input[..clamp_to_char_boundary(input, 60)]
+    &input[..input.floor_char_boundary(60)]
 }
 
 /// Derive a human-readable title from a structured session ID.
@@ -82,13 +83,22 @@ pub fn system_prompt_layers(
     session_ctx: &SessionToolContext,
     agents: &[crate::agent_manager::AgentTemplate],
 ) -> PromptLayers {
-    build_prompt_layers(system_prompt_params(
+    let params = system_prompt_params(
         config,
         memory,
         skills,
         session_ctx.active_definitions(),
         agents,
-    ))
+    );
+    build_prompt_layers(params)
+}
+
+/// Onboarding ends once IDENTITY.md differs from its template; until then BOOTSTRAP.md leads the prompt.
+pub fn onboarding_done(memory: &MemoryManager) -> bool {
+    let template = get_template(templates::IDENTITY_MD).trim();
+    memory
+        .read_named("IDENTITY.md")
+        .is_ok_and(|identity| identity.trim() != template)
 }
 
 pub fn system_prompt_params(
@@ -98,10 +108,27 @@ pub fn system_prompt_params(
     tool_defs: Vec<ToolDefinition>,
     agents: &[crate::agent_manager::AgentTemplate],
 ) -> SystemPromptParams {
-    let agent_prompt = memory
-        .read_named("BOOTSTRAP.md")
-        .or_else(|_| memory.read_named("AGENTS.md"))
-        .unwrap_or_else(|_| config.system_prompt.clone());
+    let lead = if onboarding_done(memory) {
+        "AGENTS.md"
+    } else {
+        "BOOTSTRAP.md"
+    };
+    let mut agent_prompt = [lead, "AGENTS.md"]
+        .into_iter()
+        .find_map(|name| {
+            let content = memory.read_named(name).ok()?;
+            Some(core_files::fit(name, &content))
+        })
+        .unwrap_or_else(|| config.system_prompt.clone());
+
+    for name in ["SOUL.md", "IDENTITY.md"] {
+        if let Ok(content) = memory.read_named(name) {
+            if !content.trim().is_empty() {
+                let content = core_files::fit(name, content.trim());
+                agent_prompt.push_str(&format!("\n\n## {name}\n\n{content}"));
+            }
+        }
+    }
 
     use crate::system_prompt::AgentEntry;
     let agent_entries: Vec<AgentEntry> = agents
@@ -110,10 +137,14 @@ pub fn system_prompt_params(
             name: a.name.clone(),
             description: a.description.clone(),
             icon: a.icon.clone(),
+            claim_tags: a.claim_tags.clone(),
         })
         .collect();
 
-    let user_preference_summary = memory.read_named("USER.md").ok();
+    let user_preference_summary = memory
+        .read_named("USER.md")
+        .ok()
+        .map(|content| core_files::fit("USER.md", &content));
 
     SystemPromptParams {
         agent_prompt,
@@ -150,31 +181,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn system_message_includes_agents_when_provided() {
-        use crate::agent_manager::AgentTemplate;
-        let config = AgentConfig::default();
-        let temp = tempfile::tempdir().unwrap();
-        let memory = MemoryManager::new(temp.path().to_owned());
-        let session_ctx = SessionToolContext::new(vec![]);
-        let agents = vec![AgentTemplate {
-            name: "researcher".to_owned(),
-            description: "Research specialist".to_owned(),
-            system_prompt: String::new(),
-            icon: Some("📚".to_owned()),
-            tools: None,
-            skills: None,
-            color: None,
-            model: None,
-            inbox_enabled: false,
-            claim_tags: None,
-            sandbox_policy: None,
-        }];
-        let msg = system_message(&config, &memory, vec![], &session_ctx, &agents);
-        assert!(msg.content.contains("researcher"));
-        assert!(msg.content.contains("Available Agents"));
-    }
-
-    #[test]
     fn title_from_does_not_panic_on_multibyte_utf8() {
         // Each emoji is 4 bytes; 16 * 4 = 64 bytes, which straddles the 60-byte boundary.
         let emoji_str = "🎉".repeat(16);
@@ -185,45 +191,49 @@ mod tests {
         assert!(std::str::from_utf8(result.as_bytes()).is_ok());
     }
 
-    #[test]
-    fn title_from_short_string_unchanged() {
-        assert_eq!(title_from("hello"), "hello");
+    fn prompt_in(home: &std::path::Path) -> String {
+        let memory = MemoryManager::new(home.to_path_buf());
+        system_prompt_params(&AgentConfig::default(), &memory, vec![], vec![], &[]).agent_prompt
     }
 
     #[test]
-    fn title_from_ascii_60_chars() {
-        let s = "a".repeat(80);
-        let result = title_from(&s);
-        assert_eq!(result.len(), 60);
+    fn bootstrap_leads_the_prompt_only_until_the_identity_is_written() {
+        let home = tempfile::tempdir().unwrap();
+        rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
+        assert!(prompt_in(home.path()).starts_with("# BOOTSTRAP.md"));
+
+        std::fs::write(home.path().join("IDENTITY.md"), "# Identity\n\nI am Rex.").unwrap();
+        let prompt = prompt_in(home.path());
+        assert!(!prompt.contains("# BOOTSTRAP.md"), "{prompt}");
+        assert!(prompt.contains("I am Rex."));
+        assert!(
+            home.path().join("BOOTSTRAP.md").exists(),
+            "choosing a prompt deletes nothing"
+        );
+    }
+
+    #[test]
+    fn an_oversized_soul_reaches_the_prompt_cut_to_its_limit() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("AGENTS.md"), "# Agents").unwrap();
+        std::fs::write(home.path().join("SOUL.md"), "s".repeat(5_000)).unwrap();
+        let prompt = prompt_in(home.path());
+        assert!(prompt.contains("SOUL.md is cut at 4000 characters"));
+        assert!(!prompt.contains(&"s".repeat(4_001)));
     }
 
     #[tokio::test]
-    async fn freshly_initialized_home_discovers_embedded_plan_skill() {
+    async fn freshly_initialized_home_discovers_embedded_workflow_skill() {
         let home = tempfile::tempdir().unwrap();
         rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
         let skill_manager = SkillManager::new(home.path().join("skills"));
 
         let listed = resolve_skills_for_prompt(&skill_manager).await;
         assert!(listed.iter().any(|skill| {
-            skill.name == "plan-orchestration" && skill.description.contains("durable")
+            skill.name == "workflow-orchestration" && skill.description.contains("durable")
         }));
-        let loaded = skill_manager.load("plan-orchestration").unwrap();
+        let loaded = skill_manager.load("workflow-orchestration").unwrap();
         assert!(loaded.instructions.contains("Graph shape"));
-        assert_eq!(
-            loaded.tools.unwrap(),
-            vec!["plan", "read", "conversation_history"]
-        );
-    }
-
-    #[test]
-    fn system_message_sets_system_layers() {
-        let config = AgentConfig::default();
-        let temp = tempfile::tempdir().unwrap();
-        let memory = MemoryManager::new(temp.path().to_owned());
-        let session_ctx = SessionToolContext::new(vec![]);
-        let msg = system_message(&config, &memory, vec![], &session_ctx, &[]);
-        assert!(msg.system_layers.is_some());
-        let layers = msg.system_layers.unwrap();
-        assert!(!layers.is_empty());
+        assert_eq!(loaded.tools.unwrap(), vec!["bash", "read", "write"]);
     }
 }

@@ -3,8 +3,9 @@
 Bounded macOS validation for the headless runtime (#92): Seatbelt confinement, process
 membership, execution lifetime, and the packaged helper that combines them. These are
 fixture harnesses, not production code; they write evidence under
-`.scratch/seatbelt-supervisor/validation/` and never touch a real RushDino home or
-credential. Entry points start with `run_`; other files are modules they import.
+`.scratch/seatbelt-supervisor/validation/`, a local folder that git ignores, and never
+touch a real RushDino home or credential. Entry points start with `run_`; other files are
+modules they import.
 
 | Directory | Checks | Stage / #92 rows | Entry points |
 | --- | --- | --- | --- |

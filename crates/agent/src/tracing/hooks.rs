@@ -1,9 +1,9 @@
 use std::time::Instant;
 
+use rushdino_common::digest::sha256_hex;
 use rushdino_common::models::Role;
 use rushdino_providers::types::{ChatRequest, ChatResponse, Usage};
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
 
 use super::{
     breakdown::PromptEstimate, context::TraceContext, purpose::Purpose, types::SpanStatus,
@@ -72,7 +72,7 @@ pub fn prefix_digest(request: &ChatRequest) -> String {
         .map(|t| (&t.name, &t.description, &t.parameters))
         .collect();
     let bytes = serde_json::to_vec(&(system, tools)).expect("prompt prefix serializes");
-    format!("{:x}", Sha256::digest(bytes))
+    sha256_hex(bytes)
 }
 
 pub fn note_llm_call(
@@ -135,8 +135,7 @@ pub fn note_tool_call(
     args: &serde_json::Value,
     result: &str,
     duration_ms: i64,
-    is_error: bool,
-    loop_stall: bool,
+    failure_kind: Option<&str>,
 ) -> Option<String> {
     let trace = trace?;
     let args_excerpt: String = serde_json::to_string(args)
@@ -144,12 +143,5 @@ pub fn note_tool_call(
         .chars()
         .take(2000)
         .collect();
-    Some(trace.record_tool_call(
-        tool_name,
-        &args_excerpt,
-        result,
-        duration_ms,
-        is_error,
-        loop_stall,
-    ))
+    Some(trace.record_tool_call(tool_name, &args_excerpt, result, duration_ms, failure_kind))
 }

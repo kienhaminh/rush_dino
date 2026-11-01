@@ -2,6 +2,10 @@
   "name": "landing",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "bun@1.4.2",
+  "engines": {
+    "bun": ">=1.4.2"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",

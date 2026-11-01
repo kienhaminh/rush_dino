@@ -1,10 +1,14 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
+use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, Mutex};
 use uuid::Uuid;
 
-use rushdino_agent::{InputRequest, InputRequestPayload, InputRequestResult, InputRequestSpec};
+use rushdino_agent::{
+    input_validation::{validate_input_spec, validate_input_values},
+    InputRequest, InputRequestPayload, InputRequestResult, InputRequestStatus,
+};
 use rushdino_common::{AppError, Result};
 
 const DEFAULT_INPUT_REQUEST_TIMEOUT: Duration = Duration::from_secs(1800);
@@ -51,7 +55,27 @@ impl InputRequestGate {
         run_id: Option<&str>,
         payload: InputRequestPayload,
     ) -> Result<InputRequestResult> {
-        let request_id = Uuid::new_v4().to_string();
+        self.request_input_as(
+            Uuid::new_v4().to_string(),
+            session_id,
+            conversation_id,
+            run_id,
+            payload,
+        )
+        .await
+    }
+
+    /// Like `request_input`, under the caller's `request_id`, so a caller that records the
+    /// request can name the one the user sees.
+    pub async fn request_input_as(
+        &self,
+        request_id: String,
+        session_id: &str,
+        conversation_id: &str,
+        run_id: Option<&str>,
+        payload: InputRequestPayload,
+    ) -> Result<InputRequestResult> {
+        validate_input_spec(&payload.spec)?;
         let created_at = Utc::now();
         let request = InputRequest {
             request_id: request_id.clone(),
@@ -134,30 +158,42 @@ impl InputRequestGate {
             .map(|entry| entry.request.clone())
     }
 
-    /// Peek at the spec for a pending request without removing or resolving it.
-    /// Returns `None` if the request has already been resolved or does not exist.
-    pub async fn get_spec(&self, request_id: &str) -> Option<InputRequestSpec> {
-        self.pending
-            .lock()
-            .await
-            .get(request_id)
-            .map(|entry| entry.request.payload.spec.clone())
-    }
-
     pub async fn resolve(
         &self,
         request_id: &str,
         result: InputRequestResult,
     ) -> Result<InputRequest> {
         let mut pending = self.pending.lock().await;
-        let Some(entry) = pending.remove(request_id) else {
+        let Some(entry) = pending.get(request_id) else {
             return Err(AppError::NotFound(format!(
                 "input request '{request_id}' not found"
             )));
         };
+        if result.status == InputRequestStatus::Submitted {
+            let values = result.values.as_ref().ok_or_else(|| {
+                AppError::Validation("submitted input request requires values".to_owned())
+            })?;
+            validate_input_values(&entry.request.payload.spec, values)?;
+        }
+        let entry = pending
+            .remove(request_id)
+            .expect("pending request was checked while holding its lock");
         let request = entry.request.clone();
         let _ = entry.responder.send(result);
         Ok(request)
+    }
+
+    /// Submits `values` read from a free-text chat reply. They skip the spec's validation:
+    /// the asking agent interprets them.
+    pub async fn answer_in_words(&self, request_id: &str, values: Value) -> Result<InputRequest> {
+        let entry = self
+            .pending
+            .lock()
+            .await
+            .remove(request_id)
+            .ok_or_else(|| AppError::NotFound(format!("input request '{request_id}' not found")))?;
+        let _ = entry.responder.send(InputRequestResult::submitted(values));
+        Ok(entry.request)
     }
 }
 
@@ -176,6 +212,8 @@ mod tests {
 
     fn sample_spec() -> InputRequestSpec {
         InputRequestSpec {
+            version: 1,
+            columns: 1,
             kind: InputRequestKind::Question,
             title: "Project details".to_owned(),
             description: Some("Tell me about the target".to_owned()),
@@ -191,8 +229,8 @@ mod tests {
                 default_value: None,
                 min: None,
                 max: None,
-                min_length: Some(2),
-                max_length: Some(40),
+                min_length: None,
+                max_length: None,
                 options: vec![
                     InputFieldOption {
                         label: "RushDino".to_owned(),
@@ -203,8 +241,10 @@ mod tests {
                         value: "gateway".to_owned(),
                     },
                 ],
-                secret: false,
+                section: None,
+                visible_when: None,
             }],
+            sections: Vec::new(),
         }
     }
 
@@ -303,3 +343,7 @@ mod tests {
         assert!(result.is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "input_request_gate_tests.rs"]
+mod contract_tests;

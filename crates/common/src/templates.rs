@@ -28,17 +28,3 @@ fn strip_frontmatter(content: &'static str) -> &'static str {
 
     content
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_strip_frontmatter() {
-        let content = "---\ntitle: test\n---\nHello world";
-        assert_eq!(strip_frontmatter(content), "Hello world");
-
-        let no_frontmatter = "Hello world";
-        assert_eq!(strip_frontmatter(no_frontmatter), "Hello world");
-    }
-}

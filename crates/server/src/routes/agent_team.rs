@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use rushdino_agent::{AssignWorkInput, AssignmentRecord, HandoffInput, PersistTeammateInput};
 use rushdino_common::{AppError, Result};
 
-use crate::routes::agents::{agent_to_list_item, agent_workspace, AgentListItem};
+use crate::routes::agent_view::{agent_to_list_item, agent_workspace, AgentListItem};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -23,6 +23,9 @@ pub struct PersistTeammateRequest {
     #[serde(default)]
     pub data_capable: bool,
     pub claim_tags: Option<String>,
+    pub temperament: Option<String>,
+    /// fast, balanced or deep; omitted keeps the agent's current tier.
+    pub model_tier: Option<String>,
     /// True when creating: an existing agent with the same id is a conflict.
     #[serde(default)]
     pub create: bool,
@@ -76,20 +79,29 @@ pub async fn persist_agent(
 ) -> Result<Json<AgentListItem>> {
     let engine = state.engine()?;
     let config = state.config();
-    let template = engine.persist_teammate(PersistTeammateInput {
-        name: payload.name,
-        description: payload.description,
-        system_prompt: payload.system_prompt,
-        icon: payload.icon,
-        tools: payload.tools,
-        skills: payload.skills,
-        inbox_enabled: payload.inbox_enabled,
-        data_capable: payload.data_capable,
-        claim_tags: payload.claim_tags,
-        create: payload.create,
-    })?;
+    let template = engine
+        .persist_teammate(PersistTeammateInput {
+            name: payload.name,
+            description: payload.description,
+            system_prompt: payload.system_prompt,
+            icon: payload.icon,
+            tools: payload.tools,
+            skills: payload.skills,
+            inbox_enabled: payload.inbox_enabled,
+            data_capable: payload.data_capable,
+            claim_tags: payload.claim_tags,
+            temperament: payload.temperament,
+            model_tier: payload.model_tier,
+            create: payload.create,
+        })
+        .await?;
     let workspace = agent_workspace(&config.data_dir.join("agents"), &template.name);
-    Ok(Json(agent_to_list_item(template, workspace)))
+    let choice = engine.resolve_agent_model(&template);
+    let mut item = agent_to_list_item(template, workspace);
+    item.resolved_model = Some(choice.model);
+    item.model_source = Some(choice.source);
+    crate::routes::agent_view::project_owner(&mut item, state.pool().as_ref()).await?;
+    Ok(Json(item))
 }
 
 /// POST /api/agents/:id/assign — persist work targeted at a named teammate.

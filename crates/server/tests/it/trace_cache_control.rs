@@ -5,10 +5,10 @@
 //!   `cache_prefix_changed`;
 //! - a prefix forced to change under the same Epoch id records
 //!   `cache_prefix_changed` with the previous digest;
-//! - an interactive turn over the daily cap and a kill-switch engage and
-//!   release each produce a `control` Span with its reason;
+//! - a kill-switch engage and release each produce a `control` Span with its
+//!   reason;
 //! - `/api/metrics` returns the cache hit rate per Agent and per model from the
-//!   mock usage: the main conversation at 80%, the Plan's agent at 25%.
+//!   mock usage: the main conversation at 80%.
 //!
 //! Writes the evidence to `$CARGO_TARGET_TMPDIR/trace_cache_control.json`.
 //!
@@ -20,8 +20,6 @@
 //! - the no-tools wrap-up or a tool-call iteration raises a false warning;
 //! - the digest is derived from the Epoch, so a real prefix change under the
 //!   same Epoch goes unnoticed;
-//! - a cap hit that lets the interactive call proceed records nothing, or one
-//!   Span per call instead of one per turn;
 //! - a kill-switch change records no Span, or records one when unchanged;
 //! - the hit rate mixes agents, counts prompt tokens twice, or divides by calls.
 use crate::support;
@@ -36,29 +34,14 @@ use rushdino_common::{
 use serde_json::{json, Value};
 use support::{
     signed::{serve, Signed},
-    two_part_plan::{text_of, verification},
+    text_of,
 };
 
 const MODEL: &str = "gpt-6-astra";
 const SECRET: &str = "trace-cache-control-secret";
-const AGENT: &str = "software-engineer";
-
-fn plan_graph() -> Value {
-    json!({
-        "schemaVersion": 2,
-        "objective": "Write a two-part note",
-        "criteria": ["Part A is written", "Part B is written"],
-        "maxConcurrency": 1,
-        "nodes": [
-            {"id": "a", "capability": "agent", "agentId": AGENT, "instructions": "Write part A.", "dependsOn": [], "inputs": [], "outputs": ["part-a"], "timeoutSeconds": 60, "maxAttempts": 1},
-            {"id": "b", "capability": "agent", "agentId": AGENT, "instructions": "Write part B.", "dependsOn": ["a"], "inputs": ["part-a"], "outputs": ["part-b"], "timeoutSeconds": 60, "maxAttempts": 1}
-        ]
-    })
-}
 
 async fn mock_completions(Json(body): Json<Value>) -> String {
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    let system = messages.first().map(text_of).unwrap_or_default();
     let last = messages.last().cloned().unwrap_or_default();
     let last_user = messages
         .iter()
@@ -67,24 +50,12 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
         .map(text_of)
         .unwrap_or_default();
 
-    let (content, tool, cached) = if system.contains("isolated plan node") {
-        if last_user.contains("Evaluate every success criterion") {
-            (verification(&last_user), None, 800)
-        } else if last_user.contains("Write part A.") {
-            ("Part A: the opening.".to_owned(), None, 250)
-        } else {
-            ("Part B: the closing.".to_owned(), None, 250)
-        }
-    } else if last["role"] == "tool" {
-        ("Plan drafted.".to_owned(), None, 800)
-    } else if last_user.contains("draft plan") {
-        (
-            String::new(),
-            Some(json!({"action": "create", "graph": plan_graph()})),
-            800,
-        )
+    let (content, tool) = if last["role"] == "tool" {
+        ("Workflows listed.".to_owned(), None)
+    } else if last_user.contains("list workflows") {
+        (String::new(), Some(json!({"action": "list"})))
     } else {
-        ("Noted.".to_owned(), None, 800)
+        ("Noted.".to_owned(), None)
     };
     let delta = match tool {
         None => json!({
@@ -95,7 +66,7 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
             "id": "x", "object": "chat.completion.chunk",
             "choices": [{"index": 0, "delta": {"tool_calls": [{
                 "index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()), "type": "function",
-                "function": {"name": "plan", "arguments": arguments.to_string()},
+                "function": {"name": "workflow", "arguments": arguments.to_string()},
             }]}, "finish_reason": "tool_calls"}],
         }),
     };
@@ -103,7 +74,7 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
         "id": "x", "object": "chat.completion.chunk", "choices": [],
         "usage": {
             "prompt_tokens": 1000, "completion_tokens": 10, "total_tokens": 1010,
-            "prompt_tokens_details": {"cached_tokens": cached},
+            "prompt_tokens_details": {"cached_tokens": 800},
         },
     });
     format!("data: {delta}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
@@ -112,22 +83,18 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
 async fn start(home: &Path) -> Signed {
     let mock = serve(Router::new().route("/v1/chat/completions", post(mock_completions))).await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
-    std::fs::write(
-        home.join("agents").join(format!("{AGENT}.md")),
-        format!("---\nname: {AGENT}\ndescription: Writes notes\n---\n\nYou write notes.\n"),
-    )
-    .expect("seed agent");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     config.profiles = vec![ProviderProfile {
         id: "cache-mock".to_owned(),
         name: "cache-mock".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: MODEL.to_owned(),
         base_url: Some(format!("{mock}/v1")),
     }];
-    config.default_profile_id = Some("cache-mock".to_owned());
-    config.security.hmac_auth_enabled = true;
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "cache-mock".to_owned(),
+        model: MODEL.to_owned(),
+    });
     config.limits = LimitsConfig::default();
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
@@ -205,7 +172,7 @@ async fn force_prefix_change(home: &Path, epoch: &str) {
 async fn run(home: &Path) -> Value {
     let api = start(home).await;
 
-    api.turn("desktop", "draft plan").await;
+    api.turn("desktop", "list workflows").await;
     api.turn("desktop", "hello").await;
     let epoch = api.get("/api/conversations/desktop").await["epochId"]
         .as_str()
@@ -255,34 +222,6 @@ async fn run(home: &Path) -> Value {
         "{forced}"
     );
 
-    let plans = api.get("/api/plans").await;
-    let plan = plans["items"][0]["planId"]
-        .as_str()
-        .expect("plan id")
-        .to_owned();
-    api.send(
-        reqwest::Method::POST,
-        &format!("/api/plans/{plan}/commands"),
-        json!({"action": "start", "commandId": "cache-start", "expectedVersion": plans["items"][0]["planVersion"]}),
-    )
-    .await;
-    let completed = api.wait_for_plan(&plan, "completed").await;
-    let plan_epoch = completed["epochId"]
-        .as_str()
-        .expect("plan epoch")
-        .to_owned();
-    let node_calls = wait_for(&api, 3, |s| {
-        s["kind"] == "llm_call" && s["planId"] == plan.as_str()
-    })
-    .await;
-    for span in &node_calls {
-        assert_eq!(span["epochId"], plan_epoch.as_str(), "{span}");
-        assert!(
-            span["attributes"].get("cache_prefix_changed").is_none(),
-            "{span}"
-        );
-    }
-
     let metrics = api.get("/api/metrics?range=24h").await;
     let cache = &metrics["cache"];
     let agents = cache["agents"].as_array().expect("cache agents");
@@ -294,12 +233,7 @@ async fn run(home: &Path) -> Value {
             .clone()
     };
     let main = rate_of(Value::Null);
-    let agent = rate_of(json!(AGENT));
-    assert_eq!(agents.len(), 2, "{cache}");
-    assert_eq!(agent["calls"], 2, "{agent}");
-    assert_eq!(agent["promptTokens"], 2000, "{agent}");
-    assert_eq!(agent["cacheReadTokens"], 500, "{agent}");
-    assert_eq!(agent["hitRate"], 0.25, "{agent}");
+    assert_eq!(agents.len(), 1, "{cache}");
     assert_eq!(main["hitRate"], 0.8, "{main}");
     assert_eq!(
         main["calls"].as_i64().unwrap() * 800,
@@ -310,34 +244,9 @@ async fn run(home: &Path) -> Value {
     assert_eq!(model["model"], MODEL, "{cache}");
     assert_eq!(
         model["calls"].as_i64().unwrap(),
-        main["calls"].as_i64().unwrap() + 2,
+        main["calls"].as_i64().unwrap(),
         "{cache}"
     );
-
-    api.send(
-        reqwest::Method::PATCH,
-        "/api/config",
-        json!({"limits": {"daily_usd_global": 0.000001}}),
-    )
-    .await;
-    let warned = api.turn("desktop", "hello over the cap").await;
-    assert_eq!(warned["budgetExceeded"], true, "{warned}");
-    let cap_hits = wait_for(&api, 1, |s| control(s, "spend_cap_reached")).await;
-    assert_eq!(cap_hits.len(), 1, "{cap_hits:?}");
-    let cap_hit = &cap_hits[0];
-    assert_eq!(
-        cap_hit["attributes"]["reason"], "budget_exceeded",
-        "{cap_hit}"
-    );
-    assert_eq!(cap_hit["attributes"]["decision"], "warn", "{cap_hit}");
-    assert_eq!(cap_hit["attributes"]["origin"], "interactive", "{cap_hit}");
-    assert_eq!(cap_hit["conversationId"], "desktop", "{cap_hit}");
-    api.send(
-        reqwest::Method::PATCH,
-        "/api/config",
-        json!({"limits": {"daily_usd_global": 100.0}}),
-    )
-    .await;
 
     let set = |engaged: bool| {
         api.send(
@@ -362,9 +271,7 @@ async fn run(home: &Path) -> Value {
         "epochId": epoch,
         "stablePrefix": {"digest": digest, "calls": stable.len()},
         "forcedChange": forced["attributes"],
-        "planEpochId": plan_epoch,
         "cacheMetrics": cache,
-        "capHit": cap_hit,
         "killSwitch": {"engaged": engaged[0], "released": released[0]},
     })
 }

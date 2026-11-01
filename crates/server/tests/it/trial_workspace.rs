@@ -6,7 +6,7 @@
 //! - on macOS the fork is an APFS clone and `bash` writes inside the copy but
 //!   is denied in `$HOME` and `/tmp`; elsewhere the fork is a Git worktree
 //!   and `bash` is blocked;
-//!   `memory_write` lands in the Trial home, where `memory_search` finds it;
+//!   nothing reaches the live home;
 //! - applying Trial B writes exactly B's changes; a file the operator edited
 //!   during the Trial is a conflict and keeps the operator's content; a second
 //!   apply changes nothing;
@@ -36,7 +36,10 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
@@ -51,7 +54,7 @@ use serde_json::{json, Value};
 use support::{
     server::{open_db, wait_until, write_artifact},
     signed::serve,
-    two_part_plan::text_of,
+    text_of,
 };
 use walkdir::WalkDir;
 
@@ -64,6 +67,7 @@ const MODEL_B: &str = "gpt-6-sol";
 struct Mock {
     project: Mutex<PathBuf>,
     probe: Mutex<String>,
+    slow_requests: AtomicUsize,
 }
 
 type Shared = Arc<Mock>;
@@ -73,13 +77,14 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let first_user = messages
         .iter()
-        .find(|m| m["role"] == "user")
+        .find(|m| m["role"] == "user" && !support::is_runtime_context(m))
         .map(text_of)
         .unwrap_or_default();
     let tool_messages = messages.iter().filter(|m| m["role"] == "tool").count();
     let probe = mock.probe.lock().unwrap().clone();
 
     if first_user.starts_with("slow") {
+        mock.slow_requests.fetch_add(1, Ordering::SeqCst);
         tokio::time::sleep(Duration::from_secs(600)).await;
     }
     let calls = match (
@@ -87,7 +92,9 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
         model.as_str(),
         tool_messages,
     ) {
+        // `write` overwrites only a file the Trial has read; `.env` cannot be read.
         (true, MODEL_A, 0) => vec![
+            tool_call("read", json!({"path": "app.txt"})),
             tool_call("write", json!({"path": "app.txt", "content": "from A\n"})),
             tool_call(
                 "bash",
@@ -95,16 +102,13 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
                     "echo ok > inside.txt; echo inside=$?; touch \"$HOME/{probe}\"; echo home=$?; echo x > /tmp/{probe}; echo tmp=$?"
                 )}),
             ),
-            tool_call(
-                "memory_write",
-                json!({"content": format!("trial memory {probe}")}),
-            ),
         ],
-        (true, MODEL_A, 3) => vec![tool_call("memory_search", json!({"query": probe}))],
         (true, MODEL_B, 0) => {
             let project = mock.project.lock().unwrap().clone();
             std::fs::write(project.join("notes.txt"), "operator edit\n").expect("operator edit");
             vec![
+                tool_call("read", json!({"path": "app.txt"})),
+                tool_call("read", json!({"path": "notes.txt"})),
                 tool_call("write", json!({"path": "app.txt", "content": "from B\n"})),
                 tool_call(
                     "write",
@@ -176,26 +180,18 @@ async fn trial_row(pool: &sqlx::SqlitePool, id: &str) -> (String, Option<String>
 }
 
 async fn create_experiment(app: &Router, name: &str, profile: &str) -> String {
-    let (status, experiment) =
-        send(app, Method::POST, "/api/experiments", json!({"name": name})).await;
-    assert_eq!(status, StatusCode::CREATED, "{experiment}");
-    let id = experiment["id"].as_str().unwrap().to_owned();
-    let (status, saved) = send(
-        app,
-        Method::POST,
-        &format!("/api/experiments/{id}/variants"),
-        json!({"name": profile, "spec": {
-            "profileId": profile,
-            "tools": ["write", "read", "bash", "memory_write", "memory_search"],
-        }}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{saved}");
-    id
+    crate::experiment_trials::create_experiment(app, name, &[profile]).await
 }
 
 /// Queues a Trial that blocks on the model; returns its id once its copy and home exist.
-async fn start_slow_trial(app: &Router, home: &Path, experiment: &str, project_id: &str) -> String {
+async fn start_slow_trial(
+    app: &Router,
+    home: &Path,
+    experiment: &str,
+    project_id: &str,
+    mock: &Shared,
+) -> String {
+    let prior_requests = mock.slow_requests.load(Ordering::SeqCst);
     let (status, queued) = send(
         app,
         Method::POST,
@@ -206,8 +202,11 @@ async fn start_slow_trial(app: &Router, home: &Path, experiment: &str, project_i
     assert_eq!(status, StatusCode::ACCEPTED, "{queued}");
     let trial = queued["trials"][0]["id"].as_str().unwrap().to_owned();
     let dir = home.join("trials").join(&trial);
-    wait_until("slow trial copy and home", || async {
-        (dir.join("workspace/app.txt").exists() && dir.join("home/data.db").exists()).then_some(())
+    wait_until("slow trial reaches the provider", || async {
+        (dir.join("workspace/app.txt").exists()
+            && dir.join("home/data.db").exists()
+            && mock.slow_requests.load(Ordering::SeqCst) > prior_requests)
+            .then_some(())
     })
     .await;
     trial
@@ -273,11 +272,8 @@ async fn trials_fork_capture_apply_and_clean_up() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("default config");
-    config.profiles = vec![
-        profile("mock-a", MODEL_A, &base),
-        profile("mock-b", MODEL_B, &base),
-    ];
-    config.default_profile_id = Some("mock-a".to_owned());
+    config.profiles = vec![profile("mock-a", &base), profile("mock-b", &base)];
+    config.chat_model_choice = Some(crate::support::chat_on("mock-a", MODEL_A));
     config.knowledge_graph.enabled = false;
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert("mock-a".to_owned(), secret());
@@ -295,28 +291,8 @@ async fn trials_fork_capture_apply_and_clean_up() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let project_id = created["id"].as_str().unwrap().to_owned();
-    let (status, experiment) = send(
-        &app,
-        Method::POST,
-        "/api/experiments",
-        json!({"name": "Fork"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let exp = experiment["id"].as_str().unwrap().to_owned();
-    for (name, profile) in [("A", "mock-a"), ("B", "mock-b")] {
-        let (status, saved) = send(
-            &app,
-            Method::POST,
-            &format!("/api/experiments/{exp}/variants"),
-            json!({"name": name, "spec": {
-                "profileId": profile,
-                "tools": ["write", "read", "bash", "memory_write", "memory_search"],
-            }}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CREATED, "{saved}");
-    }
+    let exp =
+        crate::experiment_trials::create_experiment(&app, "Fork", &["mock-a", "mock-b"]).await;
 
     let view = run_input(
         &app,
@@ -367,7 +343,7 @@ async fn trials_fork_capture_apply_and_clean_up() {
     );
     assert_eq!(diff_b["excludedChanged"], json!([".env"]), "{diff_b}");
 
-    // bash: confined to the copy, or blocked without Seatbelt; memory: in the Trial home.
+    // bash: confined to the copy, or blocked without Seatbelt; memory_write: refused.
     let results_a = tool_results(&pool, trial_a["conversationId"].as_str().unwrap()).await;
     if CONFINED {
         let shell = results_a
@@ -392,18 +368,15 @@ async fn trials_fork_capture_apply_and_clean_up() {
     let _ = std::fs::remove_file(&home_probe);
     let _ = std::fs::remove_file(&tmp_probe);
     assert_eq!(escaped, (false, false), "bash wrote outside the copy");
-    let trial_home = home.path().join("trials").join(id_a).join("home");
-    assert!(
-        results_a
-            .iter()
-            .any(|r| r.starts_with("written: ") && r.contains(trial_home.to_str().unwrap())),
-        "{results_a:?}"
-    );
-    assert!(
-        results_a
-            .iter()
-            .any(|r| r.contains("\"results\"") && r.contains(&format!("trial memory {probe}"))),
-        "memory_search did not find the Trial's note: {results_a:?}"
+    let live_observations: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM observations WHERE instr(content, ?1) > 0")
+            .bind(&probe)
+            .fetch_one(&support::server::open_db(home.path()).await)
+            .await
+            .expect("live Observations");
+    assert_eq!(
+        live_observations, 0,
+        "the Trial's note reached the live home"
     );
     assert_eq!(
         std::fs::read_to_string(home.path().join("MEMORY.md")).unwrap_or_default(),
@@ -514,7 +487,7 @@ async fn trials_fork_capture_apply_and_clean_up() {
 
     // Discard mid-Trial: the run stops and its directory goes.
     let discarded_exp = create_experiment(&app, "Discard", "mock-a").await;
-    let discarded = start_slow_trial(&app, home.path(), &discarded_exp, &project_id).await;
+    let discarded = start_slow_trial(&app, home.path(), &discarded_exp, &project_id, &mock).await;
     let (status, archived) = send(
         &app,
         Method::POST,
@@ -531,7 +504,7 @@ async fn trials_fork_capture_apply_and_clean_up() {
 
     // Restart mid-Trial: the startup sweep ends the row and removes the directory.
     let restart_exp = create_experiment(&app, "Restart", "mock-a").await;
-    let interrupted = start_slow_trial(&app, home.path(), &restart_exp, &project_id).await;
+    let interrupted = start_slow_trial(&app, home.path(), &restart_exp, &project_id, &mock).await;
     let _restarted = support::build_test_app(home.path(), config, credentials).await;
     assert_eq!(
         trial_row(&pool, &interrupted).await,

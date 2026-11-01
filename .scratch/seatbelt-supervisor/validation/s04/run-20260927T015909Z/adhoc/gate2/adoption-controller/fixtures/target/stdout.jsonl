@@ -1,7 +1,0 @@
-{"event":"ready","pid":18846,"role":"steady-worker-0","touched_bytes":0,"resident_size":1015808}
-{"event":"ready","pid":18847,"role":"steady-worker-1","touched_bytes":0,"resident_size":1032192}
-{"event":"ready","pid":18848,"role":"detached-writer","touched_bytes":0,"resident_size":950272}
-{"event":"ready","pid":18849,"role":"steady-worker-2","touched_bytes":0,"resident_size":1015808}
-{"event":"ready","pid":18844,"role":"steady","touched_bytes":0,"resident_size":1392640}
-{"event":"ready","pid":18850,"role":"steady-worker-3","touched_bytes":0,"resident_size":1032192}
-{"event":"ready","pid":18851,"role":"steady-worker-4","touched_bytes":0,"resident_size":1015808}

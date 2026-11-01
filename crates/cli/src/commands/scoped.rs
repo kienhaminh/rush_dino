@@ -20,13 +20,37 @@ const TASK_STATE_ENV: &str = "RUSHDINO_TASK_STATE_DIR";
 
 const RESERVED_FLAGS: [&str; 4] = ["args-file", "request-id", "task-id", "json"];
 
-/// True when `word` is a scope with documented commands.
-pub fn handles(word: &str) -> bool {
-    Catalog::compiled()
+/// True when the arguments name a documented command, or a scope no other command owns.
+/// `rushdino project` and `rushdino agent` are shared: their catalog actions (`project list`,
+/// `project get`, `project folder ...`, `agent run`) run here, and the rest go to the CLI's own
+/// `project` and `agent` commands.
+pub fn handles(args: &[String]) -> bool {
+    let Some(word) = args.get(1) else {
+        return false;
+    };
+    let catalog = Catalog::compiled();
+    let in_scope: Vec<&CommandContract> = catalog
         .commands
         .iter()
-        .any(|contract| contract.scope == word)
+        .filter(|contract| &contract.scope == word)
+        .collect();
+    if in_scope.is_empty() {
+        return false;
+    }
+    if !SHARED_SCOPES.contains(&word.as_str()) {
+        return true;
+    }
+    let words: Vec<&str> = args[2..]
+        .iter()
+        .map(String::as_str)
+        .take_while(|a| !a.starts_with('-'))
+        .collect();
+    let id = format!("{word}.{}", words.join("."));
+    in_scope.iter().any(|contract| contract.id == id)
 }
+
+/// Scopes that also name a domain command of the CLI.
+const SHARED_SCOPES: [&str; 2] = ["project", "agent"];
 
 pub async fn run(args: Vec<String>) -> i32 {
     let catalog = Catalog::compiled();
@@ -250,7 +274,7 @@ async fn send(
         }
     };
     let body = serde_json::to_vec(request).expect("request serializes");
-    match client.post_raw(route, body).await {
+    match client.send(reqwest::Method::POST, route, Some(body)).await {
         Err(error) => failure(CommandError::new(
             ErrorCode::TransportUnavailable,
             format!("outcome unknown: {error}"),

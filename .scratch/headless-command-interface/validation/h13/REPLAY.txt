@@ -1,1 +1,0 @@
-cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test script_worker -- --nocapture

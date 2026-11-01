@@ -1,0 +1,250 @@
+import { cloneElement, type ReactElement, type ReactNode } from "react";
+import { CommandIcon } from "lucide-react";
+import { Link } from "react-router-dom";
+import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+
+export type RailItem = {
+  to: string;
+  label: string;
+  icon: QuietIconName;
+  active: boolean;
+};
+
+/** One icon in the rail, named by a tooltip on its right. */
+function RailButton({
+  label,
+  hint = label,
+  render,
+  children,
+  active = false,
+  className,
+}: {
+  label: string;
+  hint?: ReactNode;
+  render: ReactElement<{ className?: string }>;
+  children: ReactNode;
+  active?: boolean;
+  className?: string;
+}) {
+  const trigger = cloneElement(render, {
+    className: buttonVariants({
+      variant: active ? "secondary" : "ghost",
+      size: "icon-lg",
+      className,
+    }),
+  });
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={trigger}>{children}</TooltipTrigger>
+      <TooltipContent side="right" sideOffset={6}>
+        {hint}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * The always-visible icon rail on desktop, topped by the RushDino logo. The
+ * sidebar belongs to the pages that have one (Projects, Settings): hovering
+ * Projects peeks at it, and `SidebarToggle` pins it open beside the rail.
+ */
+export function WorkspaceRail({
+  open,
+  onPeek,
+  onSearch,
+  homeActive,
+  projectsActive,
+  items,
+  settingsActive,
+  connection,
+}: {
+  /** Whether the sidebar is pinned open. */
+  open: boolean;
+  onPeek: (show: boolean) => void;
+  onSearch: () => void;
+  homeActive: boolean;
+  projectsActive: boolean;
+  items: RailItem[];
+  settingsActive: boolean;
+  connection: "connecting" | "connected" | "offline";
+}) {
+  const peek = (show: boolean) => {
+    if (!open) onPeek(show);
+  };
+  return (
+    <nav className="workspace-rail" aria-label="Workspace shortcuts">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Link
+              to="/chat"
+              className={buttonVariants({
+                variant: "ghost",
+                size: "icon-lg",
+                className: "mb-1",
+              })}
+              aria-label="RushDino home"
+              aria-current={homeActive ? "page" : undefined}
+            />
+          }
+        >
+          <img className="size-5" src="/app-icon.png" alt="" />
+        </TooltipTrigger>
+        <TooltipContent side="right" sideOffset={6}>
+          RushDino home
+        </TooltipContent>
+      </Tooltip>
+      <RailButton
+        label="Home"
+        active={homeActive}
+        render={
+          <Link
+            to="/chat"
+            aria-label="Home"
+            aria-current={homeActive ? "page" : undefined}
+          />
+        }
+      >
+        <QuietIcon name="home" />
+      </RailButton>
+      <RailButton
+        label="Projects"
+        active={projectsActive}
+        render={
+          <Link
+            to="/projects"
+            aria-label="Projects"
+            aria-current={projectsActive ? "page" : undefined}
+            onMouseOver={() => peek(true)}
+            onMouseOut={() => peek(false)}
+          />
+        }
+      >
+        <QuietIcon name="folder" />
+      </RailButton>
+      <RailButton
+        label="Search workspace"
+        hint={
+          <>
+            Search
+            <kbd
+              data-slot="kbd"
+              className="inline-flex items-center gap-0.5 font-sans text-[11px] leading-none"
+              aria-label="Command K"
+            >
+              <CommandIcon
+                className="size-3"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <span>K</span>
+            </kbd>
+          </>
+        }
+        render={
+          <button
+            type="button"
+            aria-label="Search workspace"
+            onClick={onSearch}
+          />
+        }
+      >
+        <QuietIcon name="search" />
+      </RailButton>
+      <Separator
+        orientation="vertical"
+        className="my-1 h-4 w-px shrink-0"
+        aria-hidden="true"
+      />
+      {items.map((item) => (
+        <RailButton
+          key={item.to}
+          label={item.label}
+          render={
+            <Link
+              to={item.to}
+              aria-label={item.label}
+              aria-current={item.active ? "page" : undefined}
+            />
+          }
+        >
+          <QuietIcon name={item.icon} />
+        </RailButton>
+      ))}
+      <RailButton
+        label="Settings"
+        active={settingsActive}
+        className="relative mt-auto"
+        hint={`Settings · ${connection === "connected" ? "Connected" : connection === "offline" ? "Offline" : "Connecting"}`}
+        render={
+          <Link
+            to="/settings"
+            aria-label="Settings"
+            aria-current={settingsActive ? "page" : undefined}
+          />
+        }
+      >
+        <QuietIcon name="settings" />
+        <span
+          className="workspace-rail-status"
+          data-connection={connection}
+          aria-hidden="true"
+        />
+      </RailButton>
+    </nav>
+  );
+}
+
+/** Pins the sidebar open or hides it; shown only on pages with a sidebar. */
+export function SidebarToggle({
+  open,
+  onToggle,
+}: {
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const label = open ? "Hide sidebar" : "Show sidebar";
+  return (
+    <Tooltip>
+      <div className="workspace-sidebar-toggle">
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-lg"
+              aria-label={label}
+              aria-expanded={open}
+              onClick={onToggle}
+            />
+          }
+        >
+          <QuietIcon name="side" />
+        </TooltipTrigger>
+        <TooltipContent side="bottom" sideOffset={6}>
+          {label}
+          <kbd
+            data-slot="kbd"
+            className="inline-flex items-center gap-0.5 font-sans text-[11px] leading-none"
+            aria-label="Command B"
+          >
+            <CommandIcon
+              className="size-3"
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+            <span>B</span>
+          </kbd>
+        </TooltipContent>
+      </div>
+    </Tooltip>
+  );
+}

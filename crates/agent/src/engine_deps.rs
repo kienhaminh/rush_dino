@@ -3,9 +3,8 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use rushdino_common::{jev::JevClient, Result};
+use rushdino_common::{jev::JevClient, service_usage::ServiceUsageStore, Result};
 use rushdino_providers::Provider;
-use rushdino_security::guardrail::pipeline::GuardrailPipeline;
 use sqlx::SqlitePool;
 
 use crate::{
@@ -14,6 +13,7 @@ use crate::{
     agent_task_memory::AgentTaskMemory,
     conversation::ConversationManager,
     cron_manager::CronManager,
+    danger::Guard,
     engine::AgentConfig,
     knowledge_graph::KnowledgeGraphAccess,
     memory::MemoryManager,
@@ -22,32 +22,12 @@ use crate::{
     system_broker::SharedSystemBroker,
     tool_registry::{SessionToolContext, ToolRegistry},
     tools::{
-        agent_inbox::AgentInboxTool,
-        agent_turn::AgentTurnCtx,
-        bash::ShellExecTool,
-        coding_agent::CodingAgentTool,
-        command::{CommandTaskGate, CommandTool},
-        conversation_history::ConversationHistoryTool,
-        cron_tools::{cron_list_tool, cron_manage_tool},
-        delegate_to_agent::DelegateToAgentTool,
-        file_edit::FileEditTool,
-        file_read::FileReadTool,
-        file_write::FileWriteTool,
-        glob_search::GlobSearchTool,
-        grep_search::GrepSearchTool,
-        image::ImageTool,
-        knowledge_graph::KnowledgeGraphTool,
-        library_guard::LibraryGuard,
-        library_search::LibrarySearchTool,
-        memory_search::MemorySearchTool,
-        memory_write::MemoryWriteTool,
-        plan::PlanTool,
-        present_message::PresentMessageTool,
-        request_user_input::RequestUserInputTool,
-        session_tools::{SessionManageTool, SessionSendTool},
-        spawn_agent::SpawnAgentTool,
-        spec::SpecTool,
-        web_fetch::WebFetchTool,
+        agent_turn::AgentTurnCtx, bash::ShellExecTool, command_task_gate::CommandTaskGate,
+        danger_gate::DangerGate, delegate_to_agent::DelegateToAgentTool, file_edit::FileEditTool,
+        file_read::FileReadTool, file_write::FileWriteTool, glob_search::GlobSearchTool,
+        grep_search::GrepSearchTool, library_guard::LibraryGuard,
+        present_message::PresentMessageTool, request_user_input::RequestUserInputTool,
+        skill_load::SkillLoadTool, skill_search::SkillSearchTool, web_fetch::WebFetchTool,
         web_search::WebSearchTool,
     },
     tracing::{ModelIdentity, SpanOpener, TraceStore},
@@ -59,21 +39,23 @@ pub struct EngineBuildInput {
     pub pool: Arc<SqlitePool>,
     pub home_dir: PathBuf,
     pub brave_api_key: Option<String>,
+    pub brave_search_endpoint: String,
+    /// Hosts `web_search` may reach even when they resolve to private addresses.
+    pub allowed_external_hosts: Vec<String>,
     pub gemini_api_key: Option<String>,
     pub config: AgentConfig,
     pub runtime: Arc<AgentRuntime>,
     pub system_broker: SharedSystemBroker,
     pub knowledge_graph: Option<Arc<dyn KnowledgeGraphAccess>>,
     pub jev: Option<Arc<JevClient>>,
-    // TODO(Task 10): wire guardrail pipeline to web tools for network policy enforcement.
-    pub guardrail_pipeline: Option<Arc<GuardrailPipeline>>,
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
     pub tracing_config: rushdino_common::config::TracingConfig,
     pub trace_secrets: Vec<String>,
-    pub spend: Arc<crate::spend::SpendLedger>,
     pub safety: Arc<crate::safety::Safety>,
-    pub prompt_config: rushdino_common::config::PromptConfig,
     pub capabilities: rushdino_common::config::CapabilitiesConfig,
+    pub background: Option<Arc<dyn crate::background_model::BackgroundProviderSource>>,
+    /// The server's background processes; they outlive the engine (ADR 0060).
+    pub background_processes: Arc<crate::background_processes::BackgroundProcesses>,
 }
 
 pub struct EngineDeps {
@@ -84,7 +66,7 @@ pub struct EngineDeps {
     pub skill_manager: Arc<SkillManager>,
     pub agent_manager: Arc<AgentManager>,
     pub cron_manager: Arc<CronManager>,
-    pub plan_broker: SharedSystemBroker,
+    pub workflow_broker: SharedSystemBroker,
     pub task_memory: Arc<AgentTaskMemory>,
     pub message_store: Arc<AgentMessageStore>,
     pub session_ctx: Arc<SessionToolContext>,
@@ -95,6 +77,11 @@ pub struct EngineDeps {
     pub tracer: Arc<TraceStore>,
     pub spans: SpanOpener,
     pub turn_ctx: AgentTurnCtx,
+    pub project_team: Arc<crate::project_team::ProjectTeam>,
+    pub project_requests: Arc<crate::project_requests::ProjectRequests>,
+    pub studio_actions: Arc<crate::studios::actions::StudioActionGate>,
+    pub images: Arc<crate::images::ImageGenerator>,
+    pub(crate) process_launcher: Arc<crate::engine_background_processes::ProcessLauncher>,
 }
 
 pub fn build_engine_deps(
@@ -106,25 +93,37 @@ pub fn build_engine_deps(
         pool,
         home_dir,
         brave_api_key,
+        brave_search_endpoint,
+        allowed_external_hosts,
         gemini_api_key,
         config,
-        runtime: _,
+        runtime,
         system_broker,
-        knowledge_graph,
+        knowledge_graph: _,
         jev,
-        guardrail_pipeline: _guardrail_pipeline,
         broadcast_tx,
         tracing_config,
         trace_secrets,
-        spend: _,
         safety,
-        prompt_config,
         capabilities,
+        background: _,
+        background_processes,
     } = input;
-    let epochs = Arc::new(crate::epoch::EpochStore::new(
+    let usage_store = Arc::new(ServiceUsageStore::new(pool.clone()));
+    let jev = jev.map(|client| Arc::new((*client).clone().with_usage_store(usage_store.clone())));
+    let epochs = Arc::new(crate::epoch::EpochStore::new(pool.clone()));
+    let tool_metrics = Arc::new(crate::tool_call_metrics::ToolCallMetricsStore::new(
         pool.clone(),
-        crate::epoch::parse_window(&prompt_config.epoch_window),
+        jev.clone().filter(|_| config.tool_evaluation),
+        trace_secrets.clone(),
     ));
+    let guard = Guard::new(
+        system_broker.clone(),
+        jev.clone(),
+        trace_secrets.clone(),
+        home_dir.clone(),
+        crate::seatbelt::shell_fence().is_some(),
+    );
     let tracer = TraceStore::new(
         pool.clone(),
         trace_secrets,
@@ -137,8 +136,9 @@ pub fn build_engine_deps(
         SkillManager::new(home_dir.join("skills")).with_disabled(capabilities.disabled_skills),
     );
     let cron_manager = Arc::new(CronManager::new(pool.clone()));
+    let studio_actions = Arc::new(crate::studios::actions::StudioActionGate::default());
     let task_memory = Arc::new(AgentTaskMemory::new(home_dir.clone()));
-    let message_notify = Arc::new(tokio::sync::Notify::new());
+    let message_notify = runtime.inbox_notify();
     let message_store = Arc::new(AgentMessageStore::with_notify(
         pool.clone(),
         message_notify.clone(),
@@ -149,16 +149,32 @@ pub fn build_engine_deps(
     // ConversationManager is constructed before the cyclic closure because
     // DelegateToAgentTool needs it to create isolated sub-conversations.
     let conversation = Arc::new(ConversationManager::new(pool.clone()));
+    let project_team = Arc::new(crate::project_team::ProjectTeam::new(
+        pool.clone(),
+        agent_manager.clone(),
+    ));
+    let project_requests = Arc::new(crate::project_requests::ProjectRequests {
+        pool: pool.clone(),
+        pinned_instructions_max_chars: config.pinned_instructions_max_chars,
+        team: project_team.clone(),
+        runtime,
+        conversation: conversation.clone(),
+        notify: message_notify.clone(),
+        broadcast: broadcast_tx.clone(),
+        provider: provider.label().to_owned(),
+        model: provider.model().to_owned(),
+        model_selection: config.model_selection,
+        agents: agent_manager.clone(),
+        safety: safety.clone(),
+        jev: jev.clone(),
+    });
 
     // Clone all variables needed inside Arc::new_cyclic closures before they
     // capture them. The closures are SYNC so all construction inside must be sync.
-    let agent_manager_c2 = agent_manager.clone();
-    let memory_c = memory.clone();
     let home_c = home_dir.clone();
     let brave_c = brave_api_key.clone();
     let system_broker_c = system_broker.clone();
-    let graph_c = knowledge_graph.clone();
-    let jev_c = jev.clone();
+    let usage_c = usage_store.clone();
     let pool_c = pool.clone();
     let library = Arc::new(crate::library::Library::new(
         (*pool).clone(),
@@ -166,29 +182,38 @@ pub fn build_engine_deps(
         jev.clone(),
     ));
     let tool_timeout = config.tool_timeout_secs;
+    let images = Arc::new(
+        crate::images::ImageGenerator::new(gemini_api_key, home_dir.join("documents/images"))
+            .with_image_broker(system_broker.clone())
+            .with_usage_store(usage_store.clone()),
+    );
 
     // First Arc::new_cyclic builds the ToolRegistry. DelegateToAgentTool is
     // NOT registered here because it also needs Weak<SessionToolContext>, which
     // is only available in the second Arc::new_cyclic below. It is registered
-    // there alongside SessionSendTool.
-    let registry = Arc::new_cyclic(|_weak_registry| {
-        let shell_exec = ShellExecTool::new(tool_timeout, system_broker_c.clone());
+    // there.
+    let file_states = Arc::new(crate::file_state::FileStateStore::default());
+    let registry = Arc::new_cyclic(|_| {
+        let shell_exec = DangerGate::wrap(
+            ShellExecTool::new(
+                tool_timeout,
+                system_broker_c.clone(),
+                home_c.clone(),
+                library.clone(),
+            ),
+            guard.clone(),
+        );
 
         let r = ToolRegistry::new();
         // Build WebSearchTool.
-        let web_search = WebSearchTool::new(
-            "https://api.search.brave.com/res/v1/web/search".to_owned(),
-            brave_c,
-        );
+        let web_search = WebSearchTool::new(brave_search_endpoint.clone(), brave_c)
+            .with_allowed_hosts(allowed_external_hosts.clone())
+            .with_usage_store(usage_c.clone());
         r.register(web_search);
-        r.register(ImageTool::new(
-            gemini_api_key,
-            home_c.join("documents/images"),
-        ));
         let broker = &system_broker_c;
         r.register(CommandTaskGate::wrap(
             LibraryGuard::wrap(
-                FileReadTool::new(home_c.clone()),
+                FileReadTool::new(home_c.clone(), file_states.clone()),
                 library.clone(),
                 home_c.clone(),
             ),
@@ -196,7 +221,7 @@ pub fn build_engine_deps(
         ));
         r.register(CommandTaskGate::wrap(
             LibraryGuard::wrap(
-                FileWriteTool::new(home_c.clone()).with_broker(broker.clone()),
+                FileWriteTool::new(home_c.clone(), file_states.clone()),
                 library.clone(),
                 home_c.clone(),
             ),
@@ -204,7 +229,7 @@ pub fn build_engine_deps(
         ));
         r.register(CommandTaskGate::wrap(
             LibraryGuard::wrap(
-                FileEditTool::new(home_c.clone()).with_broker(broker.clone()),
+                FileEditTool::new(home_c.clone(), file_states.clone()),
                 library.clone(),
                 home_c.clone(),
             ),
@@ -227,42 +252,22 @@ pub fn build_engine_deps(
             broker.clone(),
         ));
         r.register(shell_exec);
-        r.register(PresentMessageTool::new());
+        r.register(PresentMessageTool::with_pool(pool_c.clone()));
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
-        r.register(LibrarySearchTool::new(library.clone()));
-        r.register(SpecTool::new(Arc::new(crate::specs::SpecStore::new(
-            (*pool_c).clone(),
-            home_c.clone(),
-        ))));
-        r.register(MemorySearchTool::new(memory_c.clone(), jev_c));
-        r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
-        r.register(PlanTool::new(system_broker_c.clone()));
-        r.register(CodingAgentTool::new(system_broker_c.clone()));
-        r.register(CommandTool::new(system_broker_c.clone()));
-        if let Some(graph) = graph_c {
-            r.register(KnowledgeGraphTool::new(graph));
-        }
-        r.register(SpawnAgentTool::new(agent_manager_c2));
+        r.register(SkillSearchTool::new(skills.clone()));
+        r.register(SkillLoadTool::new(skills.clone()));
         r
     });
 
     // Build WebFetchTool, attaching the provider.
     let web_fetch = WebFetchTool::new().with_provider(provider.clone());
     registry.register(web_fetch);
-    registry.register(ConversationHistoryTool::new(pool.clone()));
-    registry.register(SessionManageTool::new(conversation.clone()));
-    registry.register(cron_list_tool(cron_manager.clone()));
-
-    // Inter-agent messaging tool.
-    registry.register(AgentInboxTool::new(
-        message_store.clone(),
-        agent_manager.clone(),
-    ));
+    let session_hook: Arc<dyn crate::session_hook::ToolSessionHook> =
+        Arc::new(crate::session_hook::RuntimeSessionHook::new(pool.clone()));
 
     // Build SessionToolContext with Arc::new_cyclic so that tools which need a
-    // Weak<SessionToolContext> back-reference (SessionSendTool,
-    // DelegateToAgentTool, cron_manage_tool) can be registered/constructed inside the
-    // closure without a retain cycle:
+    // Weak<SessionToolContext> back-reference (DelegateToAgentTool) can be
+    // registered/constructed inside the closure without a retain cycle:
     //   SessionToolContext.pool → Arc<Tool> → Weak<SessionToolContext>
     let mut turn_out = None;
     let session_ctx = Arc::new_cyclic(|weak: &Weak<SessionToolContext>| {
@@ -278,33 +283,39 @@ pub fn build_engine_deps(
             epochs: epochs.clone(),
             spans: spans.clone(),
         };
-        turn_out = Some(turn_ctx.clone());
-        registry.register(SessionSendTool::new(turn_ctx.clone()));
+        turn_out = Some(turn_ctx);
         // DelegateToAgentTool needs both Weak<ToolRegistry> and Weak<SessionToolContext>.
         // Registered here (inside session_ctx's Arc::new_cyclic) so that `weak` is the
         // live back-reference rather than the permanently-dead Weak::new() sentinel that
         // was previously used when the tool was registered in the registry closure.
         registry.register(DelegateToAgentTool {
+            project_team: project_team.clone(),
             agent_manager: agent_manager.clone(),
             provider: provider.clone(),
             config: config.clone(),
             registry: Arc::downgrade(&registry),
             session_ctx: weak.clone(),
+            skill_manager: skills.clone(),
             task_memory: task_memory.clone(),
             conversation: conversation.clone(),
             home_dir: home_dir.clone(),
             safety: safety.clone(),
             epochs: epochs.clone(),
+            session_hook: Some(session_hook.clone()),
         });
-        registry.register(cron_manage_tool(
-            cron_manager.clone(),
-            turn_ctx,
-            system_broker.clone(),
-        ));
         registry.set_disabled(capabilities.disabled_tools);
         SessionToolContext::with_external(registry.enabled_tools(), registry.clone())
+            .with_tool_metrics(tool_metrics.clone())
     });
 
+    let process_launcher = Arc::new(crate::engine_background_processes::ProcessLauncher {
+        processes: background_processes,
+        guard,
+        library,
+        broker: system_broker.clone(),
+        home: home_dir.clone(),
+        safety,
+    });
     Ok(EngineDeps {
         pool: pool.clone(),
         conversation,
@@ -314,7 +325,7 @@ pub fn build_engine_deps(
         agent_manager,
         message_store,
         cron_manager,
-        plan_broker: system_broker,
+        workflow_broker: system_broker,
         task_memory,
         session_ctx,
         home_dir,
@@ -324,5 +335,10 @@ pub fn build_engine_deps(
         tracer,
         spans,
         turn_ctx: turn_out.expect("session context built"),
+        project_team,
+        project_requests,
+        studio_actions,
+        images,
+        process_launcher,
     })
 }

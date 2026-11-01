@@ -1,6 +1,0 @@
-{"event":"ready","helper":"native","pid":39332,"sup_gen":2,"t":1790481348.325624}
-{"error":"stale-generation","event":"rejected","t":1790481348.376879,"type":"probe"}
-{"error":"stale-generation","event":"rejected","t":1790481348.410127,"type":"status"}
-{"error":"stale-generation","event":"rejected","t":1790481349.370047,"type":"heartbeat"}
-{"error":"stale-generation","event":"rejected","t":1790481351.402298,"type":"heartbeat"}
-{"error":"stale-generation","event":"rejected","t":1790481353.41336,"type":"heartbeat"}

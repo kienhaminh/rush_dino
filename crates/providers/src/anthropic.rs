@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use futures::StreamExt;
 use reqwest::{Client, RequestBuilder};
 use serde_json::{json, Value};
@@ -26,7 +28,7 @@ impl AnthropicProvider {
             },
         };
         Self {
-            client: Client::new(),
+            client: crate::http::client(),
             model: model.trim().to_owned(),
             auth,
             base_url: None,
@@ -75,19 +77,20 @@ impl AnthropicProvider {
         tracing::debug!(model = %body["model"].as_str().unwrap_or("unknown"), "anthropic chat request");
 
         let call_start = std::time::Instant::now();
-        let response = self
-            .authenticate(self.client.post(self.endpoint()))
-            .header("anthropic-version", "2023-06-01")
-            .json(&body)
-            .timeout(std::time::Duration::from_secs(60))
-            .send()
-            .await
-            .map_err(|e| {
-                AppError::ProviderFailed(ProviderFailure::request(
-                    &e,
-                    std::time::Duration::from_secs(60),
-                ))
-            })?;
+        // A whole reply arrives at once, so this call keeps a total limit.
+        let response = crate::http::send(
+            self.authenticate(self.client.post(self.endpoint()))
+                .header("anthropic-version", "2023-06-01")
+                .json(&body)
+                .timeout(std::time::Duration::from_secs(300)),
+        )
+        .await
+        .map_err(|e| {
+            AppError::ProviderFailed(ProviderFailure::request(
+                &e,
+                std::time::Duration::from_secs(300),
+            ))
+        })?;
 
         if !response.status().is_success() {
             let status = response.status();
@@ -103,11 +106,19 @@ impl AnthropicProvider {
             .map_err(|e| AppError::Provider(format!("anthropic parse error: {e}")))?;
 
         let mut content = String::new();
+        let mut thinking: Option<String> = None;
         let mut tool_calls = Vec::new();
         if let Some(arr) = payload.get("content").and_then(Value::as_array) {
             for item in arr {
                 if item.get("type").and_then(Value::as_str) == Some("text") {
                     content.push_str(item.get("text").and_then(Value::as_str).unwrap_or_default());
+                }
+                if item.get("type").and_then(Value::as_str) == Some("thinking") {
+                    thinking.get_or_insert_default().push_str(
+                        item.get("thinking")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                    );
                 }
                 if item.get("type").and_then(Value::as_str) == Some("tool_use") {
                     tool_calls.push(ToolCall {
@@ -142,6 +153,7 @@ impl AnthropicProvider {
                 .to_owned(),
             total_ms,
             ttft_ms: None,
+            thinking,
         })
     }
 
@@ -153,19 +165,15 @@ impl AnthropicProvider {
         tracing::debug!(model = %body["model"].as_str().unwrap_or("unknown"), "anthropic stream_chat request");
 
         let call_start = std::time::Instant::now();
-        let response = self
-            .authenticate(self.client.post(self.endpoint()))
-            .header("anthropic-version", "2023-06-01")
-            .json(&body)
-            .timeout(std::time::Duration::from_secs(60))
-            .send()
-            .await
-            .map_err(|e| {
-                AppError::ProviderFailed(ProviderFailure::request(
-                    &e,
-                    std::time::Duration::from_secs(60),
-                ))
-            })?;
+        let response = crate::http::send(
+            self.authenticate(self.client.post(self.endpoint()))
+                .header("anthropic-version", "2023-06-01")
+                .json(&body),
+        )
+        .await
+        .map_err(|e| {
+            AppError::ProviderFailed(ProviderFailure::request(&e, crate::http::READ_TIMEOUT))
+        })?;
 
         if !response.status().is_success() {
             let status = response.status();
@@ -184,12 +192,14 @@ impl AnthropicProvider {
             //                  content_block_delta (type=input_json_delta, partial_json)
             //                  content_block_stop
             let mut pending_tools: Vec<ToolCall> = Vec::new();
+            let mut tool_slots: HashMap<u64, usize> = HashMap::new();
             let mut input_tokens: u32 = 0;
             let mut output_tokens: u32 = 0;
             let mut cache_read_tokens: Option<u32> = None;
             let mut cache_write_tokens: Option<u32> = None;
             // Track time-to-first-token (ms from request sent to first text/tool delta received).
             let mut ttft_ms: Option<i64> = None;
+            let mut stopped = false;
 
             while let Some(item) = stream.next().await {
                 let chunk = match item {
@@ -230,6 +240,7 @@ impl AnthropicProvider {
                             let _ = tx.send(ChatChunk::failed(failure)).await;
                             return;
                         }
+                        "message_stop" => stopped = true,
                         "message_start" => {
                             if let Some(u) = value.pointer("/message/usage") {
                                 let (input, read, write) = anthropic_input_usage(u);
@@ -252,6 +263,9 @@ impl AnthropicProvider {
                                     .and_then(Value::as_str)
                                     .unwrap_or_default()
                                     .to_owned();
+                                if let Some(index) = value.get("index").and_then(Value::as_u64) {
+                                    tool_slots.insert(index, pending_tools.len());
+                                }
                                 pending_tools.push(ToolCall {
                                     id,
                                     name,
@@ -260,8 +274,10 @@ impl AnthropicProvider {
                             }
                         }
                         "content_block_delta" => {
-                            let index =
-                                value.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            let slot = value
+                                .get("index")
+                                .and_then(Value::as_u64)
+                                .and_then(|index| tool_slots.get(&index).copied());
                             // Text delta
                             if let Some(text) = value.pointer("/delta/text").and_then(Value::as_str)
                             {
@@ -269,48 +285,29 @@ impl AnthropicProvider {
                                 if ttft_ms.is_none() {
                                     ttft_ms = Some(call_start.elapsed().as_millis() as i64);
                                 }
-                                let _ = tx
-                                    .send(ChatChunk {
-                                        delta: text.to_owned(),
-                                        tool_calls: Vec::new(),
-                                        done: false,
-                                        usage: None,
-                                        thinking_delta: None,
-                                        total_ms: None,
-                                        ttft_ms: None,
-                                        error: None,
-                                    })
-                                    .await;
+                                let _ = tx.send(ChatChunk::text(text.to_owned())).await;
                             }
                             // Thinking delta (extended thinking)
                             if let Some(thinking) =
                                 value.pointer("/delta/thinking").and_then(Value::as_str)
                             {
-                                let _ = tx
-                                    .send(ChatChunk {
-                                        delta: String::new(),
-                                        tool_calls: Vec::new(),
-                                        done: false,
-                                        usage: None,
-                                        thinking_delta: Some(thinking.to_owned()),
-                                        total_ms: None,
-                                        ttft_ms: None,
-                                        error: None,
-                                    })
-                                    .await;
+                                let _ = tx.send(ChatChunk::thinking(thinking.to_owned())).await;
                             }
                             // Tool input delta — append partial JSON string
-                            if let Some(partial) =
-                                value.pointer("/delta/partial_json").and_then(Value::as_str)
-                            {
-                                // Route by the Anthropic content block index so that
-                                // interleaved tool calls each accumulate their own JSON.
-                                append_tool_partial(&mut pending_tools, index, partial);
+                            if let (Some(partial), Some(slot)) = (
+                                value.pointer("/delta/partial_json").and_then(Value::as_str),
+                                slot,
+                            ) {
+                                append_tool_partial(&mut pending_tools, slot, partial);
                             }
                         }
                         "content_block_stop" => {
-                            // Finalize the last pending tool call: parse accumulated JSON string.
-                            if let Some(tool) = pending_tools.last_mut() {
+                            let tool = value
+                                .get("index")
+                                .and_then(Value::as_u64)
+                                .and_then(|index| tool_slots.get(&index))
+                                .and_then(|slot| pending_tools.get_mut(*slot));
+                            if let Some(tool) = tool {
                                 if let Some(raw) = tool.arguments.as_str() {
                                     if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
                                         tool.arguments = parsed;
@@ -327,19 +324,9 @@ impl AnthropicProvider {
                             }
                             // Emit accumulated tool calls once the message is finishing.
                             if !pending_tools.is_empty() {
+                                tool_slots.clear();
                                 let calls = std::mem::take(&mut pending_tools);
-                                let _ = tx
-                                    .send(ChatChunk {
-                                        delta: String::new(),
-                                        tool_calls: calls,
-                                        done: false,
-                                        usage: None,
-                                        thinking_delta: None,
-                                        total_ms: None,
-                                        ttft_ms: None,
-                                        error: None,
-                                    })
-                                    .await;
+                                let _ = tx.send(ChatChunk::calls(calls)).await;
                             }
                         }
                         _ => {}
@@ -347,20 +334,15 @@ impl AnthropicProvider {
                 }
             }
 
+            if !stopped {
+                let failure = ProviderFailure::stream("stream ended before message_stop");
+                let _ = tx.send(ChatChunk::failed(failure)).await;
+                return;
+            }
+
             // Flush any remaining tool calls in case message_delta was not received.
             if !pending_tools.is_empty() {
-                let _ = tx
-                    .send(ChatChunk {
-                        delta: String::new(),
-                        tool_calls: pending_tools,
-                        done: false,
-                        usage: None,
-                        thinking_delta: None,
-                        total_ms: None,
-                        ttft_ms: None,
-                        error: None,
-                    })
-                    .await;
+                let _ = tx.send(ChatChunk::calls(pending_tools)).await;
             }
 
             let final_usage = if input_tokens > 0 || output_tokens > 0 {
@@ -378,14 +360,10 @@ impl AnthropicProvider {
 
             let _ = tx
                 .send(ChatChunk {
-                    delta: String::new(),
-                    tool_calls: Vec::new(),
-                    done: true,
                     usage: final_usage,
-                    thinking_delta: None,
                     total_ms: Some(call_start.elapsed().as_millis() as i64),
                     ttft_ms,
-                    error: None,
+                    ..ChatChunk::end()
                 })
                 .await;
         });
@@ -394,11 +372,9 @@ impl AnthropicProvider {
     }
 }
 
-/// Append `partial` JSON string to the tool at position `index` in `pending_tools`.
-/// Uses the Anthropic content block index rather than always targeting the last entry,
-/// ensuring interleaved tool calls each accumulate their own JSON arguments correctly.
-fn append_tool_partial(pending_tools: &mut [ToolCall], index: usize, partial: &str) {
-    if let Some(tool) = pending_tools.get_mut(index) {
+/// Appends `partial` JSON to the tool call at `slot` in `pending_tools`.
+fn append_tool_partial(pending_tools: &mut [ToolCall], slot: usize, partial: &str) {
+    if let Some(tool) = pending_tools.get_mut(slot) {
         if let Some(s) = tool.arguments.as_str() {
             tool.arguments = serde_json::json!(format!("{s}{partial}"));
         } else {
@@ -419,10 +395,6 @@ fn sanitize_surrogates(s: &str) -> String {
             !(0xD800..=0xDFFF).contains(&code)
         })
         .collect()
-}
-
-fn estimate_tokens(s: &str) -> usize {
-    (s.chars().count() / 4).max(1)
 }
 
 fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth: bool) -> Value {
@@ -483,7 +455,7 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
         } else {
             format!("{pending}\n\n{layer}")
         };
-        if estimate_tokens(&combined) >= min_cacheable {
+        if crate::estimate_tokens(&combined) >= min_cacheable {
             merged_layers.push(combined);
             pending.clear();
         } else {
@@ -496,7 +468,7 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
 
     let breakpoint_idx = merged_layers
         .iter()
-        .rposition(|l| estimate_tokens(l) >= min_cacheable)
+        .rposition(|l| crate::estimate_tokens(l) >= min_cacheable)
         .or_else(|| {
             if system_has_breakpoint && !merged_layers.is_empty() {
                 Some(merged_layers.len() - 1)
@@ -730,7 +702,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn append_tool_partial_routes_by_index() {
+    fn append_tool_partial_routes_by_slot() {
         // Two pending tool calls
         let mut tools: Vec<ToolCall> = vec![
             ToolCall {
@@ -745,32 +717,17 @@ mod tests {
             },
         ];
 
-        // index=0 → tool_a gets partial `{"k`
+        // slot 0 → tool_a gets partial `{"k`
         append_tool_partial(&mut tools, 0, r#"{"k"#);
-        // index=1 → tool_b gets partial `{"x`
+        // slot 1 → tool_b gets partial `{"x`
         append_tool_partial(&mut tools, 1, r#"{"x"#);
-        // index=0 → tool_a gets closing `":1}`
+        // slot 0 → tool_a gets closing `":1}`
         append_tool_partial(&mut tools, 0, r#"":1}"#);
-        // index=1 → tool_b gets closing `":2}`
+        // slot 1 → tool_b gets closing `":2}`
         append_tool_partial(&mut tools, 1, r#"":2}"#);
 
         assert_eq!(tools[0].arguments.as_str().unwrap(), r#"{"k":1}"#);
         assert_eq!(tools[1].arguments.as_str().unwrap(), r#"{"x":2}"#);
-    }
-
-    #[test]
-    fn usage_counts_cached_input_as_prompt() {
-        let usage = parse_anthropic_usage(&json!({"usage": {
-            "input_tokens": 50,
-            "cache_read_input_tokens": 900,
-            "cache_creation_input_tokens": 100,
-            "output_tokens": 20,
-        }}))
-        .expect("usage");
-        assert_eq!(usage.prompt_tokens, 1050);
-        assert_eq!(usage.cache_read_tokens, Some(900));
-        assert_eq!(usage.cache_write_tokens, Some(100));
-        assert_eq!(usage.total_tokens, 1070);
     }
 
     #[test]

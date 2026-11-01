@@ -1,18 +1,49 @@
 import RushDinoCore
 import SwiftUI
 
-/// Per input: each Variant's Trials side by side with their outputs, diffs
-/// and figures, the verdict controls, advisory blind judgements, and the
-/// separate "Apply this side" and "Make default" actions.
+/// Per model, figures over every Trial side by side; per input, each model's
+/// Trials with their outputs, figures, diffs, `rushdino` calls and traces,
+/// and "Apply this side" for a Trial's file changes.
 struct ExperimentResultsView: View {
     let store: AppStore
-    let results: ExperimentResults
+    let results: ExperimentResults?
+    @State private var open: [String: Bool] = [:]
+
+    private var inputs: [InputResults] { results?.inputs ?? [] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Eyebrow(text: "Results")
-            ForEach(results.inputs.reversed()) { input in
-                InputResultsCard(store: store, input: input)
+        VStack(alignment: .leading, spacing: 0) {
+            LabSectionHeading(
+                title: "Results",
+                detail: inputs.isEmpty ? nil : "\(inputs.count) \(inputs.count == 1 ? "input" : "inputs")"
+            )
+            if inputs.isEmpty {
+                VStack(spacing: 4) {
+                    Text("No results yet").font(.system(size: Theme.secondary, weight: .semibold)).foregroundStyle(Theme.textMuted)
+                    Text("Run an input and every model’s Trials appear here, side by side, with their figures and diffs.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.textSubtle)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 34)
+                .padding(.horizontal, 24)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+            } else {
+                if let models = results?.models, !models.isEmpty {
+                    ModelSummary(models: models).padding(.bottom, 12)
+                }
+                VStack(spacing: 10) {
+                    ForEach(inputs.reversed()) { input in
+                        InputResultsCard(
+                            store: store, input: input,
+                            expanded: Binding(
+                                get: { open[input.id] ?? (input.id == inputs.last?.id) },
+                                set: { open[input.id] = $0 }
+                            )
+                        )
+                    }
+                }
             }
         }
     }
@@ -21,212 +52,260 @@ struct ExperimentResultsView: View {
 private struct InputResultsCard: View {
     let store: AppStore
     let input: InputResults
-
-    private var model: Experiments { store.experiments }
-    private var verdict: VerdictState { model.verdict(for: input) }
+    @Binding var expanded: Bool
+    @Environment(\.experimentDetailsOpen) private var detailsOpen
+    @State private var showsDetails: Bool?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(input.input.input)
-                .font(.system(size: Theme.body, weight: .semibold))
-                .lineLimit(3)
-                .textSelection(.enabled)
-            ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(input.variants) { variant in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(variant.name).font(.system(size: Theme.secondary, weight: .semibold))
-                            ForEach(variant.trials) { TrialColumn(store: store, input: input, result: $0) }
-                        }
-                        .frame(width: 320, alignment: .topLeading)
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            headerRow
+            if expanded {
+                VStack(alignment: .leading, spacing: 0) {
+                    columns
+                    detailsToggle
                 }
+                .padding(EdgeInsets(top: 2, leading: 14, bottom: 14, trailing: 14))
             }
-            verdictControls
-            judgements
-            outcome
         }
-        .padding(16)
-        .card(fill: Theme.panel)
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.border))
     }
 
-    private var verdictControls: some View {
-        HStack(spacing: 12) {
-            Toggle("Tie", isOn: Binding(
-                get: { verdict.tie },
-                set: { _ in model.updateVerdict(input.id) { $0.toggleTie() } }
-            ))
-            .toggleStyle(.checkbox)
-            TextField("Note", text: Binding(
-                get: { verdict.note },
-                set: { note in model.updateVerdict(input.id) { $0.note = note } }
-            ))
-            .frame(maxWidth: 320)
-            Button(input.verdict == nil ? "Record verdict" : "Update verdict") {
-                Task { if let api = store.api { _ = await model.saveVerdict(input.id, api: api) } }
+    private var headerRow: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.12)) { expanded.toggle() }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.icon)
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .frame(width: 13)
+                Text(input.input.input)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 8) {
+                    Text(ExperimentTime.label(input.input.createdAt))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.textSubtle)
+                        .help("Ran in \(projectName)")
+                }
+                .fixedSize()
             }
-            .disabled(!verdict.canSave || verdict.matches(input.verdict) || model.busy.contains(input.id))
-            Spacer()
-            Button("Blind judge") {
-                Task { if let api = store.api { await model.judge(input.id, api: api) } }
-            }
-            .disabled(model.busy.contains("judge:\(input.id)") || input.trials.filter { $0.trial.status == .completed }.count < 2)
-            .hoverHint("Advisory: a model compares the outputs shuffled and unlabelled")
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(RoundedRectangle(cornerRadius: 14))
         }
+        .buttonStyle(.plain)
+        .accessibilityHint(expanded ? "Collapse" : "Expand")
     }
 
-    @ViewBuilder private var judgements: some View {
-        if !input.judgements.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                Eyebrow(text: "Blind judge · advisory, never the verdict", color: Theme.amber)
-                ForEach(input.judgements) { judgement in
-                    let preferred = judgement.preferredTrialId.flatMap(input.trial)
-                    let name = preferred.flatMap { trial in input.variants.first { $0.variantId == trial.trial.variantId }?.name }
-                    HStack(spacing: 8) {
-                        Meta(text: judgement.model)
-                        Text(judgement.tie ? "Tie" : name.map { "Prefers \($0)" } ?? judgement.status)
-                            .font(.system(size: Theme.secondary))
-                        if let reason = judgement.reason { Meta(text: reason).lineLimit(1) }
-                        if judgement.flag != nil { Meta(text: "shares a Variant's model").foregroundStyle(Theme.amber) }
-                        Button { store.openMetricsTrace(judgement.traceId) } label: { Image(systemName: "point.3.connected.trianglepath.dotted") }
-                            .buttonStyle(.borderless)
-                            .hoverHint("Open the judge's trace")
-                    }
-                }
+    private var projectName: String {
+        input.input.projectId.map { id in store.projects.first { $0.id == id }?.name ?? id } ?? "Empty folder"
+    }
+
+    private var columns: some View {
+        let layout = HStack(alignment: .top, spacing: 12) {
+            ForEach(input.models) { column in
+                ModelColumn(store: store, input: input, column: column, showsDetails: showsDetails ?? detailsOpen)
+                    .frame(minWidth: input.models.count > 2 ? 250 : 0, maxWidth: .infinity, alignment: .topLeading)
+            }
+        }
+        return Group {
+            if input.models.count > 2 {
+                ScrollView(.horizontal) { layout }.scrollIndicators(.never)
+            } else {
+                layout
             }
         }
     }
 
-    /// Offered once a verdict names a winner; the two actions stay separate.
-    @ViewBuilder private var outcome: some View {
-        if let saved = input.verdict, let trialID = saved.winnerTrialId, let variantID = saved.winnerVariantId {
-            let report = model.applied[trialID]
-            let promotion = model.promotions[variantID]
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 12) {
-                    if input.input.projectId != nil {
-                        Button("Apply this side") {
-                            Task { if let api = store.api { _ = await model.apply(trialID: trialID, api: api) } }
-                        }
-                        .disabled(model.busy.contains("apply:\(trialID)"))
-                        .hoverHint("Writes the winning Trial's file changes to the Project; conflicts are left untouched")
-                    }
-                    Button("Make default") {
-                        Task { if let api = store.api { await model.promote(variantID: variantID, api: api) } }
-                    }
-                    .disabled(model.busy.contains("promote:\(variantID)"))
-                    .hoverHint("Promotes the winning Variant's configuration through the risk tiers")
-                }
-                if let report {
-                    Meta(text: "Applied \(report.applied.count), unchanged \(report.unchanged.count)"
-                        + (report.conflicts.isEmpty ? "" : ", conflicts: \(report.conflicts.joined(separator: ", "))"))
-                        .foregroundStyle(report.conflicts.isEmpty ? Theme.moss : Theme.amber)
-                }
-                if let promotion { PromotionRow(store: store, promotion: promotion) }
-            }
-        }
+    private var detailsToggle: some View {
+        LabDisclosure(title: "Figures, changes and commands", isOpen: Binding(
+            get: { showsDetails ?? detailsOpen },
+            set: { showsDetails = $0 }
+        ))
+        .padding(.top, 14)
     }
 }
 
-private struct PromotionRow: View {
+/// Every model's figures over all its Trials in the Experiment, side by side.
+private struct ModelSummary: View {
+    let models: [ModelResults]
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+            GridRow {
+                ForEach(["Model", "Trials", "Cost", "Prompt", "Completion", "Cache hit", "p50", "p95", "Tools", "Failures"], id: \.self) {
+                    Text($0).foregroundStyle(Theme.textSubtle)
+                }
+            }
+            ForEach(models) { row in
+                let f = row.figures
+                GridRow {
+                    Text(row.model).fontWeight(.semibold).lineLimit(1)
+                    Text("\(row.trials)")
+                    Text(MetricsFormat.cost(Double(f.costMicroUsd) / 1_000_000))
+                    Text(f.tokens.prompt.formatted())
+                    Text(f.tokens.completion.formatted())
+                    Text(MetricsFormat.rate(f.cacheHitRate))
+                    Text(MetricsFormat.duration(f.latencyP50Ms))
+                    Text(MetricsFormat.duration(f.latencyP95Ms))
+                    Text("\(f.toolCalls)")
+                    Text("\(f.failures)")
+                }
+            }
+        }
+        .font(.system(size: 11.5))
+        .monospacedDigit()
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+    }
+}
+
+private struct ModelColumn: View {
     let store: AppStore
-    let promotion: Promotion
+    let input: InputResults
+    let column: InputModelResults
+    let showsDetails: Bool
+
+    private var completed: [TrialResult] { column.trials.filter { $0.trial.status == .completed } }
+
+    private var mean: String? {
+        guard !completed.isEmpty else { return nil }
+        let total = completed.reduce(0.0) { $0 + Double($1.figures.costMicroUsd) / 1_000_000 }
+        return MetricsFormat.cost(total / Double(completed.count))
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(title).font(.system(size: Theme.secondary, weight: .semibold))
-                if promotion.status == "pending" {
-                    Button("Approve") { decide("approve") }
-                    Button("Reject") { decide("reject") }
-                } else if promotion.status == "applied" {
-                    Button("Revert") { decide("revert") }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(column.model)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .help(store.experiments.options.profileName(column.profileId))
+                if let mean {
+                    Text(showsDetails ? "\(completed.count) of \(column.trials.count) completed, mean \(mean)" : "mean \(mean)")
+                        .font(.system(size: 11.5))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.textSubtle)
+                        .lineLimit(1)
                 }
             }
-            .controlSize(.small)
-            ForEach(promotion.changes, id: \.summary) { Meta(text: $0.summary) }
+            .padding(.bottom, -1)
+            ForEach(column.trials) { TrialColumn(store: store, input: input, result: $0, showsDetails: showsDetails) }
         }
-    }
-
-    private var title: String {
-        switch promotion.status {
-        case "pending": "Waiting for approval (high risk)"
-        case "applied": promotion.tier == "low" ? "Applied (low risk)" : "Applied"
-        case "rejected": "Rejected"
-        case "reverted": "Reverted"
-        default: promotion.status
-        }
-    }
-
-    private func decide(_ action: String) {
-        Task { if let api = store.api { await store.experiments.decide(promotion, action, api: api) } }
     }
 }
 
-/// One Trial: status, output, figures, diff, trace link and its verdict controls.
+/// One Trial: status, output, figures, diff, `rushdino` calls, trace link and apply.
 private struct TrialColumn: View {
     let store: AppStore
     let input: InputResults
     let result: TrialResult
+    let showsDetails: Bool
 
     private var model: Experiments { store.experiments }
-    private var verdict: VerdictState { model.verdict(for: input) }
     private var trial: Trial { result.trial }
+    private var canApply: Bool {
+        input.input.projectId != nil && !(result.diff?.files.isEmpty ?? true)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text("#\(trial.repeatIndex + 1) \(trial.status.label)")
-                    .font(.system(size: Theme.micro, weight: .semibold))
-                    .foregroundStyle(trial.status == .completed ? Theme.moss : Theme.ash)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(statusColor)
                 Spacer()
-                Button { model.updateVerdict(input.id) { $0.pickWinner(trial) } } label: {
-                    Image(systemName: verdict.winnerTrialId == trial.id ? "trophy.fill" : "trophy")
+                HStack(spacing: 0) {
+                    if canApply {
+                        Button {
+                            Task { if let api = store.api { _ = await model.apply(trialID: trial.id, api: api) } }
+                        } label: {
+                            Image(systemName: model.applied[trial.id] == nil ? "square.and.arrow.down" : "checkmark")
+                        }
+                        .disabled(model.applied[trial.id] != nil || model.busy.contains("apply:\(trial.id)"))
+                        .hoverHint("Apply this side: writes the Trial’s file changes to the Project; conflicts are left untouched")
+                    }
+                    Button { store.openMetricsTrace(trial.traceId) } label: {
+                        Image(systemName: "point.3.connected.trianglepath.dotted")
+                    }
+                    .hoverHint("Open the Trial’s trace")
                 }
-                .disabled(!VerdictState.canWin(trial))
-                .hoverHint("Winner")
-                Button { model.updateVerdict(input.id) { $0.toggleRejected(trial.id) } } label: {
-                    Image(systemName: verdict.rejected.contains(trial.id) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                }
-                .hoverHint("Unwanted output")
-                Button { store.openMetricsTrace(trial.traceId) } label: {
-                    Image(systemName: "point.3.connected.trianglepath.dotted")
-                }
-                .hoverHint("Open the Trial's trace")
+                .font(.system(size: 12))
+                .buttonStyle(.icon)
+                .controlSize(.small)
+                .padding(.vertical, -4)
+                .padding(.trailing, -5)
             }
-            .buttonStyle(.borderless)
             if let output = trial.output {
                 Text(output)
-                    .font(.system(size: Theme.secondary))
+                    .font(.system(size: 12.5))
+                    .lineSpacing(3)
+                    .lineLimit(4)
                     .textSelection(.enabled)
-                    .lineLimit(12)
+                    .padding(.top, 4)
             } else if let refusal = trial.workspaceRefusal {
-                Meta(text: refusal.summary).foregroundStyle(Theme.brick)
+                Text(refusal.summary).font(.system(size: 12.5)).foregroundStyle(Theme.danger).padding(.top, 4)
             } else if let error = trial.error {
-                Meta(text: error).foregroundStyle(Theme.brick)
+                Text(error).font(.system(size: 12.5)).foregroundStyle(Theme.danger).padding(.top, 4)
             }
-            figures
-            if let diff = result.diff { DiffList(diff: diff) }
+            if showsDetails {
+                figures
+                if let diff = result.diff { DiffList(diff: diff) }
+                if let cli = trial.cli, !(cli.calls.isEmpty && cli.missed.isEmpty) { CliCalls(record: cli) }
+            } else {
+                brief
+            }
+            if let report = model.applied[trial.id] {
+                Text("Applied \(report.applied.count), unchanged \(report.unchanged.count)"
+                    + (report.conflicts.isEmpty ? "" : ", conflicts: \(report.conflicts.joined(separator: ", "))"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(report.conflicts.isEmpty ? Theme.success : Theme.attention)
+                    .padding(.top, 6)
+            }
         }
-        .padding(10)
+        .padding(EdgeInsets(top: 9, leading: 11, bottom: 10, trailing: 11))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.ink, in: RoundedRectangle(cornerRadius: 6))
-        .overlay {
-            if verdict.winnerTrialId == trial.id {
-                RoundedRectangle(cornerRadius: 6).stroke(Theme.moss, lineWidth: 1)
-            }
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var statusColor: Color {
+        switch trial.status {
+        case .completed: Theme.success
+        case .failed: Theme.danger
+        case .running: Theme.accentText
+        default: Theme.textMuted
         }
+    }
+
+    private var brief: some View {
+        var parts = [MetricsFormat.cost(Double(result.figures.costMicroUsd) / 1_000_000)]
+        if let ms = result.durationMs { parts.append(MetricsFormat.duration(Double(ms))) }
+        if let files = result.diff?.files.count, files > 0 { parts.append("\(files) \(files == 1 ? "file" : "files") changed") }
+        return Text(parts.joined(separator: ", "))
+            .font(.system(size: 11))
+            .monospacedDigit()
+            .foregroundStyle(Theme.textSubtle)
+            .padding(.top, 5)
     }
 
     private var figures: some View {
         let f = result.figures
-        return VStack(alignment: .leading, spacing: 2) {
-            Meta(text: "\(f.tokens.prompt.formatted()) prompt · \(f.tokens.completion.formatted()) completion · "
-                + "\(f.tokens.cacheRead.formatted()) cached")
-            Meta(text: "\(MetricsFormat.cost(Double(f.costMicroUsd) / 1_000_000)) · \(f.calls) calls · "
-                + "\(f.toolCalls) tools · \(f.failures) failures")
-            Meta(text: "p50 \(MetricsFormat.duration(f.latencyP50Ms)) · total \(MetricsFormat.duration(result.durationMs.map(Double.init)))")
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("\(f.tokens.prompt.formatted()) prompt · \(f.tokens.completion.formatted()) completion · \(f.tokens.cacheRead.formatted()) cached")
+            Text("\(MetricsFormat.cost(Double(f.costMicroUsd) / 1_000_000)) · \(f.turns) turns · \(f.calls) calls · \(f.toolCalls) tools · "
+                + "\(f.failures) failures · cache \(MetricsFormat.rate(f.cacheHitRate))")
+            Text("p50 \(MetricsFormat.duration(f.latencyP50Ms)) · p95 \(MetricsFormat.duration(f.latencyP95Ms)) · total \(MetricsFormat.duration(result.durationMs.map(Double.init)))")
         }
+        .font(.system(size: 11))
+        .monospacedDigit()
+        .lineSpacing(1.5)
+        .foregroundStyle(Theme.textSubtle)
+        .padding(.top, 5)
     }
 }
 
@@ -235,26 +314,76 @@ private struct DiffList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Meta(text: "\(diff.filesChanged) files · +\(diff.linesAdded) −\(diff.linesRemoved)")
             ForEach(diff.files) { file in
-                HStack(spacing: 6) {
-                    Text(file.path).font(.system(size: Theme.micro, design: .monospaced)).lineLimit(1)
-                    Spacer()
+                HStack(spacing: 8) {
+                    Text(file.path)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     if file.binary {
-                        Meta(text: "binary")
+                        Text("binary")
                     } else {
-                        Text("+\(file.linesAdded ?? 0)").foregroundStyle(Theme.moss)
-                        Text("−\(file.linesRemoved ?? 0)").foregroundStyle(Theme.brick)
+                        Text("+\(file.linesAdded ?? 0)").foregroundStyle(Theme.success)
+                        Text("−\(file.linesRemoved ?? 0)").foregroundStyle(Theme.danger)
                     }
                 }
-                .font(.system(size: Theme.micro))
             }
             if let preview = diff.applyPreview, !preview.conflicts.isEmpty {
-                Meta(text: "Would conflict: \(preview.conflicts.joined(separator: ", "))").foregroundStyle(Theme.amber)
+                Text("Would conflict: \(preview.conflicts.joined(separator: ", "))").foregroundStyle(Theme.attention)
             }
             if !diff.excludedChanged.isEmpty {
-                Meta(text: "Never applied: \(diff.excludedChanged.joined(separator: ", "))")
+                Text("Never applied: \(diff.excludedChanged.joined(separator: ", "))")
             }
         }
+        .font(.system(size: 11, design: .monospaced))
+        .foregroundStyle(Theme.textMuted)
+        .padding(.top, 6)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
+        .padding(.top, 6)
+    }
+}
+
+/// The `rushdino` calls a Trial made and the expected ones it never ran (ADR 0055).
+private struct CliCalls: View {
+    let record: TrialCliRecord
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(record.calls.enumerated()), id: \.offset) { _, call in
+                HStack(spacing: 8) {
+                    Text(call.command)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(call.fixture == nil ? "no fixture" : "exit \(call.exitCode)")
+                        .foregroundStyle(call.fixture == nil ? Theme.attention : Theme.textSubtle)
+                }
+            }
+            ForEach(record.missed, id: \.self) { command in
+                Text("Never ran: \(command)").foregroundStyle(Theme.attention)
+            }
+        }
+        .font(.system(size: 11, design: .monospaced))
+        .foregroundStyle(Theme.textMuted)
+        .padding(.top, 6)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
+        .padding(.top, 6)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var experimentDetailsOpen = false
+}
+
+enum ExperimentTime {
+    /// "Today, 17:48", "Yesterday, 17:20" or "3 Oct, 17:48" from an RFC 3339 timestamp.
+    static func label(_ timestamp: String, now: Date = Date(), calendar: Calendar = .current) -> String {
+        guard let date = ServerDate.parse(timestamp, fraction: .dropped) else { return timestamp }
+        let time = ServerDate.time(date)
+        if calendar.isDate(date, inSameDayAs: now) { return "Today, \(time)" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return "Yesterday, \(time)"
+        }
+        return ServerDate.dayMonth(date) + ", " + time
     }
 }

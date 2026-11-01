@@ -2,17 +2,18 @@
 //! assistant run and one task per principal and request ID.
 use std::sync::Arc;
 
-use rushdino_agent::{spend::Decision, AgentEngine};
+use rushdino_agent::AgentEngine;
 use rushdino_common::commands::{
     CommandError, CommandRequest, CommandResult, CommandStatus, ErrorCode,
 };
+use rushdino_common::models::DESKTOP_CONVERSATION_ID;
 use rushdino_security::grants::issue_task_credential;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
 
 use super::{
-    tasks::{self, conflict, deadline_after, now},
+    task::{self, conflict, deadline_after, now},
     CommandService, AGENT_CAPABILITIES,
 };
 
@@ -51,10 +52,8 @@ struct InitialTask {
     conversation_id: String,
     objective: String,
     mode: Mode,
-    #[serde(default)]
-    checks: Vec<Value>,
-    #[serde(default)]
-    candidates: Vec<Value>,
+    checks: Option<Vec<Value>>,
+    candidates: Option<Vec<Value>>,
     limits: Option<Limits>,
     grant: Option<GrantArgs>,
 }
@@ -63,13 +62,10 @@ struct InitialTask {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct GrantArgs {
     capabilities: Option<Vec<String>>,
-    #[serde(default)]
-    approval_required: Vec<String>,
 }
 
-/// The capabilities an operator grants and those needing approval; only
-/// task capabilities can be granted.
-fn validate_grant(grant: Option<GrantArgs>) -> Result<(Vec<String>, Vec<String>), CommandError> {
+/// The capabilities an operator grants; only task capabilities can be granted.
+fn validate_grant(grant: Option<GrantArgs>) -> Result<Vec<String>, CommandError> {
     let grant = grant.unwrap_or_default();
     let mut capabilities = grant
         .capabilities
@@ -83,20 +79,9 @@ fn validate_grant(grant: Option<GrantArgs>) -> Result<(Vec<String>, Vec<String>)
             return Err(denied(capability, "only task capabilities can be granted"));
         }
     }
-    for capability in &grant.approval_required {
-        if !capabilities.contains(capability) {
-            return Err(denied(
-                capability,
-                "approvalRequired names a capability the grant does not hold",
-            ));
-        }
-    }
     capabilities.sort();
     capabilities.dedup();
-    let mut required = grant.approval_required;
-    required.sort();
-    required.dedup();
-    Ok((capabilities, required))
+    Ok(capabilities)
 }
 
 fn validate_limits(limits: Option<Limits>) -> Result<(i64, i64), CommandError> {
@@ -106,12 +91,12 @@ fn validate_limits(limits: Option<Limits>) -> Result<(i64, i64), CommandError> {
     });
     let admissions = limits
         .max_admissions
-        .unwrap_or(tasks::DEFAULT_MAX_ADMISSIONS);
-    let deadline = limits.deadline_ms.unwrap_or(tasks::DEFAULT_DEADLINE_MS);
-    if !(1..=tasks::DEFAULT_MAX_ADMISSIONS).contains(&admissions) {
+        .unwrap_or(task::DEFAULT_MAX_ADMISSIONS);
+    let deadline = limits.deadline_ms.unwrap_or(task::DEFAULT_DEADLINE_MS);
+    if !(1..=task::DEFAULT_MAX_ADMISSIONS).contains(&admissions) {
         return Err(CommandError::invalid("limits.maxAdmissions must be 1-64"));
     }
-    if !(1_000..=tasks::DEFAULT_DEADLINE_MS).contains(&deadline) {
+    if !(1_000..=task::DEFAULT_DEADLINE_MS).contains(&deadline) {
         return Err(CommandError::invalid(
             "limits.deadlineMs must be 1000-1800000",
         ));
@@ -195,7 +180,7 @@ impl CommandService {
         let args: InitialTask = super::parse_arguments(request.arguments.clone())?;
         args.mode.require_reasoning()?;
         let (max_admissions, deadline_ms) = validate_limits(args.limits)?;
-        let (capabilities, approval_required) = validate_grant(args.grant)?;
+        let capabilities = validate_grant(args.grant)?;
         if args.objective.trim().is_empty() {
             return Err(CommandError::invalid("objective must not be empty"));
         }
@@ -209,8 +194,19 @@ impl CommandService {
             return Ok(receipt);
         }
 
+        if !crate::project_store::project_exists(pool, &args.project_id)
+            .await
+            .map_err(internal)?
+        {
+            return Err(CommandError::new(
+                ErrorCode::ProjectMismatch,
+                "the requested Project does not exist",
+            )
+            .with_details(json!({"projectId": args.project_id})));
+        }
         let conversation = sqlx::query(
-            "SELECT project_id FROM conversations WHERE id = ? AND owner_id = ? AND archived_at IS NULL",
+            "SELECT project_id, source, kind FROM conversations \
+             WHERE id = ? AND owner_id = ? AND archived_at IS NULL",
         )
         .bind(&args.conversation_id)
         .bind(rushdino_common::models::LOCAL_CONVERSATION_OWNER_ID)
@@ -225,33 +221,27 @@ impl CommandService {
             .with_details(json!({"conversationId": args.conversation_id}))
         })?;
         let bound: Option<String> = conversation.get("project_id");
-        if bound.as_deref() != Some(args.project_id.as_str()) {
+        let source: String = conversation.get("source");
+        let kind: String = conversation.get("kind");
+        let canonical_main = args.conversation_id == DESKTOP_CONVERSATION_ID
+            && source == "desktop"
+            && kind == "user"
+            && bound.is_none();
+        if !canonical_main {
             return Err(CommandError::new(
                 ErrorCode::ProjectMismatch,
-                "the conversation is not bound to this project",
+                "initial admission requires unbound Main; Project transcripts are read-only",
             )
             .with_details(json!({
                 "projectId": args.project_id,
                 "conversationId": args.conversation_id,
             })));
         }
-        if engine
-            .task_spend_decision(&args.project_id)
-            .await
-            .map_err(internal)?
-            == Decision::Deny
-        {
-            return Err(CommandError::new(
-                ErrorCode::BudgetExceeded,
-                "the project or global daily spend cap is exhausted",
-            )
-            .with_details(json!({"projectId": args.project_id})));
-        }
         let checks = super::checks::pin(
             pool,
             &args.project_id,
             &self.runtime.protected_dirs,
-            args.checks,
+            args.checks.unwrap_or_default(),
         )
         .await?;
         let epoch = engine
@@ -281,7 +271,7 @@ impl CommandService {
         .bind(&args.objective)
         .bind(&checks.text)
         .bind(&checks.sha256)
-        .bind(Value::Array(args.candidates).to_string())
+        .bind(Value::Array(args.candidates.unwrap_or_default()).to_string())
         .bind(max_admissions)
         .bind(&deadline)
         .bind(catalog.catalog_version)
@@ -293,12 +283,11 @@ impl CommandService {
         .await
         .map_err(internal)?;
         sqlx::query(
-            "INSERT INTO command_task_grants (task_id, capabilities, approval_required, token_digest, \
-             token_version, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?)",
+            "INSERT INTO command_task_grants (task_id, capabilities, token_digest, \
+             token_version, expires_at, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?)",
         )
         .bind(&task_id)
         .bind(json!(capabilities).to_string())
-        .bind(json!(approval_required).to_string())
         .bind(&credential.digest)
         .bind(&deadline)
         .bind(&now)
@@ -310,6 +299,16 @@ impl CommandService {
             .insert_task_run_in(&mut tx, &run_id, &task_id, &args.conversation_id, &input)
             .await
             .map_err(internal)?;
+        sqlx::query(
+            "INSERT INTO runtime_run_projects (run_id,project_id,agent_id,origin_conversation_id) \
+             VALUES (?,?, 'operator', ?)",
+        )
+        .bind(&run_id)
+        .bind(&args.project_id)
+        .bind(&args.conversation_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
         let mut data = json!({
             "taskId": task_id,
             "runId": run_id,
@@ -320,10 +319,9 @@ impl CommandService {
             "mode": "reasoning",
             "checks": {"criteriaVersion": 1, "sha256": checks.sha256, "ids": checks.ids},
             "limits": {"maxAdmissions": max_admissions, "deadlineAt": deadline},
-            "consumed": {"admissions": 0, "tokens": 0, "meteredAs": "task"},
+            "consumed": {"admissions": 0},
             "grant": {
                 "capabilities": capabilities,
-                "approvalRequired": approval_required,
                 "version": 1,
             },
             "pinned": {
@@ -400,7 +398,7 @@ impl CommandService {
         let binding = self.tasks.for_operator(&task_id).await?;
         let live = self
             .tasks
-            .check_live(&binding, tasks::Access::Observe)
+            .check_live(&binding, task::Access::Observe)
             .await
             .is_ok()
             && self.tasks.is_live(&task_id).await?;
@@ -425,35 +423,18 @@ impl CommandService {
     ) -> Result<CommandResult, CommandError> {
         if caller.own_task().is_some() || task_id.is_some() {
             let binding = self
-                .bind_task(caller, task_id, tasks::Access::Observe)
+                .bind_task(caller, task_id, task::Access::Observe)
                 .await?
-                .ok_or_else(|| tasks::receipt_not_found(request_id))?;
-            let receipt = self
+                .ok_or_else(|| task::receipt_not_found(request_id))?;
+            return self
                 .tasks
                 .invocation_receipt(&binding.task_id, request_id)
                 .await;
-            return match receipt {
-                Err(error) if error.code == ErrorCode::ReceiptNotFound => {
-                    match self
-                        .approvals
-                        .pending_receipt(&binding.task_id, request_id)
-                        .await?
-                    {
-                        Some(pending) => Ok(pending),
-                        None => {
-                            self.tasks
-                                .invocation_receipt(&binding.task_id, request_id)
-                                .await
-                        }
-                    }
-                }
-                other => other,
-            };
         }
-        let principal = operator.ok_or_else(|| tasks::receipt_not_found(request_id))?;
+        let principal = operator.ok_or_else(|| task::receipt_not_found(request_id))?;
         self.admission_receipt(principal, request_id, None)
             .await?
-            .ok_or_else(|| tasks::receipt_not_found(request_id))
+            .ok_or_else(|| task::receipt_not_found(request_id))
     }
 }
 
@@ -464,3 +445,7 @@ fn internal(error: impl std::fmt::Display) -> CommandError {
         "task admission could not be completed",
     )
 }
+
+#[cfg(test)]
+#[path = "admission_tests.rs"]
+mod tests;

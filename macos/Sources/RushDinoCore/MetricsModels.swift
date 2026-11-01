@@ -23,9 +23,12 @@ public struct MetricsResponse: Decodable, Sendable {
     public let timeline: [MetricsBucket]
     public let models: [ModelMetrics]
     public let tools: [ToolMetrics]
+    public let toolQuality: ToolQualityMetrics?
+    public let services: [ServiceMetrics]
+    public let subscriptions: [SubscriptionMetrics]
     public let runStates: [LabelCount]
     public let runKinds: [LabelCount]
-    public let planStates: [LabelCount]
+    public let workflowStates: [LabelCount]
     public let cronStatuses: [LabelCount]
     public let logLevels: [LabelCount]
 }
@@ -39,13 +42,15 @@ public struct MetricsTotals: Decodable, Sendable {
     public let cacheReadTokens: Int
     public let totalTokens: Int
     public let estimatedCostUsd: Double
+    public let serviceCostUsd: Double
+    public let unpricedServiceRequests: Int
     public let avgTtftMs: Double?
     public let avgLatencyMs: Double?
     public let runs: Int
     public let failedRuns: Int
     public let toolCalls: Int
     public let toolErrors: Int
-    public let plans: Int
+    public let workflows: Int
     public let cronRuns: Int
     public let logErrors: Int
 }
@@ -89,4 +94,34 @@ public struct LabelCount: Decodable, Sendable, Identifiable {
     public let label: String
     public let count: Int
     public var id: String { label }
+}
+
+public struct ServiceMetrics: Decodable, Sendable, Identifiable {
+    public let service: String
+    public let operation: String
+    public let requests: Int
+    public let unpricedRequests: Int
+    public let costUsd: Double
+    public var id: String { "\(service)/\(operation)" }
+}
+
+public struct SubscriptionMetrics: Decodable, Sendable, Identifiable {
+    public let profileId: String
+    public let profileName: String
+    public let provider: String
+    public let planType: String?
+    public let status: String
+    public let observedAt: String?
+    public let error: String?
+    public let windows: [SubscriptionQuotaWindow]
+    public var id: String { profileId }
+}
+
+public struct SubscriptionQuotaWindow: Decodable, Sendable, Identifiable {
+    public let id: String
+    public let label: String
+    public let usedPercent: Double
+    public let windowDurationMins: Int?
+    public let resetsAt: String?
+    public var remainingPercent: Double { max(0, 100 - usedPercent) }
 }

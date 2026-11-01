@@ -1,33 +1,29 @@
-use std::path::{Component, Path, PathBuf};
+use std::{
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use tokio::fs;
 
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    system_broker::SharedSystemBroker, tool_registry::Tool,
+    file_edit_ops,
+    file_state::{session_key, FileStateStore},
+    tool_registry::Tool,
     tools::bash::current_tool_execution_context,
 };
 
 pub struct FileWriteTool {
     /// The workspace root. All writes are restricted to this directory.
     workspace: PathBuf,
-    broker: Option<SharedSystemBroker>,
+    states: Arc<FileStateStore>,
 }
 
 impl FileWriteTool {
-    pub fn new(workspace: PathBuf) -> Self {
-        Self {
-            workspace,
-            broker: None,
-        }
-    }
-
-    pub fn with_broker(mut self, broker: SharedSystemBroker) -> Self {
-        self.broker = Some(broker);
-        self
+    pub fn new(workspace: PathBuf, states: Arc<FileStateStore>) -> Self {
+        Self { workspace, states }
     }
 }
 
@@ -63,6 +59,8 @@ fn resolve_write_target(workspace: &Path, path_str: &str) -> Result<PathBuf> {
         }
     }
 
+    let target = canonicalize_existing_prefix(&target)?;
+
     if !target.starts_with(&canonical_workspace) {
         return Err(AppError::Validation(format!(
             "invalid path: path is not under an allowed root: {}",
@@ -73,6 +71,35 @@ fn resolve_write_target(workspace: &Path, path_str: &str) -> Result<PathBuf> {
     Ok(target)
 }
 
+/// Resolves symlinks in the deepest existing ancestor of a lexically normalized
+/// path, so the result is comparable with the canonical workspace.
+fn canonicalize_existing_prefix(path: &Path) -> Result<PathBuf> {
+    let mut existing = path;
+    let mut missing = Vec::new();
+    loop {
+        match existing.canonicalize() {
+            Ok(mut resolved) => {
+                resolved.extend(missing.iter().rev());
+                return Ok(resolved);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if existing.symlink_metadata().is_ok() {
+                    return Err(AppError::Validation(format!(
+                        "invalid path: dangling symlink: {}",
+                        existing.display()
+                    )));
+                }
+                let (Some(name), Some(parent)) = (existing.file_name(), existing.parent()) else {
+                    return Err(AppError::Io(err));
+                };
+                missing.push(name);
+                existing = parent;
+            }
+            Err(err) => return Err(AppError::Io(err)),
+        }
+    }
+}
+
 #[async_trait]
 impl Tool for FileWriteTool {
     fn name(&self) -> &str {
@@ -80,7 +107,11 @@ impl Tool for FileWriteTool {
     }
 
     fn description(&self) -> &str {
-        "Create or overwrite a file.         Path is relative to the workspace root."
+        "Create a file, or replace a whole text file you have read (refused if it changed \
+         since your last read). Overwriting keeps the file's line endings and final newline \
+         and returns a unified diff; prefer edit to change part of a file. Paths are relative \
+         to the workspace or absolute under it. Example: {\"path\": \"notes/todo.md\", \
+         \"content\": \"- ship the fix\\n\"}"
     }
 
     fn parameters(&self) -> Value {
@@ -89,11 +120,11 @@ impl Tool for FileWriteTool {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Path to the file to create or overwrite.                                     Relative paths are resolved from the workspace root."
+                    "description": "File to create or overwrite, relative to the workspace or absolute under it"
                 },
                 "content": {
                     "type": "string",
-                    "description": "Content to write to the file"
+                    "description": "The whole new content of the file"
                 }
             },
             "required": ["path", "content"]
@@ -106,65 +137,37 @@ impl Tool for FileWriteTool {
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("missing required parameter 'path'".to_owned()))?;
 
-        let raw_content = args.get("content").and_then(Value::as_str).ok_or_else(|| {
+        let content = args.get("content").and_then(Value::as_str).ok_or_else(|| {
             AppError::Validation("missing required parameter 'content'".to_owned())
         })?;
 
-        // Resolve any secret://uuid tokens before writing so secrets flow into
-        // the file without ever passing through the LLM context.
-        let content_owned;
-        let content = if let Some(broker) = &self.broker {
-            content_owned = broker.resolve_secrets(raw_content.to_owned()).await;
-            content_owned.as_str()
-        } else {
-            raw_content
-        };
-
-        // Use workspace_override from task-local context if set, otherwise self.workspace.
-        let effective_workspace = current_tool_execution_context()
-            .and_then(|ctx| ctx.workspace_override)
+        let context = current_tool_execution_context();
+        let effective_workspace = context
+            .as_ref()
+            .and_then(|ctx| ctx.workspace_override.clone())
             .unwrap_or_else(|| self.workspace.clone());
 
         let target = resolve_write_target(&effective_workspace, path_str)?;
 
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).await.map_err(AppError::Io)?;
-        }
-
-        fs::write(&target, content).await.map_err(AppError::Io)?;
-
-        Ok(format!("written: {}", target.display()))
+        let changed = file_edit_ops::write_file(
+            &self.states,
+            &session_key(context.as_ref()),
+            &target,
+            path_str,
+            content,
+        )
+        .await?;
+        let path = changed.path.display();
+        Ok(if changed.created {
+            format!("Created {path} ({} lines).", content.lines().count())
+        } else if changed.diff.is_empty() {
+            format!("Wrote {path}; the content was already the same.")
+        } else {
+            format!("Overwrote {path}.\n{}", changed.diff)
+        })
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::json;
-    use tempfile::tempdir;
-
-    use super::*;
-
-    #[test]
-    fn rejects_relative_traversal_outside_workspace() {
-        let workspace = tempdir().unwrap();
-        let err = resolve_write_target(workspace.path(), "../escape.txt").unwrap_err();
-        assert!(format!("{err}").contains("path traversal attempt detected"));
-    }
-
-    #[tokio::test]
-    async fn writes_new_file_that_does_not_yet_exist() {
-        let workspace = tempdir().unwrap();
-        let tool = FileWriteTool::new(workspace.path().to_path_buf());
-
-        let result = tool
-            .execute(json!({
-                "path": "nested/new.txt",
-                "content": "hello"
-            }))
-            .await;
-
-        assert!(result.is_ok(), "expected Ok, got {result:?}");
-        let written = std::fs::read_to_string(workspace.path().join("nested/new.txt")).unwrap();
-        assert_eq!(written, "hello");
-    }
-}
+#[path = "file_write_tests.rs"]
+mod tests;

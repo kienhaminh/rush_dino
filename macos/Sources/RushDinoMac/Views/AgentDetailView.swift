@@ -34,8 +34,7 @@ struct AgentDetailView: View {
                 teamwork
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 28)
-            .padding(.vertical, 24)
+            .pagePadding()
         }
         .onAppear {
             if editing {
@@ -50,38 +49,32 @@ struct AgentDetailView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 14) {
-            Group {
-                if editing {
-                    TextField("🤖", text: $draft.icon)
-                        .textFieldStyle(.plain)
-                        .multilineTextAlignment(.center)
-                        .help("Icon: any emoji")
-                } else {
-                    Text(agent?.emoji ?? "")
-                }
-            }
-            .font(.system(size: 26))
-            .frame(width: 48, height: 48)
-            .background(Theme.ridge, in: RoundedRectangle(cornerRadius: 10))
+            AgentAvatar(id: agent?.id ?? "", size: 48)
 
             VStack(alignment: .leading, spacing: 4) {
                 if isNew {
-                    TextField("agent-name", text: $draft.name)
+                    TextField("Member name", text: $draft.name)
                         .textFieldStyle(.plain)
                         .font(.system(size: Theme.title, weight: .semibold))
                 } else {
                     Text(agent?.name ?? "").font(.system(size: Theme.title, weight: .semibold))
                 }
                 if editing {
-                    TextField("What this agent is for, in one sentence", text: $draft.description, axis: .vertical)
-                        .textFieldStyle(.roundedBorder)
+                    TextField("What this member helps with, in one sentence", text: $draft.description, axis: .vertical)
+                        .textFieldStyle(.field)
                         .font(.system(size: Theme.secondary))
                         .lineLimit(1...3)
                 } else {
                     Text(agent?.description.isEmpty == false ? agent!.description : "No description.")
                         .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let projects = agent?.projectAssignmentSummary {
+                        Label(projects, systemImage: "folder")
+                            .font(.system(size: Theme.micro))
+                            .foregroundStyle(Theme.textSubtle)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 if isNew {
                     idLine
@@ -100,7 +93,7 @@ struct AgentDetailView: View {
         if let problem = draft.idProblem(store: store) {
             Text(problem)
                 .font(.system(size: Theme.micro))
-                .foregroundStyle(Theme.brick)
+                .foregroundStyle(Theme.danger)
         } else if id.isEmpty {
             Meta(text: "Pick a name. It becomes the agent's ID and can't be changed later.")
         } else {
@@ -118,11 +111,12 @@ struct AgentDetailView: View {
                 Button("Show in Finder") { showInFinder() }
                     .disabled(agent?.workspace.isEmpty ?? true)
                 Divider()
-                Button("Delete Agent…", role: .destructive, action: onDelete)
+                Button("Delete Member…", role: .destructive, action: onDelete)
             } label: {
                 Image(systemName: "ellipsis")
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.icon)
             .menuIndicator(.hidden)
             .fixedSize()
             .hoverHint("More actions")
@@ -145,10 +139,10 @@ struct AgentDetailView: View {
                 if saving {
                     ProgressView().controlSize(.mini)
                 } else {
-                    Text(isNew ? "Create Agent" : "Save")
+                    Text(isNew ? "Add Member" : "Save")
                 }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.primary)
             .controlSize(.small)
             .keyboardShortcut("s")
             .disabled(!draft.canSave(isNew: isNew, store: store) || saving)
@@ -172,7 +166,7 @@ struct AgentDetailView: View {
                 } else if text.isEmpty {
                     Text("No instructions yet. The agent works from its description.")
                         .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                 } else {
                     VStack(alignment: .leading, spacing: 10) {
                         MarkdownText(source: text)
@@ -182,7 +176,7 @@ struct AgentDetailView: View {
                             Button(instructionsExpanded ? "Show less" : "Show all") {
                                 instructionsExpanded.toggle()
                             }
-                            .buttonStyle(.link)
+                            .buttonStyle(.textLink)
                             .font(.system(size: Theme.secondary))
                         }
                     }
@@ -190,7 +184,7 @@ struct AgentDetailView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .card(fill: editing ? Theme.muted : .clear)
+            .card(fill: editing ? Theme.fill : .clear)
         }
     }
 
@@ -250,12 +244,18 @@ struct AgentDetailView: View {
     private var teamwork: some View {
         let tags = commaList(agent?.claimTags)
         let inbox = agent?.inboxEnabled ?? false
-        return AgentSection(title: "Teamwork") {
+        let projects = agent?.projectAssignments ?? []
+        return AgentSection(title: "Herd connections") {
             AgentRowCard {
+                if !projects.isEmpty {
+                    teamworkRow("Assigned Projects") {
+                        AgentChips(names: projects.map(\.projectName))
+                    }
+                }
                 teamworkRow("Messages from other agents") {
                     if editing {
                         Toggle("Accept", isOn: $draft.inboxEnabled)
-                            .toggleStyle(.checkbox)
+                            .toggleStyle(.tickBox)
                             .font(.system(size: Theme.secondary))
                     } else {
                         AgentStatus(text: inbox ? "Accepted" : "Ignored", active: inbox)
@@ -264,7 +264,7 @@ struct AgentDetailView: View {
                 teamworkRow("Picks up work tagged") {
                     if editing {
                         TextField("Comma-separated, e.g. data, analytics", text: $draft.claimTags)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.field)
                             .font(.system(size: Theme.secondary))
                     } else if tags.isEmpty {
                         emptyLine("No tags")
@@ -295,7 +295,7 @@ struct AgentDetailView: View {
     private func emptyLine(_ text: String) -> some View {
         Text(text)
             .font(.system(size: Theme.secondary))
-            .foregroundStyle(Theme.ash)
+            .foregroundStyle(Theme.textMuted)
     }
 
     // MARK: Actions
@@ -337,19 +337,19 @@ private struct AgentChecklist: View {
                         if !item.detail.isEmpty {
                             Text(item.detail)
                                 .font(.system(size: Theme.micro))
-                                .foregroundStyle(Theme.ash)
+                                .foregroundStyle(Theme.textMuted)
                                 .lineLimit(2)
                                 .help(item.detail)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .toggleStyle(.checkbox)
+                .toggleStyle(.tickBox)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
             }
         }
         .padding(4)
-        .card(fill: Theme.muted)
+        .card(fill: Theme.fill)
     }
 }

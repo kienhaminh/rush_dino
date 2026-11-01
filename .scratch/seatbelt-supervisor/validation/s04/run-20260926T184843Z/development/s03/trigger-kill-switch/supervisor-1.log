@@ -1,5 +1,0 @@
-{"event":"ready","helper":"native","pid":86984,"sup_gen":1,"t":1790450046.338922}
-{"error":"stale-generation","event":"rejected","t":1790450046.388332,"type":"probe"}
-{"error":"fenced","event":"rejected","t":1790450047.138786,"type":"input"}
-{"error":"fenced","event":"rejected","t":1790450047.14009,"type":"input"}
-{"error":"fenced","event":"rejected","t":1790450047.141146,"type":"start"}

@@ -1,19 +1,20 @@
 //! MCP tool-set changes are picked up without a config change or restart.
 //! A mock MCP server (SSE + JSON-RPC) keeps its sessions open and can send
 //! `notifications/tools/list_changed` or go down; a mock provider records turns:
-//! - an added tool reaches the next turn with a new `epochId`, in both the
-//!   system prompt and `tools`;
+//! - added tools reach `tools` live while the prompt index waits for reset;
 //! - a notification with an unchanged set keeps `epochId` and `tools` bytes;
 //! - a removed tool leaves `tools` and `/api/system/tools`;
 //! - a server that goes down reports an error and keeps its last set and Epoch.
+//!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/mcp_rediscovery.json`.
 //!
 //! Failure modes this guards:
 //! - discovery runs only at startup and on config changes;
-//! - an unchanged rediscovery rebinds the Epoch;
+//! - rediscovery rebinds the Epoch before a context boundary;
 //! - removed tools stay advertised;
 //! - an unreachable server drops its tools and changes the Epoch.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{signed, signed::serve};
 
 use std::{
@@ -44,10 +45,7 @@ use rushdino_common::{
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-};
+use tokio_tungstenite::tungstenite::Message;
 
 const SECRET: &str = "mcp-rediscovery-operator-secret";
 
@@ -141,6 +139,19 @@ struct ProviderMock {
 }
 
 async fn completions(State(mock): State<ProviderMock>, Json(body): Json<Value>) -> String {
+    if !tool_names(&body)
+        .iter()
+        .any(|name| name.starts_with("probe__"))
+    {
+        let delta = json!({
+            "id": "search", "object": "chat.completion.chunk",
+            "choices": [{"index": 0, "delta": {"tool_calls": [{
+                "index": 0, "id": format!("call_discovery_{}", uuid::Uuid::new_v4()), "type": "function",
+                "function": {"name": "tool_search", "arguments": "{\"query\":\"probe\"}"}
+            }]}, "finish_reason": "tool_calls"}]
+        });
+        return format!("data: {delta}\n\ndata: [DONE]\n\n");
+    }
     mock.requests.lock().unwrap().push(body);
     let delta = json!({
         "id": "x", "object": "chat.completion.chunk",
@@ -154,14 +165,7 @@ async fn completions(State(mock): State<ProviderMock>, Json(body): Json<Value>) 
 }
 
 fn system_of(body: &Value) -> String {
-    match &body["messages"][0]["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-        _ => String::new(),
-    }
+    text_of(&body["messages"][0])
 }
 
 fn tool_names(body: &Value) -> Vec<String> {
@@ -222,15 +226,7 @@ impl Harness {
     }
 
     async fn turn(&self, message: &str) -> (Value, String) {
-        let ws_url = self.base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-        let mut request = ws_url.into_client_request().expect("websocket request");
-        request.headers_mut().insert(
-            "authorization",
-            signed::authorization(SECRET, "GET", "/api/ws/chat", b"")
-                .parse()
-                .unwrap(),
-        );
-        let (mut socket, _) = connect_async(request).await.expect("connect websocket");
+        let mut socket = signed::connect_chat(&self.base, SECRET).await;
         socket
             .send(Message::Text(
                 json!({"conversation_id": "desktop", "message": message}).to_string(),
@@ -298,11 +294,12 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
         name: "mcp-mock".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: "gpt-6-astra".to_owned(),
         base_url: Some(format!("{provider_base}/v1")),
     }];
-    config.default_profile_id = Some("mcp-mock".to_owned());
-    config.security.hmac_auth_enabled = true;
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "mcp-mock".to_owned(),
+        model: "gpt-6-astra".to_owned(),
+    });
     config.mcp_servers = vec![McpServerConfig {
         name: "probe".to_owned(),
         url: format!("{mcp_base}/sse"),
@@ -340,9 +337,17 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
     mcp.notify_list_changed();
     h.wait_for_status("connected", 2).await;
     let (added, epoch_added) = h.turn("after add").await;
-    assert_ne!(epoch_added, epoch_one, "an added tool did not rebind");
+    assert_eq!(
+        epoch_added, epoch_one,
+        "rediscovery changed the bound prompt"
+    );
     assert!(tool_names(&added).contains(&"probe__search".to_owned()));
-    assert!(system_of(&added).contains("probe__search"));
+    assert_eq!(system_of(&added), system_of(&first));
+    h.request(reqwest::Method::POST, "/api/sessions/desktop/reset")
+        .await;
+    let (refreshed, epoch_refreshed) = h.turn("after reset").await;
+    assert_ne!(epoch_refreshed, epoch_added);
+    assert!(system_of(&refreshed).contains("probe__search"));
 
     let lists = mcp.lists.load(Ordering::SeqCst);
     mcp.notify_list_changed();
@@ -358,16 +363,19 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
     let (unchanged, epoch_unchanged) = h.turn("after unchanged").await;
-    assert_eq!(epoch_unchanged, epoch_added, "unchanged set rebound");
-    assert_eq!(unchanged["tools"], added["tools"], "tools bytes changed");
+    assert_eq!(epoch_unchanged, epoch_refreshed, "unchanged set rebound");
+    assert_eq!(
+        unchanged["tools"], refreshed["tools"],
+        "tools bytes changed"
+    );
 
     mcp.set_tools(&["search"]);
     mcp.notify_list_changed();
     h.wait_for_status("connected", 1).await;
     let (removed, epoch_removed) = h.turn("after remove").await;
-    assert_ne!(
+    assert_eq!(
         epoch_removed, epoch_unchanged,
-        "a removed tool did not rebind"
+        "tool removal changed the bound prompt"
     );
     assert!(!tool_names(&removed).contains(&"probe__lookup".to_owned()));
     let registered = h.registered_tools().await;
@@ -387,6 +395,7 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
         "epochs": {
             "initial": epoch_one,
             "added": epoch_added,
+            "reset": epoch_refreshed,
             "unchanged": epoch_unchanged,
             "removed": epoch_removed,
             "down": epoch_down,

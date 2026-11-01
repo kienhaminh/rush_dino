@@ -8,27 +8,28 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use rushdino_agent::{
-    experiments::{workspace_limits, ExperimentView, Trial, TrialInput, VariantView},
+    experiments::{cli_fixtures::CliFixture, workspace_limits, ExperimentModel, Trial, TrialInput},
     workspace_fork::{self, ApplyReport, Diff},
-    AgentEngine, TrialRun,
+    TrialRun,
 };
-use rushdino_common::{AppConfig, AppError, CredentialsConfig, RefusalKind, Result};
-use rushdino_providers::{types::ProviderConfig, Provider};
+use rushdino_common::{AppConfig, AppError, CredentialsConfig, Result};
+use rushdino_providers::Provider;
 
-use crate::{provider_runtime::resolve_profile_provider, state::AppState};
+use crate::{provider_runtime::resolve_profile_model, state::AppState};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunTrialsRequest {
     pub input: String,
-    /// Defaults to every active Variant of the Experiment.
-    pub variant_ids: Option<Vec<String>>,
     pub repeats: Option<u32>,
     /// The Project whose folder each Trial gets a copy of; none gives an empty folder.
     pub project_id: Option<String>,
     /// Results for blocked tools, by tool name.
     #[serde(default)]
     pub fixtures: BTreeMap<String, String>,
+    /// Answers for the `rushdino` commands the agent runs.
+    #[serde(default)]
+    pub cli: Vec<CliFixture>,
 }
 
 #[derive(Debug, Serialize)]
@@ -37,7 +38,7 @@ pub struct TrialsResponse {
     pub trials: Vec<Trial>,
 }
 
-/// Queues the Trials and runs them in the background.
+/// Queues `repeats` Trials of the input per model of the Experiment and runs them in the background.
 pub async fn run_trials(
     Path(id): Path<String>,
     State(state): State<AppState>,
@@ -48,67 +49,35 @@ pub async fn run_trials(
     if input.is_empty() {
         return Err(AppError::Validation("trial input is required".to_owned()));
     }
-    let experiment = active_experiment(&engine, &id).await?;
-    let variants = select_variants(experiment, payload.variant_ids.as_deref())?;
+    let models = models_to_run(engine.active_experiment(&id).await?.models)?;
     let config = AppConfig::load_from_path(&state.config_path)?;
     let repeats = repeats_of(payload.repeats, &config)?;
     let workspace = workspace_for(&state, &config, payload.project_id.as_deref()).await?;
-    let providers = variant_providers(&state, &config, &variants).await?;
+    let providers = model_providers(&state, &config, &models).await?;
 
     let input = engine
         .trials()
-        .create_input(&id, input, payload.project_id.as_deref(), &payload.fixtures)
+        .create_input(
+            &id,
+            input,
+            payload.project_id.as_deref(),
+            &payload.fixtures,
+            &payload.cli,
+        )
         .await?;
-    let trials = engine.queue_trials(&input, &variants, repeats).await?;
-    let runs = trial_runs(&trials, &variants, &providers);
+    let trials = engine.queue_trials(&input, &models, repeats).await?;
+    let runs = trial_runs(&trials, &models, &providers);
     engine.spawn_trials(input.clone(), workspace, runs, config.experiments.clone());
     Ok((StatusCode::ACCEPTED, Json(TrialsResponse { input, trials })))
 }
 
-pub(super) async fn active_experiment(engine: &AgentEngine, id: &str) -> Result<ExperimentView> {
-    let experiment = engine.experiment_view(id).await?;
-    if experiment.experiment.archived_at.is_some() {
-        return Err(AppError::Refused {
-            kind: RefusalKind::Conflict,
-            code: rushdino_agent::experiments::CODE_EXPERIMENT_ARCHIVED,
-            message: format!("experiment {id} is archived"),
-        });
-    }
-    Ok(experiment)
-}
-
-/// The requested active Variants, or all of them.
-pub(super) fn select_variants(
-    experiment: ExperimentView,
-    ids: Option<&[String]>,
-) -> Result<Vec<VariantView>> {
-    let id = &experiment.experiment.id;
-    let variants: Vec<VariantView> = match ids {
-        Some(ids) => ids
-            .iter()
-            .map(|wanted| {
-                experiment
-                    .variants
-                    .iter()
-                    .find(|v| &v.id == wanted && v.archived_at.is_none())
-                    .cloned()
-                    .ok_or_else(|| {
-                        AppError::NotFound(format!("variant {wanted} in experiment {id}"))
-                    })
-            })
-            .collect::<Result<_>>()?,
-        None => experiment
-            .variants
-            .into_iter()
-            .filter(|v| v.archived_at.is_none())
-            .collect(),
-    };
-    if variants.is_empty() {
+pub(super) fn models_to_run(models: Vec<ExperimentModel>) -> Result<Vec<ExperimentModel>> {
+    if models.is_empty() {
         return Err(AppError::Validation(
-            "the experiment has no active variants".to_owned(),
+            "the experiment has no models".to_owned(),
         ));
     }
-    Ok(variants)
+    Ok(models)
 }
 
 pub(super) fn repeats_of(requested: Option<u32>, config: &AppConfig) -> Result<u32> {
@@ -136,42 +105,33 @@ pub(super) async fn workspace_for(
     Ok(Some(path))
 }
 
-pub(super) async fn variant_providers(
+pub(super) async fn model_providers(
     state: &AppState,
     config: &AppConfig,
-    variants: &[VariantView],
+    models: &[ExperimentModel],
 ) -> Result<Vec<Arc<Provider>>> {
     let mut providers = Vec::new();
-    for variant in variants {
-        providers.push(
-            model_provider(
-                state,
-                config,
-                &variant.spec.model.profile_id,
-                &variant.spec.model.model,
-            )
-            .await?,
-        );
+    for model in models {
+        providers.push(model_provider(state, config, &model.profile_id, &model.model).await?);
     }
     Ok(providers)
 }
 
-/// `providers` are by index into `variants`.
+/// `providers` are by index into `models`.
 pub(super) fn trial_runs(
     trials: &[Trial],
-    variants: &[VariantView],
+    models: &[ExperimentModel],
     providers: &[Arc<Provider>],
 ) -> Vec<TrialRun> {
     trials
         .iter()
         .map(|trial| {
-            let index = variants
+            let index = models
                 .iter()
-                .position(|v| v.id == trial.variant_id)
-                .expect("trial of a queued variant");
+                .position(|m| *m == trial.model)
+                .expect("trial of a queued model");
             TrialRun {
                 trial: trial.clone(),
-                variant: variants[index].clone(),
                 provider: providers[index].clone(),
             }
         })
@@ -237,20 +197,14 @@ pub(super) async fn model_provider(
     model: &str,
 ) -> Result<Arc<Provider>> {
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-    let resolved = resolve_profile_provider(
+    let resolved = resolve_profile_model(
         config,
         &mut credentials,
         &state.credentials_path,
         profile_id,
+        model,
     )
     .await?;
-    let mut provider_config = resolved.provider_config;
-    match &mut provider_config {
-        ProviderConfig::Ollama { model: slot, .. }
-        | ProviderConfig::OpenAI { model: slot, .. }
-        | ProviderConfig::Anthropic { model: slot, .. } => {
-            *slot = model.to_owned();
-        }
-    }
+    let provider_config = resolved.provider_config;
     Ok(Arc::new(Provider::from_config(&provider_config)?))
 }

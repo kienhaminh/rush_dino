@@ -7,7 +7,9 @@ use crate::state::AppState;
 pub async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
     let runtime = state.runtime_status();
     Json(json!({
-        "status": if runtime.unavailable_error.is_some() { "degraded" } else { "ok" },
+        "status": "ok",
+        "chat_ready": runtime.chat_ready,
+        "connection_required": !runtime.chat_ready,
         "uptime_secs": state.start_time.elapsed().as_secs(),
         "provider": runtime
             .effective_provider_kind
@@ -17,5 +19,7 @@ pub async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
             .unwrap_or_else(|| "unavailable".to_owned()),
         "effective_profile_id": runtime.effective_profile_id,
         "runtime_unavailable_error": runtime.unavailable_error,
+        "shell_sandbox": rushdino_agent::seatbelt::shell_fence().is_some(),
+        "shell_fence": rushdino_agent::seatbelt::shell_fence_label(),
     }))
 }

@@ -1,46 +1,40 @@
-//! Agent conversations driven by cron and by the session tool keep an Epoch
-//! like operator conversations. A mock OpenAI-compatible provider records
-//! every request; nested agent turns are labelled by their conversation:
-//! - a cron job run twice through the API, with a skill edit in between,
-//!   sends a byte-identical system prompt and keeps `epochId`;
-//! - the same holds for a cron job run by the `cron_manage` tool and for a
-//!   turn sent with `session_send`, and `pendingChanges` is false until the edit;
-//! - once the scheduled `[prompt] epoch_window` passes, the next turn sends the edit.
+//! Agent conversations driven by cron keep an Epoch like operator conversations. A mock OpenAI-compatible provider records every request; nested agent turns are
+//! labelled by their conversation:
+//! - a cron job run through the API, with a USER.md edit in between, retains its bound prompt until
+//!   reset, then sends the edit under a new `epochId` and keeps that prompt stable, and
+//!   `pendingChanges` stays true until reset takes up the edit.
+//!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/agent_conversation_epochs.json`.
 //!
 //! Failure modes this guards:
-//! - tool-driven turns rebuild the system prompt from disk every turn;
-//! - `pendingChanges` compares against the operator variant (with the agent
-//!   index) and is always true for tool-driven conversations;
-//! - a tool-driven turn reuses an Epoch bound by the operator variant;
-//! - the window never rebinds tool-driven conversations.
+//! - cron-driven turns rebuild the system prompt from disk every turn;
+//! - an edit is never applied to a reset cron conversation;
+//! - `pendingChanges` compares against the operator variant (with the agent index) and is always true
+//!   for cron conversations.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{signed, signed::serve};
 
 use std::{
+    collections::HashMap,
     path::Path,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use axum::{extract::State, routing::post, Json, Router};
-use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-};
 
 const SECRET: &str = "agent-conversation-epochs-secret";
-const SKILL_MARKER: &str = "AGENT_EPOCH_SKILL_MARKER";
+const USER_CONTEXT_MARKER: &str = "AGENT_EPOCH_USER_CONTEXT_MARKER";
 
 #[derive(Clone, Default)]
 struct Mock {
     requests: Arc<Mutex<Vec<(String, Value)>>>,
+    retention_tool_calls: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 impl Mock {
@@ -55,17 +49,6 @@ impl Mock {
     }
 }
 
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-        _ => String::new(),
-    }
-}
-
 fn system_of(body: &Value) -> String {
     text_of(&body["messages"][0])
 }
@@ -73,15 +56,85 @@ fn system_of(body: &Value) -> String {
 /// Nested agent turns send `ping:<conversation>`; operator turns send
 /// `call <tool> <json args>`.
 async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> String {
+    const RETENTION_TRIGGER: &str = "SESSION_RETENTION_TOOL_LOOP";
+    const RETENTION_DONE: &str = "SESSION_RETENTION_LOOP_DONE";
+
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let last = messages.last().cloned().unwrap_or_default();
     let last_text = text_of(&last);
-    let (label, reply_body) = if last["role"] == "tool" {
-        ("operator".to_owned(), reply("Done.", None))
+    let is_compaction =
+        messages.len() == 1 && last_text.starts_with("Summarize the following conversation");
+    let is_agent_session = messages.iter().any(|message| {
+        message["role"] == "user"
+            && (text_of(message).starts_with("ping:session-compaction")
+                || (text_of(message).starts_with("[Conversation history — compacted]")
+                    && text_of(message).contains(RETENTION_TRIGGER)))
+    });
+    let retention_done = messages
+        .iter()
+        .any(|message| text_of(message).contains(RETENTION_DONE));
+    let (label, reply_body) = if is_compaction {
+        let finished = mock
+            .retention_tool_calls
+            .lock()
+            .unwrap()
+            .get("session-compaction")
+            .copied()
+            .unwrap_or_default()
+            >= 2;
+        let summary = if last_text.contains(RETENTION_TRIGGER) {
+            format!(
+                "Earlier history: durable summary marker. {RETENTION_TRIGGER}{}",
+                if finished {
+                    format!(" {RETENTION_DONE}")
+                } else {
+                    String::new()
+                }
+            )
+        } else {
+            "Earlier history: durable summary marker.".to_owned()
+        };
+        ("summary".to_owned(), reply(&summary, None))
+    } else if is_agent_session && !retention_done {
+        let step = {
+            let mut calls = mock.retention_tool_calls.lock().unwrap();
+            let step = calls.entry("session-compaction".to_owned()).or_default();
+            if *step < 2 {
+                *step += 1;
+                Some(*step)
+            } else {
+                None
+            }
+        };
+        if let Some(step) = step {
+            let args = json!({
+                "sessionId": format!("retention-helper-{step}"),
+                "message": format!("ping:retention-helper-{step}"),
+            })
+            .to_string();
+            (
+                "session-compaction".to_owned(),
+                reply("", Some(("session_send", &args))),
+            )
+        } else {
+            ("session-compaction".to_owned(), reply("pong", None))
+        }
     } else if let Some(conversation) = last_text.strip_prefix("ping:") {
-        (conversation.to_owned(), reply("pong", None))
-    } else if let Some(call) = last_text.strip_prefix("call ") {
-        let (tool, args) = call.split_once(' ').expect("call <tool> <args>");
+        let conversation = conversation.lines().next().unwrap().to_owned();
+        let response = if let Some(step) = conversation.strip_prefix("retention-helper-") {
+            format!(
+                "SESSION_TOOL_RESULT_{step} {}",
+                "large tool result ".repeat(2_000)
+            )
+        } else {
+            "pong".to_owned()
+        };
+        (conversation, reply(&response, None))
+    } else if last["role"] == "tool" {
+        ("operator".to_owned(), reply("Done.", None))
+    } else if last_text.starts_with("call ") {
+        let (tool, args) =
+            crate::support::mock_provider::parse_call(&last_text).expect("call <tool> <json args>");
         ("operator".to_owned(), reply("", Some((tool, args))))
     } else {
         ("operator".to_owned(), reply("Noted.", None))
@@ -115,11 +168,15 @@ struct Harness {
     base: String,
     client: reqwest::Client,
     mock: Mock,
-    skill_edits: Mutex<usize>,
+    user_edits: Mutex<usize>,
 }
 
 impl Harness {
-    async fn start(home: &Path, epoch_window: Option<String>) -> Self {
+    async fn start(home: &Path) -> Self {
+        Self::start_with_context(home, None).await
+    }
+
+    async fn start_with_context(home: &Path, max_context_tokens: Option<usize>) -> Self {
         let mock = Mock::default();
         let mock_base = serve(
             Router::new()
@@ -129,21 +186,22 @@ impl Harness {
         .await;
         rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
         std::fs::write(home.join("IDENTITY.md"), "Name: Probe").expect("finish onboarding");
-        std::fs::remove_file(home.join("BOOTSTRAP.md")).expect("finish onboarding");
+        if home.join("BOOTSTRAP.md").exists() {
+            std::fs::remove_file(home.join("BOOTSTRAP.md")).expect("finish onboarding");
+        }
         let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
         config.profiles = vec![ProviderProfile {
             id: "agent-epoch-mock".to_owned(),
             name: "agent-epoch-mock".to_owned(),
             provider_kind: Provider::OpenAI,
             auth_method: AuthMethod::ApiKey,
-            default_model: "gpt-6-astra".to_owned(),
             base_url: Some(format!("{mock_base}/v1")),
         }];
-        config.default_profile_id = Some("agent-epoch-mock".to_owned());
-        config.security.hmac_auth_enabled = true;
-        if let Some(window) = epoch_window {
-            config.prompt.epoch_window = window;
-        }
+        config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+            profile_id: "agent-epoch-mock".to_owned(),
+            model: "gpt-6-astra".to_owned(),
+        });
+        config.agent.max_context_tokens = max_context_tokens;
         let mut credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
             ..Default::default()
@@ -160,7 +218,7 @@ impl Harness {
             base: serve(app).await,
             client: reqwest::Client::new(),
             mock,
-            skill_edits: Mutex::new(0),
+            user_edits: Mutex::new(0),
         }
     }
 
@@ -186,67 +244,42 @@ impl Harness {
         body
     }
 
-    async fn operator_turn(&self, message: &str) {
-        let ws_url = self.base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-        let mut request = ws_url.into_client_request().expect("websocket request");
-        request.headers_mut().insert(
-            "authorization",
-            signed::authorization(SECRET, "GET", "/api/ws/chat", b"")
-                .parse()
-                .unwrap(),
-        );
-        let (mut socket, _) = connect_async(request).await.expect("connect websocket");
-        socket
-            .send(Message::Text(
-                json!({"conversation_id": "desktop", "message": message}).to_string(),
-            ))
-            .await
-            .expect("send chat");
-        tokio::time::timeout(Duration::from_secs(20), async {
-            while let Some(Ok(frame)) = socket.next().await {
-                let Message::Text(text) = frame else { continue };
-                let payload: Value = serde_json::from_str(&text).unwrap_or_default();
-                match payload["type"].as_str() {
-                    Some("assistant_message") => return,
-                    Some("error") => panic!("chat {message:?} failed: {payload}"),
-                    _ => {}
-                }
-            }
-            panic!("socket closed before the reply");
-        })
-        .await
-        .expect("reply within timeout");
-        let _ = socket.close(None).await;
-    }
-
-    async fn edit_skill(&self) -> String {
+    async fn edit_user_context(&self) -> String {
         let n = {
-            let mut edits = self.skill_edits.lock().unwrap();
+            let mut edits = self.user_edits.lock().unwrap();
             *edits += 1;
             *edits
         };
         self.request(
-            reqwest::Method::POST,
-            "/api/skills",
+            reqwest::Method::PATCH,
+            "/api/system/soul-memory/file",
             Some(json!({
-                "name": format!("agent-epoch-probe-{n}"),
-                "description": format!("{SKILL_MARKER}_{n}"),
-                "instructions": "Probe the epoch.",
+                "filename": "USER.md",
+                "content": format!("{USER_CONTEXT_MARKER}_{n}: prefer concise answers."),
             })),
         )
         .await;
-        format!("{SKILL_MARKER}_{n}")
+        format!("{USER_CONTEXT_MARKER}_{n}")
     }
 
     async fn epoch(&self, conversation: &str) -> Value {
         let detail = self
             .request(
                 reqwest::Method::GET,
-                &format!("/api/sessions/{conversation}"),
+                &format!("/api/sessions/{conversation}?pending=true"),
                 None,
             )
             .await;
         json!({"epochId": detail["epochId"], "pendingChanges": detail["pendingChanges"]})
+    }
+
+    async fn reset(&self, conversation: &str) {
+        self.request(
+            reqwest::Method::POST,
+            &format!("/api/sessions/{conversation}/reset"),
+            Some(json!({})),
+        )
+        .await;
     }
 
     async fn create_cron_job(&self, conversation: &str) -> String {
@@ -269,9 +302,9 @@ impl Harness {
     }
 }
 
-/// Runs `turn` twice with a skill edit in between and checks the
-/// conversation kept its Epoch and sent the same system prompt.
-async fn keeps_epoch_across_edit<F, Fut>(h: &Harness, conversation: &str, turn: F) -> Value
+/// Runs `turn`, edits USER.md, confirms ordinary turns keep the old Epoch, then resets and verifies
+/// that the next turn takes up the edit under a new Epoch.
+async fn takes_up_an_edit_after_reset<F, Fut>(h: &Harness, conversation: &str, turn: F) -> Value
 where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = ()>,
@@ -281,13 +314,21 @@ where
     assert!(first["epochId"].is_string(), "{conversation}: {first}");
     assert_eq!(first["pendingChanges"], false, "{conversation}: {first}");
 
-    let marker = h.edit_skill().await;
+    let marker = h.edit_user_context().await;
     let pending = h.epoch(conversation).await;
     assert_eq!(pending["pendingChanges"], true, "{conversation}: {pending}");
+    assert_eq!(pending["epochId"], first["epochId"], "{conversation}");
 
     turn().await;
-    let second = h.epoch(conversation).await;
-    assert_eq!(second["epochId"], first["epochId"], "{conversation}");
+    let still_bound = h.epoch(conversation).await;
+    assert_eq!(
+        still_bound["epochId"], first["epochId"],
+        "{conversation}: {still_bound}"
+    );
+    assert_eq!(
+        still_bound["pendingChanges"], true,
+        "{conversation}: {still_bound}"
+    );
     let systems = h.mock.systems(conversation);
     assert_eq!(
         systems.len(),
@@ -297,19 +338,57 @@ where
     );
     assert_eq!(
         systems[0], systems[1],
-        "{conversation}: system prompt changed"
+        "{conversation}: ordinary turn refreshed prompt"
     );
-    assert!(!systems[1].contains(&marker), "{conversation}: edit leaked");
-    json!({"epochId": first["epochId"], "pendingAfterEdit": true, "systemPromptBytes": systems[0].len(), "marker": marker})
+
+    h.reset(conversation).await;
+    turn().await;
+    let second = h.epoch(conversation).await;
+    assert_ne!(
+        second["epochId"], first["epochId"],
+        "{conversation}: {second}"
+    );
+    assert_eq!(second["pendingChanges"], false, "{conversation}: {second}");
+    let systems = h.mock.systems(conversation);
+    assert_eq!(
+        systems.len(),
+        3,
+        "{conversation}: {} requests",
+        systems.len()
+    );
+    assert!(
+        systems[2].contains(&marker),
+        "{conversation}: edit not applied"
+    );
+    assert!(
+        !systems[0].contains(&marker) && !systems[1].contains(&marker),
+        "{conversation}: edit leaked early"
+    );
+
+    turn().await;
+    let third = h.epoch(conversation).await;
+    assert_eq!(third["epochId"], second["epochId"], "{conversation}");
+    let systems = h.mock.systems(conversation);
+    assert_eq!(
+        systems.len(),
+        4,
+        "{conversation}: {} requests",
+        systems.len()
+    );
+    assert_eq!(
+        systems[2], systems[3],
+        "{conversation}: system prompt changed with no edit"
+    );
+    json!({"epochBeforeEdit": first["epochId"], "epochAfterReset": second["epochId"], "pendingBeforeReset": true, "systemPromptBytes": systems[3].len(), "marker": marker})
 }
 
 #[tokio::test]
-async fn agent_conversations_keep_epochs_until_a_boundary() {
+async fn agent_conversations_take_up_edits_after_reset() {
     let home = tempfile::tempdir().expect("temp home");
-    let h = Harness::start(home.path(), None).await;
+    let h = Harness::start(home.path()).await;
 
     let api_job = h.create_cron_job("cron-api").await;
-    let api = keeps_epoch_across_edit(&h, "cron-api", || async {
+    let api = takes_up_an_edit_after_reset(&h, "cron-api", || async {
         h.request(
             reqwest::Method::POST,
             &format!("/api/cron/{api_job}/run"),
@@ -319,66 +398,8 @@ async fn agent_conversations_keep_epochs_until_a_boundary() {
     })
     .await;
 
-    let tool_job = h.create_cron_job("cron-tool").await;
-    let tool = keeps_epoch_across_edit(&h, "cron-tool", || async {
-        h.operator_turn(&format!(
-            "call cron_manage {}",
-            json!({"action": "run_now", "jobId": tool_job})
-        ))
-        .await;
-    })
-    .await;
-
-    let session = keeps_epoch_across_edit(&h, "session-probe", || async {
-        h.operator_turn(&format!(
-            "call session_send {}",
-            json!({"sessionId": "session-probe", "message": "ping:session-probe"})
-        ))
-        .await;
-    })
-    .await;
-
-    let window_home = tempfile::tempdir().expect("temp home");
-    let window_at = chrono::Local::now() + chrono::Duration::seconds(6);
-    let w = Harness::start(
-        window_home.path(),
-        Some(window_at.format("%H:%M:%S").to_string()),
-    )
-    .await;
-    let send = || async {
-        w.operator_turn(&format!(
-            "call session_send {}",
-            json!({"sessionId": "window-probe", "message": "ping:window-probe"})
-        ))
-        .await;
-    };
-    let before = keeps_epoch_across_edit(&w, "window-probe", send).await;
-    let wait = (window_at - chrono::Local::now())
-        .to_std()
-        .unwrap_or_default();
-    tokio::time::sleep(wait + Duration::from_secs(1)).await;
-    send().await;
-    let after = w.epoch("window-probe").await;
-    assert_ne!(after["epochId"], before["epochId"], "window did not rebind");
-    let systems = w.mock.systems("window-probe");
-    assert!(
-        systems
-            .last()
-            .unwrap()
-            .contains(before["marker"].as_str().unwrap()),
-        "window did not apply the skill edit"
-    );
-
     let artifact = json!({
         "apiCron": api,
-        "toolCron": tool,
-        "sessionSend": session,
-        "window": {
-            "at": window_at.format("%H:%M:%S").to_string(),
-            "before": before,
-            "after": after,
-            "editApplied": true,
-        },
     });
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("agent_conversation_epochs.json");
     std::fs::write(&path, serde_json::to_string_pretty(&artifact).unwrap())

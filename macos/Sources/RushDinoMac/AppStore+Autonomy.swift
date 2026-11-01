@@ -1,7 +1,7 @@
 import Foundation
 import RushDinoCore
 
-/// Kill switch, spend, auto-pause, and Epoch controls. One poll feeds every
+/// Kill switch, auto-pause, and Epoch controls. One poll feeds every
 /// surface and the notification diff; the server has no event feed for these.
 extension AppStore {
     var killSwitchEngaged: Bool { killSwitch?.engaged == true }
@@ -23,17 +23,20 @@ extension AppStore {
     func refreshAutonomy() async {
         guard let api else { return }
         async let killSwitchResponse = try? api.getKillSwitch()
-        async let limitsResponse = try? api.getLimitsToday()
         async let cronResponse = try? api.getCronJobs()
         async let agentsResponse = try? api.getAgents()
-        let (killSwitch, limits, cron, agents) = await (killSwitchResponse, limitsResponse, cronResponse, agentsResponse)
+        async let dreamsResponse = try? api.dreamRuns()
+        let (killSwitch, cron, agents, dreams) = await (
+            killSwitchResponse, cronResponse, agentsResponse, dreamsResponse
+        )
         if let killSwitch { self.killSwitch = killSwitch }
-        if let limits { limitsToday = limits }
         if let cron { cronJobs = cron.items }
         if let agents { self.agents = agents.items }
 
-        let snapshot = AutonomySnapshot(killSwitch: killSwitch, limits: limits, cronJobs: cron?.items, agents: agents?.items)
-            .merging(fallback: autonomySnapshot)
+        let snapshot = AutonomySnapshot(
+            killSwitch: killSwitch, cronJobs: cron?.items, agents: agents?.items, dreams: dreams
+        )
+        .merging(fallback: autonomySnapshot)
         for alert in AutonomySnapshot.alerts(from: autonomySnapshot, to: snapshot) {
             notifier.post(alert)
         }
@@ -48,10 +51,10 @@ extension AppStore {
             let state = try await api.setKillSwitch(engaged: engaged)
             killSwitch = state
             // The operator's own toggle is not news; only CLI or API changes notify.
-            autonomySnapshot = AutonomySnapshot(killSwitch: state, limits: nil, cronJobs: nil, agents: nil)
+            autonomySnapshot = AutonomySnapshot(killSwitch: state, cronJobs: nil, agents: nil)
                 .merging(fallback: autonomySnapshot)
-            await loadPlans()
-            if selection == .workspace(.plans), let selectedPlanID { await loadPlan(selectedPlanID) }
+            await loadWorkflows()
+            if selection == .workspace(.workflows), let selectedWorkflowID { await loadWorkflow(selectedWorkflowID) }
         } catch {
             self.error = "The master switch could not be changed: \(error.localizedDescription)"
         }
@@ -82,59 +85,22 @@ extension AppStore {
         await refreshAutonomy()
     }
 
-    /// One-click resume from the Plans list, without loading the detail first.
-    func resumePlan(_ plan: PlanSummary) async {
-        guard let api, !planCommandPending else { return }
-        planCommandPending = true
-        defer { planCommandPending = false }
+    /// One-click resume from the Workflows list, without loading the detail first.
+    func resumeWorkflow(_ workflow: WorkflowSummary) async {
+        guard let api, !workflowCommandPending else { return }
+        workflowCommandPending = true
+        defer { workflowCommandPending = false }
         do {
-            try await api.sendPlanCommand(
-                plan.planId,
-                command: PlanCommandRequest(action: "resume", expectedVersion: plan.planVersion)
+            try await api.sendWorkflowCommand(
+                workflow.workflowId,
+                command: WorkflowCommandRequest(action: "resume", expectedVersion: workflow.workflowVersion)
             )
         } catch let error as APIError where error.code == "kill_switch_engaged" {
-            planError = "The master switch is off. Turn it on before resuming plans."
+            workflowError = "The master switch is off. Turn it on before resuming workflows."
         } catch {
-            planError = "The plan could not be resumed. Refresh and try again."
+            workflowError = "The workflow could not be resumed. Refresh and try again."
         }
-        await loadPlans()
-        if selectedPlanID == plan.planId { await loadPlan(plan.planId) }
-    }
-
-    /// Returns true when the caps were saved.
-    func setProjectCaps(_ id: String, dailyUsdCap: Double?, dailyTokensCap: Int?) async -> Bool {
-        guard let api else { return false }
-        projectCommandPending = true
-        defer { projectCommandPending = false }
-        do {
-            _ = try await api.setProjectCaps(id, dailyUsdCap: dailyUsdCap, dailyTokensCap: dailyTokensCap)
-        } catch {
-            projectError = "The daily caps could not be saved: \(error.localizedDescription)"
-            return false
-        }
-        await loadProjects()
-        if selectedProjectID == id { await loadProjectDetail(id) }
-        limitsToday = (try? await api.getLimitsToday()) ?? limitsToday
-        return true
-    }
-
-    func applyPendingChanges() async {
-        guard let api, !epochRefreshPending else { return }
-        let conversationID = selectedConversationID
-        epochRefreshPending = true
-        defer { epochRefreshPending = false }
-        do {
-            let refresh = try await api.refreshEpoch(conversationID: conversationID)
-            guard selectedConversationID == conversationID else { return }
-            conversationEpochID = refresh.epochId
-            conversationPendingChanges = refresh.pendingChanges
-        } catch {
-            self.error = "Pending changes could not be applied: \(error.localizedDescription)"
-        }
-    }
-
-    func applyEpoch(_ detail: ConversationDetail) {
-        conversationEpochID = detail.epochId
-        conversationPendingChanges = detail.epochId != nil && detail.pendingChanges == true
+        await loadWorkflows()
+        if selectedWorkflowID == workflow.workflowId { await loadWorkflow(workflow.workflowId) }
     }
 }

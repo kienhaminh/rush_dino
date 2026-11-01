@@ -7,7 +7,7 @@ struct BottlenecksPane: View {
 
     var body: some View {
         if let ranked = store.tokenAnalytics.bottlenecks {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 0) {
                 RankedSection(title: "Prompt parts", empty: ranked.promptParts.isEmpty) {
                     ForEach(ranked.promptParts) { item in
                         RankedRow(
@@ -31,7 +31,7 @@ struct BottlenecksPane: View {
                     }
                 }
                 RankedSection(title: "Skills", empty: ranked.skills.items.isEmpty) {
-                    Meta(text: ranked.skills.note)
+                    RankedNote(text: ranked.skills.note)
                     ForEach(ranked.skills.items) { item in
                         RankedRow(
                             title: item.name,
@@ -83,17 +83,32 @@ private struct RankedSection<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Eyebrow(text: title)
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeading(title: title)
             if empty {
-                Meta(text: "Nothing ranked in this range.")
+                Rectangle().fill(Theme.border).frame(height: 1)
+                Text("Nothing ranked in this range.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.textSubtle)
+                    .padding(.vertical, 11)
             } else {
                 content
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .card(fill: Theme.panel)
+        .padding(.bottom, 28)
+    }
+}
+
+private struct RankedNote: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.textSubtle)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, 6)
     }
 }
 
@@ -104,21 +119,30 @@ private struct RankedRow: View {
     let open: @MainActor (String) -> Void
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: Theme.secondary, weight: .medium))
-                Meta(text: detail).lineLimit(2)
-            }
-            Spacer()
-            if let traceID {
-                Button {
-                    open(traceID)
-                } label: {
-                    Image(systemName: "point.3.connected.trianglepath.dotted")
+        VStack(spacing: 0) {
+            Rectangle().fill(Theme.border).frame(height: 1)
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: Theme.secondary, weight: .medium))
+                    Text(detail)
+                        .font(.system(size: 12))
+                        .lineSpacing(1)
+                        .foregroundStyle(Theme.textSubtle)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.borderless)
-                .hoverHint("Open trace")
+                Spacer(minLength: 8)
+                if let traceID {
+                    Button {
+                        open(traceID)
+                    } label: {
+                        Image(systemName: "point.3.connected.trianglepath.dotted")
+                    }
+                    .buttonStyle(.icon)
+                    .controlSize(.small)
+                    .hoverHint("Open trace")
+                }
             }
+            .padding(.vertical, 11)
         }
     }
 }
@@ -130,87 +154,106 @@ struct EpochsPane: View {
     private var analytics: TokenAnalytics { store.tokenAnalytics }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                Picker("Conversation", selection: Binding(
-                    get: { analytics.epochConversationID },
-                    set: { value in
-                        analytics.epochConversationID = value
-                        analytics.epochA = nil
-                        analytics.epochB = nil
-                        Task { await store.loadTokenAnalytics() }
-                    }
-                )) {
-                    Text("Desktop").tag(AppStore.defaultDesktopConversationID)
-                    ForEach(store.conversations.filter { $0.id != AppStore.defaultDesktopConversationID }) {
-                        Text($0.title ?? $0.id).tag($0.id)
-                    }
+                HStack(spacing: 8) {
+                    Text("Conversation").foregroundStyle(Theme.textSubtle)
+                    SelectField(label: "Conversation", selection: Binding(
+                        get: { analytics.epochConversationID },
+                        set: { value in
+                            analytics.epochConversationID = value
+                            analytics.epochA = nil
+                            analytics.epochB = nil
+                            Task { await store.loadTokenAnalytics() }
+                        }
+                    ), options: [AppStore.defaultDesktopConversationID]
+                        + store.conversations.map(\.id).filter { $0 != AppStore.defaultDesktopConversationID }, title: { id in
+                        id == AppStore.defaultDesktopConversationID
+                            ? "Desktop" : store.conversations.first { $0.id == id }?.title ?? id
+                    }, width: 220)
                 }
-                .frame(maxWidth: 320)
                 epochPicker("A", selection: Binding(get: { analytics.epochA }, set: { analytics.epochA = $0 }))
                 epochPicker("B", selection: Binding(get: { analytics.epochB }, set: { analytics.epochB = $0 }))
             }
+            .font(.system(size: 12.5))
+            .padding(.bottom, 20)
             RankedSection(title: "Epoch history", empty: analytics.epochs.isEmpty) {
                 ForEach(analytics.epochs) { epoch in
-                    HStack {
-                        Text(epoch.epochId).font(.system(size: Theme.secondary, design: .monospaced))
-                        Spacer()
-                        Meta(text: "\(MetricsFormat.compact(epoch.staticTokens)) static tokens · \(epoch.skills) skills · \(epoch.agents) agents · bound \(epoch.boundAt)")
+                    VStack(spacing: 0) {
+                        Rectangle().fill(Theme.border).frame(height: 1)
+                        HStack(alignment: .firstTextBaseline, spacing: 14) {
+                            Text(epoch.epochId).font(.system(size: 12.5, design: .monospaced))
+                            Spacer(minLength: 8)
+                            Text("\(MetricsFormat.compact(epoch.staticTokens)) static tokens · \(epoch.skills) skills · \(epoch.agents) agents · bound \(epoch.boundAt)")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Theme.textSubtle)
+                                .multilineTextAlignment(.trailing)
+                        }
+                        .padding(.vertical, 9)
                     }
                 }
             }
             if let diff = analytics.epochDiff {
-                EpochDiffCard(diff: diff)
+                EpochDiffBlock(diff: diff)
             }
         }
     }
 
     private func epochPicker(_ label: String, selection: Binding<String?>) -> some View {
-        Picker(label, selection: Binding(
-            get: { selection.wrappedValue ?? "" },
-            set: { value in
-                selection.wrappedValue = value.isEmpty ? nil : value
-                Task { await store.loadTokenAnalytics() }
-            }
-        )) {
-            ForEach(analytics.epochs) { Text(String($0.epochId.suffix(8))).tag($0.epochId) }
+        HStack(spacing: 8) {
+            Text(label).foregroundStyle(Theme.textSubtle)
+            SelectField(label: label, selection: Binding(
+                get: { selection.wrappedValue ?? "" },
+                set: { value in
+                    selection.wrappedValue = value.isEmpty ? nil : value
+                    Task { await store.loadTokenAnalytics() }
+                }
+            ), options: analytics.epochs.map(\.epochId), title: { $0.isEmpty ? "Choose" : String($0.suffix(8)) })
         }
-        .frame(maxWidth: 180)
     }
 }
 
-private struct EpochDiffCard: View {
+private struct EpochDiffBlock: View {
     let diff: EpochDiffResponse
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Eyebrow(text: diff.empty ? "No changes" : "Changes")
-            Meta(text: "Static prompt \(diff.staticTokens.a) → \(diff.staticTokens.b) tokens (\(DeltaFormat.tokens(Double(diff.staticTokens.delta)))) · "
+        VStack(alignment: .leading, spacing: 12) {
+            Text(diff.empty ? "No changes" : "Changes").font(.system(size: Theme.secondary, weight: .semibold))
+            note("Static prompt \(diff.staticTokens.a) → \(diff.staticTokens.b) tokens (\(DeltaFormat.tokens(Double(diff.staticTokens.delta)))) · "
                 + (diff.toolDigestChanged ? "tool set changed" : "tool set unchanged"))
             if let measured = diff.measured {
-                Meta(text: "Measured prompt / call \(DeltaFormat.tokens(measured.promptTokensPerCall.delta)) · "
+                note("Measured prompt / call \(DeltaFormat.tokens(measured.promptTokensPerCall.delta)) · "
                     + "prompt / turn \(DeltaFormat.tokens(measured.delta.tokensPerTurn.prompt)) · "
                     + "cost / turn \(DeltaFormat.microUsd(measured.delta.costPerTurnMicroUsd))")
             }
             names("Skills", diff.skills)
             names("Agents", diff.agents)
             ForEach(diff.layers.filter(\.changed)) { layer in
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text("\(layer.layer): \(layer.tokensA) → \(layer.tokensB) tokens")
                         .font(.system(size: Theme.secondary, weight: .medium))
+                        .foregroundStyle(Theme.text)
                     ForEach(Array(layer.removedLines.enumerated()), id: \.offset) { line in
-                        Text("− " + line.element).foregroundStyle(Theme.brick)
+                        Text("− " + line.element).foregroundStyle(Theme.danger)
                     }
                     ForEach(Array(layer.addedLines.enumerated()), id: \.offset) { line in
-                        Text("+ " + line.element).foregroundStyle(Theme.moss)
+                        Text("+ " + line.element).foregroundStyle(Tone.success.text)
                     }
                 }
-                .font(.system(size: Theme.micro, design: .monospaced))
+                .font(.system(size: 12, design: .monospaced))
+                .lineSpacing(2)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .card(fill: Theme.panel)
+        .padding(.top, 8)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12))
+            .lineSpacing(2)
+            .foregroundStyle(Theme.textSubtle)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -221,7 +264,7 @@ private struct EpochDiffCard: View {
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: Theme.secondary, weight: .medium))
-                ForEach(lines, id: \.self) { Meta(text: $0) }
+                ForEach(lines, id: \.self) { note($0) }
             }
         }
     }

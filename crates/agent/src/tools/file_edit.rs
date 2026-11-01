@@ -1,34 +1,65 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use tokio::fs;
 
 use rushdino_common::{AppError, Result};
 use rushdino_security::validation::validate_path;
 
 use crate::{
-    system_broker::SharedSystemBroker, tool_registry::Tool,
+    file_edit_ops::{self, Edit},
+    file_state::{session_key, FileStateStore},
+    tool_registry::Tool,
     tools::bash::current_tool_execution_context,
 };
 
 pub struct FileEditTool {
     /// The workspace root. All edits are restricted to this directory.
     workspace: PathBuf,
-    broker: Option<SharedSystemBroker>,
+    states: Arc<FileStateStore>,
 }
 
 impl FileEditTool {
-    pub fn new(workspace: PathBuf) -> Self {
-        Self {
-            workspace,
-            broker: None,
-        }
+    pub fn new(workspace: PathBuf, states: Arc<FileStateStore>) -> Self {
+        Self { workspace, states }
     }
+}
 
-    pub fn with_broker(mut self, broker: SharedSystemBroker) -> Self {
-        self.broker = Some(broker);
-        self
+fn text_arg<'a>(value: &'a Value, key: &str, edit: &str) -> Result<&'a str> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError::Validation(format!("{edit}{key} is required (a string)")))
+}
+
+/// The `edits` list, or the single top-level `oldText`/`newText` shape.
+fn parse_edits(args: &Value) -> Result<Vec<Edit>> {
+    let one = |value: &Value, label: &str| -> Result<Edit> {
+        Ok(Edit {
+            old_text: text_arg(value, "oldText", label)?.to_owned(),
+            new_text: text_arg(value, "newText", label)?.to_owned(),
+            replace_all: value
+                .get("replaceAll")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        })
+    };
+    match args.get("edits") {
+        Some(Value::Array(list)) => {
+            if args.get("oldText").is_some() || args.get("newText").is_some() {
+                return Err(AppError::Validation(
+                    "pass either edits or oldText/newText, not both".to_owned(),
+                ));
+            }
+            list.iter()
+                .enumerate()
+                .map(|(index, value)| one(value, &format!("edits[{index}].")))
+                .collect()
+        }
+        Some(_) => Err(AppError::Validation(
+            "edits must be an array of {oldText, newText, replaceAll?}".to_owned(),
+        )),
+        None => Ok(vec![one(args, "")?]),
     }
 }
 
@@ -39,34 +70,42 @@ impl Tool for FileEditTool {
     }
 
     fn description(&self) -> &str {
-        "Edit a file by replacing exact text. The oldText must match exactly (including whitespace). \
-         Use this for precise, surgical edits. \
-         Paths are relative to the workspace root or absolute paths under it."
+        "Replace exact text in a text file you have read. `edits` apply in order, all or \
+         nothing; each oldText must match the file exactly once (add surrounding lines to make \
+         it unique) unless replaceAll. Line endings are kept. Returns a unified diff. If the \
+         file changed since your last read, read it again. Paths are relative to the workspace \
+         or absolute under it. Example: {\"path\": \"src/lib.rs\", \"edits\": [{\"oldText\": \
+         \"let retries = 3;\", \"newText\": \"let retries = 5;\"}]}"
     }
 
     fn parameters(&self) -> Value {
+        let replacement = json!({
+            "type": "object",
+            "properties": {
+                "oldText": {"type": "string", "description": "Exact text to replace, including whitespace"},
+                "newText": {"type": "string", "description": "Replacement text"},
+                "replaceAll": {"type": "boolean", "description": "Replace every match instead of requiring exactly one (default false)"}
+            },
+            "required": ["oldText", "newText"]
+        });
         json!({
             "type": "object",
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Path to the file to edit. Relative paths are resolved from the workspace root."
+                    "description": "File to edit, relative to the workspace or absolute under it"
                 },
-                "oldText": {
-                    "type": "string",
-                    "description": "Exact text to find and replace (must match exactly including whitespace)"
+                "edits": {
+                    "type": "array",
+                    "description": "Replacements applied in order; if one fails none is written",
+                    "items": replacement,
+                    "minItems": 1
                 },
-                "newText": {
-                    "type": "string",
-                    "description": "New text to replace the old text with"
-                },
-                "replaceAll": {
-                    "type": "boolean",
-                    "description": "When true, replace ALL occurrences of oldText. When false (default), \
-                                    oldText must appear exactly once or the edit fails."
-                }
+                "oldText": {"type": "string", "description": "Single-edit form: exact text to replace (use edits for several)"},
+                "newText": {"type": "string", "description": "Single-edit form: replacement text"},
+                "replaceAll": {"type": "boolean", "description": "Single-edit form: replace every match"}
             },
-            "required": ["path", "oldText", "newText"]
+            "required": ["path"]
         })
     }
 
@@ -75,34 +114,12 @@ impl Tool for FileEditTool {
             .get("path")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("path is required".to_owned()))?;
+        let edits = parse_edits(&args)?;
 
-        let old_text = args
-            .get("oldText")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("oldText is required".to_owned()))?;
-
-        let raw_new_text = args
-            .get("newText")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("newText is required".to_owned()))?;
-
-        // Resolve any secret://uuid tokens in the replacement text before writing.
-        let new_text_owned;
-        let new_text = if let Some(broker) = &self.broker {
-            new_text_owned = broker.resolve_secrets(raw_new_text.to_owned()).await;
-            new_text_owned.as_str()
-        } else {
-            raw_new_text
-        };
-
-        let replace_all = args
-            .get("replaceAll")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-
-        // Use workspace_override from task-local context if set, otherwise self.workspace.
-        let effective_workspace = current_tool_execution_context()
-            .and_then(|ctx| ctx.workspace_override)
+        let context = current_tool_execution_context();
+        let effective_workspace = context
+            .as_ref()
+            .and_then(|ctx| ctx.workspace_override.clone())
             .unwrap_or_else(|| self.workspace.clone());
 
         let raw = if std::path::Path::new(path_str).is_absolute() {
@@ -114,35 +131,26 @@ impl Tool for FileEditTool {
         let target = validate_path(&raw, std::slice::from_ref(&effective_workspace))
             .map_err(|e| AppError::Validation(format!("invalid path: {e}")))?;
 
-        let content = fs::read_to_string(&target).await.map_err(AppError::Io)?;
-
-        if !content.contains(old_text) {
-            return Err(AppError::Validation(format!(
-                "oldText not found in file '{}'. The text must match exactly (including whitespace).",
-                target.display()
-            )));
-        }
-
-        let occurrences = content.matches(old_text).count();
-
-        if !replace_all && occurrences > 1 {
-            return Err(AppError::Validation(format!(
-                "oldText appears {} times in file '{}'. Use a more specific oldText that matches exactly once, \
-                 or set replaceAll to true to replace all occurrences.",
-                occurrences,
-                target.display()
-            )));
-        }
-
-        let new_content = content.replace(old_text, new_text);
-        fs::write(&target, new_content)
-            .await
-            .map_err(AppError::Io)?;
-
+        let changed = file_edit_ops::edit_file(
+            &self.states,
+            &session_key(context.as_ref()),
+            &target,
+            path_str,
+            &edits,
+        )
+        .await?;
+        let count = edits.len();
         Ok(format!(
-            "Successfully edited file '{}'. Replaced {} occurrence(s).",
-            target.display(),
-            occurrences
+            "Edited {} ({count} edit{}, {} replacement{}).\n{}",
+            changed.path.display(),
+            if count == 1 { "" } else { "s" },
+            changed.replacements,
+            if changed.replacements == 1 { "" } else { "s" },
+            changed.diff
         ))
     }
 }
+
+#[cfg(test)]
+#[path = "file_edit_tests.rs"]
+mod tests;

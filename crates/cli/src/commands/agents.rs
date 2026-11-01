@@ -37,6 +37,18 @@ pub enum AgentsAction {
         icon: Option<String>,
         #[arg(long)]
         tools: Option<String>,
+        /// Installed skills to attach, comma-separated
+        #[arg(long)]
+        skills: Option<String>,
+        /// One personality trait, optionally a second after a comma; set once, never replaced
+        #[arg(long)]
+        temperament: Option<String>,
+        /// fast, balanced or deep
+        #[arg(long)]
+        model_tier: Option<String>,
+        /// Refuse when a teammate with this name already exists
+        #[arg(long)]
+        new: bool,
         #[arg(long)]
         data_capable: bool,
         #[arg(long)]
@@ -61,6 +73,25 @@ pub enum AgentsAction {
         #[arg(long)]
         json: bool,
     },
+    /// Message a teammate's inbox as the agent running this command (or as Main)
+    Message {
+        to: String,
+        #[arg(long)]
+        message: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read and mark the unread messages in the calling agent's inbox
+    Inbox {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a teammate's definition
+    Delete {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub async fn run(args: AgentsArgs) -> Result<()> {
@@ -70,6 +101,19 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
     })?;
 
     match args.action {
+        AgentsAction::Message { to, message, json } => {
+            return super::search::agent_tool(
+                "inbox",
+                json!({"action": "send", "to": to, "content": message}),
+                None,
+                json,
+            )
+            .await;
+        }
+        AgentsAction::Inbox { json } => {
+            return super::search::agent_tool("inbox", json!({"action": "check"}), None, json)
+                .await;
+        }
         AgentsAction::List { json } => {
             let data = client.get("/api/agents").await?;
             if json {
@@ -106,6 +150,10 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             prompt,
             icon,
             tools,
+            skills,
+            temperament,
+            model_tier,
+            new,
             data_capable,
             json,
         } => {
@@ -113,6 +161,10 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 "name": name,
                 "description": description,
                 "dataCapable": data_capable,
+                "skills": skills,
+                "temperament": temperament,
+                "modelTier": model_tier,
+                "create": new,
             });
             if let Some(prompt) = prompt {
                 body["systemPrompt"] = json!(prompt);
@@ -187,6 +239,14 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 println!("{} {}", "🤖".bold(), "Agent".blue().bold());
                 println!("{}", "========================================".dimmed());
                 println!("  {} {} {}", emoji, name.bold(), agent_id.dimmed());
+            }
+        }
+        AgentsAction::Delete { id, json } => {
+            let data = client.delete(&format!("/api/agents/{id}")).await?;
+            if json {
+                println!("{}", serde_json::to_string(&data).unwrap_or_default());
+            } else {
+                println!("{} Deleted agent {id}", "✓".green());
             }
         }
     }

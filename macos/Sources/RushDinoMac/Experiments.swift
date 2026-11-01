@@ -2,25 +2,37 @@ import Foundation
 import Observation
 import RushDinoCore
 
-/// The Experiments screen: Variants built against the live configuration,
-/// inputs run as Trials with live progress, and the results the operator
-/// judges, applies or promotes.
+/// The Experiments screen: the models an Experiment compares, inputs run as
+/// Trials of the current harness with live progress, and the results side by
+/// side, where the operator may apply one Trial's file changes.
 @MainActor
 @Observable
 final class Experiments {
-    /// What a Variant editor starts from and offers.
+    /// The models a picker offers, by provider profile.
     struct Options {
         var profiles: [ProviderProfileSummary] = []
         var models: [String: [String]] = [:]
-        var skills: [String] = []
-        var tools: [String] = []
-        var compaction = CompactionSettings(maxContextTokens: 200_000, threshold: 0.75, keepRecent: 0.4)
-        var agentPrompt: String?
-        var userPreferences: String?
-        var defaultProfileID: String?
+
+        /// Every offered model, profile by profile.
+        var all: [ExperimentModel] {
+            profiles.flatMap { profile in
+                (models[profile.id] ?? []).map { ExperimentModel(profileId: profile.id, model: $0) }
+            }
+        }
+
+        func profileName(_ id: String) -> String {
+            profiles.first { $0.id == id }?.name ?? id
+        }
+    }
+
+    /// How many models and inputs an Experiment holds, for the list.
+    struct Summary: Equatable {
+        var models: Int
+        var inputs: Int
     }
 
     var list: [Experiment] = []
+    var summaries: [String: Summary] = [:]
     var selectedID: String?
     var view: ExperimentView?
     var results: ExperimentResults?
@@ -28,15 +40,10 @@ final class Experiments {
     var loading = false
     var error: String?
 
-    /// The last save of each Variant, for its token delta.
-    var saved: [String: VariantSaved] = [:]
     /// The input being run and its Trials, polled until every Trial ends.
     var running: TrialsResponse?
-    var experimentCap: CapEntry?
     var refusal: WorkspaceRefusal?
-    var verdicts: [String: VerdictState] = [:]
     var applied: [String: ApplyReport] = [:]
-    var promotions: [String: Promotion] = [:]
     var busy: Set<String> = []
 
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -49,6 +56,28 @@ final class Experiments {
             if selectedID == nil { selectedID = activeExperiments.first?.id }
         }
         await loadSelected(api: api)
+        await loadSummaries(api: api)
+    }
+
+    /// Counts for every Experiment in the list, fetched once per list load.
+    private func loadSummaries(api: APIClient) async {
+        let ids = activeExperiments.map(\.id).filter { summaries[$0] == nil }
+        let loaded = await withTaskGroup(of: (String, Summary)?.self) { group in
+            for id in ids {
+                group.addTask {
+                    async let view = try? api.getExperiment(id)
+                    async let results = try? api.getExperimentResults(id)
+                    guard let view = await view else { return nil }
+                    return (id, Summary(models: view.models.count, inputs: await results?.inputs.count ?? 0))
+                }
+            }
+            var all: [String: Summary] = [:]
+            for await item in group {
+                if let item { all[item.0] = item.1 }
+            }
+            return all
+        }
+        summaries.merge(loaded) { _, new in new }
     }
 
     func select(_ id: String?, api: APIClient) async {
@@ -72,51 +101,40 @@ final class Experiments {
             guard id == selectedID else { return }
             self.view = loadedView
             self.results = loadedResults
-            for input in loadedResults.inputs where verdicts[input.id] == nil {
-                verdicts[input.id] = VerdictState(verdict: input.verdict)
-            }
+            summaries[id] = Summary(models: loadedView.models.count, inputs: loadedResults.inputs.count)
         }
-        await loadCap(api: api)
     }
 
-    /// Profiles, models, skills, tools, compaction defaults and prompt files.
+    /// Profiles and the models each offers.
     func loadOptions(api: APIClient) async {
-        async let profiles = try? api.getProfiles()
-        async let config = try? api.getJSON("/api/config")
-        async let skills = try? api.getSkills()
-        async let tools = try? api.getRegisteredTools()
-        async let soul = try? api.getJSON("/api/system/soul-memory")
         var next = Options()
-        next.profiles = await profiles ?? []
-        if let config = await config {
-            next.compaction = CompactionSettings(config: config)
-            next.defaultProfileID = config["default_profile_id"]?.stringValue
-        }
-        next.skills = (await skills?.items.map(\.name) ?? []).sorted()
-        next.tools = VariantDraft.offeredTools(await tools?.tools.map(\.name) ?? [])
-        let files = await soul?["identityFiles"]?.arrayValue ?? []
-        func content(_ name: String) -> String? {
-            files.first { $0["name"]?.stringValue == name }.flatMap {
-                $0["exists"]?.boolValue == false ? nil : $0["content"]?.stringValue
-            }
-        }
-        next.agentPrompt = content("AGENTS.md")
-        next.userPreferences = content("USER.md")
+        next.profiles = (try? await api.getProfiles()) ?? []
         for profile in next.profiles {
             next.models[profile.id] = (try? await api.profileModels(id: profile.id)) ?? [profile.defaultModel]
         }
         options = next
     }
 
-    func create(name: String, description: String, api: APIClient) async -> Bool {
-        var created: Experiment?
+    func create(_ draft: ExperimentDraft, api: APIClient) async -> Bool {
+        var created: ExperimentView?
         await attempt("The Experiment could not be created.") {
-            created = try await api.createExperiment(name: name, description: description)
+            created = try await api.createExperiment(draft)
         }
         guard let created else { return false }
-        list.insert(created, at: 0)
+        list.insert(created.experiment, at: 0)
         await select(created.id, api: api)
         return true
+    }
+
+    /// Replaces the models later inputs run; finished Trials keep theirs.
+    func setModels(_ models: [ExperimentModel], api: APIClient) async {
+        guard let id = selectedID else { return }
+        await attempt("The models could not be changed.") {
+            let updated = try await api.setExperimentModels(id, models: models)
+            guard id == selectedID else { return }
+            view = updated
+            summaries[id]?.models = updated.models.count
+        }
     }
 
     func archive(api: APIClient) async {
@@ -126,28 +144,6 @@ final class Experiments {
             selectedID = nil
         }
         await loadList(api: api)
-    }
-
-    /// Saves the draft; the returned save carries the static token delta.
-    func save(_ draft: VariantDraft, api: APIClient) async -> VariantSaved? {
-        guard let id = selectedID else { return nil }
-        var result: VariantSaved?
-        await attempt("The Variant could not be saved.") {
-            result = try await api.saveVariant(experimentID: id, draft)
-        }
-        if let result {
-            saved[result.variant.id] = result
-            await loadSelected(api: api)
-        }
-        return result
-    }
-
-    func archiveVariant(_ variantID: String, api: APIClient) async {
-        guard let id = selectedID else { return }
-        await attempt("The Variant could not be archived.") {
-            try await api.archiveVariant(experimentID: id, variantID: variantID)
-        }
-        await loadSelected(api: api)
     }
 
     // MARK: Running
@@ -184,7 +180,6 @@ final class Experiments {
         pollTask = Task { [weak self] in
             while let self, !Task.isCancelled, self.isRunning {
                 await self.refreshRunning(api: api)
-                await self.loadCap(api: api)
                 try? await Task.sleep(for: .milliseconds(700))
             }
             await self?.loadSelected(api: api)
@@ -208,45 +203,7 @@ final class Experiments {
         }
     }
 
-    private func loadCap(api: APIClient) async {
-        experimentCap = try? await api.getLimitsToday().caps.first { $0.scope == "experiment" }
-    }
-
-    // MARK: Verdicts and outcomes
-
-    func verdict(for input: InputResults) -> VerdictState {
-        verdicts[input.id] ?? VerdictState(verdict: input.verdict)
-    }
-
-    func updateVerdict(_ inputID: String, _ change: (inout VerdictState) -> Void) {
-        guard let input = results?.inputs.first(where: { $0.id == inputID }) else { return }
-        var state = verdict(for: input)
-        change(&state)
-        verdicts[inputID] = state
-    }
-
-    func saveVerdict(_ inputID: String, api: APIClient) async -> VerdictSaved? {
-        guard let id = selectedID, let state = verdicts[inputID], state.canSave else { return nil }
-        busy.insert(inputID)
-        defer { busy.remove(inputID) }
-        var result: VerdictSaved?
-        await attempt("The verdict could not be saved.") {
-            result = try await api.saveVerdict(experimentID: id, inputID: inputID, state)
-        }
-        if let result { verdicts[inputID] = VerdictState(verdict: result.verdict) }
-        await loadSelected(api: api)
-        return result
-    }
-
-    func judge(_ inputID: String, api: APIClient) async {
-        guard let id = selectedID else { return }
-        busy.insert("judge:\(inputID)")
-        defer { busy.remove("judge:\(inputID)") }
-        await attempt("The blind comparison failed.") {
-            _ = try await api.judgeInput(experimentID: id, inputID: inputID)
-        }
-        await loadSelected(api: api)
-    }
+    // MARK: Outcomes
 
     /// "Apply this side": writes the Trial's diff to its Project folder.
     func apply(trialID: String, api: APIClient) async -> ApplyReport? {
@@ -259,22 +216,6 @@ final class Experiments {
         }
         if let report { applied[trialID] = report }
         return report
-    }
-
-    /// "Make default": starts promoting the Variant through the risk tiers.
-    func promote(variantID: String, api: APIClient) async {
-        guard let id = selectedID else { return }
-        busy.insert("promote:\(variantID)")
-        defer { busy.remove("promote:\(variantID)") }
-        await attempt("The Variant could not be made the default.") {
-            promotions[variantID] = try await api.promoteVariant(experimentID: id, variantID: variantID)
-        }
-    }
-
-    func decide(_ promotion: Promotion, _ action: String, api: APIClient) async {
-        await attempt("The promotion could not be updated.") {
-            promotions[promotion.variantId] = try await api.decidePromotion(promotion.id, action)
-        }
     }
 
     // MARK: Errors
@@ -291,10 +232,7 @@ final class Experiments {
     private static func describe(_ error: Error, fallback: String) -> String {
         guard let failure = error as? APIError, let code = failure.code else { return fallback }
         return switch code {
-        case "variant_not_winner": "Record a verdict naming this Variant's Trial as winner first."
-        case "promotion_no_changes": "This Variant already matches the live configuration."
-        case "variant_tool_blocked": "The Variant names a tool blocked in Trials."
-        case "variant_unknown_reference": "The Variant names a skill, tool, agent or model that no longer exists."
+        case "experiment_unknown_reference": "A model or profile no longer exists."
         case "experiment_archived": "The Experiment is archived."
         default: "\(fallback) (\(code))"
         }

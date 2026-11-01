@@ -106,11 +106,12 @@ async fn create_live_app(home: &Path, provider: &LiveProvider) -> (axum::Router,
     config.agent = AgentSection {
         max_context_tokens: Some(TEST_MAX_CONTEXT_TOKENS),
         max_iterations: None,
+        ..AgentSection::default()
     };
 
     let mut credentials = CredentialsConfig::default();
 
-    let (profile, profile_id) = match provider {
+    let profile = match provider {
         LiveProvider::OpenAI(key) => {
             let id = "test-openai".to_owned();
             credentials.profiles.insert(
@@ -120,17 +121,13 @@ async fn create_live_app(home: &Path, provider: &LiveProvider) -> (axum::Router,
                     ..Default::default()
                 },
             );
-            (
-                ProviderProfile {
-                    id: id.clone(),
-                    name: "Test OpenAI".to_owned(),
-                    provider_kind: Provider::OpenAI,
-                    auth_method: AuthMethod::ApiKey,
-                    default_model: "gpt-4o-mini".to_owned(),
-                    base_url: None,
-                },
-                id,
-            )
+            ProviderProfile {
+                id: id.clone(),
+                name: "Test OpenAI".to_owned(),
+                provider_kind: Provider::OpenAI,
+                auth_method: AuthMethod::ApiKey,
+                base_url: None,
+            }
         }
         LiveProvider::Anthropic(key) => {
             let id = "test-anthropic".to_owned();
@@ -141,21 +138,16 @@ async fn create_live_app(home: &Path, provider: &LiveProvider) -> (axum::Router,
                     ..Default::default()
                 },
             );
-            (
-                ProviderProfile {
-                    id: id.clone(),
-                    name: "Test Anthropic".to_owned(),
-                    provider_kind: Provider::Anthropic,
-                    auth_method: AuthMethod::ApiKey,
-                    default_model: "claude-haiku-4-5-20251001".to_owned(),
-                    base_url: None,
-                },
-                id,
-            )
+            ProviderProfile {
+                id: id.clone(),
+                name: "Test Anthropic".to_owned(),
+                provider_kind: Provider::Anthropic,
+                auth_method: AuthMethod::ApiKey,
+                base_url: None,
+            }
         }
     };
 
-    config.default_profile_id = Some(profile_id);
     config.profiles = vec![profile];
     config.save_to_path(&config_path).expect("save config");
     credentials

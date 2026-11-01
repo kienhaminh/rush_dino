@@ -1,6 +1,6 @@
 import Foundation
 
-// Payloads of the Experiment, Trial, verdict and promotion routes (ADR 0007).
+// Payloads of the Experiment and Trial routes (ADR 0007): Trials compare models only.
 
 public struct Experiment: Decodable, Equatable, Identifiable, Sendable {
     public let id: String
@@ -14,7 +14,8 @@ public struct ExperimentList: Decodable, Sendable {
     public let items: [Experiment]
 }
 
-public struct VariantModel: Codable, Equatable, Hashable, Sendable {
+/// A model the Experiment compares: a provider profile and one of its models.
+public struct ExperimentModel: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let profileId: String
     public let model: String
 
@@ -22,85 +23,13 @@ public struct VariantModel: Codable, Equatable, Hashable, Sendable {
         self.profileId = profileId
         self.model = model
     }
-}
 
-public struct PromptOverrides: Decodable, Equatable, Sendable {
-    public let agentPrompt: String?
-    public let userPreferences: String?
-}
+    public var id: String { "\(profileId)/\(model)" }
 
-public struct CompactionSettings: Decodable, Equatable, Sendable {
-    public let maxContextTokens: Int
-    public let threshold: Double
-    public let keepRecent: Double
-
-    public init(maxContextTokens: Int, threshold: Double, keepRecent: Double) {
-        self.maxContextTokens = maxContextTokens
-        self.threshold = threshold
-        self.keepRecent = keepRecent
+    /// `{"profileId", "model"}` as the create and models routes take it.
+    public var body: JSONValue {
+        .object(["profileId": .string(profileId), "model": .string(model)])
     }
-
-    /// The live defaults from `GET /api/config`.
-    public init(config: JSONValue) {
-        maxContextTokens = config["agent"]?["max_context_tokens"]?.intValue ?? 200_000
-        threshold = config["compaction"]?["threshold"]?.doubleValue ?? 0.75
-        keepRecent = config["compaction"]?["keep_recent"]?.doubleValue ?? 0.40
-    }
-}
-
-/// A Variant with every default resolved.
-public struct VariantSpec: Decodable, Equatable, Sendable {
-    public let model: VariantModel
-    public let prompt: PromptOverrides
-    public let skills: [String]
-    public let tools: [String]
-    public let agents: [String]
-    public let compaction: CompactionSettings
-}
-
-/// Static prompt tokens per layer, or their difference between two prompts.
-public struct PrefixTokens: Decodable, Equatable, Sendable {
-    public let l1Static: Int
-    public let l2Slow: Int
-    public let l3Fast: Int
-    public let skillIndex: Int
-    public let agentIndex: Int
-    public let toolDefinitions: Int
-    public let total: Int
-
-    public var parts: [(label: String, tokens: Int)] {
-        [
-            ("Static", l1Static), ("Slow", l2Slow), ("Fast", l3Fast),
-            ("Skills", skillIndex), ("Agents", agentIndex), ("Tools", toolDefinitions),
-        ]
-    }
-}
-
-public struct VariantView: Decodable, Equatable, Identifiable, Sendable {
-    public let id: String
-    public let name: String
-    public let digest: String
-    public let epochId: String
-    public let spec: VariantSpec
-    public let tokens: PrefixTokens
-    public let usedAt: String?
-    public let archivedAt: String?
-    public let createdAt: String
-
-    public var isActive: Bool { archivedAt == nil }
-}
-
-public struct VariantDelta: Decodable, Equatable, Sendable {
-    public let variantId: String
-    public let name: String
-    public let tokens: PrefixTokens
-}
-
-public struct VariantSaved: Decodable, Equatable, Sendable {
-    public let variant: VariantView
-    public let created: Bool
-    public let deltaFromDefault: PrefixTokens
-    public let deltas: [VariantDelta]
 }
 
 public struct ExperimentView: Decodable, Equatable, Sendable {
@@ -109,9 +38,13 @@ public struct ExperimentView: Decodable, Equatable, Sendable {
     public let description: String
     public let createdAt: String
     public let archivedAt: String?
-    public let variants: [VariantView]
+    /// In the order the operator listed them.
+    public let models: [ExperimentModel]
 
-    public var activeVariants: [VariantView] { variants.filter(\.isActive) }
+    /// The list entry for this Experiment.
+    public var experiment: Experiment {
+        Experiment(id: id, name: name, description: description, createdAt: createdAt, archivedAt: archivedAt)
+    }
 }
 
 public struct TrialInput: Decodable, Equatable, Identifiable, Sendable {
@@ -157,20 +90,41 @@ public enum TrialStatus: Equatable, Sendable, Decodable {
     }
 }
 
+/// One `rushdino` call a Trial made, answered by a CLI fixture or failed closed (ADR 0055).
+public struct TrialCliCall: Decodable, Equatable, Sendable {
+    public let command: String
+    /// The index of the fixture that answered; `nil` for a call no fixture matched.
+    public let fixture: Int?
+    public let exitCode: Int
+}
+
+public struct TrialCliRecord: Decodable, Equatable, Sendable {
+    public let calls: [TrialCliCall]
+    /// Commands of expected fixtures the agent never ran.
+    public let missed: [String]
+}
+
 public struct Trial: Decodable, Equatable, Identifiable, Sendable {
     public let id: String
     public let experimentId: String
     public let inputId: String
-    public let variantId: String
+    public let profileId: String
+    public let model: String
+    /// The Epoch, current when the Trial was queued, it ran with.
+    public let epochId: String
     public let repeatIndex: Int
     public let conversationId: String
     public let traceId: String
     public let status: TrialStatus
     public let output: String?
     public let error: String?
+    /// The `rushdino` calls the Trial made; `nil` until it ends.
+    public let cli: TrialCliRecord?
     public let createdAt: String
     public let startedAt: String?
     public let finishedAt: String?
+
+    public var experimentModel: ExperimentModel { ExperimentModel(profileId: profileId, model: model) }
 
     public var workspaceRefusal: WorkspaceRefusal? { error.flatMap(WorkspaceRefusal.init(message:)) }
 }
@@ -234,118 +188,37 @@ public struct TrialResult: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
-public struct InputVariantResults: Decodable, Equatable, Identifiable, Sendable {
-    public let variantId: String
-    public let name: String
+/// One model's Trials of one input, with the spread over its completed repeats.
+public struct InputModelResults: Decodable, Equatable, Identifiable, Sendable {
+    public let profileId: String
+    public let model: String
     public let statusCounts: [String: Int]
     public let spread: [String: Spread]
     public let trials: [TrialResult]
-    public var id: String { variantId }
-}
-
-public struct Verdict: Decodable, Equatable, Sendable {
-    public let inputId: String
-    public let experimentId: String
-    public let winnerTrialId: String?
-    public let winnerVariantId: String?
-    public let tie: Bool
-    public let rejectedTrialIds: [String]
-    public let note: String
-    public let decidedAt: String
-}
-
-/// An advisory blind comparison by a judge model; never a verdict.
-public struct Judgement: Decodable, Equatable, Identifiable, Sendable {
-    public let id: String
-    public let inputId: String
-    public let profileId: String
-    public let model: String
-    /// Set when the judge shares a model with a compared Variant.
-    public let flag: String?
-    public let order: [String]
-    public let preferredTrialId: String?
-    public let tie: Bool
-    public let reason: String?
-    public let status: String
-    public let error: String?
-    public let traceId: String
-    public let createdAt: String
+    public var id: String { "\(profileId)/\(model)" }
 }
 
 public struct InputResults: Decodable, Equatable, Identifiable, Sendable {
     public let input: TrialInput
-    public let verdict: Verdict?
-    public let judgements: [Judgement]
-    public let variants: [InputVariantResults]
+    public let models: [InputModelResults]
     public var id: String { input.id }
 
-    public var trials: [TrialResult] { variants.flatMap(\.trials) }
-
-    public func trial(_ id: String) -> TrialResult? { trials.first { $0.id == id } }
+    public var trials: [TrialResult] { models.flatMap(\.trials) }
 }
 
-public struct VariantResults: Decodable, Equatable, Identifiable, Sendable {
-    public let variantId: String
-    public let name: String
-    public let model: VariantModel
+/// Figures over every Trial the model ran in the Experiment.
+public struct ModelResults: Decodable, Equatable, Identifiable, Sendable {
+    public let profileId: String
+    public let model: String
     public let trials: Int
     public let figures: CohortFigures
-    public var id: String { variantId }
+    public var id: String { "\(profileId)/\(model)" }
 }
 
 public struct ExperimentResults: Decodable, Equatable, Sendable {
     public let experimentId: String
-    public let variants: [VariantResults]
+    public let models: [ModelResults]
     public let inputs: [InputResults]
-}
-
-public struct WinnerOffer: Decodable, Equatable, Sendable {
-    public let trialId: String
-    public let applyPreview: ApplyReport?
-    public let promoteVariantId: String
-}
-
-public struct VerdictSaved: Decodable, Equatable, Sendable {
-    public let verdict: Verdict
-    public let offer: WinnerOffer?
-}
-
-public struct PromotionChange: Decodable, Equatable, Sendable {
-    public let kind: String
-    public let enable: [String]?
-    public let disable: [String]?
-
-    public var summary: String {
-        switch kind {
-        case "model": "Default model"
-        case "compaction": "Compaction settings"
-        case "skills": "Skills: \(switches)"
-        case "tools": "Tools: \(switches)"
-        case "agentPrompt": "Main prompt (AGENTS.md)"
-        case "userPreferences": "User preferences (USER.md)"
-        default: kind
-        }
-    }
-
-    private var switches: String {
-        let on = (enable ?? []).map { "+\($0)" }
-        let off = (disable ?? []).map { "−\($0)" }
-        return (on + off).joined(separator: ", ")
-    }
-}
-
-public struct Promotion: Decodable, Equatable, Identifiable, Sendable {
-    public let id: String
-    public let experimentId: String
-    public let variantId: String
-    /// `low` applies at once; `high` waits for approval.
-    public let tier: String
-    /// `pending`, `applied`, `rejected` or `reverted`.
-    public let status: String
-    public let changes: [PromotionChange]
-    public let verdictInputIds: [String]
-    public let createdAt: String
-    public let liveDigest: String?
 }
 
 /// `workspace_too_large`, with the measured size and the limit it exceeded.

@@ -12,6 +12,10 @@ struct TraceTarget: Identifiable {
 }
 
 extension AppStore {
+    func openToolTrace(_ traceID: String, spanID: String?) {
+        traceTarget = TraceTarget(traceID: traceID, focusSpanID: spanID, scope: TraceQuery())
+    }
+
     func openTrace(for turn: AgentTurn) {
         openTurnTrace(turn.traceId)
     }
@@ -23,11 +27,11 @@ extension AppStore {
         )
     }
 
-    func openTrace(for attempt: PlanAttempt, planID: String) {
+    func openTrace(for attempt: WorkflowAttempt, workflowID: String) {
         traceTarget = TraceTarget(
             traceID: attempt.traceId,
             focusSpanID: attempt.attemptId,
-            scope: TraceQuery(planId: planID)
+            scope: TraceQuery(workflowId: workflowID)
         )
     }
 
@@ -120,11 +124,11 @@ final class TraceBrowser {
     }
 
     var hasScope: Bool {
-        baseScope.conversationId != nil || baseScope.planId != nil || baseScope.agentId != nil
+        baseScope.conversationId != nil || baseScope.workflowId != nil || baseScope.agentId != nil
     }
 
     var scopeLabel: String {
-        if let planId = baseScope.planId { return "This plan (\(planId))" }
+        if let workflowId = baseScope.workflowId { return "This workflow (\(workflowId))" }
         if let conversationId = baseScope.conversationId { return "This conversation (\(conversationId))" }
         if let agentId = baseScope.agentId { return "This agent (\(agentId))" }
         return "All"

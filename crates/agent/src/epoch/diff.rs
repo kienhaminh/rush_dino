@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::context::estimate_tokens;
+use rushdino_providers::estimate_tokens;
 
 use super::Epoch;
 
@@ -154,7 +154,8 @@ pub fn diff(a: &Epoch, b: &Epoch) -> EpochDiff {
         layer("l1Static", &la.l1_static, &lb.l1_static),
         layer("l2Slow", &la.l2_slow, &lb.l2_slow),
         layer("l3Fast", &la.l3_fast, &lb.l3_fast),
-        layer("pinned", &la.pinned, &lb.pinned),
+        layer("project_context", &la.project_context, &lb.project_context),
+        layer("guidance", &la.guidance, &lb.guidance),
     ];
     let skills = named(
         la.skill_index().into_iter().collect(),

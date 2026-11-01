@@ -21,10 +21,9 @@ async fn create_test_app(home: &Path) -> axum::Router {
         name: "Offline Ollama".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
-    support::create_test_app(home, vec![profile]).await
+    support::create_test_app(home, vec![profile], "llama3.2").await
 }
 
 async fn create_operator_test_app(home: &Path) -> axum::Router {
@@ -35,12 +34,9 @@ async fn create_operator_test_app(home: &Path) -> axum::Router {
         name: "Offline Ollama".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
-    config.default_profile_id = Some(profile.id.clone());
     config.profiles = vec![profile];
-    config.security.hmac_auth_enabled = true;
     support::build_test_app(
         home,
         config,
@@ -146,6 +142,14 @@ async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
     .execute(&pool)
     .await
     .expect("seed stale run");
+    sqlx::query(
+        "INSERT INTO runtime_runs (id, kind, state, title, provider, model, created_at, updated_at)
+         VALUES ('post-boot-run', 'assistant', 'running', 'Started after boot', 'ollama', 'llama3.2', ?1, ?1)",
+    )
+    .bind((chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339())
+    .execute(&pool)
+    .await
+    .expect("seed a run created after boot");
 
     let app = create_test_app(home.path()).await;
     let recovered = tokio::time::timeout(std::time::Duration::from_secs(3), async {
@@ -170,6 +174,11 @@ async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
     .await
     .expect("startup recovery should complete");
     assert_eq!(recovered["snapshot"]["state"], "failed");
+    let (_, post_boot) = send_empty(&app, Method::GET, "/api/runs/post-boot-run").await;
+    assert_eq!(
+        post_boot["snapshot"]["state"], "running",
+        "the restart sweep leaves runs created after boot alone: {post_boot}"
+    );
 
     sqlx::query(
         "INSERT INTO runtime_runs (id, kind, state, title, provider, model, created_at, updated_at)
@@ -180,14 +189,14 @@ async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
     .await
     .expect("seed current run after startup recovery");
 
-    // Switching to a missing provider and back rebuilds the engine. Durable
+    // Switching tool evaluation off and back rebuilds the engine. Durable
     // history must still come from the same database/shared runtime services.
-    for profile in [Value::Null, json!("offline-ollama")] {
+    for enabled in [false, true] {
         let (status, _) = send_json(
             &app,
             Method::PATCH,
             "/api/config",
-            json!({ "default_profile_id": profile }),
+            json!({ "agent": { "tool_evaluation": enabled } }),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -220,15 +229,15 @@ async fn plans_route_lists_graph_work_and_rejects_legacy_definition_posts() {
     let home = tempfile::tempdir().expect("create operator test home");
     let app = create_operator_test_app(home.path()).await;
 
-    let (status, body) = send_operator_json(&app, Method::GET, "/api/plans", Value::Null).await;
+    let (status, body) = send_operator_json(&app, Method::GET, "/api/workflows", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let body: Value = serde_json::from_slice(&body).expect("plan list JSON");
-    assert_eq!(body["items"].as_array().expect("plan items").len(), 0);
+    let body: Value = serde_json::from_slice(&body).expect("workflow list JSON");
+    assert_eq!(body["items"].as_array().expect("workflow items").len(), 0);
 
     let (status, body) = send_operator_json(
         &app,
         Method::POST,
-        "/api/plans",
+        "/api/workflows",
         json!({
             "name": "Legacy workflow",
             "steps": [{"name": "old", "agentId": "software-engineer"}]
@@ -237,23 +246,10 @@ async fn plans_route_lists_graph_work_and_rejects_legacy_definition_posts() {
     .await;
     assert_eq!(
         status,
-        StatusCode::METHOD_NOT_ALLOWED,
+        StatusCode::UNPROCESSABLE_ENTITY,
         "{}",
         String::from_utf8_lossy(&body)
     );
-}
-
-#[tokio::test]
-async fn startup_without_provider_keeps_setup_services_available() {
-    let home = tempfile::tempdir().expect("create temp home");
-    let app = support::create_test_app(home.path(), vec![]).await;
-    let (status, health) = send_empty(&app, Method::GET, "/healthz").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(health["status"], "degraded");
-    assert_eq!(health["provider"], "unavailable");
-    let (status, config) = send_empty(&app, Method::GET, "/api/config").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(config["profiles"], json!([]));
 }
 
 #[tokio::test]
@@ -368,7 +364,7 @@ async fn offline_app_smoke_covers_core_routes() {
     for route in [
         "/api/runs",
         "/api/cron",
-        "/api/approvals",
+        "/api/input-requests",
         "/api/system/summary",
         "/api/system/soul-memory",
         "/api/system/tools",

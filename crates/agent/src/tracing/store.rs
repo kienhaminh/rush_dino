@@ -14,9 +14,8 @@ use uuid::Uuid;
 use rushdino_common::Result;
 
 use super::{
-    cost::estimate_cost_micro_usd,
     redact::ExcerptRedactor,
-    types::{FailureClass, SpanKind, SpanRecord, SpanStatus},
+    types::{FailureClass, SpanRecord, SpanStatus},
 };
 
 enum QueuedOp {
@@ -79,8 +78,8 @@ impl TraceStore {
         self.redactor.redact(text)
     }
 
-    pub fn redact_optional(&self, text: Option<&str>) -> Option<String> {
-        self.redactor.redact_optional(text)
+    pub fn redact_with_limit(&self, text: &str, max_bytes: usize) -> (String, bool) {
+        self.redactor.redact_with_limit(text, max_bytes)
     }
 
     /// Remembers `digest` as the latest prompt prefix of the conversation in
@@ -99,13 +98,6 @@ impl TraceStore {
         prefixes
             .insert(key, digest.to_owned())
             .filter(|previous| previous != digest)
-    }
-
-    pub fn dropped_counts(&self) -> (u64, u64) {
-        (
-            self.dropped_excerpts.load(Ordering::Relaxed),
-            self.dropped_spans.load(Ordering::Relaxed),
-        )
     }
 
     pub fn record(&self, mut span: SpanRecord) {
@@ -142,7 +134,7 @@ impl TraceStore {
         }
     }
 
-    /// Marks a closed span running again, e.g. a Plan run resumed by a retry.
+    /// Marks a closed span running again, e.g. a Workflow run resumed by a retry.
     pub fn reopen(&self, span_id: &str) {
         if self
             .tx
@@ -212,14 +204,6 @@ impl TraceStore {
         }
     }
 
-    pub async fn trace_for_message(&self, message_id: &str) -> Option<String> {
-        sqlx::query_scalar("SELECT trace_id FROM trace_message_links WHERE message_id = ?1")
-            .bind(message_id)
-            .fetch_optional(self.pool.as_ref())
-            .await
-            .unwrap_or(None)
-    }
-
     pub async fn traces_for_messages(
         &self,
         message_ids: &[String],
@@ -248,10 +232,6 @@ impl TraceStore {
     }
 }
 
-pub fn cost_for(provider: &str, model: &str, usage: &rushdino_providers::types::Usage) -> i64 {
-    estimate_cost_micro_usd(provider, model, usage)
-}
-
 pub(crate) async fn insert_span<'e, E>(executor: E, span: &SpanRecord) -> Result<()>
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
@@ -259,7 +239,7 @@ where
     let now = Utc::now().to_rfc3339();
     sqlx::query(
         "INSERT OR IGNORE INTO trace_spans \
-         (span_id, trace_id, parent_span_id, kind, name, status, conversation_id, plan_id, node_attempt_id, \
+         (span_id, trace_id, parent_span_id, kind, name, status, conversation_id, workflow_id, node_attempt_id, \
           cron_job_id, project_id, agent_id, epoch_id, failure_class, attributes_json, retention_pin, \
           provider, model, auth_method, prompt_tokens, completion_tokens, cache_read_tokens, cache_write_tokens, \
           cost_micro_usd, duration_ms, input_excerpt, output_excerpt, started_at, ended_at, created_at) \
@@ -273,7 +253,7 @@ where
     .bind(&span.name)
     .bind(span.status.as_str())
     .bind(&span.conversation_id)
-    .bind(&span.plan_id)
+    .bind(&span.workflow_id)
     .bind(&span.node_attempt_id)
     .bind(&span.cron_job_id)
     .bind(&span.project_id)
@@ -335,12 +315,4 @@ async fn reopen_span(pool: &SqlitePool, span_id: &str) -> Result<()> {
     .execute(pool)
     .await?;
     Ok(())
-}
-
-pub fn parse_kind(value: &str) -> SpanKind {
-    SpanKind::parse(value)
-}
-
-pub fn parse_status(value: &str) -> SpanStatus {
-    SpanStatus::parse(value)
 }

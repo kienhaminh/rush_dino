@@ -1,0 +1,376 @@
+import { useIsMobile } from "@/hooks/use-mobile";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Badge } from "@/components/ui/badge";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  useMessageScroller,
+  MessageScrollerProvider,
+  MessageScroller,
+  MessageScrollerViewport,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerButton,
+} from "@/components/ui/message-scroller";
+import { Marker, MarkerContent } from "@/components/ui/marker";
+import { AsyncContent } from "../../components/AsyncContent";
+import { HeaderIconButton } from "../../app/HeaderIconButton";
+import { PageActions } from "@/components/PageActions";
+import { useChat } from "./useChat";
+import { InlineUiSend } from "../inline-ui/send";
+import { EmptyChatState } from "./EmptyChatState";
+import {
+  ActiveTurn,
+  FailureBubble,
+  TracedAgentTurn,
+  UserTurn,
+} from "./TurnView";
+import { turnLayout } from "./turnLayout";
+import { useTurnTrace } from "./useTurnTrace";
+import { QuestionForm } from "./QuestionForm";
+import { ChatInspector } from "./ChatInspector";
+import type { Message } from "./api";
+import { type ChatComposerHandle, ChatComposer } from "./ChatComposer";
+
+export function ChatPage() {
+  const chat = useChat();
+  const { conversation, runs, submit, abort } = chat;
+  const composerRef = useRef<ChatComposerHandle>(null);
+  const [sendScrollRequest, setSendScrollRequest] = useState(0);
+  const isMobile = useIsMobile(1024);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const inspectorVisible = isMobile ? mobileInspectorOpen : inspectorOpen;
+  const closeInspector = () =>
+    isMobile ? setMobileInspectorOpen(false) : setInspectorOpen(false);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.altKey && event.metaKey && event.code === "Digit0") {
+        event.preventDefault();
+        if (isMobile) setMobileInspectorOpen((value) => !value);
+        else setInspectorOpen((value) => !value);
+      } else if (
+        event.key === "Escape" &&
+        inspectorVisible &&
+        !document.querySelector('[role="dialog"]')
+      ) {
+        if (isMobile) setMobileInspectorOpen(false);
+        else setInspectorOpen(false);
+        document
+          .querySelector<HTMLButtonElement>(
+            '[aria-controls="chat-runtime-status"]',
+          )
+          ?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [isMobile, inspectorVisible]);
+  const data = conversation.data;
+  const activeRun = data?.activeRun;
+  const activeTrace = useTurnTrace(activeRun?.traceId, { live: true });
+  const messages = useMemo(
+    () =>
+      data?.messages.filter(
+        (m) => ["user", "assistant"].includes(m.role) && m.content,
+      ) ?? [],
+    [data?.messages],
+  );
+  const lastUserIndex = messages.map((m) => m.role).lastIndexOf("user");
+  const layout = useMemo(
+    () => turnLayout(messages, activeRun?.traceId),
+    [messages, activeRun?.traceId],
+  );
+  const latest = runs.data?.items[0];
+  const busy = submit.isPending || !!activeRun;
+  // The message being sent shows at once, before the server has it, and stays
+  // as a failed message with Retry when the send fails.
+  const outgoing =
+    submit.isPending || submit.isError ? submit.variables : undefined;
+  const [outgoingAt, setOutgoingAt] = useState("");
+  const onSend = useCallback(() => {
+    setOutgoingAt(new Date().toISOString());
+    setSendScrollRequest((request) => request + 1);
+  }, []);
+  const pickDraft = useCallback(
+    (text: string) => composerRef.current?.pickDraft(text),
+    [],
+  );
+  const handleSendAgain = () => {
+    const last = [...messages].reverse().find((m) => m.role === "user");
+    if (last) {
+      composerRef.current?.send(
+        last.content,
+        latest?.selectedSkills?.map((skill) => skill.name) ?? [],
+      );
+    }
+  };
+  return (
+    <div className="chat-workspace flex min-h-0 flex-1">
+      <div className="chat-main relative flex min-w-0 min-h-0 flex-1 flex-col">
+        <h1 className="sr-only">Dino conversation</h1>
+        <Badge variant="secondary" role="status" className="sr-only">
+          {abort.isPending
+            ? "Stopping…"
+            : submit.isPending
+              ? "Submitting…"
+              : activeRun
+                ? activeRun.state.replaceAll("_", " ")
+                : "Ready"}
+        </Badge>
+        <PageActions at="controls">
+          <HeaderIconButton
+            label={
+              inspectorVisible ? "Hide runtime status" : "Show runtime status"
+            }
+            hint="Runtime status (⌥⌘0)"
+            icon="panelR"
+            aria-controls="chat-runtime-status"
+            aria-expanded={inspectorVisible}
+            onClick={() =>
+              isMobile
+                ? setMobileInspectorOpen((v) => !v)
+                : setInspectorOpen((v) => !v)
+            }
+          />
+        </PageActions>
+        <AsyncContent
+          pending={conversation.isPending}
+          error={!data ? conversation.error : null}
+          retry={conversation.refetch}
+        >
+          {data && (
+            <>
+              <div className="chat-scroll-region relative min-h-0 flex-1 overflow-hidden">
+                <div className="chat-header-blur" aria-hidden="true" />
+                {messages.length === 0 && !outgoing ? (
+                  <ScrollArea
+                    className="size-full"
+                    viewportProps={{
+                      "aria-label": "Conversation start",
+                    }}
+                  >
+                    {data.pendingInputRequests.length === 0 ? (
+                      <EmptyChatState onPick={pickDraft} />
+                    ) : (
+                      <div className="mx-auto max-w-[672px] p-4">
+                        {data.pendingInputRequests.map((r) => (
+                          <QuestionForm key={r.requestId} request={r} />
+                        ))}
+                      </div>
+                    )}
+                  </ScrollArea>
+                ) : (
+                  <MessageScrollerProvider
+                    autoScroll
+                    defaultScrollPosition="end"
+                  >
+                    <ScrollOnSend request={sendScrollRequest} />
+                    <MessageScroller>
+                      <MessageScrollerViewport
+                        id="cscroll"
+                        aria-label="Main conversation"
+                      >
+                        <MessageScrollerContent
+                          className="mx-auto w-full max-w-[816px]"
+                          layout="transcript"
+                        >
+                          <InlineUiSend.Provider
+                            value={
+                              busy
+                                ? null
+                                : (message) =>
+                                    composerRef.current?.send(message, [])
+                            }
+                          >
+                            <MessageList
+                              messages={messages}
+                              lastUserIndex={lastUserIndex}
+                              busy={busy}
+                              failed={latest?.state === "failed"}
+                              onCopyToComposer={pickDraft}
+                              onSendAgain={handleSendAgain}
+                              layout={layout}
+                            />
+                          </InlineUiSend.Provider>
+                          {outgoing && (
+                            <MessageScrollerItem messageId="outgoing">
+                              <UserTurn
+                                message={{
+                                  id: "outgoing",
+                                  role: "user",
+                                  content: outgoing.message,
+                                  created_at: outgoingAt,
+                                }}
+                                sending={submit.isPending}
+                                error={
+                                  submit.isError
+                                    ? submit.error.message
+                                    : undefined
+                                }
+                                onRetry={() =>
+                                  composerRef.current?.send(
+                                    outgoing.message,
+                                    outgoing.skillNames ?? [],
+                                  )
+                                }
+                                onCopyToComposer={
+                                  submit.isError ? pickDraft : undefined
+                                }
+                              />
+                            </MessageScrollerItem>
+                          )}
+                          {activeRun && (
+                            <MessageScrollerItem messageId="working">
+                              <ActiveTurn
+                                trace={activeTrace}
+                                notes={layout.activeNotes}
+                              />
+                            </MessageScrollerItem>
+                          )}
+                          {!activeRun && latest?.state === "failed" && (
+                            <MessageScrollerItem messageId="failure">
+                              <FailureBubble
+                                error={latest.error ?? undefined}
+                                onSendAgain={handleSendAgain}
+                              />
+                            </MessageScrollerItem>
+                          )}
+                          {data.pendingInputRequests.map((r) => (
+                            <MessageScrollerItem
+                              key={r.requestId}
+                              messageId={r.requestId}
+                            >
+                              <QuestionForm request={r} />
+                            </MessageScrollerItem>
+                          ))}
+                        </MessageScrollerContent>
+                      </MessageScrollerViewport>
+                      <MessageScrollerButton aria-label="Scroll to latest" />
+                    </MessageScroller>
+                  </MessageScrollerProvider>
+                )}
+              </div>
+              <ChatComposer
+                ref={composerRef}
+                chat={chat}
+                activeRun={activeRun}
+                connectionLost={conversation.isError}
+                runError={
+                  latest?.state === "failed" && latest.error && !messages.length
+                    ? new Error(latest.error)
+                    : null
+                }
+                onSend={onSend}
+              />
+            </>
+          )}
+        </AsyncContent>
+      </div>
+      <ChatInspector
+        open={inspectorVisible}
+        isMobile={isMobile}
+        conversation={data}
+        onClose={closeInspector}
+      />
+    </div>
+  );
+}
+
+function ScrollOnSend({ request }: { request: number }) {
+  const { scrollToEnd } = useMessageScroller();
+  useEffect(() => {
+    if (request > 0) scrollToEnd({ behavior: "instant" });
+  }, [request, scrollToEnd]);
+  return null;
+}
+
+function localDateKey(date: Date): string {
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function formatDateSeparator(isoString: string, today: Date): string | null {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return null;
+
+  const todayKey = localDateKey(today);
+  if (localDateKey(date) === todayKey) return "Today";
+
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (localDateKey(date) === localDateKey(yesterday)) return "Yesterday";
+
+  const options: Intl.DateTimeFormatOptions = { month: "long", day: "numeric" };
+  if (date.getFullYear() !== today.getFullYear()) options.year = "numeric";
+  return new Intl.DateTimeFormat(undefined, options).format(date);
+}
+
+function MessageList({
+  messages,
+  lastUserIndex,
+  busy,
+  failed,
+  onCopyToComposer,
+  onSendAgain,
+  layout,
+}: {
+  messages: Message[];
+  lastUserIndex: number;
+  busy: boolean;
+  failed: boolean;
+  onCopyToComposer: (content: string) => void;
+  onSendAgain: () => void;
+  layout: ReturnType<typeof turnLayout>;
+}) {
+  const today = new Date();
+  let previous: string | null = null;
+  return messages.map((message, index) => {
+    if (layout.hidden.has(index)) return null;
+    const traceId = layout.headers.get(index) ?? null;
+    const date = new Date(message.created_at);
+    const key = Number.isNaN(date.getTime()) ? null : localDateKey(date);
+    const separator =
+      key && key !== previous
+        ? formatDateSeparator(message.created_at, today)
+        : null;
+    if (key) previous = key;
+    return (
+      <Fragment key={message.id}>
+        {separator && (
+          <MessageScrollerItem messageId={`date-${message.id}`}>
+            <Marker className="justify-center">
+              <MarkerContent>{separator}</MarkerContent>
+            </Marker>
+          </MessageScrollerItem>
+        )}
+        <MessageScrollerItem messageId={message.id}>
+          {message.role === "user" ? (
+            <UserTurn
+              message={message}
+              onCopyToComposer={
+                !busy && index === lastUserIndex ? onCopyToComposer : undefined
+              }
+            />
+          ) : (
+            <TracedAgentTurn
+              message={message}
+              traceId={traceId}
+              notes={layout.notes.get(index)}
+              onSendAgain={
+                !busy && !failed && index === messages.length - 1
+                  ? onSendAgain
+                  : undefined
+              }
+            />
+          )}
+        </MessageScrollerItem>
+      </Fragment>
+    );
+  });
+}

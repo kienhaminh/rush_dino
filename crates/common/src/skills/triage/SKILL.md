@@ -6,7 +6,7 @@ metadata:
   author: RushDino
   version: "1"
   source: mattpocock/skills triage
-allowed-tools: library_search read glob grep bash spec request_user_input write
+allowed-tools: read glob grep bash request_user_input write
 ---
 
 # Triage

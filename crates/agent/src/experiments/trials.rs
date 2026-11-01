@@ -6,8 +6,14 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 use rushdino_common::{AppError, Result};
 
-const INPUT_COLUMNS: &str = "id, experiment_id, input, project_id, fixtures_json, created_at";
-const TRIAL_COLUMNS: &str = "id, experiment_id, input_id, variant_id, repeat_index, conversation_id, trace_id, workspace_path, status, output, error, created_at, started_at, finished_at";
+use super::{
+    cli_fixtures::{CliFixture, CliRecord},
+    ExperimentModel,
+};
+
+const INPUT_COLUMNS: &str =
+    "id, experiment_id, input, project_id, fixtures_json, cli_fixtures_json, created_at";
+const TRIAL_COLUMNS: &str = "id, experiment_id, input_id, profile_id, model, epoch_id, repeat_index, conversation_id, trace_id, workspace_path, status, output, error, cli_json, created_at, started_at, finished_at";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +24,8 @@ pub struct TrialInput {
     pub project_id: Option<String>,
     /// Recorded results for blocked tools, by tool name.
     pub fixtures: BTreeMap<String, String>,
+    /// Answers for the `rushdino` commands the agent runs (ADR 0055).
+    pub cli: Vec<CliFixture>,
     pub created_at: String,
 }
 
@@ -27,7 +35,11 @@ pub struct Trial {
     pub id: String,
     pub experiment_id: String,
     pub input_id: String,
-    pub variant_id: String,
+    /// The model the Trial runs; everything else is the harness of `epoch_id`.
+    #[serde(flatten)]
+    pub model: ExperimentModel,
+    /// The Epoch, current when the Trial was queued, its conversation binds.
+    pub epoch_id: String,
     pub repeat_index: i64,
     pub conversation_id: String,
     pub trace_id: String,
@@ -35,6 +47,8 @@ pub struct Trial {
     pub status: String,
     pub output: Option<String>,
     pub error: Option<String>,
+    /// The `rushdino` calls the Trial made; `None` until it ends.
+    pub cli: Option<CliRecord>,
     pub created_at: String,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
@@ -59,16 +73,18 @@ impl TrialStore {
         input: &str,
         project_id: Option<&str>,
         fixtures: &BTreeMap<String, String>,
+        cli: &[CliFixture],
     ) -> Result<TrialInput> {
         let id = format!("inp_{}", uuid::Uuid::new_v4().simple());
         sqlx::query(
-            "INSERT INTO experiment_inputs (id, experiment_id, input, project_id, fixtures_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO experiment_inputs (id, experiment_id, input, project_id, fixtures_json, cli_fixtures_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )
         .bind(&id)
         .bind(experiment_id)
         .bind(input)
         .bind(project_id)
-        .bind(serde_json::to_string(fixtures).map_err(|e| AppError::Agent(e.to_string()))?)
+        .bind(to_json(fixtures)?)
+        .bind(to_json(cli)?)
         .bind(Utc::now().to_rfc3339())
         .execute(self.pool.as_ref())
         .await?;
@@ -100,17 +116,20 @@ impl TrialStore {
     pub async fn create_trial(
         &self,
         input: &TrialInput,
-        variant_id: &str,
+        model: &ExperimentModel,
+        epoch_id: &str,
         repeat_index: u32,
     ) -> Result<Trial> {
         let id = format!("trial_{}", uuid::Uuid::new_v4().simple());
         sqlx::query(
-            "INSERT INTO trials (id, experiment_id, input_id, variant_id, repeat_index, conversation_id, trace_id, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'queued', ?8)",
+            "INSERT INTO trials (id, experiment_id, input_id, profile_id, model, epoch_id, repeat_index, conversation_id, trace_id, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', ?10)",
         )
         .bind(&id)
         .bind(&input.experiment_id)
         .bind(&input.id)
-        .bind(variant_id)
+        .bind(&model.profile_id)
+        .bind(&model.model)
+        .bind(epoch_id)
         .bind(i64::from(repeat_index))
         .bind(format!("trial:{id}"))
         .bind(uuid::Uuid::new_v4().to_string())
@@ -151,6 +170,16 @@ impl TrialStore {
         .bind(Utc::now().to_rfc3339())
         .execute(self.pool.as_ref())
         .await?;
+        Ok(())
+    }
+
+    /// Keeps the `rushdino` calls the Trial made.
+    pub async fn record_cli(&self, id: &str, record: &CliRecord) -> Result<()> {
+        sqlx::query("UPDATE trials SET cli_json = ?2 WHERE id = ?1")
+            .bind(id)
+            .bind(to_json(record)?)
+            .execute(self.pool.as_ref())
+            .await?;
         Ok(())
     }
 
@@ -213,7 +242,7 @@ impl TrialStore {
 
     pub async fn trials(&self, input_id: &str) -> Result<Vec<Trial>> {
         let rows = sqlx::query(&format!(
-            "SELECT {TRIAL_COLUMNS} FROM trials WHERE input_id = ?1 ORDER BY variant_id, repeat_index"
+            "SELECT {TRIAL_COLUMNS} FROM trials WHERE input_id = ?1 ORDER BY rowid"
         ))
         .bind(input_id)
         .fetch_all(self.pool.as_ref())
@@ -258,6 +287,10 @@ impl TrialStore {
     }
 }
 
+fn to_json<T: Serialize + ?Sized>(value: &T) -> Result<String> {
+    serde_json::to_string(value).map_err(|e| AppError::Agent(e.to_string()))
+}
+
 fn map_input(row: &SqliteRow) -> Result<TrialInput> {
     Ok(TrialInput {
         id: row.try_get("id")?,
@@ -266,6 +299,8 @@ fn map_input(row: &SqliteRow) -> Result<TrialInput> {
         project_id: row.try_get("project_id")?,
         fixtures: serde_json::from_str(&row.try_get::<String, _>("fixtures_json")?)
             .map_err(|e| AppError::Agent(format!("fixtures decode: {e}")))?,
+        cli: serde_json::from_str(&row.try_get::<String, _>("cli_fixtures_json")?)
+            .map_err(|e| AppError::Agent(format!("CLI fixtures decode: {e}")))?,
         created_at: row.try_get("created_at")?,
     })
 }
@@ -275,7 +310,11 @@ fn map_trial(row: &SqliteRow) -> Result<Trial> {
         id: row.try_get("id")?,
         experiment_id: row.try_get("experiment_id")?,
         input_id: row.try_get("input_id")?,
-        variant_id: row.try_get("variant_id")?,
+        model: ExperimentModel {
+            profile_id: row.try_get("profile_id")?,
+            model: row.try_get("model")?,
+        },
+        epoch_id: row.try_get("epoch_id")?,
         repeat_index: row.try_get("repeat_index")?,
         conversation_id: row.try_get("conversation_id")?,
         trace_id: row.try_get("trace_id")?,
@@ -283,6 +322,11 @@ fn map_trial(row: &SqliteRow) -> Result<Trial> {
         status: row.try_get("status")?,
         output: row.try_get("output")?,
         error: row.try_get("error")?,
+        cli: row
+            .try_get::<Option<String>, _>("cli_json")?
+            .map(|json| serde_json::from_str(&json))
+            .transpose()
+            .map_err(|e| AppError::Agent(format!("trial CLI calls decode: {e}")))?,
         created_at: row.try_get("created_at")?,
         started_at: row.try_get("started_at")?,
         finished_at: row.try_get("finished_at")?,

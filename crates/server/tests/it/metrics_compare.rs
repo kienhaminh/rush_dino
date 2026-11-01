@@ -20,6 +20,7 @@
 //! Writes `metrics_compare_models.json`, `metrics_compare_epochs.json`, and
 //! `metrics_compare_empty.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{
     server::{open_db, wait_until, write_artifact},
     signed::{serve, Signed},
@@ -42,18 +43,6 @@ const BETA: &str = "gpt-4.1";
 enum Usage {
     PerModel,
     Estimated,
-}
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
-    }
 }
 
 /// The engine's estimator (chars / 4 per text) applied to the request as received.
@@ -108,13 +97,12 @@ async fn mock_completions(State(usage): State<Usage>, Json(body): Json<Value>) -
     format!("data: {delta}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
-fn profile(id: &str, model: &str, base: &str) -> ProviderProfile {
+fn profile(id: &str, base: &str) -> ProviderProfile {
     ProviderProfile {
         id: id.to_owned(),
         name: id.to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: model.to_owned(),
         base_url: Some(format!("{base}/v1")),
     }
 }
@@ -128,8 +116,10 @@ async fn start(home: &Path, usage: Usage) -> Signed {
     .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
-    config.profiles = vec![profile("alpha", ALPHA, &mock), profile("beta", BETA, &mock)];
-    config.default_profile_id = Some("alpha".to_owned());
+    // Exercise static-index accounting for sessions without skill discovery.
+    config.capabilities.disabled_tools = vec!["skill_search".into(), "skill_load".into()];
+    config.profiles = vec![profile("alpha", &mock), profile("beta", &mock)];
+    config.chat_model_choice = Some(support::chat_on("alpha", ALPHA));
     let mut credentials = CredentialsConfig::default();
     for id in ["alpha", "beta"] {
         credentials.profiles.insert(
@@ -290,14 +280,18 @@ async fn two_models_compare_per_turn_with_exact_deltas() {
     let home = tempfile::tempdir().expect("temp home");
     let api = start(home.path(), Usage::PerModel).await;
     let pool = open_db(home.path()).await;
-    for (profile, message) in [
-        ("alpha", "First alpha question."),
-        ("beta", "First beta question."),
-        ("alpha", "Second alpha question."),
-        ("beta", "Second beta question."),
+    for (profile, model, message) in [
+        ("alpha", ALPHA, "First alpha question."),
+        ("beta", BETA, "First beta question."),
+        ("alpha", ALPHA, "Second alpha question."),
+        ("beta", BETA, "Second beta question."),
     ] {
-        api.turn_with("desktop", message, json!({"profile_id": profile}))
-            .await;
+        api.turn_with(
+            "desktop",
+            message,
+            json!({"profile_id": profile, "model": model}),
+        )
+        .await;
     }
     let spans = wait_for_turn_calls(&pool, 6).await;
     wait_for_tool_spans(&pool, 2).await;
@@ -382,14 +376,15 @@ async fn two_epochs_of_one_conversation_show_the_breakdown_delta() {
         }),
     )
     .await;
-    let refresh = api
-        .post("/api/conversations/desktop/epoch/refresh", json!({}))
-        .await;
+    api.post("/api/sessions/desktop/reset", json!({})).await;
     api.turn("desktop", "Say hello.").await;
     let spans = wait_for_turn_calls(&pool, 2).await;
     let (first, second) = (&spans[0], &spans[1]);
     assert_ne!(first.epoch_id, second.epoch_id);
-    assert_eq!(refresh["epochId"], second.epoch_id.as_str());
+    assert_eq!(
+        api.get("/api/conversations/desktop").await["epochId"],
+        second.epoch_id.as_str()
+    );
     assert_ne!(first.trace_id, second.trace_id);
 
     let response = api
@@ -461,4 +456,67 @@ async fn an_empty_cohort_returns_zero_counts_and_null_rates() {
     assert_eq!(status, reqwest::StatusCode::BAD_REQUEST);
 
     write_artifact("metrics_compare_empty.json", &response);
+}
+
+/// A `from` inside a rolled-up day still reads that day's retained spans, so a
+/// 24-hour window excludes calls made before it starts.
+#[tokio::test]
+async fn a_from_inside_a_rolled_up_day_excludes_earlier_calls() {
+    let home = tempfile::tempdir().expect("temp home");
+    let api = start(home.path(), Usage::PerModel).await;
+    let pool = open_db(home.path()).await;
+    for message in ["Early alpha question.", "Late alpha question."] {
+        api.turn_with("desktop", message, json!({"profile_id": "alpha"}))
+            .await;
+    }
+    let spans = wait_for_turn_calls(&pool, 2).await;
+    wait_for_tool_spans(&pool, 0).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let yesterday = (chrono::Utc::now() - chrono::Duration::days(1))
+        .date_naive()
+        .to_string();
+    for (span, hour) in spans.iter().zip(["01", "20"]) {
+        sqlx::query(
+            "UPDATE trace_spans SET started_at = ?1 || 'T' || ?2 || substr(started_at, 14) \
+             WHERE trace_id = ?3",
+        )
+        .bind(&yesterday)
+        .bind(hour)
+        .bind(&span.trace_id)
+        .execute(&pool)
+        .await
+        .expect("move trace to yesterday");
+    }
+    let report = rushdino_agent::tracing::retention::run(&pool, 30, chrono::Utc::now())
+        .await
+        .expect("retention");
+    assert_eq!(report.spans_deleted, 0, "{report:?}");
+    assert_eq!(report.days_rolled_up, vec![yesterday.clone()], "{report:?}");
+
+    let compare = api
+        .get(&format!(
+            "/api/metrics/compare?purpose=chat,tool_loop&from={yesterday}T12:00:00Z&a.model={ALPHA}&b.model={BETA}"
+        ))
+        .await;
+    assert_eq!(compare["rolledUpThrough"], yesterday.as_str(), "{compare}");
+    assert_eq!(compare["a"]["figures"]["calls"], 1, "{compare}");
+    assert_eq!(compare["a"]["figures"]["turns"], 1, "{compare}");
+
+    let grouped = api
+        .get(&format!(
+            "/api/metrics/compare?purpose=chat,tool_loop&from={yesterday}T12:00:00Z&groupBy=model"
+        ))
+        .await;
+    assert_eq!(grouped["groups"][0]["figures"]["calls"], 1, "{grouped}");
+
+    let whole_day = api
+        .get(&format!(
+            "/api/metrics/compare?purpose=chat,tool_loop&from={yesterday}&a.model={ALPHA}&b.model={BETA}"
+        ))
+        .await;
+    assert_eq!(whole_day["a"]["figures"]["calls"], 2, "{whole_day}");
+    write_artifact(
+        "metrics_compare_partial_day.json",
+        &json!({"fromNoon": compare, "groupedFromNoon": grouped, "wholeDay": whole_day}),
+    );
 }

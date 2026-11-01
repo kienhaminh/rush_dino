@@ -1,190 +1,160 @@
 import RushDinoCore
 import SwiftUI
 
-/// App-wide activity: KPI tiles over a grid of charts for the selected range.
+/// App-wide activity for the selected range, and the token analytics tabs.
 struct MetricsView: View {
     @Bindable var store: AppStore
-
-    private let tiles = [
-        GridItem(.flexible(minimum: 0), spacing: 12),
-        GridItem(.flexible(minimum: 0), spacing: 12),
-        GridItem(.flexible(minimum: 0), spacing: 12),
-    ]
-    private let charts = [
-        GridItem(.flexible(minimum: 0), spacing: 16),
-        GridItem(.flexible(minimum: 0), spacing: 16),
-        GridItem(.flexible(minimum: 0), spacing: 16),
-    ]
 
     var body: some View {
         VStack(spacing: 0) {
             if let error = store.metricsError {
                 ErrorBanner(message: error) { store.metricsError = nil }
             }
+            controlBar
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    header
-                    Picker("Section", selection: Binding(
-                        get: { store.tokenAnalytics.section },
-                        set: { store.selectMetricsSection($0) }
-                    )) {
-                        ForEach(TokenAnalytics.Section.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: 520)
+                VStack(alignment: .leading, spacing: 0) {
                     if store.tokenAnalytics.section != .overview {
                         TokenAnalyticsPane(store: store)
                     } else if let report = store.metricsReport {
-                        LazyVGrid(columns: tiles, spacing: 12) {
-                            ForEach(kpis(report.totals), id: \.title) { MetricTile(kpi: $0) }
-                        }
-                        LazyVGrid(columns: charts, spacing: 16) {
-                            MetricsCharts(report: report)
-                        }
+                        overview(report)
                     } else if store.metricsLoading {
-                        ProgressView().controlSize(.small)
+                        DinoLoader()
                     }
                 }
-                .padding(.horizontal, 32)
-                .padding(.vertical, 16)
+                .padding(.horizontal, 24)
+                .padding(.top, 12)
+                .padding(.bottom, 40)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .task { await store.loadMetricsReport() }
+        .task {
+            await store.loadMetricsReport()
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled, !store.metricsLoading else { continue }
+                await store.loadMetricsReport()
+            }
+        }
     }
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            PageTitle(text: "Metrics")
-            if store.metricsLoading, store.metricsReport != nil {
-                ProgressView().controlSize(.mini)
+    private var controlBar: some View {
+        HStack(spacing: 10) {
+            OpsTabs(label: "Section", selection: Binding(
+                get: { store.tokenAnalytics.section },
+                set: { store.selectMetricsSection($0) }
+            ), options: TokenAnalytics.Section.allCases, title: \.rawValue)
+            Spacer(minLength: 8)
+            if store.tokenAnalytics.section == .epochs {
+                Text("All history").font(.system(size: 12)).foregroundStyle(Theme.textSubtle)
+            } else {
+                SegmentedControl("Range", selection: Binding(
+                    get: { store.metricsRange },
+                    set: { store.selectMetricsRange($0) }
+                ), title: \.label)
+                .controlSize(.small)
+                .fixedSize()
             }
-            Spacer()
-            Picker("Range", selection: Binding(
-                get: { store.metricsRange },
-                set: { store.selectMetricsRange($0) }
-            )) {
-                ForEach(MetricsRange.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 260)
             Button {
                 Task { await store.loadMetricsReport() }
             } label: {
                 if store.metricsLoading {
-                    ProgressView().controlSize(.mini)
+                    ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: "arrow.clockwise")
                 }
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.icon)
             .disabled(store.metricsLoading)
             .hoverHint("Refresh")
-            .padding(6)
-            .contentShape(Rectangle())
         }
+        .padding(.horizontal, 24)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
     }
 
-    private func kpis(_ totals: MetricsTotals) -> [KPI] {
-        [
-            KPI(
-                title: "Tokens",
-                value: MetricsFormat.compact(totals.totalTokens),
-                detail: "\(MetricsFormat.compact(totals.promptTokens)) in · \(MetricsFormat.compact(totals.completionTokens)) out",
-                symbol: "text.word.spacing",
-                tint: Theme.moss
-            ),
-            KPI(
-                title: "Est. cost",
-                value: MetricsFormat.cost(totals.estimatedCostUsd),
-                detail: "API-key usage only",
-                symbol: "dollarsign.circle",
-                tint: Theme.amber
-            ),
-            KPI(
-                title: "LLM calls",
-                value: MetricsFormat.compact(totals.llmCalls),
-                detail: "cache hit \(MetricsFormat.percent(totals.cacheReadTokens, of: totals.promptTokens))",
-                symbol: "cpu",
-                tint: MetricsPalette.sky
-            ),
-            KPI(
-                title: "Latency",
-                value: MetricsFormat.duration(totals.avgLatencyMs),
-                detail: "first token \(MetricsFormat.duration(totals.avgTtftMs))",
-                symbol: "timer",
-                tint: MetricsPalette.lilac
-            ),
-            KPI(
-                title: "Runs",
-                value: MetricsFormat.compact(totals.runs),
-                detail: "\(totals.failedRuns) failed",
-                symbol: "play.circle",
-                tint: totals.failedRuns > 0 ? Theme.brick : Theme.moss
-            ),
-            KPI(
-                title: "Tool calls",
-                value: MetricsFormat.compact(totals.toolCalls),
-                detail: "\(MetricsFormat.percent(totals.toolErrors, of: totals.toolCalls)) errors",
-                symbol: "wrench.and.screwdriver",
-                tint: totals.toolErrors > 0 ? Theme.amber : Theme.moss
-            ),
-            KPI(
-                title: "Conversations",
-                value: MetricsFormat.compact(totals.conversations),
-                detail: "\(MetricsFormat.compact(totals.messages)) messages",
-                symbol: "bubble.left.and.bubble.right",
-                tint: Theme.bone
-            ),
-            KPI(
-                title: "Plans",
-                value: MetricsFormat.compact(totals.plans),
-                detail: "\(totals.cronRuns) automation runs",
-                symbol: "arrow.triangle.branch",
-                tint: Theme.bone
-            ),
-            KPI(
-                title: "Log errors",
-                value: MetricsFormat.compact(totals.logErrors),
-                detail: "server runtime log",
-                symbol: "exclamationmark.triangle",
-                tint: totals.logErrors > 0 ? Theme.brick : Theme.ash
-            ),
-        ]
-    }
-}
-
-struct KPI {
-    let title: String
-    let value: String
-    let detail: String
-    let symbol: String
-    let tint: Color
-}
-
-private struct MetricTile: View {
-    let kpi: KPI
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: kpi.symbol)
-                    .font(.system(size: Theme.micro, weight: .semibold))
-                    .foregroundStyle(kpi.tint)
-                Eyebrow(text: kpi.title)
+    private func overview(_ report: MetricsResponse) -> some View {
+        let totals = report.totals
+        let timeline = report.timeline
+        return VStack(alignment: .leading, spacing: 0) {
+            Columns(spacing: 36) {
+                HeadlineStat(
+                    label: "Tokens", value: MetricsFormat.compact(totals.totalTokens),
+                    caption: "\(MetricsFormat.compact(totals.promptTokens)) in · \(MetricsFormat.compact(totals.completionTokens)) out",
+                    spark: timeline.map { Double($0.promptTokens + $0.completionTokens) }, sparkColor: Theme.Series.indigo
+                )
+                HeadlineStat(
+                    label: "Est. cost", value: MetricsFormat.cost(totals.estimatedCostUsd),
+                    caption: totals.unpricedServiceRequests > 0
+                        ? "\(totals.unpricedServiceRequests) API requests unpriced"
+                        : "LLM + tools",
+                    spark: timeline.map(\.costUsd), sparkColor: Theme.Series.teal
+                )
+                HeadlineStat(
+                    label: "LLM calls", value: MetricsFormat.compact(totals.llmCalls),
+                    caption: "cache hit \(MetricsFormat.percent(totals.cacheReadTokens, of: totals.promptTokens))",
+                    spark: timeline.map { Double($0.llmCalls) }, sparkColor: Theme.Series.sky
+                )
+                HeadlineStat(
+                    label: "Runs", value: MetricsFormat.compact(totals.runs), caption: "\(totals.failedRuns) failed",
+                    spark: timeline.map { Double($0.runs) }, sparkColor: Theme.Series.amber
+                )
             }
-            Text(kpi.value)
-                .font(.system(size: 24, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-            Meta(text: kpi.detail).lineLimit(1)
+            .padding(.bottom, 4)
+
+            Columns(spacing: 36) {
+                MinorStat(
+                    label: "Latency", value: MetricsFormat.duration(totals.avgLatencyMs),
+                    note: "first token \(MetricsFormat.duration(totals.avgTtftMs))"
+                )
+                MinorStat(
+                    label: "Tool calls", value: MetricsFormat.compact(totals.toolCalls),
+                    note: "\(MetricsFormat.percent(totals.toolErrors, of: totals.toolCalls)) errors"
+                )
+                MinorStat(
+                    label: "Conversations", value: MetricsFormat.compact(totals.conversations),
+                    note: "\(MetricsFormat.compact(totals.messages)) messages"
+                )
+                MinorStat(label: "Workflows", value: MetricsFormat.compact(totals.workflows), note: "\(totals.cronRuns) automation runs")
+                MinorStat(
+                    label: "Log errors", value: MetricsFormat.compact(totals.logErrors), note: "server log",
+                    tone: totals.logErrors > 0 ? .danger : nil
+                )
+            }
+            .padding(.top, 20)
+            .padding(.bottom, 28)
+
+            WeightedColumns(weights: [1.55, 1], spacing: 28) {
+                TokenUsageChart(report: report)
+                LatencyChart(report: report)
+            }
+
+            Columns(spacing: 40) {
+                TopToolsList(tools: report.tools)
+                TokensByModelList(models: report.models)
+                StateCountsColumn(blocks: [
+                    ("Runs by state", report.runStates),
+                    ("Workflows by state", report.workflowStates),
+                    ("Automation runs", report.cronStatuses),
+                    ("Server log levels", report.logLevels),
+                ])
+            }
+            .padding(.top, 30)
+
+            VStack(alignment: .leading, spacing: 30) {
+                PromptCacheChartCard(store: store)
+                if let quality = report.toolQuality {
+                    ToolQualityMetricsCard(quality: quality, store: store)
+                }
+                SubscriptionMetricsCard(subscriptions: report.subscriptions)
+                ServiceMetricsCard(services: report.services)
+            }
+            .padding(.top, 36)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .card(fill: Theme.panel)
     }
 }
 
@@ -194,7 +164,8 @@ enum MetricsFormat {
     }
 
     static func cost(_ value: Double) -> String {
-        let digits = value > 0 && value < 1 ? 4 : 2
+        if value > 0 && value < 0.000001 { return "<$0.000001" }
+        let digits = value > 0 && value < 0.0001 ? 6 : (value > 0 && value < 1 ? 4 : 2)
         return value.formatted(.currency(code: "USD").precision(.fractionLength(digits)))
     }
 
@@ -203,6 +174,11 @@ enum MetricsFormat {
         return ms >= 1000
             ? (ms / 1000).formatted(.number.precision(.fractionLength(1))) + " s"
             : Int(ms.rounded()).formatted() + " ms"
+    }
+
+    /// A 0–1 rate as a whole percentage, or "—" when unknown.
+    static func rate(_ value: Double?) -> String {
+        value.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "—"
     }
 
     static func percent(_ part: Int, of whole: Int) -> String {

@@ -127,6 +127,37 @@ pub struct RunSnapshot {
     pub started_at: Option<String>,
     pub completed_at: Option<String>,
     pub updated_at: String,
+    #[serde(default)]
+    pub parent_session_id: Option<String>,
+    #[serde(default)]
+    pub parent_run_id: Option<String>,
+    #[serde(default)]
+    pub parent_title: Option<String>,
+    /// A few words on what the run did, written after it completes.
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub selected_skills: Vec<SelectedSkillProvenance>,
+}
+
+/// The run source of Main's synthesis of a Project result.
+pub const PROJECT_SYNTHESIS_SOURCE: &str = "project_synthesis";
+
+/// The run source of a command task, which runs in its own lane.
+pub const COMMAND_TASK_SOURCE: &str = "command_task";
+
+impl RunSnapshot {
+    pub fn is_project_synthesis(&self) -> bool {
+        self.source.as_deref() == Some(PROJECT_SYNTHESIS_SOURCE)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectedSkillProvenance {
+    pub name: String,
+    pub path: String,
+    pub hash: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -156,6 +187,9 @@ pub struct RunListFilter {
     pub source: Option<String>,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
+    /// Only runs of a session in this reach (`None`: every run): the run's conversation, or its
+    /// session when the conversation is not stored.
+    pub reach: Option<crate::caller::SessionReach>,
     pub limit: i64,
 }
 
@@ -172,6 +206,7 @@ impl Default for RunListFilter {
             source: None,
             session_id: None,
             conversation_id: None,
+            reach: None,
             limit: 50,
         }
     }

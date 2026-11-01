@@ -1,39 +1,30 @@
 import RushDinoCore
 import SwiftUI
 
-/// Settings screen: runtime status, credentials, and read-only security
-/// config. The AI model is picked in the chat window; this screen only shows
-/// which provider is active. Data is fetched from the server each
-/// time the screen opens and after every change.
 struct SettingsView: View {
     @Bindable var store: AppStore
     @State private var secret: SecretTarget?
+    @State private var oauthProvider: ProviderKind?
     @State private var pendingClear: CredentialKey?
+    @AppStorage(Appearance.storageKey) private var appearance: Appearance = .system
+    @AppStorage(AutonomyNotifier.enabledKey) private var notifications = true
+    @AppStorage("floatingChatEnabled") private var floatingChat = true
+    @State private var launchAtLogin = false
+    @State private var loginError: String?
 
     var body: some View {
-        let settings = store.settings
-        // The window toolbar already shows the "Settings" title. The scroll view
-        // spans the whole pane so its indicator sits at the window edge, and
-        // the content column is centered at a comfortable reading width.
-        ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
-                if let error = store.settingsError, secret == nil {
-                    errorBanner(error)
-                }
-                general
-                aiProviders(settings)
-                codingAgents
-                apiKeys(settings)
-                security(settings)
+        let section = store.settingsSection
+        Group {
+            if section == .metrics {
+                MetricsView(store: store)
+            } else {
+                page(section, store.settings)
+                    .disabled(store.settingsBusy)
             }
-            .frame(maxWidth: Self.columnWidth, alignment: .leading)
-            .padding(.horizontal, 40)
-            .padding(.vertical, 28)
-            .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .disabled(store.settingsBusy)
         .sheet(item: $secret) { SecretEntrySheet(store: store, key: $0.key, context: $0.context).hintHost() }
+        .sheet(item: $oauthProvider) { ProviderOAuthSheet(store: store, kind: $0).hintHost() }
         .confirmationDialog(
             "Clear \(pendingClear?.title ?? "this key")?",
             isPresented: presented($pendingClear),
@@ -45,118 +36,224 @@ struct SettingsView: View {
         }
     }
 
+    private func page(_ section: SettingsSection, _ settings: SettingsData?) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 32) {
+                SettingsPageHeader(section: section)
+                if let error = store.settingsError, secret == nil {
+                    errorBanner(error)
+                }
+                switch section {
+                case .general:
+                    general
+                    behavior
+                    EpochRetentionSettingsView(store: store)
+                case .providers: aiProviders(settings)
+                case .apiKeys: apiKeys(settings)
+                case .security: security(settings)
+                case .metrics: EmptyView()
+                }
+            }
+            .frame(maxWidth: Self.columnWidth, alignment: .leading)
+            .padding(.horizontal, 32)
+            .padding(.top, 32)
+            .padding(.bottom, 32)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
     // MARK: Sections
 
-    private var general: some View {
-        let live = store.booted && store.error == nil
-        return SettingsGroup(title: "General") {
-            SettingsRow(label: "Server") {
-                StatusText(text: live ? "Connected" : "Starting", color: live ? Theme.moss : Theme.amber)
+    @ViewBuilder private var general: some View {
+        let live = store.booted && store.bootFailure == nil
+        SettingsGroup {
+            SettingsRow(
+                label: "Server",
+                detail: store.bootFailure == nil ? nil : "RushDino could not reach the local server. Check that it is running, then retry.",
+                status: StatusLine(
+                    dot: live ? .ok : store.bootFailure == nil ? .idle : .bad,
+                    text: live ? "Connected" : store.bootFailure == nil ? "Starting" : "Disconnected",
+                    detail: store.api?.baseURL,
+                    monoDetail: true
+                )
+            ) {
+                if store.bootFailure != nil {
+                    Button("Retry connection", systemImage: "arrow.clockwise") { store.retryBoot() }
+                        .buttonStyle(.settings(.soft))
+                }
             }
-            SettingsRow(label: "Active provider", value: store.provider?.capitalized ?? "Unavailable")
         }
+        SettingsGroup {
+            SettingsRow(label: "Appearance", detail: "Follow the Mac, or always use the light or the dark appearance.") {
+                SegmentedControl("Appearance", selection: $appearance, title: \.title)
+                    .fixedSize()
+            }
+        }
+    }
+
+    private var behavior: some View {
+        SettingsGroup {
+            SettingsRow(label: "Notifications", detail: "Show a macOS alert when an automation or an agent needs your decision, also while RushDino is open.") {
+                Toggle("Notifications", isOn: $notifications)
+                    .labelsHidden()
+            }
+            SettingsRow(label: "Floating chat", detail: "Keep the small chat bar at the bottom right of every page except Chat.") {
+                Toggle("Floating chat", isOn: $floatingChat)
+                    .labelsHidden()
+            }
+            SettingsRow(label: "Open at login", detail: loginDetail, detailColor: loginDetailColor) {
+                Toggle("Open at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
+                    .labelsHidden()
+                    .disabled(!LoginItem.isAvailable)
+            }
+        }
+        .onAppear { launchAtLogin = LoginItem.isEnabled || LoginItem.needsApproval }
+    }
+
+    private var loginDetail: String {
+        if let loginError { return loginError }
+        if LoginItem.needsApproval { return "Allow RushDino in System Settings → General → Login Items." }
+        return "Start RushDino when you sign in, so the local server and the Telegram bot keep running."
+    }
+
+    private var loginDetailColor: Color {
+        loginError != nil ? Theme.danger : LoginItem.needsApproval ? Theme.attention : Theme.textSubtle
+    }
+
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            try LoginItem.set(enabled)
+            loginError = nil
+        } catch {
+            loginError = error.localizedDescription
+        }
+        launchAtLogin = LoginItem.isEnabled || LoginItem.needsApproval
     }
 
     @ViewBuilder private func aiProviders(_ settings: SettingsData?) -> some View {
-        let active = store.provider?.lowercased()
-        SettingsGroup(title: "AI Providers", loading: settings == nil) {
-            let openAISet = Self.isSet(settings?.credentials, .openaiAPIKey)
-            SettingsRow(label: "OpenAI", detail: "Priority 1 · Default model gpt-5.6-terra") {
-                HStack(spacing: 8) {
-                    if active == "openai" {
-                        Badge(text: "Active")
-                    }
-                    StatusText(text: openAISet ? "Configured" : "Not set", color: openAISet ? Theme.moss : Theme.ash)
-                    Button(openAISet ? "Replace…" : "Set Key…") {
-                        secret = SecretTarget(key: .openaiAPIKey, context: "Enter your OpenAI API key (sk-...). Saved in credentials.toml.")
-                    }
-                    .controlSize(.small)
-                    if openAISet {
-                        Button("Clear") { pendingClear = .openaiAPIKey }
-                            .controlSize(.small)
-                    }
-                }
-            }
+        ProviderOAuthSection(store: store, settings: settings) { oauthProvider = $0 }
+        SettingsGroup(title: "API keys", loading: settings == nil, footer: "Keys are stored in credentials.toml and never shown again. Pick a provider and model in the chat composer for each turn.") {
+            providerRow("OpenAI", key: .openaiAPIKey, kind: "openai", settings, context: "Enter your OpenAI API key (sk-...). Saved in credentials.toml.")
+            providerRow("Anthropic", key: .anthropicAPIKey, kind: "anthropic", settings, context: "Enter your Anthropic API key (sk-ant-...). Saved in credentials.toml.")
+            SettingsRow(
+                label: "Ollama (Local)",
+                status: StatusLine(dot: .idle, text: "No key required", detail: modelDetail(kind: "ollama") ?? "Runs at http://localhost:11434")
+            ) {}
+        }
+        OpenRouterProfilesSection(store: store)
+    }
 
-            let anthropicSet = Self.isSet(settings?.credentials, .anthropicAPIKey)
-            SettingsRow(label: "Anthropic", detail: "Priority 2 · Default model claude-sonnet-5") {
-                HStack(spacing: 8) {
-                    if active == "anthropic" {
-                        Badge(text: "Active")
-                    }
-                    StatusText(text: anthropicSet ? "Configured" : "Not set", color: anthropicSet ? Theme.moss : Theme.ash)
-                    Button(anthropicSet ? "Replace…" : "Set Key…") {
-                        secret = SecretTarget(key: .anthropicAPIKey, context: "Enter your Anthropic API key (sk-ant-...). Saved in credentials.toml.")
-                    }
-                    .controlSize(.small)
-                    if anthropicSet {
-                        Button("Clear") { pendingClear = .anthropicAPIKey }
-                            .controlSize(.small)
-                    }
-                }
-            }
-
-            SettingsRow(label: "Ollama (Local)", detail: "Priority 3 · Runs at http://localhost:11434") {
-                HStack(spacing: 8) {
-                    if active == "ollama" {
-                        Badge(text: "Active")
-                    }
-                    StatusText(text: "No key required", color: Theme.ash)
-                }
-            }
+    private func providerRow(
+        _ name: String, key: CredentialKey, kind: String, _ settings: SettingsData?, context: String
+    ) -> some View {
+        let isSet = Self.isSet(settings?.credentials, key)
+        return SettingsRow(
+            label: name,
+            status: StatusLine(
+                dot: isSet ? .ok : .idle,
+                text: isSet ? "Configured" : "Not set",
+                detail: modelDetail(kind: kind) ?? "No model profile configured"
+            )
+        ) {
+            keyButtons(key, isSet: isSet, context: context)
         }
     }
 
-    @ViewBuilder private var codingAgents: some View {
-        let agents = store.codingAgents ?? []
-        let refresh = GroupAction(title: "Refresh", symbol: "arrow.clockwise") {
-            Task { await store.refreshCodingAgents() }
-        }
-        SettingsGroup(title: "Coding Agents", loading: store.codingAgents == nil, empty: agents.isEmpty,
-                      emptyText: "Coding agent detection unavailable.", action: refresh) {
-            ForEach(agents) { agent in
-                SettingsRow(label: agent.name, detail: Self.agentDetail(agent)) {
-                    StatusText(text: Self.agentStatusText(agent.status), color: Self.agentStatusColor(agent.status))
-                }
-            }
+    private func modelDetail(kind: String) -> String? {
+        store.profiles.first { $0.providerKind == kind }.map { "Default model \($0.defaultModel)" }
+    }
+
+    /// "Set API key…" for a missing key; "Replace key…" and "Clear key" for a saved one.
+    @ViewBuilder private func keyButtons(_ key: CredentialKey, isSet: Bool, context: String) -> some View {
+        if isSet {
+            Button("Replace key…") { secret = SecretTarget(key: key, context: context) }
+                .buttonStyle(.settings(.soft))
+            Button("Clear key") { pendingClear = key }
+                .buttonStyle(.settings(.destructiveLink))
+        } else {
+            Button("Set API key…") { secret = SecretTarget(key: key, context: context) }
+                .buttonStyle(.settings(.tint))
         }
     }
 
     @ViewBuilder private func apiKeys(_ settings: SettingsData?) -> some View {
-        SettingsGroup(title: "Search & Tools", loading: settings == nil) {
+        SettingsGroup(loading: settings == nil, footer: "Keys are stored in credentials.toml and never shown again.") {
             ForEach(CredentialKey.serviceKeys) { key in
                 let isSet = Self.isSet(settings?.credentials, key)
-                SettingsRow(label: key.title) {
-                    HStack(spacing: 8) {
-                        StatusText(text: isSet ? "Set" : "Not set", color: isSet ? Theme.moss : Theme.ash)
-                        Button(isSet ? "Replace…" : "Set…") {
-                            secret = SecretTarget(key: key, context: key.settingsContext)
-                        }
-                        .controlSize(.small)
-                        if isSet {
-                            Button("Clear") { pendingClear = key }
-                                .controlSize(.small)
-                        }
-                    }
+                SettingsRow(
+                    label: key.title,
+                    detail: key == .typesafeAPIKey
+                        ? "Jev sends conversation text and Memory and Knowledge Graph candidates to TypeSafe to select what to keep and use."
+                        : nil,
+                    status: StatusLine(dot: isSet ? .ok : .idle, text: isSet ? "Set" : "Not set")
+                ) {
+                    keyButtons(key, isSet: isSet, context: key.settingsContext)
                 }
+            }
+        }
+        SettingsGroup(title: "Tool use", loading: settings == nil) {
+            SettingsRow(
+                label: "Shell sandbox",
+                detail: store.shellSandbox == false
+                    ? "macOS cannot run sandbox-exec here, so shell commands run without a sandbox and each one that can write asks you first."
+                    : "Shell commands write only in the agent's workspace, its Project's folders, temp directories and package caches.",
+                status: StatusLine(
+                    dot: store.shellSandbox == false ? .attention : store.shellSandbox == nil ? .idle : .ok,
+                    text: store.shellSandbox == false ? "Off" : store.shellSandbox == nil ? "Checking" : "On"
+                )
+            ) {}
+            SettingsRow(label: "Model and effort selection", detail: "Auto lets Jev select the best model tier and reasoning effort for each request and needs a TypeSafe key. If routing fails, the Main chat model runs. Manual uses the model and effort chosen in the chat picker.") {
+                SegmentedControl("Model selection", selection: Binding(
+                    get: { ModelSelection(rawValue: settings?.config?["agent"]?["effective_model_selection"]?.stringValue ?? "manual") ?? .manual },
+                    set: { selection in store.setModelSelection(selection.rawValue) }
+                ), title: \.title)
+                .fixedSize()
+            }
+            SettingsRow(label: "Assess tool purpose with Jev", detail: "Background estimates of relevance, arguments and results. Uses the TypeSafe key; technical outcomes are always recorded.") {
+                Toggle("Assess tool purpose", isOn: Binding(
+                    get: { settings?.config?["agent"]?["tool_evaluation"]?.boolValue ?? true },
+                    set: { enabled in Task { _ = await store.setToolEvaluation(enabled) } }
+                ))
+                .labelsHidden()
+            }
+            SettingsRow(label: "Image generation", detail: "Auto tries OpenAI, then Antigravity Google sign-in, then a Gemini API key when a connection or quota is unavailable. The agent can select a provider explicitly. Sign-in uses account quota; API calls use the key’s billing.") {
+                Text("OpenAI / Antigravity / Gemini")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.textMuted)
             }
         }
     }
 
     @ViewBuilder private func security(_ settings: SettingsData?) -> some View {
         let security = settings?.config?["security"]
-        SettingsGroup(title: "Security", loading: settings == nil, empty: security == nil,
-                      emptyText: "Security config unavailable.") {
-            SettingsRow(label: "Request signing (HMAC)", value: Self.onOff(security?["hmac_auth_enabled"]))
+        SettingsGroup(title: "Server access", badge: "Read-only", loading: settings == nil, empty: security == nil,
+                      emptyText: "Security config unavailable.",
+                      footer: "These values come from the server config and cannot be changed here.") {
+            SettingsRow(label: "Request signing (HMAC)") {
+                StatusText(text: "Always on", color: Tone.success.mark)
+            }
             SettingsRow(label: "TLS", value: security?["tls_mode"]?.stringValue?.capitalized ?? "—")
-            SettingsRow(label: "Allowed origins", value: Self.list(security?["allowed_origins"], empty: "Localhost only"))
-            SettingsRow(label: "Allowed external hosts", value: Self.list(security?["allowed_external_hosts"], empty: "None"))
+            SettingsRow(label: "Allowed origins") {
+                chips(security?["allowed_origins"], empty: "Localhost only")
+            }
+            SettingsRow(label: "Allowed external hosts") {
+                chips(security?["allowed_external_hosts"], empty: "None")
+            }
+        }
+    }
+
+    @ViewBuilder private func chips(_ value: JSONValue?, empty: String) -> some View {
+        let items = value?.arrayValue?.compactMap(\.stringValue) ?? []
+        if items.isEmpty {
+            Text(empty).font(.system(size: 12.5)).foregroundStyle(Theme.textMuted)
+        } else {
+            HStack(spacing: 6) { ForEach(items, id: \.self) { SettingsChip(text: $0) } }
         }
     }
 
     private func errorBanner(_ message: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.brick)
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.danger)
             Text(message).font(.system(size: Theme.secondary))
             Spacer()
             Button {
@@ -164,52 +261,21 @@ struct SettingsView: View {
             } label: {
                 Image(systemName: "xmark")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.icon)
             .hoverHint("Dismiss")
         }
         .padding(12)
-        .card(fill: Theme.errorSurface)
+        .card(fill: Theme.dangerSurface)
     }
 
     // MARK: Formatting
 
-    private static let columnWidth: CGFloat = 880
+    private static let columnWidth: CGFloat = 680
 
     /// Masked credentials read `"***"` when set and null when not.
     private static func isSet(_ credentials: JSONValue?, _ key: CredentialKey) -> Bool {
         guard let value = credentials?[key.rawValue]?.stringValue else { return false }
         return !value.isEmpty
-    }
-
-    private static func agentDetail(_ agent: CodingAgent) -> String? {
-        let parts = [agent.version, agent.path].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    private static func agentStatusText(_ status: CodingAgent.Status) -> String {
-        switch status {
-        case .connected: "Connected"
-        case .signedOut: "Signed out"
-        case .notInstalled: "Not installed"
-        }
-    }
-
-    private static func agentStatusColor(_ status: CodingAgent.Status) -> Color {
-        switch status {
-        case .connected: Theme.moss
-        case .signedOut: Theme.amber
-        case .notInstalled: Theme.ash
-        }
-    }
-
-    private static func onOff(_ value: JSONValue?) -> String {
-        guard let enabled = value?.boolValue else { return "—" }
-        return enabled ? "On" : "Off"
-    }
-
-    private static func list(_ value: JSONValue?, empty: String) -> String {
-        let items = value?.arrayValue?.compactMap(\.stringValue) ?? []
-        return items.isEmpty ? empty : items.joined(separator: ", ")
     }
 
     /// Presents a dialog while the optional holds a value; dismissing clears it.
@@ -222,122 +288,4 @@ private struct SecretTarget: Identifiable {
     let key: CredentialKey
     let context: String
     var id: String { key.rawValue }
-}
-
-/// Header button on a settings group.
-private struct GroupAction {
-    let title: String
-    let symbol: String
-    let perform: () -> Void
-}
-
-/// Titled card whose rows are separated by hairlines.
-private struct SettingsGroup<Content: View>: View {
-    let title: String
-    var loading = false
-    var empty = false
-    var emptyText = ""
-    var action: GroupAction?
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Eyebrow(text: title)
-                Spacer()
-                if let action {
-                    Button(action: action.perform) {
-                        Label(action.title, systemImage: action.symbol)
-                            .font(.system(size: Theme.secondary))
-                    }
-                    .buttonStyle(.borderless)
-                }
-            }
-            VStack(spacing: 0) {
-                if loading {
-                    ProgressView().controlSize(.small).padding(16)
-                } else if empty {
-                    Meta(text: emptyText)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                } else {
-                    Group(subviews: content) { rows in
-                        ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                            if index > 0 {
-                                Rectangle().fill(Theme.ridge).frame(height: 1)
-                            }
-                            row
-                        }
-                    }
-                }
-            }
-            .card()
-        }
-    }
-}
-
-/// Label (plus optional detail line) on the left, value or controls on the right.
-private struct SettingsRow<Trailing: View>: View {
-    let label: String
-    var detail: String?
-    var detailColor: Color = Theme.ash
-    @ViewBuilder let trailing: Trailing
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(label).font(.system(size: Theme.secondary, weight: .medium))
-                if let detail, !detail.isEmpty {
-                    Text(detail)
-                        .font(.system(size: Theme.micro))
-                        .foregroundStyle(detailColor)
-                        .lineLimit(2)
-                }
-            }
-            Spacer(minLength: 12)
-            trailing
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(minHeight: 52)
-    }
-}
-
-extension SettingsRow where Trailing == AnyView {
-    init(label: String, value: String) {
-        self.init(label: label) {
-            AnyView(
-                Text(value)
-                    .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.ash)
-                    .multilineTextAlignment(.trailing)
-                    .textSelection(.enabled)
-            )
-        }
-    }
-}
-
-private struct StatusText: View {
-    let text: String
-    let color: Color
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(text).font(.system(size: Theme.secondary)).foregroundStyle(Theme.ash)
-        }
-    }
-}
-
-private struct Badge: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(Theme.panel)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Theme.moss, in: Capsule())
-    }
 }

@@ -1,15 +1,11 @@
-use std::{
-    net::IpAddr,
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::net::IpAddr;
 
 use ipnet::IpNet;
 
 use axum::{
     body::Body,
     extract::{ConnectInfo, Request},
-    http::{header, HeaderValue, StatusCode},
+    http::{HeaderValue, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     Json,
@@ -19,7 +15,6 @@ use tower_http::cors::CorsLayer;
 
 use rushdino_common::commands::{CommandError, CommandResult, ErrorCode};
 use rushdino_common::AppConfig;
-use rushdino_security::auth_hmac::{verify_request, AuthError, NonceCache};
 
 use crate::routes::providers::{MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER};
 use crate::state::AppState;
@@ -101,119 +96,6 @@ pub async fn body_limit_middleware(request: Request, next: Next) -> Response {
     }
     next.run(Request::from_parts(parts, Body::from(buffered)))
         .await
-}
-
-// ---------------------------------------------------------------------------
-// HMAC auth middleware
-// ---------------------------------------------------------------------------
-
-/// Shared HMAC authentication state, held in the Axum app state.
-pub struct HmacAuthState {
-    pub secret: Vec<u8>,
-    pub nonce_cache: Arc<NonceCache>,
-}
-
-impl HmacAuthState {
-    pub fn new(secret: Vec<u8>) -> Self {
-        Self {
-            secret,
-            nonce_cache: Arc::new(NonceCache::new()),
-        }
-    }
-}
-
-/// Axum middleware that enforces HMAC-SHA256 authentication.
-///
-/// Skips auth for `/healthz` (liveness probe).
-/// Returns `401 Unauthorized` on any auth failure.
-pub async fn hmac_auth_middleware(
-    axum::extract::State(state): axum::extract::State<AppState>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let path = request.uri().path().to_owned();
-
-    // Exempt health check from auth so load balancers can probe freely
-    if path == "/healthz" {
-        return next.run(request).await;
-    }
-
-    // Task credentials are validated by the command routes and nowhere else.
-    if request
-        .headers()
-        .contains_key(crate::commands::http::TASK_TOKEN_HEADER)
-    {
-        if !path.starts_with("/api/commands/v1/") {
-            return (
-                StatusCode::FORBIDDEN,
-                axum::Json(serde_json::json!({"error": "task_credential_not_accepted"})),
-            )
-                .into_response();
-        }
-        if request.headers().contains_key(header::AUTHORIZATION) {
-            return (StatusCode::UNAUTHORIZED, "ambiguous credentials").into_response();
-        }
-        return next.run(request).await;
-    }
-
-    let hmac_state = match &state.hmac_auth {
-        Some(s) => s,
-        None => return next.run(request).await, // auth not enabled
-    };
-
-    let auth_header = request
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-
-    let Some(auth_value) = auth_header else {
-        return (StatusCode::UNAUTHORIZED, "missing Authorization header").into_response();
-    };
-
-    let method = request.method().as_str().to_owned();
-
-    // Buffer the body so we can hash it, then reconstruct the request
-    let (mut parts, body) = request.into_parts();
-    let body_bytes = match axum::body::to_bytes(body, BODY_MAX_BYTES).await {
-        Ok(b) => b,
-        Err(_) => return (StatusCode::BAD_REQUEST, "failed to read request body").into_response(),
-    };
-
-    let now_unix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-
-    let result = verify_request(
-        &auth_value,
-        now_unix,
-        &method,
-        &path,
-        &body_bytes,
-        &hmac_state.secret,
-        &hmac_state.nonce_cache,
-    );
-
-    match result {
-        Ok(()) => {
-            if let Some(principal) = state.orchestration.principal() {
-                parts.extensions.insert(principal);
-            }
-            let request = Request::from_parts(parts, axum::body::Body::from(body_bytes));
-            next.run(request).await
-        }
-        Err(e) => {
-            tracing::warn!("hmac auth rejected: {e}");
-            let msg = match e {
-                AuthError::TimestampExpired => "timestamp out of window",
-                AuthError::ReplayedNonce => "replayed nonce",
-                AuthError::InvalidSignature => "invalid signature",
-                _ => "unauthorized",
-            };
-            (StatusCode::UNAUTHORIZED, msg).into_response()
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------

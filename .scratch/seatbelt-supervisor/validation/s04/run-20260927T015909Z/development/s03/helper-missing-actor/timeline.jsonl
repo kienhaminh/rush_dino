@@ -1,3 +1,0 @@
-{"monotonic": 174759.129711458, "event": "controller-start", "pid": 47754, "ready": {"ready": true, "gen": 1, "reconciled": {}}}
-{"monotonic": 174759.131219458, "event": "fault-armed", "point": "supervisor-missing-actor"}
-{"monotonic": 174759.132710041, "event": "controller-cmd", "op": "launch", "fields": {"request": "r1", "payload": {"argv": ["label_workload", "chatty"], "n": 1}, "deadline_s": 25}, "reply": {"detail": "helper-missing", "error": "sandbox_unavailable", "mac": "0a7cb4d1e5e35e991900adc5cacbd53573a9d1b4033e138e53c5168538aeddc4", "reply_to": "start", "sup_gen": 1, "v": 1}}

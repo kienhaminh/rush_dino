@@ -18,6 +18,7 @@ const TOP_TOOLS: usize = 10;
 pub struct MetricsQuery {
     pub range: Option<String>,
     pub tz_offset_minutes: Option<i32>,
+    pub tool_name: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -31,13 +32,15 @@ pub struct MetricsTotals {
     pub cache_read_tokens: i64,
     pub total_tokens: i64,
     pub estimated_cost_usd: f64,
+    pub service_cost_usd: f64,
+    pub unpriced_service_requests: i64,
     pub avg_ttft_ms: Option<f64>,
     pub avg_latency_ms: Option<f64>,
     pub runs: i64,
     pub failed_runs: i64,
     pub tool_calls: i64,
     pub tool_errors: i64,
-    pub plans: i64,
+    pub workflows: i64,
     pub cron_runs: i64,
     pub log_errors: i64,
 }
@@ -98,9 +101,14 @@ pub struct MetricsResponse {
     pub timeline: Vec<MetricsBucket>,
     pub models: Vec<ModelMetrics>,
     pub tools: Vec<ToolMetrics>,
+    pub tool_activity: super::metrics_tool_activity::ToolActivityMetrics,
+    pub tool_optimization: super::metrics_tool_optimization::ToolOptimizationMetrics,
+    pub tool_quality: super::metrics_tool_quality::ToolQualityMetrics,
+    pub services: Vec<super::metrics_services::ServiceMetrics>,
+    pub subscriptions: Vec<super::metrics_subscriptions::SubscriptionMetrics>,
     pub run_states: Vec<LabelCount>,
     pub run_kinds: Vec<LabelCount>,
-    pub plan_states: Vec<LabelCount>,
+    pub workflow_states: Vec<LabelCount>,
     pub cron_statuses: Vec<LabelCount>,
     pub log_levels: Vec<LabelCount>,
     pub cache: super::metrics_cache::CacheMetrics,
@@ -154,7 +162,7 @@ impl Window {
             other => {
                 return Err(AppError::Validation(format!(
                     "range must be 24h, 7d or 30d, got {other}"
-                )))
+                )));
             }
         };
         let current = if unit == "hour" {
@@ -186,6 +194,10 @@ impl Window {
     }
 }
 
+pub(super) fn window_start(range: &str, offset_minutes: i32, now: DateTime<Utc>) -> Result<String> {
+    Window::new(range, offset_minutes, now).map(|(window, _)| window.since)
+}
+
 pub async fn get_metrics(
     State(state): State<AppState>,
     Query(query): Query<MetricsQuery>,
@@ -195,7 +207,9 @@ pub async fn get_metrics(
         .tz_offset_minutes
         .unwrap_or(0)
         .clamp(-14 * 60, 14 * 60);
-    let (window, unit) = Window::new(&range, offset, Utc::now())?;
+    let now = Utc::now();
+    let until = now.to_rfc3339_opts(SecondsFormat::Millis, true);
+    let (window, unit) = Window::new(&range, offset, now)?;
     let pool = state.pool();
     let pool = pool.as_ref();
 
@@ -215,6 +229,15 @@ pub async fn get_metrics(
     let mut totals = MetricsTotals::default();
 
     let models = collect_usage(pool, &window, &mut buckets, &mut totals).await?;
+    let services = super::metrics_services::collect(
+        pool,
+        &window.since,
+        window.format,
+        &window.modifier,
+        &mut buckets,
+        &mut totals,
+    )
+    .await?;
     collect_runs(pool, &window, &mut buckets, &mut totals).await?;
     collect_tool_timeline(pool, &window, &mut buckets, &mut totals).await?;
 
@@ -223,10 +246,10 @@ pub async fn get_metrics(
 
     let run_states = group(pool, "runtime_runs", "state", "created_at", &window).await?;
     let run_kinds = group(pool, "runtime_runs", "kind", "created_at", &window).await?;
-    let plan_states = group(pool, "works", "state", "created_at", &window).await?;
+    let workflow_states = group(pool, "works", "state", "created_at", &window).await?;
     let cron_statuses = group(pool, "cron_job_runs", "status", "started_at", &window).await?;
     let log_levels = group(pool, "runtime_logs", "level", "created_at", &window).await?;
-    totals.plans = plan_states.iter().map(|item| item.count).sum();
+    totals.workflows = workflow_states.iter().map(|item| item.count).sum();
     totals.cron_runs = cron_statuses.iter().map(|item| item.count).sum();
     totals.log_errors = log_levels
         .iter()
@@ -235,6 +258,24 @@ pub async fn get_metrics(
         .sum();
 
     let tools = top_tools(pool, &window).await?;
+    let tool_activity = super::metrics_tool_activity::collect(
+        pool,
+        &window.since,
+        window.format,
+        &window.modifier,
+        &window.keys,
+        &until,
+        query.tool_name.as_deref(),
+    )
+    .await?;
+    let tool_optimization = super::metrics_tool_optimization::collect(
+        pool,
+        &window.since,
+        &until,
+        window.format,
+        &window.modifier,
+    )
+    .await?;
     let cache = super::metrics_cache::collect(pool, &window.since).await?;
 
     let timeline = buckets
@@ -249,14 +290,19 @@ pub async fn get_metrics(
     Ok(Json(MetricsResponse {
         range,
         bucket_unit: unit.to_owned(),
-        since: window.since,
+        since: window.since.clone(),
         totals,
         timeline,
         models,
         tools,
+        tool_activity,
+        tool_optimization,
+        tool_quality: super::metrics_tool_quality::collect(pool, &window.since).await?,
+        services,
+        subscriptions: super::metrics_subscriptions::collect(&state).await?,
         run_states,
         run_kinds,
-        plan_states,
+        workflow_states,
         cron_statuses,
         log_levels,
         cache,
@@ -393,7 +439,7 @@ async fn collect_tool_timeline(
     let rows = sqlx::query(
         "SELECT strftime(?1, created_at, ?2) AS bucket, COUNT(*) AS calls, \
                 SUM(is_error = 1 OR success = 0) AS errors \
-         FROM tool_logs \
+         FROM tool_metrics_effective \
          WHERE julianday(created_at) >= julianday(?3) \
          GROUP BY bucket",
     )
@@ -420,7 +466,7 @@ async fn top_tools(pool: &SqlitePool, window: &Window) -> Result<Vec<ToolMetrics
     let rows = sqlx::query(
         "SELECT tool_name, COUNT(*) AS calls, SUM(is_error = 1 OR success = 0) AS errors, \
                 AVG(duration_ms) AS avg_duration \
-         FROM tool_logs \
+         FROM tool_metrics_effective \
          WHERE julianday(created_at) >= julianday(?1) \
          GROUP BY tool_name \
          ORDER BY calls DESC, tool_name \

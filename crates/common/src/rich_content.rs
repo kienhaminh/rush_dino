@@ -2,7 +2,11 @@ use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{AppError, Result};
+use crate::{
+    inline_ui::{self, UiBlock, UiSegment, UI_VERSION},
+    panel::PanelDocument,
+    AppError, Result,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -30,8 +34,15 @@ pub enum RichContentBlock {
         url: String,
         alt: Option<String>,
     },
+    Openui {
+        panel: PanelDocument,
+    },
     LinkButtons {
         items: Vec<LinkTarget>,
+    },
+    /// Components the model wrote inline in its Markdown reply (ADR 0038).
+    Ui {
+        ui: UiBlock,
     },
 }
 
@@ -77,8 +88,29 @@ impl RichContent {
         if markdown.is_empty() {
             return Self::plain_text(String::new());
         }
+        // A JSON reply is data, not Markdown: rendering it would drop escapes and emphasis marks.
+        if markdown.starts_with(['{', '['])
+            && serde_json::from_str::<serde::de::IgnoredAny>(&markdown).is_ok()
+        {
+            return Self::plain_text(markdown);
+        }
 
-        let blocks = parse_blocks(&markdown);
+        let blocks = match inline_ui::compile(&markdown) {
+            Some(compiled) => {
+                for diagnostic in &compiled.diagnostics {
+                    tracing::debug!(code = diagnostic.code, message = %diagnostic.message, "inline ui repaired");
+                }
+                compiled
+                    .segments
+                    .into_iter()
+                    .flat_map(|segment| match segment {
+                        UiSegment::Markdown(text) => parse_blocks(text.trim()),
+                        UiSegment::Ui(ui) => vec![RichContentBlock::Ui { ui }],
+                    })
+                    .collect()
+            }
+            None => parse_blocks(&markdown),
+        };
         let fallback_text = render_blocks_as_plain_text(&blocks);
 
         Self {
@@ -123,6 +155,14 @@ impl RichContent {
                 }
                 RichContentBlock::Image { url, .. } => {
                     validate_http_url(url)?;
+                }
+                RichContentBlock::Openui { panel } => panel.validate()?,
+                RichContentBlock::Ui { ui } => {
+                    if ui.version != UI_VERSION || ui.nodes.is_empty() {
+                        return Err(AppError::Validation(format!(
+                            "ui block requires version {UI_VERSION} and at least one node"
+                        )));
+                    }
                 }
                 RichContentBlock::LinkButtons { items } => {
                     validate_link_targets(items, true)?;
@@ -375,6 +415,8 @@ fn render_plain_text_block(block: &RichContentBlock) -> String {
             .as_ref()
             .map(|text| format!("{text}: {url}"))
             .unwrap_or_else(|| url.clone()),
+        RichContentBlock::Openui { panel } => panel.fallback_text.clone(),
+        RichContentBlock::Ui { ui } => ui.display_text().to_owned(),
         RichContentBlock::LinkButtons { items } => items
             .iter()
             .map(|item| format!("{}: {}", item.label, item.url))
@@ -427,64 +469,5 @@ fn is_image_url(url: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::{RichContent, RichContentBlock, TextFormat};
-
-    #[test]
-    fn rejects_empty_blocks() {
-        let result = RichContent::from_tool_value(&json!({
-            "fallbackText": "Hello",
-            "blocks": [],
-        }));
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn rejects_non_http_urls() {
-        let result = RichContent::from_tool_value(&json!({
-            "fallbackText": "Hello",
-            "blocks": [
-                {
-                    "type": "image",
-                    "url": "file:///tmp/nope.png"
-                }
-            ]
-        }));
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn validates_rich_payloads() {
-        let rich_content = RichContent::from_tool_value(&json!({
-            "fallbackText": "Read the guide",
-            "blocks": [
-                {
-                    "type": "formatted_text",
-                    "text": "## Read the guide",
-                    "format": "markdown"
-                },
-                {
-                    "type": "link_buttons",
-                    "items": [
-                        {
-                            "label": "Open docs",
-                            "url": "https://example.com/docs"
-                        }
-                    ]
-                }
-            ]
-        }))
-        .expect("payload should be valid");
-
-        assert_eq!(rich_content.fallback_text, "Read the guide");
-        assert!(matches!(
-            rich_content.blocks[0],
-            RichContentBlock::FormattedText {
-                format: TextFormat::Markdown,
-                ..
-            }
-        ));
-    }
-}
+#[path = "rich_content_tests.rs"]
+mod tests;

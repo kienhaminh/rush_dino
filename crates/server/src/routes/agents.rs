@@ -1,39 +1,25 @@
-use std::{
-    collections::HashSet,
-    fs,
-    path::{Path as FsPath, PathBuf},
-};
+use std::fs;
 
-use axum::{extract::Path, extract::State, Json};
+use axum::{
+    extract::Path,
+    extract::State,
+    http::header,
+    response::{IntoResponse, Response},
+    Json,
+};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use rushdino_agent::safety::ItemKind;
 use rushdino_common::{AppError, Result};
-use rushdino_security::policy::types::SandboxPolicy;
 
-use crate::routes::skills::is_built_in_skill_name;
+use super::{
+    agent_runtime_view::{self, AgentSkillRecord, AgentToolSection},
+    agent_view::{agent_definition_path, agent_to_list_item, agent_workspace, project_owner},
+};
 use crate::state::AppState;
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentListItem {
-    pub id: String,
-    pub name: String,
-    pub emoji: String,
-    pub workspace: String,
-    pub description: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sandbox_policy: Option<SandboxPolicy>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tools: Option<String>,
-    pub inbox_enabled: bool,
-    pub data_capable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub claim_tags: Option<String>,
-    #[serde(flatten)]
-    pub health: rushdino_agent::safety::ItemHealth,
-}
+pub use super::agent_view::AgentListItem;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,9 +28,6 @@ pub struct AgentRuntimeResponse {
     pub tools_profile: String,
     pub tool_sections: Vec<AgentToolSection>,
     pub skills: Vec<AgentSkillRecord>,
-    pub channels: Vec<AgentChannelRecord>,
-    pub cron_status: AgentCronStatus,
-    pub cron_jobs: Vec<AgentCronJob>,
 }
 
 #[derive(Debug, Serialize)]
@@ -56,74 +39,6 @@ pub struct AgentFileRecord {
     pub updated_at: String,
     pub missing: bool,
     pub content: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentToolRecord {
-    pub id: String,
-    pub label: String,
-    pub description: String,
-    pub enabled: bool,
-    pub source: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentToolSection {
-    pub id: String,
-    pub label: String,
-    pub tools: Vec<AgentToolRecord>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentSkillRecord {
-    pub name: String,
-    pub description: String,
-    pub group: String,
-    pub source: String,
-    pub enabled: bool,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentChannelRecord {
-    pub id: String,
-    pub label: String,
-    pub accounts: Vec<AgentChannelAccount>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentChannelAccount {
-    pub account_id: String,
-    pub name: String,
-    pub connected: bool,
-    pub configured: bool,
-    pub enabled: bool,
-    pub last_error: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentCronStatus {
-    pub enabled: bool,
-    pub jobs: i64,
-    pub next_wake: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentCronJob {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    pub schedule: String,
-    pub enabled: bool,
-    pub next_run: String,
-    pub state: String,
-    pub payload: String,
 }
 
 pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
@@ -139,17 +54,23 @@ pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_jso
         .auto_pause
         .health_map(ItemKind::Agent)
         .await?;
-    let mapped = items
+    let mut mapped = items
         .into_iter()
         .map(|agent| {
             let workspace = agent_workspace(&agents_dir, &agent.name);
             let agent_health = health.remove(&agent.name).unwrap_or_default();
+            let choice = engine.resolve_agent_model(&agent);
             AgentListItem {
                 health: agent_health,
+                resolved_model: Some(choice.model),
+                model_source: Some(choice.source),
                 ..agent_to_list_item(agent, workspace)
             }
         })
         .collect::<Vec<_>>();
+    for agent in &mut mapped {
+        project_owner(agent, state.pool().as_ref()).await?;
+    }
 
     Ok(Json(serde_json::json!({ "items": mapped })))
 }
@@ -166,10 +87,15 @@ pub async fn resume_agent(
     let auto_pause = &state.orchestration.safety.auto_pause;
     auto_pause.reset(ItemKind::Agent, &id).await?;
     let workspace = agent_workspace(&state.config().data_dir.join("agents"), &id);
-    Ok(Json(AgentListItem {
+    let choice = engine.resolve_agent_model(&agent);
+    let mut item = AgentListItem {
         health: auto_pause.health(ItemKind::Agent, &id).await?,
+        resolved_model: Some(choice.model),
+        model_source: Some(choice.source),
         ..agent_to_list_item(agent, workspace)
-    }))
+    };
+    project_owner(&mut item, state.pool().as_ref()).await?;
+    Ok(Json(item))
 }
 
 pub async fn get_agent_runtime(
@@ -202,62 +128,14 @@ pub async fn get_agent_runtime(
         files.push(read_workspace_file_record(&agents_dir, &id, ws_file));
     }
 
-    let tool_sections = build_runtime_tool_sections(
-        engine
-            .tool_registry
-            .definitions()
-            .into_iter()
-            .map(|definition| AgentToolRecord {
-                id: definition.name.clone(),
-                label: definition.name,
-                description: definition.description,
-                enabled: true,
-                source: "core".to_owned(),
-            })
-            .collect(),
-        agent.tools.as_deref(),
-    );
-
-    let mut skills: Vec<AgentSkillRecord> = build_runtime_skills(
-        engine
-            .list_skills()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|skill| {
-                let built_in = is_built_in_skill_name(&skill.name);
-                AgentSkillRecord {
-                    name: skill.name,
-                    description: skill.description,
-                    group: if built_in {
-                        "built-in".to_owned()
-                    } else {
-                        "workspace".to_owned()
-                    },
-                    source: if built_in {
-                        "builtin".to_owned()
-                    } else {
-                        "workspace".to_owned()
-                    },
-                    enabled: true,
-                }
-            })
-            .collect(),
-        agent.skills.as_deref(),
-    );
-    skills.sort_by(|a, b| a.name.cmp(&b.name));
+    let tool_sections = agent_runtime_view::tool_sections(&engine, &id, &agent).await?;
+    let skills = agent_runtime_view::skills(&engine, &agent);
 
     Ok(Json(AgentRuntimeResponse {
         files,
         tools_profile: "runtime".to_owned(),
         tool_sections,
         skills,
-        channels: Vec::new(),
-        cron_status: AgentCronStatus {
-            enabled: false,
-            jobs: 0,
-            next_wake: "n/a".to_owned(),
-        },
-        cron_jobs: Vec::new(),
     }))
 }
 
@@ -306,6 +184,33 @@ pub async fn update_agent_file(
     Ok(Json(record))
 }
 
+/// The agent's Lottie avatar, as the `avatar` skill saved it at `avatars/<id>.lottie.json` in the
+/// agent's workspace. An agent that has none answers 404.
+pub async fn get_agent_avatar(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Response> {
+    if !is_valid_agent_id(&id) {
+        return Err(AppError::Validation("invalid agent id".to_owned()));
+    }
+    let path = state
+        .config()
+        .data_dir
+        .join("agents")
+        .join(&id)
+        .join("avatars")
+        .join(format!("{id}.lottie.json"));
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => Ok(([(header::CONTENT_TYPE, "application/json")], bytes).into_response()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(AppError::NotFound(format!("agent {id} has no avatar")))
+        }
+        Err(error) => Err(AppError::Agent(format!(
+            "failed to read the avatar: {error}"
+        ))),
+    }
+}
+
 pub async fn delete_agent(
     Path(agent_id): Path<String>,
     State(state): State<AppState>,
@@ -315,214 +220,12 @@ pub async fn delete_agent(
         return Err(AppError::Validation("invalid agent id".to_owned()));
     }
 
-    engine.delete_agent_template(&agent_id)?;
+    engine.delete_agent_template(&agent_id).await?;
     Ok(Json(serde_json::json!({ "deleted": true, "id": agent_id })))
-}
-
-/// Map tool IDs to stable section IDs shared with the desktop UI.
-fn tool_section_id(tool_id: &str) -> &'static str {
-    match tool_id {
-        "read" | "write" | "edit" => "fs",
-        "bash" => "runtime",
-        "web_search" | "web_fetch" => "web",
-        "memory_search" | "memory_write" | "knowledge_graph" | "library_search" | "spec" => {
-            "memory"
-        }
-        "sessions_list" | "sessions_history" | "sessions_send" | "sessions_spawn"
-        | "session_status" => "sessions",
-        "list_agents" | "delegate" | "spawn_agents" => "agents",
-        "list_skills" | "read_skill" | "create_skill" => "skills",
-        "message" | "agent_inbox" => "messaging",
-        "cron" | "plan" => "automation",
-        _ => "registered",
-    }
-}
-
-/// Group a flat list of tool records into ordered sections.
-fn build_tool_sections(tools: Vec<AgentToolRecord>) -> Vec<AgentToolSection> {
-    // Keep this order stable for the desktop UI and other API consumers.
-    let section_order: &[(&str, &str)] = &[
-        ("fs", "Files"),
-        ("runtime", "Runtime"),
-        ("web", "Web"),
-        ("memory", "Memory"),
-        ("sessions", "Sessions"),
-        ("agents", "Agents"),
-        ("skills", "Skills"),
-        ("messaging", "Messaging"),
-        ("automation", "Automation"),
-        ("registered", "Registered"),
-    ];
-
-    let mut buckets: std::collections::HashMap<&str, Vec<AgentToolRecord>> =
-        std::collections::HashMap::new();
-
-    for tool in tools {
-        let section = tool_section_id(&tool.id);
-        buckets.entry(section).or_default().push(tool);
-    }
-
-    section_order
-        .iter()
-        .filter_map(|(id, label)| {
-            buckets.remove(*id).map(|tools| AgentToolSection {
-                id: (*id).to_owned(),
-                label: (*label).to_owned(),
-                tools,
-            })
-        })
-        .collect()
-}
-
-fn build_runtime_tool_sections(
-    registered_tools: Vec<AgentToolRecord>,
-    configured_tools: Option<&str>,
-) -> Vec<AgentToolSection> {
-    let configured_ids = parse_configured_tool_ids(configured_tools);
-    if configured_ids.is_empty() {
-        return Vec::new();
-    }
-
-    let registered_by_id = registered_tools
-        .into_iter()
-        .map(|tool| (tool.id.clone(), tool))
-        .collect::<std::collections::HashMap<_, _>>();
-
-    let selected = configured_ids
-        .into_iter()
-        .map(|tool_id| {
-            registered_by_id
-                .get(&tool_id)
-                .cloned()
-                .unwrap_or(AgentToolRecord {
-                    id: tool_id.clone(),
-                    label: tool_id,
-                    description:
-                        "Configured on this agent but not currently registered in runtime."
-                            .to_owned(),
-                    enabled: true,
-                    source: "configured".to_owned(),
-                })
-        })
-        .collect();
-
-    build_tool_sections(selected)
-}
-
-fn parse_configured_tool_ids(configured_tools: Option<&str>) -> Vec<String> {
-    parse_configured_ids(configured_tools)
-}
-
-fn build_runtime_skills(
-    available_skills: Vec<AgentSkillRecord>,
-    configured_skills: Option<&str>,
-) -> Vec<AgentSkillRecord> {
-    let configured_names = parse_configured_ids(configured_skills);
-    if configured_names.is_empty() {
-        return Vec::new();
-    }
-
-    let skills_by_name = available_skills
-        .into_iter()
-        .map(|skill| (skill.name.clone(), skill))
-        .collect::<std::collections::HashMap<_, _>>();
-
-    configured_names
-        .into_iter()
-        .map(|skill_name| {
-            skills_by_name
-                .get(&skill_name)
-                .cloned()
-                .unwrap_or(AgentSkillRecord {
-                    name: skill_name,
-                    description:
-                        "Configured on this agent but not currently available in the runtime."
-                            .to_owned(),
-                    group: "configured".to_owned(),
-                    source: "configured".to_owned(),
-                    enabled: true,
-                })
-        })
-        .collect()
-}
-
-fn parse_configured_ids(configured: Option<&str>) -> Vec<String> {
-    let mut seen = HashSet::new();
-    configured
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|tool| !tool.is_empty())
-        .filter_map(|tool| {
-            if seen.insert(tool.to_owned()) {
-                Some(tool.to_owned())
-            } else {
-                None
-            }
-        })
-        .collect()
 }
 
 fn is_valid_agent_id(id: &str) -> bool {
     !id.is_empty() && !id.starts_with('.') && !id.contains('/') && !id.contains('\\')
-}
-
-pub(crate) fn agent_workspace(agents_dir: &FsPath, agent_id: &str) -> String {
-    agent_definition_path(agents_dir, agent_id)
-        .display()
-        .to_string()
-}
-
-pub(crate) fn agent_to_list_item(
-    agent: rushdino_agent::AgentTemplate,
-    workspace: String,
-) -> AgentListItem {
-    let data_capable = rushdino_agent::teammate_is_data_capable(&agent);
-    AgentListItem {
-        id: agent.name.clone(),
-        name: humanize_agent_name(&agent.name),
-        emoji: agent.icon.unwrap_or_else(|| "🤖".to_owned()),
-        workspace,
-        description: agent.description,
-        sandbox_policy: agent.sandbox_policy,
-        tools: agent.tools,
-        inbox_enabled: agent.inbox_enabled,
-        data_capable,
-        claim_tags: agent.claim_tags,
-        health: Default::default(),
-    }
-}
-
-pub(crate) fn humanize_agent_name(raw: &str) -> String {
-    raw.split('-')
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            let mut chars = part.chars();
-            match chars.next() {
-                Some(first) => {
-                    let mut title = first.to_uppercase().to_string();
-                    title.push_str(chars.as_str());
-                    title
-                }
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn agent_definition_path(agents_dir: &FsPath, agent_id: &str) -> PathBuf {
-    let md_path = agents_dir.join(format!("{agent_id}.md"));
-    if md_path.exists() {
-        return md_path;
-    }
-
-    let toml_path = agents_dir.join(format!("{agent_id}.toml"));
-    if toml_path.exists() {
-        return toml_path;
-    }
-
-    md_path
 }
 
 fn is_agent_definition_file(file_name: &str, agent_id: &str) -> bool {
@@ -614,171 +317,5 @@ fn format_bytes(bytes: u64) -> String {
         format!("{:.1} KB", bytes as f64 / KB as f64)
     } else {
         format!("{bytes} B")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        build_runtime_skills, build_runtime_tool_sections, read_agent_file_record, AgentListItem,
-        AgentSkillRecord, AgentToolRecord,
-    };
-    use rushdino_security::policy::types::{
-        AccessMode, BlockBehavior, CredentialProvider, DefaultAction, FilesystemPolicy,
-        InferencePolicy, NetworkPolicy, PathRule, ProcessPolicy, SandboxConfig, SandboxPolicy,
-    };
-    use std::fs;
-
-    #[test]
-    fn agent_list_item_serializes_sandbox_policy_when_present() {
-        let item = AgentListItem {
-            id: "agent-1".to_owned(),
-            name: "Agent 1".to_owned(),
-            emoji: "🤖".to_owned(),
-            workspace: "/tmp/agent-1".to_owned(),
-            description: "test".to_owned(),
-            tools: None,
-            inbox_enabled: true,
-            data_capable: false,
-            sandbox_policy: Some(SandboxPolicy {
-                version: "1".to_owned(),
-                sandbox: SandboxConfig {
-                    filesystem: FilesystemPolicy {
-                        default: DefaultAction::Deny,
-                        allow: vec![PathRule {
-                            path: "/tmp".into(),
-                            mode: AccessMode::ReadWrite,
-                        }],
-                        deny: vec!["/etc".into()],
-                    },
-                    process: ProcessPolicy {
-                        allow_privileged: false,
-                        max_concurrent: 1,
-                        deny_commands: vec!["curl".to_owned()],
-                    },
-                    network: NetworkPolicy {
-                        default: DefaultAction::Deny,
-                        on_block: BlockBehavior::Prompt,
-                        allow: vec![],
-                    },
-                    inference: InferencePolicy::default(),
-                },
-                providers: vec![CredentialProvider {
-                    name: "openai".to_owned(),
-                    inject: Default::default(),
-                }],
-            }),
-            claim_tags: None,
-            health: Default::default(),
-        };
-
-        let value = serde_json::to_value(item).expect("agent list item should serialize");
-        assert!(value.get("sandboxPolicy").is_some());
-    }
-
-    #[test]
-    fn agent_list_item_does_not_serialize_per_agent_model() {
-        let item = AgentListItem {
-            id: "agent-1".to_owned(),
-            name: "Agent 1".to_owned(),
-            emoji: "🤖".to_owned(),
-            workspace: "/tmp/agent-1".to_owned(),
-            description: "test".to_owned(),
-            tools: None,
-            inbox_enabled: true,
-            data_capable: false,
-            sandbox_policy: None,
-            claim_tags: None,
-            health: Default::default(),
-        };
-
-        let value = serde_json::to_value(item).expect("agent list item should serialize");
-        assert!(value.get("model").is_none());
-        assert!(value.get("claimTags").is_none());
-        assert!(value.get("claimsTasks").is_none());
-        assert_eq!(value["dataCapable"], false);
-        assert_eq!(value["inboxEnabled"], true);
-    }
-
-    #[test]
-    fn runtime_tool_sections_only_include_configured_agent_tools() {
-        let sections = build_runtime_tool_sections(
-            vec![
-                AgentToolRecord {
-                    id: "read".to_owned(),
-                    label: "read".to_owned(),
-                    description: "Read files".to_owned(),
-                    enabled: true,
-                    source: "core".to_owned(),
-                },
-                AgentToolRecord {
-                    id: "write".to_owned(),
-                    label: "write".to_owned(),
-                    description: "Write files".to_owned(),
-                    enabled: true,
-                    source: "core".to_owned(),
-                },
-                AgentToolRecord {
-                    id: "agent_inbox".to_owned(),
-                    label: "agent_inbox".to_owned(),
-                    description: "Inbox messaging".to_owned(),
-                    enabled: true,
-                    source: "core".to_owned(),
-                },
-            ],
-            Some("read, agent_inbox"),
-        );
-
-        let enabled_ids = sections
-            .into_iter()
-            .flat_map(|section| section.tools.into_iter())
-            .map(|tool| tool.id)
-            .collect::<Vec<_>>();
-
-        assert_eq!(
-            enabled_ids,
-            vec!["read".to_owned(), "agent_inbox".to_owned()]
-        );
-    }
-
-    #[test]
-    fn read_agent_file_record_prefers_markdown_definition() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let agents_dir = temp.path();
-        fs::write(agents_dir.join("writer.md"), "---\nname: writer\n---\nbody").expect("write md");
-        fs::write(agents_dir.join("writer.toml"), "name = \"writer\"").expect("write toml");
-
-        let record = read_agent_file_record(agents_dir, "writer");
-
-        assert_eq!(record.name, "writer.md");
-        assert!(record.path.ends_with("writer.md"));
-        assert_eq!(record.content, "---\nname: writer\n---\nbody");
-        assert!(!record.missing);
-    }
-
-    #[test]
-    fn runtime_skills_only_include_configured_agent_skills() {
-        let skills = build_runtime_skills(
-            vec![
-                AgentSkillRecord {
-                    name: "skill-creator".to_owned(),
-                    description: "Create skills".to_owned(),
-                    group: "built-in".to_owned(),
-                    source: "builtin".to_owned(),
-                    enabled: true,
-                },
-                AgentSkillRecord {
-                    name: "oracle".to_owned(),
-                    description: "Research helper".to_owned(),
-                    group: "workspace".to_owned(),
-                    source: "workspace".to_owned(),
-                    enabled: true,
-                },
-            ],
-            Some("oracle"),
-        );
-
-        assert_eq!(skills.len(), 1);
-        assert_eq!(skills[0].name, "oracle");
     }
 }

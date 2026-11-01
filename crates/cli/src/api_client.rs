@@ -4,12 +4,13 @@ use reqwest::{Client, Method};
 use rushdino_common::{AppConfig, AppError, CredentialsConfig, Result};
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::Value;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct ApiClient {
     client: Client,
     base_url: String,
     signing_secret: Option<Vec<u8>>,
+    /// The caller token of the agent shell this runs in (ADR 0061); it replaces the signature.
+    caller_token: Option<String>,
 }
 
 impl ApiClient {
@@ -30,24 +31,41 @@ impl ApiClient {
                 .map_err(|_| AppError::Agent("Cannot initialize HTTP client".into()))?,
             base_url: format!("http://{}:{}", host, config.port),
             signing_secret: None,
+            caller_token: None,
         })
     }
 
     pub fn try_new() -> Result<Self> {
         let config = AppConfig::load()?;
-        let signing_secret = if config.security.hmac_auth_enabled {
-            let credentials = CredentialsConfig::load()?;
-            let secret = credentials
-                .api_secret
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| {
-                    AppError::Validation("HMAC is enabled but api_secret is missing".into())
-                })?;
-            Some(hex::decode(secret).unwrap_or_else(|_| secret.as_bytes().to_vec()))
-        } else {
-            None
+        // Inside an agent's shell the server-issued token is the credential: the CLI acts as that
+        // agent and never as the operator, so it neither needs nor reads the operator's secret.
+        let caller_token = std::env::var(rushdino_agent::caller_tokens::CALLER_TOKEN_ENV)
+            .ok()
+            .map(|token| token.trim().to_owned())
+            .filter(|token| !token.is_empty());
+        if caller_token.is_some() {
+            return Ok(Self {
+                caller_token,
+                ..Self::unsigned(&config)?
+            });
+        }
+        // The operator always signs (ADR 0063). A home that predates the secret gets one here; the
+        // server writes the same file on its first start. Inside an agent's fenced shell the file
+        // is closed (ADR 0018, 0061).
+        let credentials = CredentialsConfig::load().map_err(|error| {
+            AppError::Validation(format!(
+                "cannot read the operator's credentials to sign this request ({error}); inside \
+                 an agent's shell, rushdino authenticates with the caller token in {}",
+                rushdino_agent::caller_tokens::CALLER_TOKEN_ENV
+            ))
+        })?;
+        let secret = match credentials.api_secret() {
+            Some(secret) => secret.to_owned(),
+            None => CredentialsConfig::ensure_api_secret_at(
+                &rushdino_common::init::default_home_dir().join("credentials.toml"),
+            )?,
         };
+        let signing_secret = Some(hex::decode(&secret).unwrap_or_else(|_| secret.into_bytes()));
         Ok(Self {
             signing_secret,
             ..Self::unsigned(&config)?
@@ -72,6 +90,14 @@ impl ApiClient {
         self.request(Method::POST, path, Some(body)).await
     }
 
+    pub async fn put(&self, path: &str, body: Value) -> Result<Value> {
+        self.request(Method::PUT, path, Some(body)).await
+    }
+
+    pub async fn patch(&self, path: &str, body: Value) -> Result<Value> {
+        self.request(Method::PATCH, path, Some(body)).await
+    }
+
     pub async fn delete(&self, path: &str) -> Result<Value> {
         self.request(Method::DELETE, path, None).await
     }
@@ -85,11 +111,16 @@ impl ApiClient {
         self.request_raw(method, path, bytes).await
     }
 
-    /// POSTs JSON bytes and returns the status and body text whatever the
+    /// Sends `body` as JSON and returns the status and body text whatever the
     /// status; `Err` means nothing usable came back.
-    pub async fn post_raw(&self, path: &str, body: Vec<u8>) -> Result<(u16, String)> {
+    pub async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<(u16, String)> {
         let response = self
-            .signed(Method::POST, path, Some(body))
+            .signed(method, path, body)
             .send()
             .await
             .map_err(|e| AppError::Agent(format!("Request failed: {e}")))?;
@@ -119,11 +150,10 @@ impl ApiClient {
         let url = format!("{}{}", self.base_url, path);
         let bytes = body.as_deref().unwrap_or_default();
         let mut request = self.client.request(method.clone(), &url);
-        if let Some(secret) = &self.signing_secret {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
+        if let Some(token) = &self.caller_token {
+            request = request.header(rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER, token);
+        } else if let Some(secret) = &self.signing_secret {
+            let now = rushdino_common::time::unix_secs();
             let nonce = format!("{:032x}", rand::rng().random::<u128>());
             // Match the server's existing path-only canonical contract.
             let signature = compute_hmac(

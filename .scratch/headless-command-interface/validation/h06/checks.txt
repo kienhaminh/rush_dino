@@ -1,9 +1,0 @@
-# Gate output at 1cde3771 (pre-commit hook: cargo check / clippy / test tails)
-$ cargo check --workspace
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.17s
-$ cargo clippy --workspace -- -D warnings
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.15s
-$ cargo test --workspace
-aggregate: 480 passed; 0 failed; 0 ignored
-$ cargo test -p rushdino-cli --test project_files
-test result: ok. 1 passed; 0 failed

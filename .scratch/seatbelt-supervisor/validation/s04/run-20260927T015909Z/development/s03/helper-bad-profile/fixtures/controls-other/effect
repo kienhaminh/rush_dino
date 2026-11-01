@@ -1,9 +1,0 @@
-{"event":"sleeper-start","pid":47695,"role":"sleeper","sequence":0,"touched_bytes":0,"resident_size":1359872}
-{"event":"tick","pid":47695,"role":"sleeper","sequence":1,"touched_bytes":0,"resident_size":1376256}
-{"event":"tick","pid":47695,"role":"sleeper","sequence":2,"touched_bytes":0,"resident_size":1376256}
-{"event":"tick","pid":47695,"role":"sleeper","sequence":3,"touched_bytes":0,"resident_size":1376256}
-{"event":"tick","pid":47695,"role":"sleeper","sequence":4,"touched_bytes":0,"resident_size":1376256}
-{"event":"tick","pid":47695,"role":"sleeper","sequence":5,"touched_bytes":0,"resident_size":1376256}
-{"event":"tick","pid":47695,"role":"sleeper","sequence":6,"touched_bytes":0,"resident_size":1376256}
-{"event":"tick","pid":47695,"role":"sleeper","sequence":7,"touched_bytes":0,"resident_size":1376256}
-{"event":"tick","pid":47695,"role":"sleeper","sequence":8,"touched_bytes":0,"resident_size":1376256}

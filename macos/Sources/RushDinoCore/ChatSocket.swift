@@ -4,14 +4,10 @@ import Foundation
 public enum ChatSocketEvent: Sendable, Equatable {
     case runAccepted(runId: String)
     case chunk(delta: String, runId: String?)
-    case completed(content: String?, runId: String?)
+    case completed(message: ChatMessage?, runId: String?)
     /// The live assistant reply restarted; drop the partial text.
     case reset
     case tool(ToolStep, runId: String?)
-    case approval(PendingApproval)
-    case approvalResolved(requestId: String)
-    /// A persisted command approval changed; reload the Decisions queue.
-    case commandApprovalChanged(approvalId: String)
     /// A command task has persisted events after `cursor`; fetch them.
     case commandEvent(taskId: String, cursor: Int)
     case inputRequest(InputRequest)
@@ -65,29 +61,44 @@ public final class ChatSocket: @unchecked Sendable {
         }
     }
 
-    public func sendChat(_ message: String, thinkingMode: String = "medium", projectID: String? = nil) async throws {
-        try await send(Self.chatFrame(message, thinkingMode: thinkingMode, projectID: projectID))
+    public func sendChat(
+        _ message: String,
+        thinkingMode: String = "medium",
+        projectID: String? = nil,
+        profileID: String? = nil,
+        model: String? = nil
+    ) async throws {
+        try await send(Self.chatFrame(
+            message,
+            thinkingMode: thinkingMode,
+            projectID: projectID,
+            profileID: profileID,
+            model: model
+        ))
     }
 
-    /// The server rejects a `project_id` that differs from the conversation's binding.
-    static func chatFrame(_ message: String, thinkingMode: String, projectID: String?) -> [String: JSONValue] {
+    /// Project context runs this Main chat request with scoped Project context.
+    static func chatFrame(
+        _ message: String,
+        thinkingMode: String,
+        projectID: String?,
+        profileID: String? = nil,
+        model: String? = nil
+    ) -> [String: JSONValue] {
         var frame: [String: JSONValue] = [
             "message": .string(message),
-            "profile_id": .null,
             "thinking_mode": .string(thinkingMode),
         ]
         if let projectID {
             frame["project_id"] = .string(projectID)
         }
+        if let profileID {
+            frame["profile_id"] = .string(profileID)
+        }
+        if let model {
+            frame["model"] = .string(model)
+        }
         return frame
-    }
-
-    public func sendApproval(requestId: String, approved: Bool) async throws {
-        try await send([
-            "type": .string("approval_response"),
-            "request_id": .string(requestId),
-            "approved": .bool(approved),
-        ])
     }
 
     private func send(_ payload: [String: JSONValue]) async throws {
@@ -126,7 +137,6 @@ public final class ChatSocket: @unchecked Sendable {
             return nil
         }
         let runId = payload["run_id"]?.stringValue
-        let requestId = payload["request_id"]?.stringValue ?? ""
         let toolName = payload["tool_name"]?.stringValue ?? "Tool"
 
         switch kind {
@@ -140,10 +150,13 @@ public final class ChatSocket: @unchecked Sendable {
         case "chat_chunk":
             return .chunk(delta: payload["delta"]?.stringValue ?? "", runId: runId)
         case "assistant_message":
-            return .completed(
-                content: RichContent.markdown(of: payload["rich_content"]) ?? payload["content"]?.stringValue,
-                runId: runId
-            )
+            var frame = payload.objectValue ?? [:]
+            frame["role"] = .string(ChatRole.assistant.rawValue)
+            if let messageID = payload["message_id"] { frame["id"] = messageID }
+            let data = try? JSONEncoder().encode(JSONValue.object(frame))
+            var message = data.flatMap { try? JSONDecoder().decode(ChatMessage.self, from: $0) }
+            if payload["message_id"] == nil { message?.id = "" }
+            return .completed(message: message, runId: runId)
         case "assistant_reset":
             return .reset
         case "tool_start":
@@ -164,16 +177,6 @@ public final class ChatSocket: @unchecked Sendable {
                 state: failed ? .failed : .done
             )
             return .tool(step, runId: runId)
-        case "approval_request":
-            return .approval(PendingApproval(
-                requestId: requestId,
-                tool: payload["tool"]?.stringValue ?? "Tool",
-                arguments: payload["args"] ?? .null
-            ))
-        case "approval_result":
-            return .approvalResolved(requestId: requestId)
-        case "command_approval":
-            return payload["approval_id"]?.stringValue.map(ChatSocketEvent.commandApprovalChanged)
         case "command_event":
             guard let taskId = payload["task_id"]?.stringValue,
                   let cursor = payload["cursor"]?.intValue else { return nil }

@@ -4,10 +4,10 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum SpanKind {
     Request,
-    PlanRun,
+    WorkflowRun,
     NodeAttempt,
     Delegation,
-    CodingAgentRun,
+    AgentRun,
     LlmCall,
     ToolCall,
     Control,
@@ -21,10 +21,10 @@ impl SpanKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Request => "request",
-            Self::PlanRun => "plan_run",
+            Self::WorkflowRun => "workflow_run",
             Self::NodeAttempt => "node_attempt",
             Self::Delegation => "delegation",
-            Self::CodingAgentRun => "coding_agent_run",
+            Self::AgentRun => "agent_run",
             Self::LlmCall => "llm_call",
             Self::ToolCall => "tool_call",
             Self::Control => "control",
@@ -32,23 +32,6 @@ impl SpanKind {
             Self::Script => "script",
             Self::Process => "process",
             Self::Verification => "verification",
-        }
-    }
-
-    pub fn parse(value: &str) -> Self {
-        match value {
-            "plan_run" => Self::PlanRun,
-            "node_attempt" => Self::NodeAttempt,
-            "delegation" => Self::Delegation,
-            "coding_agent_run" => Self::CodingAgentRun,
-            "llm_call" => Self::LlmCall,
-            "tool_call" => Self::ToolCall,
-            "control" => Self::Control,
-            "command" => Self::Command,
-            "script" => Self::Script,
-            "process" => Self::Process,
-            "verification" => Self::Verification,
-            _ => Self::Request,
         }
     }
 }
@@ -67,14 +50,6 @@ impl SpanStatus {
             Self::Running => "running",
             Self::Ok => "ok",
             Self::Error => "error",
-        }
-    }
-
-    pub fn parse(value: &str) -> Self {
-        match value {
-            "ok" => Self::Ok,
-            "error" => Self::Error,
-            _ => Self::Running,
         }
     }
 }
@@ -127,7 +102,7 @@ pub struct SpanRecord {
     pub name: String,
     pub status: SpanStatus,
     pub conversation_id: Option<String>,
-    pub plan_id: Option<String>,
+    pub workflow_id: Option<String>,
     pub node_attempt_id: Option<String>,
     pub cron_job_id: Option<String>,
     pub project_id: Option<String>,

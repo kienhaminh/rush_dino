@@ -5,17 +5,14 @@
 use std::{path::PathBuf, sync::Arc};
 
 use crate::{
-    approval_gate::ApprovalGate,
     chat_broadcast::ChatBroadcastHub,
     cron_runtime::spawn_cron_runtime,
     input_request_gate::InputRequestGate,
     log_runtime,
     mcp_manager::McpManager,
     provider_runtime::refresh_runtime_from_disk,
-    resolve_hmac_auth,
     runtime_log_store::RuntimeLogStore,
     runtime_state::RuntimeState,
-    secret_vault::SharedSecretVault,
     state::{self, AppState, AppStateConfig},
     system_broker::LocalSystemBroker,
 };
@@ -31,15 +28,10 @@ pub(crate) struct ServerServices {
     orchestration: Arc<crate::orchestration::OrchestrationService>,
     commands: Arc<crate::commands::CommandService>,
     credentials: Arc<CredentialsConfig>,
-    config_path: PathBuf,
-    credentials_path: PathBuf,
     runtime_state: Arc<RuntimeState>,
     runtime_logs: Arc<RuntimeLogStore>,
     chat_broadcast: Arc<ChatBroadcastHub>,
-    gate: Arc<ApprovalGate>,
     input_gate: Arc<InputRequestGate>,
-    secret_vault: SharedSecretVault,
-    guardrail_registry: Arc<state::GuardrailRegistry>,
     pending_oauth: Arc<state::PendingOAuthStore>,
     mcp_manager: Arc<McpManager>,
 }
@@ -58,21 +50,19 @@ impl ServerServices {
             pool.clone(),
             Some(chat_broadcast.clone()),
         ));
-        let gate = ApprovalGate::new();
         let input_gate = InputRequestGate::new();
-        let secret_vault = crate::secret_vault::SecretVault::new();
         let runtime = Arc::new(AgentRuntime::new(pool.clone()));
         let commands = Arc::new(crate::commands::CommandService::new(
             crate::commands::RuntimeFacts {
                 started_at: chrono::Utc::now().to_rfc3339(),
                 listen: format!("{}:{}", config.host, config.port),
-                hmac_auth: config.security.hmac_auth_enabled,
                 kill_switch: orchestration.safety.kill_switch.clone(),
                 protected_dirs: vec![
                     config.data_dir.clone(),
                     rushdino_common::init::canonical_home_dir(),
                 ],
                 workspaces_dir: config.data_dir.join("command-workspaces"),
+                data_dir: config.data_dir.clone(),
                 machine_home: config
                     .commands
                     .machine_home
@@ -84,6 +74,11 @@ impl ServerServices {
                     .machine_scan_root
                     .clone()
                     .unwrap_or_else(default_scan_root),
+                machine_snapshot_path: config
+                    .commands
+                    .machine_snapshot_path
+                    .clone()
+                    .or_else(|| Some(config.data_dir.join("machine-disk-snapshot.json"))),
             },
             pool.clone(),
             crate::commands::ArtifactStore::new(
@@ -98,26 +93,21 @@ impl ServerServices {
                 ),
                 crate::commands::process::ExecutionStore::new(pool.clone()),
             ),
-            crate::commands::approvals::Approvals::new(
-                pool.clone(),
-                gate.clone(),
-                std::time::Duration::from_secs(config.commands.approval_ttl_secs),
-            ),
         )?);
         let system_broker = Arc::new(
             LocalSystemBroker::new(
-                gate.clone(),
                 input_gate.clone(),
                 runtime.clone(),
-                secret_vault.clone(),
                 orchestration.safety.clone(),
             )
-            .with_plan(orchestration.clone())
+            .with_workflow(orchestration.clone())
             .with_commands(commands.clone())
-            .with_coding_agents(crate::coding_agents::CodingAgentProbe::from_config(
-                &config.coding_agents,
+            .with_codex_images(config_path.clone(), credentials_path.clone())
+            .with_local_clis(crate::local_cli::LocalCliProbe::from_config(
+                &config.local_clis,
             )),
         ) as rushdino_agent::SharedSystemBroker;
+        orchestration.set_commands(commands.clone());
         let runtime_state = Arc::new(RuntimeState::new(
             config.clone(),
             pool.clone(),
@@ -125,13 +115,15 @@ impl ServerServices {
             system_broker.clone(),
             crate::runtime_state::RuntimeConfigPaths {
                 config: config_path.clone(),
-                credentials: credentials_path.clone(),
+                credentials: credentials_path,
             },
             chat_broadcast.sender(),
             orchestration.clone(),
         ));
+        commands.set_workflow_agents(Arc::new(crate::orchestration::RuntimeWorkflowAgents::new(
+            Arc::downgrade(&runtime_state),
+        )));
 
-        let guardrail_registry = state::GuardrailRegistry::new();
         let pending_oauth = state::PendingOAuthStore::new();
         let mcp_manager = McpManager::new();
         Ok(Self {
@@ -139,15 +131,10 @@ impl ServerServices {
             commands,
             config,
             credentials,
-            config_path,
-            credentials_path,
             runtime_state,
             runtime_logs,
             chat_broadcast,
-            gate,
             input_gate,
-            secret_vault,
-            guardrail_registry,
             pending_oauth,
             mcp_manager,
         })
@@ -162,20 +149,18 @@ impl ServerServices {
             commands,
             config,
             credentials,
-            config_path,
-            credentials_path,
             runtime_state,
             runtime_logs,
             chat_broadcast,
-            gate,
             input_gate,
-            secret_vault,
-            guardrail_registry,
             pending_oauth,
             mcp_manager,
         } = self;
-        // Fail closed before any worker can start.
-        let hmac_auth = resolve_hmac_auth(&config, &credentials)?;
+        let hmac_auth = Arc::new(crate::request_auth::HmacAuthState::new(
+            crate::request_auth::secret_bytes(credentials.api_secret().ok_or_else(|| {
+                rushdino_common::AppError::Validation("no operator API secret".into())
+            })?),
+        ));
         if let Err(error) = rushdino_agent::sweep_trials(
             &rushdino_agent::experiments::TrialStore::new(runtime_state.pool()),
             &rushdino_agent::experiments::trials_dir(&config.data_dir),
@@ -192,15 +177,29 @@ impl ServerServices {
         {
             tracing::warn!(%error, "skill suites not seeded");
         }
+        let booted_at = chrono::Utc::now();
+        rushdino_agent::dreaming::runs::mark_boot(booted_at);
+        if let Err(error) =
+            rushdino_agent::dreaming::runs::interrupt_stale(runtime_state.pool().as_ref()).await
+        {
+            tracing::warn!(%error, "interrupted dreams not marked");
+        }
+        if let Err(error) =
+            rushdino_agent::main_questions::withdraw_stale(runtime_state.pool().as_ref()).await
+        {
+            tracing::warn!(%error, "questions left waiting for the user not withdrawn");
+        }
         // Reconcile stale runs in the background so it doesn't block server startup.
         let runtime_bg = runtime_state.agent_runtime();
+        let booted_at = booted_at.to_rfc3339();
         tokio::spawn(async move {
-            if let Err(e) = runtime_bg.reconcile_incomplete_runs().await {
+            if let Err(e) = runtime_bg.reconcile_incomplete_runs(&booted_at).await {
                 tracing::warn!("background run reconciliation failed: {e}");
             }
         });
         spawn_cron_runtime(runtime_state.clone());
         crate::trace_retention::spawn_trace_retention(runtime_state.clone());
+        crate::epoch_retention::spawn_epoch_retention(runtime_state.clone());
         commands.start_artifact_retention().await;
         commands.recover_executions().await;
         commands.recover_integrations().await;
@@ -224,9 +223,9 @@ impl ServerServices {
         if let Some(unavailable_error) = runtime_state.status().unavailable_error.clone() {
             let _ = log_runtime(
                 &runtime_logs,
-                "warn",
+                "info",
                 "provider",
-                "default profile runtime unavailable",
+                "provider connection required",
                 Some(serde_json::json!({ "error": unavailable_error })),
             )
             .await;
@@ -245,27 +244,45 @@ impl ServerServices {
             }
         });
 
+        let environments = Arc::new(crate::environments::EnvironmentService::new(
+            &config.data_dir,
+            runtime_state.pool(),
+            config.commands.process.clone(),
+        ));
+        orchestration.set_environments(environments.clone());
+        commands.set_environments(environments.clone());
         orchestration
             .start_graph_dispatch(Arc::downgrade(&runtime_state), chat_broadcast.sender())
             .await?;
         let state = AppState::new(AppStateConfig {
             runtime: runtime_state.clone(),
-            config_path,
-            credentials_path,
-            gate,
             input_gate,
             hmac_auth,
-            orchestration,
             commands,
             rate_limiters,
             runtime_logs: runtime_logs.clone(),
             chat_broadcast,
-            guardrail_registry,
             pending_oauth,
             mcp_manager: mcp_manager.clone(),
-            secret_vault,
+            environments,
         });
+        state.environments.recover().await;
+        crate::environments::spawn_collector(Arc::downgrade(&state.environments));
+        crate::telegram::spawn(
+            state.pool(),
+            state.runtime.clone(),
+            state.input_gate.clone(),
+            state.config_path.clone(),
+            state.credentials_path.clone(),
+        );
         crate::suite_schedules::spawn_suite_scheduler(state.clone());
+        crate::dream_schedule::spawn_dream_scheduler(state.clone());
+        crate::openrouter_catalog::spawn_sync(&state.openrouter_catalog, state.config_path.clone());
+        crate::opencode_catalog::spawn_sync(state.clone());
+        crate::routes::metrics_subscriptions::spawn_refresh(
+            state.clone(),
+            crate::routes::metrics_subscriptions::REFRESH_EVERY,
+        );
         Ok(state)
     }
 }

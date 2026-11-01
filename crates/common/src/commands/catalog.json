@@ -38,8 +38,8 @@
           "distinction": "workspace inspects or isolates a whole checkout; files touches single files."
         },
         {
-          "scope": "plan",
-          "distinction": "plan.patch revises a task graph, files.patch edits source files."
+          "scope": "workflow",
+          "distinction": "workflow.patch revises a task graph, files.patch edits source files."
         },
         {
           "scope": "playbook",
@@ -94,8 +94,8 @@
           "distinction": "execution observes or controls an execution that exec created."
         },
         {
-          "scope": "plan",
-          "distinction": "plan controls durable orchestration; exec never starts Plan nodes."
+          "scope": "workflow",
+          "distinction": "workflow controls durable orchestration; exec never starts Workflow nodes."
         }
       ],
       "routingExamples": [
@@ -120,8 +120,8 @@
           "distinction": "exec creates executions; execution only observes and controls them."
         },
         {
-          "scope": "plan",
-          "distinction": "cancelling an execution does not cancel its parent Plan."
+          "scope": "workflow",
+          "distinction": "cancelling an execution does not cancel its parent Workflow."
         }
       ],
       "routingExamples": [
@@ -163,57 +163,61 @@
     },
     {
       "id": "project",
-      "purpose": "Read project context and manage project metadata or bindings.",
+      "purpose": "Read projects and manage the folders linked to them.",
       "resourceBoundary": "Authorized project IDs; folder and membership changes require separate authority.",
-      "delivery": "plan_playbook",
+      "delivery": "workflow_playbook",
       "neighbors": [
         {
-          "scope": "plan",
-          "distinction": "plan coordinates work graphs within a project."
+          "scope": "workflow",
+          "distinction": "workflow coordinates work graphs within a project."
         },
         {
           "scope": "files",
-          "distinction": "files reads project content; project manages its metadata."
+          "distinction": "files reads and edits project content; project links and unlinks the folders it lives in."
         }
       ],
       "routingExamples": [
         {
-          "request": "Which Playbook is pinned to this project?",
+          "request": "Which Playbook is linked to this project?",
           "scope": "project"
         },
         {
           "request": "List my projects",
           "scope": "project"
+        },
+        {
+          "request": "Link ~/code/site to my Website project",
+          "scope": "project"
         }
       ]
     },
     {
-      "id": "plan",
-      "purpose": "Create and coordinate dynamic Plans.",
-      "resourceBoundary": "Authorized project/conversation, Plan ID, expected version, pinned constraints, and PM role.",
-      "delivery": "plan_playbook",
+      "id": "workflow",
+      "purpose": "Create and coordinate durable Workflows.",
+      "resourceBoundary": "Authorized project/conversation, Workflow ID, expected version, captured Project context, and PM role.",
+      "delivery": "workflow_playbook",
       "neighbors": [
         {
           "scope": "playbook",
-          "distinction": "playbook authors reusable constraints; plan applies them to one piece of work."
+          "distinction": "playbook authors reusable constraints; workflow applies them to one piece of work."
         },
         {
           "scope": "files",
-          "distinction": "files.patch edits source files; plan.patch revises a task graph."
+          "distinction": "files.patch edits source files; workflow.patch revises a task graph."
         },
         {
           "scope": "execution",
-          "distinction": "execution controls a process; plan controls durable orchestration."
+          "distinction": "execution controls a process; workflow controls durable orchestration."
         }
       ],
       "routingExamples": [
         {
-          "request": "Retry the failed node in my Plan",
-          "scope": "plan"
+          "request": "Retry the failed node in my Workflow",
+          "scope": "workflow"
         },
         {
           "request": "Add a review step before deploy",
-          "scope": "plan"
+          "scope": "workflow"
         }
       ]
     },
@@ -221,15 +225,11 @@
       "id": "playbook",
       "purpose": "Author and version reusable constraints.",
       "resourceBoundary": "Global library visibility, draft ownership, version, and distinct publish authority.",
-      "delivery": "plan_playbook",
+      "delivery": "workflow_playbook",
       "neighbors": [
         {
-          "scope": "plan",
-          "distinction": "plan instantiates work; playbook defines Stages and Gates."
-        },
-        {
-          "scope": "approval",
-          "distinction": "publishing a Playbook is a separate operator decision."
+          "scope": "workflow",
+          "distinction": "workflow instantiates work; playbook defines Stages and Gates."
         }
       ],
       "routingExamples": [
@@ -245,27 +245,61 @@
     },
     {
       "id": "agent",
-      "purpose": "Discover specialists and delegate tasks.",
-      "resourceBoundary": "Parent task, permitted agent roles, delegated grants, and allocated budget.",
-      "delivery": "expansion",
+      "purpose": "Run RushDino's own agent on one bounded task inside a Workflow stage.",
+      "resourceBoundary": "A live workflow script binding, one workspace of its Project or one environment of its Workflow, the basic tools and the session timeout.",
+      "delivery": "coding",
       "neighbors": [
         {
-          "scope": "execution",
-          "distinction": "delegation returns execution handles managed through execution."
+          "scope": "workflow",
+          "distinction": "workflow scripts define a stage; agent.run hands one task inside it to RushDino's agent."
         },
         {
-          "scope": "plan",
-          "distinction": "plan builds dependency graphs; agent delegates one task."
+          "scope": "files",
+          "distinction": "agent.run lets the agent read, edit and check many files; files commands read or patch one file directly."
+        },
+        {
+          "scope": "exec",
+          "distinction": "agent.run runs a reasoning agent; exec.process runs an exact program in the confined Supervisor."
         }
       ],
       "routingExamples": [
         {
-          "request": "Which agent can review Swift code?",
+          "request": "Implement the assigned Workflow stage in its Project workspace",
           "scope": "agent"
         },
         {
-          "request": "Delegate the migration to the backend agent",
+          "request": "Have the reviewer read the change in the stage's environment",
           "scope": "agent"
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "purpose": "Create, read, probe and release the runnable environments of a Workflow.",
+      "resourceBoundary": "Environments the calling stage's Workflow or Task created, in its bound Project.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "workspace",
+          "distinction": "workspace.isolate makes a scratch checkout; environment.create makes a branch worktree with running services and a URL."
+        },
+        {
+          "scope": "exec",
+          "distinction": "exec.process runs one bounded program; an environment keeps its declared services running until it is released."
+        },
+        {
+          "scope": "agent",
+          "distinction": "agent.run with environmentId works inside an environment; environment commands manage the environment itself."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Start a prototype of this branch the user can open",
+          "scope": "environment"
+        },
+        {
+          "request": "Check that the running prototype answers on /health",
+          "scope": "environment"
         }
       ]
     },
@@ -402,12 +436,12 @@
     {
       "id": "cron",
       "purpose": "Inspect and manage scheduled invocations.",
-      "resourceBoundary": "Schedule owner, target project/Plan, and explicit scheduled-run authority.",
+      "resourceBoundary": "Schedule owner, target project/Workflow, and explicit scheduled-run authority.",
       "delivery": "expansion",
       "neighbors": [
         {
-          "scope": "plan",
-          "distinction": "plan runs work now; cron schedules later runs."
+          "scope": "workflow",
+          "distinction": "workflow runs work now; cron schedules later runs."
         },
         {
           "scope": "execution",
@@ -446,34 +480,8 @@
           "scope": "skill"
         },
         {
-          "request": "Show the plan-orchestration skill",
+          "request": "Show the workflow-orchestration skill",
           "scope": "skill"
-        }
-      ]
-    },
-    {
-      "id": "approval",
-      "purpose": "Request or inspect decisions; operators resolve them.",
-      "resourceBoundary": "Caller-owned requests; resolution requires an authenticated operator.",
-      "delivery": "coding_core_path",
-      "neighbors": [
-        {
-          "scope": "system",
-          "distinction": "system administration is operator-only and never requested through approval by a task."
-        },
-        {
-          "scope": "playbook",
-          "distinction": "publishing a Playbook is its own operator decision."
-        }
-      ],
-      "routingExamples": [
-        {
-          "request": "Ask the operator for network access",
-          "scope": "approval"
-        },
-        {
-          "request": "Was my request approved?",
-          "scope": "approval"
         }
       ]
     },
@@ -570,7 +578,7 @@
         "the caller is an authenticated operator or an agent run",
         "a cursor comes from the same caller view"
       ],
-      "approval": "none; reading the catalog grants no capability",
+      "authority": "none; reading the catalog grants no capability",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "On cursor_expired, restart from the first page; on invalid_arguments, correct the input.",
       "completionSignals": [
@@ -696,7 +704,7 @@
         "exactly one of commandId or scope is given",
         "the command or scope is visible to the caller"
       ],
-      "approval": "none; a description never grants the capability it declares",
+      "authority": "none; a description never grants the capability it declares",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "On unsupported_contract_version, describe without contractVersion to learn the supported one.",
       "completionSignals": [
@@ -829,7 +837,7 @@
       "preconditions": [
         "the caller is an authenticated operator or an agent run"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "If the transport is unavailable, the runtime is down; start it and retry with the same request.",
       "completionSignals": [
@@ -927,7 +935,7 @@
       "preconditions": [
         "the caller is an authenticated operator or an agent run"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "On failure, check system.health; status has no side effects to reconcile.",
       "completionSignals": [
@@ -1035,7 +1043,7 @@
         "the background lifecycle is implemented",
         "the caller is the authenticated operator"
       ],
-      "approval": "operator only",
+      "authority": "operator only",
       "idempotency": "reserved; not executable in this runtime",
       "recovery": "Use the desktop app or rushdino start/stop until this command is delivered.",
       "completionSignals": [
@@ -1096,7 +1104,7 @@
         "the background lifecycle is implemented",
         "the caller is the authenticated operator"
       ],
-      "approval": "operator only",
+      "authority": "operator only",
       "idempotency": "reserved; not executable in this runtime",
       "recovery": "Use the desktop app or rushdino start/stop until this command is delivered.",
       "completionSignals": [
@@ -1130,6 +1138,769 @@
       "contractVersion": 1,
       "declared": "delivered",
       "audience": "task",
+      "backend": null,
+      "followUps": [
+        "files.read",
+        "files.patch",
+        "exec.process",
+        "execution.get",
+        "execution.wait"
+      ],
+      "id": "agent.run",
+      "scope": "agent",
+      "purpose": "Run RushDino's own agent with the basic tools on one task of the live Workflow stage, writing only inside one workspace or environment.",
+      "fits": [
+        "A Workflow script needs an agent to implement, fix or review code in its current stage.",
+        "The agent must stay inside one Project workspace or Workflow environment and report what it changed."
+      ],
+      "doesNotFit": [
+        "You need a one-shot command; use exec.process.",
+        "You only need to read or write one file; use files.read or files.write.",
+        "You need to talk to the user or start other agents; the session cannot ask, message or delegate."
+      ],
+      "effects": [
+        "process_execution",
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "agent.run"
+      ],
+      "resources": [
+        {
+          "resource": "workflow",
+          "selector": "the live workflow attempt and stage bound to the calling command task"
+        },
+        {
+          "resource": "workspace",
+          "selector": "workspaceId and optional cwd resolved under the bound Project"
+        },
+        {
+          "resource": "environment",
+          "selector": "environmentId created by the calling Workflow or its Task"
+        },
+        {
+          "resource": "agent session",
+          "selector": "the prompt and optional teammate named by this call, on the Workflow's model"
+        }
+      ],
+      "preconditions": [
+        "the caller is a running workflow-bound script task with a live Project binding",
+        "the stage is not a validation stage",
+        "the workflow attempt and node are still running and its deadline has not passed",
+        "the workspace belongs to the bound Project",
+        "the kill switch is released and the Workflow's provider is available",
+        "exactly one of workspaceId and environmentId is given; an environment must be ready"
+      ],
+      "authority": "Only a persisted workflow script binding grants access. The agent holds bash, read, write, edit, glob, grep, web_search, web_fetch, skill_search and skill_load; its file tools and shell write only inside the resolved directory, and a risky shell command asks in the Workflow's chat or fails without one.",
+      "idempotency": "the same task requestId and payload return the first receipt; callers must not retry an unknown session with a new requestId",
+      "recovery": "If the parent script or server stops before the receipt is recorded, the session outcome is unknown. Do not start another session to replace it; inspect the workflow execution, its child-call receipt and the session transcript.",
+      "completionSignals": [
+        "status succeeded with data.status succeeded, the agent's result and changedFiles",
+        "status failed with error.details.status failed or timed_out, or unknown, means the node must not be reported successful"
+      ],
+      "artifactPolicy": "The agent's final answer and the files it wrote are returned inline; the transcript is kept as a Workflow session conversation and its calls as spans under the node attempt.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+          },
+          "workspaceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A folder belonging to the bound Project; pass this or environmentId."
+          },
+          "environmentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An environment of this Workflow or Task; the agent works in its worktree and is told its RUSHDINO_ENV_* facts."
+          },
+          "cwd": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional path under workspaceId, or relative to the environment's worktree; the agent writes only inside it."
+          },
+          "timeoutSecs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1800
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A teammate whose prompt the session uses; ankylo, the coder, by default."
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "succeeded"
+            ]
+          },
+          "result": {
+            "type": "string"
+          },
+          "changedFiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "agent",
+          "status",
+          "result",
+          "changedFiles"
+        ],
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "capability_denied",
+          "when": "the calling task is not bound to a running workflow stage, or the stage validates"
+        },
+        {
+          "code": "command_unavailable",
+          "when": "no agent runtime is attached"
+        },
+        {
+          "code": "execution_failed",
+          "when": "the session failed, timed out, was cancelled, or the Workflow's provider is unavailable"
+        },
+        {
+          "code": "halted",
+          "when": "the kill switch is engaged"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "the prompt, agent, workspace, cwd, or timeout is invalid"
+        },
+        {
+          "code": "expired",
+          "when": "the workflow or command-task deadline has passed"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Implement a workflow stage in its assigned workspace",
+          "arguments": {
+            "prompt": "Implement the current stage and run the focused project checks.",
+            "workspaceId": "fld_1",
+            "timeoutSecs": 900
+          }
+        },
+        {
+          "description": "Review the change inside the Workflow's environment",
+          "arguments": {
+            "prompt": "Review the diff against main and report concrete defects.",
+            "environmentId": "a1b2c3d4",
+            "agent": "triceratops"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "environment.probe",
+        "agent.run",
+        "environment.release"
+      ],
+      "id": "environment.create",
+      "scope": "environment",
+      "purpose": "Create the calling node's environment: a branch worktree of a Project folder with its declared services running and a URL.",
+      "fits": [
+        "A Workflow stage needs a running prototype of a branch for the user or a validator.",
+        "Later stages must work in and check the same worktree."
+      ],
+      "doesNotFit": [
+        "You need a one-shot command; use exec.process.",
+        "You need a scratch copy without services; use workspace.isolate.",
+        "The repository has no committed .rushdino/environment.toml."
+      ],
+      "effects": [
+        "process_execution",
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "environment.manage"
+      ],
+      "resources": [
+        {
+          "resource": "workflow",
+          "selector": "the live workflow attempt and node bound to the calling command task"
+        },
+        {
+          "resource": "folder",
+          "selector": "folderId of the bound Project, or its only Git folder"
+        }
+      ],
+      "preconditions": [
+        "the caller is a running workflow-bound script task with a live Project binding",
+        "the workflow attempt and node are still running",
+        "the base commit holds .rushdino/environment.toml",
+        "the kill switch is released"
+      ],
+      "authority": "Only a persisted workflow script binding grants access; the environment is owned by the calling Workflow node and its Task phase.",
+      "idempotency": "one environment per Workflow node: calling again returns it, starts it again if stopped, and recreates it if it failed",
+      "recovery": "If the call ends unknown, call environment.create again from the same node; it returns the node's environment rather than making a second one.",
+      "completionSignals": [
+        "data.state is ready and data.url or data.directUrl answers",
+        "a failure leaves the worktree in state failed for inspection"
+      ],
+      "artifactPolicy": "Setup and service output stay in the environment's logs; the result is the compact environment summary.",
+      "errors": [
+        {
+          "code": "capability_denied",
+          "when": "the calling task is not bound to a running workflow stage or lacks the capability"
+        },
+        {
+          "code": "command_unavailable",
+          "when": "runnable environments are unavailable in this server"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "the folder, base, proxy or declaration is invalid"
+        },
+        {
+          "code": "task_active",
+          "when": "the node's environment is still being set up"
+        },
+        {
+          "code": "halted",
+          "when": "the kill switch is engaged"
+        },
+        {
+          "code": "execution_failed",
+          "when": "setup or a service failed to become ready"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Create the node's environment from the default branch",
+          "arguments": {}
+        },
+        {
+          "description": "Create it from a branch with a dedicated proxy",
+          "arguments": {
+            "base": "feature/cart",
+            "proxy": "dedicated"
+          }
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folderId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A folder of the bound Project; defaults to its only Git folder."
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit or branch to start from; defaults to HEAD."
+          },
+          "proxy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "auto",
+              "shared",
+              "dedicated",
+              null
+            ],
+            "description": "Overrides the declaration's [access] proxy."
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "provisioning",
+              "ready",
+              "stopped",
+              "failed"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "directUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "worktree": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "baseCommit": {
+            "type": "string"
+          },
+          "candidateCommit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "url",
+          "directUrl",
+          "worktree",
+          "branch",
+          "baseCommit",
+          "candidateCommit"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "environment.probe",
+        "environment.release"
+      ],
+      "id": "environment.get",
+      "scope": "environment",
+      "purpose": "Read the state, URL, worktree and candidate commit of an environment of the calling Workflow or Task.",
+      "fits": [
+        "A stage received an environmentId and needs its URL or worktree.",
+        "A validator needs the commit the services run."
+      ],
+      "doesNotFit": [
+        "You need to know whether it answers; use environment.probe.",
+        "You need its services' output; read the environment logs in the operator UI."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "environment.read"
+      ],
+      "resources": [
+        {
+          "resource": "environment",
+          "selector": "environmentId created by the calling Workflow or its Task, in the bound Project"
+        }
+      ],
+      "preconditions": [
+        "the caller is a running workflow-bound script task with a live Project binding",
+        "the workflow attempt and node are still running"
+      ],
+      "authority": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "not_found means the Workflow or Task did not create this environment or it was removed; it is not retried.",
+      "completionSignals": [
+        "data.state reports provisioning, ready, stopped or failed"
+      ],
+      "artifactPolicy": "The compact environment summary is returned inline.",
+      "errors": [
+        {
+          "code": "capability_denied",
+          "when": "the calling task is not bound to a running workflow stage or lacks the capability"
+        },
+        {
+          "code": "command_unavailable",
+          "when": "runnable environments are unavailable in this server"
+        },
+        {
+          "code": "not_found",
+          "when": "no environment with this ID belongs to the calling Workflow or Task"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Read an environment",
+          "arguments": {
+            "environmentId": "a1b2c3d4"
+          }
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An environment this Workflow or its Task created."
+          }
+        },
+        "required": [
+          "environmentId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "provisioning",
+              "ready",
+              "stopped",
+              "failed"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "directUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "worktree": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "baseCommit": {
+            "type": "string"
+          },
+          "candidateCommit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "url",
+          "directUrl",
+          "worktree",
+          "branch",
+          "baseCommit",
+          "candidateCommit"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "environment.get",
+        "environment.release"
+      ],
+      "id": "environment.probe",
+      "scope": "environment",
+      "purpose": "GET one path from a ready environment's primary service over loopback and report whether the worktree moved past the commit the services run.",
+      "fits": [
+        "A validator checks that the prototype answers before passing a stage.",
+        "A stage confirms its change is served before handing it to the user."
+      ],
+      "doesNotFit": [
+        "You need an arbitrary network call; scripts have no general HTTP command.",
+        "The environment is stopped; create or start it first."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "environment.read"
+      ],
+      "resources": [
+        {
+          "resource": "environment",
+          "selector": "environmentId created by the calling Workflow or its Task, in the bound Project"
+        }
+      ],
+      "preconditions": [
+        "the caller is a running workflow-bound script task with a live Project binding",
+        "the workflow attempt and node are still running",
+        "the environment is ready and its primary service runs"
+      ],
+      "authority": "none",
+      "idempotency": "repeatable observation of a GET request; any fresh requestId is accepted",
+      "recovery": "A stale result means the worktree HEAD changed after the services started; restart or recreate the environment before trusting the answer.",
+      "completionSignals": [
+        "data.status is the HTTP status",
+        "data.stale is false when the answer comes from the current HEAD"
+      ],
+      "artifactPolicy": "At most 65536 body bytes are returned inline; data.truncated reports a cut body. Redirects are not followed.",
+      "errors": [
+        {
+          "code": "capability_denied",
+          "when": "the calling task is not bound to a running workflow stage or lacks the capability"
+        },
+        {
+          "code": "command_unavailable",
+          "when": "runnable environments are unavailable in this server"
+        },
+        {
+          "code": "not_found",
+          "when": "no environment with this ID belongs to the calling Workflow or Task"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "the path does not start with / or contains spaces or control characters, or the service did not answer"
+        },
+        {
+          "code": "task_active",
+          "when": "the environment is not ready"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Probe the home page",
+          "arguments": {
+            "environmentId": "a1b2c3d4",
+            "path": "/"
+          }
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An environment this Workflow or its Task created."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absolute path to GET; defaults to /."
+          }
+        },
+        "required": [
+          "environmentId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "environmentId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "body": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "candidateCommit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "headCommit": {
+            "type": "string"
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "environmentId",
+          "status",
+          "body",
+          "truncated",
+          "candidateCommit",
+          "headCommit",
+          "stale"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "environment.get"
+      ],
+      "id": "environment.release",
+      "scope": "environment",
+      "purpose": "Stop an environment's services and schedule its worktree for removal after a time to live.",
+      "fits": [
+        "The stage handed the prototype off and its services are no longer needed.",
+        "A Workflow finishes and leaves the branch for review."
+      ],
+      "doesNotFit": [
+        "You need it removed now; the operator removes environments.",
+        "You only want to check it; use environment.get."
+      ],
+      "effects": [
+        "process_execution"
+      ],
+      "requiredCapabilities": [
+        "environment.manage"
+      ],
+      "resources": [
+        {
+          "resource": "environment",
+          "selector": "environmentId created by the calling Workflow or its Task, in the bound Project"
+        }
+      ],
+      "preconditions": [
+        "the caller is a running workflow-bound script task with a live Project binding",
+        "the workflow attempt and node are still running",
+        "the kill switch is released"
+      ],
+      "authority": "Only a persisted workflow script binding grants access to environments of its Workflow or Task.",
+      "idempotency": "releasing again stops nothing new and moves the removal time to now plus ttlHours",
+      "recovery": "If the call ends unknown, call it again; release is safe to repeat.",
+      "completionSignals": [
+        "data.state is stopped and data.expiresAt is set"
+      ],
+      "artifactPolicy": "The worktree and branch stay until expiresAt; nothing is returned beyond the state.",
+      "errors": [
+        {
+          "code": "capability_denied",
+          "when": "the calling task is not bound to a running workflow stage or lacks the capability"
+        },
+        {
+          "code": "command_unavailable",
+          "when": "runnable environments are unavailable in this server"
+        },
+        {
+          "code": "not_found",
+          "when": "no environment with this ID belongs to the calling Workflow or Task"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "ttlHours is outside 1 to 720 or prUrl is not an https URL"
+        },
+        {
+          "code": "halted",
+          "when": "the kill switch is engaged"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Release an environment for three days",
+          "arguments": {
+            "environmentId": "a1b2c3d4",
+            "ttlHours": 72
+          }
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An environment this Workflow or its Task created."
+          },
+          "ttlHours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 720,
+            "description": "Hours before removal; defaults to 72."
+          },
+          "prUrl": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The https pull request opened from the environment's branch, recorded on it."
+          }
+        },
+        "required": [
+          "environmentId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "expiresAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
       "backend": "process_supervisor",
       "followUps": [
         "execution.get",
@@ -1148,7 +1919,7 @@
       "doesNotFit": [
         "You only need to read or edit a file; use the files scope.",
         "The program needs a terminal (PTY); pty mode is not available and a session gives only piped stdin, stdout and stderr.",
-        "You want to change orchestration state; use the plan scope."
+        "You want to change orchestration state; use the workflow scope."
       ],
       "effects": [
         "process_execution",
@@ -1174,13 +1945,12 @@
         "the task holds fewer than its maximum of active processes and none with unconfirmed cleanup",
         "the requestId is journaled before sending"
       ],
-      "approval": "additional authority beyond the task grant goes to the operator",
+      "authority": "additional authority beyond the task grant goes to the operator",
       "idempotency": "same requestId and payload replays the launch receipt and never starts a second process; a changed payload is a conflict",
       "recovery": "On unknown outcome, look up the receipt by requestId or retry with the same requestId; never relaunch with a new requestId. An execution whose launch cannot be confirmed stays unknown.",
       "completionSignals": [
         "status accepted with executionId and data.launch.outcome; data.sessionId in session mode",
-        "execution.wait or execution.get reports the terminal state, exit status and cleanup",
-        "status awaiting_approval with data.approvalId when the grant requires approval; the same requestId later replays the released launch"
+        "execution.wait or execution.get reports the terminal state, exit status and cleanup"
       ],
       "artifactPolicy": "Output is kept up to the configured bound per execution and read in bounded pages with execution.get.",
       "inputSchema": {
@@ -1354,7 +2124,7 @@
         },
         {
           "resource": "child commands",
-          "selector": "each rd.call is admitted under the same task grant, limits and approval rules"
+          "selector": "each rd.call is admitted under the same task grant and limits"
         }
       ],
       "preconditions": [
@@ -1362,7 +2132,7 @@
         "the task grant covers every child command",
         "the kill switch is released"
       ],
-      "approval": "child commands follow their own approval rules",
+      "authority": "child commands follow their own authority",
       "idempotency": "same requestId and payload replays the admission receipt and never starts a second worker; a new script is a new execution, and a child call repeats an earlier effect only by passing that call's requestId, which replays its receipt",
       "recovery": "On partial failure, read execution.get: every child call is listed with its requestId, receipt and state. Completed effects stay; retry one child by reusing its requestId rather than rerunning the whole script. If the runtime restarted while the script ran, the worker is stopped as interrupted and never rerun; each child pending at that moment is settled from its own receipt, or reported unknown when it had none.",
       "completionSignals": [
@@ -1371,7 +2141,7 @@
         "data.script.children lists every child call; data.script.failedChildren counts failures the script caught",
         "script completion is not task success; verification is separate"
       ],
-      "artifactPolicy": "Source and input are stored as immutable task artifacts before the worker starts; emitted values and the return value share a bounded output budget.",
+      "artifactPolicy": "Source and input are stored byte-for-byte as immutable task artifacts before the worker starts; known configured credentials and task tokens are refused rather than altering executable source or data. Standard command output artifacts remain redacted. Emitted values and the return value share a bounded output budget.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1519,14 +2289,14 @@
       ],
       "id": "exec.task",
       "scope": "exec",
-      "purpose": "Admit or join a bounded command task that owns the grant, limits and pinned Epoch for coding work in one project conversation.",
+      "purpose": "Admit or join a bounded command task that owns the grant, limits and pinned Epoch for coding work in one Project from Main.",
       "fits": [
-        "The operator assigns a coding objective to a project conversation and wants one queued assistant run with task credentials.",
+        "The operator assigns a coding objective to a Project from Main and wants one queued assistant run with task credentials.",
         "An agent run or task credential needs its current task handle, limits and consumption."
       ],
       "doesNotFit": [
         "You want to run a program or script now; use exec.process or exec.script inside the task.",
-        "You want a larger budget or another project; ask the operator, re-activation never widens a task."
+        "You want larger limits or another project; ask the operator, re-activation never widens a task."
       ],
       "effects": [
         "orchestration_mutation"
@@ -1536,8 +2306,8 @@
       ],
       "resources": [
         {
-          "resource": "project conversation",
-          "selector": "operator initial admission names projectId and a conversationId already bound to it"
+          "resource": "Main conversation and Project",
+          "selector": "operator initial admission names an existing projectId and the canonical desktop conversationId"
         },
         {
           "resource": "task",
@@ -1546,12 +2316,11 @@
       ],
       "preconditions": [
         "initial admission comes from the signed operator, never from a task credential",
-        "the conversation's persisted project binding matches projectId",
+        "the conversation is the unbound canonical desktop Main and projectId names an existing Project",
         "mode is reasoning; observe and auto need a validated JEV policy",
-        "the project and global spend caps are not exhausted",
         "check definitions are closed, name folders of the project, and every pinned path exists"
       ],
-      "approval": "operator initial admission is itself the decision; commands whose capability is in grant.approvalRequired wait for an operator approval each time; joining needs no approval",
+      "authority": "operator initial admission is itself the decision; joining needs no further authority",
       "idempotency": "same principal, requestId and payload return the single admission receipt with a rotated credential; a changed payload returns request_conflict",
       "recovery": "After a lost reply, retry with the same requestId and payload or read the receipt; never admit again under a new requestId.",
       "completionSignals": [
@@ -1616,13 +2385,6 @@
                   "type": "string"
                 },
                 "description": "Task capabilities to grant; defaults to every task capability"
-              },
-              "approvalRequired": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "Granted capabilities whose every use beyond observation waits for an operator approval"
               }
             },
             "additionalProperties": false
@@ -1697,7 +2459,7 @@
         },
         {
           "code": "capability_denied",
-          "when": "grant names an operator-only capability or approvalRequired names one the grant lacks"
+          "when": "grant names an operator-only capability"
         },
         {
           "code": "capability_denied",
@@ -1710,10 +2472,6 @@
         {
           "code": "task_active",
           "when": "re-activation requests new limits for an existing task"
-        },
-        {
-          "code": "budget_exceeded",
-          "when": "the project or global spend cap is exhausted"
         },
         {
           "code": "command_unavailable",
@@ -1789,7 +2547,7 @@
       "preconditions": [
         "the call runs under the task that launched the execution"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "not_found means no execution of this task has the ID; it is not retried.",
       "completionSignals": [
@@ -2029,7 +2787,7 @@
       "preconditions": [
         "the call runs under the task that launched the execution"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "A timeout or a dropped connection neither stops the process nor moves its deadline; wait again with the returned cursor.",
       "completionSignals": [
@@ -2275,7 +3033,7 @@
         "the kill switch is released",
         "the requestId is journaled before sending"
       ],
-      "approval": "none; the bytes go only to the task's own confined session",
+      "authority": "none; the bytes go only to the task's own confined session",
       "idempotency": "same requestId and payload replays the receipt and its sequence; the Supervisor applies each sequence once, so a retry never writes twice; a changed payload is a conflict",
       "recovery": "A retry with the same requestId replays its receipt. If the receipt is execution_failed with details.state unknown, the input stays committed under its sequence and is resent before the next input, so do not send the same bytes again under a new requestId. session_closed and expired are final for the session; launch a new one if the task still needs it.",
       "completionSignals": [
@@ -2422,7 +3180,7 @@
       ],
       "doesNotFit": [
         "You only want the program to see end of file; use execution.input with closeInput.",
-        "You want to cancel a Plan; cancelling an execution does not cancel its Plan."
+        "You want to cancel a Workflow; cancelling an execution does not cancel its Workflow."
       ],
       "effects": [
         "process_execution"
@@ -2439,7 +3197,7 @@
       "preconditions": [
         "the call runs under the task that launched the execution"
       ],
-      "approval": "none; stopping never needs an admission or budget and is allowed while the kill switch is engaged",
+      "authority": "none; stopping never needs an admission and is allowed while the kill switch is engaged",
       "idempotency": "repeatable; a stop already requested or finished is reported, not started again",
       "recovery": "The receipt is not the outcome. Wait until state is cancelled with cleanup confirmed_stopped; unknown with cleanup unconfirmed means members may still act, the process slot stays held and the task launches nothing more.",
       "completionSignals": [
@@ -2561,7 +3319,7 @@
         "the execution is unknown and expectedVersion equals its version",
         "confirmed_success needs a Supervisor record of a clean root exit with a confirmed stop; confirmed_failure needs a confirmed stop"
       ],
-      "approval": "this command is the operator decision; it is never available to tasks, agents or JEV candidates",
+      "authority": "this command is the operator decision; it is never available to tasks, agents or JEV candidates",
       "idempotency": "same requestId and arguments replay the recorded reconciliation; the same requestId with other arguments conflicts",
       "recovery": "On execution_stale, read execution.get for the current state and version. On evidence_insufficient, the evidence does not support the disposition; abandon instead, which keeps process slots and the task blocked while any member may still act.",
       "completionSignals": [
@@ -2756,7 +3514,7 @@
         "the task is running or awaiting_agent at expectedVersion",
         "the call does not come from a script or process domain"
       ],
-      "approval": "none unless execution.verify is in grant.approvalRequired",
+      "authority": "none",
       "idempotency": "the same requestId and payload return the first receipt; a new verification needs a fresh requestId and the current version",
       "recovery": "version_conflict: read the task with execution.get and retry with its version. The receipt is not the outcome: wait on the task until it leaves verifying; awaiting_agent carries the failed, incomplete or stale evidence, expired means the deadline ended the task.",
       "completionSignals": [
@@ -2887,7 +3645,7 @@
         "the call runs under a live task",
         "the content fits the per-artifact and task limits"
       ],
-      "approval": "none within the task grant",
+      "authority": "none within the task grant",
       "idempotency": "same requestId and payload replays the stored artifact; a changed payload is a request_conflict",
       "recovery": "On unknown outcome, look up the receipt by requestId; an interrupted put reports stored false and is sent again under a new requestId.",
       "completionSignals": [
@@ -3046,7 +3804,7 @@
       "preconditions": [
         "the call runs under a live task"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "not_found means no artifact of this task has the ID; expired means its bytes passed retention. Neither is retried.",
       "completionSignals": [
@@ -3237,7 +3995,7 @@
       "preconditions": [
         "the call runs under a live task"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "An invalid cursor is dropped and the listing restarted without it.",
       "completionSignals": [
@@ -3370,6 +4128,572 @@
       "audience": "task",
       "backend": null,
       "followUps": [
+        "project.get",
+        "project.folder.list"
+      ],
+      "id": "project.list",
+      "scope": "project",
+      "purpose": "List the projects the caller can reach, with how many folders each links.",
+      "fits": [
+        "You need a project's id before reading or changing it.",
+        "The user names a project and you need to find it."
+      ],
+      "doesNotFit": [
+        "You need a project's folders; use project.folder.list or project.get.",
+        "You need a project's files; use files."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "project.read"
+      ],
+      "resources": [
+        {
+          "resource": "project",
+          "selector": "every project, or only the project the caller is bound to"
+        }
+      ],
+      "preconditions": [
+        "none"
+      ],
+      "authority": "none; a caller bound to a project sees only that project",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "Retry; an empty list means no project exists yet, which the user creates in the app or with rushdino projects create.",
+      "completionSignals": [
+        "status succeeded with data.items"
+      ],
+      "artifactPolicy": "Output is bounded inline; one summary per project.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "projectId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "folderCount": {
+                  "type": "integer"
+                },
+                "updatedAt": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "any argument is given"
+        }
+      ],
+      "examples": [
+        {
+          "description": "List projects",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "project.folder.link"
+      ],
+      "id": "project.get",
+      "scope": "project",
+      "purpose": "Read one project's name, description and linked folders.",
+      "fits": [
+        "You need a project's details and the folders it links."
+      ],
+      "doesNotFit": [
+        "You only need project ids; use project.list.",
+        "You need the project's Workflows or chats; open the project in the app."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "project.read"
+      ],
+      "resources": [
+        {
+          "resource": "project",
+          "selector": "projectId"
+        }
+      ],
+      "preconditions": [
+        "the project exists",
+        "the caller is not bound to another project"
+      ],
+      "authority": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "On not_found, list projects with project.list and use one of their ids.",
+      "completionSignals": [
+        "status succeeded with data.projectId"
+      ],
+      "artifactPolicy": "Output is bounded inline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "Project id from project.list"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "folderId": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "projectId is missing"
+        },
+        {
+          "code": "not_found",
+          "when": "the project does not exist"
+        },
+        {
+          "code": "project_mismatch",
+          "when": "the caller is bound to another project"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Read a project",
+          "arguments": {
+            "projectId": "proj_0123456789abcdef"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "project.folder.link",
+        "project.folder.unlink"
+      ],
+      "id": "project.folder.list",
+      "scope": "project",
+      "purpose": "List the folders linked to one project.",
+      "fits": [
+        "You need to check whether a folder is linked to a project.",
+        "You need a folderId to unlink."
+      ],
+      "doesNotFit": [
+        "You need the files inside a folder; use files.find."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "project.read"
+      ],
+      "resources": [
+        {
+          "resource": "project",
+          "selector": "projectId"
+        }
+      ],
+      "preconditions": [
+        "the project exists",
+        "the caller is not bound to another project"
+      ],
+      "authority": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "On not_found, list projects with project.list and use one of their ids.",
+      "completionSignals": [
+        "status succeeded with data.items"
+      ],
+      "artifactPolicy": "Output is bounded inline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "Project id from project.list"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "folderId": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "projectId is missing"
+        },
+        {
+          "code": "not_found",
+          "when": "the project does not exist"
+        },
+        {
+          "code": "project_mismatch",
+          "when": "the caller is bound to another project"
+        }
+      ],
+      "examples": [
+        {
+          "description": "List a project's folders",
+          "arguments": {
+            "projectId": "proj_0123456789abcdef"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "project.folder.list"
+      ],
+      "id": "project.folder.link",
+      "scope": "project",
+      "purpose": "Link an existing folder on this machine to a project so its files join the project's Library and workspaces.",
+      "fits": [
+        "The user asked to add, link or connect a folder to a project."
+      ],
+      "doesNotFit": [
+        "The folder does not exist yet; create it first.",
+        "You run inside a project's task or chat; ask Dino in the main chat, because a task cannot widen its own project's folders.",
+        "You only need to read a file once; use files."
+      ],
+      "effects": [
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "project.folder.link"
+      ],
+      "resources": [
+        {
+          "resource": "project",
+          "selector": "projectId"
+        },
+        {
+          "resource": "folder",
+          "selector": "path: an absolute path to an existing, readable folder"
+        }
+      ],
+      "preconditions": [
+        "the project exists",
+        "path is absolute and names an existing folder the server can read",
+        "the caller runs outside any task"
+      ],
+      "authority": "the user's request to link this folder; the capability is held only outside tasks, so a task's grant never widens itself",
+      "idempotency": "linking an already linked path returns the existing link with created false",
+      "recovery": "On invalid_arguments, check the path is absolute and the folder exists; on unknown_command, ask the user to link it from the main chat or the app.",
+      "completionSignals": [
+        "status succeeded with data.folder.folderId",
+        "project.folder.list includes the path"
+      ],
+      "artifactPolicy": "Output is bounded inline; the Library is re-indexed before the command returns.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "Project id from project.list"
+          },
+          "path": {
+            "type": "string",
+            "description": "Absolute path to an existing folder"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name; defaults to the folder's name"
+          }
+        },
+        "required": [
+          "projectId",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "type": "object",
+            "properties": {
+              "folderId": {
+                "type": "string"
+              },
+              "projectId": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "created": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "path is empty, relative, missing, a file, or unreadable"
+        },
+        {
+          "code": "not_found",
+          "when": "the project does not exist"
+        },
+        {
+          "code": "project_mismatch",
+          "when": "the caller is bound to another project"
+        },
+        {
+          "code": "unknown_command",
+          "when": "the caller runs inside a task or a delegated run, which cannot see folder changes"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Link a folder to a project",
+          "arguments": {
+            "projectId": "proj_0123456789abcdef",
+            "path": "/Users/me/code/site"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "project.folder.list"
+      ],
+      "id": "project.folder.unlink",
+      "scope": "project",
+      "purpose": "Unlink one folder from a project; its files stay on disk and leave the project's Library.",
+      "fits": [
+        "The user explicitly asked to remove or unlink a folder from a project."
+      ],
+      "doesNotFit": [
+        "The user did not ask for it; ask first with request_user_input.",
+        "You want to delete files; unlinking never touches them."
+      ],
+      "effects": [
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "project.folder.unlink"
+      ],
+      "resources": [
+        {
+          "resource": "project",
+          "selector": "projectId"
+        },
+        {
+          "resource": "folder",
+          "selector": "folderId or path of a linked folder"
+        }
+      ],
+      "preconditions": [
+        "the project exists",
+        "the folder is linked to it",
+        "the user approved this unlink in the chat",
+        "the caller runs outside any task"
+      ],
+      "authority": "the user's explicit OK for this folder; ask with request_user_input unless the user's own message asked for it",
+      "idempotency": "not repeatable: a second unlink of the same folder answers not_found",
+      "recovery": "On not_found, list the project's folders with project.folder.list; the folder may already be unlinked.",
+      "completionSignals": [
+        "status succeeded with data.keptOnDisk true",
+        "project.folder.list no longer includes the path"
+      ],
+      "artifactPolicy": "Output is bounded inline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "Project id from project.list"
+          },
+          "folderId": {
+            "type": "string",
+            "description": "folderId from project.folder.list"
+          },
+          "path": {
+            "type": "string",
+            "description": "Linked path, instead of folderId"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "folderId": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "keptOnDisk": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "neither or both of folderId and path are given"
+        },
+        {
+          "code": "not_found",
+          "when": "the project does not exist or the folder is not linked to it"
+        },
+        {
+          "code": "project_mismatch",
+          "when": "the caller is bound to another project"
+        },
+        {
+          "code": "unknown_command",
+          "when": "the caller runs inside a task or a delegated run, which cannot see folder changes"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Unlink a folder by path",
+          "arguments": {
+            "projectId": "proj_0123456789abcdef",
+            "path": "/Users/me/code/site"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
         "files.read",
         "files.search"
       ],
@@ -3404,7 +4728,7 @@
         "the task grant holds files.read",
         "workspaceId is a folder of the task's project"
       ],
-      "approval": "none within the task grant; other paths are not grantable by this command",
+      "authority": "none within the task grant; other paths are not grantable by this command",
       "idempotency": "repeatable observation; a fresh requestId reads current state",
       "recovery": "On cursor_expired the tree changed; start again without a cursor.",
       "completionSignals": [
@@ -3549,7 +4873,7 @@
         "the task grant holds files.read",
         "workspaceId is a folder of the task's project"
       ],
-      "approval": "none within the task grant; other paths are not grantable by this command",
+      "authority": "none within the task grant; other paths are not grantable by this command",
       "idempotency": "repeatable observation; a fresh requestId reads current state",
       "recovery": "On cursor_expired a matching file changed; search again without a cursor.",
       "completionSignals": [
@@ -3706,7 +5030,7 @@
         "the task grant holds files.read",
         "the file is a regular file of at most 16 MiB"
       ],
-      "approval": "none within the task grant; other paths are not grantable by this command",
+      "authority": "none within the task grant; other paths are not grantable by this command",
       "idempotency": "repeatable observation; a fresh requestId reads current state",
       "recovery": "On content_conflict the file changed; read it again without expectedDigest.",
       "completionSignals": [
@@ -3890,7 +5214,7 @@
         "exactly one of content or contentArtifactId",
         "exactly one of expectedDigest or createOnly"
       ],
-      "approval": "none within the task grant; other paths are not grantable by this command",
+      "authority": "none within the task grant; other paths are not grantable by this command",
       "idempotency": "same requestId and payload replays the recorded outcome without writing again; a changed payload is a conflict",
       "recovery": "On an unknown outcome, look up the receipt by requestId or resend the same request; never retry with a new requestId. On content_conflict, read the file again and rebuild the change.",
       "completionSignals": [
@@ -4053,7 +5377,7 @@
         "expectedDigest matches the file",
         "the file is UTF-8 text"
       ],
-      "approval": "none within the task grant; other paths are not grantable by this command",
+      "authority": "none within the task grant; other paths are not grantable by this command",
       "idempotency": "same requestId and payload replays the recorded outcome without writing again; a changed payload is a conflict",
       "recovery": "On an unknown outcome, look up the receipt by requestId or resend the same request; never retry with a new requestId. On content_conflict, read the file again and rebuild the change.",
       "completionSignals": [
@@ -4232,7 +5556,7 @@
       "preconditions": [
         "the task grant holds workspace.read and files.read"
       ],
-      "approval": "none within the task grant",
+      "authority": "none within the task grant",
       "idempotency": "repeatable observation; a fresh requestId reads current state",
       "recovery": "On limit_exceeded the checkout is larger than one scan; inspect a narrower folder. Unsupported entries carry a reason instead of content.",
       "completionSignals": [
@@ -4387,7 +5711,7 @@
         "the task grant holds workspace.read and files.read",
         "a project folder without baseSnapshotId has its own Git repository"
       ],
-      "approval": "none within the task grant",
+      "authority": "none within the task grant",
       "idempotency": "repeatable observation; each call stores a new diff artifact",
       "recovery": "On not_found for baseSnapshotId the snapshot belongs to another task or does not exist; use workspace.status for the workspace's own base.",
       "completionSignals": [
@@ -4533,7 +5857,7 @@
         "the folder has its own Git repository",
         "every selected change is a regular file of at most 16 MiB whose mode is unchanged"
       ],
-      "approval": "none within the task grant",
+      "authority": "none within the task grant",
       "idempotency": "requestId identifies one isolation; a replay returns the same workspace and snapshot",
       "recovery": "On unsupported_snapshot nothing was created; details.unsupported lists each path and reason. Deselect those paths with selectedPaths or ask the user to resolve them.",
       "completionSignals": [
@@ -4707,7 +6031,7 @@
         "the isolated files still hold the bytes the diff recorded",
         "every change is an added, modified or deleted regular file whose mode is unchanged; added files are not executable"
       ],
-      "approval": "none within the task grant; an operator admission listing workspace.integrate in grant.approvalRequired makes each integration wait for the operator",
+      "authority": "none within the task grant",
       "idempotency": "requestId identifies one integration; a replay returns its recorded result and never writes again. A new requestId with the same diff reports already written files as alreadyApplied.",
       "recovery": "On content_conflict the listed conflicts were left untouched and data or details list what was applied; reconcile the conflicting paths with the user or re-isolate. On an interruption the receipt or a same-requestId retry reports the applied prefix, notApplied and unknown paths; nothing is rolled back. Rejections before any write (invalid_arguments, unsupported_snapshot, content_conflict with reason isolated_changed) change nothing.",
       "completionSignals": [
@@ -4845,580 +6169,6 @@
       "declared": "delivered",
       "audience": "task",
       "backend": null,
-      "followUps": [
-        "approval.get"
-      ],
-      "id": "approval.request",
-      "scope": "approval",
-      "purpose": "Ask the operator for capabilities the task grant lacks, or look up the approval an admitted command is waiting on. The runtime normalizes the request; the task never declares it approved.",
-      "fits": [
-        "A needed command is missing from the catalog because the task grant lacks its capability.",
-        "A command returned awaiting_approval and you want its approval record by invocationId."
-      ],
-      "doesNotFit": [
-        "You want to approve something; only the operator resolves approvals.",
-        "You want an operator-only capability such as approval.resolve or system.administer; those are never grantable."
-      ],
-      "effects": [
-        "orchestration_mutation"
-      ],
-      "requiredCapabilities": [
-        "approval.request"
-      ],
-      "resources": [
-        {
-          "resource": "approval",
-          "selector": "approvals of the calling task"
-        },
-        {
-          "resource": "grant",
-          "selector": "the calling task's grant"
-        }
-      ],
-      "preconditions": [
-        "the call runs under a live task",
-        "requested capabilities are task capabilities the grant does not hold yet"
-      ],
-      "approval": "this command only asks; the signed operator resolves it in the desktop Decisions panel or with approval.resolve",
-      "idempotency": "same requestId and payload replays the request receipt; an open request for the same invocation is returned, never duplicated",
-      "recovery": "Poll approval.get for the latest state; on expired or denied return to reasoning rather than asking again with the same scope.",
-      "completionSignals": [
-        "status awaiting_approval with data.state pending and data.expiresAt",
-        "approval.get reports approved, denied, expired, stale, revoked or cancelled"
-      ],
-      "artifactPolicy": "The request, its displayed scope, the decision and its actor are kept on the approval record.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "invocationId": {
-            "type": "string",
-            "description": "An invocation that is awaiting approval"
-          },
-          "capabilities": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1,
-            "maxItems": 8
-          },
-          "reason": {
-            "type": "string",
-            "maxLength": 500,
-            "description": "Why the task needs the capabilities"
-          }
-        },
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "approvalId": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "operation",
-              "scope"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "released",
-              "approved",
-              "denied",
-              "expired",
-              "stale",
-              "revoked",
-              "cancelled"
-            ]
-          },
-          "version": {
-            "type": "integer"
-          },
-          "taskId": {
-            "type": "string"
-          },
-          "projectId": {
-            "type": "string"
-          },
-          "commandId": {
-            "type": "string"
-          },
-          "contractVersion": {
-            "type": "integer"
-          },
-          "requestId": {
-            "type": "string"
-          },
-          "effects": {
-            "type": "array"
-          },
-          "resources": {
-            "type": "array"
-          },
-          "arguments": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "capabilitiesDelta": {
-            "type": "array"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "grantVersion": {
-            "type": "integer"
-          },
-          "expiresAt": {
-            "type": "string"
-          },
-          "createdAt": {
-            "type": "string"
-          },
-          "decision": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "outcome": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "conversationId": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "errors": [
-        {
-          "code": "capability_denied",
-          "when": "a requested capability is operator-only or not a task capability"
-        },
-        {
-          "code": "invalid_arguments",
-          "when": "neither or both of invocationId and capabilities are given, reason is missing for capabilities, or the grant already holds them"
-        },
-        {
-          "code": "not_found",
-          "when": "no approval of the calling task has this invocationId"
-        },
-        {
-          "code": "limit_exceeded",
-          "when": "the task already has the maximum number of open approvals"
-        },
-        {
-          "code": "task_not_found",
-          "when": "no task is bound to the call"
-        }
-      ],
-      "examples": [
-        {
-          "description": "Ask to write files",
-          "arguments": {
-            "capabilities": [
-              "files.write"
-            ],
-            "reason": "apply the fix to src/lib.rs"
-          }
-        },
-        {
-          "description": "Look up the approval a launch waits on",
-          "arguments": {
-            "invocationId": "0b7c9a52-5d7e-4f61-9d57-4a4a2c1f0e11"
-          }
-        }
-      ]
-    },
-    {
-      "contractVersion": 1,
-      "declared": "delivered",
-      "audience": "task",
-      "backend": null,
-      "followUps": [
-        "approval.request"
-      ],
-      "id": "approval.get",
-      "scope": "approval",
-      "purpose": "Read one approval: its state, version, displayed effects and resources, expiry, decision and the released invocation or execution.",
-      "fits": [
-        "A command returned awaiting_approval and you want to know whether it was released.",
-        "You asked for a capability and want the outcome."
-      ],
-      "doesNotFit": [
-        "You want another task's approvals; they are not visible.",
-        "You want the command's own result; retry it with the same requestId or read its receipt."
-      ],
-      "effects": [
-        "observation"
-      ],
-      "requiredCapabilities": [
-        "approval.request"
-      ],
-      "resources": [
-        {
-          "resource": "approval",
-          "selector": "approvalId of the calling task, or any approval for the operator"
-        }
-      ],
-      "preconditions": [
-        "the approval belongs to the calling task, or the caller is the operator outside a task"
-      ],
-      "approval": "none; reading an approval grants nothing",
-      "idempotency": "repeatable observation; any fresh requestId is accepted",
-      "recovery": "On not_found, check the approvalId from the awaiting_approval result.",
-      "completionSignals": [
-        "data.state is released, approved, denied, expired, stale, revoked or cancelled"
-      ],
-      "artifactPolicy": "None; the approval record is the evidence.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "approvalId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "approvalId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "approvalId": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "operation",
-              "scope"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "released",
-              "approved",
-              "denied",
-              "expired",
-              "stale",
-              "revoked",
-              "cancelled"
-            ]
-          },
-          "version": {
-            "type": "integer"
-          },
-          "taskId": {
-            "type": "string"
-          },
-          "projectId": {
-            "type": "string"
-          },
-          "commandId": {
-            "type": "string"
-          },
-          "contractVersion": {
-            "type": "integer"
-          },
-          "requestId": {
-            "type": "string"
-          },
-          "effects": {
-            "type": "array"
-          },
-          "resources": {
-            "type": "array"
-          },
-          "arguments": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "capabilitiesDelta": {
-            "type": "array"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "grantVersion": {
-            "type": "integer"
-          },
-          "expiresAt": {
-            "type": "string"
-          },
-          "createdAt": {
-            "type": "string"
-          },
-          "decision": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "outcome": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "conversationId": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "errors": [
-        {
-          "code": "not_found",
-          "when": "no approval visible to the caller has this ID"
-        }
-      ],
-      "examples": [
-        {
-          "description": "Check a launch approval",
-          "arguments": {
-            "approvalId": "apr_0123456789abcdef0123456789abcdef"
-          }
-        }
-      ]
-    },
-    {
-      "contractVersion": 1,
-      "declared": "delivered",
-      "audience": "operator",
-      "backend": null,
-      "followUps": [
-        "approval.get"
-      ],
-      "id": "approval.resolve",
-      "scope": "approval",
-      "purpose": "The operator approves, denies or revokes one approval at an exact version. Approving revalidates the payload, grant version and resources, then releases the operation once through normal admission or applies exactly the displayed capability delta.",
-      "fits": [
-        "Approve or deny a pending command shown in the Decisions panel.",
-        "Withdraw an approval whose work must stop."
-      ],
-      "doesNotFit": [
-        "A task wants to approve its own request; tasks and agents cannot resolve.",
-        "You want to change a grant beyond the displayed delta; admit a new task instead."
-      ],
-      "effects": [
-        "administration"
-      ],
-      "requiredCapabilities": [
-        "approval.resolve"
-      ],
-      "resources": [
-        {
-          "resource": "approval",
-          "selector": "approvalId of any task"
-        }
-      ],
-      "preconditions": [
-        "the caller is the signed operator outside any task",
-        "expectedVersion equals the approval's version",
-        "approve and deny need a pending approval; revoke needs a released or approved one"
-      ],
-      "approval": "this command is the operator decision; it is never available to tasks, agents or JEV candidates",
-      "idempotency": "same requestId replays the recorded resolution; the operation is released at most once",
-      "recovery": "On approval_stale, read approval.get: the request changed, expired or was resolved, and a changed operation needs a new request.",
-      "completionSignals": [
-        "data.state released with data.release holding the invocation and execution",
-        "data.state approved with the widened grant",
-        "data.state denied or revoked"
-      ],
-      "artifactPolicy": "The decision, its actor and time, and the release receipt are kept on the approval record.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "approvalId": {
-            "type": "string"
-          },
-          "expectedVersion": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "decision": {
-            "type": "string",
-            "enum": [
-              "approve",
-              "deny",
-              "revoke"
-            ]
-          }
-        },
-        "required": [
-          "approvalId",
-          "expectedVersion",
-          "decision"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "approvalId": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "operation",
-              "scope"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "released",
-              "approved",
-              "denied",
-              "expired",
-              "stale",
-              "revoked",
-              "cancelled"
-            ]
-          },
-          "version": {
-            "type": "integer"
-          },
-          "taskId": {
-            "type": "string"
-          },
-          "projectId": {
-            "type": "string"
-          },
-          "commandId": {
-            "type": "string"
-          },
-          "contractVersion": {
-            "type": "integer"
-          },
-          "requestId": {
-            "type": "string"
-          },
-          "effects": {
-            "type": "array"
-          },
-          "resources": {
-            "type": "array"
-          },
-          "arguments": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "capabilitiesDelta": {
-            "type": "array"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "grantVersion": {
-            "type": "integer"
-          },
-          "expiresAt": {
-            "type": "string"
-          },
-          "createdAt": {
-            "type": "string"
-          },
-          "decision": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "outcome": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "release": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "grant": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "decidedAt": {
-            "type": "string"
-          },
-          "conversationId": {
-            "type": "string"
-          },
-          "replayed": {
-            "type": "boolean"
-          },
-          "stop": {
-            "type": [
-              "object",
-              "null"
-            ]
-          }
-        },
-        "additionalProperties": false
-      },
-      "errors": [
-        {
-          "code": "approval_stale",
-          "when": "the version differs, the approval is no longer open, or its payload, grant or resources changed since it was requested"
-        },
-        {
-          "code": "not_found",
-          "when": "no approval has this ID"
-        },
-        {
-          "code": "invalid_arguments",
-          "when": "decision is not approve, deny or revoke"
-        }
-      ],
-      "examples": [
-        {
-          "description": "Approve a pending launch",
-          "arguments": {
-            "approvalId": "apr_0123456789abcdef0123456789abcdef",
-            "expectedVersion": 1,
-            "decision": "approve"
-          }
-        }
-      ]
-    },
-    {
-      "contractVersion": 1,
-      "declared": "delivered",
-      "audience": "task",
-      "backend": null,
       "followUps": [],
       "id": "machine.status",
       "scope": "machine",
@@ -5454,7 +6204,7 @@
       "preconditions": [
         "the caller is an authenticated operator or an agent run"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation; any fresh requestId reads current state",
       "recovery": "A target in state unreadable needs Full Disk Access for RushDino; partial means the walk hit its time bound and sizeBytes is a lower bound.",
       "completionSignals": [
@@ -5698,7 +6448,7 @@
         "the caller is the authenticated operator",
         "the target folder is a real folder, not a symbolic link"
       ],
-      "approval": "operator only",
+      "authority": "operator only",
       "idempotency": "repeatable; cleaning an empty or missing folder frees nothing",
       "recovery": "failedEntries counts entries that could not be removed, usually because an app holds them or Full Disk Access is missing; quit the app and retry.",
       "completionSignals": [
@@ -5815,7 +6565,7 @@
       "preconditions": [
         "the caller is an authenticated operator or an agent run"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation of the last finished scan",
       "recovery": "On not_found the folder was absent or grouped in the last scan; list its parent. Sizes are from scan.finishedAt.",
       "completionSignals": [
@@ -5976,7 +6726,7 @@
       "preconditions": [
         "the caller is the authenticated operator"
       ],
-      "approval": "operator only",
+      "authority": "operator only",
       "idempotency": "joins a running walk; after it finishes a new request starts a fresh walk",
       "recovery": "Folders macOS denies are counted in unreadable; grant RushDino Full Disk Access and rescan.",
       "completionSignals": [

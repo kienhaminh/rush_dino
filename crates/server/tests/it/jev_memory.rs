@@ -67,20 +67,17 @@ async fn judge(
             json!({"model": "jev-latest", "answers": {}, "usage": {"input_tokens": 1, "output_tokens": 1}}),
         );
     }
+    // The stub's choice is scripted: it picks memory/fact candidates mentioning
+    // `CHOSEN_MARKER`.
+    // Whether Jev judges relevance well belongs in real-model evals.
     let questions = request["questions"].as_object().expect("questions");
     let mut answers = serde_json::Map::new();
     for (index, _) in candidates.iter().enumerate() {
         let key = format!("candidate_{index}");
         assert_eq!(questions[&key]["type"], "noul");
-        let probability = if candidates[index]
-            .as_str()
-            .expect("candidate text")
-            .contains("Neovim")
-        {
-            0.94
-        } else {
-            0.06
-        };
+        let candidate = candidates[index].as_str().expect("candidate text");
+        let chosen = candidate.contains(CHOSEN_MARKER);
+        let probability = if chosen { 0.94 } else { 0.06 };
         answers.insert(key, json!({"type": "noul", "noul": probability}));
     }
     Json(
@@ -88,8 +85,11 @@ async fn judge(
     )
 }
 
+/// Text the Jev stub picks out of memory and fact candidates.
+const CHOSEN_MARKER: &str = "Neovim";
+
 #[tokio::test]
-async fn jev_selects_relevant_memory_and_facts_without_embeddings() {
+async fn memory_and_fact_candidates_reach_jev_and_its_chosen_ones_are_returned() {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind Jev stub");
@@ -124,9 +124,12 @@ async fn jev_selects_relevant_memory_and_facts_without_embeddings() {
         .expect("selected memory");
 
     assert_eq!(selected.len(), 1);
-    assert!(selected[0].content.contains("Neovim"));
+    assert!(selected[0].content.contains(CHOSEN_MARKER));
     assert_eq!(selected[0].path, "MEMORY.md");
-    assert!(jev.rank("test", &["MALFORMED".to_owned()]).await.is_err());
+    assert!(
+        jev.rank("test", &["MALFORMED".to_owned()]).await.is_err(),
+        "a Jev answer missing candidate keys must be an error"
+    );
 
     std::fs::write(home.path().join("MEMORY.md"), "The user likes green tea.")
         .expect("replace main memory");
@@ -147,7 +150,11 @@ async fn jev_selects_relevant_memory_and_facts_without_embeddings() {
         .select_relevant(&jev, "Which editor does the user prefer?", 4)
         .await
         .expect("old note selection");
-    assert_eq!(old_note.len(), 1);
+    assert_eq!(
+        old_note.len(),
+        1,
+        "an old daily note must still reach Jev behind 31 newer ones"
+    );
     assert_eq!(old_note[0].path, "memory/daily/2020-01-01.md");
 
     let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
@@ -204,8 +211,12 @@ async fn jev_selects_relevant_memory_and_facts_without_embeddings() {
         )
         .await
         .expect("selected facts");
-    assert_eq!(facts.len(), 1);
-    assert!(facts[0].contains("Neovim"));
+    assert_eq!(
+        facts.len(),
+        1,
+        "65 high-confidence distractor facts must not crowd the chosen fact out of the candidates"
+    );
+    assert!(facts[0].contains(CHOSEN_MARKER));
     let skipped = graph
         .ingest_text(
             "conversation_message",
@@ -228,10 +239,9 @@ async fn typesafe_credential_is_persisted_and_redacted() {
         name: "Offline Ollama".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
-    let app = support::create_test_app(home.path(), vec![profile]).await;
+    let app = support::create_test_app(home.path(), vec![profile], "llama3.2").await;
 
     let response = app
         .clone()
@@ -306,12 +316,15 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
         name: "Offline Ollama".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
         base_url: Some(provider_url),
     };
     let config = AppConfig {
-        default_profile_id: Some(profile.id.clone()),
         profiles: vec![profile],
+        chat_model_choice: Some(support::chat_on("offline-ollama", "llama3.2")),
+        agent: rushdino_common::config::AgentSection {
+            jev: true,
+            ..Default::default()
+        },
         ..AppConfig::default()
     };
     let credentials = CredentialsConfig {

@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::conversation_mapper::{map_conversation, map_message, role_to_str};
 use rushdino_common::{
-    models::{Conversation, ConversationKind, Message, Role, ToolCall},
+    models::{Conversation, ConversationKind, Message, ToolCall},
     AppError, Result,
 };
 
@@ -23,6 +23,7 @@ struct ConversationIdentity<'a> {
     owner_id: &'a str,
     source: &'a str,
     kind: ConversationKind,
+    background_kind: Option<&'a str>,
 }
 
 pub struct ConversationManager {
@@ -30,6 +31,9 @@ pub struct ConversationManager {
 }
 
 impl ConversationManager {
+    pub(crate) fn pool(&self) -> Arc<SqlitePool> {
+        self.pool.clone()
+    }
     pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self { pool }
     }
@@ -52,6 +56,7 @@ impl ConversationManager {
                 owner_id: "local",
                 source: "agent",
                 kind: ConversationKind::Agent,
+                background_kind: None,
             },
         )
         .await
@@ -71,6 +76,26 @@ impl ConversationManager {
                 owner_id,
                 source,
                 kind: ConversationKind::User,
+                background_kind: None,
+            },
+        )
+        .await
+    }
+
+    /// The conversation of a general UI action, which keeps its kind of action.
+    pub async fn create_background_conversation(
+        &self,
+        title: &str,
+        background_kind: &str,
+    ) -> Result<Conversation> {
+        self.create_conversation_record(
+            &Uuid::new_v4().to_string(),
+            title,
+            ConversationIdentity {
+                owner_id: rushdino_common::models::LOCAL_CONVERSATION_OWNER_ID,
+                source: "background",
+                kind: ConversationKind::User,
+                background_kind: Some(background_kind),
             },
         )
         .await
@@ -85,8 +110,8 @@ impl ConversationManager {
         let now = Utc::now().to_rfc3339();
         sqlx::query(
             "INSERT OR IGNORE INTO conversations \
-             (id, title, created_at, updated_at, archived_at, kind, owner_id, source) \
-             VALUES (?1, ?2, ?3, ?3, NULL, ?4, ?5, ?6)",
+             (id, title, created_at, updated_at, archived_at, kind, owner_id, source, background_kind) \
+             VALUES (?1, ?2, ?3, ?3, NULL, ?4, ?5, ?6, ?7)",
         )
         .bind(id)
         .bind(title)
@@ -94,6 +119,7 @@ impl ConversationManager {
         .bind(identity.kind.as_str())
         .bind(identity.owner_id)
         .bind(identity.source)
+        .bind(identity.background_kind)
         .execute(self.pool.as_ref())
         .await?;
         let conversation = self.get_conversation(id).await?;
@@ -114,33 +140,19 @@ impl ConversationManager {
         source: &str,
         title: &str,
     ) -> Result<Conversation> {
+        if owner_id == rushdino_common::models::LOCAL_CONVERSATION_OWNER_ID && source == "desktop" {
+            return self
+                .create_user_conversation_with_id(
+                    rushdino_common::models::DESKTOP_CONVERSATION_ID,
+                    "Main",
+                    owner_id,
+                    source,
+                )
+                .await;
+        }
         let id = Uuid::new_v4().to_string();
         self.create_user_conversation_with_id(&id, title, owner_id, source)
             .await
-    }
-
-    /// A user conversation bound to `project_id`; the binding never changes.
-    pub async fn create_project_conversation(
-        &self,
-        owner_id: &str,
-        project_id: &str,
-        title: &str,
-    ) -> Result<Conversation> {
-        let id = Uuid::new_v4().to_string();
-        let now = Utc::now().to_rfc3339();
-        sqlx::query(
-            "INSERT INTO conversations \
-             (id, title, created_at, updated_at, kind, owner_id, source, project_id) \
-             VALUES (?1, ?2, ?3, ?3, 'user', ?4, 'desktop', ?5)",
-        )
-        .bind(&id)
-        .bind(title)
-        .bind(now)
-        .bind(owner_id)
-        .bind(project_id)
-        .execute(self.pool.as_ref())
-        .await?;
-        self.get_conversation(&id).await
     }
 
     pub async fn list_project_conversations(
@@ -160,16 +172,6 @@ impl ConversationManager {
         rows.into_iter().map(map_conversation).collect()
     }
 
-    /// Read history only after the conversation has been explicitly created.
-    pub async fn ensure_conversation(
-        &self,
-        id: &str,
-        _title: &str,
-    ) -> Result<Vec<rushdino_common::models::Message>> {
-        self.get_conversation(id).await?;
-        self.get_messages(id).await
-    }
-
     /// History sent to `model` for the next turn. A model switch restarts the
     /// context at the last `SWITCH_CONTEXT_EXCHANGES` user turns; compaction
     /// restarts it at the kept messages behind a summary. The full transcript
@@ -185,16 +187,21 @@ impl ConversationManager {
         let previous_model: Option<String> = row.get("context_model");
         let mut start_id: Option<String> = row.get("context_start_id");
         let mut summary: Option<String> = row.get("context_summary");
-        let mut messages = self.get_messages(id).await?;
-
         if previous_model.as_deref() != Some(model) {
+            let mut tx = self.pool.begin().await?;
             if previous_model.is_some() {
-                start_id = messages
-                    .iter()
-                    .filter(|m| m.role == Role::User)
-                    .rev()
-                    .nth(SWITCH_CONTEXT_EXCHANGES - 1)
-                    .map(|m| m.id.clone());
+                sqlx::query("DELETE FROM conversation_epochs WHERE conversation_id = ?")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                start_id = sqlx::query_scalar(
+                    "SELECT id FROM messages WHERE conversation_id = ?1 AND role = 'user' \
+                     ORDER BY created_at DESC LIMIT 1 OFFSET ?2",
+                )
+                .bind(id)
+                .bind((SWITCH_CONTEXT_EXCHANGES - 1) as i64)
+                .fetch_optional(&mut *tx)
+                .await?;
                 summary = None;
             }
             sqlx::query(
@@ -204,35 +211,29 @@ impl ConversationManager {
             .bind(&start_id)
             .bind(&summary)
             .bind(id)
-            .execute(self.pool.as_ref())
+            .execute(&mut *tx)
             .await?;
+            tx.commit().await?;
         }
 
-        let Some(start) =
-            start_id.and_then(|start_id| messages.iter().position(|m| m.id == start_id))
-        else {
-            return Ok(messages);
+        let mut messages = match start_id.as_deref() {
+            Some(start) => match self.messages_from(id, start).await? {
+                Some(tail) => {
+                    let mut context: Vec<Message> = summary
+                        .as_deref()
+                        .map(|summary| crate::compaction::summary_pair(summary).to_vec())
+                        .unwrap_or_default();
+                    context.extend(tail);
+                    context
+                }
+                None => self.get_messages(id).await?,
+            },
+            None => self.get_messages(id).await?,
         };
-        let mut context: Vec<Message> = summary
-            .as_deref()
-            .map(|summary| crate::compaction::summary_pair(summary).to_vec())
-            .unwrap_or_default();
-        context.extend(messages.split_off(start));
-        Ok(context)
-    }
-
-    /// Records compaction: later turns send `summary`, then the history from
-    /// `start_id` on.
-    pub async fn compact_context(&self, id: &str, summary: &str, start_id: &str) -> Result<()> {
-        sqlx::query(
-            "UPDATE conversations SET context_start_id = ?1, context_summary = ?2 WHERE id = ?3",
-        )
-        .bind(start_id)
-        .bind(summary)
-        .bind(id)
-        .execute(self.pool.as_ref())
-        .await?;
-        Ok(())
+        if id == rushdino_common::models::DESKTOP_CONVERSATION_ID {
+            messages = crate::context::completed_tool_history(&messages);
+        }
+        Ok(messages)
     }
 
     pub async fn list_conversations(&self) -> Result<Vec<Conversation>> {
@@ -301,7 +302,7 @@ impl ConversationManager {
 
         let archived_at = row
             .try_get::<Option<String>, _>("archived_at")?
-            .map(|value| crate::conversation_mapper::parse_ts(value.as_str()))
+            .map(|value| rushdino_common::time::parse_rfc3339(value.as_str()))
             .transpose()?;
         let conversation = map_conversation(row)?;
 
@@ -312,15 +313,15 @@ impl ConversationManager {
     }
 
     pub async fn delete_conversation(&self, id: &str) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
-        let has_durable_plan: bool =
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let has_durable_workflow: bool =
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE conversation_id = ?1)")
                 .bind(id)
                 .fetch_one(&mut *tx)
                 .await?;
-        if has_durable_plan {
+        if has_durable_workflow {
             return Err(AppError::Validation(
-                "conversation cannot be deleted because durable Plan references it".to_owned(),
+                "conversation cannot be deleted because durable Workflow references it".to_owned(),
             ));
         }
 
@@ -335,31 +336,14 @@ impl ConversationManager {
         Ok(())
     }
 
-    /// Delete specific messages by ID from a conversation. Used to persist compaction: when the
-    /// react loop compacts old messages into a summary, the original rows are removed here.
-    pub async fn delete_messages_by_ids(
-        &self,
-        conversation_id: &str,
-        ids: &[String],
-    ) -> Result<()> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-        let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        let sql =
-            format!("DELETE FROM messages WHERE conversation_id = ? AND id IN ({placeholders})");
-        let mut q = sqlx::query(&sql).bind(conversation_id);
-        for id in ids {
-            q = q.bind(id.as_str());
-        }
-        q.execute(self.pool.as_ref()).await?;
-        Ok(())
-    }
-
     pub async fn reset_conversation(&self, id: &str) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let updated = Utc::now().to_rfc3339();
         sqlx::query("DELETE FROM messages WHERE conversation_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM conversation_epochs WHERE conversation_id = ?")
             .bind(id)
             .execute(&mut *tx)
             .await?;
@@ -392,51 +376,115 @@ impl ConversationManager {
     }
 
     pub async fn save_message(&self, conversation_id: &str, message: &Message) -> Result<()> {
+        // FTS preparation may read shadow tables before the first message write.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        self.insert_message(&mut tx, conversation_id, message, false)
+            .await?;
+        sqlx::query("UPDATE conversations SET updated_at = ?1 WHERE id = ?2")
+            .bind(Utc::now().to_rfc3339())
+            .bind(conversation_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn insert_message(
+        &self,
+        connection: &mut SqliteConnection,
+        conversation_id: &str,
+        message: &Message,
+        skip_existing: bool,
+    ) -> Result<bool> {
         let tool_calls = message
             .tool_calls
             .as_ref()
             .map(serde_json::to_string)
             .transpose()
             .map_err(|e| AppError::Validation(format!("invalid tool_calls JSON: {e}")))?;
-        let rich_content = message
-            .rich_content
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(|e| AppError::Validation(format!("invalid rich_content JSON: {e}")))?;
+        let (rich_content, rich_content_encoding) =
+            crate::conversation_storage::encode_rich_content(
+                &message.content,
+                message.rich_content.as_ref(),
+            )?;
 
-        sqlx::query(
-            "INSERT INTO messages (id, conversation_id, role, content, tool_calls, rich_content, thinking, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        )
-        .bind(&message.id)
-        .bind(conversation_id)
-        .bind(role_to_str(&message.role))
-        .bind(&message.content)
-        .bind(tool_calls)
-        .bind(rich_content)
-        .bind(&message.thinking)
-        .bind(message.created_at.to_rfc3339())
-        .execute(self.pool.as_ref())
-        .await?;
-
-        sqlx::query("UPDATE conversations SET updated_at = ?1 WHERE id = ?2")
-            .bind(Utc::now().to_rfc3339())
+        let sql = if skip_existing {
+            "INSERT INTO messages (id, conversation_id, role, content, tool_calls, rich_content, thinking, created_at, rich_content_encoding) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id=?1 AND conversation_id=?2)"
+        } else {
+            "INSERT INTO messages (id, conversation_id, role, content, tool_calls, rich_content, thinking, created_at, rich_content_encoding) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+        };
+        let result = sqlx::query(sql)
+            .bind(&message.id)
             .bind(conversation_id)
-            .execute(self.pool.as_ref())
+            .bind(role_to_str(&message.role))
+            .bind(&message.content)
+            .bind(tool_calls)
+            .bind(rich_content)
+            .bind(&message.thinking)
+            .bind(message.created_at.to_rfc3339())
+            .bind(rich_content_encoding)
+            .execute(connection)
             .await?;
+        Ok(result.rows_affected() != 0)
+    }
 
-        Ok(())
+    /// Messages from `start` onward, or `None` when `start` is not in the conversation.
+    async fn messages_from(
+        &self,
+        conversation_id: &str,
+        start: &str,
+    ) -> Result<Option<Vec<Message>>> {
+        let rows = sqlx::query(
+            "SELECT id, role, content, tool_calls, rich_content, rich_content_encoding, thinking, created_at \
+             FROM messages WHERE conversation_id = ?1 AND created_at >= \
+             (SELECT created_at FROM messages WHERE id = ?2 AND conversation_id = ?1) \
+             ORDER BY created_at ASC",
+        )
+        .bind(conversation_id)
+        .bind(start)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        let mut messages = rows
+            .into_iter()
+            .map(map_message)
+            .collect::<Result<Vec<_>>>()?;
+        Ok(messages
+            .iter()
+            .position(|message| message.id == start)
+            .map(|at| messages.split_off(at)))
     }
 
     pub async fn get_messages(&self, conversation_id: &str) -> Result<Vec<Message>> {
         let rows = sqlx::query(
-            "SELECT id, role, content, tool_calls, rich_content, thinking, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at ASC",
+            "SELECT id, role, content, tool_calls, rich_content, rich_content_encoding, thinking, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at ASC",
         )
         .bind(conversation_id)
         .fetch_all(self.pool.as_ref())
         .await?;
 
         rows.into_iter().map(map_message).collect()
+    }
+
+    /// Read one operator message without loading the whole transcript.
+    pub async fn get_owned_message(
+        &self,
+        owner_id: &str,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Result<Message> {
+        let row = sqlx::query(
+            "SELECT m.id, m.role, m.content, m.tool_calls, m.rich_content, \
+             m.rich_content_encoding, m.thinking, m.created_at FROM messages m \
+             JOIN conversations c ON c.id=m.conversation_id \
+             WHERE m.id=? AND c.id=? AND c.owner_id=? AND c.kind='user'",
+        )
+        .bind(message_id)
+        .bind(conversation_id)
+        .bind(owner_id)
+        .fetch_optional(self.pool.as_ref())
+        .await?
+        .ok_or_else(|| AppError::NotFound("message not found".into()))?;
+        map_message(row)
     }
 
     pub async fn save_tool_log(
@@ -476,6 +524,74 @@ mod tests {
     use rushdino_common::models::{Message, Role};
 
     use super::*;
+
+    #[tokio::test]
+    async fn context_starts_at_its_cursor_and_a_model_switch_keeps_eight_user_turns() {
+        let manager = setup_manager().await;
+        let conversation = manager
+            .create_conversation_with_id("conv-context", "Context")
+            .await
+            .expect("create conversation");
+        let start = chrono::Utc::now() - chrono::Duration::seconds(100);
+        for turn in 0..12 {
+            for (offset, role) in [(0, Role::User), (1, Role::Assistant)] {
+                let mut message =
+                    Message::new(format!("m{turn:02}-{offset}"), role, format!("turn {turn}"));
+                message.created_at = start + chrono::Duration::seconds(turn * 2 + offset);
+                manager
+                    .save_message(&conversation.id, &message)
+                    .await
+                    .expect("save");
+            }
+        }
+        let ids = |messages: &[Message]| -> Vec<String> {
+            messages.iter().map(|m| m.id.clone()).collect()
+        };
+
+        // First use binds the model and returns everything.
+        let all = manager
+            .context_messages(&conversation.id, "p/a")
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 24);
+
+        // A cursor and summary from compaction: summary pair, then the cursor onward.
+        sqlx::query("UPDATE conversations SET context_start_id='m10-0', context_summary='earlier' WHERE id=?")
+            .bind(&conversation.id)
+            .execute(manager.pool.as_ref())
+            .await
+            .unwrap();
+        let compacted = manager
+            .context_messages(&conversation.id, "p/a")
+            .await
+            .unwrap();
+        assert_eq!(compacted.len(), 2 + 4);
+        assert!(compacted[0].content.contains("earlier"));
+        assert_eq!(ids(&compacted[2..]), ["m10-0", "m10-1", "m11-0", "m11-1"]);
+
+        // A missing cursor message falls back to the whole history without the summary.
+        sqlx::query("UPDATE conversations SET context_start_id='gone' WHERE id=?")
+            .bind(&conversation.id)
+            .execute(manager.pool.as_ref())
+            .await
+            .unwrap();
+        assert_eq!(
+            manager
+                .context_messages(&conversation.id, "p/a")
+                .await
+                .unwrap()
+                .len(),
+            24
+        );
+
+        // Switching models keeps the last eight user turns and drops the summary.
+        let switched = manager
+            .context_messages(&conversation.id, "p/b")
+            .await
+            .unwrap();
+        assert_eq!(switched.first().unwrap().id, "m04-0");
+        assert_eq!(switched.len(), 16);
+    }
 
     async fn setup_manager() -> ConversationManager {
         let pool = SqlitePool::connect(":memory:").await.expect("memory db");
@@ -557,20 +673,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ensure_conversation_does_not_classify_arbitrary_ids() {
-        let manager = setup_manager().await;
-        assert!(manager
-            .ensure_conversation("arbitrary-id", "Untrusted")
-            .await
-            .is_err());
-        assert!(manager.get_conversation("arbitrary-id").await.is_err());
-    }
-
-    #[tokio::test]
-    async fn delete_conversation_preserves_provenance_referenced_by_durable_plans() {
+    async fn delete_conversation_preserves_provenance_referenced_by_durable_workflows() {
         let manager = setup_manager().await;
         let conversation = manager
-            .create_user_conversation_with_id("work-source", "Plan source", "local", "desktop")
+            .create_user_conversation_with_id("work-source", "Workflow source", "local", "desktop")
             .await
             .expect("create source conversation");
         sqlx::query(

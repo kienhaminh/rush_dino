@@ -6,6 +6,8 @@ import RushDinoCore
 enum Selection: Hashable {
     case workspace(Destination)
     case conversation(String)
+    case telegramChannel
+    case telegramConversation(String)
     case project(String)
     case settings
 }
@@ -25,32 +27,64 @@ final class AppStore {
     var provider: String?
     var error: String?
     var booted = false
+    var bootStep: BootStep = .server {
+        didSet { bootStepStartedAt = Date() }
+    }
+    private(set) var bootStepStartedAt = Date()
+    var bootFailure: String?
+    /// The launch splash covers the window until boot finishes.
+    var launching = true
+    var dictationController = DictationController()
 
     var selection: Selection? = .workspace(.chat) {
         didSet {
+            if oldValue != selection { dictationController.cancel() }
             if case .project(let id) = selection {
                 if selectedProjectID != id {
                     selectedProjectID = id
                     projectDetail = nil
-                    projectPlans = []
+                    projectWorkflows = []
                 }
             } else if oldValue != selection {
                 selectedProjectID = nil
             }
         }
     }
+    /// Where the Settings sidebar's Back button returns to.
+    var selectionBeforeSettings: Selection?
+    var settingsSection: SettingsSection = .general
     var sidebarVisible = true
     var searchVisible = false
     static let defaultDesktopConversationID = ConversationSelection.desktopDefaultID
-    /// The desktop has one chat; other threads open only via deep links
-    /// (e.g. a plan's source), so every launch starts on the desktop chat.
+    static let executionOfflineMessage = "Connect a provider to start"
+    /// The desktop has one writable chat; source histories open separately.
     private(set) var selectedConversationID = AppStore.defaultDesktopConversationID
     var conversations: [ConversationSummary] = []
     var conversationActivityCount: [String: Int] = [:]
     /// Only the selected conversation's transcript is projected into the chat.
     var messages: [ChatMessage] = []
+    var historyLoading = false
 
-    var composerText = ""
+    var composerText = "" {
+        didSet {
+            if oldValue != composerText {
+                if composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    editedComposerProjectID = nil
+                }
+                if pendingComposerProjectPrompt != composerText {
+                    pendingComposerProjectID = nil
+                    pendingComposerProjectPrompt = nil
+                }
+            }
+            if oldValue != composerText, !applyingDictationDraft, dictationController.isActive {
+                dictationController.cancel()
+            }
+        }
+    }
+    @ObservationIgnored var pendingComposerProjectID: String?
+    @ObservationIgnored var pendingComposerProjectPrompt: String?
+    @ObservationIgnored var editedComposerProjectID: String?
+    @ObservationIgnored private var applyingDictationDraft = false
     var isSending = false
     var streamingMessageId: String?
     /// Run id of this window's in-flight turn, once the server accepts it.
@@ -64,45 +98,82 @@ final class AppStore {
     /// Drives the "New Chat" confirmation, from the toolbar or ⌘N.
     var confirmingNewChat = false
     var chatBusy = false
-    /// Server-wide pending approvals, shown in the Decisions panel.
-    var approvalQueue: [ApprovalQueueItem] = []
-    var commandApprovals: [CommandApproval] = []
-    var decisionsVisible = true
-    @ObservationIgnored var decisionsPollingTask: Task<Void, Never>?
+    var dinoPanelVisible = true
+    @ObservationIgnored var questionPollingTask: Task<Void, Never>?
 
-    var pendingApprovals: [PendingApproval] = []
     var pendingInputRequests: [InputRequest] = []
+    /// Questions answered or skipped this session, kept in the transcript as one line each.
+    var answeredQuestions: [AnsweredQuestion] = []
+    /// Input requests advertised by the server-wide decisions queue.
+    var inputRequestQueue: [InputRequest] = []
     var latestMetrics: ConversationMetrics?
     /// Loaded JSON payloads keyed by destination.
     var resources: [Destination: JSONValue] = [:]
     /// Uncommitted Brain edits survive navigation between workspace sections.
     var brainDrafts: [String: String] = [:]
+    /// Dino's own files, listed in the settings panel.
+    var dinoFiles: [DinoFile] = []
+    /// The file open in the view-or-edit sheet.
+    var dinoFileTarget: DinoFile.Kind?
+    var skills: [SkillRecord] = []
+    var skillsLoaded = false
+    var skillsError: String?
     var settings: SettingsData?
     /// A settings mutation is in flight; controls are disabled meanwhile.
     var settingsBusy = false
     var settingsError: String?
-    /// Detected coding-agent CLIs; nil until the first detection finishes.
-    var codingAgents: [CodingAgent]?
+    var epochRetentionReport: EpochRetentionReport?
+    var epochRetentionBusy = false
+    var epochRetentionCleanupRunning = false
+    var epochRetentionStale = true
+    var epochRetentionError: String?
+    var epochRetentionMessage: String?
+    @ObservationIgnored var epochRetentionRefreshQueued = false
 
     /// Model profiles for the chat picker, loaded at boot and after every
     /// settings mutation (credentials decide which profiles exist).
     var profiles: [ProviderProfileSummary] = []
-    var defaultProfileID: String?
+    var chatModelChoice: ProviderModelChoice?
+    @ObservationIgnored var chatModelChoiceWasPicked = false
     /// Available models per profile id, for the chat picker menu.
     var availableModels: [String: [AvailableModel]] = [:]
     var profilesLoading = false
-    /// A profile switch is in flight; the picker is disabled meanwhile.
-    var profileSwitchPending = false
+    /// A chat-wide preference update is being saved to the server.
+    var chatPreferencePending = false
+    var modelSelection: String = "manual"
+    var chatModelModeOverride: String?
+    var isAutoModel: Bool { (chatModelModeOverride ?? modelSelection) == "auto" }
+    var chatReady: Bool?
+    var needsProviderConnection: Bool {
+        chatReady == false || (!profilesLoading && profiles.isEmpty)
+    }
+    var canSendChat: Bool {
+        booted && !profilesLoading && !chatPreferencePending && !needsProviderConnection
+            && chatReady != false && chatModelChoice != nil
+    }
+    /// Whether shell commands run in the Seatbelt sandbox; nil until the server has answered.
+    var shellSandbox: Bool?
+    /// Whether a TypeSafe key is set; nil until the credentials have loaded.
+    var hasTypeSafeKey: Bool?
+    /// Auto routes through Jev, which needs the key; without it the default model runs.
+    var autoModelUnavailable: Bool { isAutoModel && hasTypeSafeKey == false }
+    var currentThinkingLevel: String = "medium"
 
-    var plans: [PlanSummary] = []
-    var selectedPlanID: String?
-    var planDetail: PlanDetail?
-    var planListLoading = false
-    var planDetailLoading = false
-    var planCommandPending = false
-    var planError: String?
+    var workflows: [WorkflowSummary] = []
+    var selectedWorkflowID: String?
+    var workflowDetail: WorkflowDetail?
+    var workflowListLoading = false
+    var workflowDetailLoading = false
+    var workflowCommandPending = false
+    var workflowError: String?
 
     var agents: [AgentSummary] = []
+    /// Lottie avatar file of each agent that has one, by agent id.
+    var agentAvatars: [String: Data] = [:]
+    /// Agents the server answered 404 for, so a reload does not ask again.
+    @ObservationIgnored var agentsWithoutAvatar: Set<String> = []
+    /// Agents with work running now; their avatars play.
+    var workingAgentIDs: Set<String> = []
     var selectedAgentID: String?
     var agentRuntime: AgentRuntime?
     var registeredTools: [RegisteredToolItem] = []
@@ -111,12 +182,34 @@ final class AppStore {
     var agentDetailLoading = false
     var agentCommandPending = false
     var agentError: String?
-    /// Right-side main-agent chat panel on every screen but Chat.
-    var agentChatVisible = true
+    /// The floating chat dock is grown into a conversation (it is a pill otherwise).
+    var agentChatVisible = false
+    /// The floating chat dock is shrunk to its round button.
+    var dockCollapsed = false
+    var dockWidth: CGFloat = 440
+    var dockHeight: CGFloat = 400
 
     /// Open trace panel; `nil` when closed.
     var traceTarget: TraceTarget?
     var taskActivityTarget: TaskActivityTarget?
+    var sourceConversation: SourceConversationTarget?
+    var backgroundRuns: [BackgroundRun] = []
+    var backgroundRunsLoading = false
+    var backgroundRunsError: String?
+    var backgroundActionError: String?
+    var showingBackgroundWork = false {
+        didSet {
+            guard oldValue != showingBackgroundWork else { return }
+            if showingBackgroundWork {
+                backgroundRunsPollingTask?.cancel()
+            } else {
+                startBackgroundRunsPollingIfNeeded()
+            }
+            if oldValue && !showingBackgroundWork { backgroundActionError = nil }
+        }
+    }
+    var selectedBackgroundRunID: String?
+    var stoppingBackgroundRunIDs: Set<String> = []
     /// Latest event cursor a socket notice reported per command task.
     var commandEventCursors: [String: Int] = [:]
     /// Bumped on each chat socket connect so open views re-read what they
@@ -138,13 +231,17 @@ final class AppStore {
     /// Paths trashed since the last scan; hidden until the next one.
     var trashedPaths: Set<String> = []
     @ObservationIgnored var diskScanPollingTask: Task<Void, Never>?
+    @ObservationIgnored var needsDiskRescan = false
     let tokenAnalytics = TokenAnalytics()
     let experiments = Experiments()
+    let studios = Studios()
 
     var projects: [ProjectSummary] = []
     var selectedProjectID: String?
     var projectDetail: ProjectDetail?
-    var projectPlans: [PlanSummary] = []
+    var projectWorkflows: [WorkflowSummary] = []
+    var projectSpecs: [String: [SpecSummary]] = [:]
+    var projectUploads: [String: [LibraryUpload]] = [:]
     var projectLoading = false
     var projectDetailLoading = false
     var projectCommandPending = false
@@ -153,30 +250,32 @@ final class AppStore {
 
     var killSwitch: KillSwitchState?
     var killSwitchPending = false
-    var limitsToday: LimitsToday?
     var cronJobs: [CronJob] = []
     /// Cron job or Agent id with a resume in flight.
     var resumingItemID: String?
-    var conversationEpochID: String?
-    var conversationPendingChanges = false
-    var epochRefreshPending = false
     @ObservationIgnored var autonomySnapshot: AutonomySnapshot?
     @ObservationIgnored var autonomyPollingTask: Task<Void, Never>?
     @ObservationIgnored let notifier = AutonomyNotifier()
 
-    @ObservationIgnored private var planListRequestID = UUID()
-    @ObservationIgnored private var planDetailRequestID = UUID()
+    @ObservationIgnored var workflowListRequestID = UUID()
+    @ObservationIgnored var workflowDetailRequestID = UUID()
     @ObservationIgnored var agentListRequestID = UUID()
     @ObservationIgnored var agentDetailRequestID = UUID()
     @ObservationIgnored var metricsRequestID = UUID()
     @ObservationIgnored var projectListRequestID = UUID()
     @ObservationIgnored var projectDetailRequestID = UUID()
+    @ObservationIgnored var profilesRequestID = UUID()
 
     @ObservationIgnored private var backend: BackendProcess?
-    @ObservationIgnored private(set) var api: APIClient?
-    @ObservationIgnored private var socket: ChatSocket?
+    @ObservationIgnored var api: APIClient?
+    @ObservationIgnored private(set) var socket: ChatSocket?
     @ObservationIgnored private var conversationSocketRequestID = UUID()
     @ObservationIgnored private var conversationListPollingTask: Task<Void, Never>?
+    @ObservationIgnored private var agentActivityPollingTask: Task<Void, Never>?
+    @ObservationIgnored var backgroundRunsRequestID = UUID()
+    @ObservationIgnored var backgroundRunsPollingTask: Task<Void, Never>?
+    @ObservationIgnored var backgroundRunsPollingGeneration = UUID()
+    @ObservationIgnored var backgroundRunsPollingEnabled = false
 
     var selectedConversation: ConversationSummary? {
         conversations.first { $0.id == selectedConversationID }
@@ -191,17 +290,29 @@ final class AppStore {
             self.backend = backend
             let api = APIClient(baseURL: backend.baseURL, secretHex: backend.secretHex)
             self.api = api
-            provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
+            backgroundRunsPollingEnabled = true
+            let health = try? await api.get("/healthz", as: HealthResponse.self)
+            provider = health?.provider
+            shellSandbox = health?.shellSandbox
+            if let health {
+                chatReady = health.chatReady ?? health.connectionRequired.map { !$0 }
+            }
             booted = true
+            bootStep = .conversations
             await reloadConversations()
+            bootStep = .projects
             await loadProjects()
+            await refreshBackgroundRuns()
+            bootStep = .profiles
             await loadProfiles()
+            bootStep = .history
             await reloadHistory()
 
+            bootStep = .chat
             let socketRequestID = UUID()
             conversationSocketRequestID = socketRequestID
             await connectChatSocket(conversationID: selectedConversationID, requestID: socketRequestID)
-            startDecisionsPolling()
+            startQuestionPolling()
             startAutonomyPolling()
             conversationListPollingTask = Task { [weak self] in
                 while !Task.isCancelled {
@@ -210,18 +321,39 @@ final class AppStore {
                     await self?.reloadConversations()
                 }
             }
+            agentActivityPollingTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    await self?.loadAgentActivity()
+                    do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+                }
+            }
+            bootStep = .ready
+            try? await Task.sleep(for: .milliseconds(300))
+            launching = false
         } catch {
-            self.error = error.localizedDescription
+            bootFailure = error.localizedDescription
         }
     }
 
+    func retryBoot() {
+        bootFailure = nil
+        bootStep = .server
+        Task { await boot() }
+    }
+
     func shutdown() {
+        dictationController.cancel()
+        backgroundRunsPollingEnabled = false
+        backgroundRunsPollingGeneration = UUID()
+        backgroundRunsPollingTask?.cancel()
+        backgroundRunsPollingTask = nil
         conversationListPollingTask?.cancel()
-        decisionsPollingTask?.cancel()
+        agentActivityPollingTask?.cancel()
+        questionPollingTask?.cancel()
         autonomyPollingTask?.cancel()
         conversationSocketRequestID = UUID()
-        planListRequestID = UUID()
-        planDetailRequestID = UUID()
+        workflowListRequestID = UUID()
+        workflowDetailRequestID = UUID()
         agentListRequestID = UUID()
         agentDetailRequestID = UUID()
         metricsRequestID = UUID()
@@ -234,45 +366,57 @@ final class AppStore {
     // MARK: UI actions
 
     /// Sends the composer text, or `text` when given (the composer is left alone).
-    func sendMessage(_ override: String? = nil) {
+    func sendMessage(_ override: String? = nil, projectID explicitProjectID: String? = nil) {
+        guard !dictationController.isActive else {
+            dictationController.cancel()
+            return
+        }
         let text = (override ?? composerText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isSending, !chatBusy, booted, let socket else { return }
+        guard canSendChat else { return }
         let conversationID = selectedConversationID
-        let projectID = selectedConversation?.projectID
-        if override == nil { composerText = "" }
+        let draftProjectID = override == nil
+            ? editedComposerProjectID
+                ?? (pendingComposerProjectPrompt == text ? pendingComposerProjectID : nil)
+            : nil
+        let projectID = explicitProjectID
+            ?? draftProjectID
+            ?? selectedConversation?.projectID
+        if override == nil {
+            composerText = ""
+            pendingComposerProjectID = nil
+            pendingComposerProjectPrompt = nil
+            editedComposerProjectID = nil
+        }
         error = nil
-        messages.append(ChatMessage(role: .user, content: text, createdAt: Date().ISO8601Format()))
+        messages.append(ChatMessage(
+            role: .user,
+            content: text,
+            createdAt: Date().ISO8601Format(),
+            projectId: projectID
+        ))
         let streaming = ChatMessage(role: .assistant, content: "")
         streamingMessageId = streaming.id
         messages.append(streaming)
         streamingStartedAt = Date()
         isSending = true
         localRunId = nil
+        let modelChoice = chatModelChoice
+        let model = isAutoModel ? nil : modelChoice?.model
 
         Task {
             do {
-                try await socket.sendChat(text, projectID: projectID)
+                try await socket.sendChat(
+                    text,
+                    thinkingMode: currentThinkingLevel,
+                    projectID: projectID,
+                    profileID: modelChoice?.profileID,
+                    model: model
+                )
             } catch {
                 guard selectedConversationID == conversationID else { return }
                 handle(.failure(error.localizedDescription))
             }
-        }
-    }
-
-    /// Sends `prompt` to the desktop chat: in the side panel on any screen but
-    /// Chat. If the socket never connects, the prompt stays in the composer.
-    func askInDesktopChat(_ prompt: String) {
-        selectConversation(id: Self.defaultDesktopConversationID, navigate: showsChat)
-        if !showsChat { agentChatVisible = true }
-        composerText = prompt
-        Task {
-            var attempts = 0
-            while socket == nil || chatBusy || isSending, attempts < 50 {
-                attempts += 1
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            guard selectedConversationID == Self.defaultDesktopConversationID, composerText == prompt else { return }
-            sendMessage()
         }
     }
 
@@ -282,16 +426,12 @@ final class AppStore {
             return
         }
         selection = .workspace(destination)
-        if destination == .plans {
-            Task { await loadPlans() }
+        if destination == .workflows {
+            Task { await loadWorkflows() }
             return
         }
         if destination == .agents {
             Task { await loadAgents() }
-            return
-        }
-        if destination == .metrics {
-            Task { await loadMetricsReport() }
             return
         }
         if destination == .machine {
@@ -299,7 +439,12 @@ final class AppStore {
             return
         }
         if destination == .automations { return }
+        if destination == .studios {
+            studios.close()
+            return
+        }
         if destination == .chat {
+            selectConversation(id: Self.defaultDesktopConversationID, navigate: false)
             if !isSending { Task { await reloadHistory() } }
             return
         }
@@ -317,8 +462,13 @@ final class AppStore {
     /// so the side panel carries the conversation.
     func selectConversation(id: String, navigate: Bool = true) {
         guard !id.isEmpty else { return }
+        if conversations.contains(where: { $0.id == id && $0.source == "telegram" }) {
+            selectTelegramConversation(id: id)
+            return
+        }
         conversationActivityCount[id] = nil
         let changed = id != selectedConversationID
+        if changed { dictationController.cancel() }
         selectedConversationID = id
         if navigate { selection = .conversation(id) }
         guard changed else { return }
@@ -333,14 +483,15 @@ final class AppStore {
         streamingStartedAt = nil
         historyStale = false
         composerText = ""
+        pendingComposerProjectID = nil
+        pendingComposerProjectPrompt = nil
+        editedComposerProjectID = nil
         error = nil
-        pendingApprovals = []
         pendingInputRequests = []
         stoppedMessageIDs = []
         messages = []
+        historyLoading = true
         latestMetrics = nil
-        conversationEpochID = nil
-        conversationPendingChanges = false
         Task {
             await reloadHistory(conversationID: id, requestID: requestID)
             guard selectedConversationID == id, conversationSocketRequestID == requestID else { return }
@@ -348,130 +499,34 @@ final class AppStore {
         }
     }
 
-    func openPlan(_ planID: String) {
-        let alreadySelected = selectedPlanID == planID
-        selection = .workspace(.plans)
-        selectedPlanID = planID
-        if !alreadySelected {
-            planDetail = nil
-        }
+    func selectTelegramConversation(id: String) {
+        guard conversations.contains(where: { $0.id == id && $0.source == "telegram" }) else { return }
+        conversationActivityCount[id] = nil
+        selection = .telegramConversation(id)
     }
 
-    func loadPlans() async {
-        guard let api else { return }
-        let requestID = UUID()
-        planListRequestID = requestID
-        planListLoading = plans.isEmpty
-        do {
-            let response = try await api.getPlans()
-            guard !Task.isCancelled, requestID == planListRequestID else { return }
-            plans = response.items
-            planListLoading = false
-            planError = nil
-        } catch {
-            guard !Task.isCancelled, requestID == planListRequestID else { return }
-            planListLoading = false
-            planError = "Plans could not be loaded. Check the connection and retry."
-        }
+    func applyDictationDraft(_ draft: String) {
+        applyingDictationDraft = true
+        composerText = draft
+        applyingDictationDraft = false
     }
 
-    func loadPlan(_ planID: String) async {
-        guard let api else { return }
-        let requestID = UUID()
-        planDetailRequestID = requestID
-        planDetailLoading = true
-        do {
-            let detail = try await api.getPlan(planID)
-            guard !Task.isCancelled,
-                  requestID == planDetailRequestID,
-                  selectedPlanID == planID,
-                  selection == .workspace(.plans) else { return }
-            planDetail = detail
-            planDetailLoading = false
-            planError = nil
-            if !plans.contains(where: { $0.planId == detail.planId }) {
-                plans.insert(detail.summary, at: 0)
-            } else {
-                plans = plans.map { $0.planId == detail.planId ? detail.summary : $0 }
-            }
-        } catch {
-            guard !Task.isCancelled,
-                  requestID == planDetailRequestID,
-                  selectedPlanID == planID,
-                  selection == .workspace(.plans) else { return }
-            planDetailLoading = false
-            planError = "This plan could not be loaded. Reload and try again."
-        }
-    }
-
-    @discardableResult
-    func sendPlanAction(
-        _ action: String,
-        planID: String? = nil,
-        expectedVersion: Int? = nil,
-        graph: PlanGraph? = nil
-    ) async -> Bool {
-        guard let api, let detail = planDetail,
-              detail.availableActions.contains(action), !planCommandPending else { return false }
-        let targetPlanID = planID ?? detail.planId
-        guard detail.planId == targetPlanID else { return false }
-        planCommandPending = true
-        planError = nil
-        do {
-            try await api.sendPlanCommand(
-                targetPlanID,
-                command: PlanCommandRequest(
-                    action: action,
-                    expectedVersion: expectedVersion ?? detail.planVersion,
-                    graph: graph
-                )
-            )
-            await loadPlans()
-            if case .workspace(.plans) = selection,
-               let selectedPlanID {
-                await loadPlan(selectedPlanID)
-            }
-            planCommandPending = false
-            return true
-        } catch {
-            planCommandPending = false
-            if let error = error as? APIError, error.code == "kill_switch_engaged" {
-                planError = "The master switch is off. Turn it on before starting or resuming plans."
-            } else if let error = error as? APIError, error.statusCode == 409 {
-                planError = "This plan changed while you were viewing it. Reload before trying again."
-            } else if let error = error as? APIError, error.statusCode == 400 || error.statusCode == 422 {
-                planError = "The server rejected this plan change. Review the graph and try again."
-            } else {
-                planError = "The plan action could not be completed. Refresh and try again."
-            }
-            return false
-        }
-    }
-
-    func dismissPlanError() {
-        planError = nil
-    }
-
-    func decideApproval(_ requestId: String, approved: Bool) {
-        guard let socket else { return }
-        Task {
-            do {
-                try await socket.sendApproval(requestId: requestId, approved: approved)
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-    }
-
-    /// Answer a structured input request; `values == nil` cancels it.
-    func resolveInputRequest(_ requestId: String, values: [String: JSONValue]?) {
+    /// Answer a structured input request; `values == nil` cancels it. `answer` is the one-line
+    /// summary the transcript keeps of a submitted question.
+    func resolveInputRequest(_ request: InputRequest, values: [String: JSONValue]?, answer: String? = nil) {
         guard let api else { return }
         var body: [String: JSONValue] = ["status": .string(values == nil ? "cancelled" : "submitted")]
         if let values { body["values"] = .object(values) }
+        let anchor = messages.last?.id
         Task {
             do {
-                try await api.postJSON("/api/input-requests/\(requestId)", body: .object(body))
-                pendingInputRequests.removeAll { $0.requestId == requestId }
+                try await api.postJSON("/api/input-requests/\(request.requestId)", body: .object(body))
+                pendingInputRequests.removeAll { $0.requestId == request.requestId }
+                inputRequestQueue.removeAll { $0.requestId == request.requestId }
+                answeredQuestions.append(AnsweredQuestion(
+                    id: request.requestId, title: request.spec.title, answer: values == nil ? nil : answer,
+                    skipped: values == nil, conversationId: request.conversationId, afterMessageID: anchor
+                ))
             } catch {
                 self.error = error.localizedDescription
             }
@@ -480,22 +535,6 @@ final class AppStore {
 
     func dismissError() {
         error = nil
-    }
-
-    /// Title of the current selection, for the window toolbar.
-    var detailTitle: String {
-        switch selection {
-        case .workspace(let destination):
-            destination.title
-        case .conversation:
-            selectedConversation?.displayTitle ?? "Chat"
-        case .project(let id):
-            projects.first(where: { $0.id == id })?.name ?? "Project Workspace"
-        case .settings:
-            "Settings"
-        case nil:
-            "RushDino"
-        }
     }
 
     // MARK: Socket events
@@ -514,7 +553,7 @@ final class AppStore {
                 available: conversations
             )
             if resolved != selectedConversationID {
-                selectConversation(id: resolved)
+                selectConversation(id: resolved, navigate: false)
             }
         } catch {
             // The desktop default remains usable if an older server lacks the list route.
@@ -551,9 +590,13 @@ final class AppStore {
     }
 
     func reloadHistory(conversationID: String? = nil, requestID: UUID? = nil) async {
-        guard let api else { return }
         let conversationID = conversationID ?? selectedConversationID
         let requestID = requestID ?? conversationSocketRequestID
+        historyLoading = true
+        defer {
+            if selectedConversationID == conversationID, conversationSocketRequestID == requestID { historyLoading = false }
+        }
+        guard let api else { return }
         do {
             let detail = try await api.getConversation(conversationID)
             guard !Task.isCancelled,
@@ -561,16 +604,22 @@ final class AppStore {
                   conversationSocketRequestID == requestID else { return }
             messages = detail.messages
             latestMetrics = detail.latestMetrics
-            applyEpoch(detail)
             for request in detail.pendingInputRequests ?? []
             where !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
                 pendingInputRequests.append(request)
             }
         } catch {
+            let health = try? await api.get("/healthz", as: HealthResponse.self)
+            if let health {
+                chatReady = health.chatReady ?? health.connectionRequired.map { !$0 } ?? chatReady
+            }
+            let executionOffline = health?.connectionRequired == true
+                || health?.chatReady == false
+                || health?.status == "degraded"
             guard !Task.isCancelled,
                   selectedConversationID == conversationID,
                   conversationSocketRequestID == requestID else { return }
-            self.error = error.localizedDescription
+            self.error = executionOffline ? nil : error.localizedDescription
         }
     }
 
@@ -580,7 +629,6 @@ final class AppStore {
         guard let detail = try? await api.getConversation(conversationID),
               selectedConversationID == conversationID else { return }
         latestMetrics = detail.latestMetrics
-        applyEpoch(detail)
         adoptLatestTraceID(from: detail.messages)
     }
 
@@ -597,15 +645,21 @@ final class AppStore {
         case .chunk(let delta, let runId):
             guard !isRemote(runId) else { return }
             if let index = streamingIndex { messages[index].content += delta }
-        case .completed(let content, let runId):
+        case .completed(let assistantMessage, let runId):
             if isRemote(runId) || !isSending {
                 remoteHistoryChanged()
+                refreshSelectedProjectAfterChatResult()
                 return
             }
-            if let content, !content.isEmpty, let index = streamingIndex {
-                messages[index].content = content
+            if let assistantMessage, let index = streamingIndex {
+                if !assistantMessage.content.isEmpty { messages[index].content = assistantMessage.content }
+                messages[index].panel = assistantMessage.panel
+                if !assistantMessage.id.isEmpty { messages[index].id = assistantMessage.id }
+                messages[index].createdAt = assistantMessage.createdAt ?? messages[index].createdAt
+                messages[index].traceId = assistantMessage.traceId
             }
             finishStreaming()
+            refreshSelectedProjectAfterChatResult()
             if historyStale {
                 historyStale = false
                 Task { await reloadHistory() }
@@ -627,16 +681,6 @@ final class AppStore {
                 let message = ChatMessage(role: .tool, content: "", liveStep: step)
                 messages.insert(message, at: streamingIndex ?? messages.endIndex)
             }
-        case .approval(let approval):
-            if !pendingApprovals.contains(where: { $0.requestId == approval.requestId }) {
-                pendingApprovals.append(approval)
-            }
-            Task { await loadDecisions() }
-        case .approvalResolved(let requestId):
-            pendingApprovals.removeAll { $0.requestId == requestId }
-            approvalQueue.removeAll { $0.requestId == requestId }
-        case .commandApprovalChanged:
-            Task { await loadDecisions() }
         case .commandEvent(let taskId, let cursor):
             commandEventCursors[taskId] = max(cursor, commandEventCursors[taskId] ?? 0)
         case .inputRequest(let request):
@@ -644,7 +688,8 @@ final class AppStore {
                 pendingInputRequests.append(request)
             }
         case .conversationActivity(let conversationID, _, _):
-            Task { await loadDecisions() }
+            Task { await loadQuestions() }
+            Task { await refreshBackgroundRuns() }
             if conversationID == selectedConversationID {
                 remoteHistoryChanged()
             } else {
@@ -652,6 +697,9 @@ final class AppStore {
                 if !conversations.contains(where: { $0.id == conversationID }) {
                     Task { await reloadConversations() }
                 }
+            }
+            if case .project(let projectID) = selection {
+                Task { await loadProjectDetail(projectID) }
             }
         case .failure(let message):
             error = message
