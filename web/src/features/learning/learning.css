@@ -6,12 +6,12 @@
   gap: 20px;
   margin: 0 auto;
   color: var(--foreground);
-  font-size: 13px;
+  font-size: var(--type-secondary);
 }
 .learning-section > h2 {
   display: flex;
   align-items: center;
-  font-size: 13px;
+  font-size: var(--type-secondary);
   font-weight: 600;
 }
 .learning-section > p {
@@ -19,7 +19,7 @@
   color: var(--muted-foreground);
 }
 .learning-count {
-  margin-left: 6px;
+  margin-left: 8px;
   color: var(--text-subtle);
   font-variant-numeric: tabular-nums;
   font-weight: 400;
@@ -28,7 +28,7 @@
   margin: 8px 0 0;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--corner-md);
   background: var(--card);
   list-style: none;
 }
@@ -51,7 +51,7 @@
   width: 14px;
   height: 14px;
   flex: none;
-  margin-top: 3px;
+  margin-top: 4px;
   color: var(--muted-foreground);
 }
 .learning-row-body {
@@ -65,16 +65,16 @@
 .learning-row-note {
   margin-top: 4px;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--type-micro);
   overflow-wrap: anywhere;
 }
 .learning-examples {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 16px;
-  margin-top: 6px;
+  margin-top: 8px;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--type-micro);
 }
 .learning-examples > span {
   display: inline-flex;
@@ -98,7 +98,7 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 .learning-empty {
   margin-top: 8px;
