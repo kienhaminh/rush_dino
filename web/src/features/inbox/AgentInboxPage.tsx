@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -10,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
   CircleAlertIcon,
+  CircleCheck,
   PlusIcon,
   RotateCwIcon,
   SearchIcon,
@@ -46,11 +48,18 @@ import {
   newTaskCommandId,
   taskKeys,
   tasksApi,
+  type TaskDetail,
   type TaskPhase,
   type TaskState,
   type TaskSummary,
 } from "../tasks/api";
-import { isActiveTask, reasonText, stateLabel } from "../tasks/taskState";
+import {
+  coordinatorLine,
+  howItRuns,
+  isActiveTask,
+  reasonText,
+  stateLabel,
+} from "../tasks/taskState";
 import "./inbox.css";
 
 type LaneKey = "needs" | "running" | "done";
@@ -152,6 +161,11 @@ export function AgentInboxPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [editing, setEditing] = useState<TaskSummary | "new" | null>(null);
   const [commandError, setCommandError] = useState("");
+  const [notice, setNotice] = useState<{
+    task: TaskDetail;
+    started: boolean;
+  } | null>(null);
+  const clearNotice = useCallback(() => setNotice(null), []);
   const lanesRef = useRef<HTMLDivElement>(null);
   const queryKey = taskKeys.list(projectId);
   const projects = useQuery({
@@ -184,6 +198,7 @@ export function AgentInboxPage() {
       ),
     onSuccess: (detail) => {
       client.setQueryData(taskKeys.detail(detail.id), detail);
+      setNotice(null);
     },
     onSettled: async (_data, _error, variables) => {
       await Promise.all([
@@ -458,8 +473,10 @@ export function AgentInboxPage() {
           projects={projects.data?.items ?? []}
           processes={processes.data?.items ?? []}
           onClose={() => setEditing(null)}
-          onSaved={async () => {
+          onSaved={async (task, started) => {
             setEditing(null);
+            setOpenId(task.id);
+            setNotice({ task, started });
             await Promise.all([
               client.invalidateQueries({ queryKey: taskKeys.all }),
               client.invalidateQueries({ queryKey: projectKeys.all }),
@@ -467,7 +484,56 @@ export function AgentInboxPage() {
           }}
         />
       ) : null}
+      {notice ? (
+        <TaskNotice
+          key={`${notice.task.id}:${notice.started}`}
+          started={notice.started}
+          pending={command.isPending}
+          onAction={() =>
+            command.mutate({
+              // The list holds the latest version once planning moves it on.
+              task:
+                tasks.data?.items.find((task) => task.id === notice.task.id) ??
+                notice.task,
+              action: notice.started ? "cancel" : "start",
+            })
+          }
+          onDismiss={clearNotice}
+        />
+      ) : null}
     </section>
+  );
+}
+
+// Confirms a new Task and offers the one follow-up it allows: undo a started
+// Task, or start a saved draft.
+function TaskNotice({
+  started,
+  pending,
+  onAction,
+  onDismiss,
+}: {
+  started: boolean;
+  pending: boolean;
+  onAction: () => void;
+  onDismiss: () => void;
+}) {
+  useEffect(() => {
+    const timer = window.setTimeout(onDismiss, 8000);
+    return () => window.clearTimeout(timer);
+  }, [onDismiss]);
+  return (
+    <div className="aic__notice" role="status">
+      <CircleCheck aria-hidden="true" />
+      <span>
+        {started
+          ? "Task created. The coordinator is planning it."
+          : "Draft saved to Needs you."}
+      </span>
+      <Button size="sm" variant="ghost" disabled={pending} onClick={onAction}>
+        {started ? "Undo" : "Start"}
+      </Button>
+    </div>
   );
 }
 
@@ -567,9 +633,28 @@ function InboxCard({
       >
         <div className="aic__clip">
           <div className="aic__more">
-            <div className="aic__agent">
-              {task.currentProcessName || "Workflow not selected"}
-            </div>
+            {status !== "waiting" ? (
+              <p className="aic__agent">{coordinatorLine(task)}</p>
+            ) : null}
+            {task.criteria.length ? (
+              <>
+                <h4 className="aic__label">Done when</h4>
+                <ul className="aic__criteria">
+                  {task.criteria.map((criterion, index) => (
+                    <li key={index}>
+                      <CircleCheck aria-hidden="true" />
+                      {criterion}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+            {task.state === "draft" ? (
+              <>
+                <h4 className="aic__label">How it runs</h4>
+                <p className="aic__agent">{howItRuns(task)}</p>
+              </>
+            ) : null}
             {seen ? <CardSteps task={task} now={now} /> : null}
             <div className="aic__actions">
               {task.state === "draft" ? (

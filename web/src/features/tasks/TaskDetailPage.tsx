@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ExternalLink, RefreshCw } from "lucide-react";
+import { ArrowLeft, CircleCheck, ExternalLink, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -27,6 +27,7 @@ import {
   type TaskWorkflowBatch,
 } from "./api";
 import { TaskEditor } from "./TaskEditor";
+import { coordinatorLine, howItRuns } from "./taskState";
 import { TaskPrototypes } from "../environments/PrototypeCard";
 import { readableError } from "../../lib/http";
 
@@ -323,26 +324,36 @@ export function TaskDetailPage() {
                       Current Workflow · {detail.currentProcessName}
                     </Badge>
                   ) : null}
-                  <Badge variant="outline">
-                    Workflow selection ·{" "}
-                    {humanize(detail.workflowSelection ?? "auto")}
-                  </Badge>
                 </div>
                 <p className="whitespace-pre-wrap text-sm">{detail.request}</p>
+                <p className="text-sm text-muted-foreground">
+                  {coordinatorLine(detail)}
+                </p>
                 <div className="space-y-2">
-                  <h3 className="text-sm font-medium">Acceptance criteria</h3>
-                  <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+                  <h3 className="text-xs font-semibold text-muted-foreground">
+                    Done when
+                  </h3>
+                  <ul className="space-y-1 text-sm">
                     {detail.criteria.map((criterion, index) => (
-                      <li key={`${index}-${criterion}`}>{criterion}</li>
+                      <li
+                        key={`${index}-${criterion}`}
+                        className="flex items-start gap-2"
+                      >
+                        <CircleCheck
+                          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                        {criterion}
+                      </li>
                     ))}
                   </ul>
                 </div>
-                {detail.reason ? (
-                  <p className="rounded-md bg-muted/60 p-3 text-sm">
-                    <span className="font-medium">Task status: </span>
-                    {detail.reason.replaceAll("_", " ")}
-                  </p>
-                ) : null}
+                <div className="space-y-1">
+                  <h3 className="text-xs font-semibold text-muted-foreground">
+                    How it runs
+                  </h3>
+                  <p className="text-sm">{howItRuns(detail)}</p>
+                </div>
                 {detail.result ? (
                   <section className="space-y-2 border-t pt-4">
                     <h3 className="font-medium">Task result</h3>

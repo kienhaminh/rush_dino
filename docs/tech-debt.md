@@ -285,6 +285,9 @@ Adapters that still hold rules; move each into the named domain function.
 - **Resume after a planner failure leaves the old phase behind.**
 - **Factory runs still require bounded handoffs.**
 - **The PM planner writes its plan as free JSON.**
+- **New task has no Context or Library attachments:** the Task draft has no field for them.
+- **A waiting Task cannot be answered from its card:** input requests link to a session or run, not to a Task, so "Answer and resume" is not shown.
+- **Task steps show no agent-to-agent messages or per-step Retry:** the server records neither.
 
 ## Server API
 
