@@ -1,8 +1,8 @@
 //! Machine health: the host snapshot behind the desktop Machine page, the
 //! operator-only cleanup of regenerable caches, and the whole-disk usage
 //! scan. Production server, real
-//! migrations, HMAC auth, the real `rushdino` CLI and the agent `command`
-//! tool driven by a recorded LLM. The machine home is a disposable folder, so
+//! migrations, HMAC auth and the real `rushdino` CLI, run both as the
+//! operator and as an agent with its caller token. The machine home is a disposable folder, so
 //! the operator's real caches are never measured or touched.
 //! Evidence goes to `$CARGO_TARGET_TMPDIR/machine_health/`.
 //!
@@ -28,14 +28,12 @@ use crate::support;
 use std::{
     os::unix::fs::{symlink, PermissionsExt},
     path::Path,
-    sync::{Arc, Mutex},
 };
 
-use axum::{extract::State, routing::post, Json, Router};
 use serde_json::{json, Value};
 use support::{
-    assert_error, cli, free_port, head_commit, serve, start_server, write_evidence, write_home,
-    Evidence, Http,
+    assert_error, cli, cli_env, free_port, head_commit, start_server, write_evidence, write_home,
+    Evidence, Http, Server,
 };
 
 const SECRET: &str = "canary-operator-secret-machine-7a1d";
@@ -49,51 +47,35 @@ const TARGETS: [&str; 7] = [
     "trash",
 ];
 
-type Requests = Arc<Mutex<Vec<Value>>>;
-
-async fn recorded_llm(State(requests): State<Requests>, Json(body): Json<Value>) -> String {
-    let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    requests.lock().unwrap().push(body);
-    let last = messages.last().cloned().unwrap_or_default();
-    let chunk = if last["role"] == "tool" {
-        json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}]})
-    } else {
-        json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
-            "index": 0,
-            "id": format!("call_{}", messages.len()),
-            "type": "function",
-            "function": {"name": "command", "arguments": last["content"].as_str().unwrap_or("{}")},
-        }]}, "finish_reason": "tool_calls"}]})
-    };
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
-async fn agent_call(http: &Http, requests: &Requests, conversation: &str, args: Value) -> Value {
-    let before = requests.lock().unwrap().len();
-    let (status, run) = http
-        .post(
-            "/api/runs",
-            &json!({"message": args.to_string(), "conversationId": conversation}),
-        )
-        .await;
-    assert_eq!(status, 200, "{run}");
-    let run_id = run["id"].as_str().expect("run id").to_owned();
-    let (status, waited) = http
-        .get(&format!(
-            "/api/runs/{run_id}/wait?timeoutMs=30000&requireTerminal=true"
-        ))
-        .await;
-    assert_eq!(status, 200, "{waited}");
-    let requests = requests.lock().unwrap();
-    let messages = requests[before..].last().expect("follow-up llm request")["messages"].clone();
-    let content = messages
-        .as_array()
-        .and_then(|all| all.iter().rev().find(|m| m["role"] == "tool"))
-        .and_then(|m| m["content"].as_str())
-        .unwrap_or_else(|| panic!("no tool result in {messages}"))
-        .to_owned();
-    serde_json::from_str(&content)
-        .unwrap_or_else(|_| panic!("tool result is an envelope: {content}"))
+/// Runs one catalog command the way an agent does: the real `rushdino` CLI
+/// in Main's shell, with the caller token the server issues its `bash`
+/// command (ADR 0061).
+async fn agent_call(server: &Server, home: &Path, conversation: &str, args: Value) -> Value {
+    let token = server.state.runtime.caller_tokens().issue(
+        rushdino_agent::caller::Caller {
+            actor: "main".to_owned(),
+            conversation: Some(conversation.to_owned()),
+            ..Default::default()
+        },
+        std::time::Duration::from_secs(60),
+    );
+    let file = tempfile::NamedTempFile::new().expect("arguments file");
+    std::fs::write(file.path(), args["arguments"].to_string()).expect("write arguments");
+    let id = args["commandId"].as_str().expect("command id");
+    let mut words: Vec<&str> = id.split('.').collect();
+    let path = file.path().display().to_string();
+    words.extend(["--args-file", path.as_str(), "--json"]);
+    let out = cli_env(
+        home,
+        &[(
+            rushdino_agent::caller_tokens::CALLER_TOKEN_ENV,
+            token.secret(),
+        )],
+        &words,
+    )
+    .await;
+    serde_json::from_str(out.stdout.trim())
+        .unwrap_or_else(|_| panic!("one result envelope: {} {}", out.stdout, out.stderr))
 }
 
 fn write(path: &Path, bytes: usize) {
@@ -121,13 +103,6 @@ fn shape(status: &Value) -> Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn machine_status_and_operator_cleanup_stay_inside_allowlisted_caches() {
     let mut evidence = Evidence::default();
-    let requests: Requests = Arc::default();
-    let llm = serve(
-        Router::new()
-            .route("/v1/chat/completions", post(recorded_llm))
-            .with_state(requests.clone()),
-    )
-    .await;
 
     let home_dir = tempfile::tempdir().expect("home");
     let home = home_dir.path();
@@ -152,12 +127,12 @@ async fn machine_status_and_operator_cleanup_stay_inside_allowlisted_caches() {
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
 
     let port = free_port();
-    let mut config = write_home(home, port, true, SECRET, Some(&llm));
+    let mut config = write_home(home, port, true, SECRET, None);
     config.commands.machine_home = Some(machine.to_path_buf());
     config
         .save_to_path(&home.join("config.toml"))
         .expect("save config");
-    let _server = start_server(home, config).await;
+    let server = start_server(home, config).await;
     let http = Http::new(port, Some(SECRET));
 
     // M01: the operator snapshot reports host, memory, disk and processes.
@@ -243,8 +218,12 @@ async fn machine_status_and_operator_cleanup_stay_inside_allowlisted_caches() {
         "{linked}"
     );
     let locked_target = target(&status, "npm-cache");
-    assert_eq!(locked_target["state"], "unreadable", "{locked_target}");
-    assert!(locked_target["reason"].is_string(), "{locked_target}");
+    if support::modes_restrict_reads() {
+        assert_eq!(locked_target["state"], "unreadable", "{locked_target}");
+        assert!(locked_target["reason"].is_string(), "{locked_target}");
+    } else {
+        eprintln!("skipped: mode 000 does not stop reads as root, so npm-cache stays readable");
+    }
 
     // M03: the CLI and the agent command tool return the same shape.
     let args = ["machine", "status", "--json"];
@@ -260,8 +239,8 @@ async fn machine_status_and_operator_cleanup_stay_inside_allowlisted_caches() {
     assert_eq!(code, 200, "{conversation}");
     let conversation = conversation["id"].as_str().unwrap().to_owned();
     let agent_status = agent_call(
-        &http,
-        &requests,
+        &server,
+        home,
         &conversation,
         json!({"commandId": "machine.status", "contractVersion": 1, "arguments": {}}),
     )
@@ -272,8 +251,8 @@ async fn machine_status_and_operator_cleanup_stay_inside_allowlisted_caches() {
 
     // M04: agents neither see nor run cleanup.
     let agent_cleanup = agent_call(
-        &http,
-        &requests,
+        &server,
+        home,
         &conversation,
         json!({"commandId": "machine.cleanup", "contractVersion": 1, "arguments": {"targetId": "user-caches"}}),
     )
@@ -281,8 +260,8 @@ async fn machine_status_and_operator_cleanup_stay_inside_allowlisted_caches() {
     evidence.record("M04.cleanup", "agent", agent_cleanup.clone());
     assert_error(&agent_cleanup, "unknown_command");
     let listed = agent_call(
-        &http,
-        &requests,
+        &server,
+        home,
         &conversation,
         json!({"commandId": "catalog.list", "contractVersion": 1, "arguments": {"scope": "machine"}}),
     )
@@ -387,13 +366,6 @@ fn names(listing: &Value) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn disk_usage_scan_is_operator_started_sorted_and_bounded() {
     let mut evidence = Evidence::default();
-    let requests: Requests = Arc::default();
-    let llm = serve(
-        Router::new()
-            .route("/v1/chat/completions", post(recorded_llm))
-            .with_state(requests.clone()),
-    )
-    .await;
     let home_dir = tempfile::tempdir().expect("home");
     let home = home_dir.path();
     let root_dir = tempfile::tempdir().expect("scan root");
@@ -418,12 +390,12 @@ async fn disk_usage_scan_is_operator_started_sorted_and_bounded() {
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
 
     let port = free_port();
-    let mut config = write_home(home, port, true, SECRET, Some(&llm));
+    let mut config = write_home(home, port, true, SECRET, None);
     config.commands.machine_scan_root = Some(root.clone());
     config
         .save_to_path(&home.join("config.toml"))
         .expect("save config");
-    let _server = start_server(home, config.clone()).await;
+    let server = start_server(home, config.clone()).await;
     let http = Http::new(port, Some(SECRET));
     let (_, conversation) = http
         .post("/api/conversations", &json!({"title": "disk usage"}))
@@ -437,8 +409,8 @@ async fn disk_usage_scan_is_operator_started_sorted_and_bounded() {
     assert_eq!(idle["data"]["scan"]["state"], "idle", "{idle}");
     assert_eq!(idle["data"]["children"], json!([]), "{idle}");
     let agent_scan = agent_call(
-        &http,
-        &requests,
+        &server,
+        home,
         &conversation,
         json!({"commandId": "machine.scan", "contractVersion": 1, "arguments": {}}),
     )
@@ -487,10 +459,14 @@ async fn disk_usage_scan_is_operator_started_sorted_and_bounded() {
         link.is_none() || link == Some(json!("group")),
         "a link is never a folder: {done}"
     );
-    assert!(
-        done["data"]["scan"]["unreadable"].as_u64().unwrap() >= 1,
-        "{done}"
-    );
+    if support::modes_restrict_reads() {
+        assert!(
+            done["data"]["scan"]["unreadable"].as_u64().unwrap() >= 1,
+            "{done}"
+        );
+    } else {
+        eprintln!("skipped: mode 000 does not stop reads as root, so no folder is unreadable");
+    }
     assert_eq!(done["data"]["path"], root.display().to_string());
 
     // U04: drilling in resolves names from the scan, bounded and sorted.
@@ -549,8 +525,8 @@ async fn disk_usage_scan_is_operator_started_sorted_and_bounded() {
 
     // U06: an agent reads the finished scan through the command tool.
     let agent_usage = agent_call(
-        &http,
-        &requests,
+        &server,
+        home,
         &conversation,
         json!({"commandId": "machine.usage", "contractVersion": 1, "arguments": {"path": root.join("big").display().to_string()}}),
     )

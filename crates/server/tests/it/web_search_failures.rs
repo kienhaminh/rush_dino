@@ -232,7 +232,8 @@ async fn a_rate_limited_search_shuts_web_search_out_for_the_turn() {
         "the refused call never reaches Brave"
     );
 
-    let spans = search_spans(&h).await;
+    // Spans are written asynchronously.
+    let spans = crate::support::eventually(|| search_spans(&h), |spans| spans.len() >= 2).await;
     let kinds: Vec<&Value> = spans
         .iter()
         .map(|span| &span["attributes"]["errorKind"])

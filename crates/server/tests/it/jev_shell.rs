@@ -69,6 +69,10 @@ async fn jev(
 }
 
 #[tokio::test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "needs the Seatbelt shell fence: without it every command asks and Jev is never consulted (ADR 0018)"
+)]
 async fn the_server_asks_when_jev_rates_a_command_risky() {
     let home = tempfile::tempdir().expect("temp home");
     let work = tempfile::tempdir().expect("work dir");

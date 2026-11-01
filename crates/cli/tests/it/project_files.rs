@@ -5,7 +5,7 @@
 //! Evidence goes to `$CARGO_TARGET_TMPDIR/project_files/`.
 //!
 //! Failure modes this guards:
-//! - CLI and the agent `command` tool disagree on digests, ranges, matches or
+//! - the CLI and the command route under a task credential disagree on digests, ranges, matches or
 //!   error codes for the same operation;
 //! - a stale `expectedDigest`, zero or ambiguous matches, an existing
 //!   `createOnly` target or a missing/ungranted parent still writes, creates
@@ -102,10 +102,8 @@ async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String
     let usage = json!({"prompt_tokens": 40, "completion_tokens": 2, "total_tokens": 42});
     let chunk = match calls.get(done) {
         Some(call) => {
-            let (name, arguments) = match call.get("tool") {
-                Some(tool) => (tool.as_str().unwrap().to_owned(), call["args"].clone()),
-                None => ("command".to_owned(), call.clone()),
-            };
+            let name = call["tool"].as_str().expect("a tool call").to_owned();
+            let arguments = call["args"].clone();
             json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
                 "index": 0,
                 "id": format!("call_{}", uuid::Uuid::new_v4().simple()),
@@ -147,13 +145,6 @@ fn tool_outputs(llm: &Llm, marker: &str) -> Vec<String> {
         .iter()
         .filter(|m| m["role"] == "tool")
         .map(|m| m["content"].as_str().unwrap_or_default().to_owned())
-        .collect()
-}
-
-fn envelopes(outputs: &[String]) -> Vec<Value> {
-    outputs
-        .iter()
-        .map(|o| serde_json::from_str(o).unwrap_or_else(|_| panic!("tool envelope: {o}")))
         .collect()
 }
 
@@ -579,24 +570,43 @@ async fn project_files_are_read_and_edited_within_task_grants() {
         patched
     );
 
-    // A01 (command tool arm): the same operations by the agent on ws2.
-    let tool_calls = json!([
-        {"commandId": "files.find", "contractVersion": 1, "arguments": {"workspaceId": w2, "pattern": "**/*.rs"}},
-        {"commandId": "files.find", "contractVersion": 1, "arguments": {"workspaceId": w2}},
-        {"commandId": "files.search", "contractVersion": 1, "arguments": {"workspaceId": w2, "query": "TODO"}},
-        {"commandId": "files.read", "contractVersion": 1, "arguments": {"workspaceId": w2, "path": "src/lib.rs", "maxBytes": 30}},
-        {"commandId": "files.read", "contractVersion": 1, "arguments": {"workspaceId": w2, "path": "src/lib.rs", "offsetBytes": 30, "expectedDigest": lib_digest}},
-        {"commandId": "files.write", "contractVersion": 1, "arguments": {"workspaceId": w2, "path": "src/new.rs", "content": "pub fn new() {}\n", "createOnly": true}},
-        {"commandId": "files.patch", "contractVersion": 1, "arguments": patch_args(&w2)},
-        {"commandId": "files.read", "contractVersion": 1, "arguments": {"workspaceId": w1, "path": "src/lib.rs"}},
-    ])
-    .to_string();
-    let (t2, run2, _) = admit(&http, &p2, &tool_calls).await;
+    // A01 (task HTTP arm): the same operations through the command route
+    // with another task's credential on ws2.
+    let tool_calls = [
+        (
+            "files.find",
+            json!({"workspaceId": w2, "pattern": "**/*.rs"}),
+        ),
+        ("files.find", json!({"workspaceId": w2})),
+        ("files.search", json!({"workspaceId": w2, "query": "TODO"})),
+        (
+            "files.read",
+            json!({"workspaceId": w2, "path": "src/lib.rs", "maxBytes": 30}),
+        ),
+        (
+            "files.read",
+            json!({"workspaceId": w2, "path": "src/lib.rs", "offsetBytes": 30, "expectedDigest": lib_digest}),
+        ),
+        (
+            "files.write",
+            json!({"workspaceId": w2, "path": "src/new.rs", "content": "pub fn new() {}\n", "createOnly": true}),
+        ),
+        ("files.patch", patch_args(&w2)),
+        (
+            "files.read",
+            json!({"workspaceId": w1, "path": "src/lib.rs"}),
+        ),
+    ];
+    let (t2, run2, token2) = admit(&http, &p2, "idle").await;
     assert_eq!(wait_run(&http, &run2).await["state"], "completed");
-    let tool_results = envelopes(&tool_outputs(&llm, &tool_calls));
+    let as_task2 = Http::task(port, &token2);
+    let mut tool_results = Vec::new();
+    for (command, arguments) in tool_calls {
+        tool_results.push(as_task2.invoke(command, 1, arguments).await.1);
+    }
     ev.record(
-        "A01.tool",
-        "tool",
+        "A01.task_http",
+        "http",
         json!(redact(&json!(tool_results).to_string())),
     );
     assert_eq!(tool_results.len(), 8, "{tool_results:?}");
@@ -605,7 +615,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
         assert_eq!(
             comparable(cli_result),
             comparable(&tool_results[index]),
-            "step {index} differs between CLI and tool"
+            "step {index} differs between the CLI and the route"
         );
     }
     assert_error(&tool_results[7], "not_found");

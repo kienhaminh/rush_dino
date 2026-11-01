@@ -75,6 +75,19 @@ pub async fn cli(home: &Path, args: &[&str]) -> Cli {
     cli_env(home, &[], args).await
 }
 
+/// Whether mode bits stop this process from reading a folder; as root they
+/// do not, so checks of an unreadable folder cannot be set up.
+pub fn modes_restrict_reads() -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("probe dir");
+    let locked = dir.path().join("locked");
+    std::fs::create_dir(&locked).expect("probe folder");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let restricted = std::fs::read_dir(&locked).is_err();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    restricted
+}
+
 pub fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
         .expect("free port")
@@ -128,6 +141,8 @@ pub fn write_home(
 pub struct Server {
     shutdown: tokio::sync::oneshot::Sender<()>,
     join: tokio::task::JoinHandle<()>,
+    /// The server's runtime, for what only it issues (caller tokens).
+    pub state: rushdino_server::AppState,
 }
 
 impl Server {
@@ -144,7 +159,7 @@ impl Server {
 }
 
 pub async fn start_server(home: &Path, config: AppConfig) -> Server {
-    let (app, listener) = build_server(home, config).await;
+    let (app, listener, state) = build_server(home, config).await;
     let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
     let join = tokio::spawn(async move {
         axum::serve(
@@ -159,10 +174,17 @@ pub async fn start_server(home: &Path, config: AppConfig) -> Server {
         .await
         .expect("serve")
     });
-    Server { shutdown, join }
+    Server {
+        shutdown,
+        join,
+        state,
+    }
 }
 
-async fn build_server(home: &Path, config: AppConfig) -> (Router, tokio::net::TcpListener) {
+async fn build_server(
+    home: &Path,
+    config: AppConfig,
+) -> (Router, tokio::net::TcpListener, rushdino_server::AppState) {
     std::fs::write(
         home.join("agents").join("software-engineer.md"),
         "---\nname: software-engineer\ndescription: Offline agent\n---\n\nOffline agent.\n",
@@ -176,7 +198,7 @@ async fn build_server(home: &Path, config: AppConfig) -> (Router, tokio::net::Tc
             .expect("open db"),
     );
     let port = config.port;
-    let (app, _state) = rushdino_server::build_app_with_state(
+    let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),
         Arc::new(credentials),
         home.join("config.toml"),
@@ -188,7 +210,7 @@ async fn build_server(home: &Path, config: AppConfig) -> (Router, tokio::net::Tc
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
         .expect("bind server port");
-    (app, listener)
+    (app, listener, state)
 }
 
 /// A production server on its own runtime; `stop` shuts that runtime down,
@@ -220,7 +242,7 @@ pub async fn start_isolated_server(home: &Path, config: AppConfig) -> IsolatedSe
             .build()
             .expect("server runtime");
         runtime.block_on(async move {
-            let (app, listener) = build_server(&home, config).await;
+            let (app, listener, _state) = build_server(&home, config).await;
             let _ = ready.send(());
             axum::serve(
                 listener,

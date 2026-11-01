@@ -94,7 +94,6 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **A change made through `bash` (a generator, `sed`, `git apply`) gets no reminder;** only `edit` and `write` are seen.
 - **Detection covers Cargo, JavaScript packages, Python, Go, Make and just.** Gradle, Maven, .NET, Swift packages, CMake and CI files are not read; neither are linters configured without a script (ESLint, Prettier, Biome config files alone).
 - **Instruction commands are taken whole from fenced blocks under a matching heading.** A block mixing setup and checks lists the setup too, and commands written only in prose are missed.
-- **`project_spec_retirement` and `project_workflow_specs` need the confined Supervisor to run their script Workflows,** so they fail on a Linux host like the `script_workflows` tests.
 
 ## Repository context (ADR 0059)
 
@@ -200,6 +199,10 @@ Adapters that still hold rules; move each into the named domain function.
 - **OpenRouter sign-in is outside `rushdino_auth::sign_in`.**
 
 ## Tests and tooling
+
+- **Linux test runs never exercise Seatbelt (ADR 0062).** There, script Workflows, Task processes and environment services run on the unconfined test Supervisor; confinement itself is tested only on a Mac: `crates/supervisor/tests` (macOS only), the CLI `contained_process`, `process_sessions`, `execution_recovery`, `desktop_traces`, `script_worker`, `verified_checks` and `verification_settle` suites (which check `sandbox_unavailable` elsewhere), and `jev_shell::the_server_asks_when_jev_rates_a_command_risky` (ignored off macOS: without the fence every command asks and Jev is never consulted).
+- **macOS-only server modules:** `antigravity_images`, `codex_images` and `dictation` drive macOS CLIs and are compiled only there.
+- **As root, `machine_health` skips its unreadable-folder checks:** mode 000 does not stop root from reading, so the npm-cache `unreadable` state and the scan's unreadable count cannot be set up.
 
 - **`project_result_dispatch::a_result_that_cannot_be_dispatched_does_not_hold_back_the_others` fails now and then.**
 - **Several Telegram, desktop-trace and recovery tests are flaky under a full parallel run.**
