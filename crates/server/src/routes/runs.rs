@@ -7,8 +7,8 @@ use axum::{
 use serde::Deserialize;
 use uuid::Uuid;
 
-use rushdino_agent::{InputRequestResult, RunKind, RunListFilter, RunSnapshot, RunState};
-use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, Result};
+use rushdino_agent::{InputRequestResult, RunKind, RunListFilter, RunSnapshot, RunStart, RunState};
+use rushdino_common::Result;
 
 use crate::state::AppState;
 
@@ -81,31 +81,17 @@ pub async fn create_run(
         }
         None => None,
     };
-    if let Some(project) = &project_id {
-        // Main handing work to a Project from its own shell relays it: the task is Main's
-        // words, not the operator's, and the Project run inherits Main's run.
-        let relayed_by = agent.caller().and_then(|caller| caller.main_relay());
-        return Ok(Json(
-            engine
-                .project_requests
-                .enqueue_with_overrides(
-                    project,
-                    conversation_id,
-                    &session_id,
-                    &payload.message,
-                    relayed_by.clone().flatten().as_deref(),
-                    relayed_by.is_none(),
-                    overrides,
-                )
-                .await?,
-        ));
-    }
-    engine
-        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
-        .await?
-        .admit_project(payload.project_id.as_deref())?;
-    let (run, _result_rx) = engine
-        .submit_http_run_with_overrides(&session_id, conversation_id, &payload.message, overrides)
+    let run = engine
+        .start_run(
+            agent.caller().as_ref(),
+            RunStart {
+                session_id: &session_id,
+                conversation_id,
+                message: &payload.message,
+                project: project_id.as_deref(),
+                overrides,
+            },
+        )
         .await?;
     Ok(Json(run))
 }
@@ -113,17 +99,22 @@ pub async fn create_run(
 pub async fn list_runs(
     Query(query): Query<RunsQuery>,
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<serde_json::Value>> {
     let engine = state.engine()?;
     let items = engine
-        .list_runs(RunListFilter {
-            kind: query.kind,
-            state: query.state,
-            source: query.source,
-            session_id: query.session_id,
-            conversation_id: query.conversation_id,
-            limit: query.limit.unwrap_or(50),
-        })
+        .list_runs(
+            RunListFilter {
+                kind: query.kind,
+                state: query.state,
+                source: query.source,
+                session_id: query.session_id,
+                conversation_id: query.conversation_id,
+                project: None,
+                limit: query.limit.unwrap_or(50),
+            },
+            agent.caller().as_ref(),
+        )
         .await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }
@@ -131,9 +122,12 @@ pub async fn list_runs(
 pub async fn get_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<rushdino_agent::RunDetail>> {
     let engine = state.engine()?;
-    let detail = engine.get_run_detail(&run_id, 100).await?;
+    let detail = engine
+        .get_run_detail(&run_id, 100, agent.caller().as_ref())
+        .await?;
     Ok(Json(detail))
 }
 
@@ -173,6 +167,7 @@ pub async fn wait_for_run(
     Path(run_id): Path<String>,
     Query(query): Query<WaitQuery>,
     State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<RunSnapshot>> {
     let engine = state.engine()?;
     let snapshot = engine
@@ -180,6 +175,7 @@ pub async fn wait_for_run(
             &run_id,
             Duration::from_millis(query.timeout_ms.unwrap_or(25_000)),
             query.require_terminal.unwrap_or(false),
+            agent.caller().as_ref(),
         )
         .await?;
     Ok(Json(snapshot))

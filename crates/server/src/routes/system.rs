@@ -118,10 +118,13 @@ pub async fn get_system_summary(
         let conversations = engine.list_conversations().await?;
         let run_counts = engine.run_counts().await?;
         let recent_runs = engine
-            .list_runs(RunListFilter {
-                limit: 20,
-                ..RunListFilter::default()
-            })
+            .list_runs(
+                RunListFilter {
+                    limit: 20,
+                    ..RunListFilter::default()
+                },
+                None,
+            )
             .await?;
         (conversations, run_counts, recent_runs)
     } else {

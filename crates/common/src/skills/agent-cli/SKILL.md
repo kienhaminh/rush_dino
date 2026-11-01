@@ -17,7 +17,7 @@ Run every command from the `bash` tool; it runs as you. Discover before you act:
 Your shell's `rushdino` runs as you, never as the operator. Who may run what:
 
 - **Every agent:** the commands below and the catalog's.
-- **Main only** (in its own chat, not delegated): `project create|update|delete`, `agent create|delete|assign|handoff`, `skill list|catalog|get|install|remove`, `session history`, `run abort`, `env`, `workflow catalog|create|update` (phase guides) and `config get|set`. Config reads show secrets as `***`; `config set` takes only model, thinking, iteration, `dreaming`, `knowledge_graph`, `prompt`, `bootstrap`, `experiments` and `compaction` keys. Main in a Project acts only on that Project. Teammates, delegates, Project agents and Workflow sessions get 403 `operator_only` from these: ask Main or the user.
+- **Main only** (in its own chat, not delegated): `project create|update|delete`, `agent create|delete|assign|handoff`, `skill list|catalog|get|install|remove`, `session history`, `run start`, `run abort`, `env`, `workflow catalog|create|update` (phase guides) and `config get|set`. Config reads show secrets as `***`; `config set` takes only model, thinking, iteration, `dreaming`, `knowledge_graph`, `prompt`, `bootstrap`, `experiments` and `compaction` keys. Main in a Project acts only on that Project. Teammates, delegates, Project agents and Workflow sessions get 403 `operator_only` from these (`turn_forbidden` from `run start`): ask Main or the user.
 - **The operator only:** credentials and provider keys, `security.*` and other settings that bound agents (fence, Jev, Telegram users, providers, MCP servers), approving drafts, Specs and phase guides, Environment handoff and releasing the kill switch. Everyone gets 403 `operator_only`: ask the user to do them in the app.
 
 `rushdino <scope> --help` lists a scope's commands. Report a change as done only when the result has `"status":"succeeded"` and its completion signal holds. If no listed command fits, say so; never claim a change you did not make.
@@ -31,7 +31,7 @@ Run these through the `bash` tool with `--json` for machine-readable output.
 | Need | How |
 |---|---|
 | Hand work to a teammate | `rushdino agent message <to> --message <text>`; Main only: `rushdino agent assign <id> --message <text> --json` |
-| Start a turn in a session | `rushdino run start --conversation <id> --message <text> --json` |
+| Start a turn in a session (Main only) | `rushdino run start --conversation <id> --message <text> --json`; anyone else: `rushdino agent message main --message <text>` |
 | Schedule recurring work | `rushdino cron create --schedule <expr> --prompt <text> --json` |
 | Pause / resume a cron job | `rushdino cron pause <id>` / `rushdino cron resume <id>` |
 | Trigger a cron job now | `rushdino cron trigger <id> --json` |

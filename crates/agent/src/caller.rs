@@ -2,7 +2,7 @@
 //! token bound to this Caller (ADR 0061), and runs the command as that agent (ADR 0045). It
 //! attributes work and narrows it (to the agent's Project, no Workflow control when delegated, no
 //! operator decisions).
-use rushdino_common::{AppError, Result};
+use rushdino_common::{error::RefusalKind, AppError, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -198,6 +198,57 @@ pub fn may_control(caller: Option<&Caller>, what: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether `caller` may start a turn that works in `project` (`None`: one of the operator's
+/// general conversations): the operator anywhere; Main, bound to its Project when it works in
+/// one; no other agent, whose words would arrive as a new turn in someone else's chat (ADR 0064).
+pub fn may_start_turn(caller: Option<&Caller>, project: Option<&str>) -> Result<()> {
+    let Some(caller) = caller else {
+        return Ok(());
+    };
+    if !caller.is_main() {
+        return Err(AppError::Refused {
+            kind: RefusalKind::Forbidden,
+            code: TURN_FORBIDDEN,
+            message: "only Main starts a turn: agents cannot start one in the operator's \
+                      conversations or hand work to a Project; message Main with \
+                      `rushdino agent message main --message <text>`"
+                .into(),
+        });
+    }
+    match (caller.project.as_deref(), project) {
+        (Some(own), requested) if requested != Some(own) => Err(AppError::Refused {
+            kind: RefusalKind::Forbidden,
+            code: TURN_FORBIDDEN,
+            message: format!(
+                "Main works in Project {own} here; it cannot start a turn outside that Project"
+            ),
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// The refusal code of a turn `may_start_turn` refuses.
+pub const TURN_FORBIDDEN: &str = "turn_forbidden";
+
+const AGENT_TURN_MARK: &str = "[Started by agent ";
+const AGENT_TURN_END: &str = ", not the user]\n\n";
+
+/// The input of a turn `caller` starts: an agent's words are marked as its own, so neither the
+/// transcript nor the model takes them for the user's; the operator's stay as typed.
+pub fn turn_input(caller: Option<&Caller>, message: &str) -> String {
+    match caller {
+        Some(caller) => format!("{AGENT_TURN_MARK}{}{AGENT_TURN_END}{message}", caller.actor),
+        None => message.to_owned(),
+    }
+}
+
+/// The agent that started a turn with `input` (see `turn_input`) and its words.
+pub fn agent_turn(input: &str) -> Option<(&str, &str)> {
+    input
+        .strip_prefix(AGENT_TURN_MARK)?
+        .split_once(AGENT_TURN_END)
+}
+
 /// Refuses an operator decision (approving Specs and Workflows) to any agent (ADR 0045).
 pub fn operator_only(caller: Option<&Caller>, what: &str) -> Result<()> {
     if caller.is_some() {
@@ -325,6 +376,69 @@ mod tests {
         assert!(ensure_sees(Some(&inside), Some("p1"), "run").is_ok());
         assert!(ensure_sees(Some(&inside), None, "run").is_ok());
         assert!(ensure_sees(None, Some("p2"), "run").is_ok());
+    }
+
+    #[test]
+    fn only_main_starts_turns_and_a_project_bound_main_only_in_its_project() {
+        let refused = |caller: &Caller, project: Option<&str>| {
+            matches!(
+                may_start_turn(Some(caller), project),
+                Err(AppError::Refused {
+                    kind: RefusalKind::Forbidden,
+                    code: TURN_FORBIDDEN,
+                    ..
+                })
+            )
+        };
+        let main = |depth, conversation: &str, project: Option<&str>| Caller {
+            actor: MAIN.into(),
+            depth,
+            conversation: Some(conversation.into()),
+            project: project.map(str::to_owned),
+            ..Default::default()
+        };
+        // Negative first: every agent that is not Main, wherever it aims.
+        for (who, caller) in [
+            ("teammate", agent(None, 0)),
+            ("Project agent", agent(Some("p1"), 0)),
+            ("delegate of Main", main(1, "desktop", None)),
+            ("Workflow session", main(1, "workflow-session-a1", None)),
+            ("Main inbox turn", main(0, "inbox-main@desktop", None)),
+        ] {
+            for project in [None, Some("p1"), Some("p2")] {
+                assert!(refused(&caller, project), "{who} in {project:?}");
+            }
+        }
+        let in_p1 = main(0, "p1-chat", Some("p1"));
+        assert!(refused(&in_p1, None), "Project Main in a general chat");
+        assert!(
+            refused(&in_p1, Some("p2")),
+            "Project Main in another Project"
+        );
+
+        assert!(may_start_turn(Some(&in_p1), Some("p1")).is_ok());
+        let main = main(0, "desktop", None);
+        for project in [None, Some("p1")] {
+            assert!(may_start_turn(Some(&main), project).is_ok());
+            assert!(may_start_turn(None, project).is_ok(), "the operator");
+        }
+    }
+
+    #[test]
+    fn an_agent_started_turn_is_marked_as_the_agent_s_and_the_operator_s_is_not() {
+        let main = Caller {
+            actor: MAIN.into(),
+            ..Default::default()
+        };
+        let input = turn_input(Some(&main), "Summarize the notes");
+        assert_ne!(input, "Summarize the notes");
+        assert_eq!(agent_turn(&input), Some((MAIN, "Summarize the notes")));
+        assert_eq!(
+            turn_input(None, "Summarize the notes"),
+            "Summarize the notes"
+        );
+        assert_eq!(agent_turn("Summarize the notes"), None);
+        assert_eq!(agent_turn("[Started by agent main"), None);
     }
 
     #[test]

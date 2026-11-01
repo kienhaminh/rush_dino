@@ -118,6 +118,7 @@ pub use cron_manager::{
     CronScheduleInput, CronTargetInput, UpdateCronJobInput,
 };
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput};
+pub use engine_assistant_runs::RunStart;
 pub use engine_suites::SuiteInputRun;
 pub use engine_trial_workspace::{sweep_trials, TRIAL_DISCARDED, TRIAL_INTERRUPTED, TRIAL_STOPPED};
 pub use engine_trials::TrialRun;

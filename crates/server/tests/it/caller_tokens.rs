@@ -9,7 +9,9 @@
 //! - an unknown, altered or revoked token falls back to the operator instead of 401;
 //! - a token combined with a signature or a task credential is accepted ambiguously;
 //! - the kill switch or resetting the conversation leaves tokens working;
-//! - an agent's token in Project A reads Project B;
+//! - an agent's token in Project A reads Project B, or Project B's runs;
+//! - a token other than Main's starts a turn in the operator's chat or a session, or hands work
+//!   to a Project; Main in a Project starts one outside it; Main's words are stored as the user's;
 //! - a background process takes its owner or workspace from the request instead of the token;
 //! - a background process's own token keeps working after it stops, or shows in its logs.
 use std::{path::Path, time::Duration};
@@ -1093,6 +1095,374 @@ async fn main_manages_the_workspace_but_never_widens_its_own_authority() {
         .await;
     assert_eq!(status, StatusCode::OK, "{deleted}");
     support::server::write_artifact("caller_token_main_routes.json", &json!(env.evidence));
+}
+
+impl Env {
+    /// The user messages of session `id`, once at least `count` are stored.
+    async fn user_messages(&self, id: &str, count: usize) -> Vec<String> {
+        for _ in 0..150 {
+            let detail = self.api.get(&format!("/api/sessions/{id}")).await;
+            let said: Vec<String> = detail["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|message| message["role"] == "user")
+                .filter_map(|message| message["content"].as_str().map(str::to_owned))
+                .collect();
+            if said.len() >= count {
+                return said;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("session {id} never held {count} user messages");
+    }
+}
+
+fn run_ids(listed: &Value) -> Vec<String> {
+    listed["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|run| run["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Only Main (and the operator) starts a turn (ADR 0064): any other token (a teammate, a Project
+/// agent, a delegate, a Workflow session or `agent.run`, an inbox turn, a Project agent whose
+/// conversation is the operator's chat) gets 403 `turn_forbidden` wherever it aims, the operator's
+/// desktop chat and general sessions included, and hands no work to a Project; Main in a Project
+/// starts none outside it. A turn Main starts is stored as Main's words, never as the user's. Runs
+/// list, get and wait show a Project-bound caller only its Project's runs.
+#[tokio::test]
+async fn only_main_starts_a_turn_and_a_project_bound_caller_reads_only_its_runs() {
+    let home = tempfile::tempdir().unwrap();
+    let mut env = Env::start(home.path()).await;
+    let pool = support::server::open_db(home.path()).await;
+    for (id, name) in [("p-a", "Billing"), ("p-b", "Shop")] {
+        sqlx::query(
+            "INSERT INTO projects (id,name,created_at,updated_at) VALUES (?,?,'now','now')",
+        )
+        .bind(id)
+        .bind(name)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    for (id, project) in [("a-chat", "p-a"), ("b-chat", "p-b")] {
+        sqlx::query(
+            "INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source,project_id) \
+             VALUES (?,?,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','user','local','desktop',?)",
+        )
+        .bind(id)
+        .bind(id)
+        .bind(project)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    // A general session besides the desktop chat, as the mobile app opens one.
+    let side = env
+        .api
+        .post(
+            "/api/conversations",
+            json!({"title": "Side work", "source": "mobile"}),
+        )
+        .await["id"]
+        .as_str()
+        .expect("session id")
+        .to_owned();
+    for (run, conversation) in [
+        ("run-general", side.as_str()),
+        ("run-a", "a-chat"),
+        ("run-b", "b-chat"),
+    ] {
+        sqlx::query(
+            "INSERT INTO runtime_runs (id,kind,state,session_id,conversation_id,title,provider,model, \
+             created_at,updated_at) VALUES (?,'assistant','completed',?,?,'done','test','test', \
+             '2026-10-01T00:00:00Z','2026-10-01T00:00:00Z')",
+        )
+        .bind(run)
+        .bind(conversation)
+        .bind(conversation)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let runs_in = |pool: sqlx::SqlitePool, conversations: [String; 2]| async move {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id IN (?,?) OR session_id IN (?,?)",
+        )
+        .bind(&conversations[0])
+        .bind(&conversations[1])
+        .bind(&conversations[0])
+        .bind(&conversations[1])
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let operator_chats = || [String::from("desktop"), side.clone()];
+    let before = runs_in(pool.clone(), operator_chats()).await;
+
+    // Negative first: no token but Main's starts a turn, wherever it aims.
+    let mut refused_callers = not_main();
+    refused_callers.extend([
+        (
+            "teammate in its inbox",
+            agent("specialist", "inbox-specialist@desktop", None),
+        ),
+        (
+            "delegate of a teammate for the desktop chat",
+            Caller {
+                depth: 1,
+                root_conversation: Some("desktop".into()),
+                ..agent("stego", "delegate-stego-1", None)
+            },
+        ),
+        (
+            "agent.run",
+            Caller {
+                depth: 1,
+                ..agent("ankylo", "workflow-agent-c1", None)
+            },
+        ),
+        (
+            "Project agent serving the desktop chat",
+            agent("rex", "desktop", Some("p-a")),
+        ),
+    ]);
+    let aims = [
+        ("the desktop chat by default", json!({"message": "Ship it"})),
+        (
+            "the desktop chat",
+            json!({"message": "Ship it", "conversationId": "desktop"}),
+        ),
+        (
+            "a general session",
+            json!({"message": "Ship it", "conversationId": side}),
+        ),
+        (
+            "its Project's session",
+            json!({"message": "Ship it", "conversationId": "a-chat"}),
+        ),
+        (
+            "another Project's session",
+            json!({"message": "Ship it", "conversationId": "b-chat"}),
+        ),
+        (
+            "a hand-off to its Project",
+            json!({"message": "Ship it", "conversationId": "desktop", "projectId": "p-a"}),
+        ),
+        (
+            "a hand-off to another Project",
+            json!({"message": "Ship it", "conversationId": "desktop", "projectId": "p-b"}),
+        ),
+    ];
+    for (who, caller) in refused_callers {
+        let token = env.token(caller);
+        for (aim, body) in &aims {
+            let (status, refused) = env
+                .unsigned(
+                    &format!("{who} starts a turn in {aim}"),
+                    Method::POST,
+                    "/api/runs",
+                    &[bearer(&token)],
+                    Some(body.clone()),
+                )
+                .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{who} in {aim}: {refused}");
+            assert_eq!(refused["code"], "turn_forbidden", "{who} in {aim}");
+            assert!(
+                refused["error"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("rushdino agent message main"),
+                "{refused}"
+            );
+        }
+    }
+    let project_main = env.token(agent("main", "a-chat", Some("p-a")));
+    for (aim, body) in [
+        (
+            "the desktop chat",
+            json!({"message": "Ship it", "conversationId": "desktop"}),
+        ),
+        (
+            "a general session",
+            json!({"message": "Ship it", "conversationId": side}),
+        ),
+        (
+            "another Project's session",
+            json!({"message": "Ship it", "conversationId": "b-chat"}),
+        ),
+        (
+            "a hand-off to another Project",
+            json!({"message": "Ship it", "conversationId": "desktop", "projectId": "p-b"}),
+        ),
+    ] {
+        let (status, refused) = env
+            .unsigned(
+                &format!("Project Main starts a turn in {aim}"),
+                Method::POST,
+                "/api/runs",
+                &[bearer(&project_main)],
+                Some(body),
+            )
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{aim}: {refused}");
+        assert_eq!(refused["code"], "turn_forbidden", "{aim}");
+    }
+    assert_eq!(
+        runs_in(pool.clone(), operator_chats()).await,
+        before,
+        "a refused start queued a run"
+    );
+    let stored: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id IN ('desktop', ?)")
+            .bind(&side)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, 0, "a refused start stored a message");
+
+    // Main starts turns in the desktop chat and a general session, as Main's words.
+    let main = env.token(agent("main", "desktop", None));
+    let (status, started) = env
+        .unsigned(
+            "Main starts a turn in a general session",
+            Method::POST,
+            "/api/runs",
+            &[bearer(&main)],
+            Some(json!({"message": "Summarize the notes", "conversationId": side})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    assert_eq!(started["conversationId"], side.as_str(), "{started}");
+    assert_eq!(started["title"], "Summarize the notes", "{started}");
+    let said = env.user_messages(&side, 1).await;
+    assert_ne!(
+        said[0], "Summarize the notes",
+        "Main's words passed as the user's"
+    );
+    assert!(
+        said[0].starts_with("[Started by agent main, not the user]")
+            && said[0].ends_with("Summarize the notes"),
+        "{said:?}"
+    );
+    let (status, started) = env
+        .unsigned(
+            "Main starts a turn in the desktop chat",
+            Method::POST,
+            "/api/runs",
+            &[bearer(&main)],
+            Some(json!({"message": "Check the inbox"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    assert_eq!(started["conversationId"], "desktop", "{started}");
+    // The operator's own words stay as typed.
+    let (status, started) = env
+        .api
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(json!({"message": "Operator words", "conversationId": side})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let said = env.user_messages(&side, 2).await;
+    assert_eq!(said[1], "Operator words", "{said:?}");
+
+    // Runs: a Project-bound caller sees only its Project's, the rest as not found.
+    let project_agent = env.token(agent("specialist", "a-chat", Some("p-a")));
+    for (who, token) in [
+        ("Project agent", &project_agent),
+        ("Project Main", &project_main),
+    ] {
+        let (status, listed) = env
+            .unsigned(
+                &format!("{who} lists runs"),
+                Method::GET,
+                "/api/runs?limit=200",
+                &[bearer(token)],
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{listed}");
+        assert_eq!(run_ids(&listed), ["run-a"], "{who}: {listed}");
+        for hidden in ["run-b", "run-general"] {
+            for path in [
+                format!("/api/runs/{hidden}"),
+                format!("/api/runs/{hidden}/wait?timeoutMs=10"),
+            ] {
+                let (status, body) = env
+                    .unsigned(
+                        &format!("{who} reads another's run"),
+                        Method::GET,
+                        &path,
+                        &[bearer(token)],
+                        None,
+                    )
+                    .await;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{who} {path}: {body}");
+            }
+        }
+        for path in ["/api/runs/run-a", "/api/runs/run-a/wait?timeoutMs=10"] {
+            let (status, body) = env
+                .unsigned(
+                    &format!("{who} reads its Project's run"),
+                    Method::GET,
+                    path,
+                    &[bearer(token)],
+                    None,
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{who} {path}: {body}");
+        }
+    }
+    // Main, an agent outside a Project (which sees every general session) and the operator see
+    // every run.
+    let teammate = env.token(agent("specialist", "inbox-specialist@desktop", None));
+    for (who, token) in [
+        ("Main", Some(&main)),
+        ("teammate", Some(&teammate)),
+        ("operator", None),
+    ] {
+        let headers: Vec<_> = token.map(bearer).into_iter().collect();
+        let listed = match token {
+            Some(_) => {
+                env.unsigned(
+                    &format!("{who} lists runs"),
+                    Method::GET,
+                    "/api/runs?limit=200",
+                    &headers,
+                    None,
+                )
+                .await
+                .1
+            }
+            None => env.api.get("/api/runs?limit=200").await,
+        };
+        let ids = run_ids(&listed);
+        for run in ["run-general", "run-a", "run-b"] {
+            assert!(
+                ids.contains(&run.to_owned()),
+                "{who} misses {run}: {listed}"
+            );
+        }
+        if token.is_some() {
+            let (status, body) = env
+                .unsigned(
+                    &format!("{who} waits on a run"),
+                    Method::GET,
+                    "/api/runs/run-b/wait?timeoutMs=10",
+                    &headers,
+                    None,
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{who}: {body}");
+        }
+    }
+    support::server::write_artifact("caller_token_run_scope.json", &json!(env.evidence));
 }
 
 /// An agent may pull the kill switch (safety) but never release it (ADR 0063).

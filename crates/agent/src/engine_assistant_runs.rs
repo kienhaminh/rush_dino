@@ -7,13 +7,14 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, Mutex};
 
 use rushdino_common::{
-    models::{Message, Role},
+    models::{Message, Role, LOCAL_CONVERSATION_OWNER_ID},
     Result,
 };
 use rushdino_providers::{types::ChatResponse, Provider};
 use uuid::Uuid;
 
 use crate::{
+    caller::{self, Caller},
     conversation_completion::{TranscriptPolicy, TurnCompletion},
     engine::{AgentConfig, AssistantRunJob, AssistantRunOverrides, WsStreamEvent},
     engine_bootstrap::{title_from, user_message},
@@ -106,6 +107,16 @@ enum RunReply {
     Stream(mpsc::Sender<WsStreamEvent>),
 }
 
+/// A turn `start_run` starts.
+pub struct RunStart<'a> {
+    pub session_id: &'a str,
+    pub conversation_id: &'a str,
+    pub message: &'a str,
+    /// A resolved Project to hand the message to, from `conversation_id`.
+    pub project: Option<&'a str>,
+    pub overrides: AssistantRunOverrides,
+}
+
 struct PreparedTurn {
     messages: Vec<Message>,
     user_msg_id: String,
@@ -155,6 +166,51 @@ impl crate::engine::AgentEngine {
     )> {
         self.submit_http_run_selected(session_id, conversation_id, user_input, false, overrides)
             .await
+    }
+
+    /// Starts a turn for `caller` (`None`: the operator): a Project request when `project` is
+    /// named, which Main's token makes Main's relay, else a run in `conversation_id`'s lane whose
+    /// input an agent's token marks as that agent's. Who may start which turn is
+    /// `caller::may_start_turn` (ADR 0064).
+    pub async fn start_run(
+        self: &Arc<Self>,
+        caller: Option<&Caller>,
+        start: RunStart<'_>,
+    ) -> Result<RunSnapshot> {
+        let RunStart {
+            session_id,
+            conversation_id,
+            message,
+            project,
+            overrides,
+        } = start;
+        if let Some(project) = project {
+            caller::may_start_turn(caller, Some(project))?;
+            // Main handing work to a Project relays it: the task is Main's words, not the
+            // operator's, and the Project run inherits Main's run.
+            let relayed_by = caller.and_then(Caller::main_relay);
+            return self
+                .project_requests
+                .enqueue_with_overrides(
+                    project,
+                    conversation_id,
+                    session_id,
+                    message,
+                    relayed_by.clone().flatten().as_deref(),
+                    relayed_by.is_none(),
+                    overrides,
+                )
+                .await;
+        }
+        let conversation = self
+            .conversation
+            .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
+            .await?;
+        caller::may_start_turn(caller, conversation.project_id.as_deref())?;
+        let input = caller::turn_input(caller, message);
+        self.submit_http_run_with_overrides(session_id, conversation_id, &input, overrides)
+            .await
+            .map(|(run, _)| run)
     }
 
     async fn submit_http_run_selected(
@@ -281,7 +337,9 @@ impl crate::engine::AgentEngine {
                     title: if background {
                         &conversation.title
                     } else {
-                        title_from(user_input)
+                        title_from(
+                            caller::agent_turn(user_input).map_or(user_input, |(_, words)| words),
+                        )
                     },
                     input_text: user_input,
                     provider: &provider_name,
@@ -345,11 +403,27 @@ impl crate::engine::AgentEngine {
         }
     }
 
-    pub async fn list_runs(&self, filter: RunListFilter) -> Result<Vec<RunSnapshot>> {
+    /// The runs `filter` wants that `caller` sees: a Project-bound caller sees only its
+    /// Project's, as `ensure_sees_run` decides for one run.
+    pub async fn list_runs(
+        &self,
+        mut filter: RunListFilter,
+        caller: Option<&Caller>,
+    ) -> Result<Vec<RunSnapshot>> {
+        if let Some(own) = caller.and_then(|caller| caller.project.clone()) {
+            filter.project = Some(own);
+        }
         self.runtime.list_runs(filter).await
     }
 
-    pub async fn get_run_detail(&self, run_id: &str, event_limit: i64) -> Result<RunDetail> {
+    /// A run with its latest events; a run `caller` does not see is not found.
+    pub async fn get_run_detail(
+        &self,
+        run_id: &str,
+        event_limit: i64,
+        caller: Option<&Caller>,
+    ) -> Result<RunDetail> {
+        self.ensure_sees_run(run_id, caller).await?;
         self.runtime.get_run_detail(run_id, event_limit).await
     }
 
@@ -357,12 +431,15 @@ impl crate::engine::AgentEngine {
         self.runtime.get_run(run_id).await
     }
 
+    /// Waits for a run to change or finish; a run `caller` does not see is not found.
     pub async fn wait_for_run(
         &self,
         run_id: &str,
         timeout: Duration,
         require_terminal: bool,
+        caller: Option<&Caller>,
     ) -> Result<RunSnapshot> {
+        self.ensure_sees_run(run_id, caller).await?;
         self.runtime
             .wait_for_run(run_id, timeout, require_terminal)
             .await
@@ -953,11 +1030,12 @@ impl crate::engine::AgentEngine {
             }
         }
 
-        // In a group only the owner speaks for the user.
-        let speaks_for_user = !is_telegram_group
-            || metadata
-                .as_ref()
-                .is_some_and(|value| value["sender"]["owner"] == true);
+        // In a group only the owner speaks for the user; an agent's turn never does.
+        let speaks_for_user = caller::agent_turn(user_input).is_none()
+            && (!is_telegram_group
+                || metadata
+                    .as_ref()
+                    .is_some_and(|value| value["sender"]["owner"] == true));
         let user_msg = user_message(user_input);
         self.save_user_message_with_follow_up(
             conversation_id,

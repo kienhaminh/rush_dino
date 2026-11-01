@@ -173,7 +173,7 @@ impl TelegramGateway {
 
         let outcome = loop {
             match engine
-                .wait_for_run(&run_id, Duration::from_secs(5), true)
+                .wait_for_run(&run_id, Duration::from_secs(5), true, None)
                 .await
             {
                 Ok(snapshot) if snapshot.state == rushdino_agent::RunState::Completed => {

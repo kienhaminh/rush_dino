@@ -244,6 +244,11 @@ impl RunStore {
               AND (?3 IS NULL OR source = ?3)
               AND (?4 IS NULL OR session_id = ?4)
               AND (?5 IS NULL OR conversation_id = ?5)
+              AND (?7 IS NULL OR ?7 = CASE
+                WHEN EXISTS (SELECT 1 FROM conversations c WHERE c.id = runtime_runs.conversation_id)
+                THEN (SELECT c.project_id FROM conversations c WHERE c.id = runtime_runs.conversation_id)
+                ELSE (SELECT c.project_id FROM conversations c WHERE c.id = runtime_runs.session_id)
+              END)
             ORDER BY created_at DESC
             LIMIT ?6
             "#,
@@ -254,6 +259,7 @@ impl RunStore {
         .bind(filter.session_id)
         .bind(filter.conversation_id)
         .bind(filter.limit.max(1))
+        .bind(filter.project)
         .fetch_all(self.pool.as_ref())
         .await?;
 
