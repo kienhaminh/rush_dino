@@ -4,7 +4,7 @@
 //! - retention defaults to disabled, accepts 0..=36500, persists changes, and rejects negative, fractional, or excessive values;
 //! - the cleanup route ignores stale on-disk defaults after a config patch, or preview mutates the database;
 //! - the age cutoff uses last use, while a reused digest refreshes last_used_at;
-//! - old current bindings, recent history, Workflow/task/Variant/trace references, and nested Issue evidence fail to protect their Epoch;
+//! - old current bindings, recent history, Workflow/task/Trial/trace references, and nested Issue evidence fail to protect their Epoch;
 //! - stale history remains after cleanup, an expired orphan survives, or a second cleanup is not idempotent;
 //! - status totals, unique protection counts, or logical snapshot byte counts diverge from the database;
 //! - status does not reflect deletions, GET rewrites the last-cleanup summary, or disabled cleanup overwrites it;
@@ -34,7 +34,7 @@ const STALE_HISTORY: &str = "retention-stale-history";
 const RECENTLY_USED: &str = "retention-recently-used";
 const PLAN_REFERENCE: &str = "retention-workflow-reference";
 const TASK_REFERENCE: &str = "retention-task-reference";
-const VARIANT_REFERENCE: &str = "retention-variant-reference";
+const TRIAL_REFERENCE: &str = "retention-trial-reference";
 const TRACE_REFERENCE: &str = "retention-trace-reference";
 const ISSUE_REFERENCE: &str = "retention-issue-reference";
 
@@ -157,7 +157,7 @@ async fn seed_references(pool: &sqlx::SqlitePool, project: &str, conversation: &
         STALE_HISTORY,
         PLAN_REFERENCE,
         TASK_REFERENCE,
-        VARIANT_REFERENCE,
+        TRIAL_REFERENCE,
         TRACE_REFERENCE,
         ISSUE_REFERENCE,
     ] {
@@ -221,14 +221,18 @@ async fn seed_references(pool: &sqlx::SqlitePool, project: &str, conversation: &
     .execute(pool)
     .await
     .expect("seed command task reference");
-    sqlx::query(
-        "INSERT INTO variants (id,digest,spec_json,epoch_id,tokens_json,created_at) VALUES ('retention-variant','retention-variant-digest','{}',?1,'[]',?2)",
-    )
-    .bind(VARIANT_REFERENCE)
-    .bind(&old)
-    .execute(pool)
-    .await
-    .expect("seed Variant reference");
+    for statement in [
+        "INSERT INTO experiments (id,name,created_at) VALUES ('retention-experiment','Retention',?2)",
+        "INSERT INTO experiment_inputs (id,experiment_id,input,created_at) VALUES ('retention-input','retention-experiment','input',?2)",
+        "INSERT INTO trials (id,experiment_id,input_id,profile_id,model,epoch_id,repeat_index,conversation_id,trace_id,status,created_at) VALUES ('retention-trial','retention-experiment','retention-input','profile','model',?1,0,'trial:retention-trial','retention-trial-trace','completed',?2)",
+    ] {
+        sqlx::query(statement)
+            .bind(TRIAL_REFERENCE)
+            .bind(&old)
+            .execute(pool)
+            .await
+            .expect("seed Trial reference");
+    }
     sqlx::query(
         "INSERT INTO trace_spans (span_id,trace_id,kind,name,status,epoch_id,started_at,created_at) VALUES ('retention-span','retention-trace','request','request','ok',?1,?2,?2)",
     )
@@ -450,7 +454,7 @@ async fn epoch_retention_config_preview_cleanup_and_protection_contract() {
     for protected in [
         PLAN_REFERENCE,
         TASK_REFERENCE,
-        VARIANT_REFERENCE,
+        TRIAL_REFERENCE,
         TRACE_REFERENCE,
         ISSUE_REFERENCE,
     ] {
@@ -604,7 +608,7 @@ async fn epoch_retention_config_preview_cleanup_and_protection_contract() {
             "zeroRowCleanup": second_cleanup,
             "failedCleanup": {"status": failed_status.as_u16(), "body": failed_body},
             "afterFailureGet": after_failure_get,
-            "retainedEpochs": [CURRENT_BINDING, RECENT_HISTORY, RECENTLY_USED, captured.id.as_str(), PLAN_REFERENCE, TASK_REFERENCE, VARIANT_REFERENCE, TRACE_REFERENCE, ISSUE_REFERENCE],
+            "retainedEpochs": [CURRENT_BINDING, RECENT_HISTORY, RECENTLY_USED, captured.id.as_str(), PLAN_REFERENCE, TASK_REFERENCE, TRIAL_REFERENCE, TRACE_REFERENCE, ISSUE_REFERENCE],
         }),
     );
 }

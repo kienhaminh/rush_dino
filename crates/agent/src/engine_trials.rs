@@ -1,4 +1,4 @@
-//! Running an input against an Experiment's Variants as Trials (ADR 0007).
+//! Running an input with each of an Experiment's models as Trials (ADR 0007).
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -15,7 +15,7 @@ use crate::{
     epoch::PromptVariant,
     experiments::{
         trial_tools::{trial_tools, ConfinedShell, TrialEnv, WebCache},
-        workspace_limits, Trial, TrialDir, TrialHome, TrialInput, TrialStore, VariantView,
+        workspace_limits, ExperimentModel, Trial, TrialDir, TrialHome, TrialInput, TrialStore,
     },
     react_loop::run_react_loop,
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
@@ -24,10 +24,9 @@ use crate::{
     TRIAL_STOPPED,
 };
 
-/// A queued Trial with the Variant it runs and the provider for its model.
+/// A queued Trial with the provider for its model.
 pub struct TrialRun {
     pub trial: Trial,
-    pub variant: VariantView,
     pub provider: Arc<Provider>,
 }
 
@@ -36,17 +35,23 @@ impl crate::engine::AgentEngine {
         &self.trials
     }
 
-    /// Queues `repeats` Trials of `input` for each Variant.
+    /// Queues `repeats` Trials of `input` for each model, all bound to the current Epoch.
     pub async fn queue_trials(
         &self,
         input: &TrialInput,
-        variants: &[VariantView],
+        models: &[ExperimentModel],
         repeats: u32,
     ) -> Result<Vec<Trial>> {
+        let snapshot = self.current_epoch_snapshot(PromptVariant::Operator).await;
+        let epoch = self.epochs.capture(snapshot).await?;
         let mut trials = Vec::new();
-        for variant in variants {
+        for model in models {
             for repeat in 0..repeats {
-                trials.push(self.trials.create_trial(input, &variant.id, repeat).await?);
+                trials.push(
+                    self.trials
+                        .create_trial(input, model, &epoch.id, repeat)
+                        .await?,
+                );
             }
         }
         Ok(trials)
@@ -90,7 +95,7 @@ impl crate::engine::AgentEngine {
             run.trial.trace_id.clone(),
             ModelIdentity {
                 provider: run.provider.label().to_owned(),
-                model: run.variant.spec.model.model.clone(),
+                model: run.trial.model.model.clone(),
                 auth_method: if run.provider.subscription_auth() {
                     "oauth"
                 } else {
@@ -102,10 +107,9 @@ impl crate::engine::AgentEngine {
                 input_excerpt: Some(&input.input),
                 attribution: Attribution {
                     conversation_id: Some(run.trial.conversation_id.clone()),
-                    epoch_id: Some(run.variant.epoch_id.clone()),
+                    epoch_id: Some(run.trial.epoch_id.clone()),
                     trial: Some(TrialIds {
                         experiment_id: run.trial.experiment_id.clone(),
-                        variant_id: run.variant.id.clone(),
                         trial_id: run.trial.id.clone(),
                     }),
                     ..Default::default()
@@ -188,7 +192,6 @@ impl crate::engine::AgentEngine {
         cache: &Arc<WebCache>,
         trace: &Arc<TraceContext>,
     ) -> Result<String> {
-        self.mark_variant_used(&run.variant.id).await?;
         let dir = TrialDir::new(&self.trials_dir, &run.trial.id);
         let (copy, source) = (dir.copy(), workspace.map(Path::to_path_buf));
         let forked = workspace_fork::blocking(move || {
@@ -251,24 +254,22 @@ impl crate::engine::AgentEngine {
         copy: &Path,
         home: &TrialHome,
     ) -> Result<String> {
-        let TrialRun {
-            trial,
-            variant,
-            provider,
-        } = run;
-        let spec = &variant.spec;
+        let TrialRun { trial, provider } = run;
         self.trials
             .start(&trial.id, &copy.display().to_string())
             .await?;
 
         let conversation_id = &trial.conversation_id;
         self.conversation
-            .create_agent_conversation_with_id(conversation_id, &format!("Trial: {}", variant.name))
+            .create_agent_conversation_with_id(
+                conversation_id,
+                &format!("Trial: {}", trial.model.model),
+            )
             .await?;
         self.epochs
-            .bind_conversation(conversation_id, &variant.epoch_id, PromptVariant::Operator)
+            .bind_conversation(conversation_id, &trial.epoch_id, PromptVariant::Operator)
             .await?;
-        let epoch = self.epochs.epoch(&variant.epoch_id).await?;
+        let epoch = self.epochs.epoch(&trial.epoch_id).await?;
         let user = user_message(&input.input);
         self.conversation
             .save_message(conversation_id, &user)
@@ -290,18 +291,19 @@ impl crate::engine::AgentEngine {
             cache,
             cli: home.cli.clone(),
         };
-        let (registry, session) = trial_tools(&live, &spec.tools, &env);
+        let tools: Vec<String> = self
+            .main_tooling()
+            .active_definitions()
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
+        let (registry, session) = trial_tools(&live, &tools, &env);
         let session = Arc::new(
             crate::tool_registry::SessionToolContext::new(session.pool_tools().to_vec())
                 .inherit_tool_metrics(&self.session_ctx),
         );
         let config = AgentConfig {
-            max_context_tokens: spec.compaction.max_context_tokens,
-            compaction: rushdino_common::config::CompactionConfig {
-                threshold: spec.compaction.threshold,
-                keep_recent: spec.compaction.keep_recent,
-            },
-            model_override: Some(spec.model.model.clone()),
+            model_override: Some(trial.model.model.clone()),
             thinking_level: self.effective_thinking_level(),
             ..self.config.clone()
         };

@@ -1,5 +1,5 @@
-//! The tools a Trial sees: the Variant's tool set with the same definitions,
-//! run for real only where their effects stay in the Trial's copy and home.
+//! The tools a Trial sees: Main's tool set with the same definitions, run for
+//! real only where their effects stay in the Trial's copy and home.
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -36,12 +36,14 @@ pub struct TrialEnv<'a> {
     pub cli: Arc<TrialCli>,
 }
 
-/// Tools that start or wake another agent turn, touch state outside the
-/// Trial's copy and home (the network, other agents), or cannot be confined
-/// are blocked.
+/// Tools that start or wake another agent turn, ask the user, touch state
+/// outside the Trial's copy and home (the network, other agents), or cannot be
+/// confined are blocked. Skills are read from the live install, as in Main.
 fn behaviour(name: &str, env: &TrialEnv<'_>) -> Behaviour {
     match name {
-        "write" | "edit" | "glob" | "grep" | "message" => Behaviour::Run,
+        "write" | "edit" | "glob" | "grep" | "message" | "skill_search" | "skill_load" => {
+            Behaviour::Run
+        }
         "read" => Behaviour::ReadIn(env.copy.to_path_buf()),
         "web_search" | "web_fetch" => Behaviour::Cached(env.cache.clone()),
         "bash" => match &env.shell {

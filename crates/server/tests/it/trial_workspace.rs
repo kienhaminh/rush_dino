@@ -180,23 +180,7 @@ async fn trial_row(pool: &sqlx::SqlitePool, id: &str) -> (String, Option<String>
 }
 
 async fn create_experiment(app: &Router, name: &str, profile: &str) -> String {
-    let (status, experiment) =
-        send(app, Method::POST, "/api/experiments", json!({"name": name})).await;
-    assert_eq!(status, StatusCode::CREATED, "{experiment}");
-    let id = experiment["id"].as_str().unwrap().to_owned();
-    let (status, saved) = send(
-        app,
-        Method::POST,
-        &format!("/api/experiments/{id}/variants"),
-        json!({"name": profile, "spec": {
-            "profileId": profile,
-            "model": crate::experiment_trials::variant_model(profile),
-            "tools": ["write", "read", "bash"],
-        }}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{saved}");
-    id
+    crate::experiment_trials::create_experiment(app, name, &[profile]).await
 }
 
 /// Queues a Trial that blocks on the model; returns its id once its copy and home exist.
@@ -307,29 +291,8 @@ async fn trials_fork_capture_apply_and_clean_up() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let project_id = created["id"].as_str().unwrap().to_owned();
-    let (status, experiment) = send(
-        &app,
-        Method::POST,
-        "/api/experiments",
-        json!({"name": "Fork"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let exp = experiment["id"].as_str().unwrap().to_owned();
-    for (name, profile) in [("A", "mock-a"), ("B", "mock-b")] {
-        let (status, saved) = send(
-            &app,
-            Method::POST,
-            &format!("/api/experiments/{exp}/variants"),
-            json!({"name": name, "spec": {
-                "profileId": profile,
-                "model": crate::experiment_trials::variant_model(profile),
-                "tools": ["write", "read", "bash"],
-            }}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CREATED, "{saved}");
-    }
+    let exp =
+        crate::experiment_trials::create_experiment(&app, "Fork", &["mock-a", "mock-b"]).await;
 
     let view = run_input(
         &app,

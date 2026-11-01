@@ -51,7 +51,7 @@ keeps its original ADR number, so code that cites "ADR 00xx" still resolves.
 | [workflows.md](docs/adr/workflows.md) | Tasks and phases, fixed and adaptive script Workflows, runnable environments |
 | [runtime-and-safety.md](docs/adr/runtime-and-safety.md) | Command interface, domain functions and adapters, tracing, shell risk rating, the Seatbelt fence, Agent runs, the file tools' edit and stale-write contract, code verification checks, repository context, background processes, caller tokens, no budgets |
 | [context-and-knowledge.md](docs/adr/context-and-knowledge.md) | Epoch prompts, Project context, Specs, Library search, skills |
-| [memory-and-improvement.md](docs/adr/memory-and-improvement.md) | Memory, Dreaming and Guidance, risk tiers, Trials |
+| [memory-and-improvement.md](docs/adr/memory-and-improvement.md) | Memory, Dreaming and Guidance, risk tiers, Trials that compare models |
 | [models.md](docs/adr/models.md) | Which model and effort each run uses |
 | [surfaces.md](docs/adr/surfaces.md) | Headless web workspace, inline UI, OpenUI panels, Studios |
 

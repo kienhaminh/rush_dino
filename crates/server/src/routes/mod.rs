@@ -38,7 +38,6 @@ pub mod openrouter_oauth;
 pub mod panels;
 pub mod pinned_instructions;
 pub mod projects;
-pub mod promotions;
 pub mod providers;
 pub mod runs;
 pub mod sessions;

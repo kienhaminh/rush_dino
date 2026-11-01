@@ -272,7 +272,7 @@ impl Default for LimitsConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ExperimentsConfig {
-    /// Trials per input and Variant.
+    /// Trials per input and model.
     pub repeats: u32,
     /// Trials of one input running at the same time.
     pub max_parallel: usize,

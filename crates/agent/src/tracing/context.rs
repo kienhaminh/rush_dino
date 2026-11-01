@@ -30,7 +30,6 @@ pub struct Attribution {
 #[derive(Debug, Clone)]
 pub struct TrialIds {
     pub experiment_id: String,
-    pub variant_id: String,
     pub trial_id: String,
 }
 
@@ -43,7 +42,6 @@ impl TrialIds {
             .filter(serde_json::Value::is_object)
             .unwrap_or_else(|| serde_json::json!({}));
         attributes["experiment_id"] = self.experiment_id.clone().into();
-        attributes["variant_id"] = self.variant_id.clone().into();
         attributes["trial_id"] = self.trial_id.clone().into();
         span.attributes_json = Some(attributes.to_string());
     }

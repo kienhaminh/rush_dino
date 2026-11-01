@@ -1,26 +1,27 @@
 //! Trials over the HTTP API, with two mock OpenAI models on two profiles and
 //! a Project folder:
-//! - one input against two Variants runs two Trials whose Spans carry the
-//!   Experiment, Variant and Trial ids and each Variant's model, and nothing
-//!   reaches the desktop conversation;
+//! - one input with two models runs two Trials whose Spans carry the
+//!   Experiment and Trial ids and each Trial's model, both bound to the same
+//!   current Epoch, and nothing reaches the desktop conversation;
 //! - each Trial's `write` shows only in its own diff artifact; the Project
 //!   folder is untouched;
 //! - `bash` runs confined on macOS (its write into the Project folder is
 //!   denied) and is blocked elsewhere;
 //! - a `delegate` call gets the trial result: no message is stored and no
 //!   teammate runs in a real agent workspace;
-//! - both Variants fetch the same URL and get byte-identical results, from one
+//! - both models fetch the same URL and get byte-identical results, from one
 //!   network request; the page summary is traced with the Trial's ids.
 //!
 //! Writes the Trials and Spans to `$CARGO_TARGET_TMPDIR/experiment_trials.json`.
 //!
 //! Failure modes this guards:
-//! - a Trial runs on the engine's model instead of its Variant's;
+//! - a Trial runs on the engine's model instead of its own;
+//! - the two models' Trials see different prompts;
 //! - Spans below the Trial root (LLM calls, tools, summaries) lose the ids;
 //! - `write` resolves against the live workspace, or the copy is shared;
 //! - a blocked tool still executes behind a trial result, or `bash` writes
 //!   outside the copy;
-//! - parallel Variants both miss the web cache and fetch twice.
+//! - parallel models both miss the web cache and fetch twice.
 use crate::support;
 
 use std::sync::{
@@ -185,8 +186,8 @@ pub(crate) async fn send(
     )
 }
 
-/// The model a Variant on the mock profile `id` runs.
-pub(crate) fn variant_model(id: &str) -> &'static str {
+/// The model a Trial on the mock profile `id` runs.
+pub(crate) fn mock_model(id: &str) -> &'static str {
     match id {
         "mock-a" => MODEL_A,
         "mock-b" => MODEL_B,
@@ -278,7 +279,6 @@ fn assert_ids(spans: &[Value], trial: &Value) {
     for span in spans {
         let attributes = &span["attributes"];
         assert_eq!(attributes["experiment_id"], trial["experimentId"], "{span}");
-        assert_eq!(attributes["variant_id"], trial["variantId"], "{span}");
         assert_eq!(attributes["trial_id"], trial["id"], "{span}");
     }
 }
@@ -293,23 +293,21 @@ pub(crate) async fn tool_results(pool: &sqlx::SqlitePool, conversation: &str) ->
     .expect("tool messages")
 }
 
-async fn create_variant(app: &Router, experiment: &str, name: &str, profile: &str) -> String {
-    let (status, saved) = send(
+/// An Experiment comparing the mock models of `profiles`.
+pub(crate) async fn create_experiment(app: &Router, name: &str, profiles: &[&str]) -> String {
+    let models: Vec<Value> = profiles
+        .iter()
+        .map(|profile| json!({"profileId": profile, "model": mock_model(profile)}))
+        .collect();
+    let (status, experiment) = send(
         app,
         Method::POST,
-        &format!("/api/experiments/{experiment}/variants"),
-        json!({"name": name, "spec": {
-            "profileId": profile,
-            "model": variant_model(profile),
-            "tools": ["write", "read", "web_fetch", "bash", "delegate", "message"],
-        }}),
+        "/api/experiments",
+        json!({"name": name, "models": models}),
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED, "{saved}");
-    saved["variant"]["id"]
-        .as_str()
-        .expect("variant id")
-        .to_owned()
+    assert_eq!(status, StatusCode::CREATED, "{experiment}");
+    experiment["id"].as_str().expect("experiment id").to_owned()
 }
 
 #[tokio::test]
@@ -383,19 +381,9 @@ async fn trials_run_isolated_and_cached() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{project}");
     let project_id = project["id"].as_str().expect("project id").to_owned();
-    let (status, experiment) = send(
-        &app,
-        Method::POST,
-        "/api/experiments",
-        json!({"name": "Models"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let exp = experiment["id"].as_str().expect("experiment id").to_owned();
-    let a = create_variant(&app, &exp, "A", "mock-a").await;
-    let b = create_variant(&app, &exp, "B", "mock-b").await;
+    let exp = create_experiment(&app, "Models", &["mock-a", "mock-b"]).await;
 
-    // One input, two Variants, two mock models.
+    // One input, two mock models.
     let view = run_input(
         &app,
         &exp,
@@ -407,10 +395,12 @@ async fn trials_run_isolated_and_cached() {
     let mut phase1 = Vec::new();
     for trial in &trials {
         assert_eq!(trial["status"], "completed", "{trial}");
-        let (model, who) = if trial["variantId"] == a.as_str() {
+        let (model, who) = if trial["model"] == MODEL_A {
+            assert_eq!(trial["profileId"], "mock-a");
             (MODEL_A, "A")
         } else {
-            assert_eq!(trial["variantId"], b.as_str());
+            assert_eq!(trial["model"], MODEL_B);
+            assert_eq!(trial["profileId"], "mock-b");
             (MODEL_B, "B")
         };
         assert_eq!(trial["output"], format!("done by {model}"));
@@ -451,14 +441,20 @@ async fn trials_run_isolated_and_cached() {
     assert!(!project_dir.path().join("notes.md").exists());
     assert!(!marker.exists(), "bash ran inside a trial");
 
-    let trial_a = trials
-        .iter()
-        .find(|t| t["variantId"] == a.as_str())
-        .unwrap();
-    let trial_b = trials
-        .iter()
-        .find(|t| t["variantId"] == b.as_str())
-        .unwrap();
+    let trial_a = trials.iter().find(|t| t["model"] == MODEL_A).unwrap();
+    let trial_b = trials.iter().find(|t| t["model"] == MODEL_B).unwrap();
+    assert!(trial_a["epochId"].is_string(), "{trial_a}");
+    assert_eq!(trial_a["epochId"], trial_b["epochId"]);
+    for trial in [trial_a, trial_b] {
+        let bound: String = sqlx::query_scalar(
+            "SELECT epoch_id FROM conversation_epochs WHERE conversation_id = ?",
+        )
+        .bind(trial["conversationId"].as_str().unwrap())
+        .fetch_one(&pool)
+        .await
+        .expect("trial epoch binding");
+        assert_eq!(bound, trial["epochId"].as_str().unwrap());
+    }
     let results_a = tool_results(&pool, trial_a["conversationId"].as_str().unwrap()).await;
     let results_b = tool_results(&pool, trial_b["conversationId"].as_str().unwrap()).await;
     assert!(

@@ -106,9 +106,9 @@ async fn fresh_database_migrates_and_reopens_with_supported_task_states() {
             .fetch_all(&pool)
             .await
             .expect("list applied migrations");
-    assert_eq!(applied_versions.len(), 71);
+    assert_eq!(applied_versions.len(), 72);
     assert_eq!(applied_versions.first(), Some(&EXPECTED_BASELINE_VERSION));
-    assert_eq!(applied_versions.last(), Some(&20261031120000));
+    assert_eq!(applied_versions.last(), Some(&20261101093000));
 
     sqlx::query(
         "INSERT INTO command_tasks (id, owner_id, project_id, conversation_id, run_id, admitted_by, \
@@ -609,6 +609,94 @@ async fn retired_graph_upgrade_closes_open_v2_v3_work_and_schedules() {
         .as_deref()
         .is_some_and(|error| error.starts_with("graph_schema_retired")));
     assert_eq!(jobs[1], ("job-v4".into(), 1, None));
+    assert!(sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+// Upgrade proof for ADR 0007 (models only): an Experiment's active Variants become its models,
+// each Trial keeps its Variant's model and Epoch, applies survive, and the removed tables go.
+#[tokio::test]
+async fn trials_compare_models_upgrade_keeps_trials_and_their_models() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    let previous = tempfile::tempdir().unwrap();
+    for entry in
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations")).unwrap()
+    {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if name.ends_with(".sql") && name < "20261101093000" {
+            std::fs::copy(&path, previous.path().join(name)).unwrap();
+        }
+    }
+    sqlx::migrate::Migrator::new(previous.path())
+        .await
+        .unwrap()
+        .run(&pool)
+        .await
+        .unwrap();
+    let variant = |id: &str, model: &str| {
+        format!(
+            "INSERT INTO variants (id,digest,spec_json,epoch_id,tokens_json,created_at) VALUES ('{id}','{id}','{{\"model\":{{\"profileId\":\"p\",\"model\":\"{model}\"}}}}','ep','{{}}','2026-10-01T00:00:00Z')"
+        )
+    };
+    for statement in [
+        "INSERT INTO prompt_epochs (id,digest,layers_json,agents_json,tool_digest,created_at) VALUES ('ep','d','[]','[]','t','2026-10-01T00:00:00Z')".to_owned(),
+        "INSERT INTO experiments (id,name,created_at) VALUES ('exp','Compare','2026-10-01T00:00:00Z')".to_owned(),
+        variant("var_a", "alpha"),
+        variant("var_b", "beta"),
+        variant("var_c", "gamma"),
+        "INSERT INTO experiment_variants (experiment_id,variant_id,name,added_at) VALUES ('exp','var_b','B','2026-10-01T00:00:01Z'), ('exp','var_a','A','2026-10-01T00:00:02Z')".to_owned(),
+        "INSERT INTO experiment_variants (experiment_id,variant_id,name,added_at,archived_at) VALUES ('exp','var_c','C','2026-10-01T00:00:03Z','2026-10-02T00:00:00Z')".to_owned(),
+        "INSERT INTO experiment_inputs (id,experiment_id,input,created_at) VALUES ('inp','exp','Do it','2026-10-01T00:00:00Z')".to_owned(),
+        "INSERT INTO trials (id,experiment_id,input_id,variant_id,repeat_index,conversation_id,trace_id,status,cli_json,created_at) VALUES ('trial_a','exp','inp','var_a',0,'trial:trial_a','tr','completed','[]','2026-10-01T00:00:00Z')".to_owned(),
+        "INSERT INTO trial_applies (id,experiment_id,trial_id,target_path,report_json,applied_at) VALUES ('apl','exp','trial_a','/tmp/p','{}','2026-10-01T00:00:00Z')".to_owned(),
+        "INSERT INTO trial_verdicts (input_id,experiment_id,winner_trial_id,decided_at) VALUES ('inp','exp','trial_a','2026-10-01T00:00:00Z')".to_owned(),
+    ] {
+        sqlx::query(&statement).execute(&pool).await.unwrap();
+    }
+
+    run_migrations(&pool).await.unwrap();
+
+    let models: Vec<(i64, String, String)> = sqlx::query_as(
+        "SELECT position, profile_id, model FROM experiment_models WHERE experiment_id = 'exp' ORDER BY position",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        models,
+        [
+            (0, "p".into(), "beta".into()),
+            (1, "p".into(), "alpha".into())
+        ]
+    );
+    let trial: (String, String, String, Option<String>) = sqlx::query_as(
+        "SELECT profile_id, model, epoch_id, cli_json FROM trials WHERE id = 'trial_a'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        trial,
+        ("p".into(), "alpha".into(), "ep".into(), Some("[]".into()))
+    );
+    let applies: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM trial_applies WHERE trial_id = 'trial_a'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(applies, 1);
+    let removed: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('variants','experiment_variants','trial_verdicts','trial_judgements','variant_promotions')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(removed, 0);
     assert!(sqlx::query("PRAGMA foreign_key_check")
         .fetch_all(&pool)
         .await

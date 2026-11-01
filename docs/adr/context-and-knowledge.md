@@ -87,7 +87,7 @@ Why: the operator wants a numbered structure arranged with the PM. Rejected: num
 - Agents discover skills through live lexical name and description search and explicitly load what is relevant. Search and load read the installed files, not a catalog frozen in the Epoch. Loaded results stay in the run's tool trace; a later explicit load can get a newer version. Resource files a skill references are read through scoped file tools and are not frozen with it.
 - Selecting or loading a skill never registers or authorizes tools. Disabled skills and tools, agent allowlists and Project scope remain authoritative.
 - Sessions without discovery tools keep the static skill index in the Epoch and the bundled Workflow orchestration guidance preloaded. Sessions with discovery load it on demand (ADR 0043).
-- Experiments keep their frozen skill subsets and static index; Trials cannot search or load live skills, which would bypass the Variant subset and read the mutable live home.
+- Trials search and load the installed skills like Main (ADR 0007); a Trial reads them and never writes the live home.
 
 Why: a frozen catalog in the Epoch goes stale until the next compaction, while a run must execute exactly what was admitted. Lexical search avoids a graph service or model-backed ranker.
 

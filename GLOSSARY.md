@@ -228,18 +228,16 @@ A conversation's snapshot of instructions, skill/agent indexes and Project conte
 
 ### Experiments
 
-**Variant**:
-An immutable Trial configuration: model, prompt-layer overrides, skill/tool subsets and compaction settings.
-
 **Experiment**:
-A named set of Variants and operator-selected inputs.
+A name, the inputs the operator runs (typed or a Suite's) and the models (a provider profile and one of its models) its Trials compare.
+_Avoid_: Variant
 
 **Trial**:
-One input executed once against one Variant, in its own conversation and workspace copy.
+One input executed once with one model through the current harness (the Epoch current when it was queued, Main's tools, installed skills, live compaction), in its own conversation and workspace copy.
 _Avoid_: Replay, A/B split
 
 **Suite**:
-Saved, versioned inputs with their tool and CLI fixtures and first-run web-response fixtures, run against Variants as an Experiment.
+Saved, versioned inputs with their tool and CLI fixtures and first-run web-response fixtures, run with an Experiment's models.
 _Avoid_: Benchmark, eval set
 
 **CLI fixture**:
@@ -247,7 +245,7 @@ A recorded answer (stdout, stderr, exit code) a Trial gives for the `rushdino` c
 _Avoid_: CLI mock, command stub
 
 **Drift run**:
-A scheduled Suite run against current configuration. The operator creates/enables its schedule; results are for review only.
+A scheduled Suite run with the current chat model. The operator creates/enables its schedule; results are for review only.
 
 ### Studios
 

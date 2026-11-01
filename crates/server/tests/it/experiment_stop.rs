@@ -34,9 +34,10 @@ use serde_json::{json, Value};
 
 const FAST: &str = "gpt-6-quick";
 const SLOW: &str = "gpt-6-glacial";
+const FROZEN: &str = "gpt-6-frozen";
 
 async fn completions(Json(body): Json<Value>) -> String {
-    if body["model"] == SLOW {
+    if body["model"] == SLOW || body["model"] == FROZEN {
         tokio::time::sleep(Duration::from_secs(60)).await;
     }
     let chunk = json!({
@@ -62,11 +63,11 @@ async fn trials(app: &Router, experiment: &str, input: &str) -> Vec<Value> {
     view["trials"].as_array().unwrap().clone()
 }
 
-fn of<'a>(trials: &'a [Value], variant: &str) -> &'a Value {
+fn of<'a>(trials: &'a [Value], model: &str) -> &'a Value {
     trials
         .iter()
-        .find(|t| t["variantId"] == variant)
-        .expect("trial of variant")
+        .find(|t| t["model"] == model)
+        .expect("trial of model")
 }
 
 #[tokio::test]
@@ -102,34 +103,20 @@ async fn stop_ends_running_and_queued_trials() {
     )
     .await;
     let project_id = created["id"].as_str().unwrap().to_owned();
-    let (_, experiment) = send(
+    let (status, experiment) = send(
         &app,
         Method::POST,
         "/api/experiments",
-        json!({"name": "Stop"}),
+        json!({"name": "Stop", "models": [
+            {"profileId": "fast", "model": FAST},
+            {"profileId": "slow", "model": SLOW},
+            {"profileId": "slow", "model": FROZEN},
+        ]}),
     )
     .await;
+    assert_eq!(status, StatusCode::CREATED, "{experiment}");
     let exp = experiment["id"].as_str().unwrap().to_owned();
-    let mut variants = Vec::new();
-    for (name, spec) in [
-        ("Fast", json!({"profileId": "fast", "model": FAST})),
-        ("Slow", json!({"profileId": "slow", "model": SLOW})),
-        (
-            "Slow, tight",
-            json!({"profileId": "slow", "model": SLOW, "compaction": {"threshold": 0.6}}),
-        ),
-    ] {
-        let (status, saved) = send(
-            &app,
-            Method::POST,
-            &format!("/api/experiments/{exp}/variants"),
-            json!({"name": name, "spec": spec}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CREATED, "{saved}");
-        variants.push(saved["variant"]["id"].as_str().unwrap().to_owned());
-    }
-    let (fast, slow, queued) = (&variants[0], &variants[1], &variants[2]);
+    let (fast, slow, queued) = (FAST, SLOW, FROZEN);
 
     let (status, run) = send(
         &app,
@@ -165,8 +152,8 @@ async fn stop_ends_running_and_queued_trials() {
     );
 
     let after = trials(&app, &exp, &input).await;
-    for variant in [slow, queued] {
-        let trial = of(&after, variant);
+    for model in [slow, queued] {
+        let trial = of(&after, model);
         assert_eq!(trial["status"], "stopped", "{trial}");
         assert_eq!(trial["error"], "operator_stopped", "{trial}");
     }

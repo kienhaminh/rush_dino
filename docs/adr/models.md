@@ -36,9 +36,3 @@ Why: operators had to find a separate background setting before cron, Workflows,
 - Jev never overrides an Agent's pinned model or tier.
 
 Why: making the operator choose a model and effort for every message runs a greeting and a design task at the same depth, and Jev already judges short texts cheaply. A stored `auto` that silently did nothing without a key was misleading, so the key gates it; and `manual` has to mean no routing anywhere, or unattended runs drift from the model the operator sees selected.
-
-## Promotions set the profile's default model (ADR 0021)
-
-- A winning Variant whose model differs promotes to the default model of the Variant's profile. That default is what a pick without a model override follows, and what runs use when no pick resolves.
-
-Why: a promotion should change what the profile runs without adding a second setting.

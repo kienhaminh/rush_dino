@@ -18,7 +18,7 @@ use crate::support;
 
 use std::sync::Arc;
 
-use axum::{extract::State, http::Method, http::StatusCode, routing::post, Json, Router};
+use axum::{extract::State, http::Method, routing::post, Json, Router};
 use rushdino_common::{AppConfig, CredentialsConfig};
 use serde_json::{json, Value};
 use support::{
@@ -28,7 +28,7 @@ use support::{
 };
 
 use super::experiment_trials::{
-    profile, run_input, secret, send, sse, tool_call, tool_results, variant_model,
+    create_experiment, mock_model, profile, run_input, secret, send, sse, tool_call, tool_results,
 };
 
 const HIT: &str = "rushdino project spec get --project p1 login --json";
@@ -67,34 +67,14 @@ async fn trial_cli_calls_get_fixtures_fail_closed_and_are_recorded() {
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("default config");
     config.profiles = vec![profile("mock-a", &base)];
-    config.chat_model_choice = Some(support::chat_on("mock-a", variant_model("mock-a")));
+    config.chat_model_choice = Some(support::chat_on("mock-a", mock_model("mock-a")));
     config.knowledge_graph.enabled = false;
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert("mock-a".to_owned(), secret());
     let app = support::build_test_app(home.path(), config, credentials).await;
     let pool = open_db(home.path()).await;
 
-    let (status, experiment) = send(
-        &app,
-        Method::POST,
-        "/api/experiments",
-        json!({"name": "CLI fixtures"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{experiment}");
-    let exp = experiment["id"].as_str().expect("experiment id").to_owned();
-    let (status, variant) = send(
-        &app,
-        Method::POST,
-        &format!("/api/experiments/{exp}/variants"),
-        json!({"name": "A", "spec": {
-            "profileId": "mock-a",
-            "model": variant_model("mock-a"),
-            "tools": ["bash"],
-        }}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{variant}");
+    let exp = create_experiment(&app, "CLI fixtures", &["mock-a"]).await;
 
     let (status, refused) = send(
         &app,

@@ -432,14 +432,8 @@ api_routes! {
     "/api/experiments/:id/archive" {
         POST routes::experiments::archive_experiment => "Archive an experiment",
     }
-    "/api/experiments/:id/variants" {
-        POST routes::experiments::create_variant => "Add a variant to an experiment",
-    }
-    "/api/experiments/:id/variants/:variant_id" {
-        PUT routes::experiments::update_variant => "Update a variant",
-    }
-    "/api/experiments/:id/variants/:variant_id/archive" {
-        POST routes::experiments::archive_variant => "Archive a variant",
+    "/api/experiments/:id/models" {
+        PUT routes::experiments::set_models => "Set an experiment's models",
     }
     "/api/experiments/:id/stop" {
         POST routes::experiments::stop_trials => "Stop an experiment's trials",
@@ -459,32 +453,8 @@ api_routes! {
     "/api/experiments/:id/results" {
         GET routes::trial_results::get_results => "Experiment results",
     }
-    "/api/experiments/:id/inputs/:input_id/verdict" {
-        PUT routes::trial_results::put_verdict => "Record a verdict for an input",
-    }
-    "/api/experiments/:id/inputs/:input_id/judgements" {
-        POST routes::trial_results::judge_input => "Judge an input's trials",
-    }
-    "/api/experiments/:id/variants/:variant_id/promote" {
-        POST routes::promotions::promote_variant => "Propose promoting a variant",
-    }
-    "/api/promotions" {
-        GET routes::promotions::list_promotions => "List promotions",
-    }
-    "/api/promotions/:id" {
-        GET routes::promotions::get_promotion => "Get a promotion",
-    }
-    "/api/promotions/:id/approve" {
-        POST routes::promotions::approve_promotion => "Approve a promotion",
-    }
-    "/api/promotions/:id/reject" {
-        POST routes::promotions::reject_promotion => "Reject a promotion",
-    }
-    "/api/promotions/:id/revert" {
-        POST routes::promotions::revert_promotion => "Revert a promotion",
-    }
     "/api/experiments/:id/suite-runs" {
-        POST routes::suites::run_suite => "Run a suite against an experiment",
+        POST routes::suites::run_suite => "Run a suite with an experiment's models",
     }
     "/api/suites" {
         GET routes::suites::list_suites => "List suites",

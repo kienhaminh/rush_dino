@@ -1,5 +1,5 @@
-//! Running a benchmark suite's inputs against an Experiment's Variants.
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+//! Running a benchmark suite's inputs with an Experiment's models.
+use std::{path::PathBuf, sync::Arc};
 
 use rushdino_common::{config::ExperimentsConfig, Result};
 
@@ -7,8 +7,8 @@ use crate::{
     engine::AgentEngine,
     experiments::{
         results::{
-            duration_ms, spread, InputVariantResults, SuiteInputResults, SuiteRunResults,
-            SuiteVariantResults, TrialResult,
+            by_model, spread, status_counts, InputModelResults, SuiteInputResults,
+            SuiteModelResults, SuiteRunResults, TrialResult,
         },
         SuiteRun, SuiteStore, TrialInput,
     },
@@ -26,14 +26,6 @@ pub struct SuiteInputRun {
     pub input: TrialInput,
     pub workspace: Option<PathBuf>,
     pub runs: Vec<TrialRun>,
-}
-
-fn status_counts(trials: &[TrialResult]) -> BTreeMap<String, usize> {
-    let mut counts = BTreeMap::new();
-    for trial in trials {
-        *counts.entry(trial.trial.status.clone()).or_default() += 1;
-    }
-    counts
 }
 
 impl AgentEngine {
@@ -86,69 +78,46 @@ impl AgentEngine {
 
     pub async fn suite_run_results(&self, run_id: &str) -> Result<SuiteRunResults> {
         let run = self.suites.run(run_id).await?;
-        let variants = self.experiments.variants(&run.experiment_id).await?;
-        let mut by_variant: BTreeMap<String, (Vec<TrialResult>, Vec<RollupRow>)> = BTreeMap::new();
+        let listed = self.experiments.models(&run.experiment_id).await?;
+        let mut all = Vec::new();
         let mut inputs = Vec::new();
         let mut finished = true;
         for (position, input_id) in run.input_ids.iter().enumerate() {
             let input = self.trials.input(&run.experiment_id, input_id).await?;
-            let mut per_input: BTreeMap<String, Vec<TrialResult>> = BTreeMap::new();
+            let mut results = Vec::new();
             for trial in self.trials.trials(input_id).await? {
                 finished &= !matches!(trial.status.as_str(), "queued" | "running");
-                let rows = self.trial_rows(&trial).await?;
-                let result = TrialResult {
-                    figures: cohort::figures(&rows),
-                    duration_ms: duration_ms(&trial),
-                    diff: self.diff_summary(&trial.id, None).await?,
-                    trial,
-                };
-                let (trials, all) = by_variant
-                    .entry(result.trial.variant_id.clone())
-                    .or_default();
-                trials.push(result.clone());
-                all.extend(rows);
-                per_input
-                    .entry(result.trial.variant_id.clone())
-                    .or_default()
-                    .push(result);
+                let (result, rows) = self.trial_result(trial, None).await?;
+                all.push((result.trial.model.clone(), (result.clone(), rows)));
+                results.push((result.trial.model.clone(), result));
             }
             inputs.push(SuiteInputResults {
                 position: position as i64,
                 input,
-                variants: variants
-                    .iter()
-                    .filter_map(|variant| {
-                        let trials = per_input.remove(&variant.id)?;
-                        Some(InputVariantResults {
-                            variant_id: variant.id.clone(),
-                            name: variant.name.clone(),
-                            status_counts: status_counts(&trials),
-                            spread: spread(&trials),
-                            trials,
-                        })
-                    })
+                models: by_model(&listed, results)
+                    .into_iter()
+                    .map(|(model, trials)| InputModelResults::of(model, trials))
                     .collect(),
             });
         }
-        let variants = variants
+        let models = by_model(&listed, all)
             .into_iter()
-            .filter_map(|variant| {
-                let (trials, rows) = by_variant.remove(&variant.id)?;
-                Some(SuiteVariantResults {
+            .map(|(model, runs)| {
+                let (trials, rows): (Vec<TrialResult>, Vec<Vec<RollupRow>>) =
+                    runs.into_iter().unzip();
+                SuiteModelResults {
                     trials: trials.len(),
                     status_counts: status_counts(&trials),
-                    figures: cohort::figures(&rows),
+                    figures: cohort::figures(&rows.into_iter().flatten().collect::<Vec<_>>()),
                     per_trial: spread(&trials),
-                    variant_id: variant.id,
-                    name: variant.name,
-                    model: variant.spec.model,
-                })
+                    model,
+                }
             })
             .collect();
         Ok(SuiteRunResults {
             run,
             finished,
-            variants,
+            models,
             inputs,
         })
     }

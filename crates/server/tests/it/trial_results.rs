@@ -1,39 +1,27 @@
-//! Trial results, operator verdicts and blind comparison over the HTTP API,
-//! with two Variants on two mock models, a third mock model for the judge,
-//! and a Git fixture Project:
-//! - per Variant and per Trial, tokens, cache, cost, iterations, tool calls
-//!   and failures match the mock usage exactly; each Trial reports its diff
-//!   with files changed, lines added and removed, and the conflicts an apply
-//!   would hit after the operator edits the Project;
-//! - the operator's verdict (winner and 👎) round-trips, offers the winner's
-//!   apply preview and Variant, and changes no file;
-//! - a blind comparison sends the outputs shuffled, with no Variant name,
-//!   model or id, to the one configured model no Variant uses; it is stored
-//!   apart from the verdict and traced as `trial_judge`;
-//! - with only the Variants' models configured, the judgement is flagged and
-//!   the input still has no verdict;
-//! - three repeats per Variant report mean and min/max per figure.
+//! Trial results over the HTTP API, with two mock models on two profiles and a Git
+//! fixture Project:
+//! - per model and per Trial, tokens, cache, cost, iterations, tool calls and
+//!   failures match the mock usage exactly, the models listed in the Experiment's
+//!   order; each Trial reports its diff with files changed, lines added and
+//!   removed, and the conflicts an apply would hit after the operator edits the
+//!   Project;
+//! - reading results changes no file;
+//! - three repeats per model report mean and min/max per figure.
 //!
-//! Writes the results, verdict and judgements to
-//! `$CARGO_TARGET_TMPDIR/trial_results.json`.
+//! Writes the results to `$CARGO_TARGET_TMPDIR/trial_results.json`.
 //!
 //! Failure modes this guards:
-//! - figures mix Trials of other Variants, inputs or the judge's own calls;
+//! - figures mix Trials of other models or inputs;
 //! - line counts or conflict previews are missing or computed against the copy;
-//! - a verdict with a winner applies the diff or promotes the Variant by itself;
-//! - the judge sees Variant names, models or ids, or always the same order;
-//! - the judge reuses a Variant's model while another model is configured,
-//!   or reuses one silently when none is;
-//! - a judgement records a winner, or its call is traced under another purpose;
 //! - the spread averages over the wrong Trials.
 use crate::{
-    experiment_trials::{profile, run_input, secret, send, tool_call},
+    experiment_trials::{create_experiment, profile, run_input, secret, send, tool_call},
     support,
     trial_workspace::git,
 };
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::{Arc, Mutex},
 };
 
@@ -53,9 +41,6 @@ use support::{
 
 const MODEL_A: &str = "gpt-6-astra";
 const MODEL_B: &str = "gpt-6-sol";
-const MODEL_JUDGE: &str = "gpt-6-arbiter";
-const NAME_A: &str = "Astra variant";
-const NAME_B: &str = "Sol variant";
 
 /// (prompt, cached, completion) per call of `model`; answers in the repeat
 /// phase add 10 completion tokens per earlier answer of the same model.
@@ -69,21 +54,18 @@ fn usage(model: &str) -> (i64, i64, i64) {
 
 #[derive(Default)]
 struct Mock {
-    judge_requests: Mutex<Vec<(String, String)>>,
     repeat_answers: Mutex<BTreeMap<String, i64>>,
 }
 
 type Shared = Arc<Mock>;
 
 fn answer(model: &str) -> String {
-    let name = if model == MODEL_A { NAME_A } else { NAME_B };
-    format!("Answer from {model} ({name}): done")
+    format!("Answer from {model}: done")
 }
 
 async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> String {
     let model = body["model"].as_str().unwrap_or_default().to_owned();
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    let system = messages.first().map(text_of).unwrap_or_default();
     let first_user = messages
         .iter()
         .find(|m| m["role"] == "user" && !support::is_runtime_context(m))
@@ -92,16 +74,7 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
     let after_tools = messages.last().is_some_and(|m| m["role"] == "tool");
     let (prompt, cached, mut completion) = usage(&model);
 
-    let (calls, text) = if system.contains("You compare candidate answers") {
-        mock.judge_requests
-            .lock()
-            .unwrap()
-            .push((model.clone(), first_user));
-        (
-            vec![],
-            r#"{"preferred": 1, "reason": "candidate 1 is clearer"}"#.to_owned(),
-        )
-    } else if !after_tools {
+    let (calls, text) = if !after_tools {
         let calls = if model == MODEL_A {
             // `write` overwrites only a file the Trial has read.
             vec![
@@ -171,22 +144,6 @@ pub(crate) fn sse(
     format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
-async fn create_variant(app: &Router, experiment: &str, name: &str, profile: &str) -> String {
-    let (status, saved) = send(
-        app,
-        Method::POST,
-        &format!("/api/experiments/{experiment}/variants"),
-        json!({"name": name, "spec": {
-            "profileId": profile,
-            "model": crate::experiment_trials::variant_model(profile),
-            "tools": ["write", "read"],
-        }}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{saved}");
-    saved["variant"]["id"].as_str().unwrap().to_owned()
-}
-
 async fn results(app: &Router, experiment: &str) -> Value {
     let (status, results) = send(
         app,
@@ -208,13 +165,13 @@ fn input_results<'a>(results: &'a Value, input: &str) -> &'a Value {
         .expect("input results")
 }
 
-fn variant_of<'a>(input: &'a Value, variant: &str) -> &'a Value {
-    input["variants"]
+fn model_of<'a>(input: &'a Value, model: &str) -> &'a Value {
+    input["models"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|v| v["variantId"] == variant)
-        .expect("variant results")
+        .find(|m| m["model"] == model)
+        .expect("model results")
 }
 
 async fn cost_of(pool: &sqlx::SqlitePool, conversation: &str) -> i64 {
@@ -248,40 +205,8 @@ async fn assert_trial_figures(pool: &sqlx::SqlitePool, trial: &Value, model: &st
         .is_some_and(|parts| !parts.is_empty()));
 }
 
-async fn judge(app: &Router, experiment: &str, input: &str) -> Value {
-    let (status, judgement) = send(
-        app,
-        Method::POST,
-        &format!("/api/experiments/{experiment}/inputs/{input}/judgements"),
-        json!({}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{judgement}");
-    assert_eq!(judgement["status"], "completed", "{judgement}");
-    judgement
-}
-
-/// The request text holds every output, in `order`, with nothing that names a Variant.
-fn assert_blind(request: &str, judgement: &Value, forbidden: &[&str]) {
-    for secret in forbidden {
-        assert!(!request.contains(secret), "{secret} leaked: {request}");
-    }
-    let order = judgement["order"].as_array().unwrap();
-    for index in 1..=order.len() {
-        assert!(
-            request.contains(&format!("Candidate {index}:")),
-            "{request}"
-        );
-    }
-    assert!(!request.contains(&format!("Candidate {}:", order.len() + 1)));
-    assert_eq!(
-        judgement["preferredTrialId"], order[0],
-        "the judge's candidate 1 maps to the first Trial of the order"
-    );
-}
-
 #[tokio::test]
-async fn trial_results_verdicts_and_blind_comparison() {
+async fn trial_results_compare_models_side_by_side() {
     let home = tempfile::tempdir().expect("temp home");
     let project_dir = tempfile::tempdir().expect("project dir");
     let project = project_dir.path();
@@ -300,15 +225,11 @@ async fn trial_results_verdicts_and_blind_comparison() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let config_path = home.path().join("config.toml");
     let mut config = AppConfig::load_from_path(&config_path).expect("default config");
-    config.profiles = vec![
-        profile("mock-a", &base),
-        profile("mock-b", &base),
-        profile("mock-judge", &base),
-    ];
-    config.chat_model_choice = Some(support::chat_on("mock-judge", MODEL_JUDGE));
+    config.profiles = vec![profile("mock-a", &base), profile("mock-b", &base)];
+    config.chat_model_choice = Some(support::chat_on("mock-a", MODEL_A));
     config.knowledge_graph.enabled = false;
     let mut credentials = CredentialsConfig::default();
-    for id in ["mock-a", "mock-b", "mock-judge"] {
+    for id in ["mock-a", "mock-b"] {
         credentials.profiles.insert(id.to_owned(), secret());
     }
     let app = support::build_test_app(home.path(), config, credentials).await;
@@ -324,18 +245,9 @@ async fn trial_results_verdicts_and_blind_comparison() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let project_id = created["id"].as_str().unwrap().to_owned();
-    let (_, experiment) = send(
-        &app,
-        Method::POST,
-        "/api/experiments",
-        json!({"name": "Results"}),
-    )
-    .await;
-    let exp = experiment["id"].as_str().unwrap().to_owned();
-    let a = create_variant(&app, &exp, NAME_A, "mock-a").await;
-    let b = create_variant(&app, &exp, NAME_B, "mock-b").await;
+    let exp = create_experiment(&app, "Results", &["mock-b", "mock-a"]).await;
 
-    // One input against both Variants.
+    // One input with both models.
     let view = run_input(
         &app,
         &exp,
@@ -347,18 +259,19 @@ async fn trial_results_verdicts_and_blind_comparison() {
 
     let all = results(&app, &exp).await;
     let single = input_results(&all, &input);
-    assert!(single["verdict"].is_null());
-    let (va, vb) = (variant_of(single, &a), variant_of(single, &b));
+    assert_eq!(single["models"][0]["model"], MODEL_B, "{single}");
+    assert_eq!(single["models"][1]["model"], MODEL_A, "{single}");
+    let (va, vb) = (model_of(single, MODEL_A), model_of(single, MODEL_B));
     let (trial_a, trial_b) = (&va["trials"][0], &vb["trials"][0]);
     assert_eq!(trial_a["status"], "completed", "{trial_a}");
     assert_eq!(trial_b["status"], "completed", "{trial_b}");
     assert_trial_figures(&pool, trial_a, MODEL_A).await;
     assert_trial_figures(&pool, trial_b, MODEL_B).await;
     for (summary, trial, model) in [
-        (&all["variants"][0], trial_a, MODEL_A),
-        (&all["variants"][1], trial_b, MODEL_B),
+        (&all["models"][0], trial_b, MODEL_B),
+        (&all["models"][1], trial_a, MODEL_A),
     ] {
-        assert_eq!(summary["model"]["model"], model, "{summary}");
+        assert_eq!(summary["model"], model, "{summary}");
         assert_eq!(summary["trials"], 1);
         assert_eq!(summary["figures"], trial["figures"], "{summary}");
     }
@@ -378,119 +291,12 @@ async fn trial_results_verdicts_and_blind_comparison() {
     assert_eq!(diff_b["applyPreview"]["conflicts"], json!([]));
     artifact.insert("single".into(), all.clone());
 
-    // The operator's verdict: B wins, A gets a 👎.
-    let verdict_uri = format!("/api/experiments/{exp}/inputs/{input}/verdict");
-    let (status, refused) = send(
-        &app,
-        Method::PUT,
-        &verdict_uri,
-        json!({"winnerTrialId": trial_b["id"], "tie": true}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
-    let (status, saved) = send(
-        &app,
-        Method::PUT,
-        &verdict_uri,
-        json!({
-            "winnerTrialId": trial_b["id"],
-            "rejectedTrialIds": [trial_a["id"]],
-            "note": "B keeps the README",
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{saved}");
-    assert_eq!(saved["offer"]["trialId"], trial_b["id"]);
-    assert_eq!(saved["offer"]["promoteVariantId"], b.as_str());
-    assert_eq!(
-        saved["offer"]["applyPreview"]["applied"],
-        json!(["notes.md"])
-    );
     assert!(
         !project.join("notes.md").exists(),
-        "a verdict applied the diff"
+        "reading results applied a diff"
     );
-    let verdict = &input_results(&results(&app, &exp).await, &input)["verdict"].clone();
-    assert_eq!(verdict, &saved["verdict"]);
-    assert_eq!(verdict["winnerTrialId"], trial_b["id"]);
-    assert_eq!(verdict["winnerVariantId"], b.as_str());
-    assert_eq!(verdict["rejectedTrialIds"], json!([trial_a["id"]]));
-    assert_eq!(verdict["tie"], false);
-    assert_eq!(verdict["note"], "B keeps the README");
-    artifact.insert("verdict".into(), saved.clone());
 
-    // Blind comparison with a spare model configured.
-    let mut forbidden = vec![MODEL_A, MODEL_B, NAME_A, NAME_B, a.as_str(), b.as_str()];
-    let trial_ids = [
-        trial_a["id"].as_str().unwrap().to_owned(),
-        trial_b["id"].as_str().unwrap().to_owned(),
-    ];
-    forbidden.extend(trial_ids.iter().map(String::as_str));
-    let mut orders = BTreeSet::new();
-    let mut judgements = Vec::new();
-    for _ in 0..12 {
-        let judgement = judge(&app, &exp, &input).await;
-        assert_eq!(judgement["model"], MODEL_JUDGE);
-        assert!(judgement["flag"].is_null(), "{judgement}");
-        let order: Vec<String> = serde_json::from_value(judgement["order"].clone()).unwrap();
-        assert_eq!(
-            order.iter().cloned().collect::<BTreeSet<_>>(),
-            trial_ids.iter().cloned().collect::<BTreeSet<_>>()
-        );
-        let (model, request) = mock.judge_requests.lock().unwrap().last().cloned().unwrap();
-        assert_eq!(model, MODEL_JUDGE);
-        assert_eq!(request, judgement["request"]);
-        assert_blind(&request, &judgement, &forbidden);
-        assert!(request.contains("single: edit the project"));
-        assert_eq!(
-            request
-                .matches("Answer from [redacted] ([redacted]): done")
-                .count(),
-            2
-        );
-        orders.insert(order);
-        judgements.push(judgement);
-        if orders.len() == 2 {
-            break;
-        }
-    }
-    assert_eq!(orders.len(), 2, "the judge always saw the same order");
-    let judge_trace = judgements[0]["traceId"].as_str().unwrap().to_owned();
-    let traced: Vec<(String, String)> = crate::support::eventually(
-        || {
-            sqlx::query_as(
-                "SELECT json_extract(attributes_json, '$.purpose'), model FROM trace_spans \
-                 WHERE trace_id = ? AND kind = 'llm_call'",
-            )
-            .bind(judge_trace.clone())
-            .fetch_all(&pool)
-        },
-        |rows| rows.as_ref().is_ok_and(|rows| !rows.is_empty()),
-    )
-    .await
-    .expect("judge call span");
-    assert_eq!(
-        traced,
-        vec![("trial_judge".to_owned(), MODEL_JUDGE.to_owned())]
-    );
-    let after = results(&app, &exp).await;
-    let single = input_results(&after, &input);
-    assert_eq!(
-        &single["verdict"], verdict,
-        "a judgement changed the verdict"
-    );
-    assert_eq!(
-        single["judgements"].as_array().unwrap().len(),
-        judgements.len()
-    );
-    assert_eq!(
-        variant_of(single, &b)["trials"][0]["figures"],
-        trial_b["figures"],
-        "the judge's calls leaked into Trial figures"
-    );
-    artifact.insert("judgements".into(), json!(judgements));
-
-    // Three repeats per Variant, then a judge with only the Variants' models.
+    // Three repeats per model.
     let view = run_input(
         &app,
         &exp,
@@ -500,9 +306,9 @@ async fn trial_results_verdicts_and_blind_comparison() {
     let repeat = view["input"]["id"].as_str().unwrap().to_owned();
     let all = results(&app, &exp).await;
     let repeated = input_results(&all, &repeat);
-    for (variant, model) in [(&a, MODEL_A), (&b, MODEL_B)] {
+    for model in [MODEL_A, MODEL_B] {
         let (prompt, cached, completion) = usage(model);
-        let entry = variant_of(repeated, variant);
+        let entry = model_of(repeated, model);
         assert_eq!(entry["statusCounts"], json!({"completed": 3}), "{entry}");
         let spread = &entry["spread"];
         let exact = |figure: &str, value: i64| {
@@ -549,11 +355,11 @@ async fn trial_results_verdicts_and_blind_comparison() {
         assert_eq!(cost["max"], *costs.iter().max().unwrap() as f64);
         assert!(spread["latencyP50Ms"]["n"] == 3 && spread["durationMs"]["n"] == 3);
     }
-    let summary_a = all["variants"]
+    let summary_a = all["models"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|v| v["variantId"] == a.as_str())
+        .find(|m| m["model"] == MODEL_A)
         .unwrap();
     assert_eq!(summary_a["trials"], 4);
     assert_eq!(summary_a["figures"]["calls"], 8);
@@ -562,28 +368,7 @@ async fn trial_results_verdicts_and_blind_comparison() {
         8 * usage(MODEL_A).0
     );
 
-    let mut config = AppConfig::load_from_path(&config_path).expect("config");
-    config.profiles.retain(|p| p.id != "mock-judge");
-    config.chat_model_choice = Some(support::chat_on("mock-a", MODEL_A));
-    config.save_to_path(&config_path).expect("save config");
-    let flagged = judge(&app, &exp, &repeat).await;
-    assert_eq!(flagged["model"], MODEL_A, "{flagged}");
-    assert_eq!(flagged["flag"], "judge_shares_variant_model");
-    assert_eq!(flagged["order"].as_array().unwrap().len(), 6);
-    let request = flagged["request"].as_str().unwrap();
-    assert_blind(
-        request,
-        &flagged,
-        &[MODEL_A, MODEL_B, NAME_A, NAME_B, a.as_str(), b.as_str()],
-    );
-    let repeated = input_results(&results(&app, &exp).await, &repeat).clone();
-    assert!(repeated["verdict"].is_null(), "{repeated}");
-    assert_eq!(
-        repeated["judgements"][0]["flag"],
-        "judge_shares_variant_model"
-    );
-    artifact.insert("repeats".into(), repeated);
-    artifact.insert("flaggedJudgement".into(), flagged);
+    artifact.insert("repeats".into(), repeated.clone());
 
     write_artifact("trial_results.json", &Value::Object(artifact));
 }

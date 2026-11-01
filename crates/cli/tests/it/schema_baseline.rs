@@ -32,14 +32,15 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
             .fetch_all(&pool)
             .await
             .expect("versions");
-    assert_eq!(versions.len(), 71);
+    assert_eq!(versions.len(), 72);
     assert_eq!(versions.first(), Some(&20261005151800));
-    assert_eq!(versions.last(), Some(&20261031120000));
+    assert_eq!(versions.last(), Some(&20261101093000));
     let obsolete: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE name IN \
          ('command_approvals', 'sandbox_audit_log', 'idx_telegram_group_bindings_conversation', 'library_pins', \
          'learning_reviews', 'learning_issue_occurrences', 'learning_lessons', 'idx_global_learning_issue_key', \
-         'output_seen', 'idx_telegram_outbox_message')",
+         'output_seen', 'idx_telegram_outbox_message', 'variants', 'experiment_variants', \
+         'trial_verdicts', 'trial_judgements', 'variant_promotions')",
     )
     .fetch_one(&pool)
     .await
@@ -150,7 +151,7 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
     .fetch_one(&pool)
     .await
     .expect("completed migrations");
-    assert_eq!(partial_result, (1, 71));
+    assert_eq!(partial_result, (1, 72));
     pool.close().await;
 
     let legacy = tempfile::tempdir().expect("legacy home");

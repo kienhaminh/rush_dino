@@ -6,11 +6,14 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 use rushdino_common::{AppError, Result};
 
-use super::cli_fixtures::{CliFixture, CliRecord};
+use super::{
+    cli_fixtures::{CliFixture, CliRecord},
+    ExperimentModel,
+};
 
 const INPUT_COLUMNS: &str =
     "id, experiment_id, input, project_id, fixtures_json, cli_fixtures_json, created_at";
-const TRIAL_COLUMNS: &str = "id, experiment_id, input_id, variant_id, repeat_index, conversation_id, trace_id, workspace_path, status, output, error, cli_json, created_at, started_at, finished_at";
+const TRIAL_COLUMNS: &str = "id, experiment_id, input_id, profile_id, model, epoch_id, repeat_index, conversation_id, trace_id, workspace_path, status, output, error, cli_json, created_at, started_at, finished_at";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,7 +35,11 @@ pub struct Trial {
     pub id: String,
     pub experiment_id: String,
     pub input_id: String,
-    pub variant_id: String,
+    /// The model the Trial runs; everything else is the harness of `epoch_id`.
+    #[serde(flatten)]
+    pub model: ExperimentModel,
+    /// The Epoch, current when the Trial was queued, its conversation binds.
+    pub epoch_id: String,
     pub repeat_index: i64,
     pub conversation_id: String,
     pub trace_id: String,
@@ -109,17 +116,20 @@ impl TrialStore {
     pub async fn create_trial(
         &self,
         input: &TrialInput,
-        variant_id: &str,
+        model: &ExperimentModel,
+        epoch_id: &str,
         repeat_index: u32,
     ) -> Result<Trial> {
         let id = format!("trial_{}", uuid::Uuid::new_v4().simple());
         sqlx::query(
-            "INSERT INTO trials (id, experiment_id, input_id, variant_id, repeat_index, conversation_id, trace_id, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'queued', ?8)",
+            "INSERT INTO trials (id, experiment_id, input_id, profile_id, model, epoch_id, repeat_index, conversation_id, trace_id, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', ?10)",
         )
         .bind(&id)
         .bind(&input.experiment_id)
         .bind(&input.id)
-        .bind(variant_id)
+        .bind(&model.profile_id)
+        .bind(&model.model)
+        .bind(epoch_id)
         .bind(i64::from(repeat_index))
         .bind(format!("trial:{id}"))
         .bind(uuid::Uuid::new_v4().to_string())
@@ -232,7 +242,7 @@ impl TrialStore {
 
     pub async fn trials(&self, input_id: &str) -> Result<Vec<Trial>> {
         let rows = sqlx::query(&format!(
-            "SELECT {TRIAL_COLUMNS} FROM trials WHERE input_id = ?1 ORDER BY variant_id, repeat_index"
+            "SELECT {TRIAL_COLUMNS} FROM trials WHERE input_id = ?1 ORDER BY rowid"
         ))
         .bind(input_id)
         .fetch_all(self.pool.as_ref())
@@ -300,7 +310,11 @@ fn map_trial(row: &SqliteRow) -> Result<Trial> {
         id: row.try_get("id")?,
         experiment_id: row.try_get("experiment_id")?,
         input_id: row.try_get("input_id")?,
-        variant_id: row.try_get("variant_id")?,
+        model: ExperimentModel {
+            profile_id: row.try_get("profile_id")?,
+            model: row.try_get("model")?,
+        },
+        epoch_id: row.try_get("epoch_id")?,
         repeat_index: row.try_get("repeat_index")?,
         conversation_id: row.try_get("conversation_id")?,
         trace_id: row.try_get("trace_id")?,

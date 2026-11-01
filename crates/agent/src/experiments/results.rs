@@ -1,9 +1,9 @@
-//! Per-Variant and per-Trial figures of an Experiment, with the spread over repeats.
+//! Per-model and per-Trial figures of an Experiment, with the spread over repeats.
 use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::{Judgement, SuiteRun, Trial, TrialInput, VariantModel, Verdict};
+use super::{ExperimentModel, SuiteRun, Trial, TrialInput};
 use crate::{
     tracing::cohort::CohortFigures,
     workspace_fork::{ApplyReport, ChangeKind, Diff},
@@ -13,41 +13,39 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 pub struct ExperimentResults {
     pub experiment_id: String,
-    pub variants: Vec<VariantResults>,
+    pub models: Vec<ModelResults>,
     pub inputs: Vec<InputResults>,
 }
 
-/// Figures over every Trial the Variant ran in the Experiment.
+/// Figures over every Trial the model ran in the Experiment.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct VariantResults {
-    pub variant_id: String,
-    pub name: String,
-    pub model: VariantModel,
+pub struct ModelResults {
+    #[serde(flatten)]
+    pub model: ExperimentModel,
     pub trials: usize,
     pub figures: CohortFigures,
 }
 
-/// Per-Variant aggregates over every input of one suite run.
+/// Per-model aggregates over every input of one suite run.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SuiteRunResults {
     pub run: SuiteRun,
     /// True once no Trial of the run is queued or running.
     pub finished: bool,
-    pub variants: Vec<SuiteVariantResults>,
+    pub models: Vec<SuiteModelResults>,
     pub inputs: Vec<SuiteInputResults>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SuiteVariantResults {
-    pub variant_id: String,
-    pub name: String,
-    pub model: VariantModel,
+pub struct SuiteModelResults {
+    #[serde(flatten)]
+    pub model: ExperimentModel,
     pub trials: usize,
     pub status_counts: BTreeMap<String, usize>,
-    /// Over every Trial of the Variant in the run.
+    /// Over every Trial of the model in the run.
     pub figures: CohortFigures,
     /// Mean and spread per Trial over the run's completed Trials.
     pub per_trial: BTreeMap<&'static str, Spread>,
@@ -58,28 +56,62 @@ pub struct SuiteVariantResults {
 pub struct SuiteInputResults {
     pub position: i64,
     pub input: TrialInput,
-    pub variants: Vec<InputVariantResults>,
+    pub models: Vec<InputModelResults>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InputResults {
     pub input: TrialInput,
-    pub verdict: Option<Verdict>,
-    /// Advisory only; never a verdict.
-    pub judgements: Vec<Judgement>,
-    pub variants: Vec<InputVariantResults>,
+    pub models: Vec<InputModelResults>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct InputVariantResults {
-    pub variant_id: String,
-    pub name: String,
+pub struct InputModelResults {
+    #[serde(flatten)]
+    pub model: ExperimentModel,
     pub status_counts: BTreeMap<String, usize>,
     /// Over completed Trials, per figure.
     pub spread: BTreeMap<&'static str, Spread>,
     pub trials: Vec<TrialResult>,
+}
+
+impl InputModelResults {
+    pub fn of(model: ExperimentModel, trials: Vec<TrialResult>) -> Self {
+        Self {
+            model,
+            status_counts: status_counts(&trials),
+            spread: spread(&trials),
+            trials,
+        }
+    }
+}
+
+/// `items` grouped by model: the Experiment's listed models first, then any other
+/// model a Trial ran (a drift run's current model); models without items are left out.
+pub fn by_model<T>(
+    listed: &[ExperimentModel],
+    items: Vec<(ExperimentModel, T)>,
+) -> Vec<(ExperimentModel, Vec<T>)> {
+    let mut groups: Vec<(ExperimentModel, Vec<T>)> =
+        listed.iter().map(|m| (m.clone(), Vec::new())).collect();
+    for (model, item) in items {
+        match groups.iter_mut().find(|(m, _)| *m == model) {
+            Some((_, group)) => group.push(item),
+            None => groups.push((model, vec![item])),
+        }
+    }
+    groups.retain(|(_, group)| !group.is_empty());
+    groups
+}
+
+pub fn status_counts(trials: &[TrialResult]) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for trial in trials {
+        *counts.entry(trial.trial.status.clone()).or_default() += 1;
+    }
+    counts
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -60,7 +60,7 @@ Set `model_tier` for every member from the work it owns, not from its temperamen
 - `fast`: simple or high-volume work where speed and cost matter more than depth, such as classification, formatting or polling.
 - `deep`: deep reasoning or complex coding, long chains of dependent decisions, or hard debugging. It is the costliest tier, so use it only when the work needs it.
 
-When the user names an exact model, the operator pins it in the app's teammate settings; it is checked against the active provider and wins over the tier. Tell the user which model the tier resolved to and how it is billed: per token on an API key, against the plan's quota on a sign-in. Never quote a dollar figure for a sign-in profile. The tier can change later by saving the member again with `--model-tier`. To justify a change, run a Trial whose Variants differ only in model and let the user decide; do not escalate a tier on your own.
+When the user names an exact model, the operator pins it in the app's teammate settings; it is checked against the active provider and wins over the tier. Tell the user which model the tier resolved to and how it is billed: per token on an API key, against the plan's quota on a sign-in. Never quote a dollar figure for a sign-in profile. The tier can change later by saving the member again with `--model-tier`. To justify a change, run an Experiment that compares the models and let the user decide; do not escalate a tier on your own.
 
 ## Create and verify
 

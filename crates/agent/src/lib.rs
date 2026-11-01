@@ -38,7 +38,6 @@ pub mod engine_deps;
 mod engine_epoch;
 mod engine_experiments;
 mod engine_project_results;
-mod engine_promotions;
 mod engine_skills;
 mod engine_suites;
 mod engine_trial_results;
@@ -117,9 +116,7 @@ pub use cron_manager::{
     CronScheduleInput, CronTargetInput, UpdateCronJobInput,
 };
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput};
-pub use engine_promotions::revert_files;
 pub use engine_suites::SuiteInputRun;
-pub use engine_trial_results::{VerdictSaved, WinnerOffer};
 pub use engine_trial_workspace::{sweep_trials, TRIAL_DISCARDED, TRIAL_INTERRUPTED, TRIAL_STOPPED};
 pub use engine_trials::TrialRun;
 pub use engine_workflow_agents::{

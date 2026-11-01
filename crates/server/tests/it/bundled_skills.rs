@@ -52,7 +52,7 @@ const GENERAL_SKILLS: [&str; 14] = [
     "avatar",
 ];
 /// Tools a Trial runs for real; a fixture for one of them is never returned.
-const TRIAL_LIVE_TOOLS: [&str; 15] = [
+const TRIAL_LIVE_TOOLS: [&str; 17] = [
     "write",
     "edit",
     "glob",
@@ -68,6 +68,8 @@ const TRIAL_LIVE_TOOLS: [&str; 15] = [
     "memory_search",
     "cron_list",
     "cron_manage",
+    "skill_search",
+    "skill_load",
 ];
 /// Basic tools a Trial blocks, the only ones a tool fixture can stand in for.
 const TRIAL_FIXTURE_TOOLS: [&str; 2] = ["request_user_input", "delegate"];
