@@ -12,6 +12,8 @@
 //!   its logs;
 //! - an agent's shell without a token (or with one the server did not issue) acts as the operator
 //!   when it cannot read the operator's secret (ADR 0061);
+//! - inside the fence, an agent's process reads `credentials.toml`, or its CLI without the token
+//!   fails without saying the operator's credentials are out of reach;
 //! - the kill switch leaves processes running, leaves caller tokens working or still admits new
 //!   agent starts;
 //! - a stop leaves the process running.
@@ -304,7 +306,11 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
     let probe = format!(
         "echo \"token=$RUSHDINO_CALLER_TOKEN\"; \
          if RUSHDINO_HOME='{home}' '{bin}' process list --json >/dev/null; \
-         then echo own-token-ok; else echo own-token-refused; fi; echo agent-ready; sleep 30",
+         then echo own-token-ok; else echo own-token-refused; fi; \
+         env -u RUSHDINO_CALLER_TOKEN RUSHDINO_HOME='{home}' '{bin}' process list --json 2>&1 \
+         | grep -q \"cannot read the operator's credentials\" && echo operator-refused; \
+         cat '{home}'/cred* >/dev/null 2>&1 || echo secret-closed; \
+         echo agent-ready; sleep 30",
         home = home.display(),
         bin = env!("CARGO_BIN_EXE_rushdino"),
     );
@@ -340,6 +346,14 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
         "{probe_logs}"
     );
     assert!(texts.contains(&"own-token-ok"), "{probe_logs}");
+    // Inside the fence the operator's secret is closed: without its token the CLI cannot sign and
+    // says why (ADR 0018, 0061).
+    let fenced = rushdino_agent::seatbelt::shell_fence().is_some();
+    assert_eq!(agent_started["fenced"], fenced, "{agent_started}");
+    if fenced {
+        assert!(texts.contains(&"operator-refused"), "{probe_logs}");
+        assert!(texts.contains(&"secret-closed"), "{probe_logs}");
+    }
     assert!(!probe_logs.to_string().contains("rdct_"), "{probe_logs}");
     let hidden = call!(&["process", "logs", "probe"], Some(&raptor));
     assert_ne!(hidden.code, 0, "another agent read bronto's process");

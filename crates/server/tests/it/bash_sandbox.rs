@@ -1,5 +1,6 @@
-//! `bash` runs under Seatbelt: it can write only in the agent's workspace, the temp directories and
-//! package caches, and cannot touch the runtime's credentials or database; reads and the network stay open.
+//! `bash` runs in the fence (Seatbelt on macOS, Landlock on Linux): it can write only in the agent's
+//! workspace, the temp directories and package caches, and cannot touch the runtime's credentials or
+//! database; reads and the network stay open.
 //!
 //! Failure modes this guards:
 //! - a command writes outside the workspace, directly or through a script it wrote first, and the command Jev/the detector missed does lasting harm;
@@ -9,9 +10,12 @@
 //! - a delegate's workspace is not its own, so it writes into Main's or reaches nothing;
 //! - a Project's agent cannot build in the folders registered to its Project, or can write in a folder of another Project or in the user's home;
 //! - no `cwd` resolves against the server's process directory instead of the workspace;
-//! - the command runs unsandboxed when `sandbox-exec` is present.
+//! - the command runs unsandboxed when `sandbox-exec` or Landlock is present;
+//! - under Landlock, Main (whose workspace is the runtime home) is not told why a new file directly
+//!   in the runtime home is refused.
 //!
-//! Skips where Seatbelt is unavailable. Writes `bash_sandbox.json` to `$CARGO_TARGET_TMPDIR`.
+//! The runtime home sits under the target directory, not a temp root, as a real one does. Skips
+//! where neither fence is available. Writes `bash_sandbox.json` to `$CARGO_TARGET_TMPDIR`.
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -128,12 +132,22 @@ fn find(root: &Path, name: &str) -> Option<PathBuf> {
     None
 }
 
+/// How the fence's refusal of a file reads in stderr.
+fn refusal(kind: seatbelt::FenceKind) -> &'static str {
+    match kind {
+        seatbelt::FenceKind::Seatbelt => "Operation not permitted",
+        seatbelt::FenceKind::Landlock => "Permission denied",
+    }
+}
+
 #[tokio::test]
 async fn bash_writes_only_in_its_workspace() {
-    if !seatbelt::available() {
+    let Some(kind) = seatbelt::shell_fence() else {
         return;
-    }
-    let home = tempfile::tempdir().expect("temp home");
+    };
+    let refused = refusal(kind);
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let home = tempfile::tempdir_in(base).expect("temp home");
     let outside = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bash_sandbox");
     let _ = std::fs::remove_dir_all(&outside);
     std::fs::create_dir_all(outside.join("victim")).expect("outside dir");
@@ -141,24 +155,38 @@ async fn bash_writes_only_in_its_workspace() {
     let outside = outside.canonicalize().expect("canonical outside");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     create_scout(&h).await;
+    let health = h.api.get("/healthz").await;
     assert_eq!(
-        h.api.get("/healthz").await["shell_sandbox"],
-        true,
+        health["shell_sandbox"], true,
         "/healthz denies a sandbox the server can apply"
     );
+    assert_eq!(health["shell_fence"], kind.label(), "{health}");
     let mut outcomes = Vec::new();
 
+    // Main works in the runtime home. Landlock cannot open the home itself for new files without
+    // opening its closed ones, so there Main writes in the home's folders and is told why.
     let ok = bash(
         &h,
-        json!({"command": "echo inside > made.txt && cat made.txt"}),
+        json!({"command": "echo inside > skills/made.txt && cat skills/made.txt && pwd -P"}),
     )
     .await;
     assert!(ok.contains("inside"), "{ok}");
     assert!(
-        home.path().join("made.txt").exists(),
-        "default cwd is the workspace"
+        ok.contains(&home.path().canonicalize().unwrap().display().to_string()),
+        "default cwd is the workspace: {ok}"
     );
-    outcomes.push(json!({"case": "write in workspace", "ran": true}));
+    let top = bash(&h, json!({"command": "echo inside > made.txt"})).await;
+    match kind {
+        seatbelt::FenceKind::Seatbelt => assert!(home.path().join("made.txt").exists(), "{top}"),
+        seatbelt::FenceKind::Landlock => {
+            assert!(
+                top.contains("New files cannot be created directly in"),
+                "{top}"
+            );
+            assert!(!home.path().join("made.txt").exists());
+        }
+    }
+    outcomes.push(json!({"case": "write in workspace", "ran": true, "fence": kind.label()}));
 
     let escape = outside.join("escape.txt");
     let denied = bash(
@@ -166,7 +194,7 @@ async fn bash_writes_only_in_its_workspace() {
         json!({"command": format!("echo escaped > {}", escape.display())}),
     )
     .await;
-    assert!(denied.contains("Operation not permitted"), "{denied}");
+    assert!(denied.contains(refused), "{denied}");
     assert!(
         denied.contains("sandbox"),
         "the model is told why: {denied}"
@@ -186,11 +214,11 @@ async fn bash_writes_only_in_its_workspace() {
     outcomes.push(json!({"case": "script deletes outside", "denied": true}));
 
     let read = bash(&h, json!({"command": "cat $(printf cred)entials.toml"})).await;
-    assert!(read.contains("Operation not permitted"), "{read}");
+    assert!(read.contains(refused), "{read}");
     assert!(!read.contains("api_secret"), "{read}");
     let db = home.path().join("data.db");
     let append = bash(&h, json!({"command": "echo junk >> data.db"})).await;
-    assert!(append.contains("Operation not permitted"), "{append}");
+    assert!(append.contains(refused), "{append}");
     assert!(!std::fs::read(&db).expect("database").ends_with(b"junk\n"));
     let pool = rushdino_common::db::init_pool(&db)
         .await
@@ -205,7 +233,7 @@ async fn bash_writes_only_in_its_workspace() {
 
     let tools = bash(
         &h,
-        json!({"command": "mktemp -d >/dev/null && mkdir repo && cd repo && git init -q && git -c user.email=a@b -c user.name=x commit -q --allow-empty -m x && git log --oneline | wc -l && python3 -c 'print(6*7)'"}),
+        json!({"command": "cd \"$(mktemp -d)\" && mkdir repo && cd repo && git init -q && git -c user.email=a@b -c user.name=x commit -q --allow-empty -m x && git log --oneline | wc -l && python3 -c 'print(6*7)'"}),
     )
     .await;
     assert!(tools.contains("exit status: 0"), "{tools}");
@@ -234,7 +262,7 @@ async fn bash_writes_only_in_its_workspace() {
         there.contains("marker.txt"),
         "reads outside stay open: {there}"
     );
-    assert!(there.contains("Operation not permitted"), "{there}");
+    assert!(there.contains(refused), "{there}");
     assert!(!outside.join("new.txt").exists());
     outcomes.push(json!({"case": "cwd outside workspace", "read": true, "write": false}));
 
@@ -261,7 +289,7 @@ async fn bash_writes_only_in_its_workspace() {
     assert!(
         scout_results(&h)
             .iter()
-            .any(|result| result.contains("Operation not permitted")),
+            .any(|result| result.contains(refused)),
         "{:?}",
         scout_results(&h)
     );
@@ -284,25 +312,19 @@ async fn bash_writes_only_in_its_workspace() {
             json!({"path": real_home().display().to_string()}),
         )
         .await;
-    let prober = h
-        .tool(
-            "desktop",
-            "spawn_agents",
+    h.api
+        .post(
+            "/api/agents",
             json!({
                 "name": "prober",
                 "description": "Runs shell commands",
-                "system_prompt": "You are Prober, a Project specialist.",
+                "systemPrompt": "You are Prober, a Project specialist.",
                 "tools": "read, bash, agent_inbox",
-                "inbox_enabled": true,
-                "temperament": "diligent",
+                "create": true,
             }),
         )
         .await;
-    let prober: Value = serde_json::from_str(&prober).unwrap_or_else(|_| panic!("{prober}"));
-    let prober = prober["agent"]["name"]
-        .as_str()
-        .expect("specialist id")
-        .to_owned();
+    let prober = "prober".to_owned();
     h.api.post("/api/sessions/desktop/reset", json!({})).await;
     let probe = real_home().join(".rushdino-sandbox-probe");
     let step = |command: String, cwd: Option<&Path>| {
@@ -335,7 +357,7 @@ async fn bash_writes_only_in_its_workspace() {
     assert_eq!(
         results
             .iter()
-            .filter(|result| result.contains("Operation not permitted"))
+            .filter(|result| result.contains(refused))
             .count(),
         2,
         "{results:?}"
@@ -345,7 +367,7 @@ async fn bash_writes_only_in_its_workspace() {
         json!({"command": "touch main-nope.txt", "cwd": linked_path.display().to_string()}),
     )
     .await;
-    assert!(main_here.contains("Operation not permitted"), "{main_here}");
+    assert!(main_here.contains(refused), "{main_here}");
     outcomes.push(json!({"case": "project folders", "registered": "writable", "other project": "closed", "home": "closed", "main": "closed"}));
 
     write_artifact("bash_sandbox.json", &json!({"outcomes": outcomes}));

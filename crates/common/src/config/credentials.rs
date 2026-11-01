@@ -55,6 +55,10 @@ impl CredentialsConfig {
     }
 }
 
+/// The variable that supplies the operator's HMAC secret when `credentials.toml` has none; agent
+/// shells never inherit it (ADR 0061).
+pub const API_SECRET_ENV: &str = "RUSH_DINO_API_SECRET";
+
 fn non_empty(value: Option<&String>) -> Option<&str> {
     value
         .map(|value| value.trim())
@@ -104,7 +108,7 @@ impl CredentialsConfig {
         env_fallback(&mut self.anthropic_api_key, "ANTHROPIC_API_KEY");
         env_fallback(&mut self.gemini_api_key, "GEMINI_API_KEY");
         env_fallback(&mut self.telegram_bot_token, "TELEGRAM_BOT_TOKEN");
-        if let Ok(secret) = std::env::var("RUSH_DINO_API_SECRET") {
+        if let Ok(secret) = std::env::var(API_SECRET_ENV) {
             if !secret.is_empty() {
                 self.api_secret = Some(secret);
             }

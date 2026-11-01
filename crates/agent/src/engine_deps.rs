@@ -122,7 +122,7 @@ pub fn build_engine_deps(
         jev.clone(),
         trace_secrets.clone(),
         home_dir.clone(),
-        crate::seatbelt::available(),
+        crate::seatbelt::shell_fence().is_some(),
     );
     let tracer = TraceStore::new(
         pool.clone(),

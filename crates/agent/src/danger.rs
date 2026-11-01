@@ -8,7 +8,9 @@ use std::{
 
 use chrono::Utc;
 use rushdino_common::{error::RefusalKind, jev::JevClient, AppError, Result};
-use rushdino_security::shell_danger::{background_process_control, dangerous, plain};
+use rushdino_security::shell_danger::{
+    background_process_control, dangerous, plain, plain_without_contents,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -67,8 +69,8 @@ pub struct Guard {
     jev: Option<(Arc<JevClient>, ExcerptRedactor)>,
     /// The workspace of an agent that has none of its own.
     home: PathBuf,
-    /// Whether shell commands run in the Seatbelt fence; without it each one that is not plainly
-    /// read-only waits for the user.
+    /// Whether shell commands run in the fence (ADR 0018); without it each one waits for the user
+    /// unless it is plainly read-only and reads no file contents.
     sandbox: bool,
 }
 
@@ -120,7 +122,8 @@ impl Guard {
 
     /// Jev, when it answers, says whether the command is risky; without an answer the detector's
     /// flag does. A risky command asks the user, any other runs; without the sandbox every command
-    /// that is not plainly read-only asks. Errors carry what the model is told.
+    /// asks unless it is plainly read-only and reads no file contents, since nothing would stop it
+    /// reading the runtime's credentials. Errors carry what the model is told.
     pub async fn authorize(
         &self,
         agent: &str,
@@ -130,7 +133,12 @@ impl Guard {
     ) -> Result<()> {
         let flagged = dangerous(command);
         // The server judges the command a background process runs when it starts (ADR 0060).
-        if (flagged.is_none() && plain(command)) || background_process_control(command) {
+        let quick = if self.sandbox {
+            plain(command)
+        } else {
+            plain_without_contents(command)
+        };
+        if (flagged.is_none() && quick) || background_process_control(command) {
             return Ok(());
         }
         let reason = if self.sandbox {

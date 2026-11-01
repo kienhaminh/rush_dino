@@ -57,6 +57,35 @@ pub fn dangerous(command: &str) -> Option<&'static str> {
 /// Whether `command` is only a few read-only programs, chained or piped, with nothing that writes a
 /// file, runs another program or expands a substitution: safe to run without judging it.
 pub fn plain(command: &str) -> bool {
+    plain_with(command, read_only)
+}
+
+/// Whether `command` is plain and none of its programs reads a file's contents: safe to run
+/// unjudged even where no fence keeps the runtime's credentials closed (ADR 0017).
+pub fn plain_without_contents(command: &str) -> bool {
+    plain_with(command, |name, _| {
+        matches!(
+            name,
+            "cd" | "pwd"
+                | "ls"
+                | "stat"
+                | "df"
+                | "echo"
+                | "printf"
+                | "which"
+                | "whoami"
+                | "id"
+                | "uname"
+                | "basename"
+                | "dirname"
+                | "realpath"
+                | "true"
+                | "false"
+        )
+    })
+}
+
+fn plain_with(command: &str, allowed: impl Fn(&str, &[&str]) -> bool) -> bool {
     if ["$(", "`", "<(", ">("]
         .iter()
         .any(|text| command.contains(text))
@@ -81,7 +110,7 @@ pub fn plain(command: &str) -> bool {
         let Some((name, args)) = words.split_first() else {
             return true;
         };
-        !name.contains(['/', '=']) && read_only(name, args)
+        !name.contains(['/', '=']) && allowed(name, args)
     })
 }
 

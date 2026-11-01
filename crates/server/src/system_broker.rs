@@ -157,7 +157,7 @@ impl SystemBroker for LocalSystemBroker {
                 )
             })
             .collect();
-        let fence = seatbelt::available().then(|| {
+        let fence = seatbelt::shell_fence().is_some().then(|| {
             let folders: Vec<PathBuf> = request
                 .writable
                 .iter()
@@ -193,13 +193,7 @@ impl SystemBroker for LocalSystemBroker {
             }
             let mut stderr = redact(&launch, &output.stderr);
             if output.status != "exit status: 0" && refused_by_sandbox(&stderr) {
-                stderr.push_str(&format!(
-                    "\nnote: bash runs in a sandbox that lets it write only in {}, the temp \
-                     directories and package caches, and keeps the runtime's credentials and \
-                     database closed. A refused write fails with \"Operation not permitted\". \
-                     Tools that start their own sandbox, such as SwiftPM, need --disable-sandbox.",
-                    launch.workspace.display()
-                ));
+                stderr.push_str(&sandbox_note(&launch.workspace, &request.runtime_home));
             }
             return Ok(ShellExecResult {
                 exit_status: output.status,
@@ -341,6 +335,7 @@ fn resolve_cwd(requested: Option<&Path>, workspace: &Path) -> Result<PathBuf> {
 }
 
 fn refused_by_sandbox(stderr: &str) -> bool {
+    let landlock = seatbelt::shell_fence() == Some(seatbelt::FenceKind::Landlock);
     [
         "Operation not permitted",
         "Read-only file system",
@@ -348,6 +343,35 @@ fn refused_by_sandbox(stderr: &str) -> bool {
     ]
     .iter()
     .any(|marker| stderr.contains(marker))
+        || (landlock && stderr.contains("Permission denied"))
+}
+
+/// What a fenced command that failed on a refused write is told about the fence (ADR 0018).
+fn sandbox_note(workspace: &Path, runtime_home: &Path) -> String {
+    let mut note = format!(
+        "\nnote: bash runs in a sandbox that lets it write only in {}, the temp directories and \
+         package caches, and keeps the runtime's credentials and database closed.",
+        workspace.display()
+    );
+    if seatbelt::shell_fence() == Some(seatbelt::FenceKind::Landlock) {
+        let home = runtime_home
+            .canonicalize()
+            .unwrap_or_else(|_| runtime_home.into());
+        if workspace == home {
+            note.push_str(&format!(
+                " New files cannot be created directly in {}, which holds them; create them in \
+                 one of its folders or a temp directory.",
+                home.display()
+            ));
+        }
+        note.push_str(" A refused write fails with \"Permission denied\".");
+    } else {
+        note.push_str(
+            " A refused write fails with \"Operation not permitted\". Tools that start their \
+             own sandbox, such as SwiftPM, need --disable-sandbox.",
+        );
+    }
+    note
 }
 
 #[cfg(test)]

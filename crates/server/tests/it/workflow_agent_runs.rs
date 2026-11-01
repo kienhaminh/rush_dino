@@ -58,7 +58,9 @@ async fn agent_run_writes_only_inside_its_workspace_and_is_traced_under_the_atte
     let workspace = root.path().join("project");
     std::fs::create_dir_all(&workspace).unwrap();
     let outside = root.path().join("outside.txt");
-    let shell_outside = root.path().join("shell-outside.txt");
+    // Outside every root the fence opens, temp directories included.
+    let shell_root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("shell root");
+    let shell_outside = shell_root.path().join("shell-outside.txt");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let engine = h.state.engine().expect("engine");
     let provider = engine

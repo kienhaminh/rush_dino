@@ -50,8 +50,15 @@ impl ApiClient {
             });
         }
         // The operator always signs (ADR 0063). A home that predates the secret gets one here; the
-        // server writes the same file on its first start.
-        let credentials = CredentialsConfig::load()?;
+        // server writes the same file on its first start. Inside an agent's fenced shell the file
+        // is closed (ADR 0018, 0061).
+        let credentials = CredentialsConfig::load().map_err(|error| {
+            AppError::Validation(format!(
+                "cannot read the operator's credentials to sign this request ({error}); inside \
+                 an agent's shell, rushdino authenticates with the caller token in {}",
+                rushdino_agent::caller_tokens::CALLER_TOKEN_ENV
+            ))
+        })?;
         let secret = match credentials.api_secret() {
             Some(secret) => secret.to_owned(),
             None => CredentialsConfig::ensure_api_secret_at(

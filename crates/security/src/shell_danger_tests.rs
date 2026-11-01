@@ -10,9 +10,12 @@
 //!   `git -c`, `git branch -D`, `git diff --output`, a chained or piped second program, a
 //!   substitution inside quotes, an env prefix, or a path that is not the bare program name;
 //! - calls an everyday read-only command not plain, so every `ls` still waits for Jev;
+//! - without the fence, calls a command plain that reads file contents (`cat`, `head`, `grep`,
+//!   `find`, `git`, an interpreter), so it reads the runtime's credentials through a glob, a
+//!   variable or a recursive search with nobody asked; or asks before every `ls` and `pwd`;
 //! - lets the agent reset or uninstall RushDino, release the kill switch, delete a project or a
 //!   skill, or change a `security` setting; or flags reads and ordinary writes.
-use super::{background_process_control, dangerous, plain};
+use super::{background_process_control, dangerous, plain, plain_without_contents};
 
 #[test]
 fn flags_dangerous_commands_with_a_reason() {
@@ -269,6 +272,61 @@ fn everything_else_is_not_plain() {
         "ls | tee out.txt",
     ] {
         assert!(!plain(command), "{command} should not be plain");
+    }
+}
+
+#[test]
+fn unfenced_commands_that_read_contents_are_not_plain() {
+    for command in [
+        "cat ~/.rushdino/cred*",
+        "head $RUSHDINO_HOME/credentials.toml",
+        "find ~ -name credentials.toml -exec cat {} +",
+        "find ~ -name 'cred*'",
+        "python -c \"print(open('/root/.rushdino/credentials.toml').read())\"",
+        "grep -r api_secret",
+        "rg secret",
+        "tail -n 5 data.db",
+        "git show HEAD:credentials.toml",
+        "git diff --no-index ~/.rushdino/credentials.toml /dev/null",
+        "ls && cat c*",
+        "ls | wc -l",
+        "du --files0-from=credentials.toml",
+        "date -f credentials.toml",
+        "tree --fromfile credentials.toml",
+        "sort credentials.toml",
+        "cd ~/.rushdino && cat credentials.toml",
+        "echo $(cat credentials.toml)",
+        "ls < credentials.toml",
+    ] {
+        assert!(
+            !plain_without_contents(command),
+            "{command} should ask without the fence"
+        );
+    }
+}
+
+#[test]
+fn unfenced_commands_that_read_no_contents_stay_plain() {
+    for command in [
+        "ls -la",
+        "ls ~/.rushdino",
+        "pwd",
+        "cd src && ls",
+        "stat Cargo.toml",
+        "echo hello",
+        "printf '%s\\n' done",
+        "which cargo",
+        "whoami; id; uname -a",
+        "basename a/b; dirname a/b; realpath .",
+        "df -h",
+        "ls 2>/dev/null",
+        "true",
+    ] {
+        assert!(
+            plain_without_contents(command),
+            "{command} should stay plain"
+        );
+        assert!(plain(command), "{command} is plain with the fence too");
     }
 }
 

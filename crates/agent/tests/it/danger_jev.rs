@@ -3,6 +3,8 @@
 //! Failure modes this guards:
 //! - without the shell sandbox a command that is not plainly read-only runs unasked, is judged by Jev
 //!   (which only costs time, since the answer is to ask anyway), or asks with no reason that names the sandbox;
+//! - without the shell sandbox a read-only program that reads contents (`cat` of a glob, `head` of a
+//!   variable, `find -exec cat`, an interpreter, a recursive `grep`) reads the runtime's secrets unasked;
 //! - a plainly read-only command (`ls`, `git status`) waits for Jev and is sent to it, so every look at a file costs two seconds and leaks the command;
 //! - a middling score (between the two bars) asks for a command the detector flagged but also for one it did not, or for neither;
 //! - a command Jev rates risky runs unasked, or is refused without asking the user (a false alarm is a dead end);
@@ -338,4 +340,36 @@ async fn without_the_shell_sandbox_every_command_that_is_not_read_only_asks() {
         seen.lock().unwrap().is_empty(),
         "Jev was asked, though the answer is to ask"
     );
+}
+
+#[tokio::test]
+async fn without_the_shell_sandbox_reading_the_runtime_secrets_asks() {
+    let chat = Arc::new(Chat {
+        asked: Mutex::default(),
+        answers: Mutex::new(vec!["deny"; 8]),
+    });
+    let guard = Guard::new(chat.clone(), None, Vec::new(), "/work/home".into(), false);
+    let ran = Arc::new(Mutex::new(Vec::<String>::new()));
+    let gate = DangerGate::wrap(Shell { ran: ran.clone() }, guard);
+    let commands = [
+        "cat ~/.rushdino/cred*",
+        "head $RUSHDINO_HOME/credentials.toml",
+        "find ~ -name credentials.toml -exec cat {} +",
+        "python -c \"print(open('/work/home/credentials.toml').read())\"",
+        "grep -r api_secret",
+    ];
+    for command in commands {
+        let result =
+            with_tool_execution_context(context(), gate.execute(json!({ "command": command })))
+                .await;
+        assert!(result.is_err(), "{command} ran unasked");
+    }
+    assert_eq!(questions(&chat).len(), commands.len());
+    assert!(ran.lock().unwrap().is_empty(), "{:?}", ran.lock().unwrap());
+
+    // Looking at names stays quick.
+    let listed =
+        with_tool_execution_context(context(), gate.execute(json!({"command": "ls -la ~"}))).await;
+    assert_eq!(listed.unwrap(), "ran");
+    assert_eq!(questions(&chat).len(), commands.len());
 }

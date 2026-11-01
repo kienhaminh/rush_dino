@@ -1,15 +1,18 @@
-//! Where the shell sandbox cannot be applied, every `bash` command that is not plainly read-only waits
-//! for the user in Main's chat, and `/healthz` says so.
+//! Where the shell sandbox cannot be applied, every `bash` command waits for the user in Main's chat
+//! unless it is plainly read-only and reads no file contents, and `/healthz` says so.
 //!
-//! The server runs under a profile that forbids running `sandbox-exec`, so the probe it makes at start
-//! fails, as when `sandbox-exec` is missing or blocked.
+//! The server cannot apply the fence: on macOS a profile forbids running `sandbox-exec`, on Linux a
+//! seccomp filter fails Landlock's system calls, as when the mechanism is missing or blocked.
 //!
 //! Failure modes this guards:
 //! - `/healthz` claims a sandbox the server cannot apply, or denies one it can;
+//! - a read-only program reads the runtime's credentials through a glob or a variable with no
+//!   question and no sandbox to stop it (ADR 0017);
 //! - a command writes a file with no question and no sandbox to stop it;
 //! - Deny still runs the command, or Allow does not run it, or it runs fenced anyway;
-//! - a read-only command (`ls`) asks, so the unsandboxed policy makes every look at a file wait for a person;
-//! - the card hides why it asks.
+//! - a command that reads no contents (`ls`) asks, so every look at a folder waits for a person;
+//! - the card hides why it asks;
+//! - the operator's secret, set in the server's environment, reaches the agent's shell.
 //!
 //! Skips where the test process itself cannot apply a sandbox. Writes `shell_unfenced.json` to
 //! `$CARGO_TARGET_TMPDIR`.
@@ -21,7 +24,7 @@ use rushdino_common::{
 use serde_json::json;
 
 use crate::support::{
-    server::{start_server_without_sandbox_exec, write_artifact},
+    server::{start_server_without_shell_fence, write_artifact},
     shell_run::run_bash,
     tool_llm::serve_llm,
 };
@@ -30,7 +33,7 @@ const SECRET: &str = "shell-unfenced-operator-secret";
 
 #[tokio::test]
 async fn an_unsandboxed_server_asks_before_each_command_that_can_write() {
-    if !seatbelt::available() {
+    if seatbelt::shell_fence().is_none() {
         return;
     }
     let home = tempfile::tempdir().expect("temp home");
@@ -74,15 +77,62 @@ async fn an_unsandboxed_server_asks_before_each_command_that_can_write() {
         "---\nname: software-engineer\ndescription: Offline agent\n---\n\nYou are the offline test agent.\n",
     )
     .expect("seed agent");
-    let server = start_server_without_sandbox_exec(home.path(), port, SECRET).await;
+    let server = start_server_without_shell_fence(
+        home.path(),
+        port,
+        SECRET,
+        &[(rushdino_common::config::API_SECRET_ENV, SECRET)],
+    )
+    .await;
     let mut outcomes = Vec::new();
 
     let health = server.api.get("/healthz").await;
     assert_eq!(health["shell_sandbox"], false, "{health}");
+    assert_eq!(health["shell_fence"], "unavailable", "{health}");
+
+    let leaked = outside.join("leaked.txt");
+    for command in [
+        format!("cat {}/cred* > {}", home.path().display(), leaked.display()),
+        format!(
+            "head $RUSHDINO_HOME/credentials.toml > {}",
+            leaked.display()
+        ),
+        format!(
+            "grep -r api_secret {} > {}",
+            home.path().display(),
+            leaked.display()
+        ),
+    ] {
+        let cards = run_bash(&server.api, &command, &["deny"]).await;
+        assert_eq!(cards.len(), 1, "{command} ran unasked");
+        assert!(!leaked.exists(), "{command} ran");
+        outcomes.push(
+            json!({"command": command, "user_asked": true, "decision": "deny", "ran": false}),
+        );
+    }
 
     let cards = run_bash(&server.api, "ls", &[]).await;
     assert!(cards.is_empty(), "a read-only command asked: {cards:?}");
     outcomes.push(json!({"command": "ls", "user_asked": false, "ran": true}));
+
+    let env = outside.join("env.txt");
+    let cards = run_bash(
+        &server.api,
+        &format!(
+            "echo \"secret=${{{}:-none}}\" > {}",
+            rushdino_common::config::API_SECRET_ENV,
+            env.display()
+        ),
+        &["allow"],
+    )
+    .await;
+    assert_eq!(cards.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(&env).unwrap().trim(),
+        "secret=none",
+        "the operator's secret reached the shell"
+    );
+    outcomes.push(json!({"command": "echo $RUSH_DINO_API_SECRET", "user_asked": true, "decision": "allow", "secret_in_env": false}));
 
     let denied = outside.join("denied.txt");
     let cards = run_bash(

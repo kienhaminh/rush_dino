@@ -19,6 +19,7 @@ pub async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
             .unwrap_or_else(|| "unavailable".to_owned()),
         "effective_profile_id": runtime.effective_profile_id,
         "runtime_unavailable_error": runtime.unavailable_error,
-        "shell_sandbox": rushdino_agent::seatbelt::available(),
+        "shell_sandbox": rushdino_agent::seatbelt::shell_fence().is_some(),
+        "shell_fence": rushdino_agent::seatbelt::shell_fence_label(),
     }))
 }

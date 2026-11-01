@@ -1,5 +1,5 @@
 /// The macOS app hands its per-launch operator secret over in this variable.
-const API_SECRET_ENV: &str = "RUSH_DINO_API_SECRET";
+use rushdino_common::config::API_SECRET_ENV;
 
 fn main() {
     // Taken out before any thread starts, so no child (an agent's shell above all) inherits the

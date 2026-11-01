@@ -354,6 +354,7 @@ impl BackgroundProcesses {
             None => Command::new("/bin/sh"),
         };
         command
+            .env_remove(rushdino_common::config::API_SECRET_ENV)
             .args(["-c", &launch.command])
             .current_dir(&launch.cwd)
             .envs(launch.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))

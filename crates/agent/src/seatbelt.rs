@@ -1,5 +1,6 @@
 //! Shell commands under a Seatbelt profile: a `Confinement` confines file writes to a few
 //! roots and denies the network; a `Fence` keeps reads and the network open and confines writes.
+//! On Linux a `Fence` is applied with Landlock instead (ADR 0018).
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -43,13 +44,45 @@ pub fn available() -> bool {
     })
 }
 
+/// The OS mechanism that fences shell commands (ADR 0018).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FenceKind {
+    Seatbelt,
+    Landlock,
+}
+
+impl FenceKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Seatbelt => "seatbelt",
+            Self::Landlock => "landlock",
+        }
+    }
+}
+
+/// The fence agent shell commands run in on this host; none where neither Seatbelt nor Landlock
+/// can be applied, and then every command asks first (ADR 0017, 0018).
+pub fn shell_fence() -> Option<FenceKind> {
+    if available() {
+        return Some(FenceKind::Seatbelt);
+    }
+    #[cfg(target_os = "linux")]
+    if crate::landlock_fence::available() {
+        return Some(FenceKind::Landlock);
+    }
+    None
+}
+
+/// What health and Settings show for `shell_fence`.
+pub fn shell_fence_label() -> &'static str {
+    shell_fence().map_or("unavailable", FenceKind::label)
+}
+
 /// Where a shell may write; it may read everything and use the network.
 #[derive(Debug, Clone)]
 pub struct Fence {
     /// Canonical roots where writes are allowed.
     pub writable: Vec<PathBuf>,
-    /// Paths, such as `~/.claude.json`, whose siblings sharing the name as a prefix are writable too.
-    pub prefixes: Vec<PathBuf>,
     /// Files and trees of the runtime home the shell can neither read nor write.
     pub protected: Vec<PathBuf>,
 }
@@ -89,6 +122,10 @@ impl Fence {
                 writable.push(root);
             }
         }
+        #[cfg(target_os = "linux")]
+        if let Ok(shm) = Path::new("/dev/shm").canonicalize() {
+            writable.push(shm);
+        }
         if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
             writable.extend(HOME_CACHES.iter().map(|cache| home.join(cache)));
         }
@@ -103,37 +140,31 @@ impl Fence {
             .collect();
         Self {
             writable,
-            prefixes: Vec::new(),
             protected,
         }
     }
 }
 
-/// `sandbox-exec` set up to run `program` with writes confined to `fence`; add its arguments.
-/// A fence that cannot be expressed yields a profile that denies everything.
+/// `program` set up to run inside `fence` (Landlock on Linux, `sandbox-exec` elsewhere), without
+/// the operator's secret in its environment; add its arguments. A fence that cannot be expressed
+/// denies the command.
 pub fn fenced_command(program: &Path, fence: &Fence) -> tokio::process::Command {
-    let profile = fence_profile(fence).unwrap_or_else(|error| {
-        tracing::warn!(%error, "shell fence cannot be expressed; the command is denied");
-        "(version 1)\n(deny default)\n".to_owned()
-    });
-    sandbox_command(&profile, program).into()
+    #[cfg(target_os = "linux")]
+    let mut command: tokio::process::Command =
+        crate::landlock_fence::command(program, fence).into();
+    #[cfg(not(target_os = "linux"))]
+    let mut command: tokio::process::Command = {
+        let profile = fence_profile(fence).unwrap_or_else(|error| {
+            tracing::warn!(%error, "shell fence cannot be expressed; the command is denied");
+            "(version 1)\n(deny default)\n".to_owned()
+        });
+        sandbox_command(&profile, program).into()
+    };
+    command.env_remove(rushdino_common::config::API_SECRET_ENV);
+    command
 }
 
-fn regex_escaped(path: &Path) -> Option<String> {
-    let text = path.to_str()?;
-    if text.chars().any(|c| c.is_control() || c == '"') {
-        return None;
-    }
-    Some(
-        text.chars()
-            .flat_map(|c| {
-                let escape = ".^$*+?()[]{}|\\".contains(c);
-                escape.then_some('\\').into_iter().chain([c])
-            })
-            .collect(),
-    )
-}
-
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn fence_profile(fence: &Fence) -> std::result::Result<String, String> {
     let writable = subpaths(&fence.writable)?;
     let mut rules = vec![
@@ -144,9 +175,6 @@ fn fence_profile(fence: &Fence) -> std::result::Result<String, String> {
         "(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))".to_owned(),
         "(allow file-write-data (regex #\"^/dev/(tty|pty|ttys)[a-z0-9]*$\"))".to_owned(),
     ];
-    for prefix in fence.prefixes.iter().filter_map(|p| regex_escaped(p)) {
-        rules.push(format!("(allow file-write* (regex #\"^{prefix}\"))"));
-    }
     if !fence.protected.is_empty() {
         let protected = subpaths(&fence.protected)?;
         rules.push(format!("(deny file-read* file-write* {protected})"));
@@ -220,7 +248,18 @@ pub async fn run_fenced(
     env: &[(&str, &OsStr)],
     timeout: Duration,
 ) -> Result<Output> {
-    run_profile(fence_profile(fence), command, cwd, env, timeout).await
+    #[cfg(not(target_os = "linux"))]
+    if let Err(error) = fence_profile(fence) {
+        return Err(AppError::Agent(format!(
+            "shell confinement failed: {error}"
+        )));
+    }
+    let mut child = fenced_command(Path::new("/bin/sh"), fence);
+    child
+        .args(["-c", command])
+        .current_dir(cwd)
+        .envs(env.iter().copied());
+    run_process_group(child, timeout, "fenced shell failed").await
 }
 
 /// Runs a shell command without a Seatbelt profile, while still ensuring that
@@ -235,6 +274,7 @@ pub async fn run_unconfined(
     child
         .args(["-c", command])
         .current_dir(cwd)
+        .env_remove(rushdino_common::config::API_SECRET_ENV)
         .envs(env.iter().copied());
     run_process_group(child, timeout, "shell_exec failed").await
 }

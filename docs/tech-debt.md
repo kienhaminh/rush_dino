@@ -25,7 +25,12 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **Every command that is not plainly read-only waits up to two seconds for Jev and is sent, redacted, to TypeSafe.**
 - **The shell danger detector is a heuristic; without a TypeSafe key nothing else judges a command.**
 - **The fence does not stop reading secrets outside the runtime home, network egress, or deletes inside the workspace.**
-- **The fence depends on `sandbox-exec`, which Apple marks deprecated.**
+- **On macOS the fence depends on `sandbox-exec`, which Apple marks deprecated.**
+- **The Landlock fence lists split folders when a command starts** (ADR 0018): an entry created later directly in the runtime home or one of its ancestors (or a temp root that holds the runtime home) is closed to a running command or Background process, and a command whose workspace is the runtime home (Main outside a Project) cannot create new files directly in it. Mount namespaces would lift this where unprivileged user namespaces are allowed.
+- **The Landlock fence does not cover `chmod`, `chown`, timestamps or extended attributes, nor listing:** a command can change the mode of the runtime's database or a file outside its roots, and see the names in `.supervisor`.
+- **On Linux a package cache that does not exist yet cannot be created inside the fence;** Seatbelt allows creating a listed cache.
+- **Linux before 6.2 (Landlock ABI below 3) has no fence,** so every command there asks unless it reads no file contents.
+- **Environment setup hooks are fenced by Seatbelt only;** on Linux they run unfenced.
 - **Package caches outside `HOME_CACHES` fail on their first write.**
 - **SwiftPM fails inside the fence**
 - **Project folder shell-write eligibility is checked at execution.**
@@ -122,7 +127,7 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **A Trial's CLI fixtures and call log sit in its writable home** (ADR 0055): the agent's shell can edit them and skew its own record; they could move outside the Trial home behind a broker.
 - **Trial results do not split a model's figures by Epoch** (ADR 0007): each Trial records the Epoch it ran, but results group by model only, so an input rerun after a prompt change mixes both harnesses into one model's mean and spread; run it in a new Experiment to keep them apart.
 - **The Trial shim links to whichever `rushdino` is installed** (ADR 0055): a CLI older than its trial mode still cannot reach the server from a Trial, but fails with a connection error instead of naming the unmatched command.
-- **A process that can read `credentials.toml` can still sign as the operator** (ADR 0061, 0063): operator authentication is always on, so this needs the file: an agent's shell outside the macOS fence or Linux confinement (where every such command first asks in chat), or any other process of the same user. Closing it needs the secret out of the user's reach, such as the system keychain or an operator socket outside the fence.
+- **A process that can read `credentials.toml` can still sign as the operator** (ADR 0061, 0063): operator authentication is always on, so this needs the file: an agent's shell on a host where neither fence (Seatbelt, Landlock) applies (there every command that could read it first asks in chat), or any other process of the same user. Closing it needs the secret out of the user's reach, such as the system keychain or an operator socket outside the fence.
 - **A process that can read the browser's cookie store can reuse a browser session** (ADR 0063) for up to 30 days; rotating the API secret by hand (delete `api_secret` and restart) ends every session. There is no per-session revocation or sign-out yet.
 - **Some agent routes read beyond the agent's Project** (ADR 0063): `GET /api/runs`, `/api/runs/:id` and `/wait`, `GET /api/projects`, `/api/projects/:id` and `GET /api/agents` do not take the caller, so an agent in one Project can read another's runs and Projects. Each should narrow to the caller's Project (ADR 0053).
 - **Main lost the operator-only CLI commands it used to run with its token** (ADR 0063): `project create|update|delete`, `agent create|delete|assign|handoff`, `skill install|remove`, `config get|set`, `session history|create|archive|delete`, `run abort`, `env` and Workflow phase guides (`/api/processes`) now answer `operator_only` from an agent's shell. The ones agents should keep need a domain rule that takes the caller before they join the agent routes.

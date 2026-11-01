@@ -585,3 +585,67 @@ async fn a_process_holds_its_caller_token_until_it_ends_and_never_shows_it() {
     }
     panic!("an exited process kept its token");
 }
+
+/// A fenced process cannot read the runtime's credentials or write outside its roots, and writes in
+/// its workspace (ADR 0018, 0060).
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_fenced_process_keeps_the_runtime_state_closed() {
+    if crate::seatbelt::shell_fence().is_none() {
+        return;
+    }
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+    std::fs::create_dir_all(&base).unwrap();
+    let root = tempfile::tempdir_in(&base).unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let (home, workspace, outside) = (root.join("home"), root.join("ws"), root.join("out"));
+    for dir in [&home, &workspace, &outside] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(
+        home.join("credentials.toml"),
+        "api_secret = \"bg-secret\"\n",
+    )
+    .unwrap();
+    let registry = BackgroundProcesses::new(root.join("bg"));
+    let mut start = launch(
+        &format!(
+            "cat {home}/cred* || echo read-refused; \
+             echo x > {out}/escaped || echo write-refused; \
+             echo ok > made && echo wrote-workspace; echo done",
+            home = home.display(),
+            out = outside.display()
+        ),
+        &workspace,
+    );
+    start.fence = Some(crate::seatbelt::Fence::for_workspace(
+        &workspace,
+        &home,
+        &[],
+    ));
+    let started = registry.start(start).unwrap();
+    assert!(started.fenced);
+    registry
+        .wait(None, &started.id, wait_for("^done$", 10))
+        .await
+        .unwrap();
+    let page = registry
+        .logs(None, &started.id, LogQuery::default())
+        .await
+        .unwrap();
+    let text: Vec<&str> = page
+        .page
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        !text.iter().any(|line| line.contains("bg-secret")),
+        "{text:?}"
+    );
+    for expected in ["read-refused", "write-refused", "wrote-workspace"] {
+        assert!(text.contains(&expected), "{expected}: {text:?}");
+    }
+    assert!(!outside.join("escaped").exists());
+    assert!(workspace.join("made").exists());
+}
