@@ -114,6 +114,12 @@ const icons = {
       <path d="M2.5 6h11M5.5 9.5h2.5" />
     </g>
   ),
+  learning: (
+    <g>
+      <path d="M7 2.5 8.2 6 11.5 7.2 8.2 8.4 7 12 5.8 8.4 2.5 7.2 5.8 6z" />
+      <path d="M12 2v3M10.5 3.5h3" />
+    </g>
+  ),
   up: <path d="M8 13V3.5M4 7l4-3.5L12 7" />,
   stop: <rect x="4" y="4" width="8" height="8" rx="1.5" />,
   chevD: (
