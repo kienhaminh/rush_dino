@@ -7,7 +7,12 @@ import { App } from "./app/App";
 import { ReloadOnRebuild } from "./app/ReloadOnRebuild";
 import "./styles.css";
 import { initializeAppearance } from "./features/settings/appearance";
+import { workspaceUrl } from "./lib/workspaceUrl";
 
+const canonicalUrl = workspaceUrl(new URL(window.location.href));
+if (canonicalUrl !== `${location.pathname}${location.search}${location.hash}`) {
+  window.history.replaceState(window.history.state, "", canonicalUrl);
+}
 initializeAppearance();
 
 const queryClient = new QueryClient({
