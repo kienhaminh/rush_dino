@@ -37,6 +37,7 @@ import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
 import type { Message } from "./api";
 import { type ChatComposerHandle, ChatComposer } from "./ChatComposer";
+import "./chat-layout.css";
 
 export function ChatPage() {
   const chat = useChat();

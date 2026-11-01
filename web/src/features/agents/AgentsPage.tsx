@@ -21,6 +21,7 @@ import {
 import { agentsApi, agentKeys, agentProjectLabel, agentRoleTags } from "./api";
 import type { Agent } from "./api";
 import { AgentEditor } from "./AgentEditor";
+import "./agents.css";
 
 function byName(a: Agent, b: Agent) {
   return a.name.localeCompare(b.name, undefined, {

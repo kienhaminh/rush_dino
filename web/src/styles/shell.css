@@ -1,0 +1,333 @@
+/* Quiet shell proportions from the design mockup. */
+[data-layout="rail"] {
+  --sidebar-width: 240px;
+  border-radius: 0;
+}
+[data-layout="rail"] [data-slot="sidebar-container"] {
+  padding: 0;
+}
+[data-layout="rail"] [data-slot="sidebar-inner"] {
+  border-radius: 0;
+}
+[data-layout="rail"] [data-slot="sidebar-inset"] {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* Desktop icon rail: always visible; the sidebar pins open beside it or
+   peeks over the content while Home is hovered. */
+.workspace-rail {
+  display: none;
+}
+@media (min-width: 768px) {
+  [data-layout="rail"] {
+    --rail-width: 48px;
+    --header-height: 40px;
+  }
+  .workspace-rail {
+    position: relative;
+    z-index: 40;
+    display: flex;
+    width: var(--rail-width);
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    /* Centre the logo on the header strip. */
+    padding: calc((var(--header-height) - 32px) / 2) 0 10px;
+    background: var(--sidebar);
+  }
+  .workspace-rail-status {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1.5px var(--sidebar);
+    background: var(--icon);
+  }
+  .workspace-rail-status[data-connection="connected"] {
+    background: var(--success-fill);
+  }
+  .workspace-rail-status[data-connection="offline"] {
+    background: var(--destructive);
+  }
+  [data-layout="rail"] [data-slot="sidebar-container"] {
+    left: var(--rail-width) !important;
+  }
+  [data-layout="rail"]
+    [data-collapsible="offcanvas"]
+    [data-slot="sidebar-container"]:not([data-peek]) {
+    left: calc(var(--rail-width) - var(--sidebar-width)) !important;
+    visibility: hidden;
+    transition:
+      left var(--motion-panel) ease-in,
+      visibility 0s var(--motion-panel);
+  }
+  /* The toggle slides the sidebar; a peek shows and hides it at once. */
+  [data-layout="rail"] [data-slot="sidebar-container"][data-peek],
+  [data-layout="rail"] [data-slot="sidebar-container"][data-hide-now] {
+    transition: none !important;
+  }
+  /* Below the header strip, so the brand stays visible above it. Pinned,
+     the sidebar opens the content card: one card, one curved corner, a
+     divider between them. Peeking, it floats over the page. */
+  [data-layout="rail"] [data-slot="sidebar-container"] {
+    top: var(--header-height) !important;
+    height: calc(100svh - var(--header-height) - 6px) !important;
+    padding: 0;
+  }
+  [data-layout="rail"]
+    [data-slot="sidebar-container"]
+    [data-slot="sidebar-header"] {
+    display: none;
+  }
+  [data-layout="rail"]
+    [data-slot="sidebar-container"]
+    [data-slot="sidebar-inner"] {
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    border-left: 1px solid var(--border);
+    border-radius: 18px 0 0 18px;
+    background: color-mix(in srgb, var(--sidebar) 45%, var(--background));
+  }
+  [data-layout="rail"]
+    [data-slot="sidebar"][data-state="expanded"]
+    ~ [data-slot="sidebar-inset"]
+    .workspace-card {
+    border-left: 0;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+  /* Peeking stands apart from the rail and the header strip. */
+  [data-layout="rail"] [data-slot="sidebar-container"][data-peek] {
+    z-index: 30;
+    padding: 6px 0 6px 6px;
+  }
+  /* 12px sits concentric inside the card's 18px corner, 6px in. */
+  [data-layout="rail"]
+    [data-slot="sidebar-container"][data-peek]
+    [data-slot="sidebar-inner"] {
+    border: 0;
+    border-radius: 12px;
+    background: var(--background);
+    box-shadow:
+      0 0 0 1px var(--border),
+      0 4px 12px rgba(15, 16, 20, 0.08);
+  }
+  /* The content sits in a card whose top-left corner curves away from the
+     rail and sidebar chrome. */
+  [data-layout="rail"] {
+    background: var(--sidebar);
+  }
+  [data-layout="rail"] [data-slot="sidebar-inset"] {
+    background: transparent;
+  }
+  /* A low header strip on the chrome, above the content card. */
+  [data-layout="rail"] .quiet-header {
+    height: var(--header-height);
+    padding-left: 16px;
+    border-bottom: 0;
+    background: transparent;
+  }
+  /* A short divider sets the page title apart from the sidebar side. */
+  [data-layout="rail"] .quiet-header::before {
+    position: absolute;
+    top: calc(50% - 8px);
+    left: var(--header-divider-x, 0px);
+    width: 1px;
+    height: 16px;
+    background: var(--border);
+    content: "";
+  }
+  .workspace-card {
+    overflow: hidden;
+    border-top: 1px solid var(--border);
+    border-left: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    border-top-left-radius: 18px;
+    border-bottom-left-radius: 18px;
+    margin-bottom: 6px;
+    background: var(--background);
+  }
+  /* The sidebar toggle sits on the header strip, above the sidebar card. */
+  .workspace-sidebar-toggle {
+    position: fixed;
+    z-index: 35;
+    top: calc((var(--header-height) - 32px) / 2);
+    left: calc(var(--rail-width) + 8px);
+  }
+  /* With the sidebar hidden, the page title starts after the toggle, or at
+     the card's edge on pages without a sidebar. */
+  [data-layout="rail"]
+    [data-slot="sidebar"][data-state="collapsed"]
+    ~ [data-slot="sidebar-inset"]
+    .quiet-header::before {
+    display: none;
+  }
+  [data-layout="rail"]
+    .workspace-sidebar-toggle
+    ~ [data-slot="sidebar"][data-state="collapsed"]
+    ~ [data-slot="sidebar-inset"]
+    .quiet-header {
+    --header-divider-x: 48px;
+    padding-left: 60px;
+  }
+  [data-layout="rail"]
+    .workspace-sidebar-toggle
+    ~ [data-slot="sidebar"][data-state="collapsed"]
+    ~ [data-slot="sidebar-inset"]
+    .quiet-header::before {
+    display: block;
+  }
+}
+@media (min-width: 768px) and (prefers-reduced-motion: reduce) {
+  [data-layout="rail"] [data-slot="sidebar-container"],
+  [data-layout="rail"] .quiet-header,
+  [data-layout="rail"] .quiet-header::before {
+    transition: none !important;
+  }
+}
+[data-layout="rail"] [data-slot="sidebar-container"] .sidebar-project-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--muted);
+  color: var(--sidebar-foreground);
+  font-size: 10px;
+  font-weight: 600;
+}
+[data-layout="rail"]
+  [data-slot="sidebar-container"]
+  [data-slot="sidebar-group"] {
+  padding: 0 10px;
+}
+[data-layout="rail"]
+  [data-slot="sidebar-container"]
+  [data-slot="sidebar-header"] {
+  height: 52px;
+  flex: none;
+  justify-content: center;
+  padding: 0 10px 0 14px;
+}
+[data-layout="rail"]
+  [data-slot="sidebar-container"]
+  [data-slot="sidebar-content"]
+  [data-slot="scroll-area-viewport"] {
+  padding-bottom: 12px;
+}
+[data-layout="rail"]
+  [data-slot="sidebar-container"]
+  [data-slot="sidebar-footer"] {
+  padding: 10px;
+}
+[data-layout="rail"] [data-slot="sidebar-container"] .workspace-connection {
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.2;
+}
+[data-layout="rail"]
+  [data-slot="sidebar-container"]
+  .workspace-connection
+  > span {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  background: var(--icon);
+}
+[data-layout="rail"]
+  [data-slot="sidebar-container"]
+  .workspace-connection[data-connection="connected"]
+  > span {
+  background: var(--success-fill);
+}
+[data-layout="rail"]
+  [data-slot="sidebar-container"]
+  .workspace-connection[data-connection="offline"]
+  > span {
+  background: var(--destructive);
+}
+.quiet-header {
+  position: relative;
+  z-index: 4;
+  height: 44px;
+  padding: 0 16px 0 24px;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+  font-size: var(--type-secondary);
+}
+.quiet-header .text-sm {
+  font-size: var(--type-secondary);
+}
+.workspace-toolbar-actions {
+  gap: 2px;
+}
+/* A page's own actions sit left of the workspace controls, like the mock. */
+.quiet-header .page-actions {
+  gap: 6px;
+}
+.quiet-header .page-actions:not(:empty) {
+  margin-right: 8px;
+}
+.quiet-header #master-switch[aria-checked="true"] {
+  color: var(--primary);
+}
+.quiet-header #master-switch[aria-checked="false"] {
+  color: var(--destructive);
+}
+@media (max-width: 767px) {
+  [data-layout="rail"] [data-slot="sidebar-inset"] {
+    margin: 0;
+    border-radius: 0;
+  }
+  .quiet-header {
+    padding: 0 12px;
+  }
+}
+[data-layout="rail"]
+  [data-slot="sidebar-container"]
+  [data-slot="sidebar-menu-button"]
+  > .chrex {
+  width: 20px;
+  height: 20px;
+  margin: 0 -2px;
+}
+@media (max-width: 767px) {
+  .workspace-sidebar-toggle {
+    display: none;
+  }
+}
+.workspace-wordmark {
+  color: var(--foreground);
+  font-size: var(--type-secondary);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.skip-to-content {
+  position: fixed;
+  inset: 8px auto auto 8px;
+  z-index: 60;
+  transform: translateY(-160%);
+  border-radius: 8px;
+  padding: 8px 12px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.skip-to-content:focus {
+  transform: translateY(0);
+}
+.sidebar-project-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 10px;
+}

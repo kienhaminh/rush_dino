@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { request, segment } from "@/lib/http";
 import { cn } from "@/lib/utils";
+import "./MessageTrace.css";
 
 export type Span = {
   spanId: string;

@@ -5,7 +5,7 @@ RushDino is a local AI workspace: an agent team with one outward identity, worki
 - **Design references:** the [Design System](https://claude.ai/artifact/Sy3N6Ah5z8psCYRYcECtdC) artifact holds tokens, components, mascot and menu-bar assets; the [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) canvas holds light/dark artboards for every screen. This file states the rules; the artifacts show them.
 - **Implementations** carry the token values:
   - macOS: `macos/Sources/RushDinoMac/Theme.swift`
-  - Web: `web/src/styles.css`
+  - Web: `web/src/styles/tokens.css`, which keeps shadcn variable names and maps them to these tokens in its header
   - Landing: `landing/app/globals.css`
 
   A token change updates all three and the Design System artifact in the same task.

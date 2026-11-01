@@ -1,28 +1,6 @@
 .metrics-page {
-  --metric-positive: #025a26;
-  --metric-warning: #674103;
-  --metric-series-1: #5e60e8;
-  --metric-series-2: #09887d;
-  --metric-series-3: #c07d05;
-  --metric-series-4: #0880b1;
-  --metric-series-5: #c8416f;
-  --metric-series-6: #4c9a2a;
-  --metric-series-7: #8a55c7;
-  --metric-series-8: #80828a;
   font-size: 13px;
   min-width: 0;
-}
-.dark .metrics-page {
-  --metric-positive: #86d797;
-  --metric-warning: #f2b361;
-  --metric-series-1: #929efe;
-  --metric-series-2: #10c1b2;
-  --metric-series-3: #e19516;
-  --metric-series-4: #45b4ed;
-  --metric-series-5: #f07aa0;
-  --metric-series-6: #7cc35a;
-  --metric-series-7: #b592ee;
-  --metric-series-8: #8b8d93;
 }
 .metrics-bar {
   display: flex;
@@ -540,7 +518,7 @@
   color: var(--destructive);
 }
 .metrics-epoch-layer-added {
-  color: var(--metric-positive);
+  color: var(--success);
 }
 @media (max-width: 1000px) {
   .metrics-rankings {
@@ -674,7 +652,7 @@
 }
 
 .metrics-improved {
-  color: var(--metric-positive);
+  color: var(--success);
 }
 .metrics-states .metrics-row[data-kind="failed"] b,
 .metrics-states .metrics-row[data-kind="error"] b {
@@ -682,7 +660,7 @@
 }
 .metrics-states .metrics-row[data-kind="awaiting_input"] b,
 .metrics-states .metrics-row[data-kind="warn"] b {
-  color: var(--metric-warning);
+  color: var(--attention);
 }
 
 .tool-activity {

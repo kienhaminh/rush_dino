@@ -113,7 +113,7 @@ export function ContextWindow({
     tokens: tokens(
       key === "toolDefinitions" ? definition?.total : breakdown?.[key],
     ),
-    color: `var(--context-series-${index + 1})`,
+    color: `var(--chart-${index + 1})`,
   }));
   const sum = parts.reduce((total, part) => total + (part.tokens ?? 0), 0);
   const hasParts =
@@ -128,7 +128,7 @@ export function ContextWindow({
           {
             label: "Used context",
             tokens: used,
-            color: "var(--context-series-1)",
+            color: "var(--chart-1)",
           },
         ];
   const free = limit && used !== null ? Math.max(0, limit - used) : null;

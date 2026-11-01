@@ -37,7 +37,11 @@ permits, behind its own origin, CSP and bridge.
   Appearance belongs in component variants, with theme values in the shared
   tokens; screens own layout. `@shadcn/lint` enforces theme colors and component
   contracts across all screens, with a zero-warning lint gate. Component source
-  owns its variants; fixed mascot artwork keeps its literal palette.
+  owns its variants; fixed mascot artwork keeps its literal palette. Tokens
+  live in `web/src/styles/tokens.css` and reach Tailwind utilities through
+  `theme.css`; charts draw from the shared `--chart-1..8` series. App-wide
+  shell, prose and layout styles sit in `web/src/styles/`; a feature's own
+  stylesheet sits beside its component and is imported there.
 
 Why: a headless server has no Bun, and the loopback-only Bun gateway left
 servers reached over SSH or Tailscale without a UI. An SSH tunnel was rejected

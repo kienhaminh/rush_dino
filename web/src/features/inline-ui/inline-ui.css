@@ -1,28 +1,10 @@
 /* Inline UI sits in the reply's flow: no frame, the answer's own type scale and spacing. */
 .inline-ui {
-  --inline-ui-series-1: #5e60e8;
-  --inline-ui-series-2: #09887d;
-  --inline-ui-series-3: #c07d05;
-  --inline-ui-series-4: #0880b1;
-  --inline-ui-series-5: #c8416f;
-  --inline-ui-series-6: #4c9a2a;
-  --inline-ui-series-7: #8a55c7;
-  --inline-ui-series-8: #80828a;
   display: flex;
   flex-direction: column;
   gap: calc(var(--spacing) * 3);
   min-width: 0;
   margin-block: calc(var(--spacing) * 2);
-}
-.dark .inline-ui {
-  --inline-ui-series-1: #929efe;
-  --inline-ui-series-2: #10c1b2;
-  --inline-ui-series-3: #e19516;
-  --inline-ui-series-4: #45b4ed;
-  --inline-ui-series-5: #f07aa0;
-  --inline-ui-series-6: #7cc35a;
-  --inline-ui-series-7: #b592ee;
-  --inline-ui-series-8: #8b8d93;
 }
 .inline-ui-stack {
   display: flex;

@@ -21,7 +21,7 @@ const buttonVariants = cva(
         ghost:
           "text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground",
         destructive:
-          "bg-transparent text-destructive hover:bg-[var(--danger-surface)] focus-visible:ring-destructive/40",
+          "bg-transparent text-destructive hover:bg-danger-surface focus-visible:ring-destructive/40",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
@@ -45,7 +45,7 @@ const buttonVariants = cva(
       {
         variant: "ghost",
         size: ["icon", "icon-xs", "icon-sm", "icon-lg"],
-        className: "text-[var(--icon)]",
+        className: "text-icon",
       },
     ],
     defaultVariants: {

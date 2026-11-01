@@ -149,8 +149,8 @@ const gap = (value: UiValue, fallback: number): CSSProperties["gap"] =>
 
 const toneClass: Record<string, string> = {
   muted: "text-muted-foreground",
-  success: "text-[var(--success)]",
-  warning: "text-[var(--attention)]",
+  success: "text-success",
+  warning: "text-attention",
   danger: "text-destructive",
 };
 
@@ -199,7 +199,7 @@ const seriesKeys = (value: UiValue, fallback: string) =>
       ? value.map(displayString)
       : [fallback];
 
-const series = (n: number) => `var(--inline-ui-series-${(n % 8) + 1})`;
+const series = (n: number) => `var(--chart-${(n % 8) + 1})`;
 
 function chartConfig(keys: string[]): ChartConfig {
   return Object.fromEntries(

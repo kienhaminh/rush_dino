@@ -231,6 +231,9 @@ Adapters that still hold rules; move each into the named domain function.
 
 ## Web workspace
 
+- **The rail shell restyles shadcn sidebar slots** with `data-slot` selectors and `!important` in `web/src/styles/shell.css`, outside the component variants `@shadcn/lint` checks.
+- **Some feature styles use font sizes off the type scale** (10, 11.5, 12, 13.5 and 14 px).
+
 - **Legacy tool logs lack outcome detail and are excluded from tool activity charts.**
 - **Web has not ported the native Automations, Brain, Learning, Experiments, Machine and Channels screens.**
 

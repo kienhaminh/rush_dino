@@ -1,0 +1,41 @@
+@layer components {
+  .page,
+  .settings-page {
+    @apply min-h-0 min-w-0 flex-1 p-4 md:p-6;
+  }
+  .page-heading {
+    @apply mb-6 flex flex-wrap items-center justify-between gap-4;
+  }
+  .page-heading h1 {
+    @apply text-xl font-semibold tracking-tight;
+  }
+  .page-heading p {
+    @apply mt-1 text-sm text-muted-foreground;
+  }
+  .actions {
+    @apply flex flex-wrap items-center justify-end gap-2;
+  }
+  .detail-section {
+    @apply mb-4;
+  }
+  .detail-row {
+    @apply flex flex-wrap items-baseline justify-between gap-3 py-2 text-sm;
+  }
+  .detail-row dt {
+    @apply text-muted-foreground;
+  }
+  .detail-row dd {
+    @apply m-0 min-w-0 break-words;
+  }
+  .muted,
+  .t {
+    @apply text-sm text-muted-foreground;
+  }
+  .spin,
+  .spinner {
+    @apply animate-spin;
+  }
+  .chrex {
+    @apply shrink-0;
+  }
+}

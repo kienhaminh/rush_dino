@@ -1,0 +1,64 @@
+.agent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 288px), 1fr));
+  align-items: stretch;
+  gap: 16px;
+}
+
+/* One link holds the whole card: who it is, what it does, its tags. */
+.agent-card-link {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 8px;
+  outline: none;
+}
+.agent-card-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 4px;
+}
+.agent-card-identity {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Healthy is a quiet dot; only a paused agent spells out its state. */
+.agent-health {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success-fill);
+}
+.agent-health[data-paused] {
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: none;
+  color: var(--attention);
+  font-size: var(--type-micro);
+  font-weight: 500;
+}
+
+.agent-card-tags {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+.agent-tool-count {
+  color: var(--text-subtle);
+  font-size: var(--type-micro);
+  white-space: nowrap;
+}
+@media (max-width: 767px) {
+  .agent-grid {
+    gap: 12px;
+  }
+}

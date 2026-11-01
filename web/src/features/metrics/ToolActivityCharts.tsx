@@ -22,10 +22,10 @@ import { MetricChart } from "./MetricChart";
 import { compact, number, percent } from "./format";
 
 const outcomes = [
-  { key: "succeeded", label: "Succeeded", color: "var(--metric-series-2)" },
-  { key: "failed", label: "Failed", color: "var(--metric-series-5)" },
-  { key: "blocked", label: "Blocked", color: "var(--metric-series-3)" },
-  { key: "running", label: "Running", color: "var(--metric-series-1)" },
+  { key: "succeeded", label: "Succeeded", color: "var(--chart-2)" },
+  { key: "failed", label: "Failed", color: "var(--chart-5)" },
+  { key: "blocked", label: "Blocked", color: "var(--chart-3)" },
+  { key: "running", label: "Running", color: "var(--chart-1)" },
 ] as const;
 const empty: ToolOutcomeCounts = {
   succeeded: 0,
@@ -167,7 +167,7 @@ function ActivityHeatmap({ data, zone }: { data: ToolActivity; zone: string }) {
                       style={
                         count
                           ? ({
-                              background: `color-mix(in srgb, var(--metric-series-2) ${intensity}%, var(--muted))`,
+                              background: `color-mix(in srgb, var(--chart-2) ${intensity}%, var(--muted))`,
                             } as CSSProperties)
                           : undefined
                       }
@@ -230,7 +230,7 @@ function ActivityHeatmap({ data, zone }: { data: ToolActivity; zone: string }) {
           <i
             key={value}
             style={{
-              background: `color-mix(in srgb, var(--metric-series-2) ${value}%, var(--muted))`,
+              background: `color-mix(in srgb, var(--chart-2) ${value}%, var(--muted))`,
             }}
           />
         ))}

@@ -12,11 +12,11 @@ const badgeVariants = cva(
       variant: {
         default: "bg-accent text-accent-foreground [a]:hover:bg-sidebar-accent",
         secondary: "bg-muted text-muted-foreground [a]:hover:bg-sidebar-accent",
-        attention: "bg-[var(--attention-surface)] text-[var(--attention)]",
+        attention: "bg-attention-surface text-attention",
         positive:
-          "bg-[color-mix(in_srgb,var(--success-fill)_12%,transparent)] text-[var(--success)]",
-        success: "border-[var(--success-fill)] text-[var(--success)]",
-        destructive: "bg-[var(--danger-surface)] text-destructive",
+          "bg-[color-mix(in_srgb,var(--success-fill)_12%,transparent)] text-success",
+        success: "border-success-fill text-success",
+        destructive: "bg-danger-surface text-destructive",
         outline:
           "border-border text-foreground [a]:hover:bg-muted [a]:hover:text-muted-foreground",
         ghost: "hover:bg-muted hover:text-muted-foreground",

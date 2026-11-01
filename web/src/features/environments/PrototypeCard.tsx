@@ -164,7 +164,7 @@ function PrototypeCard({
       {preflight.data?.stale ? (
         <p
           role="status"
-          className="rounded-md bg-[var(--attention-surface)] p-3 text-sm"
+          className="rounded-md bg-attention-surface p-3 text-sm"
         >
           The prototype runs an older commit than its branch. Restart it to try
           the latest change.
@@ -173,7 +173,7 @@ function PrototypeCard({
       {preflight.data?.worktree_dirty ? (
         <p
           role="status"
-          className="rounded-md bg-[var(--attention-surface)] p-3 text-sm"
+          className="rounded-md bg-attention-surface p-3 text-sm"
         >
           The prototype has uncommitted changes.
         </p>
@@ -491,10 +491,7 @@ function HandoffDialog({
           </>
         ) : null}
         {warnings.map((warning) => (
-          <p
-            key={warning}
-            className="rounded-md bg-[var(--attention-surface)] p-2"
-          >
+          <p key={warning} className="rounded-md bg-attention-surface p-2">
             {warning}
           </p>
         ))}

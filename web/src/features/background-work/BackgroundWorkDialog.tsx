@@ -41,6 +41,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { messageOf, request } from "@/lib/http";
 import { MarkdownContent } from "../chat/MarkdownContent";
+import "./background-work.css";
 
 type RunSnapshot = {
   id: string;

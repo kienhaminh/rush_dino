@@ -29,7 +29,7 @@ export const label = (v: string) =>
     .replace(/\b\w/g, (c) => c.toUpperCase());
 export const dateTime = (v: string | null) =>
   v ? new Date(v).toLocaleString() : "—";
-export const color = (n: number) => `var(--metric-series-${n})`;
+export const color = (n: number) => `var(--chart-${n})`;
 /** A cost total that says when some or all of its requests had no price. */
 export const pricedCost = (
   usd: number,

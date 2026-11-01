@@ -49,7 +49,7 @@ function ProgressIndicator({
       className={cn(
         "h-full rounded-full",
         tone === "default" && "bg-primary",
-        tone === "attention" && "bg-[var(--attention-fill)]",
+        tone === "attention" && "bg-attention-fill",
         tone === "destructive" && "bg-destructive",
         className,
       )}

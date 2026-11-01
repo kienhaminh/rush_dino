@@ -1,0 +1,123 @@
+.background-work-toolbar {
+  flex: none;
+  padding: 0 24px 16px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+.background-work-list {
+  flex: 1 1 0%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.background-work-list-inner {
+  min-width: 0;
+  padding: 4px 24px 16px;
+}
+.background-work-run-info {
+  flex: 1;
+  min-width: 0;
+}
+.background-work-run-info > :first-child {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.background-work-run-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 5px;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+.background-work-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+.background-work-state[data-state="running"],
+.background-work-state[data-state="queued"],
+.background-work-state[data-state="awaiting_input"],
+.background-work-state[data-state="awaiting_approval"] {
+  color: var(--primary);
+  background: var(--accent);
+}
+.background-work-state[data-state="failed"],
+.background-work-state[data-state="blocked"] {
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 8%, transparent);
+}
+.background-work-state svg {
+  width: 16px;
+  height: 16px;
+}
+.background-work-details {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 0 0 20px 42px;
+  overflow-wrap: anywhere;
+}
+.background-work-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.background-work-section > h3,
+.background-work-section > h4 {
+  font-size: var(--type-micro);
+  font-weight: 600;
+  color: var(--muted-foreground);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.background-work-section .rich-text {
+  font-size: var(--type-secondary);
+  line-height: 1.65;
+}
+.background-work-metadata {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.background-work-metadata dt {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+.background-work-metadata dd {
+  margin-top: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 639px) {
+  .background-work-toolbar {
+    padding: 0 16px 12px;
+  }
+  .background-work-list-inner {
+    padding: 0 16px 12px;
+  }
+  .background-work-run-info > :first-child > span:first-child {
+    white-space: normal;
+    overflow: visible;
+  }
+  .background-work-details {
+    padding-left: 0;
+  }
+}
+.background-work-state[data-state="awaiting_input"],
+.background-work-state[data-state="awaiting_approval"] {
+  color: var(--attention);
+  background: var(--attention-surface);
+}

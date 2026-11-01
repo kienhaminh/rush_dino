@@ -26,6 +26,7 @@ import {
 import type { BridgePermission, StudioDetail, StudioRevision } from "./api";
 import { StudioSessionPanel } from "./StudioSessionPanel";
 import { useStudioBridge } from "./useStudioBridge";
+import "./studios.css";
 
 const bridgeLabel: Record<BridgePermission, string> = {
   storage: "Keep its own data on this computer",
