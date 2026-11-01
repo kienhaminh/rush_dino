@@ -120,6 +120,12 @@ const icons = {
       <path d="M12 2v3M10.5 3.5h3" />
     </g>
   ),
+  clock: (
+    <g>
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M8 5v3l2 1.5" />
+    </g>
+  ),
   up: <path d="M8 13V3.5M4 7l4-3.5L12 7" />,
   stop: <rect x="4" y="4" width="8" height="8" rx="1.5" />,
   chevD: (
