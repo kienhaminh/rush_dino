@@ -127,7 +127,7 @@ export function AutomationEditor({ onClose }: { onClose: () => void }) {
       busy={create.isPending}
       onClose={onClose}
       footer={
-        <div className="dialog-actions">
+        <div className="flex justify-end gap-2">
           <Button
             type="button"
             variant="outline"
