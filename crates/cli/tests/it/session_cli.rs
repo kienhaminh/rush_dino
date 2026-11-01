@@ -11,7 +11,7 @@
 //!   exits zero, or a removed action with a replacement does not name it.
 use std::time::Duration;
 
-use rushdino_agent::caller::Caller;
+use rushdino_agent::caller::{Caller, Turn};
 use serde_json::{json, Value};
 
 use crate::support::{cli_env, free_port, start_server, write_home, Cli, Http};
@@ -35,6 +35,11 @@ async fn session_commands_reach_real_routes_with_their_tiers() {
             Caller {
                 actor: actor.into(),
                 conversation: Some("desktop".into()),
+                turn: if actor == "main" {
+                    Turn::Main
+                } else {
+                    Turn::Agent
+                },
                 ..Default::default()
             },
             Duration::from_secs(600),
@@ -151,6 +156,30 @@ async fn session_commands_reach_real_routes_with_their_tiers() {
         out.stdout
     );
     assert!(out.stderr.contains("operator_only"), "{}", out.stderr);
+
+    // A teammate outside a Project neither lists nor opens the operator's general sessions; Main
+    // does.
+    let list = ["session", "list", "--json"];
+    let out = cli_env(home, &as_teammate, &list).await;
+    record("teammate", &list, &out);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(parsed(&out)["items"], json!([]), "{}", out.stdout);
+    for session in ["desktop", id.as_str()] {
+        let get = ["session", "get", session, "--json"];
+        let out = cli_env(home, &as_teammate, &get).await;
+        record("teammate", &get, &out);
+        assert_ne!(out.code, 0, "a teammate opened {session}: {}", out.stdout);
+        assert!(
+            format!("{}{}", out.stdout, out.stderr).contains("not found"),
+            "{} {}",
+            out.stdout,
+            out.stderr
+        );
+    }
+    let out = cli_env(home, &as_main, &list).await;
+    record("main", &list, &out);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.stdout.contains(&id), "{}", out.stdout);
 
     std::fs::write(
         std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("session_cli.json"),

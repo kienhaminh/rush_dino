@@ -151,6 +151,7 @@ async fn memory_comes_in_separate_project_and_global_layers() {
         conversation_id: Some("group".into()),
         run_id: None,
         delegation_depth: 0,
+        turn: crate::caller::Turn::Agent,
         workspace_override: None,
         root_run_id: None,
         root_chat: None,

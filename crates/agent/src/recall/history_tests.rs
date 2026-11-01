@@ -8,6 +8,7 @@ fn context(id: &str) -> ToolExecutionContext {
         conversation_id: Some(id.into()),
         run_id: Some("run".into()),
         delegation_depth: 0,
+        turn: crate::caller::Turn::Agent,
         workspace_override: None,
         root_run_id: None,
         root_chat: None,

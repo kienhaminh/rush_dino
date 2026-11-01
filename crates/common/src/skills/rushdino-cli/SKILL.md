@@ -12,7 +12,7 @@ Use the `bash` tool to invoke these commands. Add `--json` for machine-readable 
 
 If the server is not running, commands exit non-zero with a clear error on stderr.
 
-From an agent's shell the CLI runs as that agent. Rows marked **Main** run only from Main's own shell (in its own chat, not delegated; Main in a Project acts only on that Project); a teammate, delegate, Project agent or Workflow session gets 403 `operator_only` from them, so ask Main or the user. Credentials and provider keys, `security.*` and the other settings that bound agents, approving drafts, Specs and phase guides, Environment handoff and releasing the kill switch are the operator's alone: everyone gets `operator_only`, so ask the user to do them in the app.
+From an agent's shell the CLI runs as that agent. Rows marked **Main** run only from Main's own shell (in its own chat, not delegated; Main in a Project acts only on that Project); a teammate, delegate, Project agent, Workflow session, scheduled turn or background session gets 403 `operator_only` from them, so ask Main or the user. A background session (a UI action) only reads: a command that changes anything gets 403 `read_only`. Credentials and provider keys, `security.*` and the other settings that bound agents, approving drafts, Specs and phase guides, Environment handoff and releasing the kill switch are the operator's alone: everyone gets `operator_only`, so ask the user to do them in the app.
 
 ---
 
@@ -20,7 +20,7 @@ From an agent's shell the CLI runs as that agent. Rows marked **Main** run only 
 
 | Command | Purpose | Example |
 |---------|---------|---------|
-| `rushdino session list [--project <id> \| --global] [--json]` | List sessions; each has `layer` (`project` with `projectName`, or `global`). Inside a Project an agent sees only that Project's and general sessions | `rushdino session list --project p1 --json` |
+| `rushdino session list [--project <id> \| --global] [--json]` | List sessions; each has `layer` (`project` with `projectName`, or `global`). General sessions are the user's and Main's: Main in a Project sees that Project's and general ones, any other agent only its own Project's (none outside a Project; recall past talk with `session search`) | `rushdino session list --project p1 --json` |
 | `rushdino session get <id> [--json]` | Get session details, with its layer and Project | `rushdino session get abc123 --json` |
 | `rushdino session history <id> [--limit N] [--json]` | **Main.** A session's latest runs | `rushdino session history abc123 --json` |
 | `rushdino run start --conversation <id> --message <text> [--json]` | **Main.** Start a turn in a session; without `--conversation` it runs in Main's desktop chat. Other agents get 403 `turn_forbidden`: use `rushdino agent message main` | `rushdino run start --conversation abc123 --message "Summarize" --json` |
@@ -86,7 +86,7 @@ Main drafts a Workflow with `rushdino workflow create`; any agent runs durable w
 | `rushdino skill remove <name>` | **Main.** Remove a skill | `rushdino skill remove notes` |
 | `rushdino config get [<key>]` | **Main.** All of `config.toml`, or one dotted key; secrets read as `***` | `rushdino config get agent.model_selection` |
 | `rushdino config set <key> <value>` | **Main.** Change one key; the value is JSON, else text. Only model, thinking, iteration, `dreaming`, `knowledge_graph`, `prompt`, `bootstrap`, `experiments` and `compaction` keys; others are the operator's | `rushdino config set agent.thinking_level high` |
-| `rushdino run list [--state <s>] [--limit N] [--json]` | Recent runs; inside a Project an agent sees only that Project's | `rushdino run list --state failed --json` |
+| `rushdino run list [--state <s>] [--limit N] [--json]` | Recent runs of the sessions you see (`session list`); any other run is not found | `rushdino run list --state failed --json` |
 | `rushdino run get\|wait\|abort <id> [--json]` | Inspect or wait for a run; **Main** also aborts one | `rushdino run wait r1 --finished --json` |
 | `rushdino env create --project <id> [--folder <id>] [--base <ref>]` / `list` / `get <id>` / `start <id>` / `stop <id>` / `logs <id> [--service <s>]` / `rm <id>` | **Main.** A Project's worktree Environments and their services; handing one off is the operator's | `rushdino env create --project p1 --json` |
 | `rushdino run start --message <text> [--project <id> \| --conversation <id>] [...]` | **Main.** Start a run, in a Project or a session; Main in a Project only there | `rushdino run start --message "Summarize today" --json` |

@@ -941,7 +941,29 @@ async fn sessions_are_marked_and_scoped_by_project() {
         },
     );
     let in_billing = in_billing_token.secret().to_owned();
+    // A Project agent sees only its Project's sessions, not the operator's general ones
+    // (ADR 0064).
     let (_, seen) = get("/api/sessions".into(), Some(in_billing.clone())).await;
+    assert_eq!(ours(&seen), vec![row("a-chat", "project", Some("Billing"))]);
+    for hidden in ["b-chat", "general-chat"] {
+        let (status, _) = get(format!("/api/sessions/{hidden}"), Some(in_billing.clone())).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    }
+    // Main in that Project also sees general sessions (ADR 0049).
+    let main_in_billing_token = crate::support::caller_token(
+        &state,
+        rushdino_agent::caller::Caller {
+            actor: "main".into(),
+            project: Some("p-a".into()),
+            turn: rushdino_agent::caller::Turn::Main,
+            ..Default::default()
+        },
+    );
+    let (_, seen) = get(
+        "/api/sessions".into(),
+        Some(main_in_billing_token.secret().to_owned()),
+    )
+    .await;
     assert_eq!(
         ours(&seen),
         vec![
@@ -949,8 +971,6 @@ async fn sessions_are_marked_and_scoped_by_project() {
             row("general-chat", "global", None),
         ]
     );
-    let (status, _) = get("/api/sessions/b-chat".into(), Some(in_billing.clone())).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, own) = get("/api/sessions/a-chat".into(), Some(in_billing)).await;
     assert_eq!(status, StatusCode::OK, "{own}");
     assert_eq!(own["session"]["projectName"], "Billing");

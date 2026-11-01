@@ -6,7 +6,8 @@ Checks:
   unused-workspace-deps  [workspace.dependencies] entries no member uses
   unused-exports         pub items nothing references; with --full, per symbol from a rust-analyzer
                          SCIP index, otherwise by name across Rust and Swift sources
-  orphan-files           tracked .rs files that no build compiled (reads target/ dep-info)
+  orphan-files           tracked .rs files that no build compiled (reads target/ dep-info) and no
+                         compiled file declares as a module, behind a cfg or not
   unused-scripts         files and folders in scripts/ that nothing in the repo mentions
   unused-swift           unused Swift declarations in macos/ (--full, needs periphery)
 
@@ -189,11 +190,39 @@ def unused_exports():
     for path, text in texts.items():
         if not path.endswith(".rs") or path.startswith("crates/workspace-hack/"):
             continue
+        # Items inside raw strings are test fixtures, not definitions; blank them, keeping lines.
+        text = RAW_STRING.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
         for match in item.finditer(text):
             kind, name = match.groups()
             if name not in ("main", "new", "default") and tokens[name] == 1:
                 found.append("%s:%d %s %s" % (path, text.count("\n", 0, match.start()) + 1, kind, name))
     return found
+
+
+RAW_STRING = re.compile(r'\br(#+)".*?"\1', re.S)
+MOD_DECL = re.compile(r'^[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;', re.M)
+PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]\s*$')
+MOD_RS_NAMES = ("mod.rs", "lib.rs", "main.rs", "build.rs")
+CRATE_ROOT_DIRS = ("tests", "benches", "examples", "bin")
+
+
+def declared_modules(path):
+    """Files that `mod name;` declarations in `path` load, whatever cfg gates them."""
+    source = Path(path)
+    text = RAW_STRING.sub("", (ROOT / source).read_text(errors="ignore"))
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    owns_dir = source.name in MOD_RS_NAMES or source.parent.name in CRATE_ROOT_DIRS
+    base = source.parent if owns_dir else source.parent / source.stem
+    for match in MOD_DECL.finditer(text):
+        name = match.group(1)
+        attrs = text[: match.start()].rstrip().splitlines()[-4:]
+        explicit = next((m.group(1) for m in map(PATH_ATTR.search, reversed(attrs)) if m), None)
+        if explicit:
+            yield os.path.normpath(source.parent / explicit)
+        else:
+            yield str(base / (name + ".rs"))
+            yield str(base / name / "mod.rs")
 
 
 def orphan_files():
@@ -206,7 +235,17 @@ def orphan_files():
             if token.endswith(".rs"):
                 token = os.path.relpath(token, ROOT) if os.path.isabs(token) else token
                 compiled.add(os.path.normpath(token))
-    return [path for path in git_files("crates/*.rs") if path not in compiled]
+    tracked = set(git_files("crates/*.rs"))
+    # A module behind a cfg this build did not enable (another OS, a feature) is still part of a
+    # module tree the build compiled: follow `mod` declarations out from the compiled files.
+    reached, pending = set(), [p for p in tracked if p in compiled]
+    while pending:
+        path = pending.pop()
+        if path in reached:
+            continue
+        reached.add(path)
+        pending.extend(p for p in declared_modules(path) if p in tracked and p not in reached)
+    return sorted(tracked - reached)
 
 
 def unused_scripts():

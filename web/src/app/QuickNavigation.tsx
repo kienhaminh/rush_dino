@@ -29,6 +29,11 @@ export function QuickNavigation({
       to: "/agents?view=activity",
     },
     { label: "Studios", detail: "Agent-built apps", to: "/studios" },
+    {
+      label: "Experiments",
+      detail: "Compare models on the same inputs",
+      to: "/experiments",
+    },
     { label: "General", detail: "Settings", to: "/settings" },
     {
       label: "Providers",

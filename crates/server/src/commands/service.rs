@@ -200,7 +200,7 @@ impl CommandService {
     /// The principal of a CLI call an agent makes (ADR 0045): attributed to its run's persisted
     /// Project binding when present, which must be the run's conversation, else to its
     /// conversation's Project, else to the Project it names. A non-delegated agent in a Project works inside its run's command
-    /// task; a delegated one holds only catalog and system reads.
+    /// task; a delegated one or a background session holds only catalog and system reads.
     pub async fn agent_principal(
         &self,
         agent: &rushdino_agent::caller::Caller,
@@ -258,8 +258,8 @@ impl CommandService {
             }
             .or_else(|| agent.project.clone()),
         };
-        let delegated = agent.delegated();
-        let task = match (&project_id, conversation, &agent.run, delegated) {
+        let reads_only = agent.delegated() || agent.reads_only();
+        let task = match (&project_id, conversation, &agent.run, reads_only) {
             (Some(project), Some(conversation), Some(run_id), false) => {
                 let catalog = self.registry.catalog();
                 Some(
@@ -279,7 +279,7 @@ impl CommandService {
         Ok(Caller::AgentRun {
             run_id,
             tool_call_id: "cli".to_owned(),
-            delegated,
+            reads_only,
             project_id,
             task,
             trace: None,

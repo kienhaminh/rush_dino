@@ -75,22 +75,6 @@ impl ProjectTeam {
         Ok(row.map(map_pm_row))
     }
 
-    pub async fn member_in_project(
-        &self,
-        project_id: &str,
-        agent_id: &str,
-    ) -> Result<Option<ProjectMember>> {
-        let row = sqlx::query(
-            "SELECT project_id, agent_id, session_id, role, manager_agent_id \
-             FROM project_team_members WHERE project_id = ? AND agent_id = ?",
-        )
-        .bind(project_id)
-        .bind(agent_id)
-        .fetch_optional(self.pool.as_ref())
-        .await?;
-        Ok(row.map(member_from_row))
-    }
-
     pub async fn owners_of(&self, agent_id: &str) -> Result<Vec<ProjectMember>> {
         let rows = sqlx::query(
             "SELECT project_id, agent_id, session_id, role, manager_agent_id \
@@ -111,15 +95,6 @@ impl ProjectTeam {
             "SELECT session_id FROM project_team_members WHERE project_id = ? AND agent_id = ?",
         )
         .bind(project_id)
-        .bind(agent_id)
-        .fetch_optional(self.pool.as_ref())
-        .await?)
-    }
-
-    pub async fn project_of_pm(&self, agent_id: &str) -> Result<Option<String>> {
-        Ok(sqlx::query_scalar(
-            "SELECT project_id FROM project_pm WHERE agent_id = ? ORDER BY project_id LIMIT 1",
-        )
         .bind(agent_id)
         .fetch_optional(self.pool.as_ref())
         .await?)

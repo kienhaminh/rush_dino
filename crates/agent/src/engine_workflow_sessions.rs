@@ -202,6 +202,7 @@ impl crate::AgentEngine {
             conversation_id: Some(conversation_id.clone()),
             run_id: Some(request.attempt_id.to_owned()),
             delegation_depth: 1,
+            turn: crate::caller::Turn::Agent,
             workspace_override: request
                 .environment_workspace
                 .map(std::path::Path::to_path_buf)

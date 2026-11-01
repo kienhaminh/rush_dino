@@ -42,6 +42,32 @@ pub struct Caller {
     /// The shell writes only in the workspace, without the Project's linked folders (ADR 0056).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub workspace_only: bool,
+    /// Which turn the command ran in; only `Turn::Main` can make the caller Main.
+    #[serde(default, skip_serializing_if = "Turn::is_agent")]
+    pub turn: Turn,
+}
+
+/// The kind of turn a Caller runs in, set by the code that starts the turn, never by a request
+/// (ADR 0064, 0013).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Turn {
+    /// Any agent's turn: a teammate, a delegate, a Workflow session, `agent.run`, an inbox turn,
+    /// a scheduled (cron) turn, the Project request of a background session, a Trial.
+    #[default]
+    Agent,
+    /// Main's turn in one of the operator's chats: the desktop chat, a general session, a linked
+    /// Telegram chat, or the Project Main session serving one of them or a Studio session.
+    Main,
+    /// A general background session running a UI action (ADR 0013): it reads untrusted content
+    /// with a fixed read-only tool scope, so its calls only read.
+    Background,
+}
+
+impl Turn {
+    fn is_agent(&self) -> bool {
+        *self == Self::Agent
+    }
 }
 
 impl Caller {
@@ -76,6 +102,7 @@ impl Caller {
             span: turn.map(|turn| turn.span_id.clone()),
             workspace,
             workspace_only: crate::tools::bash::writes_workspace_only(),
+            turn: context.turn,
         })
     }
 
@@ -93,17 +120,18 @@ impl Caller {
         self.depth > 0
     }
 
-    /// Main itself: actor `main` at delegation depth 0, outside an inbox turn. Only Main reaches
-    /// the routes marked `Main` (ADR 0064); a teammate, a delegate, a Workflow session or
-    /// `agent.run`, and a Background process another agent started never are Main. Main working in
-    /// a Project is still Main, bound to that Project.
+    /// Main itself: actor `main` at delegation depth 0 in a turn started as Main's in one of the
+    /// operator's chats (`Turn::Main`). Only Main reaches the routes marked `Main` and starts turns
+    /// (ADR 0064); a teammate, a delegate, a Workflow session or `agent.run`, an inbox turn, a
+    /// scheduled turn, a background session, and a Background process another agent started never
+    /// are Main. Main working in a Project is still Main, bound to that Project.
     pub fn is_main(&self) -> bool {
-        self.actor == MAIN
-            && self.depth == 0
-            && !self
-                .conversation
-                .as_deref()
-                .is_some_and(|conversation| conversation.starts_with("inbox-"))
+        self.actor == MAIN && self.depth == 0 && self.turn == Turn::Main
+    }
+
+    /// A general background session's call (ADR 0013): it may only read.
+    pub fn reads_only(&self) -> bool {
+        self.turn == Turn::Background
     }
 
     /// Main handing work on from its own shell relays it: the run the relayed work inherits.
@@ -129,6 +157,7 @@ impl Caller {
                 }),
             parent_context: None,
             ws_event_tx: None,
+            turn: self.turn,
         }
     }
 }
@@ -188,6 +217,64 @@ pub fn ensure_sees(caller: Option<&Caller>, project: Option<&str>, what: &str) -
     }
 }
 
+/// The sessions a caller reads, with their transcripts and runs (ADR 0064): the operator and Main
+/// outside a Project every session; Main in a Project that Project's and general ones; any other
+/// agent only its own Project's, so none outside a Project, and never the operator's general
+/// sessions. History recall is ADR 0047's and 0049's, not this.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionReach {
+    /// Every session.
+    pub all: bool,
+    /// This Project's sessions.
+    pub project: Option<String>,
+    /// General sessions (of no Project).
+    pub general: bool,
+}
+
+impl SessionReach {
+    pub fn of(caller: Option<&Caller>) -> Self {
+        let Some(caller) = caller else {
+            return Self {
+                all: true,
+                ..Self::default()
+            };
+        };
+        let main = caller.is_main();
+        Self {
+            all: main && caller.project.is_none(),
+            project: caller.project.clone(),
+            general: main,
+        }
+    }
+
+    /// Whether a session of `project` (`None`: a general one) is in reach.
+    pub fn admits(&self, project: Option<&str>) -> bool {
+        self.all
+            || match project {
+                Some(project) => self.project.as_deref() == Some(project),
+                None => self.general,
+            }
+    }
+}
+
+/// Whether `caller` reads a session of `project`, as `SessionReach` decides.
+pub fn sees_session(caller: Option<&Caller>, project: Option<&str>) -> bool {
+    SessionReach::of(caller).admits(project)
+}
+
+/// A session `caller` does not read (`sees_session`) answers as not found.
+pub fn ensure_sees_session(
+    caller: Option<&Caller>,
+    project: Option<&str>,
+    what: &str,
+) -> Result<()> {
+    if sees_session(caller, project) {
+        Ok(())
+    } else {
+        Err(AppError::NotFound(format!("{what} not found")))
+    }
+}
+
 /// Refuses creating or controlling `what` (Tasks, Workflows) to a delegated agent (ADR 0006).
 pub fn may_control(caller: Option<&Caller>, what: &str) -> Result<()> {
     if caller.is_some_and(Caller::delegated) {
@@ -229,6 +316,9 @@ pub fn may_start_turn(caller: Option<&Caller>, project: Option<&str>) -> Result<
 
 /// The refusal code of a turn `may_start_turn` refuses.
 pub const TURN_FORBIDDEN: &str = "turn_forbidden";
+
+/// The refusal code of a write a background session (`Caller::reads_only`) attempts.
+pub const READ_ONLY: &str = "read_only";
 
 const AGENT_TURN_MARK: &str = "[Started by agent ";
 const AGENT_TURN_END: &str = ", not the user]\n\n";
@@ -279,6 +369,7 @@ mod tests {
             }),
             parent_context: None,
             ws_event_tx: None,
+            turn: Turn::Agent,
         };
         let caller = crate::tools::bash::with_tool_execution_context(
             context,
@@ -340,27 +431,112 @@ mod tests {
         assert_eq!(author(Some(&agent(None, 0))), "agent:bronto");
     }
 
-    #[test]
-    fn only_main_at_depth_zero_outside_an_inbox_turn_is_main() {
-        let main = |depth, conversation: &str, project: Option<&str>| Caller {
+    /// Actor `main` in a turn of `turn`.
+    fn main_as(turn: Turn, depth: u8, conversation: &str, project: Option<&str>) -> Caller {
+        Caller {
             actor: MAIN.into(),
             depth,
             conversation: Some(conversation.into()),
             project: project.map(str::to_owned),
+            turn,
             ..Default::default()
-        };
+        }
+    }
+
+    fn main(depth: u8, conversation: &str, project: Option<&str>) -> Caller {
+        main_as(Turn::Main, depth, conversation, project)
+    }
+
+    /// Actor `main` at depth 0 in every turn that is not Main's in an operator chat.
+    fn main_but_not_main() -> [(&'static str, Caller); 5] {
+        [
+            ("delegate of Main", main(1, "desktop", None)),
+            ("Workflow session", main_as(Turn::Agent, 1, "ws-a1", None)),
+            (
+                "Main inbox turn",
+                main_as(Turn::Agent, 0, "inbox-main@desktop", None),
+            ),
+            ("scheduled turn", main_as(Turn::Agent, 0, "cron-1", None)),
+            (
+                "background session",
+                main_as(Turn::Background, 0, "bg", None),
+            ),
+        ]
+    }
+
+    #[test]
+    fn only_main_s_own_turn_in_an_operator_chat_is_main() {
         assert!(!agent(None, 0).is_main(), "a teammate");
-        assert!(!main(1, "desktop", None).is_main(), "a delegate");
+        for (who, caller) in main_but_not_main() {
+            assert!(!caller.is_main(), "{who}");
+        }
         assert!(
-            !main(0, "inbox-main@desktop", None).is_main(),
-            "an inbox turn"
+            !main_as(Turn::Background, 0, "bg", Some("p1")).is_main(),
+            "a background session bound to a Project"
         );
+        let mut forged = agent(None, 0);
+        forged.turn = Turn::Main;
+        assert!(!forged.is_main(), "a teammate marked Main");
         assert!(!Caller::default().is_main());
         assert!(main(0, "desktop", None).is_main());
         assert!(
             main(0, "p1-chat", Some("p1")).is_main(),
             "Main in a Project"
         );
+        assert!(main_as(Turn::Background, 0, "bg", None).reads_only());
+        assert!(!main(0, "desktop", None).reads_only());
+        assert!(!agent(None, 0).reads_only());
+    }
+
+    #[test]
+    fn a_role_survives_the_trip_through_a_tool_context() {
+        for turn in [Turn::Agent, Turn::Main, Turn::Background] {
+            let caller = main_as(turn, 0, "c", None);
+            assert_eq!(caller.context().turn, turn);
+        }
+        let json = serde_json::to_value(main_as(Turn::Agent, 0, "c", None)).unwrap();
+        assert!(
+            json.get("turn").is_none(),
+            "the default turn is not written"
+        );
+        let json = serde_json::to_value(main_as(Turn::Background, 0, "c", None)).unwrap();
+        assert_eq!(json["turn"], "background");
+    }
+
+    #[test]
+    fn only_the_operator_and_main_read_general_sessions_and_agents_only_their_project_s() {
+        // Negative first: no agent but Main reads a general session or another Project's.
+        let mut not_main: Vec<(&str, Caller)> = main_but_not_main().into();
+        not_main.push(("teammate", agent(None, 0)));
+        not_main.push(("delegate", agent(None, 1)));
+        for (who, caller) in &not_main {
+            assert!(!sees_session(Some(caller), None), "{who}: general");
+            assert!(!sees_session(Some(caller), Some("p1")), "{who}: a Project");
+            assert!(matches!(
+                ensure_sees_session(Some(caller), None, "session"),
+                Err(AppError::NotFound(_))
+            ));
+        }
+        for (who, caller) in [
+            ("Project agent", agent(Some("p1"), 0)),
+            ("Project delegate", agent(Some("p1"), 1)),
+            (
+                "Project request of a background session",
+                main_as(Turn::Agent, 0, "project-main-p1", Some("p1")),
+            ),
+        ] {
+            assert!(sees_session(Some(&caller), Some("p1")), "{who}");
+            assert!(!sees_session(Some(&caller), Some("p2")), "{who}");
+            assert!(!sees_session(Some(&caller), None), "{who}: general");
+        }
+        let in_p1 = main(0, "project-main-p1", Some("p1"));
+        assert!(sees_session(Some(&in_p1), Some("p1")));
+        assert!(sees_session(Some(&in_p1), None), "Main in a Project");
+        assert!(!sees_session(Some(&in_p1), Some("p2")));
+        for project in [None, Some("p1"), Some("p2")] {
+            assert!(sees_session(Some(&main(0, "desktop", None)), project));
+            assert!(sees_session(None, project), "the operator");
+        }
     }
 
     #[test]
@@ -390,21 +566,11 @@ mod tests {
                 })
             )
         };
-        let main = |depth, conversation: &str, project: Option<&str>| Caller {
-            actor: MAIN.into(),
-            depth,
-            conversation: Some(conversation.into()),
-            project: project.map(str::to_owned),
-            ..Default::default()
-        };
         // Negative first: every agent that is not Main, wherever it aims.
-        for (who, caller) in [
-            ("teammate", agent(None, 0)),
-            ("Project agent", agent(Some("p1"), 0)),
-            ("delegate of Main", main(1, "desktop", None)),
-            ("Workflow session", main(1, "workflow-session-a1", None)),
-            ("Main inbox turn", main(0, "inbox-main@desktop", None)),
-        ] {
+        let mut not_main: Vec<(&str, Caller)> = main_but_not_main().into();
+        not_main.push(("teammate", agent(None, 0)));
+        not_main.push(("Project agent", agent(Some("p1"), 0)));
+        for (who, caller) in not_main {
             for project in [None, Some("p1"), Some("p2")] {
                 assert!(refused(&caller, project), "{who} in {project:?}");
             }

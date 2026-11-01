@@ -19,7 +19,8 @@ pub(crate) const AGENT_CAPABILITIES: [&str; 16] = [
     "workspace.isolate",
     "workspace.integrate",
 ];
-const DELEGATED_CAPABILITIES: [&str; 2] = ["catalog.read", "system.read"];
+/// What a delegated agent or a background session holds: catalog and system reads.
+const READ_CAPABILITIES: [&str; 2] = ["catalog.read", "system.read"];
 /// Changing a Project's folders widens what its tasks reach, so only an
 /// agent run outside any task holds these; no task grant carries them.
 const FOLDER_CAPABILITIES: [&str; 2] = ["project.folder.link", "project.folder.unlink"];
@@ -32,7 +33,8 @@ pub enum Caller {
     AgentRun {
         run_id: String,
         tool_call_id: String,
-        delegated: bool,
+        /// A delegated agent or a background session (ADR 0006, 0013): it holds only reads.
+        reads_only: bool,
         project_id: Option<String>,
         task: Option<TaskBinding>,
         trace: Option<(String, String)>,
@@ -45,14 +47,14 @@ impl Caller {
         match self {
             Self::Operator | Self::Task(_) => true,
             Self::AgentRun {
-                delegated: false, ..
+                reads_only: false, ..
             } => {
                 AGENT_CAPABILITIES.contains(&capability)
                     || FOLDER_CAPABILITIES.contains(&capability)
             }
             Self::AgentRun {
-                delegated: true, ..
-            } => DELEGATED_CAPABILITIES.contains(&capability),
+                reads_only: true, ..
+            } => READ_CAPABILITIES.contains(&capability),
         }
     }
 

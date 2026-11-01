@@ -199,7 +199,7 @@ impl RunStore {
         #[cfg(test)]
         if self
             .failing_reads
-            .fetch_update(
+            .try_update(
                 std::sync::atomic::Ordering::SeqCst,
                 std::sync::atomic::Ordering::SeqCst,
                 |left| left.checked_sub(1),
@@ -244,11 +244,14 @@ impl RunStore {
               AND (?3 IS NULL OR source = ?3)
               AND (?4 IS NULL OR session_id = ?4)
               AND (?5 IS NULL OR conversation_id = ?5)
-              AND (?7 IS NULL OR ?7 = CASE
-                WHEN EXISTS (SELECT 1 FROM conversations c WHERE c.id = runtime_runs.conversation_id)
-                THEN (SELECT c.project_id FROM conversations c WHERE c.id = runtime_runs.conversation_id)
-                ELSE (SELECT c.project_id FROM conversations c WHERE c.id = runtime_runs.session_id)
-              END)
+              AND (?7 = 0 OR (
+                SELECT (?8 IS NOT NULL AND project = ?8) OR (?9 = 1 AND project IS NULL)
+                FROM (SELECT CASE
+                  WHEN EXISTS (SELECT 1 FROM conversations c WHERE c.id = runtime_runs.conversation_id)
+                  THEN (SELECT c.project_id FROM conversations c WHERE c.id = runtime_runs.conversation_id)
+                  ELSE (SELECT c.project_id FROM conversations c WHERE c.id = runtime_runs.session_id)
+                END AS project)
+              ))
             ORDER BY created_at DESC
             LIMIT ?6
             "#,
@@ -259,7 +262,9 @@ impl RunStore {
         .bind(filter.session_id)
         .bind(filter.conversation_id)
         .bind(filter.limit.max(1))
-        .bind(filter.project)
+        .bind(filter.reach.as_ref().is_some_and(|reach| !reach.all))
+        .bind(filter.reach.as_ref().and_then(|reach| reach.project.clone()))
+        .bind(filter.reach.as_ref().is_some_and(|reach| reach.general))
         .fetch_all(self.pool.as_ref())
         .await?;
 

@@ -448,12 +448,24 @@ impl InboxDispatcher {
             rx,
             None,
         ));
+        // Project Main is Main for a request from the operator's chat or a Studio session, but not
+        // for a background session's UI action (ADR 0013, 0064).
+        let origin_source: Option<String> =
+            sqlx::query_scalar("SELECT source FROM conversations WHERE id=?")
+                .bind(&binding.origin_conversation_id)
+                .fetch_optional(requests.pool.as_ref())
+                .await?;
+        let turn = match origin_source.as_deref() {
+            Some("background") | None => crate::caller::Turn::Agent,
+            Some(_) => crate::caller::Turn::Main,
+        };
         let ctx = ToolExecutionContext {
             actor_id: "main".into(),
             session_id: Some(binding.session_id.clone()),
             conversation_id: Some(binding.session_id.clone()),
             run_id: Some(binding.run_id.clone()),
             delegation_depth: 0,
+            turn,
             workspace_override: Some(workspace.clone()),
             root_run_id: Some(binding.run_id.clone()),
             root_chat: Some(crate::tools::bash::RootChat {
@@ -836,6 +848,7 @@ impl InboxDispatcher {
             conversation_id: Some(binding.origin_conversation_id.clone()),
             run_id: Some(binding.run_id.clone()),
             delegation_depth: 0,
+            turn: crate::caller::Turn::Agent,
             workspace_override: Some(workspace),
             root_run_id: Some(binding.run_id.clone()),
             root_chat: None,

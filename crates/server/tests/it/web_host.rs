@@ -416,7 +416,10 @@ async fn web_listener_admits_only_same_origin_tailnet_and_loopback_requests() {
     record("launch link used twice", status);
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    let altered = format!("{}0", &session[..session.len() - 1]);
+    // A different last hex digit: a fixed one would leave every sixteenth signature unchanged.
+    let last = if session.ends_with('0') { '1' } else { '0' };
+    let altered = format!("{}{last}", &session[..session.len() - 1]);
+    assert_ne!(altered, session);
     let refused_sessions = [
         ("altered session cookie", altered.clone(), vec![]),
         (

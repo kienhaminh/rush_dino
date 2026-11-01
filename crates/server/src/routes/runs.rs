@@ -110,7 +110,7 @@ pub async fn list_runs(
                 source: query.source,
                 session_id: query.session_id,
                 conversation_id: query.conversation_id,
-                project: None,
+                reach: None,
                 limit: query.limit.unwrap_or(50),
             },
             agent.caller().as_ref(),

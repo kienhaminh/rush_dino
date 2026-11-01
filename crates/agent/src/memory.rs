@@ -187,17 +187,6 @@ impl MemoryManager {
         }
     }
 
-    /// Write content to any named soul file (e.g. SOUL.md, IDENTITY.md, USER.md).
-    /// Parent directories are created automatically.
-    pub fn write_named(&self, file_name: &str, content: &str) -> Result<PathBuf> {
-        let path = self.resolve_named_path(file_name);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&path, content)?;
-        Ok(path)
-    }
-
     fn canonical_memory_path(&self) -> PathBuf {
         self.root.join("MEMORY.md")
     }

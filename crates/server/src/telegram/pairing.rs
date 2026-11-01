@@ -45,12 +45,11 @@ pub(crate) struct PairingMutationResponse {
 pub async fn create_pairing(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-) -> std::result::Result<Json<CreatePairingResponse>, Response> {
-    require_operator(&state, principal).map_err(IntoResponse::into_response)?;
-    create_pairing_inner(&state)
-        .await
-        .map(Json)
-        .map_err(IntoResponse::into_response)
+) -> Response {
+    if let Err(denied) = require_operator(&state, principal) {
+        return denied.into_response();
+    }
+    reply(create_pairing_inner(&state).await)
 }
 
 async fn create_pairing_inner(state: &AppState) -> Result<CreatePairingResponse> {
@@ -124,12 +123,11 @@ async fn create_pairing_inner(state: &AppState) -> Result<CreatePairingResponse>
 pub async fn get_pairing(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-) -> std::result::Result<Json<PairingStatusResponse>, Response> {
-    require_operator(&state, principal).map_err(IntoResponse::into_response)?;
-    get_pairing_inner(&state)
-        .await
-        .map(Json)
-        .map_err(IntoResponse::into_response)
+) -> Response {
+    if let Err(denied) = require_operator(&state, principal) {
+        return denied.into_response();
+    }
+    reply(get_pairing_inner(&state).await)
 }
 
 async fn get_pairing_inner(state: &AppState) -> Result<PairingStatusResponse> {
@@ -159,12 +157,15 @@ async fn get_pairing_inner(state: &AppState) -> Result<PairingStatusResponse> {
 pub async fn cancel_pairing(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-) -> std::result::Result<Json<PairingMutationResponse>, Response> {
-    require_operator(&state, principal).map_err(IntoResponse::into_response)?;
-    cancel_pairing_inner(&state)
-        .await
-        .map(|()| Json(PairingMutationResponse { ok: true }))
-        .map_err(IntoResponse::into_response)
+) -> Response {
+    if let Err(denied) = require_operator(&state, principal) {
+        return denied.into_response();
+    }
+    reply(
+        cancel_pairing_inner(&state)
+            .await
+            .map(|()| PairingMutationResponse { ok: true }),
+    )
 }
 
 async fn cancel_pairing_inner(state: &AppState) -> Result<()> {
@@ -185,19 +186,22 @@ pub async fn revoke_user(
     State(state): State<AppState>,
     Path(user_id): Path<i64>,
     principal: Option<Extension<AuthenticatedOperator>>,
-) -> std::result::Result<Json<PairingMutationResponse>, Response> {
-    require_operator(&state, principal).map_err(IntoResponse::into_response)?;
+) -> Response {
+    if let Err(denied) = require_operator(&state, principal) {
+        return denied.into_response();
+    }
     if !valid_telegram_user_id(user_id) {
-        return Err((
+        return (
             StatusCode::BAD_REQUEST,
             Json(json!({"error": "invalid_telegram_user_id"})),
         )
-            .into_response());
+            .into_response();
     }
-    revoke_user_inner(&state, user_id)
-        .await
-        .map(|()| Json(PairingMutationResponse { ok: true }))
-        .map_err(IntoResponse::into_response)
+    reply(
+        revoke_user_inner(&state, user_id)
+            .await
+            .map(|()| PairingMutationResponse { ok: true }),
+    )
 }
 
 async fn revoke_user_inner(state: &AppState, user_id: i64) -> Result<()> {
@@ -212,6 +216,14 @@ async fn revoke_user_inner(state: &AppState, user_id: i64) -> Result<()> {
     validate_telegram_bot_token(token)?;
     let fingerprint = connection_fingerprint(token, &config.telegram.api_base_url);
     pairing_storage::revoke_paired_user(state.pool().as_ref(), &fingerprint, user_id).await
+}
+
+/// A handler's JSON body, or the error's own response.
+fn reply<T: Serialize>(result: Result<T>) -> Response {
+    match result {
+        Ok(body) => Json(body).into_response(),
+        Err(error) => error.into_response(),
+    }
 }
 
 fn require_operator(

@@ -55,6 +55,7 @@ async fn agent_call(server: &Server, home: &Path, conversation: &str, args: Valu
         rushdino_agent::caller::Caller {
             actor: "main".to_owned(),
             conversation: Some(conversation.to_owned()),
+            turn: rushdino_agent::caller::Turn::Main,
             ..Default::default()
         },
         std::time::Duration::from_secs(60),

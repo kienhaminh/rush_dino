@@ -226,7 +226,7 @@ async fn send_message(
     let fail = fixture
         .telegram
         .fail_sends_left
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
             (left > 0).then(|| left - 1)
         })
         .is_ok();

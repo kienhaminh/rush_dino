@@ -187,9 +187,9 @@ pub struct RunListFilter {
     pub source: Option<String>,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
-    /// Only runs of a session in this Project: the run's conversation, or its session when the
-    /// conversation is not stored.
-    pub project: Option<String>,
+    /// Only runs of a session in this reach (`None`: every run): the run's conversation, or its
+    /// session when the conversation is not stored.
+    pub reach: Option<crate::caller::SessionReach>,
     pub limit: i64,
 }
 
@@ -206,7 +206,7 @@ impl Default for RunListFilter {
             source: None,
             session_id: None,
             conversation_id: None,
-            project: None,
+            reach: None,
             limit: 50,
         }
     }

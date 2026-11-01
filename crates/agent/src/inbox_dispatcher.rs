@@ -438,6 +438,7 @@ impl InboxDispatcher {
             conversation_id: Some(conv_id.clone()),
             run_id: None,
             delegation_depth: 0,
+            turn: crate::caller::Turn::Agent,
             workspace_override: Some(agent_workspace),
             root_run_id: None,
             root_chat: None,

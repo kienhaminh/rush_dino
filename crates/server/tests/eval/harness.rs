@@ -761,7 +761,7 @@ fn write_home(
     config.local_clis = fresh.local_clis;
     config.commands = fresh.commands;
     // Script Workflows (the fixtures, and any v4 graph the agent drafts) run
-    // in the signed Supervisor beside the server binary.
+    // in the Supervisor `supervisor()` names.
     config.commands.process.enabled = true;
     config.commands.process.supervisor_path = Some(supervisor());
     config.host = "127.0.0.1".to_owned();
@@ -1021,8 +1021,12 @@ fn is_vietnamese_ignores_paths() {
 }
 
 /// The signed `rushdino-supervisor` beside the server binary, built and
-/// ad-hoc signed on first use the way `scripts/dev-build.sh` does.
+/// ad-hoc signed on first use the way `scripts/dev-build.sh` does; on Linux,
+/// the unconfined test helper (ADR 0062).
 fn supervisor() -> PathBuf {
+    if cfg!(target_os = "linux") {
+        return crate::support::supervisor_helper();
+    }
     static SUPERVISOR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     SUPERVISOR.get_or_init(build_supervisor).clone()
 }

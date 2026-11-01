@@ -143,8 +143,8 @@ pub async fn auth_middleware(
             )
                 .into_response();
         };
-        if !caller_may_reach(&request, &caller) {
-            return operator_only();
+        if let Some(refusal) = caller_refusal(&request, &caller) {
+            return refusal;
         }
         let mut request = request;
         request
@@ -231,18 +231,34 @@ pub async fn auth_middleware(
     }
 }
 
-/// Whether `caller` may call the route a request matched: any agent an `Agent` route (ADR 0063),
-/// only Main itself a `Main` route (ADR 0064). Everything else, an unmatched path included, is
-/// the operator's.
-fn caller_may_reach(request: &Request, caller: &Caller) -> bool {
+/// Why `caller` may not call the route a request matched, if it may not: any agent reaches an
+/// `Agent` route (ADR 0063), a background session only one that reads (ADR 0013), and only Main
+/// itself a `Main` route (ADR 0064). Everything else, an unmatched path included, is the
+/// operator's.
+fn caller_refusal(request: &Request, caller: &Caller) -> Option<Response> {
     let Some(path) = request.extensions().get::<MatchedPath>() else {
-        return false;
+        return Some(operator_only());
     };
-    match api_routes::access(request.method(), path.as_str()) {
-        Access::Agent => true,
-        Access::Main => caller.is_main(),
-        Access::Operator => false,
+    let (method, path) = (request.method(), path.as_str());
+    match api_routes::access(method, path) {
+        Access::Agent if caller.reads_only() && !api_routes::reads(method, path) => {
+            Some(read_only())
+        }
+        Access::Agent => None,
+        Access::Main if caller.is_main() => None,
+        Access::Main | Access::Operator => Some(operator_only()),
     }
+}
+
+fn read_only() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({
+            "error": rushdino_agent::caller::READ_ONLY,
+            "message": "A background session only reads; this caller token cannot change anything.",
+        })),
+    )
+        .into_response()
 }
 
 fn operator_only() -> Response {

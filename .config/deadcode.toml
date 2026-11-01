@@ -1,13 +1,10 @@
 # Findings from scripts/deadcode.py that were reviewed and kept.
 ignore = [
-  # Compiled on Linux only.
-  "orphan-files:crates/cli/src/service/linux.rs",
   # Manual validation harnesses for Seatbelt, the supervisor and workflow chat.
   "unused-scripts:scripts/sandbox-validation",
   "unused-scripts:scripts/test-workflow-chat.py",
   # Periphery false positives: `as type:` parameters drive generic inference; `_body` is a SwiftUI protocol requirement.
   "unused-swift:macos/Sources/RushDinoCore/APIClient.swift var.parameter type",
-  "unused-swift:macos/Tests/RushDinoCoreTests/ExperimentModelsTests.swift var.parameter type",
   "unused-swift:macos/Sources/RushDinoMac/Controls/FieldStyle.swift function.method.instance _body(configuration:)",
   "unused-swift:macos/Sources/RushDinoMac/Controls/FieldStyle.swift struct Field",
   # Design token from DESIGN.md §2.2, mirrored on every platform.
