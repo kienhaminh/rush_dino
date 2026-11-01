@@ -47,6 +47,9 @@ pub enum RunsAction {
         /// Project ID or name
         #[arg(long)]
         project: Option<String>,
+        /// Run in this session (an ID from `session list`) instead of Main's desktop chat
+        #[arg(long, conflicts_with = "project")]
+        conversation: Option<String>,
         #[arg(long)]
         session: Option<String>,
         #[arg(long)]
@@ -110,6 +113,7 @@ pub async fn run(args: RunsArgs) -> Result<()> {
         RunsAction::Start {
             message,
             project,
+            conversation,
             session,
             profile,
             model,
@@ -118,6 +122,7 @@ pub async fn run(args: RunsArgs) -> Result<()> {
             let body = json!({
                 "message": message,
                 "projectId": project,
+                "conversationId": conversation,
                 "sessionId": session,
                 "profileId": profile,
                 "model": model,

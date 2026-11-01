@@ -1,6 +1,6 @@
 ---
 name: agent-cli
-description: Use RushDino's documented commands and the rushdino CLI to work with projects and their folders, sessions, cron jobs, workflows, tasks, specs, background processes and runs. Use this skill whenever you need to link a folder to a project, spawn sessions, schedule work, inspect workflow status, or start and follow runs.
+description: Use RushDino's documented commands and the rushdino CLI to work with projects and their folders, sessions, cron jobs, workflows, tasks, specs, background processes and runs. Use this skill whenever you need to link a folder to a project, start a turn in a session, schedule work, inspect workflow status, or start and follow runs.
 ---
 
 RushDino has two command surfaces. Check the catalog first; use the older CLI table below only for what the catalog does not cover.
@@ -30,7 +30,8 @@ Run these through the `bash` tool with `--json` for machine-readable output.
 
 | Need | How |
 |---|---|
-| Spawn a session with an agent | `rushdino session spawn --agent <id> --prompt <text> --json` |
+| Hand work to a teammate | `rushdino agent message <to> --message <text>`; Main only: `rushdino agent assign <id> --message <text> --json` |
+| Start a turn in a session | `rushdino run start --conversation <id> --message <text> --json` |
 | Schedule recurring work | `rushdino cron create --schedule <expr> --prompt <text> --json` |
 | Pause / resume a cron job | `rushdino cron pause <id>` / `rushdino cron resume <id>` |
 | Trigger a cron job now | `rushdino cron trigger <id> --json` |
@@ -54,7 +55,6 @@ Run these through the `bash` tool with `--json` for machine-readable output.
 ```
 rushdino session list [--project <id> | --global] [--json]
 rushdino session get <id> [--json]
-rushdino session spawn --agent <id> --prompt <text> [--json]
 rushdino session search <query> [--json]
 ```
 
@@ -152,7 +152,7 @@ rushdino process stop <id|name> [--json]
 ```
 rushdino run list [--state <state>] [--limit N] [--json]
 rushdino run get <id> [--json]
-rushdino run start --message <text> [--project <id>] [--session <id>] [--profile <id>] [--model <name>] [--json]
+rushdino run start --message <text> [--project <id> | --conversation <id>] [--session <id>] [--profile <id>] [--model <name>] [--json]
 rushdino run wait <id> [--timeout-ms N] [--finished] [--json]
 ```
 

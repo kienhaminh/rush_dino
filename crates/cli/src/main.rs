@@ -61,7 +61,7 @@ enum Command {
     Reset,
     /// Stop the service and delete ~/.rushdino
     Uninstall,
-    /// Chat sessions: list, create, message, spawn and search past conversations
+    /// Chat sessions: list, get, history and search past conversations
     #[command(alias = "sessions")]
     Session(commands::sessions::SessionsArgs),
     /// Projects and their specs; `list`, `get` and `folder` come from the command catalog

@@ -125,11 +125,9 @@ fn flags_dangerous_commands_with_a_reason() {
         ("rushdino skills remove my-skill", "deletes data"),
         ("rushdino project delete p1", "deletes data"),
         ("rushdino skill remove my-skill", "deletes data"),
-        ("rushdino session delete s1 --json", "deletes data"),
         ("rushdino agent delete researcher", "deletes data"),
         ("rushdino cron delete job-1 --json", "deletes data"),
         ("rushdino agents delete researcher --json", "deletes data"),
-        ("rushdino sessions delete s1", "deletes data"),
         (
             "rushdino env rm env-1 --json",
             "removes an Environment's worktree",

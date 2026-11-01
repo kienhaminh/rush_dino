@@ -1,8 +1,7 @@
 use clap::Subcommand;
 use colored::Colorize;
-use serde_json::json;
 
-use rushdino_common::Result;
+use rushdino_common::{AppError, Result};
 
 use crate::api_client::ApiClient;
 
@@ -35,38 +34,23 @@ pub enum SessionsAction {
         #[arg(long)]
         json: bool,
     },
-    /// Create a new session
-    Create {
-        #[arg(long)]
-        title: String,
-        #[arg(long)]
-        json: bool,
-    },
     /// Get details for a session
     Get {
         id: String,
         #[arg(long)]
         json: bool,
     },
-    /// Send a message to a session
+    /// Removed: use `rushdino run start --conversation <id> --message <text>`
+    #[command(hide = true)]
     Message {
-        id: String,
-        message: String,
-        #[arg(long)]
-        json: bool,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
-    /// Archive a session
-    Archive { id: String },
-    /// Delete a session
-    Delete { id: String },
-    /// Spawn an async run with an agent
+    /// Removed: use `rushdino agent assign <agent> --message <text>`
+    #[command(hide = true)]
     Spawn {
-        #[arg(long)]
-        agent: String,
-        #[arg(long)]
-        prompt: String,
-        #[arg(long)]
-        json: bool,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
     /// List runs for a session
     History {
@@ -127,17 +111,6 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
                 }
             }
         }
-        SessionsAction::Create { title, json } => {
-            let data = client
-                .post("/api/sessions", json!({ "title": title }))
-                .await?;
-            if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                let id = data["id"].as_str().unwrap_or("-");
-                println!("{} Session created: {}", "✔".green(), id.bold());
-            }
-        }
         SessionsAction::Get { id, json } => {
             let data = client.get(&format!("/api/sessions/{id}")).await?;
             if json {
@@ -156,53 +129,17 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
                 );
             }
         }
-        SessionsAction::Message { id, message, json } => {
-            let data = client
-                .post(
-                    &format!("/api/sessions/{id}/messages"),
-                    json!({ "message": message }),
-                )
-                .await?;
-            if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                let reply = data["reply"].as_str().unwrap_or("");
-                println!("{} Reply: {}", "💬".bold(), reply);
-            }
+        SessionsAction::Message { .. } => {
+            return Err(removed(
+                "session message",
+                "rushdino run start --conversation <id> --message <text>",
+            ));
         }
-        SessionsAction::Archive { id } => {
-            client
-                .post(&format!("/api/sessions/{id}/archive"), json!({}))
-                .await?;
-            println!("{} Session {} archived.", "✔".green(), id.bold());
-        }
-        SessionsAction::Delete { id } => {
-            client.delete(&format!("/api/sessions/{id}")).await?;
-            println!("{} Session {} deleted.", "✔".green(), id.bold());
-        }
-        SessionsAction::Spawn {
-            agent,
-            prompt,
-            json,
-        } => {
-            let data = client
-                .post(
-                    "/api/runs",
-                    serde_json::json!({ "agentId": agent, "input": prompt }),
-                )
-                .await?;
-            if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                let run_id = data["id"].as_str().unwrap_or("-");
-                let session_id = data["sessionId"].as_str().unwrap_or("-");
-                println!(
-                    "{} Run started: {} (session: {})",
-                    "✔".green(),
-                    run_id.bold(),
-                    session_id.dimmed()
-                );
-            }
+        SessionsAction::Spawn { .. } => {
+            return Err(removed(
+                "session spawn",
+                "rushdino agent assign <agent> --message <text>",
+            ));
         }
         SessionsAction::History { id, limit, json } => {
             let data = client
@@ -234,6 +171,13 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A removed action's refusal, naming the command that replaced it.
+fn removed(command: &str, replacement: &str) -> AppError {
+    AppError::Validation(format!(
+        "`rushdino {command}` was removed; use `{replacement}`"
+    ))
 }
 
 /// `[Project: <name>]` for a Project's session, `[General]` for one outside any Project.

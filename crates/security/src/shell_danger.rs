@@ -433,7 +433,6 @@ fn rushdino(args: &[String]) -> Option<&'static str> {
         ["kill-switch", "release", ..] => Some("releases the kill switch"),
         ["project" | "projects", "delete", ..]
         | ["skill" | "skills", "remove", ..]
-        | ["session" | "sessions", "delete", ..]
         | ["agent" | "agents", "delete", ..]
         | ["cron", "delete", ..] => Some("deletes data"),
         ["env", "rm", ..] => Some("removes an Environment's worktree"),
