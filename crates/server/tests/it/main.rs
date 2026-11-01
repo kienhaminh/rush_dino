@@ -110,6 +110,7 @@ mod studio_bridge;
 mod studios;
 mod subscription_metrics;
 mod system_smoke;
+mod task_preparation;
 mod task_processes;
 mod telegram_gateway;
 mod telegram_groups;
