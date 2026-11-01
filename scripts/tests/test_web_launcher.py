@@ -87,6 +87,26 @@ HTTPServer(('127.0.0.1', int(os.environ['RUSHDINO_PORT'])), Handler).serve_forev
                                 env=self.env, capture_output=True, text=True)
         return result, self.events()
 
+    def test_dev_defaults_to_existing_user_home(self):
+        self.env.pop('RUSHDINO_HOME')
+        self.env['HOME'] = str(self.root / 'user')
+        home = Path(self.env['HOME']) / '.rushdino'
+        home.mkdir(parents=True)
+        credentials = home / 'credentials.toml'
+        credentials.write_text('api_secret = "0011aabb"\n')
+        with (self.root / 'output').open('w') as output:
+            process = subprocess.Popen(['bash', 'scripts/build-and-run.sh'], cwd=self.root,
+                                       env=self.env, stdout=output, stderr=subprocess.STDOUT)
+            try:
+                self.wait_for(lambda rows: 'web:run dev' in rows, process)
+                backend = next(row.split(':') for row in self.events() if row.startswith('backend:'))
+                self.assertEqual(backend[2], str(home))
+                self.assertEqual(credentials.read_text(), 'api_secret = "0011aabb"\n')
+            finally:
+                process.terminate()
+                process.wait(timeout=15)
+        self.assertIn('/?launch=rdlt_stub', (self.root / 'output').read_text())
+
     def test_dev_keeps_web_alive_and_restarts_only_backend_for_rust_changes(self):
         with (self.root / 'output').open('w') as output:
             process = subprocess.Popen(['bash', 'scripts/dev-watch.sh'], cwd=self.root,

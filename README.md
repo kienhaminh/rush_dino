@@ -29,8 +29,9 @@ Requires Rust stable, Python 3 and Bun. Install web dependencies once, then run:
 
 Open the one-time launch link it prints (it starts your browser session and lands on
 Vite at `http://127.0.0.1:5173`); `rushdino open --url <gateway>` with the same
-`RUSHDINO_HOME` makes another. Each run uses a fresh temporary runtime home with no
-provider credentials; add a provider in Settings, or set `RUSHDINO_HOME` to reuse one.
+`RUSHDINO_HOME` makes another. Development defaults to `~/.rushdino`, reusing your
+config, provider credentials and database. Stop an existing RushDino service with
+`rushdino stop` before starting dev. Set `RUSHDINO_HOME` to use another directory.
 Ports and watcher behavior are in [docs/agents/development.md](docs/agents/development.md).
 
 ## Optional macOS client

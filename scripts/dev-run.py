@@ -9,7 +9,6 @@ import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import tomllib
 from urllib.error import URLError
@@ -129,7 +128,7 @@ def main():
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
     env = dict(os.environ)
-    env['RUSHDINO_HOME'] = env.get('RUSHDINO_HOME') or tempfile.mkdtemp(prefix='rushdino-dev.', dir='/tmp')
+    env['RUSHDINO_HOME'] = env.get('RUSHDINO_HOME') or str(Path.home() / '.rushdino')
     port = int(env.get('RUSHDINO_PORT', '28847'))
     if not 1 <= port <= 65535:
         raise ValueError('RUSHDINO_PORT must be between 1 and 65535 for development')
