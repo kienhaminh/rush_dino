@@ -129,6 +129,12 @@ const icons = {
       <path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2M5.6 14.2h4.8" />
     </g>
   ),
+  experiment: (
+    <g>
+      <path d="M6.5 2.5h3M7 2.5v4L3.5 12.3a1 1 0 0 0 .9 1.5h7.2a1 1 0 0 0 .9-1.5L9 6.5v-4" />
+      <path d="M5 10h6" />
+    </g>
+  ),
 };
 
 export type QuietIconName = keyof typeof icons;
