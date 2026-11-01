@@ -574,8 +574,20 @@ function InboxCard({
   const foldId = `${useId()}-fold`;
   const status = statusOf(task.state);
   const [word, time] = stateText(task, status, now);
-  const desc =
-    status === "waiting"
+  const preparation =
+    task.preparation &&
+    !["approved", "cancelled"].includes(task.preparation.state)
+      ? task.preparation
+      : null;
+  const operatorStep =
+    task.state === "needs_attention" && preparation?.state === "asking"
+      ? "Answer"
+      : task.state === "needs_attention" && preparation?.state === "proposed"
+        ? "Review proposal"
+        : null;
+  const desc = preparation
+    ? preparation.idea
+    : status === "waiting"
       ? reasonText(task.reason) || task.request
       : status === "done" && task.result
         ? task.result
@@ -633,29 +645,38 @@ function InboxCard({
       >
         <div className="aic__clip">
           <div className="aic__more">
-            {status !== "waiting" ? (
-              <p className="aic__agent">{coordinatorLine(task)}</p>
-            ) : null}
-            {task.criteria.length ? (
+            {preparation ? (
+              <p className="aic__agent">
+                Rex is preparing this task. Nothing runs until you approve what
+                to do.
+              </p>
+            ) : (
               <>
-                <h4 className="aic__label">Done when</h4>
-                <ul className="aic__criteria">
-                  {task.criteria.map((criterion, index) => (
-                    <li key={index}>
-                      <CircleCheck aria-hidden="true" />
-                      {criterion}
-                    </li>
-                  ))}
-                </ul>
+                {status !== "waiting" ? (
+                  <p className="aic__agent">{coordinatorLine(task)}</p>
+                ) : null}
+                {task.criteria.length ? (
+                  <>
+                    <h4 className="aic__label">Done when</h4>
+                    <ul className="aic__criteria">
+                      {task.criteria.map((criterion, index) => (
+                        <li key={index}>
+                          <CircleCheck aria-hidden="true" />
+                          {criterion}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : null}
+                {task.state === "draft" ? (
+                  <>
+                    <h4 className="aic__label">How it runs</h4>
+                    <p className="aic__agent">{howItRuns(task)}</p>
+                  </>
+                ) : null}
               </>
-            ) : null}
-            {task.state === "draft" ? (
-              <>
-                <h4 className="aic__label">How it runs</h4>
-                <p className="aic__agent">{howItRuns(task)}</p>
-              </>
-            ) : null}
-            {seen ? <CardSteps task={task} now={now} /> : null}
+            )}
+            {seen && !preparation ? <CardSteps task={task} now={now} /> : null}
             <div className="aic__actions">
               {task.state === "draft" ? (
                 <>
@@ -678,7 +699,14 @@ function InboxCard({
                   {pendingAction === "cancel" ? "Cancelling…" : "Cancel"}
                 </Button>
               ) : null}
-              {task.state === "needs_attention" ? (
+              {operatorStep ? (
+                <Link
+                  className={buttonVariants()}
+                  to={`/tasks/${encodeURIComponent(task.id)}`}
+                >
+                  {operatorStep}
+                </Link>
+              ) : task.state === "needs_attention" ? (
                 <Button disabled={busy} onClick={() => onCommand("resume")}>
                   {pendingAction === "resume" ? "Resuming…" : "Resume"}
                 </Button>

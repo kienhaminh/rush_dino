@@ -86,6 +86,7 @@ async fn an_agent_in_a_project_reaches_only_its_projects_tasks() {
         command_id: "cancel".into(),
         expected_version: 1,
         action: "cancel".into(),
+        ..Default::default()
     };
     assert!(service
         .command_task(&owner, Some(&inside), theirs_id, &cancel)
@@ -115,6 +116,7 @@ async fn delegated_agents_cannot_control_tasks_and_input_is_validated() {
         command_id: String::new(),
         expected_version: 1,
         action: "cancel".into(),
+        ..Default::default()
     };
     assert!(service
         .command_task(&owner, None, task["id"].as_str().unwrap(), &blank)
