@@ -104,13 +104,14 @@ fn verify_helper(config: &ProcessConfig) -> Result<Helper, String> {
     if !config.enabled {
         return Err("process execution is disabled".into());
     }
-    if let Err(unqualified) = qualified_host() {
-        #[cfg(all(feature = "test-backend", target_os = "linux"))]
+    let host = qualified_host();
+    #[cfg(all(feature = "test-backend", target_os = "linux"))]
+    if host.is_err() {
         if let Some(helper) = test_helper(config) {
             return Ok(helper);
         }
-        return Err(unqualified);
     }
+    host?;
     let path = helper_path(config)?;
     let signed = std::process::Command::new("/usr/bin/codesign")
         .args(["--verify", "--strict"])
