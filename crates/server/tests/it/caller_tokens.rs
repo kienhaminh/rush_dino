@@ -635,6 +635,7 @@ const AGENT_ROUTES: &[&str] = &[
     "POST /api/projects/:id/specs/:slug/submit",
     "GET /api/tasks",
     "POST /api/tasks",
+    "POST /api/tasks/ideas",
     "GET /api/tasks/:id",
     "PUT /api/tasks/:id",
     "POST /api/tasks/:id/commands",

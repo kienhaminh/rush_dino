@@ -57,6 +57,26 @@ _Avoid_: Default agents, preset herd
 A request in a Project, its completion criteria and its progress through one or more phases. The operator or an agent files it (a Task automation is planned); each phase's Workflow is selected automatically, pinned, or planned adaptively.
 _Avoid_: Node, agent assignment
 
+**Idea**:
+A rough description the operator files instead of a written request. It starts a Task in Preparation; Rex turns it into a Proposal (ADR 0065).
+_Avoid_: Draft, prompt
+
+**Preparation**:
+The stage before Phase 1 of a Task started from an Idea: Rex reads the named context, asks at most three questions in Needs you and proposes the Task. No phase runs until the operator approves the Proposal (ADR 0065).
+_Avoid_: Phase 0, planning phase
+
+**Preparation question**:
+A question Rex asks during Preparation, with suggested options; the operator answers or skips it so Rex uses its best guess. It belongs to the Task and survives a restart, unlike an input request (ADR 0065).
+_Avoid_: Input request
+
+**Proposal**:
+What Preparation produces for approval: the request, the Done when criteria, the Workflow Phase 1 runs on and what changed from the Idea. Approving it, edited or not, starts Phase 1 (ADR 0065).
+_Avoid_: Plan, change proposal
+
+**Done when**:
+The operator-facing name of a Task's completion criteria. The Workflow validator checks the final phase against them before the Task is done.
+_Avoid_: Acceptance criteria
+
 **Automation** (planned):
 A schedule that starts unattended work, either a Job or a Task automation. Shipped cron runs target an Agent turn or admit a Workflow directly.
 _Avoid_: Trigger, workflow trigger

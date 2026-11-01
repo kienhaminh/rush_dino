@@ -388,12 +388,15 @@ api_routes! {
         GET orchestration::task::list => Agent "List tasks",
         POST orchestration::task::create => Agent "Create a task",
     }
+    "/api/tasks/ideas" {
+        POST orchestration::task_preparation::create_idea => Agent "Start a task from an idea",
+    }
     "/api/tasks/:id" {
         GET orchestration::task::get => Agent "Get a task",
         PUT orchestration::task::update => Agent "Update a draft task",
     }
     "/api/tasks/:id/commands" {
-        POST orchestration::task::command => Agent "Start, pause, resume or cancel a task",
+        POST orchestration::task::command => Agent "Start, resume, cancel a task, answer its preparation or approve its proposal",
     }
     "/api/workflows" {
         GET orchestration::workflows_api::list => Agent "List workflows",

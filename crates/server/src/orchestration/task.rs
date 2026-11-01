@@ -31,12 +31,20 @@ pub(crate) struct TaskInput {
     workflow_selection: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct TaskCommand {
     command_id: String,
     expected_version: u64,
     action: String,
+    #[serde(default)]
+    pub(super) question_id: Option<String>,
+    #[serde(default)]
+    pub(super) answer: Option<String>,
+    #[serde(default)]
+    pub(super) skip: Option<bool>,
+    #[serde(default)]
+    pub(super) proposal: Option<super::task_preparation::ProposalInput>,
 }
 
 #[derive(Deserialize)]
@@ -103,7 +111,7 @@ fn auto_selection() -> String {
     "auto".into()
 }
 
-fn validate_command_id(id: &str) -> Result<()> {
+pub(super) fn validate_command_id(id: &str) -> Result<()> {
     if id.trim().is_empty() || id.len() > 128 {
         return Err(AppError::Validation(
             "commandId must contain 1 to 128 bytes.".into(),
@@ -198,7 +206,7 @@ pub(crate) async fn command(
     ))
 }
 
-fn api_error(error: AppError) -> PilotApiError {
+pub(super) fn api_error(error: AppError) -> PilotApiError {
     match error {
         AppError::Conflict(code) => PilotApiError::new(
             StatusCode::CONFLICT,
@@ -278,6 +286,11 @@ impl OrchestrationService {
         request: &TaskCommand,
     ) -> Result<Value> {
         caller::may_control(caller, "Tasks")?;
+        if caller.is_some() && matches!(request.action.as_str(), "answer" | "approve") {
+            return Err(AppError::Validation(
+                "Only the operator answers Preparation questions or approves a Proposal.".into(),
+            ));
+        }
         validate_command_id(&request.command_id)?;
         self.ensure_task_project(owner, id, caller.and_then(|c| c.project.as_deref()))
             .await?;
@@ -349,7 +362,10 @@ impl OrchestrationService {
         }
         let criteria: Value = serde_json::from_str(&row.get::<String, _>("criteria_json"))
             .map_err(|_| AppError::Agent("Stored Task criteria are invalid.".into()))?;
+        let preparation = self.preparation_json(owner, id).await?;
         Ok(json!({
+            "source": if preparation.is_some() { "idea" } else { "written" },
+            "preparation": preparation,
             "id": row.get::<String,_>("task_id"),
             "version": row.get::<i64,_>("version"),
             "title": row.get::<String,_>("title"),
@@ -464,13 +480,35 @@ impl OrchestrationService {
 
     async fn task_command(&self, owner: &str, id: &str, request: &TaskCommand) -> Result<Value> {
         let action = request.action.as_str();
-        if !matches!(action, "start" | "cancel" | "resume") {
+        if !matches!(action, "start" | "cancel" | "resume" | "answer" | "approve") {
             return Err(AppError::Validation(
-                "action must be start, cancel or resume".into(),
+                "action must be start, cancel, resume, answer or approve".into(),
             ));
         }
-        let digest = command_digest("task_command", &(id, request.expected_version, action))
-            .map_err(|_| AppError::Validation("invalid Task command".into()))?;
+        if action != "answer"
+            && (request.question_id.is_some() || request.answer.is_some() || request.skip.is_some())
+            || action != "approve" && request.proposal.is_some()
+        {
+            return Err(AppError::Validation(format!(
+                "{action} takes no answer or proposal."
+            )));
+        }
+        let digest = command_digest(
+            "task_command",
+            &(
+                id,
+                request.expected_version,
+                action,
+                &request.question_id,
+                &request.answer,
+                request.skip,
+                request
+                    .proposal
+                    .as_ref()
+                    .and_then(|proposal| serde_json::to_value(proposal).ok()),
+            ),
+        )
+        .map_err(|_| AppError::Validation("invalid Task command".into()))?;
         let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
         if receipt(&mut tx, owner, id, &request.command_id, action, &digest)
             .await?
@@ -537,7 +575,34 @@ impl OrchestrationService {
                 if workflow.is_none() {
                     sqlx::query("UPDATE task_phases SET state='cancelled',reason=?,updated_at=? WHERE owner_id=? AND task_id=? AND state IN ('planning','planned')")
                         .bind(reason).bind(&now).bind(owner).bind(id).execute(&mut *tx).await?;
+                    sqlx::query("UPDATE task_preparations SET state='cancelled',updated_at=? WHERE owner_id=? AND task_id=? AND state NOT IN ('approved','cancelled')")
+                        .bind(&now).bind(owner).bind(id).execute(&mut *tx).await?;
                 }
+            }
+            "answer" => {
+                super::task_preparation::answer_question(&mut tx, owner, id, &state, request, &now)
+                    .await?;
+            }
+            "approve" => {
+                super::task_preparation::approve_proposal(
+                    &mut tx, owner, id, &state, request, &now,
+                )
+                .await?;
+            }
+            "resume"
+                if state == "needs_attention"
+                    && super::task_preparation::open_preparation(&mut tx, owner, id)
+                        .await?
+                        .is_some() =>
+            {
+                let preparation = super::task_preparation::open_preparation(&mut tx, owner, id)
+                    .await?
+                    .unwrap_or_default();
+                if !matches!(preparation.as_str(), "reading" | "proposing") {
+                    return Err(AppError::Conflict("preparation_waits_for_operator".into()));
+                }
+                sqlx::query("UPDATE tasks SET state='planning',reason=NULL,version=version+1,updated_at=? WHERE owner_id=? AND task_id=? AND version=?")
+                    .bind(&now).bind(owner).bind(id).bind(request.expected_version as i64).execute(&mut *tx).await?;
             }
             "resume" => {
                 if state != "needs_attention" {
@@ -711,7 +776,7 @@ impl OrchestrationService {
     }
 }
 
-async fn validate_project_and_process(
+pub(super) async fn validate_project_and_process(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
     project: &str,
@@ -815,7 +880,7 @@ async fn receipt(
     }
 }
 
-async fn insert_phase(
+pub(super) async fn insert_phase(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
     task: &str,

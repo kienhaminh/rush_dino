@@ -45,6 +45,43 @@ Planned: reusable stage/gate constraints (formerly Playbooks: required stages
 and QC gates enforced by the server, bounding what the planner may produce)
 remain the intended direction. They are not built yet.
 
+## A Task can start from an idea and is prepared before Phase 1 (ADR 0065)
+
+- The operator may file a rough idea instead of a written request. The Task is
+  created with no criteria and enters Preparation at once; no phase exists until
+  the operator approves a Proposal.
+- Preparation is a record beside the Task (`task_preparations`), not a Task
+  state: the Task is `planning` while Rex, in the coordination role, works and
+  `needs_attention` while a question or the Proposal waits for the operator, so
+  the existing lanes, dispatch loop, cancel and recovery apply unchanged. Its own
+  states are reading, asking, proposing, proposed, approved and cancelled.
+- Rex reads the idea, the Library documents the operator named and the enabled
+  Workflows, then either asks at most three questions, each with suggested
+  options, or proposes directly. Questions are asked in one round; after the
+  answers Rex must propose.
+- Questions belong to the Task, are stored durably on its Preparation and are
+  answered through the Task command `answer` with an answer or `skip` ("use your
+  best guess"). They are not input requests: those live in memory and are bound
+  to a live run, while a Preparation question must survive a restart.
+- The Proposal holds a title, the request, the Done when criteria, the Phase 1
+  Workflow (or none, so the planner chooses) and what changed from the idea.
+  The operator approves it with the Task command `approve`, optionally edited.
+  Approval stores the final values beside Rex's proposal, writes them onto the
+  Task, pins the chosen Workflow and starts Phase 1 exactly as `start` does.
+- Answering and approving are operator decisions; an agent's Caller cannot make
+  them. Preparation model calls are recorded in `task_preparation_calls`. Like
+  phase planning, an interrupted or rejected call is never replayed: the Task
+  needs attention and a Resume makes a new attempt.
+
+Why: a written request with criteria is the hardest part of filing a Task, and
+an agent that guesses the criteria silently commits the operator to work they
+did not approve. A separate Task state would need a rebuild of the `tasks`
+table and its four dependent tables for no behavior the existing states lack.
+
+Planned: Discussion, a Phase 1 mode in which Rex runs bounded rounds between
+two agents without a Workflow and then decides, has no engine yet. Phase 1 runs
+on a Workflow or lets the planner choose.
+
 ## Workflows are fixed or adaptive script processes (ADR 0029)
 
 - A Workflow process declares a `fixed` or `adaptive` mode. A fixed process has
