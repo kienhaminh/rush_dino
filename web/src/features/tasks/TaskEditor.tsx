@@ -11,6 +11,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog,
   DialogContent,
@@ -25,6 +26,7 @@ import {
   type TaskSummary,
   type WorkflowSelection,
 } from "./api";
+import { TaskIdeaForm } from "./TaskIdeaForm";
 
 function parseLines(value: string) {
   return value
@@ -64,6 +66,7 @@ export function TaskEditor({
   const [workflowSelection, setWorkflowSelection] = useState<WorkflowSelection>(
     detail?.workflowSelection ?? "auto",
   );
+  const [mode, setMode] = useState<"write" | "idea">("write");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const identity = useRef({ payload: "", commandId: newTaskCommandId() });
@@ -173,198 +176,89 @@ export function TaskEditor({
       >
         <DialogHeader className="shrink-0">
           <DialogTitle>{detail ? "Edit task draft" : "New task"}</DialogTitle>
+          {detail ? null : (
+            <Tabs
+              value={mode}
+              onValueChange={(value) => {
+                if (value === "write" || value === "idea") setMode(value);
+              }}
+            >
+              <TabsList aria-label="How to start the task">
+                <TabsTrigger value="write" disabled={busy}>
+                  Write it myself
+                </TabsTrigger>
+                <TabsTrigger value="idea" disabled={busy}>
+                  Start from an idea
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          )}
         </DialogHeader>
-        <form
-          className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-        >
-          <ScrollArea
-            className="min-h-0 flex-1"
-            viewportProps={{ tabIndex: 0, "aria-label": "Task form" }}
+        {mode === "idea" ? (
+          <TaskIdeaForm
+            projects={projects}
+            onClose={onClose}
+            onCreated={onSaved}
+          />
+        ) : (
+          <form
+            className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void save();
+            }}
           >
-            <div className="space-y-4 p-1">
-              <p className="text-sm text-muted-foreground">
-                Describe the requested outcome and how you will judge it. The
-                agent plans the steps when you start the task.
-              </p>
-              <label className="block space-y-1 text-sm font-medium">
-                Title
-                <Input
-                  required
-                  maxLength={128}
-                  aria-label="Task title"
-                  value={title}
-                  onChange={(event) => setTitle(event.target.value)}
-                  disabled={busy}
-                />
-                <span
-                  className={`block text-xs font-normal ${titleIsValid ? "text-muted-foreground" : "text-destructive"}`}
-                >
-                  {!title.trim()
-                    ? "Use a short descriptive title."
-                    : titleIsValid
-                      ? "Use a short descriptive title."
-                      : "Title is too long; shorten it."}
-                </span>
-              </label>
-              <label className="block space-y-1 text-sm font-medium">
-                Project
-                <Select
-                  items={projectOptions}
-                  value={selectedProjectId}
-                  onValueChange={(value) => {
-                    if (value !== null) setProjectId(value);
-                  }}
-                  disabled={busy}
-                  required
-                >
-                  <SelectTrigger
-                    className="w-full max-w-full"
-                    aria-label="Task Project"
-                  >
-                    <SelectValue placeholder="Select Project" />
-                  </SelectTrigger>
-                  <SelectContent align="start" alignItemWithTrigger={false}>
-                    <SelectGroup>
-                      {projectOptions.map((option) => (
-                        <SelectItem
-                          key={`project-option:${option.value}`}
-                          value={option.value}
-                          disabled={option.disabled}
-                        >
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </label>
-              <label className="block space-y-1 text-sm font-medium">
-                Request
-                <Textarea
-                  required
-                  aria-label="Task request"
-                  rows={5}
-                  maxLength={8192}
-                  value={requestText}
-                  onChange={(event) => setRequestText(event.target.value)}
-                  disabled={busy}
-                />
-                <span
-                  className={`block text-xs font-normal ${requestIsValid ? "text-muted-foreground" : "text-destructive"}`}
-                >
-                  {requestIsValid
-                    ? "Describe the requested outcome and context."
-                    : "Request is too long; shorten it."}
-                </span>
-              </label>
-              <label className="block space-y-1 text-sm font-medium">
-                Acceptance criteria{" "}
-                <span className="font-normal text-muted-foreground">
-                  (one per line)
-                </span>
-                <Textarea
-                  required
-                  aria-label="Acceptance criteria"
-                  rows={4}
-                  value={criteria}
-                  onChange={(event) => setCriteria(event.target.value)}
-                  disabled={busy}
-                />
-                <span
-                  className={`block text-xs font-normal ${criteriaIsValid ? "text-muted-foreground" : "text-destructive"}`}
-                >
-                  {criteriaItems.length > 32
-                    ? "Add no more than 32 criteria."
-                    : criteriaItems.some(
-                          (criterion) => byteLength(criterion) > 4096,
-                        )
-                      ? "This criterion is too long; shorten it."
-                      : criteriaItems.length === 0
-                        ? "One observable condition per line, up to 32."
-                        : "One observable condition per line, up to 32."}
-                </span>
-              </label>
-              <label className="block space-y-1 text-sm font-medium">
-                Workflow selection
-                <Select
-                  items={workflowSelectionOptions}
-                  value={workflowSelection}
-                  onValueChange={(value) => {
-                    if (
-                      value === "auto" ||
-                      value === "pinned" ||
-                      value === "adaptive"
-                    ) {
-                      setWorkflowSelection(value);
-                      if (value === "adaptive") setPreferredProcessId("");
-                    }
-                  }}
-                  disabled={busy}
-                >
-                  <SelectTrigger
-                    className="w-full max-w-full"
-                    aria-label="Workflow selection"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent align="start" alignItemWithTrigger={false}>
-                    <SelectGroup>
-                      {workflowSelectionOptions.map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <span className="block text-xs font-normal text-muted-foreground">
-                  {workflowSelection === "auto"
-                    ? "The planner chooses an enabled, approved Workflow. You can set a preference below."
-                    : workflowSelection === "pinned"
-                      ? "Use the selected Workflow for this Task phase."
-                      : "Let the planner build adaptive script batches without selecting a fixed Workflow."}
-                </span>
-              </label>
-              {workflowSelection !== "adaptive" ? (
+            <ScrollArea
+              className="min-h-0 flex-1"
+              viewportProps={{ tabIndex: 0, "aria-label": "Task form" }}
+            >
+              <div className="space-y-4 p-1">
+                <p className="text-sm text-muted-foreground">
+                  Describe the requested outcome and how you will judge it. The
+                  agent plans the steps when you start the task.
+                </p>
                 <label className="block space-y-1 text-sm font-medium">
-                  {workflowSelection === "pinned"
-                    ? "Pinned Workflow"
-                    : "Preferred Workflow"}{" "}
-                  {workflowSelection === "auto" ? (
-                    <span className="font-normal text-muted-foreground">
-                      (optional)
-                    </span>
-                  ) : null}
+                  Title
+                  <Input
+                    required
+                    maxLength={128}
+                    aria-label="Task title"
+                    value={title}
+                    onChange={(event) => setTitle(event.target.value)}
+                    disabled={busy}
+                  />
+                  <span
+                    className={`block text-xs font-normal ${titleIsValid ? "text-muted-foreground" : "text-destructive"}`}
+                  >
+                    {!title.trim()
+                      ? "Use a short descriptive title."
+                      : titleIsValid
+                        ? "Use a short descriptive title."
+                        : "Title is too long; shorten it."}
+                  </span>
+                </label>
+                <label className="block space-y-1 text-sm font-medium">
+                  Project
                   <Select
-                    items={preferredProcessOptions}
-                    value={selectedPreferredProcessId}
+                    items={projectOptions}
+                    value={selectedProjectId}
                     onValueChange={(value) => {
-                      if (value !== null) setPreferredProcessId(value);
+                      if (value !== null) setProjectId(value);
                     }}
                     disabled={busy}
-                    required={workflowSelection === "pinned"}
+                    required
                   >
                     <SelectTrigger
                       className="w-full max-w-full"
-                      aria-label="Preferred Workflow"
+                      aria-label="Task Project"
                     >
-                      <SelectValue
-                        placeholder={
-                          workflowSelection === "pinned"
-                            ? "Select a Workflow"
-                            : "No preference"
-                        }
-                      />
+                      <SelectValue placeholder="Select Project" />
                     </SelectTrigger>
                     <SelectContent align="start" alignItemWithTrigger={false}>
                       <SelectGroup>
-                        {preferredProcessOptions.map((option) => (
+                        {projectOptions.map((option) => (
                           <SelectItem
-                            key={`workflow-option:${option.value}`}
+                            key={`project-option:${option.value}`}
                             value={option.value}
                             disabled={option.disabled}
                           >
@@ -374,45 +268,179 @@ export function TaskEditor({
                       </SelectGroup>
                     </SelectContent>
                   </Select>
-                  <span className="block text-xs font-normal text-muted-foreground">
-                    Disabled and unapproved script Workflows cannot be selected
-                    for a new Task.
+                </label>
+                <label className="block space-y-1 text-sm font-medium">
+                  Request
+                  <Textarea
+                    required
+                    aria-label="Task request"
+                    rows={5}
+                    maxLength={8192}
+                    value={requestText}
+                    onChange={(event) => setRequestText(event.target.value)}
+                    disabled={busy}
+                  />
+                  <span
+                    className={`block text-xs font-normal ${requestIsValid ? "text-muted-foreground" : "text-destructive"}`}
+                  >
+                    {requestIsValid
+                      ? "Describe the requested outcome and context."
+                      : "Request is too long; shorten it."}
                   </span>
                 </label>
-              ) : null}
-              {error ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {error}
-                </p>
-              ) : null}
-            </div>
-          </ScrollArea>
-          <footer className="flex shrink-0 justify-end gap-2 border-t pt-3">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={onClose}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              disabled={
-                busy ||
-                (workflowSelection === "pinned" && !preferredProcessId) ||
-                !projectId ||
-                !title.trim() ||
-                !titleIsValid ||
-                !requestText.trim() ||
-                !requestIsValid ||
-                !criteriaIsValid
-              }
-            >
-              {busy ? "Saving…" : "Save draft"}
-            </Button>
-          </footer>
-        </form>
+                <label className="block space-y-1 text-sm font-medium">
+                  Acceptance criteria{" "}
+                  <span className="font-normal text-muted-foreground">
+                    (one per line)
+                  </span>
+                  <Textarea
+                    required
+                    aria-label="Acceptance criteria"
+                    rows={4}
+                    value={criteria}
+                    onChange={(event) => setCriteria(event.target.value)}
+                    disabled={busy}
+                  />
+                  <span
+                    className={`block text-xs font-normal ${criteriaIsValid ? "text-muted-foreground" : "text-destructive"}`}
+                  >
+                    {criteriaItems.length > 32
+                      ? "Add no more than 32 criteria."
+                      : criteriaItems.some(
+                            (criterion) => byteLength(criterion) > 4096,
+                          )
+                        ? "This criterion is too long; shorten it."
+                        : criteriaItems.length === 0
+                          ? "One observable condition per line, up to 32."
+                          : "One observable condition per line, up to 32."}
+                  </span>
+                </label>
+                <label className="block space-y-1 text-sm font-medium">
+                  Workflow selection
+                  <Select
+                    items={workflowSelectionOptions}
+                    value={workflowSelection}
+                    onValueChange={(value) => {
+                      if (
+                        value === "auto" ||
+                        value === "pinned" ||
+                        value === "adaptive"
+                      ) {
+                        setWorkflowSelection(value);
+                        if (value === "adaptive") setPreferredProcessId("");
+                      }
+                    }}
+                    disabled={busy}
+                  >
+                    <SelectTrigger
+                      className="w-full max-w-full"
+                      aria-label="Workflow selection"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent align="start" alignItemWithTrigger={false}>
+                      <SelectGroup>
+                        {workflowSelectionOptions.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <span className="block text-xs font-normal text-muted-foreground">
+                    {workflowSelection === "auto"
+                      ? "The planner chooses an enabled, approved Workflow. You can set a preference below."
+                      : workflowSelection === "pinned"
+                        ? "Use the selected Workflow for this Task phase."
+                        : "Let the planner build adaptive script batches without selecting a fixed Workflow."}
+                  </span>
+                </label>
+                {workflowSelection !== "adaptive" ? (
+                  <label className="block space-y-1 text-sm font-medium">
+                    {workflowSelection === "pinned"
+                      ? "Pinned Workflow"
+                      : "Preferred Workflow"}{" "}
+                    {workflowSelection === "auto" ? (
+                      <span className="font-normal text-muted-foreground">
+                        (optional)
+                      </span>
+                    ) : null}
+                    <Select
+                      items={preferredProcessOptions}
+                      value={selectedPreferredProcessId}
+                      onValueChange={(value) => {
+                        if (value !== null) setPreferredProcessId(value);
+                      }}
+                      disabled={busy}
+                      required={workflowSelection === "pinned"}
+                    >
+                      <SelectTrigger
+                        className="w-full max-w-full"
+                        aria-label="Preferred Workflow"
+                      >
+                        <SelectValue
+                          placeholder={
+                            workflowSelection === "pinned"
+                              ? "Select a Workflow"
+                              : "No preference"
+                          }
+                        />
+                      </SelectTrigger>
+                      <SelectContent align="start" alignItemWithTrigger={false}>
+                        <SelectGroup>
+                          {preferredProcessOptions.map((option) => (
+                            <SelectItem
+                              key={`workflow-option:${option.value}`}
+                              value={option.value}
+                              disabled={option.disabled}
+                            >
+                              {option.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    <span className="block text-xs font-normal text-muted-foreground">
+                      Disabled and unapproved script Workflows cannot be
+                      selected for a new Task.
+                    </span>
+                  </label>
+                ) : null}
+                {error ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    {error}
+                  </p>
+                ) : null}
+              </div>
+            </ScrollArea>
+            <footer className="flex shrink-0 justify-end gap-2 border-t pt-3">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={onClose}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={
+                  busy ||
+                  (workflowSelection === "pinned" && !preferredProcessId) ||
+                  !projectId ||
+                  !title.trim() ||
+                  !titleIsValid ||
+                  !requestText.trim() ||
+                  !requestIsValid ||
+                  !criteriaIsValid
+                }
+              >
+                {busy ? "Saving…" : "Save draft"}
+              </Button>
+            </footer>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );

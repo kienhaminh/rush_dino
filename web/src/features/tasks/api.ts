@@ -30,6 +30,53 @@ export type TaskSummary = {
   startedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  source?: "idea" | "written";
+  preparation?: TaskPreparation | null;
+};
+
+export type PreparationState =
+  "reading" | "asking" | "proposing" | "proposed" | "approved" | "cancelled";
+
+export type ContextRef = { root: string; path: string };
+
+export type PreparationQuestion = {
+  id: string;
+  prompt: string;
+  options: string[];
+  state: "pending" | "answered" | "skipped";
+  answer: string | null;
+};
+
+export type TaskProposal = {
+  title: string;
+  request: string;
+  criteria: string[];
+  processId?: string | null;
+  changes?: string | null;
+};
+
+export type PreparationCall = {
+  stage: "clarify" | "propose";
+  attempt: number;
+  state: "planning" | "completed" | "needs_attention";
+  reason: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type TaskPreparation = {
+  state: PreparationState;
+  idea: string;
+  context: ContextRef[];
+  questions: PreparationQuestion[];
+  proposal: TaskProposal | null;
+  approved: TaskProposal | null;
+  calls: PreparationCall[];
+  askedAt: string | null;
+  proposedAt: string | null;
+  approvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type TaskPhase = {
@@ -69,11 +116,22 @@ export type TaskDraftInput = {
   workflowSelection?: WorkflowSelection;
 };
 
+export type TaskIdeaInput = {
+  commandId: string;
+  expectedVersion: number;
+  projectId: string;
+  idea: string;
+  context: ContextRef[];
+};
+
 export type TaskCommand = {
   commandId: string;
   expectedVersion: number;
-  action: "start" | "cancel" | "resume";
-};
+} & (
+  | { action: "start" | "cancel" | "resume" }
+  | { action: "answer"; questionId: string; answer?: string; skip?: boolean }
+  | { action: "approve"; proposal: TaskProposal }
+);
 
 export const taskKeys = {
   all: ["tasks"] as const,
@@ -97,6 +155,8 @@ export const tasksApi = {
   },
   create: (body: TaskDraftInput) =>
     request<TaskDetail>("/api/tasks", { method: "POST", body }),
+  createIdea: (body: TaskIdeaInput) =>
+    request<TaskDetail>("/api/tasks/ideas", { method: "POST", body }),
   get: (id: string, signal?: AbortSignal) =>
     request<TaskDetail>(`/api/tasks/${segment(id)}`, { signal }),
   update: (id: string, body: TaskDraftInput) =>
