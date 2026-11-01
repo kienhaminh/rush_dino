@@ -40,6 +40,9 @@ pub struct ToolExecutionContext {
     /// WebSocket event sender from the parent run. When set, delegated agents
     /// can forward their streaming events up to the frontend for live display.
     pub ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
+    /// The kind of turn, which decides whether actor `main` is Main (ADR 0064); a context built
+    /// for another agent from this one never copies it.
+    pub turn: crate::caller::Turn,
 }
 
 tokio::task_local! {

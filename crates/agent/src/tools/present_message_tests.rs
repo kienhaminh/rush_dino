@@ -106,6 +106,7 @@ fn context(conversation_id: &str, actor_id: &str, delegation_depth: u8) -> ToolE
         conversation_id: Some(conversation_id.to_owned()),
         run_id: None,
         delegation_depth,
+        turn: crate::caller::Turn::Agent,
         workspace_override: None,
         root_run_id: None,
         root_chat: None,

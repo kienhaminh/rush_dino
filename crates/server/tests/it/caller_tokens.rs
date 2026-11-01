@@ -13,12 +13,14 @@
 //! - a token other than Main's starts a turn in the operator's chat or a session, or hands work
 //!   to a Project; Main in a Project starts one outside it; Main's words are stored as the user's;
 //! - a background process takes its owner or workspace from the request instead of the token;
-//! - a background process's own token keeps working after it stops, or shows in its logs.
+//! - a background process's own token keeps working after it stops, or shows in its logs;
+//! - a background session (actor `main`, depth 0) passes as Main, starts a turn, or writes;
+//! - an agent other than Main lists or opens the operator's general sessions or their runs.
 use std::{path::Path, time::Duration};
 
 use reqwest::{Method, StatusCode};
 use rushdino_agent::{
-    caller::Caller,
+    caller::{Caller, Turn},
     caller_tokens::{CallerToken, CALLER_TOKEN_HEADER},
 };
 use rushdino_common::{
@@ -118,6 +120,23 @@ fn agent(actor: &str, conversation: &str, project: Option<&str>) -> Caller {
     }
 }
 
+/// Main's own turn in one of the operator's chats.
+fn main_in(conversation: &str, project: Option<&str>) -> Caller {
+    Caller {
+        turn: Turn::Main,
+        ..agent("main", conversation, project)
+    }
+}
+
+/// A general background session's turn: actor `main` at depth 0, like Main.
+fn background_session(conversation: &str) -> Caller {
+    Caller {
+        turn: Turn::Background,
+        session: Some(conversation.into()),
+        ..agent("main", conversation, None)
+    }
+}
+
 fn old_header(caller: &Caller) -> (&'static str, String) {
     ("x-rushdino-caller", serde_json::to_string(caller).unwrap())
 }
@@ -154,7 +173,7 @@ async fn only_a_live_server_issued_token_names_an_agent_and_nothing_falls_back_t
         .unwrap();
     }
     let in_a = agent("bronto", "a-chat", Some("p-a"));
-    let main = agent("main", "desktop", None);
+    let main = main_in("desktop", None);
 
     // The old header alone is no credential at all with HMAC on, whoever it claims to be.
     for claimed in [&in_a, &main] {
@@ -407,7 +426,7 @@ async fn main_searches_history_from_a_telegram_chat_as_far_as_that_chat_reaches(
                 .any(|item| item["conversationId"] == "desktop" && item["source"] == "desktop")
         })
     };
-    let linked = env.token(agent("main", "tg-linked", None));
+    let linked = env.token(main_in("tg-linked", None));
     let (status, result) = env
         .unsigned(
             "Main searches from a linked chat",
@@ -423,7 +442,7 @@ async fn main_searches_history_from_a_telegram_chat_as_far_as_that_chat_reaches(
         "a linked chat cannot recall desktop: {result}"
     );
 
-    let unlinked = env.token(agent("main", "tg-unlinked", None));
+    let unlinked = env.token(main_in("tg-unlinked", None));
     let (status, result) = env
         .unsigned(
             "Main searches from an unlinked chat, old header claims the linked one",
@@ -671,7 +690,7 @@ fn not_main() -> Vec<(&'static str, Caller)> {
             "delegate of Main",
             Caller {
                 depth: 1,
-                ..agent("main", "desktop", None)
+                ..main_in("desktop", None)
             },
         ),
         (
@@ -682,6 +701,11 @@ fn not_main() -> Vec<(&'static str, Caller)> {
             },
         ),
         ("Main inbox turn", agent("main", "inbox-main@desktop", None)),
+        ("scheduled turn", agent("main", "cron-session-1", None)),
+        (
+            "Project request of a background session",
+            agent("main", "project-main-p-a", Some("p-a")),
+        ),
     ]
 }
 
@@ -811,8 +835,60 @@ async fn a_caller_token_reaches_only_the_reviewed_agent_routes() {
         }
     }
 
+    // A background session, though actor `main` at depth 0, is not Main: it gets `operator_only`
+    // on every Main route and `read_only` on every agent route that writes.
+    let background = env.token(background_session("bg-review"));
+    for route in walked
+        .iter()
+        .filter(|route| route.access != Access::Operator)
+    {
+        let method = Method::from_bytes(route.method.as_bytes()).unwrap();
+        let reads = rushdino_server::api_routes::reads(&method, route.path);
+        let body = (method != Method::GET).then(|| json!({}));
+        let (status, response) = env
+            .unsigned(
+                &format!("background session on {} {}", route.method, route.path),
+                method,
+                &concrete(route.path),
+                &[bearer(&background)],
+                body,
+            )
+            .await;
+        let refusal = match (route.access, reads) {
+            (Access::Agent, true) => None,
+            (Access::Agent, false) => Some("read_only"),
+            _ => Some("operator_only"),
+        };
+        match refusal {
+            Some(code) => assert_eq!(
+                (status, &response["error"]),
+                (StatusCode::FORBIDDEN, &json!(code)),
+                "background session on {} {}",
+                route.method,
+                route.path
+            ),
+            None => {
+                assert_ne!(status, StatusCode::UNAUTHORIZED, "{}", route.path);
+                for code in ["read_only", "operator_only"] {
+                    assert_ne!(response["error"], code, "{} {}", route.method, route.path);
+                }
+            }
+        }
+    }
+    let read_posts: Vec<_> = walked
+        .iter()
+        .filter(|route| route.method == "POST" && route.access == Access::Agent)
+        .filter(|route| rushdino_server::api_routes::reads(&Method::POST, route.path))
+        .map(|route| route.path)
+        .collect();
+    assert_eq!(
+        read_posts,
+        ["/api/commands/v1/invoke", "/api/agent-tools/:kind"],
+        "a POST a background session may call was added; review it"
+    );
+
     // Main's own token reaches Main and agent routes, never an operator route.
-    let main = env.token(agent("main", "desktop", None));
+    let main = env.token(main_in("desktop", None));
     for route in &walked {
         let admitted = env.admitted("Main", route, &main).await;
         assert_eq!(
@@ -910,7 +986,7 @@ async fn main_manages_the_workspace_but_never_widens_its_own_authority() {
     }
 
     // Main's token never changes what bounds it, nor reads or writes credentials.
-    let main = env.token(agent("main", "desktop", None));
+    let main = env.token(main_in("desktop", None));
     for patch in [
         json!({"security": {"allowed_origins": ["https://evil.example"]}}),
         json!({"agent": {"jev": true}}),
@@ -1006,7 +1082,7 @@ async fn main_manages_the_workspace_but_never_widens_its_own_authority() {
         .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let docs = created["id"].as_str().expect("project id").to_owned();
-    let in_a = env.token(agent("main", "a-chat", Some("p-a")));
+    let in_a = env.token(main_in("a-chat", Some("p-a")));
     let refusals = [
         (
             "PATCH",
@@ -1128,13 +1204,15 @@ fn run_ids(listed: &Value) -> Vec<String> {
 }
 
 /// Only Main (and the operator) starts a turn (ADR 0064): any other token (a teammate, a Project
-/// agent, a delegate, a Workflow session or `agent.run`, an inbox turn, a Project agent whose
-/// conversation is the operator's chat) gets 403 `turn_forbidden` wherever it aims, the operator's
-/// desktop chat and general sessions included, and hands no work to a Project; Main in a Project
-/// starts none outside it. A turn Main starts is stored as Main's words, never as the user's. Runs
-/// list, get and wait show a Project-bound caller only its Project's runs.
+/// agent, a delegate, a Workflow session or `agent.run`, an inbox turn, a scheduled turn, a Project
+/// agent whose conversation is the operator's chat) gets 403 `turn_forbidden` wherever it aims, the
+/// operator's desktop chat and general sessions included, and hands no work to a Project; Main in
+/// a Project starts none outside it; a background session gets `read_only`. A turn Main starts is
+/// stored as Main's words, never as the user's. Sessions and runs follow one rule: Main outside a
+/// Project and the operator read all; Main in a Project its Project's and general ones; any other
+/// agent only its own Project's, so none outside a Project; the rest answer not found.
 #[tokio::test]
-async fn only_main_starts_a_turn_and_a_project_bound_caller_reads_only_its_runs() {
+async fn only_main_starts_a_turn_and_reads_the_operator_s_general_sessions_and_runs() {
     let home = tempfile::tempdir().unwrap();
     let mut env = Env::start(home.path()).await;
     let pool = support::server::open_db(home.path()).await;
@@ -1280,7 +1358,7 @@ async fn only_main_starts_a_turn_and_a_project_bound_caller_reads_only_its_runs(
             );
         }
     }
-    let project_main = env.token(agent("main", "a-chat", Some("p-a")));
+    let project_main = env.token(main_in("a-chat", Some("p-a")));
     for (aim, body) in [
         (
             "the desktop chat",
@@ -1325,7 +1403,7 @@ async fn only_main_starts_a_turn_and_a_project_bound_caller_reads_only_its_runs(
     assert_eq!(stored, 0, "a refused start stored a message");
 
     // Main starts turns in the desktop chat and a general session, as Main's words.
-    let main = env.token(agent("main", "desktop", None));
+    let main = env.token(main_in("desktop", None));
     let (status, started) = env
         .unsigned(
             "Main starts a turn in a general session",
@@ -1372,11 +1450,103 @@ async fn only_main_starts_a_turn_and_a_project_bound_caller_reads_only_its_runs(
     let said = env.user_messages(&side, 2).await;
     assert_eq!(said[1], "Operator words", "{said:?}");
 
-    // Runs: a Project-bound caller sees only its Project's, the rest as not found.
+    // A background session starts no turn either: it only reads.
+    let background = env.token(background_session("bg-review"));
+    for (aim, body) in &aims {
+        let (status, refused) = env
+            .unsigned(
+                &format!("background session starts a turn in {aim}"),
+                Method::POST,
+                "/api/runs",
+                &[bearer(&background)],
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(
+            (status, &refused["error"]),
+            (StatusCode::FORBIDDEN, &json!("read_only")),
+            "{aim}: {refused}"
+        );
+    }
+
+    // Sessions and runs (one rule): an agent other than Main reads only its own Project's, so
+    // none outside a Project; the operator's general sessions and their runs are not found.
+    let general_sessions = ["desktop".to_owned(), side.clone()];
+    let mut outside: Vec<(&str, Caller)> = not_main()
+        .into_iter()
+        .filter(|(_, caller)| caller.project.is_none())
+        .collect();
+    outside.extend([
+        (
+            "teammate in its inbox",
+            agent("specialist", "inbox-specialist@desktop", None),
+        ),
+        ("background session", background_session("bg-review")),
+    ]);
+    for (who, caller) in outside {
+        let token = env.token(caller);
+        let (status, listed) = env
+            .unsigned(
+                &format!("{who} lists runs"),
+                Method::GET,
+                "/api/runs?limit=200",
+                &[bearer(&token)],
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{who}: {listed}");
+        assert_eq!(run_ids(&listed), Vec::<String>::new(), "{who}: {listed}");
+        let (status, listed) = env
+            .unsigned(
+                &format!("{who} lists sessions"),
+                Method::GET,
+                "/api/sessions",
+                &[bearer(&token)],
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{who}: {listed}");
+        assert_eq!(listed["items"], json!([]), "{who}: {listed}");
+        let mut hidden: Vec<String> = ["run-general", "run-a", "run-b"]
+            .iter()
+            .flat_map(|run| {
+                [
+                    format!("/api/runs/{run}"),
+                    format!("/api/runs/{run}/wait?timeoutMs=10"),
+                ]
+            })
+            .collect();
+        hidden.extend(
+            general_sessions
+                .iter()
+                .chain([&"a-chat".to_owned()])
+                .map(|session| format!("/api/sessions/{session}")),
+        );
+        for path in hidden {
+            let (status, body) = env
+                .unsigned(
+                    &format!("{who} opens {path}"),
+                    Method::GET,
+                    &path,
+                    &[bearer(&token)],
+                    None,
+                )
+                .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{who} {path}: {body}");
+        }
+    }
+
+    // A Project-bound caller reads its Project's; Main in a Project also general ones.
     let project_agent = env.token(agent("specialist", "a-chat", Some("p-a")));
-    for (who, token) in [
-        ("Project agent", &project_agent),
-        ("Project Main", &project_main),
+    let background_project = env.token(agent("main", "project-main-p-a", Some("p-a")));
+    for (who, token, general) in [
+        ("Project agent", &project_agent, false),
+        (
+            "Project request of a background session",
+            &background_project,
+            false,
+        ),
+        ("Project Main", &project_main, true),
     ] {
         let (status, listed) = env
             .unsigned(
@@ -1388,45 +1558,68 @@ async fn only_main_starts_a_turn_and_a_project_bound_caller_reads_only_its_runs(
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{listed}");
-        assert_eq!(run_ids(&listed), ["run-a"], "{who}: {listed}");
-        for hidden in ["run-b", "run-general"] {
-            for path in [
-                format!("/api/runs/{hidden}"),
-                format!("/api/runs/{hidden}/wait?timeoutMs=10"),
-            ] {
-                let (status, body) = env
-                    .unsigned(
-                        &format!("{who} reads another's run"),
-                        Method::GET,
-                        &path,
-                        &[bearer(token)],
-                        None,
-                    )
-                    .await;
-                assert_eq!(status, StatusCode::NOT_FOUND, "{who} {path}: {body}");
-            }
-        }
-        for path in ["/api/runs/run-a", "/api/runs/run-a/wait?timeoutMs=10"] {
+        let ids = run_ids(&listed);
+        assert!(ids.contains(&"run-a".to_owned()), "{who}: {listed}");
+        assert!(!ids.contains(&"run-b".to_owned()), "{who}: {listed}");
+        assert_eq!(
+            ids.contains(&"run-general".to_owned()),
+            general,
+            "{who}: {listed}"
+        );
+        let (status, listed) = env
+            .unsigned(
+                &format!("{who} lists sessions"),
+                Method::GET,
+                "/api/sessions",
+                &[bearer(token)],
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{listed}");
+        let sessions: Vec<&str> = listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["id"].as_str())
+            .collect();
+        assert!(sessions.contains(&"a-chat"), "{who}: {sessions:?}");
+        assert!(!sessions.contains(&"b-chat"), "{who}: {sessions:?}");
+        assert_eq!(
+            sessions.contains(&side.as_str()),
+            general,
+            "{who}: {sessions:?}"
+        );
+        let mut checks = vec![
+            ("/api/runs/run-b".to_owned(), false),
+            ("/api/runs/run-b/wait?timeoutMs=10".to_owned(), false),
+            ("/api/sessions/b-chat".to_owned(), false),
+            ("/api/runs/run-a".to_owned(), true),
+            ("/api/runs/run-a/wait?timeoutMs=10".to_owned(), true),
+            ("/api/sessions/a-chat".to_owned(), true),
+            ("/api/runs/run-general".to_owned(), general),
+            (format!("/api/sessions/{side}"), general),
+        ];
+        checks.push(("/api/sessions/desktop".to_owned(), general));
+        for (path, readable) in checks {
             let (status, body) = env
                 .unsigned(
-                    &format!("{who} reads its Project's run"),
+                    &format!("{who} opens {path}"),
                     Method::GET,
-                    path,
+                    &path,
                     &[bearer(token)],
                     None,
                 )
                 .await;
-            assert_eq!(status, StatusCode::OK, "{who} {path}: {body}");
+            let expected = if readable {
+                StatusCode::OK
+            } else {
+                StatusCode::NOT_FOUND
+            };
+            assert_eq!(status, expected, "{who} {path}: {body}");
         }
     }
-    // Main, an agent outside a Project (which sees every general session) and the operator see
-    // every run.
-    let teammate = env.token(agent("specialist", "inbox-specialist@desktop", None));
-    for (who, token) in [
-        ("Main", Some(&main)),
-        ("teammate", Some(&teammate)),
-        ("operator", None),
-    ] {
+    // Main outside a Project and the operator see every run.
+    for (who, token) in [("Main", Some(&main)), ("operator", None)] {
         let headers: Vec<_> = token.map(bearer).into_iter().collect();
         let listed = match token {
             Some(_) => {
@@ -1463,6 +1656,182 @@ async fn only_main_starts_a_turn_and_a_project_bound_caller_reads_only_its_runs(
         }
     }
     support::server::write_artifact("caller_token_run_scope.json", &json!(env.evidence));
+}
+
+/// The shell of a real background session (started as the UI does, run by the background-session
+/// runner) carries a token that is not Main's (ADR 0013, 0064): a Main route, `run start`, an
+/// inbox message and a catalog write are refused, the operator's general sessions stay hidden, and
+/// its reads (machine status, its own recall) still work.
+#[tokio::test]
+async fn a_real_background_session_s_shell_only_reads_and_is_never_main() {
+    let home = tempfile::tempdir().unwrap();
+    let env = Env::start(home.path()).await;
+    let out = tempfile::tempdir().unwrap();
+    let calls: [(&str, &str, &str, Option<Value>); 8] = [
+        (
+            "catalog_read",
+            "POST",
+            "/api/commands/v1/invoke",
+            Some(json!({
+                "protocolVersion": 1,
+                "commandId": "system.status",
+                "contractVersion": 1,
+                "requestId": "background-read-1",
+                "arguments": {},
+            })),
+        ),
+        ("config", "GET", "/api/config", None),
+        ("skills", "GET", "/api/skills", None),
+        (
+            "run_start",
+            "POST",
+            "/api/runs",
+            Some(json!({"message": "Ship it", "conversationId": "desktop"})),
+        ),
+        (
+            "inbox",
+            "POST",
+            "/api/agent-tools/inbox",
+            Some(json!({"args": {"action": "send", "to": "main", "message": "hi"}})),
+        ),
+        (
+            "catalog_write",
+            "POST",
+            "/api/commands/v1/invoke",
+            Some(json!({
+                "protocolVersion": 1,
+                "commandId": "files.write",
+                "contractVersion": 1,
+                "requestId": "background-write-1",
+                "arguments": {"path": "x.txt", "content": "x"},
+            })),
+        ),
+        ("sessions", "GET", "/api/sessions", None),
+        (
+            "recall",
+            "POST",
+            "/api/agent-tools/history",
+            Some(json!({"args": {"action": "search", "query": "anything"}})),
+        ),
+    ];
+    let mut script = Vec::new();
+    for (name, method, path, body) in &calls {
+        let data = match body {
+            Some(body) => {
+                let file = out.path().join(format!("{name}.request"));
+                std::fs::write(&file, body.to_string()).unwrap();
+                format!(
+                    "-H 'content-type: application/json' --data-binary @{}",
+                    file.display()
+                )
+            }
+            None => String::new(),
+        };
+        script.push(format!(
+            "curl -sS -X {method} -H \"x-rushdino-caller-token: $RUSHDINO_CALLER_TOKEN\" {data} \
+             -o {dir}/{name}.json -w '%{{http_code}}' {base}{path} > {dir}/{name}.status",
+            dir = out.path().display(),
+            base = env.api.base,
+        ));
+    }
+    let steps = json!({"steps": [[{"tool": "bash", "args": {"command": script.join("; ")}}]]});
+    let (status, run) = env
+        .api
+        .call(
+            Method::POST,
+            "/api/background-runs",
+            Some(
+                json!({"message": steps.to_string(), "title": "Review", "kind": "machine_review"}),
+            ),
+        )
+        .await;
+    assert!(status.is_success(), "{run}");
+    let id = run["id"].as_str().expect("run id");
+    // Without the fence the risk check asks about the command; the operator allows it.
+    let mut done = Value::Null;
+    for _ in 0..600 {
+        let pending = env.api.get("/api/input-requests").await;
+        for card in pending["items"].as_array().into_iter().flatten() {
+            let (status, answered) = env
+                .api
+                .call(
+                    Method::POST,
+                    &format!(
+                        "/api/input-requests/{}",
+                        card["requestId"].as_str().expect("request id")
+                    ),
+                    Some(json!({"status": "submitted", "values": {"decision": "allow"}})),
+                )
+                .await;
+            assert!(status.is_success(), "{answered}");
+        }
+        done = env
+            .api
+            .get(&format!(
+                "/api/runs/{id}/wait?timeoutMs=200&requireTerminal=true"
+            ))
+            .await;
+        if matches!(
+            done["state"].as_str(),
+            Some("completed" | "failed" | "aborted")
+        ) {
+            break;
+        }
+    }
+    assert_eq!(done["state"], "completed", "{done}");
+    let answer = |name: &str| {
+        let status = std::fs::read_to_string(out.path().join(format!("{name}.status")))
+            .unwrap_or_else(|_| panic!("the shell made the {name} call"));
+        let body = std::fs::read_to_string(out.path().join(format!("{name}.json"))).unwrap();
+        let body: Value = serde_json::from_str(&body).unwrap_or(Value::String(body));
+        (status.trim().parse::<u16>().unwrap(), body)
+    };
+    let mut evidence = json!({});
+    for (name, ..) in &calls {
+        evidence[name] = json!(answer(name));
+    }
+    support::server::write_artifact("caller_token_background_session.json", &evidence);
+
+    // Negative first: nothing Main's, nothing that writes.
+    for name in ["config", "skills"] {
+        let (status, body) = answer(name);
+        assert_eq!(
+            (status, &body["error"]),
+            (403, &json!("operator_only")),
+            "{name}"
+        );
+    }
+    let (status, body) = answer("run_start");
+    assert_eq!(
+        (status, &body["error"]),
+        (403, &json!("read_only")),
+        "{body}"
+    );
+    let (status, body) = answer("inbox");
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["code"], "read_only", "{body}");
+    // The catalog hides a command whose capability a background session does not hold.
+    let (status, body) = answer("catalog_write");
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (404, &json!("unknown_command")),
+        "{body}"
+    );
+    let desktop_runs: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id='desktop' OR session_id='desktop'",
+    )
+    .fetch_one(env.state.pool().as_ref())
+    .await
+    .unwrap();
+    assert_eq!(desktop_runs, 0, "the background session started a turn");
+
+    // It still reads: no general session is listed (its own neither), and recall answers.
+    let (status, body) = answer("sessions");
+    assert_eq!((status, &body["items"]), (200, &json!([])), "{body}");
+    let (status, body) = answer("recall");
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = answer("catalog_read");
+    assert_eq!((status, &body["error"]), (200, &Value::Null), "{body}");
 }
 
 /// An agent may pull the kill switch (safety) but never release it (ADR 0063).

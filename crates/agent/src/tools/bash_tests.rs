@@ -59,6 +59,7 @@ async fn shell_exec_forwards_request_to_broker() {
             conversation_id: Some("conv-1".to_owned()),
             run_id: Some("run-1".to_owned()),
             delegation_depth: 0,
+            turn: crate::caller::Turn::Agent,
             workspace_override: None,
             root_run_id: None,
             root_chat: None,

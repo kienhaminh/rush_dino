@@ -1,6 +1,6 @@
 //! What the `rushdino` CLI runs on an agent's behalf: recall, Knowledge search, the inbox and
 //! images.
-use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
+use rushdino_common::{error::RefusalKind, models::DESKTOP_CONVERSATION_ID, AppError, Result};
 use serde_json::Value;
 
 use crate::{
@@ -31,9 +31,18 @@ impl AgentEngine {
                 "kind must be history, memory, knowledge or inbox, not {kind}"
             )));
         }
+        // A background session only reads; the inbox sends and takes messages.
+        if kind == "inbox" && caller.as_ref().is_some_and(Caller::reads_only) {
+            return Err(AppError::Refused {
+                kind: RefusalKind::Forbidden,
+                code: crate::caller::READ_ONLY,
+                message: "a background session only reads; it has no inbox".into(),
+            });
+        }
         let caller = caller.unwrap_or_else(|| Caller {
             actor: "main".to_owned(),
             conversation: Some(DESKTOP_CONVERSATION_ID.to_owned()),
+            turn: crate::caller::Turn::Main,
             ..Caller::default()
         });
         let scope = match (&caller.project, project) {

@@ -35,6 +35,17 @@ pub fn access(method: &axum::http::Method, path: &str) -> Access {
         .map_or(Access::Operator, |route| route.access)
 }
 
+/// Agent routes that only read although they are not `GET`: their domain functions narrow a
+/// background session to reads (the catalog to read capabilities, recall without the inbox).
+const READING_POSTS: [&str; 2] = ["/api/commands/v1/invoke", "/api/agent-tools/:kind"];
+
+/// Whether `method` on the matched `path` only reads, which is all a background session may do
+/// (ADR 0013).
+pub fn reads(method: &axum::http::Method, path: &str) -> bool {
+    *method == axum::http::Method::GET
+        || (*method == axum::http::Method::POST && READING_POSTS.contains(&path))
+}
+
 /// A route is the operator's unless its line says `Main` or `Agent` before the purpose.
 macro_rules! api_routes {
     (@access) => { Access::Operator };

@@ -161,6 +161,7 @@ impl Tool for DelegateToAgentTool {
             conversation_id: None,
             run_id: None,
             delegation_depth: 0,
+            turn: crate::caller::Turn::Agent,
             workspace_override: None,
             root_run_id: None,
             root_chat: None,
@@ -510,6 +511,7 @@ impl Tool for DelegateToAgentTool {
                 Some(child_run_id.clone())
             },
             delegation_depth: current_depth + 1,
+            turn: crate::caller::Turn::Agent,
             workspace_override: Some(agent_workspace),
             root_run_id: parent_ctx.run_id.clone().or(parent_ctx.root_run_id.clone()),
             root_chat: parent_ctx.root_chat.clone().or_else(|| {
@@ -833,6 +835,7 @@ mod tests {
             session_id: None,
             conversation_id: None,
             delegation_depth: MAX_DELEGATION_DEPTH,
+            turn: crate::caller::Turn::Agent,
             run_id: None,
             workspace_override: None,
             root_run_id: None,

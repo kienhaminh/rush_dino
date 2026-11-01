@@ -13,7 +13,7 @@ The global chat for deliberate user messages; routes requests across Projects, s
 _Avoid_: Director, CEO, orchestrator
 
 **Background session**:
-A separate conversation for a UI action, preserving Main's draft, selection, transcript and queue. Receives its result once and takes no follow-up. A Project session is a request to Main's Project-scoped session; general sessions use the Operator prompt with an action-specific tool scope.
+A separate conversation for a UI action, preserving Main's draft, selection, transcript and queue. Receives its result once and takes no follow-up. A Project session is a request to Main's Project-scoped session; general sessions use the Operator prompt with an action-specific tool scope. Neither runs as Main: a general session's Caller token only reads, and a Project session's request keeps the agent tier inside its Project (ADR 0013, 0064).
 _Avoid_: Hidden chat, side chat
 
 **Project**:
@@ -121,7 +121,7 @@ _Avoid_: caller header
 An API route marked `Agent` in the route table, which any Caller token may call; every other route is the operator's, or a Main route, and refuses other tokens with `operator_only` (ADR 0063).
 
 **Main route**:
-An API route marked `Main` in the route table: workspace management (Projects, agents, skills, sessions, run abort, Environments, phase guides, config) that only Main's own Caller token may call besides the operator. Main is actor `main` at delegation depth 0 outside an inbox turn; a teammate, delegate, Workflow session or Project agent gets `operator_only`, and Main in a Project stays bound to it (ADR 0064).
+An API route marked `Main` in the route table: workspace management (Projects, agents, skills, sessions, run abort, Environments, phase guides, config) that only Main's own Caller token may call besides the operator. Main is actor `main` at delegation depth 0 in a turn started as Main's in one of the operator's chats (desktop, a general session, a private Telegram chat, or the Project Main session serving one); a teammate, delegate, Workflow session, Project agent, inbox or scheduled turn, or Background session gets `operator_only`, and Main in a Project stays bound to it (ADR 0064).
 
 **Launch token**:
 A one-time secret, valid for two minutes, that `rushdino open` gets from the signed API and puts in the web workspace link (`?launch=`); opening the link spends it and starts a Browser session (ADR 0063).

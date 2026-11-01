@@ -122,6 +122,7 @@ fn context() -> ToolExecutionContext {
         conversation_id: Some("desktop".to_owned()),
         run_id: Some("run-1".to_owned()),
         delegation_depth: 0,
+        turn: rushdino_agent::caller::Turn::Agent,
         workspace_override: Some("/work/app".into()),
         root_run_id: None,
         root_chat: None,

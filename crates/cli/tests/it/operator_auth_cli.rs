@@ -7,10 +7,11 @@
 //! Failure modes this guards (negative cases first):
 //! - an upgraded home stays unauthenticated, or the server starts without writing a secret;
 //! - the CLI cannot sign after the upgrade;
-//! - an agent's CLI reaches an operator route or mints a launch link with its token.
+//! - an agent's CLI reaches an operator route or mints a launch link with its token;
+//! - a background session's CLI reaches a Main command or starts a turn.
 use std::{path::Path, sync::Arc, time::Duration};
 
-use rushdino_agent::caller::Caller;
+use rushdino_agent::caller::{Caller, Turn};
 use rushdino_common::{db, init, AppConfig, CredentialsConfig};
 use serde_json::json;
 
@@ -97,10 +98,51 @@ async fn an_upgraded_home_with_hmac_off_is_signed_and_the_cli_keeps_working() {
         agent_config.stderr
     );
     // Main's own token reads the config and sets a key Main may set, never a security key (ADR 0064).
+    // Negative first: a background session's shell is actor `main` at depth 0 but not Main
+    // (ADR 0013, 0064): Main commands answer `operator_only`, `run start` `read_only`.
+    let background_token = state.runtime.caller_tokens().issue(
+        Caller {
+            actor: "main".into(),
+            conversation: Some("bg-review".into()),
+            turn: Turn::Background,
+            ..Default::default()
+        },
+        Duration::from_secs(600),
+    );
+    let as_background = [("RUSHDINO_CALLER_TOKEN", background_token.secret())];
+    let background_config = cli_env(home, &as_background, &["config", "get", "log_level"]).await;
+    assert_ne!(background_config.code, 0, "{}", background_config.stdout);
+    assert!(
+        background_config.stderr.contains("operator_only"),
+        "{}",
+        background_config.stderr
+    );
+    let background_start = cli_env(
+        home,
+        &as_background,
+        &["run", "start", "--message", "Ship it", "--json"],
+    )
+    .await;
+    assert_ne!(background_start.code, 0, "{}", background_start.stdout);
+    assert!(
+        format!("{}{}", background_start.stdout, background_start.stderr).contains("read_only"),
+        "{} {}",
+        background_start.stdout,
+        background_start.stderr
+    );
+    let background_status =
+        cli_env(home, &as_background, &["kill-switch", "status", "--json"]).await;
+    assert_eq!(
+        background_status.code, 0,
+        "a background session still reads: {}",
+        background_status.stderr
+    );
+
     let main_token = state.runtime.caller_tokens().issue(
         Caller {
             actor: "main".into(),
             conversation: Some("desktop".into()),
+            turn: Turn::Main,
             ..Default::default()
         },
         Duration::from_secs(600),

@@ -19,6 +19,7 @@ fn context(actor: &str) -> ToolExecutionContext {
         conversation_id: None,
         run_id: None,
         delegation_depth: 0,
+        turn: rushdino_agent::caller::Turn::Agent,
         workspace_override: None,
         root_run_id: None,
         root_chat: None,

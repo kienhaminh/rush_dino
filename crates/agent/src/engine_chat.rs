@@ -74,6 +74,7 @@ impl crate::engine::AgentEngine {
             conversation_id: Some(conversation_id.to_owned()),
             run_id: None,
             delegation_depth: 0,
+            turn: crate::caller::Turn::Agent,
             workspace_override: None,
             root_run_id: None,
             root_chat: None,

@@ -14,7 +14,7 @@ use rushdino_providers::{types::ChatResponse, Provider};
 use uuid::Uuid;
 
 use crate::{
-    caller::{self, Caller},
+    caller::{self, Caller, Turn},
     conversation_completion::{TranscriptPolicy, TurnCompletion},
     engine::{AgentConfig, AssistantRunJob, AssistantRunOverrides, WsStreamEvent},
     engine_bootstrap::{title_from, user_message},
@@ -123,6 +123,7 @@ struct PreparedTurn {
     epoch_id: Option<String>,
     is_telegram_group: bool,
     background: Option<crate::background_scope::BackgroundKind>,
+    turn: Turn,
 }
 
 impl crate::engine::AgentEngine {
@@ -403,16 +404,14 @@ impl crate::engine::AgentEngine {
         }
     }
 
-    /// The runs `filter` wants that `caller` sees: a Project-bound caller sees only its
-    /// Project's, as `ensure_sees_run` decides for one run.
+    /// The runs `filter` wants of the sessions `caller` reads (`caller::SessionReach`), as
+    /// `ensure_sees_run` decides for one run.
     pub async fn list_runs(
         &self,
         mut filter: RunListFilter,
         caller: Option<&Caller>,
     ) -> Result<Vec<RunSnapshot>> {
-        if let Some(own) = caller.and_then(|caller| caller.project.clone()) {
-            filter.project = Some(own);
-        }
+        filter.reach = Some(caller::SessionReach::of(caller));
         self.runtime.list_runs(filter).await
     }
 
@@ -696,6 +695,7 @@ impl crate::engine::AgentEngine {
             epoch_id,
             is_telegram_group,
             background,
+            turn,
         } = match prepared {
             Ok(prepared) => prepared,
             Err(err) => {
@@ -732,6 +732,7 @@ impl crate::engine::AgentEngine {
             conversation_id: Some(conversation_id.to_owned()),
             run_id: Some(run_id.clone()),
             delegation_depth: 0,
+            turn,
             workspace_override: None,
             root_run_id: None,
             root_chat: None,
@@ -974,6 +975,14 @@ impl crate::engine::AgentEngine {
             push_system_layer(&mut system_message, prompt);
         }
         messages.insert(0, system_message);
+        // Main only in the operator's own chats: a background session only reads, and a
+        // Telegram group is other people's (ADR 0064, 0013).
+        let turn = match source.as_deref() {
+            _ if background.is_some() => Turn::Background,
+            Some("background") => Turn::Background,
+            Some(_) if !is_telegram_group => Turn::Main,
+            _ => Turn::Agent,
+        };
 
         let internal: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM project_result_synthesis WHERE synthesis_run_id=?)",
@@ -1006,6 +1015,7 @@ impl crate::engine::AgentEngine {
                 epoch_id,
                 is_telegram_group,
                 background,
+                turn,
             });
         }
 
@@ -1070,6 +1080,7 @@ impl crate::engine::AgentEngine {
             epoch_id,
             is_telegram_group,
             background,
+            turn,
         })
     }
 }

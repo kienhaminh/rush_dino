@@ -71,7 +71,7 @@ impl SessionFilter {
             (Some(wanted), false) => project == Some(wanted.as_str()),
             (None, false) => true,
         };
-        wanted && caller::sees(caller, project)
+        wanted && caller::sees_session(caller, project)
     }
 }
 
@@ -151,7 +151,7 @@ impl crate::engine::AgentEngine {
         pending_epoch: bool,
     ) -> Result<SessionDetail> {
         let session = self.session_summary(id).await?;
-        if !caller::sees(caller, session.project_id.as_deref()) {
+        if !caller::sees_session(caller, session.project_id.as_deref()) {
             return Err(AppError::NotFound("session not found".into()));
         }
         let messages = self.get_conversation_messages(id).await?;
@@ -172,7 +172,7 @@ impl crate::engine::AgentEngine {
     ) -> Result<SessionSummary> {
         if caller.is_some() {
             let project = self.get_session_record(id).await?.conversation.project_id;
-            caller::ensure_sees(caller, project.as_deref(), "session")?;
+            caller::ensure_sees_session(caller, project.as_deref(), "session")?;
         }
         self.reset_session(id).await?;
         self.session_summary(id).await
@@ -187,18 +187,16 @@ impl crate::engine::AgentEngine {
     ) -> Result<Vec<RunSnapshot>> {
         if caller.is_some() {
             let project = self.get_session_record(id).await?.conversation.project_id;
-            caller::ensure_sees(caller, project.as_deref(), "session")?;
+            caller::ensure_sees_session(caller, project.as_deref(), "session")?;
         }
         self.list_session_runs(id, limit).await
     }
 
-    /// Hides a run `caller` may not see, as not found: a Project-bound caller sees only the runs
-    /// of a session in its Project.
+    /// Hides a run `caller` may not see, as not found: a run is read with its session
+    /// (`caller::SessionReach`), the run's conversation or, when that is not stored, its session.
     pub async fn ensure_sees_run(&self, run_id: &str, caller: Option<&Caller>) -> Result<()> {
-        if caller
-            .and_then(|caller| caller.project.as_deref())
-            .is_none()
-        {
+        let reach = caller::SessionReach::of(caller);
+        if reach.all {
             return Ok(());
         }
         let run = self.get_run(run_id).await?;
@@ -209,9 +207,10 @@ impl crate::engine::AgentEngine {
                 break;
             }
         }
-        match project {
-            Some(project) => caller::ensure_sees(caller, Some(&project), "run"),
-            None => Err(AppError::NotFound("run not found".into())),
+        if reach.admits(project.as_deref()) {
+            Ok(())
+        } else {
+            Err(AppError::NotFound("run not found".into()))
         }
     }
 

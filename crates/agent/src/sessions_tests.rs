@@ -29,18 +29,31 @@ fn a_filter_lists_one_project_or_only_general_sessions() {
 }
 
 #[test]
-fn an_agent_in_a_project_lists_only_its_project_and_general_sessions() {
+fn an_agent_lists_only_its_project_s_sessions_and_main_in_a_project_also_general_ones() {
     let inside = agent_in(Some("p1"));
+    let outside = agent_in(None);
     let all = SessionFilter::default();
-    assert!(all.admits(Some("p1"), Some(&inside)));
-    assert!(all.admits(None, Some(&inside)));
+    // Negative first: an agent other than Main never lists a general session.
+    assert!(!all.admits(None, Some(&inside)));
     assert!(!all.admits(Some("p2"), Some(&inside)));
+    assert!(!all.admits(None, Some(&outside)));
+    assert!(!all.admits(Some("p2"), Some(&outside)));
     let other = SessionFilter {
         project: Some("p2".into()),
         global: false,
     };
     assert!(!other.admits(Some("p2"), Some(&inside)));
-    assert!(all.admits(Some("p2"), Some(&agent_in(None))));
+    assert!(all.admits(Some("p1"), Some(&inside)));
+
+    let main_in = |project: Option<&str>| Caller {
+        actor: crate::caller::MAIN.into(),
+        project: project.map(str::to_owned),
+        turn: crate::caller::Turn::Main,
+        ..Default::default()
+    };
+    assert!(all.admits(None, Some(&main_in(Some("p1")))));
+    assert!(!all.admits(Some("p2"), Some(&main_in(Some("p1")))));
+    assert!(all.admits(Some("p2"), Some(&main_in(None))));
 }
 
 #[test]
