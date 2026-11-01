@@ -28,7 +28,7 @@
 
 ## Dead-code analysis
 
-- `python3 scripts/deadcode.py --build` finds unused dependencies, unreferenced public items, uncompiled Rust files, and unmentioned scripts. It requires `cargo-machete`, installable with `cargo install --locked cargo-machete`.
+- `python3 scripts/deadcode.py --build` finds unused dependencies, unreferenced public items, uncompiled Rust files (a `mod` declared behind a cfg, such as another OS or a feature, counts as compiled), and unmentioned scripts. It requires `cargo-machete`, installable with `cargo install --locked cargo-machete`.
 - Before removing findings, run `--full` for per-symbol Rust references and Swift analysis with periphery 3.8.0. Set `RUST_ANALYZER="rustup run 1.98.0 rust-analyzer"`; older versions miss method calls. Let the compiler confirm Rust removals, and record kept findings with reasons in `.config/deadcode.toml`.
 
 ## Focused development tools
