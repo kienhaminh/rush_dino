@@ -69,6 +69,9 @@ impl RuntimeState {
             initial_config.data_dir.join("background-processes"),
         );
         background_processes.watch_kill_switch(orchestration.safety.kill_switch.subscribe());
+        runtime
+            .caller_tokens()
+            .watch_kill_switch(orchestration.safety.kill_switch.subscribe());
         Self {
             background_processes,
             refresh_lock: tokio::sync::Mutex::new(()),
@@ -144,6 +147,11 @@ impl RuntimeState {
         &self,
     ) -> &Arc<rushdino_agent::background_processes::BackgroundProcesses> {
         &self.background_processes
+    }
+
+    /// The caller tokens agents' shells and background processes hold (ADR 0061).
+    pub fn caller_tokens(&self) -> &Arc<rushdino_agent::caller_tokens::CallerTokens> {
+        self.runtime.caller_tokens()
     }
 
     pub(crate) fn system_broker(&self) -> SharedSystemBroker {

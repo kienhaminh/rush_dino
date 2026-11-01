@@ -54,11 +54,35 @@ pub mod trial_results;
 pub mod trials;
 pub mod version;
 
-/// The agent a `rushdino` CLI call comes from, read from its caller header (ADR 0045); none for
-/// the operator or a malformed header.
-pub(crate) fn caller(headers: &axum::http::HeaderMap) -> Option<rushdino_agent::caller::Caller> {
-    headers
-        .get(rushdino_agent::caller::CALLER_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(rushdino_agent::caller::Caller::decode)
+/// The agent a request comes from: the Caller its caller token was issued for (ADR 0061),
+/// resolved by the auth middleware; none for the operator. Nothing the request says about itself
+/// names an agent.
+#[derive(Debug, Clone, Default)]
+pub struct RequestCaller(Option<rushdino_agent::caller::Caller>);
+
+/// Set by the auth middleware on a request whose caller token resolved.
+#[derive(Debug, Clone)]
+pub struct AuthenticatedCaller(pub rushdino_agent::caller::Caller);
+
+impl RequestCaller {
+    pub fn caller(&self) -> Option<rushdino_agent::caller::Caller> {
+        self.0.clone()
+    }
+}
+
+#[axum::async_trait]
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for RequestCaller {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Self(
+            parts
+                .extensions
+                .get::<AuthenticatedCaller>()
+                .map(|caller| caller.0.clone()),
+        ))
+    }
 }

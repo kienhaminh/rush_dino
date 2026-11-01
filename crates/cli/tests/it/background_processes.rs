@@ -8,8 +8,12 @@
 //! - `logs` ignores `--tail` or `--grep`, or loses stderr;
 //! - an agent sees or stops a process it did not start;
 //! - an agent's process skips the risk check, or runs one the user denied;
-//! - an agent's process lacks `RUSHDINO_CALLER`, so its own CLI calls are not attributed;
-//! - the kill switch leaves processes running or still admits new agent starts;
+//! - an agent's process lacks its own caller token, so its CLI calls fail, or the token shows in
+//!   its logs;
+//! - an agent's shell without a token (or with one the server did not issue) acts as the operator
+//!   when it cannot read the operator's secret (ADR 0061);
+//! - the kill switch leaves processes running, leaves caller tokens working or still admits new
+//!   agent starts;
 //! - a stop leaves the process running.
 use std::{
     path::Path,
@@ -48,15 +52,22 @@ impl Call {
     }
 }
 
-async fn rushdino(home: &Path, args: &[&str], caller: Option<&str>) -> Call {
+/// An agent's shell: its name for the transcript, and the caller token the server issued it.
+struct Shell {
+    name: &'static str,
+    token: String,
+}
+
+async fn rushdino(home: &Path, args: &[&str], token: Option<&str>) -> Call {
     let home = home.to_path_buf();
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-    let caller = caller.map(str::to_owned);
+    let token = token.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rushdino"));
+        command.env_remove(rushdino_agent::caller_tokens::CALLER_TOKEN_ENV);
         command.env_remove("RUSHDINO_CALLER");
-        if let Some(caller) = caller {
-            command.env("RUSHDINO_CALLER", caller);
+        if let Some(token) = token {
+            command.env(rushdino_agent::caller_tokens::CALLER_TOKEN_ENV, token);
         }
         let output = command
             .env("RUSHDINO_HOME", &home)
@@ -187,22 +198,41 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
     let work = home.join("work");
     std::fs::create_dir_all(&work).expect("work folder");
     let work = work.to_str().expect("utf-8 path");
-    let bronto = json!({ "actor": "bronto", "conversation": "desktop" }).to_string();
-    let raptor = json!({ "actor": "raptor", "conversation": "desktop" }).to_string();
+    // The tokens the server issues an agent's `bash` command, held for the whole test.
+    let issue = |actor: &str| {
+        state.runtime.caller_tokens().issue(
+            rushdino_agent::caller::Caller {
+                actor: actor.to_owned(),
+                conversation: Some("desktop".to_owned()),
+                ..Default::default()
+            },
+            Duration::from_secs(600),
+        )
+    };
+    let bronto_token = issue("bronto");
+    let raptor_token = issue("raptor");
+    let bronto = Shell {
+        name: "bronto",
+        token: bronto_token.secret().to_owned(),
+    };
+    let raptor = Shell {
+        name: "raptor",
+        token: raptor_token.secret().to_owned(),
+    };
     let mut transcript = Vec::new();
     macro_rules! call {
         ($args:expr) => {
-            call!($args, None::<&str>)
+            call!($args, None::<&Shell>)
         };
-        ($args:expr, $caller:expr) => {{
+        ($args:expr, $shell:expr) => {{
             let args: &[&str] = $args;
-            let caller: Option<&str> = $caller;
-            let call = rushdino(home, args, caller).await;
+            let shell: Option<&Shell> = $shell;
+            let call = rushdino(home, args, shell.map(|shell| shell.token.as_str())).await;
             transcript.push(json!({
                 "args": args,
-                "caller": caller,
+                "caller": shell.map(|shell| shell.name),
                 "exit": call.code,
-                "stdout": call.stdout,
+                "stdout": call.stdout.replace(bronto_token.secret(), "[bronto token]"),
                 "stderr": call.stderr,
             }));
             call
@@ -265,23 +295,23 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
     assert_eq!(status["state"], "running");
 
     // An agent does not see or stop the operator's process.
-    let unseen = call!(&["process", "list", "--json"], Some(bronto.as_str())).json();
+    let unseen = call!(&["process", "list", "--json"], Some(&bronto)).json();
     assert_eq!(unseen["items"], json!([]), "{unseen}");
-    let refused = call!(&["process", "stop", "web"], Some(bronto.as_str()));
+    let refused = call!(&["process", "stop", "web"], Some(&bronto));
     assert_ne!(refused.code, 0, "an agent stopped the operator's process");
 
-    // An agent's start passes its bash's risk check and carries its caller.
+    // An agent's start passes its bash's risk check, and the process gets a caller token of its
+    // own: its CLI calls work as the agent, and its logs never show the token.
+    let probe = format!(
+        "echo \"token=$RUSHDINO_CALLER_TOKEN\"; \
+         if RUSHDINO_HOME='{home}' '{bin}' process list --json >/dev/null; \
+         then echo own-token-ok; else echo own-token-refused; fi; echo agent-ready; sleep 30",
+        home = home.display(),
+        bin = env!("CARGO_BIN_EXE_rushdino"),
+    );
     let agent_started = call!(
-        &[
-            "process",
-            "start",
-            "--name",
-            "probe",
-            "--json",
-            "--",
-            r#"echo "caller=$RUSHDINO_CALLER"; echo agent-ready; sleep 30"#,
-        ],
-        Some(bronto.as_str())
+        &["process", "start", "--name", "probe", "--json", "--", &probe],
+        Some(&bronto)
     );
     assert_eq!(agent_started.code, 0, "{}", agent_started.stderr);
     let agent_started = agent_started.json();
@@ -296,21 +326,23 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
             "--timeout",
             "10"
         ],
-        Some(bronto.as_str())
+        Some(&bronto)
     );
     assert_eq!(agent_ready.code, 0, "{}", agent_ready.stdout);
-    let caller_line = call!(
-        &["process", "logs", "probe", "--grep", "^caller=", "--json"],
-        Some(bronto.as_str())
-    )
-    .json();
+    let probe_logs = call!(&["process", "logs", "probe", "--json"], Some(&bronto)).json();
+    let texts: Vec<&str> = probe_logs["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|line| line["text"].as_str())
+        .collect();
     assert!(
-        caller_line["lines"][0]["text"]
-            .as_str()
-            .is_some_and(|text| text.contains(r#""actor":"bronto""#)),
-        "{caller_line}"
+        texts.contains(&"token=[REDACTED:caller_token]"),
+        "{probe_logs}"
     );
-    let hidden = call!(&["process", "logs", "probe"], Some(raptor.as_str()));
+    assert!(texts.contains(&"own-token-ok"), "{probe_logs}");
+    assert!(!probe_logs.to_string().contains("rdct_"), "{probe_logs}");
+    let hidden = call!(&["process", "logs", "probe"], Some(&raptor));
     assert_ne!(hidden.code, 0, "another agent read bronto's process");
 
     let denied = call!(
@@ -320,7 +352,7 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
             "--",
             "rm -rf ~/rushdino-background-test-nothing"
         ],
-        Some(bronto.as_str())
+        Some(&bronto)
     );
     assert_ne!(denied.code, 0, "a denied command started");
     assert!(
@@ -329,7 +361,7 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
         denied.stdout,
         denied.stderr
     );
-    let mine = call!(&["process", "list", "--json"], Some(bronto.as_str())).json();
+    let mine = call!(&["process", "list", "--json"], Some(&bronto)).json();
     assert_eq!(mine["items"].as_array().unwrap().len(), 1, "{mine}");
     let all = call!(&["process", "list", "--json"]).json();
     assert_eq!(all["items"].as_array().unwrap().len(), 2, "{all}");
@@ -365,19 +397,21 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
         failed.stdout
     );
 
-    // The kill switch stops every process and refuses new agent starts.
+    // The kill switch stops every process, revokes every caller token and refuses new agent
+    // starts.
     let engaged = call!(&["kill-switch", "engage"]);
     assert_eq!(engaged.code, 0, "{}", engaged.stderr);
-    let stopped = call!(
-        &["process", "wait", "probe", "--timeout", "15", "--json"],
-        Some(bronto.as_str())
-    )
-    .json();
+    let stopped = call!(&["process", "wait", "probe", "--timeout", "15", "--json"]).json();
     assert_eq!(stopped["process"]["stopReason"], "kill_switch", "{stopped}");
-    let halted = call!(
-        &["process", "start", "--", "echo hi"],
-        Some(bronto.as_str())
-    );
+    let revoked = call!(&["process", "list", "--json"], Some(&bronto));
+    assert_ne!(revoked.code, 0, "a token outlived the kill switch");
+    assert!(revoked.stderr.contains("401"), "{}", revoked.stderr);
+    let after_token = issue("bronto");
+    let bronto_after = Shell {
+        name: "bronto (new bash)",
+        token: after_token.secret().to_owned(),
+    };
+    let halted = call!(&["process", "start", "--", "echo hi"], Some(&bronto_after));
     assert_ne!(
         halted.code, 0,
         "an agent started a process while the kill switch was engaged"
@@ -399,6 +433,36 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
     for pid in [pid, again_pid] {
         assert!(!alive(pid), "process {pid} still runs");
     }
+
+    // A shell that drops its token and cannot read the operator's secret (as inside the macOS
+    // fence) cannot sign, and a token the server never issued is refused: neither is the operator.
+    let sealed = home.join("sealed-home");
+    std::fs::create_dir_all(&sealed).expect("sealed home");
+    std::fs::copy(home.join("config.toml"), sealed.join("config.toml")).expect("copy config");
+    let unsigned = rushdino(&sealed, &["process", "list", "--json"], None).await;
+    assert_ne!(unsigned.code, 0, "{}", unsigned.stdout);
+    let forged = rushdino(
+        &sealed,
+        &["process", "list", "--json"],
+        Some(&format!("rdct_{}", "0".repeat(64))),
+    )
+    .await;
+    assert_ne!(forged.code, 0, "{}", forged.stdout);
+    assert!(forged.stderr.contains("401"), "{}", forged.stderr);
+    let sealed_agent = rushdino(
+        &sealed,
+        &["process", "list", "--json"],
+        Some(after_token.secret()),
+    )
+    .await;
+    assert_eq!(sealed_agent.code, 0, "{}", sealed_agent.stderr);
+    transcript.push(json!({
+        "case": "no operator secret",
+        "noToken": unsigned.code,
+        "forgedToken": forged.code,
+        "issuedToken": sealed_agent.code,
+    }));
+    drop((bronto_token, raptor_token, after_token));
 
     cards.abort();
     state.runtime.background_processes().shutdown().await;

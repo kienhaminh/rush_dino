@@ -1,8 +1,7 @@
-//! Who runs a `rushdino` CLI command from an agent's `bash`: the shell carries the agent's run
-//! context in `RUSHDINO_CALLER`, the CLI forwards it as a header, and the server runs the
-//! command as that agent (ADR 0045). It attributes work and narrows it (to the agent's Project,
-//! no Workflow control when delegated, no operator decisions); it grants nothing the signed CLI
-//! could not already do.
+//! Who runs a `rushdino` CLI command from an agent's `bash`: the server issues the shell a caller
+//! token bound to this Caller (ADR 0061), and runs the command as that agent (ADR 0045). It
+//! attributes work and narrows it (to the agent's Project, no Workflow control when delegated, no
+//! operator decisions).
 use rushdino_common::{AppError, Result};
 use serde::{Deserialize, Serialize};
 
@@ -10,11 +9,6 @@ use crate::{
     project_scope::{self, ProjectScope},
     tools::bash::{RootChat, ToolExecutionContext},
 };
-
-/// The environment variable the agent's shell sets.
-pub const CALLER_ENV: &str = "RUSHDINO_CALLER";
-/// The request header the CLI forwards it in.
-pub const CALLER_HEADER: &str = "x-rushdino-caller";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,17 +82,6 @@ impl Caller {
     /// The trace and span the caller's command ran under, when it names both.
     pub fn trace_parent(&self) -> Option<(&str, &str)> {
         Some((self.trace.as_deref()?, self.span.as_deref()?))
-    }
-
-    pub fn encode(&self) -> String {
-        serde_json::to_string(self).expect("caller serializes")
-    }
-
-    /// Reads a forwarded header; anything malformed or without an actor is no caller.
-    pub fn decode(value: &str) -> Option<Self> {
-        serde_json::from_str::<Self>(value)
-            .ok()
-            .filter(|caller| !caller.actor.trim().is_empty())
     }
 
     pub fn scope(&self) -> ProjectScope {
@@ -195,7 +178,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn a_caller_round_trips_through_the_shell_and_back() {
+    async fn a_caller_round_trips_from_the_turn_to_a_tool_context() {
         let context = ToolExecutionContext {
             actor_id: "bronto".into(),
             session_id: Some("s1".into()),
@@ -219,14 +202,10 @@ mod tests {
         )
         .await
         .unwrap();
-        let decoded = Caller::decode(&caller.encode()).unwrap();
-        assert_eq!(decoded, caller);
-        assert_eq!(decoded.project.as_deref(), Some("p1"));
-        let back = decoded.context();
+        assert_eq!(caller.project.as_deref(), Some("p1"));
+        let back = caller.context();
         assert_eq!(back.actor_id, "bronto");
         assert_eq!(back.root_chat.unwrap().conversation_id, "desktop");
-        assert!(Caller::decode(r#"{"actor":" "}"#).is_none());
-        assert!(Caller::decode("not json").is_none());
     }
 
     fn agent(project: Option<&str>, depth: u8) -> Caller {

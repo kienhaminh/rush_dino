@@ -5,7 +5,7 @@ use super::{
 use crate::state::AppState;
 use axum::{
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     Extension, Json,
 };
 use rushdino_agent::caller::{self, Caller};
@@ -115,11 +115,11 @@ fn validate_command_id(id: &str) -> Result<()> {
 pub(crate) async fn list(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Query(query): Query<TaskListQuery>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     let items = state
         .orchestration
         .list_tasks(&owner, caller.as_ref(), query.project_id.as_deref())
@@ -131,11 +131,11 @@ pub(crate) async fn list(
 pub(crate) async fn create(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Json(input): Json<TaskInput>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .orchestration
@@ -149,10 +149,10 @@ pub(crate) async fn get(
     Path(id): Path<String>,
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .orchestration
@@ -166,11 +166,11 @@ pub(crate) async fn update(
     Path(id): Path<String>,
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Json(input): Json<TaskInput>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .orchestration
@@ -184,11 +184,11 @@ pub(crate) async fn command(
     Path(id): Path<String>,
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Json(request): Json<TaskCommand>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .orchestration

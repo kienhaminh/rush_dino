@@ -15,6 +15,18 @@ pub mod spec_flow;
 pub mod tool_llm;
 pub mod two_part_workflow;
 
+/// A caller token for `caller`, issued by the server's registry as it is for that agent's shell
+/// command (ADR 0061); it works until the returned handle drops.
+pub fn caller_token(
+    state: &rushdino_server::AppState,
+    caller: rushdino_agent::caller::Caller,
+) -> rushdino_agent::caller_tokens::CallerToken {
+    state
+        .runtime
+        .caller_tokens()
+        .issue(caller, std::time::Duration::from_secs(600))
+}
+
 /// Polls `probe` until `ready` holds or 5 s pass, returning the last value.
 /// Trace spans are written asynchronously, so span queries need this.
 pub async fn eventually<T, Fut>(mut probe: impl FnMut() -> Fut, ready: impl Fn(&T) -> bool) -> T

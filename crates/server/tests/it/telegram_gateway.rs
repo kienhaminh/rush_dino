@@ -5,7 +5,8 @@
 //! - private messages from users outside the allowlist, group messages, or mismatched sender/chat IDs reach the agent;
 //! - Telegram update replay creates a second run, transcript message, or reply;
 //! - a Telegram reply is sent to the wrong chat or Telegram input mutates the desktop transcript;
-//! - a linked Telegram conversation cannot search desktop history, or desktop cannot search that Telegram conversation;
+//! - the gateway leaves a private chat unlinked, so it cannot search desktop history (the search
+//!   itself runs as Main in a linked chat in `caller_tokens`), or desktop cannot search that chat;
 //! - the bot token appears in an API response;
 //! - a rejected send is lost instead of retried, or disabling/re-enabling the gateway loses pending updates;
 //! - user-input notices are disconnected from the correct Telegram chat;
@@ -461,19 +462,15 @@ async fn wait_for_telegram_conversation(api: &support::signed::Signed) -> (Strin
     .await
 }
 
-/// `rushdino session search` run by Main from its shell in `conversation`.
-async fn history_as(api: &support::signed::Signed, conversation: &str, query: &str) -> Value {
-    let caller = rushdino_agent::caller::Caller {
-        actor: "main".to_owned(),
-        conversation: Some(conversation.to_owned()),
-        ..Default::default()
-    };
+/// `rushdino session search` as Main in the desktop conversation: what the operator's own call
+/// runs as (ADR 0045), the same scope Main's desktop shell gets. The linked Telegram chat's own
+/// search runs with a caller token issued in-process, in `caller_tokens`.
+async fn desktop_history(api: &support::signed::Signed, query: &str) -> Value {
     let (status, result) = api
-        .call_as(
-            &caller.encode(),
+        .call(
             reqwest::Method::POST,
             "/api/agent-tools/history",
-            json!({"args": {"action": "search", "query": query, "limit": 30}}),
+            Some(json!({"args": {"action": "search", "query": query, "limit": 30}})),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{result}");
@@ -650,19 +647,19 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
         "RECALL_DESKTOP_SEED_MARKER",
     ));
     let _ = wait_for_sent_count(&telegram, 2).await;
-    let telegram_to_desktop =
-        history_as(&server.api, &telegram_conversation_id, DESKTOP_MARKER).await;
-    assert!(telegram_to_desktop["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|item| {
-            item["conversationId"] == "desktop"
-                && item["source"] == "desktop"
-                && item["content"]
-                    .as_str()
-                    .is_some_and(|text| text.contains(DESKTOP_MARKER))
-        }));
+    // A caller token lives only inside the server process, so this child-process test cannot
+    // search as Main in the Telegram chat; `caller_tokens` runs that search through the route
+    // with a linked chat. Here: the gateway linked the chat, which is what lets it recall desktop.
+    let pool = support::server::open_db(home.path()).await;
+    let linked: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM telegram_chat_bindings WHERE conversation_id=?)",
+    )
+    .bind(&telegram_conversation_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read chat bindings");
+    pool.close().await;
+    assert!(linked, "the private chat's conversation is not linked");
 
     let desktop_before_telegram_recall = server.api.get("/api/conversations/desktop").await;
     assert_eq!(
@@ -673,7 +670,7 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
         .api
         .turn("desktop", "RECALL_TELEGRAM_SEED_MARKER")
         .await;
-    let desktop_to_telegram = history_as(&server.api, "desktop", TELEGRAM_MARKER).await;
+    let desktop_to_telegram = desktop_history(&server.api, TELEGRAM_MARKER).await;
     assert!(desktop_to_telegram["items"]
         .as_array()
         .unwrap()
@@ -1019,7 +1016,7 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
         "sendAttemptsAfterRateLimit": telegram.send_attempts.load(Ordering::SeqCst),
         "pollRecoveredAfterRateLimit": telegram.failed_polls.load(Ordering::SeqCst) == 1 && telegram.poll_attempts.load(Ordering::SeqCst) >= 2,
         "desktopHistoryUnchangedByTelegram": desktop_after_telegram["messages"] == desktop_before_telegram["messages"],
-        "telegramCanRecallDesktop": telegram_to_desktop["items"].as_array().is_some_and(|items| items.iter().any(|item| item["source"] == "desktop" && item["content"].as_str().is_some_and(|text| text.contains(DESKTOP_MARKER)))),
+        "telegramChatLinked": linked,
         "desktopCanRecallTelegram": desktop_to_telegram["items"].as_array().is_some_and(|items| items.iter().any(|item| item["conversationId"] == telegram_conversation_id && item["source"] == "telegram" && item["content"].as_str().is_some_and(|text| text.contains(TELEGRAM_MARKER)))),
         "desktopTranscriptUnchangedByTelegramRecall": !desktop_after_telegram_recall["messages"].as_array().unwrap().iter().any(|message| message["role"] == "user" && message["content"].as_str() == Some(TELEGRAM_MARKER)),
         "inputRequestNotifiedToTelegramChat": sent[2]["chat_id"] == AUTHORIZED_USER && sent[2]["text"].as_str().is_some_and(|text| text.contains("OPERATOR_INPUT_QUESTION_MARKER")),

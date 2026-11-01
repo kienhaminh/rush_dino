@@ -17,6 +17,7 @@ mod basic_harness;
 mod benchmark_suites;
 mod brain;
 mod bundled_skills;
+mod caller_tokens;
 mod channel_metrics;
 #[cfg(target_os = "macos")]
 mod codex_images;

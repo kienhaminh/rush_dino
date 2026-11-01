@@ -48,7 +48,7 @@ pub struct WaitQuery {
 
 pub async fn create_run(
     State(state): State<AppState>,
-    headers: axum::http::HeaderMap,
+    agent: crate::routes::RequestCaller,
     Json(payload): Json<CreateRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
     let engine = state.engine()?;
@@ -84,7 +84,7 @@ pub async fn create_run(
     if let Some(project) = &project_id {
         // Main handing work to a Project from its own shell relays it: the task is Main's
         // words, not the operator's, and the Project run inherits Main's run.
-        let relayed_by = super::caller(&headers).and_then(|caller| caller.main_relay());
+        let relayed_by = agent.caller().and_then(|caller| caller.main_relay());
         return Ok(Json(
             engine
                 .project_requests

@@ -36,12 +36,13 @@ fn operator(
     }
 }
 
-/// A task credential, or the signed operator narrowed to the agent its caller header names; a
+/// A task credential, or the operator narrowed to the agent its caller token names (ADR 0061); a
 /// failing task credential never falls back to operator authority.
 async fn caller(
     state: &AppState,
     principal: &Option<Extension<AuthenticatedOperator>>,
     headers: &HeaderMap,
+    agent: &crate::routes::RequestCaller,
 ) -> Result<Caller, Response> {
     if let Some(token) = headers.get(TASK_TOKEN_HEADER) {
         let token = token.to_str().unwrap_or_default();
@@ -53,7 +54,7 @@ async fn caller(
     if operator(state, principal).is_none() {
         return Err(unauthenticated());
     }
-    match crate::routes::caller(headers) {
+    match agent.caller() {
         Some(agent) => state
             .commands
             .agent_principal(&agent)
@@ -113,9 +114,10 @@ pub async fn list(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    match caller(&state, &principal, &headers).await {
+    match caller(&state, &principal, &headers, &agent).await {
         Ok(caller) => invoke_get(&state, caller, "catalog.list", query, Map::new()).await,
         Err(response) => response,
     }
@@ -126,10 +128,11 @@ pub async fn describe(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Path(command_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    let caller = match caller(&state, &principal, &headers).await {
+    let caller = match caller(&state, &principal, &headers, &agent).await {
         Ok(caller) => caller,
         Err(response) => return response,
     };
@@ -153,9 +156,10 @@ pub async fn invoke(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     body: Bytes,
 ) -> Response {
-    let caller = match caller(&state, &principal, &headers).await {
+    let caller = match caller(&state, &principal, &headers, &agent).await {
         Ok(caller) => caller,
         Err(response) => return response,
     };
@@ -178,9 +182,10 @@ pub async fn tasks(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     body: Bytes,
 ) -> Response {
-    match caller(&state, &principal, &headers).await {
+    match caller(&state, &principal, &headers, &agent).await {
         Ok(Caller::Operator) => {}
         Ok(_) => {
             return respond(CommandResult::failed(
@@ -235,10 +240,11 @@ pub async fn receipt(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Path(request_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    let caller = match caller(&state, &principal, &headers).await {
+    let caller = match caller(&state, &principal, &headers, &agent).await {
         Ok(caller) => caller,
         Err(response) => return response,
     };
@@ -264,8 +270,9 @@ async fn inspector(
     state: &AppState,
     principal: &Option<Extension<AuthenticatedOperator>>,
     headers: &HeaderMap,
+    agent: &crate::routes::RequestCaller,
 ) -> Result<(), Response> {
-    match caller(state, principal, headers).await? {
+    match caller(state, principal, headers, agent).await? {
         Caller::Operator => Ok(()),
         _ => Err(rejected(CommandError::new(
             ErrorCode::CapabilityDenied,
@@ -296,10 +303,11 @@ pub async fn task_events(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Path(task_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    if let Err(response) = inspector(&state, &principal, &headers).await {
+    if let Err(response) = inspector(&state, &principal, &headers, &agent).await {
         return response;
     }
     let outcome = async {
@@ -323,10 +331,11 @@ pub async fn task_execution(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Path((task_id, execution_id)): Path<(String, String)>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    if let Err(response) = inspector(&state, &principal, &headers).await {
+    if let Err(response) = inspector(&state, &principal, &headers, &agent).await {
         return response;
     }
     let outcome = async {
@@ -353,10 +362,11 @@ pub async fn task_artifact(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Path((task_id, artifact_id)): Path<(String, String)>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    if let Err(response) = inspector(&state, &principal, &headers).await {
+    if let Err(response) = inspector(&state, &principal, &headers, &agent).await {
         return response;
     }
     let outcome = async {

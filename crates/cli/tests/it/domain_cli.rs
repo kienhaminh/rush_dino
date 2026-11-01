@@ -50,11 +50,12 @@ fn run(home: &Path, args: &[String], stdin: Option<String>) -> Call {
     run_as(home, args, stdin, None)
 }
 
-/// Runs the CLI as an agent's shell would, with `RUSHDINO_CALLER` set when `caller` is given.
-fn run_as(home: &Path, args: &[String], stdin: Option<String>, caller: Option<&str>) -> Call {
+/// Runs the CLI as an agent's shell would, with the caller token the server issued it.
+fn run_as(home: &Path, args: &[String], stdin: Option<String>, token: Option<&str>) -> Call {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rushdino"));
-    if let Some(caller) = caller {
-        command.env("RUSHDINO_CALLER", caller);
+    command.env_remove(rushdino_agent::caller_tokens::CALLER_TOKEN_ENV);
+    if let Some(token) = token {
+        command.env(rushdino_agent::caller_tokens::CALLER_TOKEN_ENV, token);
     }
     let mut child = command
         .env("RUSHDINO_HOME", home)
@@ -124,7 +125,7 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
             .await
             .expect("open db"),
     );
-    let (app, _state) = rushdino_server::build_app_with_state(
+    let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),
         Arc::new(credentials),
         home.join("config.toml"),
@@ -400,11 +401,26 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
         "read, bash",
         "--json"
     ]);
-    let caller = r#"{"actor":"probe","conversation":"desktop"}"#;
+    // The tokens the server issues an agent's `bash` command (ADR 0061).
+    let issue = |caller: rushdino_agent::caller::Caller| {
+        state
+            .runtime
+            .caller_tokens()
+            .issue(caller, std::time::Duration::from_secs(600))
+    };
+    let probe = |project: Option<&str>, depth: u8| rushdino_agent::caller::Caller {
+        actor: "probe".to_owned(),
+        conversation: Some("desktop".to_owned()),
+        project: project.map(str::to_owned),
+        depth,
+        ..Default::default()
+    };
+    let probe_token = issue(probe(None, 0));
+    let caller = probe_token.secret().to_owned();
     let message = ["agent", "message", "probe", "--message", "Rows are clean."].map(str::to_owned);
     let home_path = home.to_path_buf();
     let sent =
-        tokio::task::spawn_blocking(move || run_as(&home_path, &message, None, Some(caller)))
+        tokio::task::spawn_blocking(move || run_as(&home_path, &message, None, Some(&caller)))
             .await
             .expect("run rushdino");
     assert_eq!(sent.code, 0, "{}", sent.stderr);
@@ -430,12 +446,14 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
     );
     // An agent's CLI call is narrowed to its Project, and a delegated one controls no Tasks
     // (ADR 0053): the routes and the catalog apply the same rules for every caller.
-    let as_agent = |caller: &'static str, args: &[&str]| {
+    let as_agent = |token: &rushdino_agent::caller_tokens::CallerToken, args: &[&str]| {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         let home = home.to_path_buf();
-        tokio::task::spawn_blocking(move || run_as(&home, &args, None, Some(caller)))
+        let token = token.secret().to_owned();
+        tokio::task::spawn_blocking(move || run_as(&home, &args, None, Some(&token)))
     };
-    let elsewhere = r#"{"actor":"probe","conversation":"desktop","project":"elsewhere"}"#;
+    let elsewhere_token = issue(probe(Some("elsewhere"), 0));
+    let elsewhere = &elsewhere_token;
     let listed = as_agent(
         elsewhere,
         &["task", "list", "--project", &runs_id, "--json"],
@@ -460,7 +478,8 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
         foreign.stdout,
         foreign.stderr
     );
-    let delegated = r#"{"actor":"probe","conversation":"desktop","depth":1}"#;
+    let delegated_token = issue(probe(None, 1));
+    let delegated = &delegated_token;
     let refused = as_agent(
         delegated,
         &[

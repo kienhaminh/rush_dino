@@ -9,6 +9,8 @@ pub struct ApiClient {
     client: Client,
     base_url: String,
     signing_secret: Option<Vec<u8>>,
+    /// The caller token of the agent shell this runs in (ADR 0061); it replaces the signature.
+    caller_token: Option<String>,
 }
 
 impl ApiClient {
@@ -29,11 +31,24 @@ impl ApiClient {
                 .map_err(|_| AppError::Agent("Cannot initialize HTTP client".into()))?,
             base_url: format!("http://{}:{}", host, config.port),
             signing_secret: None,
+            caller_token: None,
         })
     }
 
     pub fn try_new() -> Result<Self> {
         let config = AppConfig::load()?;
+        // Inside an agent's shell the server-issued token is the credential: the CLI acts as that
+        // agent and never as the operator, so it neither needs nor reads the operator's secret.
+        let caller_token = std::env::var(rushdino_agent::caller_tokens::CALLER_TOKEN_ENV)
+            .ok()
+            .map(|token| token.trim().to_owned())
+            .filter(|token| !token.is_empty());
+        if caller_token.is_some() {
+            return Ok(Self {
+                caller_token,
+                ..Self::unsigned(&config)?
+            });
+        }
         let signing_secret = if config.security.hmac_auth_enabled {
             let credentials = CredentialsConfig::load()?;
             let secret = credentials
@@ -131,11 +146,9 @@ impl ApiClient {
         let url = format!("{}{}", self.base_url, path);
         let bytes = body.as_deref().unwrap_or_default();
         let mut request = self.client.request(method.clone(), &url);
-        // An agent's shell names the agent, so the server attributes the command to it.
-        if let Ok(caller) = std::env::var(rushdino_agent::caller::CALLER_ENV) {
-            request = request.header(rushdino_agent::caller::CALLER_HEADER, caller);
-        }
-        if let Some(secret) = &self.signing_secret {
+        if let Some(token) = &self.caller_token {
+            request = request.header(rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER, token);
+        } else if let Some(secret) = &self.signing_secret {
             let now = rushdino_common::time::unix_secs();
             let nonce = format!("{:032x}", rand::rng().random::<u128>());
             // Match the server's existing path-only canonical contract.

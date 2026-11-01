@@ -75,6 +75,8 @@ pub struct AgentRuntime {
     inbox_notify: Arc<Notify>,
     /// Background Trial runs by Experiment.
     trial_tasks: std::sync::Mutex<HashMap<String, Vec<TrialBatch>>>,
+    /// The caller tokens of agents' running shell commands and background processes (ADR 0061).
+    caller_tokens: Arc<crate::caller_tokens::CallerTokens>,
 }
 
 /// One background run of an input's Trials and the signal that stops it.
@@ -106,7 +108,12 @@ impl AgentRuntime {
             waiters: Mutex::new(HashMap::new()),
             inbox_notify: Arc::new(Notify::new()),
             trial_tasks: Default::default(),
+            caller_tokens: crate::caller_tokens::CallerTokens::new(),
         }
+    }
+
+    pub fn caller_tokens(&self) -> &Arc<crate::caller_tokens::CallerTokens> {
+        &self.caller_tokens
     }
 
     pub(crate) fn inbox_notify(&self) -> Arc<Notify> {

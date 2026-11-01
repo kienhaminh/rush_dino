@@ -767,24 +767,18 @@ fn tool_names(request: &Value) -> Vec<String> {
     names
 }
 
-/// A `rushdino` search (`kind` history or memory) run by Main from its shell in `conversation`.
-async fn agent_tool_as(
+/// A `rushdino` search (`kind` history or memory) as Main in the desktop conversation: what the
+/// operator's own call runs as (ADR 0045), the same scope Main's desktop shell gets.
+async fn agent_tool_as_desktop_main(
     api: &support::signed::Signed,
-    conversation: &str,
     kind: &str,
     args: Value,
 ) -> Value {
-    let caller = rushdino_agent::caller::Caller {
-        actor: "main".to_owned(),
-        conversation: Some(conversation.to_owned()),
-        ..Default::default()
-    };
     let (status, result) = api
-        .call_as(
-            &caller.encode(),
+        .call(
             reqwest::Method::POST,
             &format!("/api/agent-tools/{kind}"),
-            json!({"args": args}),
+            Some(json!({"args": args})),
         )
         .await;
     assert!(status.is_success(), "{result}");
@@ -1264,9 +1258,8 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
         .turn("desktop", "DESKTOP_RECALL_GROUP_HISTORY_MARKER")
         .await;
     assert_eq!(desktop_recall["type"], "assistant_message");
-    let desktop_history = agent_tool_as(
+    let desktop_history = agent_tool_as_desktop_main(
         &server.api,
-        "desktop",
         "history",
         json!({"action": "search", "query": GROUP_HISTORY_MARKER, "limit": 30}),
     )
@@ -1390,9 +1383,8 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
         )
         .await;
     assert_eq!(desktop_memory_search["type"], "assistant_message");
-    let desktop_memory = agent_tool_as(
+    let desktop_memory = agent_tool_as_desktop_main(
         &server.api,
-        "desktop",
         "memory",
         json!({"query": GROUP_SHARED_MEMORY_WRITE_MARKER}),
     )

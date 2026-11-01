@@ -113,6 +113,10 @@ An isolated Agent session a Workflow script starts with `agent.run`: RushDino's 
 **Background process**:
 A long-running shell command (a dev server, a watcher, a long test run) the server keeps after the `bash` call that started it, with `rushdino process start`: run like that agent's `bash` command, with bounded output to read and wait on, stopped on request, at the end of its lifetime, on the kill switch, a conversation reset or server stop (ADR 0060). Not a Workflow process execution (`exec.process`).
 
+**Caller token**:
+The secret the server gives one agent `bash` command or Background process in `RUSHDINO_CALLER_TOKEN`, bound to that agent's run context; a `rushdino` call presenting it runs as that agent, and it stops working when the execution ends, its conversation is reset, the kill switch engages or the server restarts (ADR 0061).
+_Avoid_: caller header
+
 **Run**:
 One tracked/traced execution: an agent request, delegation or Workflow run. This is the meaning used by runtime runs, `/api/runs` and Project Activity.
 

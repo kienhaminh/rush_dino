@@ -131,6 +131,8 @@ pub struct Launch {
     pub name: Option<String>,
     pub lifetime: Option<Duration>,
     pub owner: Option<Caller>,
+    /// The caller token in `env`; held until the process ends, which revokes it (ADR 0061).
+    pub caller_token: Option<crate::caller_tokens::CallerToken>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -245,7 +247,8 @@ impl Entry {
     }
 
     fn push(&self, stream: Stream, bytes: &[u8]) {
-        self.output().push(stream, &String::from_utf8_lossy(bytes));
+        let text = crate::caller_tokens::redact(&String::from_utf8_lossy(bytes));
+        self.output().push(stream, &text);
         self.changed.send_modify(|version| *version += 1);
     }
 
@@ -412,6 +415,7 @@ impl BackgroundProcesses {
             stops,
             Instant::now() + lifetime,
             readers,
+            launch.caller_token,
         ));
         Ok(entry.view())
     }
@@ -653,6 +657,7 @@ async fn supervise(
     mut stops: mpsc::Receiver<&'static str>,
     deadline: Instant,
     readers: [Option<tokio::task::JoinHandle<()>>; 2],
+    caller_token: Option<crate::caller_tokens::CallerToken>,
 ) {
     let pgid = entry.pgid();
     let ended = tokio::select! {
@@ -664,8 +669,9 @@ async fn supervise(
         Ok(status) => (status, None),
         Err(why) => (terminate(&mut child, pgid).await, Some(why)),
     };
-    // Whatever the shell left behind in its group goes with it.
+    // Whatever the shell left behind in its group goes with it, and so does its caller token.
     kill_group(pgid, Signal::Kill);
+    drop(caller_token);
     for reader in readers.into_iter().flatten() {
         let abort = reader.abort_handle();
         if tokio::time::timeout(Duration::from_secs(2), reader)

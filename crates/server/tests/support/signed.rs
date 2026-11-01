@@ -127,11 +127,11 @@ impl Signed {
         (status, response.json().await.unwrap_or(Value::Null))
     }
 
-    /// Like [`Self::call`], as the agent named by an encoded `caller` header (what the
-    /// `rushdino` CLI forwards from an agent's shell).
+    /// Like [`Self::call`], as the agent a caller token was issued for, unsigned (what the
+    /// `rushdino` CLI sends from an agent's shell, ADR 0061).
     pub async fn call_as(
         &self,
-        caller: &str,
+        token: &str,
         method: reqwest::Method,
         path: &str,
         body: Value,
@@ -141,11 +141,7 @@ impl Signed {
         let response = self
             .client
             .request(method.clone(), &url)
-            .header(
-                "authorization",
-                self.authorization(method.as_str(), &path_of(&url), &bytes),
-            )
-            .header(rushdino_agent::caller::CALLER_HEADER, caller)
+            .header(rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER, token)
             .header("content-type", "application/json")
             .body(bytes)
             .send()

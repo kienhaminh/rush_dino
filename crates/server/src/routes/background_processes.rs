@@ -1,8 +1,7 @@
 //! `/api/background-processes`: long-running commands an agent (or the operator) starts and
-//! keeps working past (`rushdino process`, ADR 0060). The caller header decides what is seen.
+//! keeps working past (`rushdino process`, ADR 0060). The caller token decides what is seen.
 use axum::{
     extract::{Path, Query, State},
-    http::HeaderMap,
     Json,
 };
 use rushdino_agent::{
@@ -14,18 +13,21 @@ use serde_json::{json, Value};
 
 use crate::state::AppState;
 
-pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
-    let caller = super::caller(&headers);
+pub async fn list(
+    State(state): State<AppState>,
+    agent: crate::routes::RequestCaller,
+) -> Json<Value> {
+    let caller = agent.caller();
     let items = state.runtime.background_processes().list(caller.as_ref());
     Json(json!({ "items": items }))
 }
 
 pub async fn start(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Json(request): Json<StartProcess>,
 ) -> Result<Json<ProcessView>> {
-    let caller = super::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .engine()?
@@ -36,10 +38,10 @@ pub async fn start(
 
 pub async fn get(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Path(id): Path<String>,
 ) -> Result<Json<ProcessView>> {
-    let caller = super::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .runtime
@@ -50,11 +52,11 @@ pub async fn get(
 
 pub async fn logs(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Path(id): Path<String>,
     Query(query): Query<LogQuery>,
 ) -> Result<Json<LogPage>> {
-    let caller = super::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .runtime
@@ -66,10 +68,10 @@ pub async fn logs(
 
 pub async fn stop(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Path(id): Path<String>,
 ) -> Result<Json<ProcessView>> {
-    let caller = super::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .runtime
@@ -81,11 +83,11 @@ pub async fn stop(
 
 pub async fn wait(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Path(id): Path<String>,
     Json(query): Json<WaitQuery>,
 ) -> Result<Json<WaitOutcome>> {
-    let caller = super::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .runtime

@@ -1,6 +1,5 @@
 use axum::{
     extract::{Path, Query, State},
-    http::HeaderMap,
     Json,
 };
 use serde::Serialize;
@@ -18,10 +17,10 @@ pub struct SessionsResponse {
 
 pub async fn list_sessions(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Query(filter): Query<SessionFilter>,
 ) -> Result<Json<SessionsResponse>> {
-    let caller = super::caller(&headers);
+    let caller = agent.caller();
     let items = state
         .engine()?
         .list_sessions(&filter, caller.as_ref())
@@ -32,10 +31,10 @@ pub async fn list_sessions(
 pub async fn get_session(
     Path(id): Path<String>,
     State(state): State<AppState>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Query(query): Query<super::conversations::EpochQuery>,
 ) -> Result<Json<SessionDetail>> {
-    let caller = super::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .engine()?

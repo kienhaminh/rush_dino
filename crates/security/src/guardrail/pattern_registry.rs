@@ -59,6 +59,12 @@ impl PatternRegistry {
                 regex: r"ghp_[A-Za-z0-9]{34,}".into(),
                 pattern_type: SecretType::ApiKey,
             },
+            // RushDino caller tokens (ADR 0061)
+            PatternEntry {
+                name: "rushdino_caller_token".into(),
+                regex: r"rdct_[0-9a-f]{64}".into(),
+                pattern_type: SecretType::ApiKey,
+            },
             // AWS access keys
             PatternEntry {
                 name: "aws_access_key".into(),

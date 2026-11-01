@@ -1,6 +1,6 @@
 //! The operator retires a Spec whose area is gone and can reinstate it.
 //! Production `build_app_with_state`, real migrations, HMAC, the Spec routes behind
-//! `rushdino project spec` (an agent's call carries its caller header), a recorded LLM
+//! `rushdino project spec` (an agent's call carries its caller token), a recorded LLM
 //! at the HTTP seam for the real `write` tool, and schema 4 script Workflows. Evidence
 //! goes to `$CARGO_TARGET_TMPDIR/project_spec_retirement/`.
 //!
@@ -78,9 +78,10 @@ async fn retired_specs_stop_binding_until_reinstated() {
         project: Some(a.clone()),
         ..Default::default()
     };
+    let agent = crate::support::caller_token(&h.state, agent);
     let (status, by_agent) = h
         .api
-        .call_as(&agent.encode(), Method::POST, &retire, json!({}))
+        .call_as(agent.secret(), Method::POST, &retire, json!({}))
         .await;
     evidence.record("agent.retire", by_agent.clone());
     assert!(status.is_client_error(), "{status} {by_agent}");

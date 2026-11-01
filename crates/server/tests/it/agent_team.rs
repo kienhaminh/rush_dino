@@ -8,11 +8,15 @@ use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
     db, init, AppConfig, CredentialsConfig,
 };
-use rushdino_server::build_app;
+
 use serde_json::{json, Value};
 use tower::util::ServiceExt;
 
 async fn create_test_app(home: &Path) -> axum::Router {
+    create_test_app_with_state(home).await.0
+}
+
+async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_server::AppState) {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
     std::fs::write(
         home.join("agents").join("data-analyst.md"),
@@ -53,7 +57,7 @@ async fn create_test_app(home: &Path) -> axum::Router {
         .await
         .expect("run migrations");
 
-    build_app(
+    rushdino_server::build_app_with_state(
         Arc::new(config),
         Arc::new(CredentialsConfig::default()),
         config_path,
@@ -62,6 +66,13 @@ async fn create_test_app(home: &Path) -> axum::Router {
     )
     .await
     .expect("build app")
+}
+
+const TOKEN: &str = rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER;
+
+/// The JSON an agent's shell used to report itself in.
+fn caller_json(caller: &rushdino_agent::caller::Caller) -> String {
+    serde_json::to_string(caller).unwrap()
 }
 
 async fn send_json(
@@ -682,13 +693,14 @@ async fn team_activity_excludes_internal_project_coordination_but_keeps_teammate
     let _ = std::fs::remove_dir_all(home);
 }
 
-/// `rushdino agent message` and `memory search` from a teammate's shell (ADR 0045, 0046): the forwarded caller header
-/// makes the server send as that teammate, queued under the conversation it works for, and an
-/// unreadable header falls back to Main.
+/// `rushdino agent message` and `memory search` from a teammate's shell (ADR 0045, 0046, 0061):
+/// the shell's caller token makes the server send as that teammate, queued under the conversation
+/// it works for. A token the server did not issue, or has revoked, is refused and never becomes
+/// the operator; the old self-reported caller header names nobody.
 #[tokio::test]
 async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     let home = std::env::temp_dir().join(format!("rushdino-team-cli-{}", uuid::Uuid::new_v4()));
-    let app = create_test_app(&home).await;
+    let (app, state) = create_test_app_with_state(&home).await;
     for name in ["cli sender", "cli receiver"] {
         let (status, created) = send_json(
             &app,
@@ -705,7 +717,7 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
         conversation: Some("desktop".into()),
         ..Default::default()
     };
-    let send = |header: String| {
+    let send = |name: &'static str, value: String| {
         let app = app.clone();
         async move {
             let response = app
@@ -714,7 +726,7 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
                         .method(Method::POST)
                         .uri("/api/agent-tools/inbox")
                         .header("content-type", "application/json")
-                        .header(rushdino_agent::caller::CALLER_HEADER, header)
+                        .header(name, value)
                         .body(Body::from(
                             json!({"args": {"action": "send", "to": "cli-receiver",
                                             "content": "Rows are clean."}})
@@ -729,10 +741,28 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
             (status, String::from_utf8_lossy(&body).into_owned())
         }
     };
-    let (status, body) = send(caller.encode()).await;
+    let token = crate::support::caller_token(&state, caller.clone());
+    let (status, body) = send(TOKEN, token.secret().to_owned()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("cli-receiver"), "{body}");
-    let (status, body) = send("not json".into()).await;
+    // Unknown, forged and revoked tokens are refused outright.
+    for forged in [
+        "not a token".to_owned(),
+        format!("rdct_{}", "0".repeat(64)),
+        caller_json(&caller),
+    ] {
+        let (status, body) = send(TOKEN, forged.clone()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{forged}: {body}");
+    }
+    let live = token.secret().to_owned();
+    let revoked_token = crate::support::caller_token(&state, caller.clone());
+    let revoked_secret = revoked_token.secret().to_owned();
+    drop(revoked_token);
+    let (status, _) = send(TOKEN, revoked_secret).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // The old header names nobody: without HMAC this server takes the call as the operator,
+    // which sends as Main, not as the agent the header claims.
+    let (status, body) = send("x-rushdino-caller", caller_json(&caller)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
     // A teammate reads Memory itself; there is no asking Main (ADR 0046).
@@ -748,7 +778,7 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
                 .method(Method::POST)
                 .uri("/api/agent-tools/memory")
                 .header("content-type", "application/json")
-                .header(rushdino_agent::caller::CALLER_HEADER, caller.encode())
+                .header(TOKEN, live.as_str())
                 .body(Body::from(json!({"args": {"query": "oolong"}}).to_string()))
                 .unwrap(),
         )
@@ -761,10 +791,13 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     assert!(recalled.contains("oolong"), "{recalled}");
 
     // An agent working in one Project cannot read another Project's layer by naming it (ADR 0048).
-    let in_project = rushdino_agent::caller::Caller {
-        project: Some("project-a".into()),
-        ..caller.clone()
-    };
+    let in_project = crate::support::caller_token(
+        &state,
+        rushdino_agent::caller::Caller {
+            project: Some("project-a".into()),
+            ..caller.clone()
+        },
+    );
     let response = app
         .clone()
         .oneshot(
@@ -772,7 +805,7 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
                 .method(Method::POST)
                 .uri("/api/agent-tools/memory")
                 .header("content-type", "application/json")
-                .header(rushdino_agent::caller::CALLER_HEADER, in_project.encode())
+                .header(TOKEN, in_project.secret())
                 .body(Body::from(
                     json!({"args": {"query": "oolong"}, "projectId": "project-b"}).to_string(),
                 ))
@@ -781,6 +814,8 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
         .await
         .unwrap();
     assert!(response.status().is_client_error(), "{}", response.status());
+    assert_ne!(response.status(), StatusCode::UNAUTHORIZED);
+    drop(token);
 
     let pool = db::init_pool(&home.join("data.db")).await.unwrap();
     let rows: Vec<(String, String)> = sqlx::query_as(
@@ -806,7 +841,7 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
 #[tokio::test]
 async fn sessions_are_marked_and_scoped_by_project() {
     let home = std::env::temp_dir().join(format!("rushdino-sessions-{}", uuid::Uuid::new_v4()));
-    let app = create_test_app(&home).await;
+    let (app, state) = create_test_app_with_state(&home).await;
     let pool = db::init_pool(&home.join("data.db")).await.unwrap();
     for (id, name) in [("p-a", "Billing"), ("p-b", "Shop")] {
         sqlx::query(
@@ -840,7 +875,7 @@ async fn sessions_are_marked_and_scoped_by_project() {
         async move {
             let mut request = Request::builder().method(Method::GET).uri(uri);
             if let Some(caller) = caller {
-                request = request.header(rushdino_agent::caller::CALLER_HEADER, caller);
+                request = request.header(TOKEN, caller);
             }
             let response = app
                 .oneshot(request.body(Body::empty()).unwrap())
@@ -893,12 +928,15 @@ async fn sessions_are_marked_and_scoped_by_project() {
     let (_, general) = get("/api/sessions?global=true".into(), None).await;
     assert_eq!(ours(&general), vec![row("general-chat", "global", None)]);
 
-    let in_billing = rushdino_agent::caller::Caller {
-        actor: "bronto".into(),
-        project: Some("p-a".into()),
-        ..Default::default()
-    }
-    .encode();
+    let in_billing_token = crate::support::caller_token(
+        &state,
+        rushdino_agent::caller::Caller {
+            actor: "bronto".into(),
+            project: Some("p-a".into()),
+            ..Default::default()
+        },
+    );
+    let in_billing = in_billing_token.secret().to_owned();
     let (_, seen) = get("/api/sessions".into(), Some(in_billing.clone())).await;
     assert_eq!(
         ours(&seen),

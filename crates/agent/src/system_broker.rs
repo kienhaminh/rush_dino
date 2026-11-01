@@ -21,18 +21,21 @@ pub struct ShellExecRequest {
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
     pub run_id: Option<String>,
-    /// The agent's run context for `rushdino` CLI calls, set as `RUSHDINO_CALLER`.
+    /// The agent the command runs for; its shell gets a caller token bound to it (ADR 0061).
     pub caller: Option<crate::caller::Caller>,
 }
 
 /// How a shell command of a `ShellExecRequest` starts: its resolved directory, the fence it runs
 /// in (none where the fence is unavailable) and the environment it adds.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ShellLaunch {
     pub workspace: PathBuf,
     pub cwd: PathBuf,
     pub fence: Option<crate::seatbelt::Fence>,
     pub env: Vec<(String, String)>,
+    /// The caller token in `env`, for an agent's command; whoever runs the command holds it until
+    /// the command ends, which revokes it (ADR 0061).
+    pub caller_token: Option<crate::caller_tokens::CallerToken>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

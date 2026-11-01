@@ -238,22 +238,17 @@ impl DreamEnv {
     /// Main hands `task` to `project` with `rushdino run start --project` from its own shell, as
     /// it does for work the user asked of Main, and waits for the Project's result.
     pub async fn hand_off(&self, project: &str, task: &str) {
-        let caller = rushdino_agent::caller::Caller {
-            actor: "main".to_owned(),
-            conversation: Some("desktop".to_owned()),
-            ..Default::default()
-        };
-        let (status, run) = self
-            .api()
-            .call_as(
-                &caller.encode(),
-                Method::POST,
-                "/api/runs",
-                json!({"message": task, "conversationId": "desktop", "projectId": project}),
-            )
-            .await;
-        assert!(status.is_success(), "{run}");
-        let run = run["id"].as_str().expect("run id").to_owned();
+        let run = super::shell_run::call_from_main_shell(
+            self.api(),
+            Method::POST,
+            "/api/runs",
+            json!({"message": task, "conversationId": "desktop", "projectId": project}),
+        )
+        .await;
+        let run = run["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("run id: {run}"))
+            .to_owned();
         let waited = self
             .api()
             .get(&format!(

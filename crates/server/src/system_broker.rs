@@ -141,13 +141,19 @@ impl SystemBroker for LocalSystemBroker {
             ))
         })?;
         let cwd = resolve_cwd(request.host_cwd.as_deref(), &workspace)?;
-        let env = request
-            .caller
+        // An agent's command gets a token bound to its Caller for as long as it runs (ADR 0061);
+        // whoever runs the command holds the token and revokes it by dropping it.
+        let caller_token = request.caller.clone().map(|caller| {
+            self.runtime
+                .caller_tokens()
+                .issue(caller, std::time::Duration::from_secs(request.timeout_secs))
+        });
+        let env = caller_token
             .iter()
-            .map(|caller| {
+            .map(|token| {
                 (
-                    rushdino_agent::caller::CALLER_ENV.to_owned(),
-                    caller.encode(),
+                    rushdino_agent::caller_tokens::CALLER_TOKEN_ENV.to_owned(),
+                    token.secret().to_owned(),
                 )
             })
             .collect();
@@ -166,6 +172,7 @@ impl SystemBroker for LocalSystemBroker {
             cwd,
             fence,
             env,
+            caller_token,
         })
     }
 
@@ -177,14 +184,14 @@ impl SystemBroker for LocalSystemBroker {
             .iter()
             .map(|(key, value)| (key.as_str(), std::ffi::OsStr::new(value)))
             .collect();
-        let cwd = launch.cwd;
+        let cwd = launch.cwd.clone();
 
         if let Some(fence) = &launch.fence {
             let output = seatbelt::run_fenced(&request.command, &cwd, fence, &env, timeout).await?;
             if output.status == "timed out" {
                 return Err(AppError::Agent("shell_exec timed out".to_owned()));
             }
-            let mut stderr = output.stderr;
+            let mut stderr = redact(&launch, &output.stderr);
             if output.status != "exit status: 0" && refused_by_sandbox(&stderr) {
                 stderr.push_str(&format!(
                     "\nnote: bash runs in a sandbox that lets it write only in {}, the temp \
@@ -196,7 +203,7 @@ impl SystemBroker for LocalSystemBroker {
             }
             return Ok(ShellExecResult {
                 exit_status: output.status,
-                stdout: output.stdout,
+                stdout: redact(&launch, &output.stdout),
                 stderr,
                 cwd,
                 source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
@@ -210,8 +217,8 @@ impl SystemBroker for LocalSystemBroker {
 
         Ok(ShellExecResult {
             exit_status: output.status,
-            stdout: output.stdout,
-            stderr: output.stderr,
+            stdout: redact(&launch, &output.stdout),
+            stderr: redact(&launch, &output.stderr),
             cwd,
             source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
         })
@@ -301,6 +308,14 @@ async fn ask(
     Ok(result)
 }
 
+/// A command's output with its caller token, and anything shaped like one, hidden (ADR 0061).
+fn redact(launch: &ShellLaunch, text: &str) -> String {
+    match &launch.caller_token {
+        Some(token) => token.redact(text),
+        None => rushdino_agent::caller_tokens::redact(text),
+    }
+}
+
 fn resolve_cwd(requested: Option<&Path>, workspace: &Path) -> Result<PathBuf> {
     let candidate = match requested {
         Some(path) if path.is_absolute() => path.to_path_buf(),
@@ -334,3 +349,7 @@ fn refused_by_sandbox(stderr: &str) -> bool {
     .iter()
     .any(|marker| stderr.contains(marker))
 }
+
+#[cfg(test)]
+#[path = "system_broker_tests.rs"]
+mod tests;

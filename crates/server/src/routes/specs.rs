@@ -1,7 +1,6 @@
 //! The operator's view and decisions on a Project's Specs.
 use axum::{
     extract::{Path, State},
-    http::HeaderMap,
     Json,
 };
 use rushdino_agent::{
@@ -30,8 +29,8 @@ pub struct DraftRequest {
 
 /// Who writes a draft: the calling agent, or the operator. An agent working in a Project cannot
 /// write another Project's Specs.
-fn author(headers: &HeaderMap, project: &str) -> Result<String> {
-    let caller = super::caller(headers);
+fn author(agent: &crate::routes::RequestCaller, project: &str) -> Result<String> {
+    let caller = agent.caller();
     caller::bind_project(caller.as_ref(), Some(project))?;
     Ok(caller::author(caller.as_ref()))
 }
@@ -62,10 +61,10 @@ pub async fn get(
 pub async fn decide(
     Path((id, slug, revision)): Path<(String, String, String)>,
     State(state): State<AppState>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Json(request): Json<DecisionRequest>,
 ) -> Result<Json<Value>> {
-    caller::operator_only(super::caller(&headers).as_ref(), "deciding a Spec revision")?;
+    caller::operator_only(agent.caller().as_ref(), "deciding a Spec revision")?;
     let decision = Decision::parse(&request.decision)?;
     let revision = store(&state, &id)
         .await?
@@ -84,9 +83,9 @@ pub async fn decide(
 pub async fn retire(
     Path((id, slug)): Path<(String, String)>,
     State(state): State<AppState>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<Value>> {
-    caller::operator_only(super::caller(&headers).as_ref(), "retiring a Spec")?;
+    caller::operator_only(agent.caller().as_ref(), "retiring a Spec")?;
     Ok(Json(json!(
         store(&state, &id)
             .await?
@@ -98,9 +97,9 @@ pub async fn retire(
 pub async fn reinstate(
     Path((id, slug)): Path<(String, String)>,
     State(state): State<AppState>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<Value>> {
-    caller::operator_only(super::caller(&headers).as_ref(), "reinstating a Spec")?;
+    caller::operator_only(agent.caller().as_ref(), "reinstating a Spec")?;
     Ok(Json(json!(
         store(&state, &id).await?.reinstate(&id, &slug).await?
     )))
@@ -110,10 +109,10 @@ pub async fn reinstate(
 pub async fn draft(
     Path((id, slug)): Path<(String, String)>,
     State(state): State<AppState>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Json(request): Json<DraftRequest>,
 ) -> Result<Json<Value>> {
-    let author = author(&headers, &id)?;
+    let author = author(&agent, &id)?;
     let revision = store(&state, &id)
         .await?
         .draft(
@@ -131,9 +130,9 @@ pub async fn draft(
 pub async fn submit(
     Path((id, slug)): Path<(String, String)>,
     State(state): State<AppState>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<Value>> {
-    author(&headers, &id)?;
+    author(&agent, &id)?;
     let revision = store(&state, &id).await?.submit(&id, &slug).await?;
     Ok(Json(json!({ "revision": revision })))
 }

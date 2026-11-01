@@ -13,6 +13,7 @@ use axum::{
 use futures::StreamExt;
 use tower_http::cors::CorsLayer;
 
+use rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER;
 use rushdino_common::commands::{CommandError, CommandResult, ErrorCode};
 use rushdino_common::AppConfig;
 use rushdino_security::auth_hmac::{verify_request, AuthError, NonceCache};
@@ -131,6 +132,38 @@ pub async fn hmac_auth_middleware(
 
     // Exempt health check from auth so load balancers can probe freely
     if path == "/healthz" {
+        return next.run(request).await;
+    }
+
+    // An agent's caller token authenticates its request on its own (ADR 0061). A token that does
+    // not resolve is refused, never treated as the operator.
+    if let Some(token) = request.headers().get(CALLER_TOKEN_HEADER) {
+        if request.headers().contains_key(header::AUTHORIZATION)
+            || request
+                .headers()
+                .contains_key(crate::commands::http::TASK_TOKEN_HEADER)
+        {
+            return (StatusCode::UNAUTHORIZED, "ambiguous credentials").into_response();
+        }
+        let caller = token
+            .to_str()
+            .ok()
+            .and_then(|token| state.runtime.caller_tokens().resolve(token));
+        let Some(caller) = caller else {
+            return (
+                StatusCode::UNAUTHORIZED,
+                "unknown, revoked or expired caller token",
+            )
+                .into_response();
+        };
+        let mut request = request;
+        request
+            .extensions_mut()
+            .insert(crate::routes::AuthenticatedCaller(caller));
+        // The token stands in for the operator's signature; routes narrow the call to the agent.
+        if let Some(principal) = state.orchestration.principal() {
+            request.extensions_mut().insert(principal);
+        }
         return next.run(request).await;
     }
 

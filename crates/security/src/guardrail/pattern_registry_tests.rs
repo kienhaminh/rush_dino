@@ -70,3 +70,23 @@ fn redact_hides_credentials_in_database_urls() {
     // A URL without a password is not a secret.
     assert!(registry.scan("postgres://127.0.0.1:5432/app").is_empty());
 }
+
+#[test]
+fn redact_hides_rushdino_caller_tokens_at_every_sensitivity() {
+    let token = format!("rdct_{}", "0f".repeat(32));
+    let input = format!("caller {token} used");
+    for sensitivity in [
+        Sensitivity::Relaxed,
+        Sensitivity::Standard,
+        Sensitivity::Strict,
+    ] {
+        let redacted = PatternRegistry::with_sensitivity(sensitivity).redact(&input);
+        assert!(!redacted.contains(&token), "{redacted}");
+        assert!(
+            redacted.starts_with("caller [REDACTED:api_key:sha256:"),
+            "{redacted}"
+        );
+    }
+    // Short or non-hex look-alikes are left alone.
+    assert!(PatternRegistry::default().scan("rdct_short").is_empty());
+}

@@ -8,7 +8,7 @@ use super::{
 use crate::state::AppState;
 use axum::{
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     Extension, Json,
 };
 use serde::Deserialize;
@@ -52,11 +52,11 @@ pub(crate) struct WorkflowListQuery {
 pub(crate) async fn list(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Query(query): Query<WorkflowListQuery>,
 ) -> Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .orchestration
@@ -82,11 +82,11 @@ pub(crate) struct CreateWorkflowRequest {
 pub(crate) async fn create(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Json(request): Json<CreateWorkflowRequest>,
 ) -> Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     let request = NewWorkflow {
         command_id: request.command_id,
         expected_version: request.expected_version,
@@ -110,10 +110,10 @@ pub(crate) async fn get(
     Path(id): Path<String>,
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .orchestration
@@ -126,11 +126,11 @@ pub(crate) async fn delete(
     Path(id): Path<String>,
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Json(request): Json<DeleteWorkflowRequest>,
 ) -> Result<StatusCode, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     state
         .orchestration
         .workflow_delete(&owner, caller.as_ref(), &id, request.expected_version)
@@ -142,11 +142,11 @@ pub(crate) async fn command(
     Path(id): Path<String>,
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Json(command): Json<GraphCommand>,
 ) -> Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .orchestration
@@ -159,10 +159,10 @@ pub(crate) async fn nodes(
     Path(id): Path<String>,
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
 ) -> Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .orchestration
@@ -182,11 +182,11 @@ pub(crate) async fn node_attempts(
     Path((id, node)): Path<(String, String)>,
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Query(page): Query<PageQuery>,
 ) -> Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .orchestration
@@ -199,11 +199,11 @@ pub(crate) async fn events(
     Path(id): Path<String>,
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Query(page): Query<PageQuery>,
 ) -> Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .orchestration
@@ -222,11 +222,11 @@ pub(crate) struct WorkflowTemplateListQuery {
 pub(crate) async fn templates_list(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Query(query): Query<WorkflowTemplateListQuery>,
 ) -> Result<Json<Value>, PilotApiError> {
     state.orchestration.owner(principal)?;
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .orchestration
@@ -239,7 +239,7 @@ pub(crate) async fn templates_list(
 pub(crate) async fn template_command(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    headers: HeaderMap,
+    agent: crate::routes::RequestCaller,
     Json(mut body): Json<Value>,
 ) -> Result<Json<Value>, PilotApiError> {
     state.orchestration.owner(principal)?;
@@ -265,7 +265,7 @@ pub(crate) async fn template_command(
         }
         None => None,
     };
-    let caller = crate::routes::caller(&headers);
+    let caller = agent.caller();
     Ok(Json(
         state
             .orchestration

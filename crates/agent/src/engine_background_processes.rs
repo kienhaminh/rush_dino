@@ -75,6 +75,7 @@ impl ProcessLauncher {
                 name: request.name,
                 lifetime,
                 owner: None,
+                caller_token: None,
             });
         };
         if self.safety.kill_switch.engaged() {
@@ -94,7 +95,10 @@ impl ProcessLauncher {
             runtime_home: self.home.clone(),
             writable,
             host_cwd: request.cwd.map(PathBuf::from),
-            timeout_secs: 0,
+            // Bounds the caller token's life; the registry ends the process itself.
+            timeout_secs: lifetime
+                .unwrap_or(crate::background_processes::DEFAULT_LIFETIME)
+                .as_secs(),
             session_id: caller.session.clone(),
             conversation_id: caller.conversation.clone(),
             run_id: caller.run.clone(),
@@ -117,6 +121,7 @@ impl ProcessLauncher {
             name: request.name,
             lifetime,
             owner: Some(caller.clone()),
+            caller_token: launch.caller_token,
         })
     }
 }
