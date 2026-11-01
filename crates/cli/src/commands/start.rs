@@ -5,7 +5,7 @@ pub async fn run(foreground: bool) -> Result<()> {
 
     if foreground {
         println!("Running in foreground mode...");
-        return rushdino_server::run_server().await;
+        return rushdino_server::run_server(None).await;
     }
 
     let config = AppConfig::load()?;
@@ -33,10 +33,7 @@ pub async fn run(foreground: bool) -> Result<()> {
 
     println!("\n🚀 RushDino started as system service!");
     if config.web.enabled {
-        println!("Web UI: http://{}:{}", config.web.host, config.web.port);
-        for host in &config.web.allowed_hosts {
-            println!("        https://{host}/");
-        }
+        println!("Web UI: run `rushdino open` (`rushdino open --tailnet --print` for a link to use on another device)");
     }
     println!("Log: {}", log_path.display());
     Ok(())

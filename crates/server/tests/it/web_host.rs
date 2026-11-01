@@ -1,8 +1,14 @@
 //! The browser workspace listener serves the frontend and admits same-origin API
-//! calls from loopback or a Tailscale Serve name, while the API listener keeps
-//! requiring HMAC. Writes `$CARGO_TARGET_TMPDIR/web_host.json`.
+//! calls from loopback or a Tailscale Serve name that carry its browser session
+//! cookie, which only a one-time launch link starts, while the API listener keeps
+//! requiring HMAC (ADR 0063). Writes `$CARGO_TARGET_TMPDIR/web_host.json`.
 //!
-//! Failure modes this guards:
+//! Failure modes this guards (negative cases first):
+//! - an API request without a session, or with a forged same-origin `Origin`, an
+//!   altered cookie, a caller token or a cookie on the API listener, is admitted;
+//! - a launch link works twice, works with an unknown token or from another site,
+//!   or leaves its token in the address bar;
+//! - the session cookie is readable by scripts or sent cross-site;
 //! - an unsigned request reaches the API listener once the web listener exists;
 //! - a foreign `Host`, a cross-site `Origin`, or a Funnel request is admitted;
 //! - a write without `Origin` is admitted (form posts and non-browser clients);
@@ -34,7 +40,6 @@ pub(crate) fn write_config(home: &Path, api_port: u16, web: Value) {
     config.port = api_port;
     config.data_dir = home.to_path_buf();
     config.db_path = home.join("data.db");
-    config.security.hmac_auth_enabled = true;
     let mut value = serde_json::to_value(config).expect("serialize config");
     value["web"] = web;
     let config: AppConfig = serde_json::from_value(value).expect("decode config");
@@ -129,7 +134,10 @@ async fn web_listener_admits_only_same_origin_tailnet_and_loopback_requests() {
     );
     let server = support::server::start_server(home.path(), api_port, SECRET).await;
     let web = Probe {
-        client: reqwest::Client::new(),
+        client: reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("client"),
         base: format!("http://127.0.0.1:{web_port}"),
         port: web_port,
     };
@@ -311,26 +319,198 @@ async fn web_listener_admits_only_same_origin_tailnet_and_loopback_requests() {
     record("opaque iframe cannot POST panel document", status);
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    let (status, _, body) = web
-        .send(Method::GET, "/api/config", TAILNET_HOST, &[], None)
+    let origin = format!("https://{TAILNET_HOST}");
+    let same_origin = [
+        ("origin", origin.as_str()),
+        ("sec-fetch-site", "same-origin"),
+    ];
+    let cookie_name = format!("rushdino_session_{web_port}");
+    for (case, method, extra) in [
+        ("API read without a session", Method::GET, vec![]),
+        (
+            "forged same-origin write without a session",
+            Method::PATCH,
+            same_origin.to_vec(),
+        ),
+        (
+            "caller token on the web listener",
+            Method::GET,
+            vec![("x-rushdino-caller-token", "rdct_not-a-session")],
+        ),
+    ] {
+        let body = (method == Method::PATCH).then(|| json!({ "log_level": "warn" }));
+        let (status, _, text) = web
+            .send(method, "/api/config", TAILNET_HOST, &extra, body)
+            .await;
+        record(case, status);
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{case}: {text}");
+    }
+
+    let api = Signed::new(format!("http://127.0.0.1:{api_port}"), SECRET);
+    let launch_token = || async {
+        api.post("/api/web/launch-tokens", json!({})).await["token"]
+            .as_str()
+            .expect("launch token")
+            .to_owned()
+    };
+    let token = launch_token().await;
+    let (status, _, _) = web
+        .send(
+            Method::GET,
+            &format!("/?launch={token}"),
+            TAILNET_HOST,
+            &[("sec-fetch-site", "cross-site")],
+            None,
+        )
         .await;
-    record("unsigned API read via tailnet name", status);
+    record("launch link from another site", status);
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for (case, path) in [
+        ("unknown launch token", "/?launch=rdlt_unknown".to_owned()),
+        (
+            "launch token on an API path",
+            format!("/api/config?launch={token}"),
+        ),
+    ] {
+        let (status, headers, _) = web.send(Method::GET, &path, TAILNET_HOST, &[], None).await;
+        record(case, status);
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{case}");
+        assert!(!headers.contains_key(header::SET_COOKIE), "{case}");
+    }
+
+    let (status, headers, _) = web
+        .send(
+            Method::GET,
+            &format!("/?launch={token}"),
+            TAILNET_HOST,
+            &[("sec-fetch-site", "none")],
+            None,
+        )
+        .await;
+    record("launch link", status);
+    assert_eq!(status, StatusCode::SEE_OTHER, "the refusals spent nothing");
+    assert_eq!(
+        headers[header::LOCATION],
+        "/",
+        "the token leaves the address bar"
+    );
+    let set_cookie = headers[header::SET_COOKIE].to_str().expect("cookie");
+    for attribute in ["HttpOnly", "SameSite=Strict", "Path=/", "Max-Age="] {
+        assert!(set_cookie.contains(attribute), "{attribute}: {set_cookie}");
+    }
+    let session = set_cookie
+        .split(';')
+        .next()
+        .expect("cookie pair")
+        .to_owned();
+    assert!(session.starts_with(&format!("{cookie_name}=")), "{session}");
+    let (status, _, _) = web
+        .send(
+            Method::GET,
+            &format!("/?launch={token}"),
+            TAILNET_HOST,
+            &[],
+            None,
+        )
+        .await;
+    record("launch link used twice", status);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let altered = format!("{}0", &session[..session.len() - 1]);
+    let refused_sessions = [
+        ("altered session cookie", altered.clone(), vec![]),
+        (
+            "session cookie under another listener's name",
+            session.replacen(&cookie_name, "rushdino_session_1", 1),
+            vec![],
+        ),
+        (
+            "session cookie with a caller token",
+            session.clone(),
+            vec![("x-rushdino-caller-token", "rdct_not-a-session")],
+        ),
+    ];
+    for (case, cookie, mut extra) in refused_sessions {
+        extra.push(("cookie", cookie.as_str()));
+        let (status, _, _) = web
+            .send(Method::GET, "/api/config", TAILNET_HOST, &extra, None)
+            .await;
+        record(case, status);
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{case}");
+    }
+
+    let (status, _, body) = web
+        .send(
+            Method::GET,
+            "/api/config",
+            TAILNET_HOST,
+            &[("cookie", &session)],
+            None,
+        )
+        .await;
+    record("API read with a session via tailnet name", status);
     assert_eq!(status, StatusCode::OK, "{body}");
     let config: Value = serde_json::from_str(&body).expect("config json");
     assert_eq!(config["web"]["port"], web_port);
 
-    let origin = format!("https://{TAILNET_HOST}");
     let (status, _, body) = web
         .send(
             Method::PATCH,
             "/api/config",
             TAILNET_HOST,
-            &[("origin", &origin), ("sec-fetch-site", "same-origin")],
+            &[
+                ("origin", &origin),
+                ("sec-fetch-site", "same-origin"),
+                ("cookie", &session),
+            ],
             Some(json!({ "log_level": "debug" })),
         )
         .await;
-    record("same-origin write via tailnet name", status);
+    record("same-origin write with a session via tailnet name", status);
     assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, _, _) = web
+        .send(
+            Method::PATCH,
+            "/api/config",
+            TAILNET_HOST,
+            &[("cookie", &session)],
+            Some(json!({ "log_level": "warn" })),
+        )
+        .await;
+    record("write with a session but no origin", status);
+    assert_eq!(status, StatusCode::FORBIDDEN, "Origin stays the CSRF check");
+
+    let (status, _, _) = reqwest::Client::new()
+        .get(format!("http://127.0.0.1:{api_port}/api/config"))
+        .header("cookie", &session)
+        .send()
+        .await
+        .map(|r| (r.status(), (), ()))
+        .expect("api request");
+    record("session cookie on the API listener", status);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let gateway_token = launch_token().await;
+    let (status, _) = api
+        .call(
+            Method::POST,
+            "/api/web/launch-tokens/redeem",
+            Some(json!({ "token": gateway_token })),
+        )
+        .await;
+    record("dev gateway redeems a launch token", status);
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = api
+        .call(
+            Method::POST,
+            "/api/web/launch-tokens/redeem",
+            Some(json!({ "token": gateway_token })),
+        )
+        .await;
+    record("dev gateway redeems it twice", status);
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["error"], "launch_token_invalid");
 
     let (status, _, _) = reqwest::Client::new()
         .get(format!("http://127.0.0.1:{api_port}/api/config"))
@@ -407,7 +587,6 @@ async fn web_listener_admits_only_same_origin_tailnet_and_loopback_requests() {
         assert_eq!(status, expected, "{case}");
     }
 
-    let api = Signed::new(format!("http://127.0.0.1:{api_port}"), SECRET);
     assert_eq!(api.get("/api/config").await["log_level"], "debug");
     server.kill().await;
     support::server::write_artifact("web_host.json", &json!({ "cases": evidence }));

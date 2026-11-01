@@ -230,11 +230,7 @@ struct SettingsView: View {
                       emptyText: "Security config unavailable.",
                       footer: "These values come from the server config and cannot be changed here.") {
             SettingsRow(label: "Request signing (HMAC)") {
-                if let enabled = security?["hmac_auth_enabled"]?.boolValue {
-                    StatusText(text: enabled ? "On" : "Off", color: enabled ? Tone.success.mark : Theme.textSubtle)
-                } else {
-                    Text("—").foregroundStyle(Theme.textMuted)
-                }
+                StatusText(text: "Always on", color: Tone.success.mark)
             }
             SettingsRow(label: "TLS", value: security?["tls_mode"]?.stringValue?.capitalized ?? "—")
             SettingsRow(label: "Allowed origins") {

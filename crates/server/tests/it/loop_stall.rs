@@ -249,7 +249,6 @@ async fn start_app(home: &Path, config_toml: &str) -> (String, AppConfig) {
         profile_id: "loop-mock".to_owned(),
         model: MODEL.to_owned(),
     });
-    config.security.hmac_auth_enabled = true;
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
         ..Default::default()

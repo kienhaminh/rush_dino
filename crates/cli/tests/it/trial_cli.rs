@@ -21,7 +21,7 @@ fn trial_mode_answers_from_fixtures_and_never_reaches_the_server() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
     listener.set_nonblocking(true).expect("nonblocking");
     let port = listener.local_addr().expect("addr").port();
-    write_home(home.path(), port, false, "trial-cli-secret", None);
+    write_home(home.path(), port, "trial-cli-secret", None);
 
     let trial_home = tempfile::tempdir().expect("trial home");
     let fixtures: Vec<CliFixture> = serde_json::from_value(json!([

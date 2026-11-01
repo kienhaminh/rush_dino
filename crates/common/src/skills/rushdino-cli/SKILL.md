@@ -12,6 +12,8 @@ Use the `bash` tool to invoke these commands. Add `--json` for machine-readable 
 
 If the server is not running, commands exit non-zero with a clear error on stderr.
 
+From an agent's shell the CLI runs as that agent. Only the operator changes settings and credentials, creates or deletes projects, agents, sessions and skills, approves drafts and releases the kill switch; from your shell those calls answer 403 `operator_only`, so ask the user to do them in the app.
+
 ---
 
 ## Sessions

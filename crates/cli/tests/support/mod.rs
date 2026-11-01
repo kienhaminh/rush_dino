@@ -96,20 +96,13 @@ pub fn free_port() -> u16 {
         .port()
 }
 
-pub fn write_home(
-    home: &Path,
-    port: u16,
-    hmac: bool,
-    secret: &str,
-    llm: Option<&str>,
-) -> AppConfig {
+pub fn write_home(home: &Path, port: u16, secret: &str, llm: Option<&str>) -> AppConfig {
     init::ensure_rushdino_dir_at(home).expect("create home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     config.host = "127.0.0.1".to_owned();
     config.port = port;
     config.data_dir = home.to_path_buf();
     config.db_path = home.join("data.db");
-    config.security.hmac_auth_enabled = hmac;
     if let Some(base) = llm {
         config.profiles = vec![ProviderProfile {
             id: "recorded".to_owned(),

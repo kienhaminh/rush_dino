@@ -7,11 +7,10 @@ async fn setup() -> (tempfile::TempDir, OrchestrationService) {
         .await
         .unwrap();
     rushdino_common::db::run_migrations(&pool).await.unwrap();
-    let mut config = AppConfig {
+    let config = AppConfig {
         data_dir: home.path().to_path_buf(),
         ..Default::default()
     };
-    config.security.hmac_auth_enabled = true;
     let service = OrchestrationService::new(&config, &pool).await.unwrap();
     sqlx::query("INSERT OR IGNORE INTO conversations(id,title,source,created_at,updated_at) VALUES('desktop','Desktop','desktop','now','now')")
         .execute(&pool).await.unwrap();

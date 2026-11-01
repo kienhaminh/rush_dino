@@ -30,6 +30,13 @@ fn retired_agent_tool_keys_still_load() {
 }
 
 #[test]
+fn a_retired_hmac_off_switch_still_loads() {
+    // Operator authentication is always on (ADR 0063); an upgraded config keeps loading.
+    let config = load("[security]\nhmac_auth_enabled = false\nallowed_origins = []\n");
+    assert!(config.security.allowed_origins.is_empty());
+}
+
+#[test]
 fn retired_coding_agent_keys_still_load() {
     let config = load("[coding_agents]\nbin_dirs = [\"/opt/agents/bin\"]\nhome = \"/Users/op\"\n");
     assert_eq!(

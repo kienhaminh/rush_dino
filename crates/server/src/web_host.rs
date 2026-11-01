@@ -1,7 +1,8 @@
 //! Browser workspace listener (ADR 0031).
 //!
-//! Serves the built frontend and admits same-origin `/api/*` calls as the
-//! operator, the way the loopback Bun gateway signs them. Only loopback and
+//! Serves the built frontend and admits same-origin `/api/*` calls that carry
+//! the listener's browser session cookie as the operator (ADR 0063); a
+//! `?launch=<token>` page request starts that session. Only loopback and
 //! Tailscale addresses may be bound; Tailscale Funnel requests are refused.
 
 use std::{
@@ -24,11 +25,9 @@ use tower::ServiceExt;
 
 use rushdino_common::{config::WebConfig, AppError, Result};
 
-include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
+use crate::request_auth::{self, BrowserSessionRequest, BrowserSessions};
 
-/// Marks an API request admitted by the web listener's origin checks.
-#[derive(Debug, Clone, Copy)]
-pub struct WebGatewayRequest;
+include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 
 const FUNNEL_HEADER: &str = "tailscale-funnel-request";
 const TAILNET_V4: &str = "100.64.0.0/10";
@@ -43,6 +42,8 @@ const STUDIO_FRAME_PREFIX: &str = "/studio-frame/";
 struct WebHost {
     hosts: Arc<Vec<String>>,
     assets: Arc<Assets>,
+    sessions: Arc<BrowserSessions>,
+    cookie: Arc<str>,
 }
 
 enum Assets {
@@ -95,7 +96,7 @@ pub fn operator_hosts(config: &WebConfig) -> Vec<String> {
 }
 
 /// Wraps the API router with the web listener's admission and asset serving.
-pub fn router(app: Router, config: &WebConfig) -> Result<Router> {
+pub fn router(app: Router, config: &WebConfig, sessions: Arc<BrowserSessions>) -> Result<Router> {
     validate_bind(config)?;
     let assets = match &config.assets_dir {
         Some(dir) => {
@@ -109,6 +110,8 @@ pub fn router(app: Router, config: &WebConfig) -> Result<Router> {
     let state = WebHost {
         hosts: Arc::new(operator_hosts(config)),
         assets: Arc::new(assets),
+        sessions,
+        cookie: request_auth::session_cookie_name(config.port).into(),
     };
     let fallback_state = state.clone();
     let studio_app = app.clone();
@@ -133,7 +136,10 @@ async fn admit(State(state): State<WebHost>, mut request: Request, next: Next) -
         _ => Document::App,
     };
     let mut response = match refusal {
-        None => next.run(request).await,
+        None => match request_auth::launch(&state.sessions, &state.cookie, &request) {
+            Some(launched) => launched,
+            None => next.run(request).await,
+        },
         Some(refusal) => refusal,
     };
     secure(response.headers_mut(), document);
@@ -161,8 +167,10 @@ async fn studio_frame(app: Router, request: Request) -> Response {
     let headers = forwarded.headers_mut();
     headers.remove(header::AUTHORIZATION);
     headers.remove(crate::commands::http::TASK_TOKEN_HEADER);
+    headers.remove(header::COOKIE);
     headers.insert(crate::routes::studios::STUDIO_FRAME_KEY_HEADER, key);
-    forwarded.extensions_mut().insert(WebGatewayRequest);
+    // The frame key in the path is the capability; the file route reads only that revision.
+    forwarded.extensions_mut().insert(BrowserSessionRequest);
     let request = forwarded;
     match app.oneshot(request).await {
         Ok(response) => response,
@@ -267,11 +275,7 @@ fn check(state: &WebHost, request: &mut Request) -> Option<Response> {
     if !read_only && !same_origin {
         return Some(text(StatusCode::FORBIDDEN, "Forbidden"));
     }
-    let headers = request.headers_mut();
-    headers.remove(header::AUTHORIZATION);
-    headers.remove(crate::commands::http::TASK_TOKEN_HEADER);
-    request.extensions_mut().insert(WebGatewayRequest);
-    None
+    request_auth::admit_browser_api(&state.sessions, &state.cookie, request)
 }
 
 /// A Studio file through the frame route or the operator's file route.

@@ -37,7 +37,6 @@ async fn create_operator_test_app(home: &Path) -> axum::Router {
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
     config.profiles = vec![profile];
-    config.security.hmac_auth_enabled = true;
     support::build_test_app(
         home,
         config,

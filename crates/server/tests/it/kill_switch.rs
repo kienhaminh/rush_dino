@@ -244,7 +244,6 @@ fn mock_config(home: &Path, kind: Provider, base_url: String) -> (AppConfig, Cre
         profile_id: "mock".to_owned(),
         model: MODEL.to_owned(),
     });
-    config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
     config.data_dir = home.to_path_buf();
     config.db_path = home.join("data.db");

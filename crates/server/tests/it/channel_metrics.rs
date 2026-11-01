@@ -51,7 +51,6 @@ fn write_server_config(home: &Path, port: u16) {
     config.port = port;
     config.data_dir = home.to_path_buf();
     config.db_path = home.join("data.db");
-    config.security.hmac_auth_enabled = true;
     config.telegram.enabled = false;
     config
         .save_to_path(&home.join("config.toml"))

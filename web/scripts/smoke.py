@@ -527,11 +527,19 @@ def main():
                 gateway = subprocess.Popen(['bun', entrypoint], env=env, cwd=ROOT / 'web', stdout=gateway_log, stderr=subprocess.STDOUT)
                 processes.append(gateway)
                 ready(f'http://127.0.0.1:{frontend_port}/healthz', gateway)
+                browser_host = 'localhost' if '--localhost' in sys.argv else '127.0.0.1'
+                # The browser starts its session from a one-time launch link into the gateway (ADR 0063).
+                request = urllib.request.Request(
+                    f'http://127.0.0.1:{backend_port}/api/web/launch-tokens', data=b'{}', method='POST',
+                    headers={'authorization': fixture.signature('POST', '/api/web/launch-tokens', b'{}'),
+                             'content-type': 'application/json'})
+                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=10) as response:
+                    token = json.load(response)['token']
+                env['RUSHDINO_WEB_LAUNCH_URL'] = f'http://{browser_host}:{web_port}/?launch={token}'
                 if '--inspect' in sys.argv:
-                    print(f'Inspect URL: http://127.0.0.1:{frontend_port}', flush=True)
+                    print(f"Inspect URL: {env['RUSHDINO_WEB_LAUNCH_URL']}", flush=True)
                     time.sleep(600)
                     return
-                browser_host = 'localhost' if '--localhost' in sys.argv else '127.0.0.1'
                 browser_args = [
                     'bun',
                     'scripts/smoke-script-workflows.mjs' if '--script-workflows' in sys.argv else 'scripts/smoke-tasks.mjs' if '--tasks' in sys.argv else 'scripts/smoke-workflows.mjs' if '--workflows' in sys.argv else 'scripts/smoke-browser.mjs',

@@ -330,7 +330,6 @@ async fn write_process_config(home: &Path, port: u16, api_base: &str) {
         profile_id: "telegram-pairing-e2e-provider".to_owned(),
         model: "fixture-model".to_owned(),
     });
-    config.security.hmac_auth_enabled = true;
     let mut value = serde_json::to_value(config).expect("serialize config");
     value["telegram"] = json!({
         "enabled": false,
@@ -536,13 +535,17 @@ async fn rotate_token(home: &Path) {
     credentials.save_to_path(&path).expect("rotate bot token");
 }
 
-async fn disable_hmac(home: &Path) {
+/// Writes the retired `security.hmac_auth_enabled = false` an upgraded install may still carry;
+/// it no longer turns operator authentication off (ADR 0063).
+async fn write_legacy_hmac_off(home: &Path) {
     let path = home.join("config.toml");
-    let mut config = AppConfig::load_from_path(&path).expect("load config before disabling HMAC");
-    config.security.hmac_auth_enabled = false;
-    config
-        .save_to_path(&path)
-        .expect("disable HMAC in fixture config");
+    let config = std::fs::read_to_string(&path).expect("read fixture config");
+    let config = if config.contains("[security]\n") {
+        config.replacen("[security]\n", "[security]\nhmac_auth_enabled = false\n", 1)
+    } else {
+        format!("{config}\n[security]\nhmac_auth_enabled = false\n")
+    };
+    std::fs::write(&path, config).expect("write legacy HMAC switch");
 }
 
 async fn wait_outbox_attempt(pool: &SqlitePool, update_id: i64) -> String {
@@ -584,7 +587,7 @@ async fn private_pairing_is_authenticated_one_shot_persistent_and_revocable() {
     let no_auth_home = tempfile::tempdir().expect("create unauthenticated server home");
     let no_auth_port = free_port().await;
     write_process_config(no_auth_home.path(), no_auth_port, &fixture_base).await;
-    disable_hmac(no_auth_home.path()).await;
+    write_legacy_hmac_off(no_auth_home.path()).await;
     let no_auth_server =
         support::server::start_server(no_auth_home.path(), no_auth_port, API_SECRET).await;
     let no_auth_post = reqwest::Client::new()

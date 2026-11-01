@@ -30,7 +30,8 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::sync::Arc;
 
-/// Constructed only after the request HMAC has been verified; never from actor fields.
+/// Inserted only by the auth middleware once the request authenticated (ADR 0063); never from
+/// actor fields.
 #[derive(Clone)]
 pub struct AuthenticatedOperator {
     pub(crate) id: String,
@@ -40,7 +41,7 @@ pub struct AuthenticatedOperator {
 pub struct OrchestrationService {
     store: workflow_store::WorkflowStore,
     pub(crate) safety: Arc<rushdino_agent::safety::Safety>,
-    operator_id: Option<String>,
+    operator_id: String,
     graph_ownership: Option<Arc<activation::DispatchOwnership>>,
     background:
         std::sync::OnceLock<Arc<dyn rushdino_agent::background_model::BackgroundProviderSource>>,
@@ -56,19 +57,14 @@ impl OrchestrationService {
     }
 
     pub(crate) async fn new(config: &AppConfig, pool: &SqlitePool) -> Result<Self> {
-        let operator_id = if config.security.hmac_auth_enabled {
-            sqlx::query("INSERT OR IGNORE INTO operator (singleton, operator_id) VALUES (1, ?)")
-                .bind(uuid::Uuid::new_v4().to_string())
-                .execute(pool)
+        sqlx::query("INSERT OR IGNORE INTO operator (singleton, operator_id) VALUES (1, ?)")
+            .bind(uuid::Uuid::new_v4().to_string())
+            .execute(pool)
+            .await?;
+        let operator_id =
+            sqlx::query_scalar("SELECT operator_id FROM operator WHERE singleton = 1")
+                .fetch_one(pool)
                 .await?;
-            Some(
-                sqlx::query_scalar("SELECT operator_id FROM operator WHERE singleton = 1")
-                    .fetch_one(pool)
-                    .await?,
-            )
-        } else {
-            None
-        };
         let graph_ownership = activation::DispatchOwnership::acquire_graph(
             &config.data_dir,
             pool.connect_options().get_filename(),
@@ -108,10 +104,10 @@ impl OrchestrationService {
         let _ = self.environments.set(environments);
     }
 
-    pub(crate) fn principal(&self) -> Option<AuthenticatedOperator> {
-        self.operator_id
-            .as_ref()
-            .map(|id| AuthenticatedOperator { id: id.clone() })
+    pub(crate) fn principal(&self) -> AuthenticatedOperator {
+        AuthenticatedOperator {
+            id: self.operator_id.clone(),
+        }
     }
 
     /// Resolve the authenticated operator that owns every workflow.
@@ -120,9 +116,7 @@ impl OrchestrationService {
         principal: Option<Extension<AuthenticatedOperator>>,
     ) -> std::result::Result<String, PilotApiError> {
         match principal {
-            Some(Extension(principal)) if self.operator_id.as_deref() == Some(&principal.id) => {
-                Ok(principal.id)
-            }
+            Some(Extension(principal)) if self.operator_id == principal.id => Ok(principal.id),
             _ => Err(PilotApiError::new(
                 StatusCode::UNAUTHORIZED,
                 "operator_auth_required",

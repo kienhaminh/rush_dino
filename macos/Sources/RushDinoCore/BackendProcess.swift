@@ -26,7 +26,8 @@ public final class BackendProcess: @unchecked Sendable {
         var environment = ProcessInfo.processInfo.environment
         environment["RUSHDINO_HOST"] = "127.0.0.1"
         environment["RUSHDINO_PORT"] = String(port)
-        environment["RUSHDINO_SECURITY__HMAC_AUTH_ENABLED"] = "true"
+        // The server takes this per-launch secret out of its environment before any agent
+        // shell can inherit it; operator authentication is always on (ADR 0063).
         environment["RUSH_DINO_API_SECRET"] = secretHex
         environment["RUST_LOG"] = environment["RUST_LOG"] ?? "info"
         process.environment = environment

@@ -16,6 +16,7 @@ mod headless_setup;
 mod kill_switch_cli;
 mod legacy_config;
 mod machine_health;
+mod operator_auth_cli;
 mod process_sessions;
 mod project_checks;
 mod project_files;

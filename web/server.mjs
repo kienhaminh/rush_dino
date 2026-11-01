@@ -42,6 +42,12 @@ const HOP_BY_HOP_HEADERS = new Set([
   "transfer-encoding",
   "upgrade",
 ]);
+// A browser session starts from a one-time launch token the server issued (`rushdino open`)
+// and lives in this gateway's memory until it expires or the gateway stops (ADR 0063).
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const MAX_SESSIONS = 64;
+const LAUNCH_REDEEM_PATH = "/api/web/launch-tokens/redeem";
+const CALLER_TOKEN_HEADER = "x-rushdino-caller-token";
 const SUPPORTED_METHODS = new Set([
   "GET",
   "HEAD",
@@ -62,7 +68,13 @@ export async function startGateway({
     env.RUSHDINO_WEB_DEV_ORIGIN,
   );
   const secret = await loadApiSecret(env);
+  if (!secret) {
+    throw new Error(
+      "No API secret: start the RushDino server once so it writes RUSHDINO_HOME/credentials.toml, or set RUSHDINO_API_SECRET.",
+    );
+  }
   const assetsRoot = resolve(staticDir);
+  const sessions = new Map();
   const openrouterConnect = createOpenRouterConnectBridge({
     serverUrl,
     signRequest: (method, pathname, body) =>
@@ -77,6 +89,7 @@ export async function startGateway({
       assetsRoot,
       developmentOrigins,
       openrouterConnect,
+      sessions,
     }).catch(() => {
       if (response.destroyed || response.writableEnded) return;
       if (response.headersSent) {
@@ -135,6 +148,27 @@ async function handleRequest(request, response, context) {
   );
   if (!origin.ok) return sendText(response, origin.status, origin.message);
 
+  const launchToken = launchTokenOf(request, target, pathname);
+  if (launchToken !== null)
+    return launch(response, launchToken, pathname, context);
+  if (
+    (pathname.startsWith("/api/") || isStudioFile(pathname)) &&
+    !pathname.startsWith(STUDIO_FRAME_PREFIX)
+  ) {
+    if (request.headers[CALLER_TOKEN_HEADER] !== undefined)
+      return sendText(
+        response,
+        401,
+        "Caller tokens are not accepted by the web workspace",
+      );
+    if (!hasSession(request, context))
+      return sendText(
+        response,
+        401,
+        `No browser session: open a launch link from \`rushdino open --url http://127.0.0.1:${expectedPort}\``,
+      );
+  }
+
   if (context.openrouterConnect.handlesApiPath(pathname)) {
     return context.openrouterConnect.handleApiRequest(
       request,
@@ -173,6 +207,85 @@ async function handleRequest(request, response, context) {
     return sendText(response, 405, "Method Not Allowed");
   }
   return serveAsset(request, response, pathname, context.assetsRoot);
+}
+
+function cookieName(context) {
+  return `rushdino_session_${context.server.address().port}`;
+}
+
+function launchTokenOf(request, target, pathname) {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  if (pathname.startsWith("/api/") || pathname.startsWith(STUDIO_FRAME_PREFIX))
+    return null;
+  const { search } = splitTarget(target);
+  return new URLSearchParams(search).get("launch");
+}
+
+function hasSession(request, context) {
+  const now = Date.now();
+  for (const [id, expires] of context.sessions) {
+    if (expires <= now) context.sessions.delete(id);
+  }
+  const name = cookieName(context);
+  return (request.headers.cookie ?? "")
+    .split(";")
+    .map((pair) => pair.trim().split("="))
+    .some(
+      ([key, value]) =>
+        key === name && value !== undefined && context.sessions.has(value),
+    );
+}
+
+// Spends the launch token at the server, then starts this gateway's own session and sends the
+// browser to the same path without the token (on the Vite origin in development).
+async function launch(response, token, pathname, context) {
+  const body = Buffer.from(JSON.stringify({ token }));
+  const redeemed = await new Promise((resolveStatus) => {
+    const upstream = httpRequest(
+      new URL(LAUNCH_REDEEM_PATH, context.serverUrl),
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "content-length": String(body.length),
+          authorization: createAuthorizationHeader(
+            context.secret,
+            "POST",
+            LAUNCH_REDEEM_PATH,
+            body,
+          ),
+        },
+      },
+    );
+    upstream.once("response", (reply) => {
+      reply.resume();
+      resolveStatus(reply.statusCode === 200);
+    });
+    upstream.once("error", () => resolveStatus(false));
+    upstream.end(body);
+  });
+  if (!redeemed) {
+    return sendText(
+      response,
+      401,
+      "This launch link is invalid, already used or expired. Run `rushdino open` for a new one.",
+    );
+  }
+  while (context.sessions.size >= MAX_SESSIONS) {
+    context.sessions.delete(context.sessions.keys().next().value);
+  }
+  const id = randomBytes(32).toString("hex");
+  context.sessions.set(id, Date.now() + SESSION_TTL_MS);
+  response.statusCode = 303;
+  response.setHeader(
+    "set-cookie",
+    `${cookieName(context)}=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL_MS / 1000}`,
+  );
+  response.setHeader(
+    "location",
+    `${context.developmentOrigins?.[0] ?? ""}${pathname}`,
+  );
+  response.end();
 }
 
 function isSafeRequestTarget(target) {
@@ -370,7 +483,6 @@ async function proxyRequest(
       pathname,
       bodyResult.body,
     );
-    if (!headers.authorization) delete headers.authorization;
   }
 
   const upstreamUrl = new URL(target, serverUrl);
@@ -417,7 +529,6 @@ async function proxyRequest(
 }
 
 function createAuthorizationHeader(secret, method, pathname, body) {
-  if (!secret) return undefined;
   const timestamp = String(Math.floor(Date.now() / 1000));
   const nonce = randomBytes(16).toString("hex");
   const bodyHash = createHash("sha256").update(body).digest("hex");
@@ -469,6 +580,8 @@ function forwardedRequestHeaders(source) {
   hopHeaders.add("host");
   hopHeaders.add("content-length");
   hopHeaders.add("authorization");
+  hopHeaders.add("cookie");
+  hopHeaders.add(CALLER_TOKEN_HEADER);
   hopHeaders.add("x-rushdino-task-token");
 
   const headers = {};
@@ -725,7 +838,7 @@ if (
     const server = await startGateway();
     const address = server.address();
     process.stdout.write(
-      `RushDino web gateway listening on http://127.0.0.1:${address.port}\n`,
+      `RushDino web gateway listening on http://127.0.0.1:${address.port}\nOpen it with a launch link: rushdino open --url http://127.0.0.1:${address.port}\n`,
     );
   } catch (error) {
     process.stderr.write(`${error.message}\n`);

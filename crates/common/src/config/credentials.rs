@@ -19,7 +19,8 @@ pub struct CredentialsConfig {
     pub typesafe_api_key: Option<String>,
     /// Gemini API key for image generation.
     pub gemini_api_key: Option<String>,
-    /// HMAC-SHA256 API secret (hex-encoded 256-bit key).  Generated on `rushdino init`.
+    /// The operator's HMAC-SHA256 API secret (hex-encoded 256-bit key). `rushdino init` or the
+    /// server's first start writes it when it is missing (ADR 0063).
     pub api_secret: Option<String>,
     #[serde(default)]
     pub telegram_bot_token: Option<String>,
@@ -111,6 +112,25 @@ impl CredentialsConfig {
         self
     }
 
+    /// The non-blank API secret.
+    pub fn api_secret(&self) -> Option<&str> {
+        non_empty(self.api_secret.as_ref())
+    }
+
+    /// Writes a fresh random API secret to the credentials file at `path` unless it already holds
+    /// one, and returns the file's secret. The file stays owner-only; the secret is never logged.
+    pub fn ensure_api_secret_at(path: &Path) -> Result<String> {
+        let mut credentials = Self::load_from_path(path)?;
+        if let Some(secret) = credentials.api_secret() {
+            return Ok(secret.to_owned());
+        }
+        let secret = hex::encode(rand::random::<[u8; 32]>());
+        credentials.api_secret = Some(secret.clone());
+        credentials.save_to_path(path)?;
+        tracing::info!(path = %path.display(), "wrote a new operator API secret");
+        Ok(secret)
+    }
+
     pub fn save_to_path(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -139,3 +159,7 @@ impl CredentialsConfig {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "credentials_tests.rs"]
+mod tests;

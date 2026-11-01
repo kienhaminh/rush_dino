@@ -22,14 +22,13 @@ fn respond(result: CommandResult) -> Response {
 /// Carries a task credential; accepted only on command routes.
 pub const TASK_TOKEN_HEADER: &str = "x-rushdino-task-token";
 
-/// The signed operator. Command routes require it even when HMAC is
-/// disabled for the legacy API.
+/// The authenticated operator, or the agent its caller token stands in for (ADR 0061).
 fn operator(
     state: &AppState,
     principal: &Option<Extension<AuthenticatedOperator>>,
 ) -> Option<String> {
-    match (state.orchestration.principal(), principal) {
-        (Some(expected), Some(Extension(actual))) if expected.id == actual.id => {
+    match principal {
+        Some(Extension(actual)) if state.orchestration.principal().id == actual.id => {
             Some(format!("operator:{}", actual.id))
         }
         _ => None,

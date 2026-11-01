@@ -627,7 +627,9 @@ async fn shared_environments_route_on_the_web_listener_without_operator_admissio
     let web = web_listener.local_addr().unwrap().port();
     let mut web_config = state.config().web.clone();
     web_config.port = web;
-    let web_app = rushdino_server::web_host::router(app.clone(), &web_config).expect("web app");
+    let web_app =
+        rushdino_server::web_host::router(app.clone(), &web_config, state.browser_sessions.clone())
+            .expect("web app");
     state.environments.set_shared_port(web);
     let (stop_web, stopped_web) = tokio::sync::oneshot::channel::<()>();
     let web_task = tokio::spawn(rushdino_server::web_listener::serve(
@@ -688,8 +690,20 @@ async fn shared_environments_route_on_the_web_listener_without_operator_admissio
     );
     assert!(!body.contains(&shared_id), "{body}");
 
-    let (status, _, body) =
+    let (status, _, _) =
         get_with_host(web, &format!("localhost:{web}"), "/api/environments", &[]).await;
+    assert_eq!(
+        status, 401,
+        "the operator workspace needs a browser session"
+    );
+    let session = support::browser_session(&state, web).await;
+    let (status, _, body) = get_with_host(
+        web,
+        &format!("localhost:{web}"),
+        "/api/environments",
+        &[("cookie", &session)],
+    )
+    .await;
     assert_eq!(status, 200, "the operator workspace still answers: {body}");
     assert!(body.contains(&shared_id));
 

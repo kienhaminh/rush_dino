@@ -748,7 +748,7 @@ async fn processes_launch_contained_once_with_durable_handles() {
     let (proxy_port, lost) = lossy_proxy(port).await;
     let client_dir = tempfile::tempdir().expect("client home");
     let client = client_dir.path();
-    write_home(client, proxy_port, true, SECRET, None);
+    write_home(client, proxy_port, SECRET, None);
     let lossy_marker = project.join("out/lossy.txt");
     let lossy = json!({
         "workspaceId": ws,

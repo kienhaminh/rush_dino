@@ -21,7 +21,7 @@ fn backups(home: &Path) -> Vec<std::path::PathBuf> {
 #[tokio::test]
 async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
     let home = tempfile::tempdir().expect("home");
-    let config = write_home(home.path(), 0, true, "schema-baseline-secret", None);
+    let config = write_home(home.path(), 0, "schema-baseline-secret", None);
     let created = cli(home.path(), &["kill-switch", "status", "--json"]).await;
     assert_eq!(created.code, 0, "{}", created.stderr);
     assert_eq!(created.envelope()["via"], "database");
@@ -105,7 +105,7 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
     pool.close().await;
 
     let partial = tempfile::tempdir().expect("partial home");
-    let config = write_home(partial.path(), 0, true, "partial-schema-secret", None);
+    let config = write_home(partial.path(), 0, "partial-schema-secret", None);
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/migrations");
     let mut paths: Vec<_> = std::fs::read_dir(source)
         .expect("migration source")
@@ -155,7 +155,7 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
     pool.close().await;
 
     let legacy = tempfile::tempdir().expect("legacy home");
-    let config = write_home(legacy.path(), 0, true, "legacy-schema-secret", None);
+    let config = write_home(legacy.path(), 0, "legacy-schema-secret", None);
     let pool = db::init_pool(&config.db_path).await.expect("legacy pool");
     sqlx::raw_sql(
         "CREATE TABLE _sqlx_migrations (version INTEGER PRIMARY KEY); \
@@ -211,7 +211,7 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
 #[tokio::test]
 async fn workflow_name_upgrade_preserves_legacy_runtime_data_and_frozen_epochs() {
     let home = tempfile::tempdir().expect("upgrade home");
-    let config = write_home(home.path(), 0, true, "workflow-upgrade-secret", None);
+    let config = write_home(home.path(), 0, "workflow-upgrade-secret", None);
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/migrations");
     let mut paths: Vec<_> = std::fs::read_dir(source)
         .expect("migration source")

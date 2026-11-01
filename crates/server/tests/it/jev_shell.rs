@@ -99,7 +99,6 @@ async fn the_server_asks_when_jev_rates_a_command_risky() {
         profile_id: "recorded".to_owned(),
         model: "recorded".to_owned(),
     });
-    config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
     config.agent.jev = true;
     let port = std::net::TcpListener::bind("127.0.0.1:0")

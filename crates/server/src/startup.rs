@@ -11,7 +11,6 @@ use crate::{
     log_runtime,
     mcp_manager::McpManager,
     provider_runtime::refresh_runtime_from_disk,
-    resolve_hmac_auth,
     runtime_log_store::RuntimeLogStore,
     runtime_state::RuntimeState,
     state::{self, AppState, AppStateConfig},
@@ -57,7 +56,6 @@ impl ServerServices {
             crate::commands::RuntimeFacts {
                 started_at: chrono::Utc::now().to_rfc3339(),
                 listen: format!("{}:{}", config.host, config.port),
-                hmac_auth: config.security.hmac_auth_enabled,
                 kill_switch: orchestration.safety.kill_switch.clone(),
                 protected_dirs: vec![
                     config.data_dir.clone(),
@@ -158,8 +156,11 @@ impl ServerServices {
             pending_oauth,
             mcp_manager,
         } = self;
-        // Fail closed before any worker can start.
-        let hmac_auth = resolve_hmac_auth(&config, &credentials)?;
+        let hmac_auth = Arc::new(crate::request_auth::HmacAuthState::new(
+            crate::request_auth::secret_bytes(credentials.api_secret().ok_or_else(|| {
+                rushdino_common::AppError::Validation("no operator API secret".into())
+            })?),
+        ));
         if let Err(error) = rushdino_agent::sweep_trials(
             &rushdino_agent::experiments::TrialStore::new(runtime_state.pool()),
             &rushdino_agent::experiments::trials_dir(&config.data_dir),

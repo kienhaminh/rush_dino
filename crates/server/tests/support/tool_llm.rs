@@ -330,7 +330,6 @@ impl ToolHarness {
             profile_id: "recorded".to_owned(),
             model: "recorded".to_owned(),
         });
-        config.security.hmac_auth_enabled = true;
         config.agent.acknowledge_tool_work = false;
         configure(&mut config);
         let mut secrets = CredentialsConfig {

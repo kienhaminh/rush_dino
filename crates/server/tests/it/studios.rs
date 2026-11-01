@@ -65,10 +65,31 @@ async fn studio_frames_are_sandboxed_with_their_revision_policy() {
     })
     .await;
     let client = reqwest::Client::new();
+    // The browser holds a session from a launch link (ADR 0063).
+    let launch = api.post("/api/web/launch-tokens", json!({})).await;
+    let session = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .get(format!(
+            "{web_base}/?launch={}",
+            launch["token"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .expect("launch")
+        .headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
     let web = |method: Method, path: &str, headers: &[(&str, &str)], body: Option<Value>| {
         let mut request = client
             .request(method, format!("{web_base}{path}"))
-            .header(header::HOST, &host);
+            .header(header::HOST, &host)
+            .header(header::COOKIE, &session);
         for (name, value) in headers {
             request = request.header(*name, *value);
         }

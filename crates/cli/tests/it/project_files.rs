@@ -390,7 +390,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
     let outside_before = tree(&outside);
 
     let port = free_port();
-    let config = write_home(&home, port, true, SECRET, Some(&llm_base));
+    let config = write_home(&home, port, SECRET, Some(&llm_base));
     let server = start_server(&home, config).await;
     let http = Http::new(port, Some(SECRET));
     let db = SqlitePool::connect(&format!("sqlite://{}", home.join("data.db").display()))
@@ -1308,7 +1308,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
     // A11/A15: a lost reply is identified by its receipt, never rewritten.
     let (proxy_port, lost) = lossy_proxy(port).await;
     let client_dir = tempfile::tempdir().expect("client home");
-    write_home(client_dir.path(), proxy_port, true, SECRET, None);
+    write_home(client_dir.path(), proxy_port, SECRET, None);
     let lossy = TaskCli::new(client_dir.path(), &t1);
     let lost_args = [
         "files",
@@ -1342,7 +1342,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
     assert_eq!(receipt["replayed"], true);
     assert_eq!(receipt["data"]["path"], "lost.txt");
     assert_eq!(receipt["data"]["newDigest"], sha(b"effect\n"));
-    write_home(client_dir.path(), port, true, SECRET, None);
+    write_home(client_dir.path(), port, SECRET, None);
     let retry_args: Vec<&str> = lost_args
         .iter()
         .copied()

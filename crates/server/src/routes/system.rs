@@ -3,7 +3,7 @@ use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use rushdino_agent::{RunCounts, RunListFilter};
-use rushdino_common::{AppConfig, CredentialsConfig, Result};
+use rushdino_common::{AppConfig, Result};
 use rushdino_providers::types::ThinkingLevel;
 
 use crate::provider_runtime::provider_kind_label;
@@ -68,7 +68,6 @@ pub struct ConversationSummaryView {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecuritySummaryView {
-    pub hmac_auth_enabled: bool,
     pub allowed_origins_count: usize,
 }
 
@@ -201,7 +200,6 @@ pub async fn get_system_summary(
             most_recent_title: most_recent.map(|conversation| conversation.title.clone()),
         },
         security: SecuritySummaryView {
-            hmac_auth_enabled: config.security.hmac_auth_enabled,
             allowed_origins_count: config.security.allowed_origins.len(),
         },
         incidents,
@@ -221,8 +219,7 @@ pub async fn get_doctor_report(
     State(state): State<AppState>,
 ) -> Result<Json<DoctorReportResponse>> {
     let config = state.config();
-    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-    let findings = build_doctor_findings(config.as_ref(), &credentials, &state.runtime_status());
+    let findings = build_doctor_findings(config.as_ref(), &state.runtime_status());
 
     let error_count = findings
         .iter()
@@ -257,24 +254,9 @@ pub async fn get_doctor_report(
 
 fn build_doctor_findings(
     config: &AppConfig,
-    credentials: &CredentialsConfig,
     runtime_status: &crate::runtime_state::RuntimeStatus,
 ) -> Vec<DoctorFindingView> {
     let mut findings = Vec::new();
-
-    let api_secret = credentials.api_secret.as_deref();
-    if config.security.hmac_auth_enabled
-        && (api_secret.is_none() || api_secret.is_some_and(|secret| secret.is_empty()))
-    {
-        findings.push(DoctorFindingView {
-            code: "api_secret_missing".to_owned(),
-            severity: "error".to_owned(),
-            title: "API auth is enabled without a secret".to_owned(),
-            detail: "The server is configured to require HMAC authentication, but no api_secret is present in credentials.toml.".to_owned(),
-            action: "Generate or set credentials.api_secret, or disable security.hmac_auth_enabled until the secret is available.".to_owned(),
-            fixable: true,
-        });
-    }
 
     if !runtime_status.chat_ready {
         findings.push(DoctorFindingView {
@@ -344,23 +326,4 @@ pub async fn patch_thinking_level(
         let _ = config.save_to_path(&state.config_path);
     }
     Ok(axum::Json(PatchThinkingLevelResponse { level: body.level }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::build_doctor_findings;
-    use crate::runtime_state::RuntimeStatus;
-    use rushdino_common::{AppConfig, CredentialsConfig};
-
-    #[test]
-    fn doctor_flags_missing_hmac_secret() {
-        let mut config = AppConfig::default();
-        config.security.hmac_auth_enabled = true;
-        let credentials = CredentialsConfig::default();
-
-        let findings = build_doctor_findings(&config, &credentials, &RuntimeStatus::default());
-        assert!(findings
-            .iter()
-            .any(|finding| finding.code == "api_secret_missing"));
-    }
 }

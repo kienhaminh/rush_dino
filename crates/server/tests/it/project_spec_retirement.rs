@@ -85,10 +85,7 @@ async fn retired_specs_stop_binding_until_reinstated() {
         .await;
     evidence.record("agent.retire", by_agent.clone());
     assert!(status.is_client_error(), "{status} {by_agent}");
-    assert!(
-        error_of(&by_agent).contains("is the operator's decision"),
-        "{by_agent}"
-    );
+    assert_eq!(error_of(&by_agent), "operator_only", "{by_agent}");
     assert!(live_file.exists(), "an agent's call retired the Spec");
 
     // A revision awaiting approval is decided before the Spec can retire.

@@ -1,5 +1,5 @@
 pub mod antigravity_images;
-mod api_routes;
+pub mod api_routes;
 mod background_choice;
 mod chat_broadcast;
 #[cfg(target_os = "macos")]
@@ -28,6 +28,7 @@ pub mod orchestration;
 mod project_store;
 mod provider_connections;
 mod provider_runtime;
+pub mod request_auth;
 pub mod routes;
 mod run_overrides;
 mod runtime_log_store;
@@ -59,39 +60,11 @@ use tower_http::trace::TraceLayer;
 use rushdino_common::{asset_sync, db, init, AppConfig, AppError, CredentialsConfig, Result};
 
 use crate::{
-    middleware::{
-        body_limit_middleware, cors_layer, hmac_auth_middleware, rate_limit_middleware,
-        HmacAuthState,
-    },
+    middleware::{body_limit_middleware, cors_layer, rate_limit_middleware},
     provider_runtime::refresh_runtime_from_disk,
+    request_auth::auth_middleware,
     runtime_log_store::RuntimeLogStore,
 };
-
-/// Returns `Ok(Some(state))` when HMAC auth is enabled with a valid secret,
-/// `Ok(None)` when auth is disabled, and `Err` when auth is enabled but no
-/// secret is configured — fail-closed rather than fail-open.
-pub(crate) fn resolve_hmac_auth(
-    config: &AppConfig,
-    credentials: &CredentialsConfig,
-) -> Result<Option<Arc<HmacAuthState>>> {
-    if !config.security.hmac_auth_enabled {
-        return Ok(None);
-    }
-    let secret = credentials
-        .api_secret
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| {
-            AppError::Config(Box::new(figment::Error::from(
-                "security.hmac_auth_enabled is true but credentials.api_secret is not set; \
-                 refusing to start with auth disabled — set api_secret or disable hmac_auth_enabled"
-                    .to_owned(),
-            )))
-        })?;
-    let bytes = hex::decode(secret).unwrap_or_else(|_| secret.as_bytes().to_vec());
-    tracing::info!("security: HMAC-SHA256 authentication enabled");
-    Ok(Some(Arc::new(HmacAuthState::new(bytes))))
-}
 
 /// Build the Axum application router and return initialized state.
 pub async fn build_app_with_state(
@@ -102,6 +75,7 @@ pub async fn build_app_with_state(
     pool: Arc<SqlitePool>,
 ) -> Result<(Router, AppState)> {
     rushdino_common::starter_team::ensure_shared_pm(&config.data_dir)?;
+    let credentials = request_auth::with_operator_secret(credentials, &credentials_path)?;
     let orchestration = Arc::new(orchestration::OrchestrationService::new(&config, &pool).await?);
     let services = startup::ServerServices::new(
         config.clone(),
@@ -119,7 +93,7 @@ pub async fn build_app_with_state(
         ))
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),
-            hmac_auth_middleware,
+            auth_middleware,
         ))
         .layer(axum_middleware::from_fn(body_limit_middleware))
         .layer(cors_layer(&config))
@@ -142,14 +116,20 @@ pub async fn build_app(
     Ok(app)
 }
 
-pub async fn run_server() -> Result<()> {
+/// Runs the server on the default home. `api_secret` is the operator secret a launching app hands
+/// over (the macOS app's per-launch secret); without it the credentials file's secret is used.
+pub async fn run_server(api_secret: Option<String>) -> Result<()> {
     init::ensure_rushdino_dir()?;
 
     let home = init::default_home_dir();
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
     let config = Arc::new(AppConfig::load_from_path(&config_path)?);
-    let credentials = Arc::new(CredentialsConfig::load()?);
+    let mut credentials = CredentialsConfig::load()?;
+    if api_secret.is_some() {
+        credentials.api_secret = api_secret;
+    }
+    let credentials = Arc::new(credentials);
 
     let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);
 
@@ -167,7 +147,7 @@ pub async fn run_server() -> Result<()> {
     tracing::info!("rushdino server listening on http://{addr}");
 
     let web = if config.web.enabled {
-        let web_app = web_host::router(app.clone(), &config.web)?;
+        let web_app = web_host::router(app.clone(), &config.web, state.browser_sessions.clone())?;
         let web_addr = format!("{}:{}", config.web.host, config.web.port);
         let web_listener = TcpListener::bind(&web_addr).await?;
         if config.web.assets_dir.is_none() && !web_host::has_embedded_assets() {
@@ -264,34 +244,5 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {},
         _ = terminate => {},
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::resolve_hmac_auth;
-    use rushdino_common::{AppConfig, CredentialsConfig};
-
-    #[test]
-    fn hmac_auth_needs_a_non_blank_secret_only_when_enabled() {
-        for (enabled, secret, expected) in [
-            (true, None, None),
-            (true, Some(""), None),
-            (true, Some("   "), None),
-            (true, Some("deadbeefdeadbeef"), Some(true)),
-            (false, None, Some(false)),
-        ] {
-            let mut config = AppConfig::default();
-            config.security.hmac_auth_enabled = enabled;
-            let creds = CredentialsConfig {
-                api_secret: secret.map(str::to_owned),
-                ..CredentialsConfig::default()
-            };
-            let result = resolve_hmac_auth(&config, &creds);
-            match expected {
-                None => assert!(result.is_err(), "{enabled} {secret:?} must be rejected"),
-                Some(some) => assert_eq!(result.unwrap().is_some(), some, "{enabled} {secret:?}"),
-            }
-        }
     }
 }

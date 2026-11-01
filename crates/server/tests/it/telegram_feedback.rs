@@ -434,7 +434,6 @@ async fn write_process_config(home: &Path, port: u16, api_base: &str) {
         profile_id: "telegram-feedback-provider".to_owned(),
         model: "fixture-model".to_owned(),
     });
-    config.security.hmac_auth_enabled = true;
     config.telegram.enabled = false;
     config.telegram.allowed_user_ids = vec![OWNER_ID];
     config.telegram.allowed_group_ids = vec![GROUP_ID];

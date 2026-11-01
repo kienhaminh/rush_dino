@@ -46,6 +46,8 @@ with open(os.environ['LOG'], 'a') as log:
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 while True: time.sleep(.1)
 ''')
+        (self.root / 'runtime').mkdir()
+        (self.root / 'runtime/credentials.toml').write_text('api_secret = "0011aabb"\n')
         self.stub('target/debug/rushdino-server', '''import json, os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 with open(os.environ['LOG'], 'a') as log:
@@ -55,6 +57,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b'{"status":"ok"}')
+    def do_POST(self):
+        assert self.path == '/api/web/launch-tokens'
+        assert self.headers['authorization'].startswith('HMAC-SHA256 ')
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"token":"rdlt_stub"}')
     def log_message(self, *_): pass
 HTTPServer(('127.0.0.1', int(os.environ['RUSHDINO_PORT'])), Handler).serve_forever()
 ''', python=True)
@@ -114,7 +122,9 @@ HTTPServer(('127.0.0.1', int(os.environ['RUSHDINO_PORT'])), Handler).serve_forev
                 if row.startswith('backend:'):
                     with self.assertRaises(ProcessLookupError):
                         os.kill(int(row.split(':')[1]), 0)
-            self.assertEqual(process.returncode, 0, (self.root / 'output').read_text())
+            output = (self.root / 'output').read_text()
+            self.assertEqual(process.returncode, 0, output)
+            self.assertIn('/?launch=rdlt_stub', output, 'the launcher prints a one-time launch link')
 
     def test_build_does_not_launch_and_web_failure_stops_backend_build(self):
         result, rows = self.run_launcher('build')

@@ -448,7 +448,7 @@ async fn recorded_diffs_integrate_without_overwriting_user_edits() {
     let initial = tree(&repo);
 
     let port = free_port();
-    let config = write_home(&home, port, true, SECRET, Some(&llm_base));
+    let config = write_home(&home, port, SECRET, Some(&llm_base));
     let mut server = start_server(&home, config.clone()).await;
     let http = Http::new(port, Some(SECRET));
     let db = SqlitePool::connect(&format!("sqlite://{}", home.join("data.db").display()))

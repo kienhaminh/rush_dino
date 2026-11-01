@@ -105,7 +105,7 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 
 ## Background processes (ADR 0060)
 
-- **A shell that drops its caller token and still authenticates as the operator starts an unconfined, unjudged process** (ADR 0061); see the residual entry under Agent runs.
+- **A shell that drops its caller token and still signs as the operator starts an unconfined, unjudged process** (ADR 0061, 0063); see the residual entry under Agent runs.
 - **A crashed server's leftovers are reaped only while their shell still runs;** a group whose leader already exited is not verified and keeps running.
 - **Processes have no idle timeout and no UI;** only their lifetime, a stop, a reset, the kill switch or a server stop ends them, and the operator sees them only through `rushdino process`.
 - **Output lives only in memory;** it is gone when the server stops, and nothing is traced as a span.
@@ -122,8 +122,11 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **A Trial's CLI fixtures and call log sit in its writable home** (ADR 0055): the agent's shell can edit them and skew its own record; they could move outside the Trial home behind a broker.
 - **Trial results do not split a model's figures by Epoch** (ADR 0007): each Trial records the Epoch it ran, but results group by model only, so an input rerun after a prompt change mixes both harnesses into one model's mean and spread; run it in a new Experiment to keep them apart.
 - **The Trial shim links to whichever `rushdino` is installed** (ADR 0055): a CLI older than its trial mode still cannot reach the server from a Trial, but fails with a connection error instead of naming the unmatched command.
-- **An agent's shell that drops its caller token can still act as the operator** (ADR 0061): forging or rewriting an identity is closed, but the server cannot tell a token-less request from an agent's shell from the operator's. With `security.hmac_auth_enabled` off (the default) any local process, an agent's shell included, calls the loopback API as the operator; with it on, only a shell that can read `credentials.toml` can sign, which the macOS fence prevents and every platform without the fence allows (there every such command first asks in chat). The web listener, when enabled, admits any local process that sends a same-origin `Origin`. Closing it needs operator authentication an agent's shell cannot reach (HMAC on by default with the secret outside the shell's reach, or a per-client credential for the apps), or an operator socket outside the fence.
-- **Routes that check only the operator principal treat a token caller as the operator** (ADR 0061): with HMAC on the token stands in for the signature, so a route that never reads the caller (the kill switch, settings, most of `/api/*`) admits an agent's call as the operator's, as a signed agent call did before. Each such route should refuse an agent caller or take it as a domain input (ADR 0053).
+- **A process that can read `credentials.toml` can still sign as the operator** (ADR 0061, 0063): operator authentication is always on, so this needs the file: an agent's shell outside the macOS fence or Linux confinement (where every such command first asks in chat), or any other process of the same user. Closing it needs the secret out of the user's reach, such as the system keychain or an operator socket outside the fence.
+- **A process that can read the browser's cookie store can reuse a browser session** (ADR 0063) for up to 30 days; rotating the API secret by hand (delete `api_secret` and restart) ends every session. There is no per-session revocation or sign-out yet.
+- **Some agent routes read beyond the agent's Project** (ADR 0063): `GET /api/runs`, `/api/runs/:id` and `/wait`, `GET /api/projects`, `/api/projects/:id` and `GET /api/agents` do not take the caller, so an agent in one Project can read another's runs and Projects. Each should narrow to the caller's Project (ADR 0053).
+- **Main lost the operator-only CLI commands it used to run with its token** (ADR 0063): `project create|update|delete`, `agent create|delete|assign|handoff`, `skill install|remove`, `config get|set`, `session history|create|archive|delete`, `run abort`, `env` and Workflow phase guides (`/api/processes`) now answer `operator_only` from an agent's shell. The ones agents should keep need a domain rule that takes the caller before they join the agent routes.
+- **`rushdino start --foreground` leaves `RUSH_DINO_API_SECRET` in the server's environment** when it is set; only the `rushdino-server` binary removes it before starting threads.
 - **Main writes `IDENTITY.md` and `SOUL.md` with `write`**, which skips the core-file size check; an oversized file is only cut in the prompt.
 - **The web chat poll still returns the whole message history every second** while a run is active; add a `since` cursor or push updates.
 - **The context budget reads only the static OpenAI and Anthropic catalog.** OpenRouter, OpenCode and Vercel models, whose catalogs carry a context window, fall back to the 272k cap (ADR 0040). The token estimate (characters / 4) also leaves out tool schemas.
@@ -143,7 +146,7 @@ Adapters that still hold rules; move each into the named domain function.
 - **SQL runs in handlers** in `routes/panels.rs`, `routes/metrics*.rs`, `routes/conversations.rs`, `routes/pinned_instructions.rs`, `routes/trials.rs` and `routes/agent_view.rs`; move each query into its store.
 - **Catalog handlers query tables directly** (`commands/project.rs` `project.list`) instead of `project_store`.
 - **`routes/library.rs` refreshes Documents and swallows the error in the handler**; move into `Library`.
-- **The Telegram gateway (`crates/server/src/telegram/`) and the WebSocket handler (`ws.rs`) were not audited.**
+- **The Telegram gateway (`crates/server/src/telegram/`) and the WebSocket handler (`ws.rs`) were audited only for authentication** (ADR 0063): the chat WebSocket sits behind the same middleware (signed, or a browser session on the web listener; a caller token gets `operator_only`), and the Telegram gateway has no local listener (it long-polls Telegram, which authenticates with the bot token, and admits only paired users). Their domain rules were not reviewed.
 
 ## Telegram
 

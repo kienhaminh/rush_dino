@@ -572,7 +572,6 @@ async fn write_process_config(home: &Path, port: u16, api_base: &str) {
         profile_id: "telegram-groups-e2e-provider".to_owned(),
         model: "fixture-model".to_owned(),
     });
-    config.security.hmac_auth_enabled = true;
     let mut config_value = serde_json::to_value(config).expect("serialize app config");
     config_value["telegram"] = json!({
         "enabled": false,

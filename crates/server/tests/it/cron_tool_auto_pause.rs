@@ -107,7 +107,6 @@ async fn a_killed_cron_run_is_blocked_before_conversation_provider_or_model_rout
         profile_id: "cron-guard".into(),
         model: "gpt-6-astra".into(),
     });
-    config.security.hmac_auth_enabled = true;
     config.agent.jev = true;
     config.agent.model_selection = rushdino_common::config::ModelSelection::Auto;
     config.knowledge_graph.enabled = false;

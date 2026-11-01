@@ -55,6 +55,8 @@ impl HaltReason {
 pub enum RefusalKind {
     Invalid,
     Conflict,
+    /// The caller may not do this at all.
+    Forbidden,
 }
 
 pub type Result<T> = std::result::Result<T, AppError>;
@@ -99,6 +101,10 @@ impl IntoResponse for AppError {
                 kind: RefusalKind::Conflict,
                 ..
             } => StatusCode::CONFLICT,
+            Self::Refused {
+                kind: RefusalKind::Forbidden,
+                ..
+            } => StatusCode::FORBIDDEN,
             Self::Config(_) | Self::Provider(_) | Self::ProviderFailed(_) | Self::Agent(_) => {
                 StatusCode::BAD_GATEWAY
             }

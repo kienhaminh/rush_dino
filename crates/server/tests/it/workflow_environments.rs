@@ -160,7 +160,6 @@ impl Harness {
     async fn start(home: &Path) -> Self {
         init::ensure_rushdino_dir_at(home).expect("home");
         let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
-        config.security.hmac_auth_enabled = true;
         config.commands.process.enabled = true;
         let supervisor = crate::support::supervisor_helper();
         config.commands.process.supervisor_path = Some(supervisor);

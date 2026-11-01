@@ -181,7 +181,6 @@ fn write_home(home: &Path, port: u16, base: &str) {
     config.data_dir = home.to_path_buf();
     config.db_path = home.join("data.db");
     config.profiles = vec![profile("alpha", base), profile("beta", base)];
-    config.security.hmac_auth_enabled = true;
     config.telegram.enabled = false;
     config.telegram.allowed_user_ids = vec![OWNER_ID];
     config.telegram.api_base_url = base.to_owned();

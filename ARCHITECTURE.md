@@ -14,7 +14,7 @@ replace those sources of truth.
 
 | Boundary | Owns |
 | --- | --- |
-| Web app (`web/`) | Primary operator surface; the server's web listener or the loopback dev gateway admits same-origin requests as the operator without exposing credentials to browser code |
+| Web app (`web/`) | Primary operator surface; the server's web listener or the loopback dev gateway admits same-origin requests that carry a browser session, started by a one-time launch link, as the operator without exposing credentials to browser code |
 | macOS app (`macos/`) | Optional native client; launches its own server, manages Telegram and dictation |
 | Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch, Telegram gateway, runnable environments |
 | Agent runtime | Turns, conversation completion, queues, cron, Epochs, kill switch, tools, Library, Specs, Trials, Dreaming |
@@ -49,7 +49,7 @@ keeps its original ADR number, so code that cites "ADR 00xx" still resolves.
 | --- | --- |
 | [team.md](docs/adr/team.md) | Main and shared teammates, the Main conversation, background sessions, when agents ask |
 | [workflows.md](docs/adr/workflows.md) | Tasks and phases, fixed and adaptive script Workflows, runnable environments |
-| [runtime-and-safety.md](docs/adr/runtime-and-safety.md) | Command interface, domain functions and adapters, tracing, shell risk rating, the Seatbelt fence, Agent runs, the file tools' edit and stale-write contract, code verification checks, repository context, background processes, caller tokens, no budgets |
+| [runtime-and-safety.md](docs/adr/runtime-and-safety.md) | Command interface, domain functions and adapters, tracing, shell risk rating, the Seatbelt fence, Agent runs, the file tools' edit and stale-write contract, code verification checks, repository context, background processes, caller tokens, operator authentication and agent routes, no budgets |
 | [context-and-knowledge.md](docs/adr/context-and-knowledge.md) | Epoch prompts, Project context, Specs, Library search, skills |
 | [memory-and-improvement.md](docs/adr/memory-and-improvement.md) | Memory, Dreaming and Guidance, risk tiers, Trials that compare models |
 | [models.md](docs/adr/models.md) | Which model and effort each run uses |

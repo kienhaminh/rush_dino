@@ -1,4 +1,7 @@
 """Own the backend watcher and the persistent Bun/Vite development process."""
+import base64
+import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -8,8 +11,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from urllib.error import URLError
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
 processes = {}
@@ -102,6 +106,24 @@ def start_backend(binary, env, url):
     raise RuntimeError('Backend did not become healthy within 60 seconds')
 
 
+def launch_link(env, url):
+    """A one-time link into the gateway, from a launch token the backend issues (ADR 0063)."""
+    credentials = Path(env['RUSHDINO_HOME']) / 'credentials.toml'
+    secret = tomllib.loads(credentials.read_text())['api_secret']
+    key = bytes.fromhex(secret) if len(secret) % 2 == 0 and all(c in '0123456789abcdefABCDEF' for c in secret) else secret.encode()
+    path, body = '/api/web/launch-tokens', b'{}'
+    timestamp, nonce = str(int(time.time())), os.urandom(16).hex()
+    canonical = f'{timestamp}:{nonce}:POST:{path}:{hashlib.sha256(body).hexdigest()}'
+    signature = base64.urlsafe_b64encode(hmac.new(key, canonical.encode(), hashlib.sha256).digest()).decode().rstrip('=')
+    request = Request(f'{url}{path}', data=body, method='POST', headers={
+        'authorization': f'HMAC-SHA256 {timestamp}.{nonce}.{signature}',
+        'content-type': 'application/json',
+    })
+    with build_opener(ProxyHandler({})).open(request, timeout=5) as response:
+        token = json.load(response)['token']
+    return f"http://127.0.0.1:{env['RUSHDINO_WEB_PORT']}/?launch={token}"
+
+
 def main():
     os.chdir(ROOT)
     signal.signal(signal.SIGINT, on_signal)
@@ -119,7 +141,6 @@ def main():
     env.update(RUSHDINO_HOST='127.0.0.1', RUSHDINO_PORT=str(port),
                RUSHDINO_WEB__ENABLED='false', RUSHDINO_SERVER_URL=url)
     print(f"Runtime home: {env['RUSHDINO_HOME']}")
-    print(f"Web development: http://127.0.0.1:{env.get('RUSHDINO_WEB_VITE_PORT', '5173')}")
     print('Watching Rust build inputs; frontend changes use Vite HMR.')
     previous = snapshot()
     if not build_backend(env):
@@ -130,6 +151,11 @@ def main():
     binary = Path(json.loads(metadata)['target_directory']) / 'debug/rushdino-server'
     start_backend(binary, env, url)
     start('web', ['bun', 'run', 'dev'], env, ROOT / 'web')
+    try:
+        print(f'Web development (one-time link, valid 2 minutes): {launch_link(env, url)}')
+    except (OSError, KeyError, ValueError) as error:
+        print(f'Could not issue a launch link: {error}', file=sys.stderr)
+    print(f"New link: RUSHDINO_HOME={env['RUSHDINO_HOME']} rushdino open --url http://127.0.0.1:{env['RUSHDINO_WEB_PORT']}")
     while True:
         pause()
         backend = processes['backend']

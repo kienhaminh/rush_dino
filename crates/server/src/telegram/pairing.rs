@@ -219,8 +219,8 @@ fn require_operator(
     principal: Option<Extension<AuthenticatedOperator>>,
 ) -> std::result::Result<(), (StatusCode, Json<serde_json::Value>)> {
     let signed = matches!(
-        (state.orchestration.principal(), principal),
-        (Some(expected), Some(Extension(actual))) if expected.id == actual.id
+        principal,
+        Some(Extension(actual)) if state.orchestration.principal().id == actual.id
     );
     if signed {
         Ok(())

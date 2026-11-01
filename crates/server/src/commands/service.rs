@@ -14,7 +14,6 @@ use super::{
 pub struct RuntimeFacts {
     pub started_at: String,
     pub listen: String,
-    pub hmac_auth: bool,
     pub kill_switch: Arc<rushdino_agent::safety::KillSwitch>,
     /// Runtime state no file command may expose, even inside a project root.
     pub protected_dirs: Vec<std::path::PathBuf>,

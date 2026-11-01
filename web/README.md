@@ -7,9 +7,13 @@ the embedded bundle instead ([ADR 0031](../docs/adr/surfaces.md)).
 
 ## Against an existing backend
 
-The loopback gateway signs `/api/*` requests for an already-running backend. It
-reads only `RUSHDINO_HOME/credentials.toml` (or `RUSHDINO_API_SECRET`) and never
-the default home; for a backend the macOS app launched, pass its per-launch secret.
+The loopback gateway signs `/api/*` requests for an already-running backend, for a
+browser that holds its session. It reads only `RUSHDINO_HOME/credentials.toml` (or
+`RUSHDINO_API_SECRET`) and never the default home, and refuses to start without a
+secret; for a backend the macOS app launched, pass its per-launch secret. Start a
+browser session with a launch link from that backend
+(`RUSHDINO_HOME=<runtime home> rushdino open --url http://127.0.0.1:<gateway port>`);
+the gateway spends it at the backend and keeps the session in memory until it stops.
 
 ```sh
 cd web

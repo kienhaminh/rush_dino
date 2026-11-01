@@ -11,7 +11,7 @@ use tokio::sync::RwLock;
 use crate::chat_broadcast::ChatBroadcastHub;
 use crate::input_request_gate::InputRequestGate;
 use crate::mcp_manager::McpManager;
-use crate::middleware::HmacAuthState;
+use crate::request_auth::{BrowserSessions, HmacAuthState};
 use crate::runtime_log_store::RuntimeLogStore;
 use crate::runtime_state::{RuntimeState, RuntimeStatus};
 use rushdino_agent::AgentEngine;
@@ -227,8 +227,10 @@ pub struct AppState {
     pub credentials_path: PathBuf,
     /// Session-scoped input request gate for interactive question/form tools.
     pub input_gate: Arc<InputRequestGate>,
-    /// HMAC authentication state — `None` when auth is disabled.
-    pub hmac_auth: Option<Arc<HmacAuthState>>,
+    /// The operator's HMAC secret; operator authentication is always on (ADR 0063).
+    pub hmac_auth: Arc<HmacAuthState>,
+    /// Launch tokens and session cookies of the web listener.
+    pub browser_sessions: Arc<BrowserSessions>,
     pub orchestration: Arc<crate::orchestration::OrchestrationService>,
     pub commands: Arc<crate::commands::CommandService>,
     /// Per-endpoint rate limiters — `None` when rate limiting is disabled.
@@ -252,7 +254,7 @@ pub struct AppState {
 pub struct AppStateConfig {
     pub runtime: Arc<RuntimeState>,
     pub input_gate: Arc<InputRequestGate>,
-    pub hmac_auth: Option<Arc<HmacAuthState>>,
+    pub hmac_auth: Arc<HmacAuthState>,
     pub commands: Arc<crate::commands::CommandService>,
     pub rate_limiters: Option<Arc<EndpointLimiters>>,
     pub runtime_logs: Arc<RuntimeLogStore>,
@@ -284,6 +286,7 @@ impl AppState {
             start_time: Instant::now(),
             dictation_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             input_gate: cfg.input_gate,
+            browser_sessions: Arc::new(BrowserSessions::new(&cfg.hmac_auth.secret)),
             hmac_auth: cfg.hmac_auth,
             commands: cfg.commands,
             rate_limiters: cfg.rate_limiters,

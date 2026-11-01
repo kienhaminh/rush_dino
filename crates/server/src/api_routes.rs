@@ -6,12 +6,49 @@ use axum::{
 
 use crate::{commands, orchestration, routes, telegram, ws, AppState};
 
+/// Who may call a route besides the operator (ADR 0063).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// The operator alone: an agent's caller token gets 403 `operator_only`.
+    Operator,
+    /// Also an agent through its caller token; the route narrows the call to that agent.
+    Agent,
+}
+
+/// One method on one path.
+#[derive(Debug, Clone, Copy)]
+pub struct Route {
+    pub path: &'static str,
+    pub method: &'static str,
+    pub access: Access,
+}
+
+/// How `method` on the matched `path` may be called; an unknown route is the operator's.
+pub fn access(method: &axum::http::Method, path: &str) -> Access {
+    ROUTES
+        .iter()
+        .find(|route| route.path == path && route.method == method.as_str())
+        .map_or(Access::Operator, |route| route.access)
+}
+
+/// A route is the operator's unless its line says `Agent` before the purpose.
 macro_rules! api_routes {
-    ($($path:literal { $($method:ident $handler:path => $purpose:literal),+ $(,)? })*) => {
+    (@access) => { Access::Operator };
+    (@access $access:ident) => { Access::$access };
+    ($($path:literal { $($method:ident $handler:path => $($access:ident)? $purpose:literal),+ $(,)? })*) => {
         pub(crate) fn router() -> Router<AppState> {
             Router::new()
                 $(.route($path, MethodRouter::new()$(.on(MethodFilter::$method, $handler))+))*
         }
+
+        /// Every route with who may call it; a test walks it to keep agents off operator routes.
+        pub const ROUTES: &[Route] = &[
+            $($(Route {
+                path: $path,
+                method: stringify!($method),
+                access: api_routes!(@access $($access)?),
+            },)+)*
+        ];
     };
 }
 
@@ -20,19 +57,19 @@ api_routes! {
         GET routes::health::healthz => "Liveness probe",
     }
     "/api/commands/v1/catalog" {
-        GET commands::http::list => "List the documented commands",
+        GET commands::http::list => Agent "List the documented commands",
     }
     "/api/commands/v1/catalog/:command_id" {
-        GET commands::http::describe => "Describe one command contract",
+        GET commands::http::describe => Agent "Describe one command contract",
     }
     "/api/commands/v1/invoke" {
-        POST commands::http::invoke => "Invoke a command by envelope",
+        POST commands::http::invoke => Agent "Invoke a command by envelope",
     }
     "/api/commands/v1/tasks" {
         POST commands::http::tasks => "Admit a new task",
     }
     "/api/commands/v1/receipts/:request_id" {
-        GET commands::http::receipt => "Read a command receipt after a lost response",
+        GET commands::http::receipt => Agent "Read a command receipt after a lost response",
     }
     "/api/commands/v1/tasks/:task_id/events" {
         GET commands::http::task_events => "Task events after a cursor",
@@ -63,13 +100,13 @@ api_routes! {
         POST routes::conversations::create_conversation => "Create a conversation",
     }
     "/api/sessions" {
-        GET routes::sessions::list_sessions => "List chat sessions",
+        GET routes::sessions::list_sessions => Agent "List chat sessions",
     }
     "/api/agent-sessions" {
-        GET routes::sessions::list_agent_sessions => "List agent sessions",
+        GET routes::sessions::list_agent_sessions => Agent "List agent sessions",
     }
     "/api/sessions/:id" {
-        GET routes::sessions::get_session => "Get a session with its messages",
+        GET routes::sessions::get_session => Agent "Get a session with its messages",
     }
     "/api/sessions/:id/reset" {
         POST routes::sessions::reset_session => "Clear a session's history",
@@ -78,25 +115,25 @@ api_routes! {
         GET routes::runs::list_session_runs => "List a session's runs",
     }
     "/api/cron" {
-        GET routes::cron::list_cron_jobs => "List cron jobs",
-        POST routes::cron::create_cron_job => "Create a cron job",
+        GET routes::cron::list_cron_jobs => Agent "List cron jobs",
+        POST routes::cron::create_cron_job => Agent "Create a cron job",
     }
     "/api/cron/:id" {
-        GET routes::cron::get_cron_job => "Get a cron job",
-        PATCH routes::cron::update_cron_job => "Update a cron job",
-        DELETE routes::cron::delete_cron_job => "Delete a cron job",
+        GET routes::cron::get_cron_job => Agent "Get a cron job",
+        PATCH routes::cron::update_cron_job => Agent "Update a cron job",
+        DELETE routes::cron::delete_cron_job => Agent "Delete a cron job",
     }
     "/api/cron/:id/pause" {
-        POST routes::cron::pause_cron_job => "Pause a cron job",
+        POST routes::cron::pause_cron_job => Agent "Pause a cron job",
     }
     "/api/cron/:id/resume" {
-        POST routes::cron::resume_cron_job => "Resume a cron job",
+        POST routes::cron::resume_cron_job => Agent "Resume a cron job",
     }
     "/api/cron/:id/run" {
-        POST routes::cron::run_cron_job => "Run a cron job now",
+        POST routes::cron::run_cron_job => Agent "Run a cron job now",
     }
     "/api/cron/:id/runs" {
-        GET routes::cron::list_cron_runs => "List a cron job's runs",
+        GET routes::cron::list_cron_runs => Agent "List a cron job's runs",
     }
     "/api/logs" {
         GET routes::logs::get_logs => "Read runtime logs",
@@ -114,7 +151,7 @@ api_routes! {
         GET routes::metrics_bottlenecks::bottlenecks => "Slowest tools and steps",
     }
     "/api/images" {
-        POST routes::images::generate_image => "Generate an image as the calling agent",
+        POST routes::images::generate_image => Agent "Generate an image as the calling agent",
     }
     "/api/input-requests" {
         GET routes::input_requests::list_input_requests => "Questions waiting for the user",
@@ -123,15 +160,15 @@ api_routes! {
         POST routes::input_requests::resolve_input_request => "Answer or cancel a waiting question",
     }
     "/api/runs" {
-        GET routes::runs::list_runs => "List runs",
-        POST routes::runs::create_run => "Start a run",
+        GET routes::runs::list_runs => Agent "List runs",
+        POST routes::runs::create_run => Agent "Start a run",
     }
     "/api/background-runs" {
         GET routes::background_runs::list_background_runs => "List background runs",
         POST routes::background_runs::create_background_run => "Start a background run",
     }
     "/api/runs/:id" {
-        GET routes::runs::get_run => "Get a run",
+        GET routes::runs::get_run => Agent "Get a run",
     }
     "/api/runs/:id/summary" {
         POST routes::runs::summarize_run => "Title a completed run",
@@ -140,7 +177,7 @@ api_routes! {
         POST routes::runs::abort_run => "Abort a run",
     }
     "/api/runs/:id/wait" {
-        GET routes::runs::wait_for_run => "Wait for a run to finish",
+        GET routes::runs::wait_for_run => Agent "Wait for a run to finish",
     }
     "/api/system/summary" {
         GET routes::system::get_system_summary => "System summary",
@@ -152,14 +189,20 @@ api_routes! {
         GET routes::system::get_doctor_report => "Doctor report",
     }
     "/api/system/kill-switch" {
-        GET routes::kill_switch::get_kill_switch => "Kill switch state",
-        POST routes::kill_switch::set_kill_switch => "Engage or release the kill switch",
+        GET routes::kill_switch::get_kill_switch => Agent "Kill switch state",
+        POST routes::kill_switch::set_kill_switch => Agent "Engage or release the kill switch; an agent may only engage it",
+    }
+    "/api/web/launch-tokens" {
+        POST routes::browser_sessions::issue => "Issue a one-time launch token for the web workspace",
+    }
+    "/api/web/launch-tokens/redeem" {
+        POST routes::browser_sessions::redeem => "Spend a launch token for the loopback dev gateway's own session",
     }
     "/api/system/thinking-level" {
         PATCH routes::system::patch_thinking_level => "Set the thinking level",
     }
     "/api/agent-tools/:kind" {
-        POST routes::agent_tools::run => "Run a recall or inbox tool as the calling agent, or as Main",
+        POST routes::agent_tools::run => Agent "Run a recall or inbox tool as the calling agent, or as Main",
     }
     "/api/system/soul-memory" {
         GET routes::soul_memory::get_soul_memory_state => "Soul and memory files",
@@ -177,7 +220,7 @@ api_routes! {
         GET routes::soul_memory::get_registered_tools => "Registered agent tools",
     }
     "/api/agents" {
-        GET routes::agents::list_agents => "List agents",
+        GET routes::agents::list_agents => Agent "List agents",
         POST routes::agent_team::persist_agent => "Create or update an agent",
     }
     "/api/team-activity" {
@@ -205,26 +248,26 @@ api_routes! {
         GET routes::agents::get_agent_avatar => "Agent avatar animation",
     }
     "/api/agents/:id/runtime" {
-        GET routes::agents::get_agent_runtime => "Agent runtime state",
+        GET routes::agents::get_agent_runtime => Agent "Agent runtime state",
     }
     "/api/agents/:id/files/:filename" {
         PATCH routes::agents::update_agent_file => "Edit an agent workspace file",
     }
     "/api/background-processes" {
-        GET routes::background_processes::list => "List the background processes the caller sees",
-        POST routes::background_processes::start => "Start a background process as the caller",
+        GET routes::background_processes::list => Agent "List the background processes the caller sees",
+        POST routes::background_processes::start => Agent "Start a background process as the caller",
     }
     "/api/background-processes/:id" {
-        GET routes::background_processes::get => "Get a background process",
+        GET routes::background_processes::get => Agent "Get a background process",
     }
     "/api/background-processes/:id/logs" {
-        GET routes::background_processes::logs => "Read a background process's output",
+        GET routes::background_processes::logs => Agent "Read a background process's output",
     }
     "/api/background-processes/:id/wait" {
-        POST routes::background_processes::wait => "Wait for a background process's output line or exit",
+        POST routes::background_processes::wait => Agent "Wait for a background process's output line or exit",
     }
     "/api/background-processes/:id/stop" {
-        POST routes::background_processes::stop => "Stop a background process and its process group",
+        POST routes::background_processes::stop => Agent "Stop a background process and its process group",
     }
     "/api/environments" {
         GET routes::environments::list_environments => "List runnable environments",
@@ -248,11 +291,11 @@ api_routes! {
         POST routes::environments::hand_off_environment => "Open a draft PR, merge or discard an environment",
     }
     "/api/projects" {
-        GET routes::projects::list_projects => "List projects",
+        GET routes::projects::list_projects => Agent "List projects",
         POST routes::projects::create_project => "Create a project",
     }
     "/api/projects/:id" {
-        GET routes::projects::get_project => "Get a project",
+        GET routes::projects::get_project => Agent "Get a project",
         PATCH routes::projects::update_project => "Update a project",
         DELETE routes::projects::delete_project => "Delete a project",
     }
@@ -287,16 +330,16 @@ api_routes! {
         GET routes::library::document_text => "Extracted text of a library document",
     }
     "/api/projects/:id/specs" {
-        GET routes::specs::list => "List a project's specs",
+        GET routes::specs::list => Agent "List a project's specs",
     }
     "/api/projects/:id/specs/:slug" {
-        GET routes::specs::get => "Get a spec",
+        GET routes::specs::get => Agent "Get a spec",
     }
     "/api/projects/:id/specs/:slug/draft" {
-        POST routes::specs::draft => "Open or replace a spec's draft",
+        POST routes::specs::draft => Agent "Open or replace a spec's draft",
     }
     "/api/projects/:id/specs/:slug/submit" {
-        POST routes::specs::submit => "Submit a spec's draft for approval",
+        POST routes::specs::submit => Agent "Submit a spec's draft for approval",
     }
     "/api/projects/:id/specs/:slug/revisions/:revision/decision" {
         POST routes::specs::decide => "Accept or reject a spec revision",
@@ -327,35 +370,35 @@ api_routes! {
         PUT orchestration::process::update => "Update a phase guide",
     }
     "/api/tasks" {
-        GET orchestration::task::list => "List tasks",
-        POST orchestration::task::create => "Create a task",
+        GET orchestration::task::list => Agent "List tasks",
+        POST orchestration::task::create => Agent "Create a task",
     }
     "/api/tasks/:id" {
-        GET orchestration::task::get => "Get a task",
-        PUT orchestration::task::update => "Update a draft task",
+        GET orchestration::task::get => Agent "Get a task",
+        PUT orchestration::task::update => Agent "Update a draft task",
     }
     "/api/tasks/:id/commands" {
-        POST orchestration::task::command => "Start, pause, resume or cancel a task",
+        POST orchestration::task::command => Agent "Start, pause, resume or cancel a task",
     }
     "/api/workflows" {
-        GET orchestration::workflows_api::list => "List workflows",
-        POST orchestration::workflows_api::create => "Create a workflow",
+        GET orchestration::workflows_api::list => Agent "List workflows",
+        POST orchestration::workflows_api::create => Agent "Create a workflow",
     }
     "/api/workflows/:id" {
-        GET orchestration::workflows_api::get => "Get a workflow",
-        DELETE orchestration::workflows_api::delete => "Delete a workflow",
+        GET orchestration::workflows_api::get => Agent "Get a workflow",
+        DELETE orchestration::workflows_api::delete => Agent "Delete a workflow",
     }
     "/api/workflows/:id/commands" {
-        POST orchestration::workflows_api::command => "Pause, resume, cancel or retry a workflow",
+        POST orchestration::workflows_api::command => Agent "Pause, resume, cancel or retry a workflow",
     }
     "/api/workflows/:id/nodes" {
-        GET orchestration::workflows_api::nodes => "List a workflow's nodes",
+        GET orchestration::workflows_api::nodes => Agent "List a workflow's nodes",
     }
     "/api/workflows/:id/nodes/:node_id/attempts" {
-        GET orchestration::workflows_api::node_attempts => "List a workflow node's attempts",
+        GET orchestration::workflows_api::node_attempts => Agent "List a workflow node's attempts",
     }
     "/api/workflows/:id/events" {
-        GET orchestration::workflows_api::events => "List a workflow's events",
+        GET orchestration::workflows_api::events => Agent "List a workflow's events",
     }
     "/api/conversations/:id" {
         GET routes::conversations::get_conversation => "Get a conversation",

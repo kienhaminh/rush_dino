@@ -50,7 +50,6 @@ impl Env {
             base_url: Some("http://127.0.0.1:9".to_owned()),
         }];
         config.chat_model_choice = Some(support::chat_on("offline", "unused"));
-        config.security.hmac_auth_enabled = true;
         let credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
             ..Default::default()
@@ -566,4 +565,317 @@ async fn a_background_process_takes_owner_and_workspace_from_the_token_and_its_o
     );
     cards.abort();
     support::server::write_artifact("caller_tokens_background.json", &json!(env.evidence));
+}
+
+/// The routes an agent's caller token may call (ADR 0063). Adding one is a reviewed decision: the
+/// route must narrow the call to the agent (`RequestCaller`) or be harmless for any agent.
+const AGENT_ROUTES: &[&str] = &[
+    "GET /api/commands/v1/catalog",
+    "GET /api/commands/v1/catalog/:command_id",
+    "POST /api/commands/v1/invoke",
+    "GET /api/commands/v1/receipts/:request_id",
+    "GET /api/sessions",
+    "GET /api/agent-sessions",
+    "GET /api/sessions/:id",
+    "GET /api/cron",
+    "POST /api/cron",
+    "GET /api/cron/:id",
+    "PATCH /api/cron/:id",
+    "DELETE /api/cron/:id",
+    "POST /api/cron/:id/pause",
+    "POST /api/cron/:id/resume",
+    "POST /api/cron/:id/run",
+    "GET /api/cron/:id/runs",
+    "POST /api/images",
+    "GET /api/runs",
+    "POST /api/runs",
+    "GET /api/runs/:id",
+    "GET /api/runs/:id/wait",
+    "GET /api/system/kill-switch",
+    "POST /api/system/kill-switch",
+    "POST /api/agent-tools/:kind",
+    "GET /api/agents",
+    "GET /api/agents/:id/runtime",
+    "GET /api/background-processes",
+    "POST /api/background-processes",
+    "GET /api/background-processes/:id",
+    "GET /api/background-processes/:id/logs",
+    "POST /api/background-processes/:id/wait",
+    "POST /api/background-processes/:id/stop",
+    "GET /api/projects",
+    "GET /api/projects/:id",
+    "GET /api/projects/:id/specs",
+    "GET /api/projects/:id/specs/:slug",
+    "POST /api/projects/:id/specs/:slug/draft",
+    "POST /api/projects/:id/specs/:slug/submit",
+    "GET /api/tasks",
+    "POST /api/tasks",
+    "GET /api/tasks/:id",
+    "PUT /api/tasks/:id",
+    "POST /api/tasks/:id/commands",
+    "GET /api/workflows",
+    "POST /api/workflows",
+    "GET /api/workflows/:id",
+    "DELETE /api/workflows/:id",
+    "POST /api/workflows/:id/commands",
+    "GET /api/workflows/:id/nodes",
+    "GET /api/workflows/:id/nodes/:node_id/attempts",
+    "GET /api/workflows/:id/events",
+];
+
+/// A concrete path for a route pattern: each `:param` and `*rest` becomes a placeholder.
+fn concrete(pattern: &str) -> String {
+    pattern
+        .split('/')
+        .map(|segment| match segment.chars().next() {
+            Some(':') => "zz-missing".to_owned(),
+            Some('*') => "index.html".to_owned(),
+            _ => segment.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Every registered route is either the operator's or on the reviewed agent list, so a new route
+/// is the operator's until someone adds it there; a valid caller token gets `operator_only` from
+/// each operator route (the WebSocket, settings, credentials, config included) and from an
+/// unknown path, and passes admission on each agent route.
+#[tokio::test]
+async fn a_caller_token_reaches_only_the_reviewed_agent_routes() {
+    use rushdino_server::api_routes::{Access, ROUTES};
+
+    let home = tempfile::tempdir().unwrap();
+    let mut env = Env::start(home.path()).await;
+    let agent_routes: Vec<String> = ROUTES
+        .iter()
+        .filter(|route| route.access == Access::Agent)
+        .map(|route| format!("{} {}", route.method, route.path))
+        .collect();
+    assert_eq!(
+        agent_routes, AGENT_ROUTES,
+        "a route was opened to agents or closed to them; review it and update AGENT_ROUTES"
+    );
+    let mut seen = std::collections::HashSet::new();
+    for route in ROUTES {
+        assert!(
+            seen.insert((route.method, route.path)),
+            "{} {} is listed twice",
+            route.method,
+            route.path
+        );
+    }
+
+    let token = env.token(agent("specialist", "a-chat", None));
+    let mut checked = 0;
+    for route in ROUTES.iter().filter(|route| route.path != "/healthz") {
+        let method = Method::from_bytes(route.method.as_bytes()).unwrap();
+        let path = concrete(route.path);
+        let body = (method != Method::GET).then(|| json!({}));
+        let (status, response) = env
+            .unsigned(
+                &format!("token on {} {}", route.method, route.path),
+                method,
+                &path,
+                &[bearer(&token)],
+                body,
+            )
+            .await;
+        match route.access {
+            Access::Operator => {
+                assert_eq!(
+                    (status, &response["error"]),
+                    (StatusCode::FORBIDDEN, &json!("operator_only")),
+                    "{} {}",
+                    route.method,
+                    route.path
+                );
+            }
+            Access::Agent => {
+                assert_ne!(
+                    response["error"], "operator_only",
+                    "{} {}",
+                    route.method, route.path
+                );
+                assert_ne!(
+                    status,
+                    StatusCode::UNAUTHORIZED,
+                    "{} {}: {response}",
+                    route.method,
+                    route.path
+                );
+            }
+        }
+        checked += 1;
+    }
+    assert!(checked > 200, "only {checked} routes walked");
+
+    let (status, response) = env
+        .unsigned(
+            "token on an unknown path",
+            Method::GET,
+            "/api/no-such-route",
+            &[bearer(&token)],
+            None,
+        )
+        .await;
+    assert_eq!(
+        (status, &response["error"]),
+        (StatusCode::FORBIDDEN, &json!("operator_only"))
+    );
+    let (status, _) = env.api.call(Method::GET, "/api/config", None).await;
+    assert_eq!(status, StatusCode::OK, "the operator still reaches them");
+    support::server::write_artifact("caller_token_routes.json", &json!(env.evidence));
+}
+
+/// An agent may pull the kill switch (safety) but never release it (ADR 0063).
+#[tokio::test]
+async fn an_agent_engages_the_kill_switch_but_never_releases_it() {
+    let home = tempfile::tempdir().unwrap();
+    let mut env = Env::start(home.path()).await;
+
+    let first = env.token(agent("specialist", "a-chat", None));
+    let (status, refused) = env
+        .unsigned(
+            "agent releases a released kill switch",
+            Method::POST,
+            "/api/system/kill-switch",
+            &[bearer(&first)],
+            Some(json!({"engaged": false})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["code"], "operator_only", "{refused}");
+
+    let (status, engaged) = env
+        .unsigned(
+            "agent engages the kill switch",
+            Method::POST,
+            "/api/system/kill-switch",
+            &[bearer(&first)],
+            Some(json!({"engaged": true})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{engaged}");
+    let state = env.api.get("/api/system/kill-switch").await;
+    assert_eq!(state["engaged"], true, "{state}");
+    assert!(
+        state.to_string().contains("agent:specialist"),
+        "the change names the agent: {state}"
+    );
+
+    let second = env.token(agent("specialist", "a-chat", None));
+    let (status, refused) = env
+        .unsigned(
+            "agent releases the engaged kill switch",
+            Method::POST,
+            "/api/system/kill-switch",
+            &[bearer(&second)],
+            Some(json!({"engaged": false})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(
+        env.api.get("/api/system/kill-switch").await["engaged"],
+        true,
+        "still engaged"
+    );
+    env.api
+        .post("/api/system/kill-switch", json!({"engaged": false}))
+        .await;
+    assert_eq!(
+        env.api.get("/api/system/kill-switch").await["engaged"],
+        false,
+        "the operator releases it"
+    );
+    support::server::write_artifact("caller_token_kill_switch.json", &json!(env.evidence));
+}
+
+/// A caller token never opens the web listener and never is a session cookie; a session cookie
+/// never authenticates on the API listener and adds nothing to a token (ADR 0063).
+#[tokio::test]
+async fn caller_tokens_and_browser_sessions_never_stand_in_for_each_other() {
+    let home = tempfile::tempdir().unwrap();
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
+    let config = AppConfig::load_from_path(&home.path().join("config.toml")).expect("config");
+    let credentials = CredentialsConfig {
+        api_secret: Some(SECRET.to_owned()),
+        ..Default::default()
+    };
+    let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
+    let api = support::signed::OwnedServer::start(app.clone()).await;
+    let web_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let web_port = web_listener.local_addr().unwrap().port();
+    let mut web_config = state.config().web.clone();
+    web_config.port = web_port;
+    let web_app =
+        rushdino_server::web_host::router(app, &web_config, state.browser_sessions.clone())
+            .expect("web app");
+    let (_stop_web, stopped_web) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(rushdino_server::web_listener::serve(
+        web_listener,
+        web_app,
+        state.environments.clone(),
+        std::sync::Arc::new(rushdino_server::web_host::operator_hosts(&web_config)),
+        async {
+            let _ = stopped_web.await;
+        },
+    ));
+
+    let token = support::caller_token(&state, agent("specialist", "a-chat", None));
+    let session = support::browser_session(&state, web_port).await;
+    let cookie_name = session.split('=').next().unwrap().to_owned();
+    let client = reqwest::Client::new();
+    let web = |path: &str| client.get(format!("http://127.0.0.1:{web_port}{path}"));
+    let on_api = |path: &str| client.get(format!("{}{path}", api.base));
+    let status = |request: reqwest::RequestBuilder| async move {
+        request.send().await.expect("request").status()
+    };
+
+    for (case, request) in [
+        (
+            "caller token on the web listener",
+            web("/api/sessions").header(CALLER_TOKEN_HEADER, token.secret()),
+        ),
+        (
+            "caller token as the session cookie",
+            web("/api/sessions").header("cookie", format!("{cookie_name}={}", token.secret())),
+        ),
+        (
+            "session cookie with a caller token on the web listener",
+            web("/api/sessions")
+                .header("cookie", &session)
+                .header(CALLER_TOKEN_HEADER, token.secret()),
+        ),
+        (
+            "session cookie on the API listener",
+            on_api("/api/sessions").header("cookie", &session),
+        ),
+        (
+            "session cookie as a caller token",
+            on_api("/api/sessions").header(CALLER_TOKEN_HEADER, session.split('=').nth(1).unwrap()),
+        ),
+    ] {
+        assert_eq!(status(request).await, StatusCode::UNAUTHORIZED, "{case}");
+    }
+    let response = on_api("/api/config")
+        .header("cookie", &session)
+        .header(CALLER_TOKEN_HEADER, token.secret())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::FORBIDDEN,
+        "a cookie adds no operator authority to an agent's token"
+    );
+    assert_eq!(
+        status(web("/api/projects").header("cookie", &session)).await,
+        StatusCode::OK,
+        "the session works on its own listener"
+    );
+    assert_eq!(
+        status(on_api("/api/projects").header(CALLER_TOKEN_HEADER, token.secret())).await,
+        StatusCode::OK,
+        "the token works on the API listener"
+    );
 }

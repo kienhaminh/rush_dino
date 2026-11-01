@@ -60,7 +60,43 @@ impl Drop for OwnedServer {
     }
 }
 
+/// `app` with every request that carries no caller token or task credential signed as the
+/// operator, the way the CLI signs; a signature the test made with another secret is replaced.
+pub fn sign_as_operator(app: Router, secret: Vec<u8>) -> Router {
+    use axum::{body::Body, extract::Request, middleware::Next};
+    app.layer(axum::middleware::from_fn(
+        move |request: Request, next: Next| {
+            let secret = secret.clone();
+            async move {
+                let headers = request.headers();
+                if headers.contains_key(rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER)
+                    || headers.contains_key("x-rushdino-task-token")
+                {
+                    return next.run(request).await;
+                }
+                let (mut parts, body) = request.into_parts();
+                let bytes = axum::body::to_bytes(body, usize::MAX)
+                    .await
+                    .expect("buffer test request body");
+                let value =
+                    authorization_with(&secret, parts.method.as_str(), parts.uri.path(), &bytes);
+                parts
+                    .headers
+                    .insert("authorization", value.parse().expect("header value"));
+                next.run(Request::from_parts(parts, Body::from(bytes)))
+                    .await
+            }
+        },
+    ))
+}
+
 pub fn authorization(secret: &str, method: &str, path: &str, body: &[u8]) -> String {
+    // The server signs with a hex secret's bytes, as the CLI does.
+    let key = hex::decode(secret).unwrap_or_else(|_| secret.as_bytes().to_vec());
+    authorization_with(&key, method, path, body)
+}
+
+fn authorization_with(secret: &[u8], method: &str, path: &str, body: &[u8]) -> String {
     // The server signs the path without its query string.
     let path = path.split('?').next().unwrap_or(path);
     let timestamp = std::time::SystemTime::now()
@@ -69,7 +105,7 @@ pub fn authorization(secret: &str, method: &str, path: &str, body: &[u8]) -> Str
         .as_secs();
     let nonce = uuid::Uuid::new_v4().to_string();
     let signature = compute_hmac(
-        secret.as_bytes(),
+        secret,
         &canonical_message(timestamp, &nonce, method, path, body),
     );
     format!("HMAC-SHA256 {timestamp}.{nonce}.{signature}")

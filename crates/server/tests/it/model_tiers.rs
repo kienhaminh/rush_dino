@@ -136,7 +136,6 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
         profile_id: "tiers-mock".to_owned(),
         model: DEFAULT_MODEL.to_owned(),
     });
-    config.security.hmac_auth_enabled = true;
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
         ..Default::default()

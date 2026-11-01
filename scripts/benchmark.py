@@ -181,7 +181,6 @@ base_url = "{llm_base}"
 [security]
 tls_mode = "proxy"
 allowed_origins = ["http://127.0.0.1:{port}"]
-hmac_auth_enabled = true
 allowed_external_hosts = []
 trusted_proxies = []
 '''

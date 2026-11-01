@@ -712,6 +712,9 @@ def main():
             attach_browser_observers(
                 page, browser_records, browser_errors, action_requests, conflict_responses, browser_diagnostics
             )
+            # A one-time launch link starts the gateway's browser session (ADR 0063).
+            _, launch = run_api(client, "POST", "/api/web/launch-tokens", {})
+            page.goto(f"{base}/?launch={launch['token']}", wait_until="domcontentloaded")
             page.goto(base + "/#/chat", wait_until="domcontentloaded")
             wait_chat(page)
 

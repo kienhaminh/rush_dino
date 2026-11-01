@@ -15,17 +15,18 @@ permits, behind its own origin, CSP and bridge.
   or a flag decides.
 - That listener is the gateway and applies the same checks: an allowed `Host`,
   a matching `Origin`, same-origin fetch metadata, and a same-origin `Origin`
-  for writes. Admitted API requests drop any caller token and run as the
-  operator. The API listener keeps requiring HMAC when enabled.
-- Tailscale is the login and the only remote way in. The workspace has no login
-  of its own. Enabling it requires a running Tailscale with a MagicDNS name and
-  publishes through Tailscale Serve. The listener binds only loopback or
-  Tailscale addresses, and Funnel requests are refused so the workspace is never
-  public. Tailnet ACLs decide who reaches it.
-- Anyone the tailnet ACL admits has operator authority; restrict the ACL to your
-  own devices. All tailnet traffic arrives on loopback and shares one rate-limit
-  bucket.
-- The Bun gateway stays for frontend development and a desktop-launched backend.
+  for writes. An API request also needs the listener's browser session cookie,
+  which only a one-time launch link from `rushdino open` starts (ADR 0063); a
+  request carrying a caller token is refused. Admitted API requests run as the
+  operator. The API listener always requires HMAC.
+- Tailscale is the only remote way in. Enabling the workspace requires a running
+  Tailscale with a MagicDNS name and publishes through Tailscale Serve. The
+  listener binds only loopback or Tailscale addresses, and Funnel requests are
+  refused so the workspace is never public. Tailnet ACLs decide who reaches it;
+  a browser there still needs a launch link (`rushdino open --tailnet --print`).
+- All tailnet traffic arrives on loopback and shares one rate-limit bucket.
+- The Bun gateway stays for frontend development and a desktop-launched backend,
+  with the same launch link and its own in-memory sessions (ADR 0063).
 
 Why: a headless server has no Bun, and the loopback-only Bun gateway left
 servers reached over SSH or Tailscale without a UI. An SSH tunnel was rejected

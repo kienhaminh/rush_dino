@@ -38,7 +38,8 @@ const browser = spawn(
     `--user-data-dir=${temporary}`,
     "--no-first-run",
     "--no-default-browser-check",
-    "about:blank",
+    // The launch link starts the gateway's browser session before the first navigation.
+    process.env.RUSHDINO_WEB_LAUNCH_URL ?? "about:blank",
   ],
   { stdio: ["ignore", "ignore", "pipe"] },
 );

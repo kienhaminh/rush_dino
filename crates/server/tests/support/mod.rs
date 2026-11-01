@@ -50,6 +50,28 @@ pub fn supervisor_helper() -> std::path::PathBuf {
     path
 }
 
+/// A browser session cookie (`name=value`) for the web listener on `port`, from a launch link the
+/// way `rushdino open` makes one (ADR 0063).
+pub async fn browser_session(state: &rushdino_server::AppState, port: u16) -> String {
+    let token = state.browser_sessions.issue_launch_token();
+    let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("client")
+        .get(format!("http://127.0.0.1:{port}/?launch={token}"))
+        .send()
+        .await
+        .expect("launch");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+    response.headers()["set-cookie"]
+        .to_str()
+        .expect("cookie")
+        .split(';')
+        .next()
+        .expect("cookie pair")
+        .to_owned()
+}
+
 /// Polls `probe` until `ready` holds or 5 s pass, returning the last value.
 /// Trace spans are written asynchronously, so span queries need this.
 pub async fn eventually<T, Fut>(mut probe: impl FnMut() -> Fut, ready: impl Fn(&T) -> bool) -> T
@@ -164,6 +186,9 @@ pub async fn build_configured_test_app(
     db::run_migrations(pool.as_ref())
         .await
         .expect("run migrations");
+    let brings_secret = credentials
+        .api_secret()
+        .is_some_and(|secret| !generated_secrets().contains(secret));
     let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),
         Arc::new(credentials),
@@ -175,7 +200,31 @@ pub async fn build_configured_test_app(
     .expect("build app");
     // Sign-ins started by tests listen on a port of their own, never the provider's.
     state.set_oauth_callback_port_for_tests(free_port());
+    // A test that brings its own API secret signs its own requests; any other test (one that
+    // reloads the secret the server wrote for it included) is the operator on every request that
+    // carries no caller token or task credential (ADR 0063).
+    let app = if brings_secret {
+        app
+    } else {
+        if let Some(secret) = CredentialsConfig::load_from_path(&home.join("credentials.toml"))
+            .ok()
+            .and_then(|written| written.api_secret().map(str::to_owned))
+        {
+            generated_secrets().insert(secret);
+        }
+        signed::sign_as_operator(app, state.hmac_auth.secret.clone())
+    };
     (app, state)
+}
+
+/// The API secrets servers wrote for tests that brought none.
+fn generated_secrets() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+    static SECRETS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    SECRETS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A localhost port nothing listens on right now.

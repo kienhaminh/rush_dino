@@ -34,9 +34,6 @@ pub struct SecurityConfig {
     /// Allowed CORS origins.  If empty, falls back to `localhost`-only defaults.
     /// Example: `["http://localhost:3000", "https://yourdomain.com"]`
     pub allowed_origins: Vec<String>,
-    /// Whether HMAC-SHA256 authentication is required on all API requests.
-    /// Defaults to `false` so existing installs keep working until they opt in.
-    pub hmac_auth_enabled: bool,
     /// SSRF: hosts explicitly allowed even if their IPs are in private ranges.
     pub allowed_external_hosts: Vec<String>,
     /// CIDR ranges of trusted reverse proxies whose X-Forwarded-For header is
@@ -56,7 +53,6 @@ impl Default for SecurityConfig {
                 "http://localhost:3000".to_owned(),
                 "http://localhost:28847".to_owned(),
             ],
-            hmac_auth_enabled: false,
             allowed_external_hosts: Vec::new(),
             trusted_proxies: Vec::new(),
         }

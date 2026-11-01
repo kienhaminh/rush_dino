@@ -394,7 +394,7 @@ pub fn configure(
     helper: &Path,
     read_roots: Vec<PathBuf>,
 ) -> AppConfig {
-    let mut config = write_home(home, port, true, secret, Some(llm));
+    let mut config = write_home(home, port, secret, Some(llm));
     config.commands.process.enabled = enabled;
     config.commands.process.supervisor_path = Some(helper.to_path_buf());
     config.commands.process.read_roots = read_roots;

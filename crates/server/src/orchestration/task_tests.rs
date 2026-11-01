@@ -7,11 +7,10 @@ async fn setup() -> (tempfile::TempDir, OrchestrationService, String) {
         .await
         .unwrap();
     rushdino_common::db::run_migrations(&pool).await.unwrap();
-    let mut config = AppConfig {
+    let config = AppConfig {
         data_dir: home.path().to_path_buf(),
         ..Default::default()
     };
-    config.security.hmac_auth_enabled = true;
     let service = OrchestrationService::new(&config, &pool).await.unwrap();
     for project in ["p-a", "p-b"] {
         sqlx::query(

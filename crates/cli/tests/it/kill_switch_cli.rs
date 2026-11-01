@@ -45,7 +45,6 @@ async fn cli_engages_the_switch_while_the_server_is_stopped() {
     config.port = port;
     config.data_dir = home.to_path_buf();
     config.db_path = home.join("data.db");
-    config.security.hmac_auth_enabled = true;
     config
         .save_to_path(&home.join("config.toml"))
         .expect("save config");

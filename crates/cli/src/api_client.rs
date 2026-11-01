@@ -49,19 +49,16 @@ impl ApiClient {
                 ..Self::unsigned(&config)?
             });
         }
-        let signing_secret = if config.security.hmac_auth_enabled {
-            let credentials = CredentialsConfig::load()?;
-            let secret = credentials
-                .api_secret
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| {
-                    AppError::Validation("HMAC is enabled but api_secret is missing".into())
-                })?;
-            Some(hex::decode(secret).unwrap_or_else(|_| secret.as_bytes().to_vec()))
-        } else {
-            None
+        // The operator always signs (ADR 0063). A home that predates the secret gets one here; the
+        // server writes the same file on its first start.
+        let credentials = CredentialsConfig::load()?;
+        let secret = match credentials.api_secret() {
+            Some(secret) => secret.to_owned(),
+            None => CredentialsConfig::ensure_api_secret_at(
+                &rushdino_common::init::default_home_dir().join("credentials.toml"),
+            )?,
         };
+        let signing_secret = Some(hex::decode(&secret).unwrap_or_else(|_| secret.into_bytes()));
         Ok(Self {
             signing_secret,
             ..Self::unsigned(&config)?

@@ -187,9 +187,7 @@ impl OrchestrationService {
     }
 
     pub(crate) fn graph_owner(&self) -> Result<&str> {
-        self.operator_id.as_deref().ok_or_else(|| {
-            AppError::Validation("workflow requires configured operator authentication".into())
-        })
+        Ok(&self.operator_id)
     }
 
     pub(crate) async fn execute_graph_command(
@@ -382,12 +380,26 @@ impl OrchestrationService {
     }
 
     /// Engaging pauses executing Workflows; releasing resumes only those it paused.
+    /// Engages or releases the kill switch. An agent (its caller token, ADR 0061) may engage it
+    /// for safety but never release it (ADR 0063).
     pub(crate) async fn set_kill_switch(
         &self,
         engaged: bool,
         actor: &str,
+        agent: Option<&rushdino_agent::caller::Caller>,
     ) -> Result<KillSwitchChange> {
-        let state = self.safety.kill_switch.set(engaged, actor).await?;
+        let actor = match agent {
+            Some(_) if !engaged => {
+                return Err(AppError::Refused {
+                    kind: rushdino_common::RefusalKind::Forbidden,
+                    code: "operator_only",
+                    message: "only the operator can release the kill switch".to_owned(),
+                })
+            }
+            Some(agent) => format!("agent:{}", agent.actor),
+            None => actor.to_owned(),
+        };
+        let state = self.safety.kill_switch.set(engaged, &actor).await?;
         let (paused_workflows, resumed_workflows) = self.apply_kill_switch(engaged).await?;
         Ok(KillSwitchChange {
             state,

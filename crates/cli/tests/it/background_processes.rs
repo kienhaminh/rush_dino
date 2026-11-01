@@ -162,7 +162,6 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
     config.port = port;
     config.data_dir = home.to_path_buf();
     config.db_path = home.join("data.db");
-    config.security.hmac_auth_enabled = true;
     config
         .save_to_path(&home.join("config.toml"))
         .expect("save config");

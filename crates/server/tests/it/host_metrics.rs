@@ -26,7 +26,6 @@ async fn host_metrics_are_authenticated_and_report_server_values() {
         profile_id: "offline-ollama".to_owned(),
         model: "llama3.2".to_owned(),
     });
-    config.security.hmac_auth_enabled = true;
     let (app, _) = support::build_test_app_with_state(
         home.path(),
         config,

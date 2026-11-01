@@ -485,7 +485,7 @@ async fn dirty_workspaces_are_inspected_and_isolated_without_losing_edits() {
     let outside_before = tree(&outside);
 
     let port = free_port();
-    let config = write_home(&home, port, true, SECRET, Some(&llm_base));
+    let config = write_home(&home, port, SECRET, Some(&llm_base));
     let server = start_server(&home, config).await;
     let http = Http::new(port, Some(SECRET));
     let db = SqlitePool::connect(&format!("sqlite://{}", home.join("data.db").display()))

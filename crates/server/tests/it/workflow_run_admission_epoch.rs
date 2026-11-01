@@ -82,7 +82,6 @@ async fn workflow_runs_bind_their_epoch_at_admission() {
         profile_id: "unused".to_owned(),
         model: "unused".to_owned(),
     });
-    config.security.hmac_auth_enabled = true;
     config.commands.process.enabled = true;
     let supervisor = crate::support::supervisor_helper();
     config.commands.process.supervisor_path = Some(supervisor);

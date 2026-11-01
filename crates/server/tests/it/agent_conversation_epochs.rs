@@ -201,7 +201,6 @@ impl Harness {
             profile_id: "agent-epoch-mock".to_owned(),
             model: "gpt-6-astra".to_owned(),
         });
-        config.security.hmac_auth_enabled = true;
         config.agent.max_context_tokens = max_context_tokens;
         let mut credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),

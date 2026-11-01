@@ -100,7 +100,6 @@ async fn start(
         .port();
     config.host = "127.0.0.1".into();
     config.port = port;
-    config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
     config.chat_model_choice = picked;
     let mut credentials = CredentialsConfig {

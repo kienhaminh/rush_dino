@@ -21,7 +21,7 @@
 //! - a task credential reaches initial admission or any legacy route, works
 //!   for another task, survives rotation or a restart, is renewed without
 //!   the signed operator, or falls back to the operator secret when it
-//!   fails (with HMAC on or off); the CLI reads a task credential from its
+//!   fails; the CLI reads a task credential from its
 //!   environment;
 //! - concurrent invocations exceed the task's admission limit, or the limit,
 //!   deadline or consumption reset on restart or re-activation;
@@ -248,7 +248,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let home_dir = tempfile::tempdir().expect("home");
     let home = home_dir.path();
     let port = free_port();
-    let mut config = write_home(home, port, true, SECRET, Some(&llm_base));
+    let mut config = write_home(home, port, SECRET, Some(&llm_base));
     let profile_id = config.profiles[0].id.clone();
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id,
@@ -290,7 +290,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let mut phases = vec![db_counts(&db, "start").await];
     // A15/A28: nothing reachable; the ID is journaled before any send.
     let dead_dir = tempfile::tempdir().expect("dead home");
-    write_home(dead_dir.path(), free_port(), true, SECRET, None);
+    write_home(dead_dir.path(), free_port(), SECRET, None);
     let args = [
         "exec",
         "task",
@@ -322,7 +322,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let (proxy_port, lost) = lossy_proxy(port).await;
     let client_dir = tempfile::tempdir().expect("client home");
     let client = client_dir.path();
-    write_home(client, proxy_port, true, SECRET, None);
+    write_home(client, proxy_port, SECRET, None);
     let args = [
         "exec",
         "task",
@@ -372,7 +372,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     );
 
     // Network is back: a changed payload under the journaled ID never leaves.
-    write_home(client, port, true, SECRET, None);
+    write_home(client, port, SECRET, None);
     let changed = [
         "exec",
         "task",
@@ -995,15 +995,15 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         "project_binding_removed"
     );
 
-    // HMAC off: no operator exists to renew a credential, and a task
-    // credential never reaches a legacy route or falls back to the secret.
+    // After a restart a task credential still never reaches a legacy route or
+    // falls back to the operator secret.
     server.stop().await;
-    let open_config = write_home(home, port, false, SECRET, Some(&llm_base));
-    let _server = start_server(home, open_config).await;
+    let restarted = write_home(home, port, SECRET, Some(&llm_base));
+    let _server = start_server(home, restarted).await;
     let (status, legacy) = t1_http.get("/api/config").await;
     assert_eq!(
         status, 403,
-        "task credential on a legacy route with HMAC off: {legacy}"
+        "task credential on a legacy route after a restart: {legacy}"
     );
     let (status, admit) = t1_http
         .post(
@@ -1023,14 +1023,14 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         .invoke("system.health", 1, json!({}))
         .await;
     ev.record(
-        "A28.no-fallback-hmac-off",
+        "A28.no-fallback-after-restart",
         "http",
         json!({"status": status, "body": open_bogus}),
     );
     assert_eq!(status, 401, "{open_bogus}");
     let (status, open_task) = t1_http.invoke("system.health", 1, json!({})).await;
     ev.record(
-        "A15.hmac-off-revoked",
+        "A15.restart-revoked",
         "http",
         json!({"status": status, "body": open_task}),
     );
@@ -1038,16 +1038,6 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         status, 401,
         "a pre-restart credential is refused: {open_task}"
     );
-    let t1_request: String =
-        sqlx::query_scalar("SELECT request_id FROM command_task_admissions WHERE task_id = ?")
-            .bind(&t1)
-            .fetch_one(&db)
-            .await
-            .unwrap();
-    let (status, unrenewed) = http
-        .get(&format!("/api/commands/v1/receipts/{t1_request}"))
-        .await;
-    assert_eq!(status, 401, "no operator renews with HMAC off: {unrenewed}");
     let (status, empty) = Http::task(port, "")
         .invoke("system.health", 1, json!({}))
         .await;

@@ -7,11 +7,10 @@ async fn setup() -> (tempfile::TempDir, OrchestrationService) {
         .await
         .unwrap();
     rushdino_common::db::run_migrations(&pool).await.unwrap();
-    let mut config = AppConfig {
+    let config = AppConfig {
         data_dir: home.path().to_path_buf(),
         ..Default::default()
     };
-    config.security.hmac_auth_enabled = true;
     let service = OrchestrationService::new(&config, &pool).await.unwrap();
     service.set_background(Arc::new(FixedProvider));
     (home, service)

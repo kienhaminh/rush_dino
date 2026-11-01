@@ -205,7 +205,11 @@ pub async fn patch_credentials(
     let mut current_value = serde_json::to_value(&current)
         .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
 
-    let patch = strip_redacted(patch);
+    let mut patch = strip_redacted(patch);
+    // The operator's API secret is not the API's to change (ADR 0063).
+    if let Value::Object(fields) = &mut patch {
+        fields.remove("api_secret");
+    }
     json_merge(&mut current_value, patch);
 
     let updated: CredentialsConfig = serde_json::from_value(current_value)

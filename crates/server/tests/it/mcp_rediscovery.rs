@@ -300,7 +300,6 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
         profile_id: "mcp-mock".to_owned(),
         model: "gpt-6-astra".to_owned(),
     });
-    config.security.hmac_auth_enabled = true;
     config.mcp_servers = vec![McpServerConfig {
         name: "probe".to_owned(),
         url: format!("{mcp_base}/sse"),

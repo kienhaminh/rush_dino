@@ -100,7 +100,6 @@ impl Harness {
         init::ensure_rushdino_dir_at(home.path()).expect("initialize isolated runtime home");
         let mut config = AppConfig::load_from_path(&home.path().join("config.toml"))
             .expect("load isolated config");
-        config.security.hmac_auth_enabled = true;
         config.commands.process.enabled = process_backend;
         let supervisor = crate::support::supervisor_helper();
         config.commands.process.supervisor_path = Some(supervisor);

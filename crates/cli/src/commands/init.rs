@@ -27,6 +27,8 @@ pub async fn run(args: InitArgs) -> Result<()> {
     println!("{}", "System Check...".blue().bold());
     let home = init::ensure_rushdino_dir()?;
     println!("{} Created directories at {}", "✔".green(), home.display());
+    rushdino_common::CredentialsConfig::ensure_api_secret_at(&home.join("credentials.toml"))?;
+    println!("{} Operator API secret in credentials.toml", "✔".green());
 
     // Sync remote bundled skills.
     // Uses version + hash manifest to detect updates and preserve user modifications.
@@ -64,14 +66,20 @@ pub async fn run(args: InitArgs) -> Result<()> {
     );
     println!("  Run {} to start the daemon.", "rushdino start".yellow());
     if let Some(url) = web_url {
-        println!("  Then open {}", url.blue());
+        println!(
+            "  Then run {} to open {} (or {} for a link to use on another device).",
+            "rushdino open".yellow(),
+            url.blue(),
+            "rushdino open --tailnet --print".yellow()
+        );
     }
     Ok(())
 }
 
 /// Applies the web choice to `config.toml`; returns the workspace URL when it is on.
 ///
-/// The workspace has no login of its own, so it is only reachable through Tailscale:
+/// The workspace is only reachable through Tailscale, and a browser needs a launch link from
+/// `rushdino open` (ADR 0063):
 /// turning it on needs this machine on a tailnet and publishes it with `tailscale serve`.
 fn configure_web(args: &InitArgs, config_path: &std::path::Path) -> Result<Option<String>> {
     let terminal = std::io::stdin().is_terminal();

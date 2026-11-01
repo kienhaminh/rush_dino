@@ -61,7 +61,7 @@ struct CriterionEvidence {
 
 impl OrchestrationService {
     pub(crate) async fn start_task_dispatch(self: &Arc<Self>) -> Result<()> {
-        if self.graph_ownership.is_none() || self.operator_id.is_none() {
+        if self.graph_ownership.is_none() {
             return Ok(());
         }
         let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
@@ -817,7 +817,7 @@ async fn task_loop(service: Weak<OrchestrationService>) {
         let ready = runtime.engine_opt().is_some() || current.commands.get().is_some();
         drop(runtime);
         if ready {
-            let owner = current.operator_id.clone().unwrap_or_default();
+            let owner = current.operator_id.clone();
             let rows = sqlx::query_scalar::<_,String>("SELECT task_id FROM tasks WHERE owner_id=? AND task_id>? AND state IN ('planning','running','cancelling') ORDER BY task_id LIMIT 200")
                 .bind(&owner).bind(&cursor).fetch_all(current.store.pool()).await;
             match rows {

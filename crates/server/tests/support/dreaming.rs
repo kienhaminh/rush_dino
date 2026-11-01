@@ -122,7 +122,6 @@ impl DreamEnv {
             profile_id: "recorded".to_owned(),
             model: "recorded".to_owned(),
         });
-        config.security.hmac_auth_enabled = true;
         config.knowledge_graph.enabled = false;
         // Tests start every dream; a run inside the overnight window must not start its own.
         config.agent.jev = true;

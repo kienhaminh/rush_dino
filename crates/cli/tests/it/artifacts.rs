@@ -67,7 +67,7 @@ async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String
 /// Test home with lowered artifact limits so they are reachable through
 /// the 64 KiB argument bound and 64 admissions per task.
 fn configure(home: &Path, port: u16, llm: &str) -> AppConfig {
-    let mut config = write_home(home, port, true, SECRET, Some(llm));
+    let mut config = write_home(home, port, SECRET, Some(llm));
     config.commands.artifact_max_bytes = ARTIFACT_MAX as u64;
     config.commands.task_artifact_max_bytes = TASK_MAX as u64;
     config.commands.inline_result_max_bytes = INLINE_MAX;

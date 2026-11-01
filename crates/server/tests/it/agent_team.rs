@@ -57,7 +57,7 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
         .await
         .expect("run migrations");
 
-    rushdino_server::build_app_with_state(
+    let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),
         Arc::new(CredentialsConfig::default()),
         config_path,
@@ -65,7 +65,11 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
         pool,
     )
     .await
-    .expect("build app")
+    .expect("build app");
+    (
+        crate::support::signed::sign_as_operator(app, state.hmac_auth.secret.clone()),
+        state,
+    )
 }
 
 const TOKEN: &str = rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER;

@@ -31,6 +31,8 @@ enum Command {
     Restart,
     /// Show whether the server is running and healthy
     Status,
+    /// Open the web workspace with a one-time launch link
+    Open(commands::open::OpenArgs),
     /// Install a newer release
     Upgrade {
         /// Take the newest beta release
@@ -131,6 +133,7 @@ async fn run() -> Result<()> {
             commands::start::run(false).await
         }
         Command::Status => commands::status::run().await,
+        Command::Open(args) => commands::open::run(args).await,
         Command::Upgrade { beta, version } => commands::upgrade::run(beta, version).await,
         Command::Downgrade { version } => commands::downgrade::run(version).await,
         Command::Configure(args) => commands::configure::run(args).await,

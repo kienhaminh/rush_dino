@@ -56,7 +56,7 @@ async fn folders_link_and_unlink_through_the_catalog_from_the_cli() {
     let docs_path = docs.display().to_string();
 
     let port = free_port();
-    let config = write_home(home, port, true, SECRET, None);
+    let config = write_home(home, port, SECRET, None);
     let _server = start_server(home, config).await;
     let http = Http::new(port, Some(SECRET));
     let website = create_project(&http, "Website").await;

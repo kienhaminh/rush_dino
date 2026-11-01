@@ -127,7 +127,7 @@ async fn machine_status_and_operator_cleanup_stay_inside_allowlisted_caches() {
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
 
     let port = free_port();
-    let mut config = write_home(home, port, true, SECRET, None);
+    let mut config = write_home(home, port, SECRET, None);
     config.commands.machine_home = Some(machine.to_path_buf());
     config
         .save_to_path(&home.join("config.toml"))
@@ -390,7 +390,7 @@ async fn disk_usage_scan_is_operator_started_sorted_and_bounded() {
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
 
     let port = free_port();
-    let mut config = write_home(home, port, true, SECRET, None);
+    let mut config = write_home(home, port, SECRET, None);
     config.commands.machine_scan_root = Some(root.clone());
     config
         .save_to_path(&home.join("config.toml"))

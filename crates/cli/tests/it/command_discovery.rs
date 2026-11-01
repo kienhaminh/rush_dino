@@ -92,7 +92,7 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
     let home_dir = tempfile::tempdir().expect("home");
     let home = home_dir.path();
     let port = free_port();
-    let config = write_home(home, port, true, SECRET, None);
+    let config = write_home(home, port, SECRET, None);
     start_server(home, config).await;
     let http = Http::new(port, Some(SECRET));
 
@@ -456,7 +456,7 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
     // Local input errors never reach a transport; no server means exit 7.
     let offline_dir = tempfile::tempdir().expect("offline home");
     let offline = offline_dir.path();
-    write_home(offline, free_port(), true, SECRET, None);
+    write_home(offline, free_port(), SECRET, None);
     let bad_json = offline.join("bad.json");
     std::fs::write(&bad_json, "{not json").unwrap();
     for (args, code) in [
@@ -499,13 +499,7 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
 
     // Wrong operator credential is an authority refusal.
     let wrong_dir = tempfile::tempdir().expect("wrong-secret home");
-    write_home(
-        wrong_dir.path(),
-        port,
-        true,
-        "not-the-operator-secret",
-        None,
-    );
+    write_home(wrong_dir.path(), port, "not-the-operator-secret", None);
     let wrong = cli(wrong_dir.path(), &["system", "health"]).await;
     evidence.cli("A01.auth", &["system", "health"], &wrong);
     assert_eq!(wrong.code, 3, "{}", wrong.stdout);
@@ -521,7 +515,7 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
     .await;
     let capture_port: u16 = capture_base.rsplit(':').next().unwrap().parse().unwrap();
     let capture_dir = tempfile::tempdir().expect("capture home");
-    write_home(capture_dir.path(), capture_port, true, SECRET, None);
+    write_home(capture_dir.path(), capture_port, SECRET, None);
     let wire_file = capture_dir.path().join("wire-args.json");
     std::fs::write(&wire_file, r#"{"scope":"wire-check"}"#).unwrap();
     let wire = cli(
@@ -563,11 +557,11 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
         }
     }
 
-    // Command routes need operator authentication even with HMAC off; the
-    // compiled registry hash is identical on another runtime.
-    let open_dir = tempfile::tempdir().expect("hmac-off home");
+    // Command routes need operator authentication; the compiled registry hash
+    // is identical on another runtime.
+    let open_dir = tempfile::tempdir().expect("second-runtime home");
     let open_port = free_port();
-    let open_config = write_home(open_dir.path(), open_port, false, SECRET, None);
+    let open_config = write_home(open_dir.path(), open_port, SECRET, None);
     start_server(open_dir.path(), open_config).await;
     let open = Http::new(open_port, None);
     let (status, anonymous) = open.get("/api/commands/v1/catalog").await;
@@ -576,18 +570,17 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
         "http",
         json!({"status": status, "body": anonymous}),
     );
+    // The auth middleware refuses before any command route (ADR 0063); the CLI maps a plain 401
+    // to `unauthenticated` (A01.exit-mapping above).
     assert_eq!(status, 401, "{anonymous}");
-    assert_error(&anonymous, "unauthenticated");
-    let (status, anonymous_invoke) = open.invoke("system.health", 1, json!({})).await;
+    let (status, _) = open.invoke("system.health", 1, json!({})).await;
     assert_eq!(status, 401);
-    assert_error(&anonymous_invoke, "unauthenticated");
 
     let second_dir = tempfile::tempdir().expect("second home");
     let second_port = free_port();
     let second_config = write_home(
         second_dir.path(),
         second_port,
-        true,
         "second-runtime-secret",
         None,
     );

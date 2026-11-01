@@ -46,7 +46,6 @@ async fn fixture(mode: &str) -> (tempfile::TempDir, String) {
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
     config.local_clis.bin_dirs = vec![bin];
     config.agent.tool_evaluation = false;
-    config.security.hmac_auth_enabled = true;
     config.profiles = vec![ProviderProfile {
         id: "dictation-oauth".into(),
         name: "Dictation".into(),

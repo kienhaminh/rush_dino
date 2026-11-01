@@ -94,7 +94,6 @@ fn test_config(home: &Path, llm: &str) -> AppConfig {
         profile_id: "mock-provider".to_owned(),
         model: MODEL.to_owned(),
     });
-    config.security.hmac_auth_enabled = true;
     config
 }
 

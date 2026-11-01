@@ -13,9 +13,25 @@ import { startGateway } from "./server.mjs";
 // - Signed proxy transport: catches byte, pathname/query, status, and streaming regressions Rust helper tests cannot see.
 // - Browser boundary: catches foreign Host/Origin, cross-site fetch, encoded-path traversal, and non-loopback SSRF.
 // - Request limit: catches unbounded proxy buffering before the backend sees an oversized body.
+// - Browser session: catches API access without a session started by a one-time launch link,
+//   with a forged cookie or with an agent's caller token (ADR 0063).
 // startGateway is the production startup entry point; tests use ephemeral loopback ports and disposable homes.
 
 const liveServers = new Set();
+const DEFAULT_SECRET = "gateway-fixture-operator-secret";
+// Each fixture's browser session cookie; `browserFetch` sends it to that gateway unless a test
+// passes a cookie of its own.
+const sessionCookies = new Map();
+
+function browserFetch(input, init = {}) {
+  const target = String(input);
+  const cookie = [...sessionCookies].find(([base]) =>
+    target.startsWith(`${base}/`),
+  )?.[1];
+  if (cookie === undefined || init.headers?.cookie !== undefined)
+    return fetch(input, init);
+  return fetch(input, { ...init, headers: { ...init.headers, cookie } });
+}
 
 after(async () => {
   await Promise.all([...liveServers].map(closeServer));
@@ -57,8 +73,11 @@ async function fixture(
     envSecret,
     devOrigin,
     upstreamHandler,
+    session = true,
   } = {},
 ) {
+  if (credentialSecret === undefined && envSecret === undefined)
+    credentialSecret = DEFAULT_SECRET;
   const home = await mkdtemp(join(tmpdir(), "rushdino-web-gateway-"));
   const publicDir = join(home, "public");
   await mkdir(publicDir);
@@ -77,7 +96,13 @@ async function fixture(
     );
   }
 
+  // Launch tokens the fixture's backend issued; the gateway spends one through the signed redeem route.
+  const launchTokens = new Set();
   const upstream = createServer((request, response) => {
+    if (request.url === "/api/web/launch-tokens/redeem") {
+      void redeemLaunchToken(request, response, launchTokens);
+      return;
+    }
     void (async () => {
       await upstreamHandler?.(request, response);
       if (!response.writableEnded && !response.headersSent) {
@@ -100,12 +125,37 @@ async function fixture(
   const gateway = await startGateway({ env, staticDir: publicDir });
   liveServers.add(gateway);
 
+  const url = baseUrl(gateway);
+  const issueLaunchToken = () => {
+    const token = `rdlt_fixture_${launchTokens.size}_${Date.now()}`;
+    launchTokens.add(token);
+    return token;
+  };
   t.after(async () => {
+    sessionCookies.delete(url);
     await Promise.all([closeServer(gateway), closeServer(upstream)]);
     await rm(home, { recursive: true, force: true });
   });
+  if (session) {
+    const launched = await browserFetch(
+      `${url}/?launch=${issueLaunchToken()}`,
+      {
+        redirect: "manual",
+      },
+    );
+    assert.equal(launched.status, 303);
+    sessionCookies.set(url, launched.headers.get("set-cookie").split(";")[0]);
+  }
 
-  return { home, publicDir, upstream, gateway, url: baseUrl(gateway) };
+  return { home, publicDir, upstream, gateway, url, issueLaunchToken };
+}
+
+async function redeemLaunchToken(request, response, launchTokens) {
+  const { token } = JSON.parse((await readRequestBody(request)).toString());
+  const signed = /^HMAC-SHA256 /.test(request.headers.authorization ?? "");
+  if (signed && launchTokens.delete(token))
+    return writeJson(response, 200, { redeemed: true });
+  writeJson(response, 401, { error: "launch_token_invalid" });
 }
 
 function expectedSignature(secret, method, path, body, timestamp, nonce) {
@@ -124,11 +174,14 @@ function writeJson(response, status, value) {
 }
 
 async function startOpenRouterSession(url) {
-  const response = await fetch(`${url}/api/web/openrouter/connect/start`, {
-    method: "POST",
-    headers: { origin: url, "content-type": "application/json" },
-    body: "{}",
-  });
+  const response = await browserFetch(
+    `${url}/api/web/openrouter/connect/start`,
+    {
+      method: "POST",
+      headers: { origin: url, "content-type": "application/json" },
+      body: "{}",
+    },
+  );
   return { response, payload: await response.json() };
 }
 
@@ -189,7 +242,7 @@ test("serves static assets over HTTP with browser protections and keeps runtime 
   const secret = "this-secret-must-never-appear-in-a-response";
   const { url } = await fixture(t, { credentialSecret: secret });
 
-  const html = await fetch(`${url}/`);
+  const html = await browserFetch(`${url}/`);
   assert.equal(html.status, 200);
   assert.match(html.headers.get("content-type"), /^text\/html/);
   assert.equal(html.headers.get("cache-control"), "no-store");
@@ -200,12 +253,12 @@ test("serves static assets over HTTP with browser protections and keeps runtime 
   );
   assert.doesNotMatch(await html.text(), new RegExp(secret));
 
-  const asset = await fetch(`${url}/app.js`);
+  const asset = await browserFetch(`${url}/app.js`);
   assert.equal(asset.status, 200);
   assert.match(asset.headers.get("content-type"), /javascript/);
   assert.equal(await asset.text(), "globalThis.gatewayFixture = true;");
 
-  const credentialPath = await fetch(`${url}/credentials.toml`);
+  const credentialPath = await browserFetch(`${url}/credentials.toml`);
   assert.equal(credentialPath.status, 404);
   assert.doesNotMatch(await credentialPath.text(), new RegExp(secret));
 });
@@ -227,7 +280,7 @@ test("loads only public OpenUI assets from an opaque iframe without granting bac
     join(publicDir, "openui", "assets", "panel.js"),
     "globalThis.panel = true;",
   );
-  const panel = await fetch(`${url}/openui/panel.html`);
+  const panel = await browserFetch(`${url}/openui/panel.html`);
   assert.equal(panel.status, 200);
   assert.match(
     panel.headers.get("content-security-policy"),
@@ -243,7 +296,7 @@ test("loads only public OpenUI assets from an opaque iframe without granting bac
   );
   assert.notEqual(panel.headers.get("x-frame-options"), "DENY");
   const opaque = { origin: "null", "sec-fetch-site": "cross-site" };
-  const script = await fetch(`${url}/openui/assets/panel.js`, {
+  const script = await browserFetch(`${url}/openui/assets/panel.js`, {
     headers: opaque,
   });
   assert.equal(script.status, 200);
@@ -254,16 +307,16 @@ test("loads only public OpenUI assets from an opaque iframe without granting bac
     "/api/conversations/desktop",
     "/openui/assets/config.toml",
   ]) {
-    const denied = await fetch(`${url}${path}`, { headers: opaque });
+    const denied = await browserFetch(`${url}${path}`, { headers: opaque });
     assert.equal(denied.status, 403, path);
   }
-  const write = await fetch(`${url}/api/runs`, {
+  const write = await browserFetch(`${url}/api/runs`, {
     method: "POST",
     headers: opaque,
     body: "{}",
   });
   assert.equal(write.status, 403);
-  const foreign = await fetch(`${url}/openui/panel.html`, {
+  const foreign = await browserFetch(`${url}/openui/panel.html`, {
     headers: {
       origin: "https://foreign.example",
       "sec-fetch-site": "cross-site",
@@ -300,9 +353,12 @@ test("serves Studio frames through the signed file route with the revision polic
   });
   const opaque = { origin: "null", "sec-fetch-site": "cross-site" };
 
-  const frame = await fetch(`${url}/studio-frame/music/2/k3y/index.html`, {
-    headers: opaque,
-  });
+  const frame = await browserFetch(
+    `${url}/studio-frame/music/2/k3y/index.html`,
+    {
+      headers: opaque,
+    },
+  );
   assert.equal(frame.status, 200);
   assert.equal(frame.headers.get("content-security-policy"), policy);
   assert.equal(frame.headers.get("x-frame-options"), "SAMEORIGIN");
@@ -316,14 +372,17 @@ test("serves Studio frames through the signed file route with the revision polic
   assert.match(forwarded[0].authorization, /^HMAC-SHA256 /);
   assert.equal(forwarded[0].frameKey, "k3y");
 
-  const direct = await fetch(
+  const direct = await browserFetch(
     `${url}/api/studios/music/revisions/2/files/index.html`,
   );
   assert.equal(direct.headers.get("content-security-policy"), policy);
 
-  const missing = await fetch(`${url}/studio-frame/music/2/k3y/missing.js`, {
-    headers: opaque,
-  });
+  const missing = await browserFetch(
+    `${url}/studio-frame/music/2/k3y/missing.js`,
+    {
+      headers: opaque,
+    },
+  );
   assert.equal(missing.status, 404);
   assert.match(missing.headers.get("content-security-policy"), /^sandbox;/);
 
@@ -360,7 +419,7 @@ test("serves Studio frames through the signed file route with the revision polic
     ],
     ["/api/studios", { headers: opaque }, 403],
   ]) {
-    const response = await fetch(`${url}${path}`, init);
+    const response = await browserFetch(`${url}${path}`, init);
     assert.equal(response.status, status, path);
   }
   assert.equal(
@@ -402,7 +461,7 @@ test("forwards exact body bytes and query while signing the backend pathname, th
 
   const body = Buffer.from('{"message":"byte exact","unicode":"☃"}', "utf8");
   const query = "?mode=chat&tag=a&tag=b%20c";
-  const response = await fetch(`${url}/api/chat${query}`, {
+  const response = await browserFetch(`${url}/api/chat${query}`, {
     method: "POST",
     headers: {
       authorization: "HMAC-SHA256 browser-supplied-value",
@@ -452,7 +511,7 @@ test("forwards exact body bytes and query while signing the backend pathname, th
   assert.equal(upstreamFinished, true);
 
   const deletionBody = Buffer.from('{"expectedVersion":34}', "utf8");
-  const deletion = await fetch(`${url}/api/workflows/test-workflow`, {
+  const deletion = await browserFetch(`${url}/api/workflows/test-workflow`, {
     method: "DELETE",
     headers: { origin: url, "content-type": "application/json" },
     body: deletionBody,
@@ -492,7 +551,7 @@ test("loads only the top-level api_secret from the explicitly selected runtime h
       response.end();
     },
   });
-  const response = await fetch(`${url}/api/ping`, {
+  const response = await browserFetch(`${url}/api/ping`, {
     method: "POST",
     headers: { origin: url, "content-type": "application/json" },
     body: "{}",
@@ -534,7 +593,7 @@ test("accepts a configured loopback Vite origin only for its same-origin proxied
     },
   });
   for (const origin of [devOrigin, "http://localhost:5173"]) {
-    const response = await fetch(`${url}/api/config`, {
+    const response = await browserFetch(`${url}/api/config`, {
       method: "PATCH",
       headers: {
         origin,
@@ -546,10 +605,10 @@ test("accepts a configured loopback Vite origin only for its same-origin proxied
       }),
     });
     assert.equal(response.status, 204, `save from ${origin}`);
-    assert.equal(
-      forwardedAuthorization,
-      undefined,
-      "unsigned local backends remain compatible",
+    assert.match(
+      forwardedAuthorization ?? "",
+      /^HMAC-SHA256 /,
+      "the gateway signs every proxied request",
     );
   }
   for (const headers of [
@@ -559,7 +618,7 @@ test("accepts a configured loopback Vite origin only for its same-origin proxied
     { origin: "http://localhost:5173", "sec-fetch-site": "cross-site" },
     { "sec-fetch-site": "same-origin" },
   ]) {
-    const response = await fetch(`${url}/api/config`, {
+    const response = await browserFetch(`${url}/api/config`, {
       method: "PATCH",
       headers,
       body: "{}",
@@ -589,6 +648,7 @@ test("cancels the upstream response when the browser disconnects", async (t) => 
         port: gateway.address().port,
         path: "/api/stream",
         method: "GET",
+        headers: { cookie: sessionCookies.get(baseUrl(gateway)) },
       },
       (response) => {
         response.once("data", (chunk) => {
@@ -647,7 +707,7 @@ test("rejects foreign hosts and origins, missing mutation Origin, cross-site fet
   foreignHost.resume();
   assert.equal(foreignHost.statusCode, 421);
 
-  const foreignOrigin = await fetch(`${url}/api/chat`, {
+  const foreignOrigin = await browserFetch(`${url}/api/chat`, {
     method: "POST",
     headers: {
       origin: `http://evil.example:${port}`,
@@ -674,7 +734,7 @@ test("rejects foreign hosts and origins, missing mutation Origin, cross-site fet
   missingOrigin.resume();
   assert.equal(missingOrigin.statusCode, 403);
 
-  const crossSite = await fetch(`${url}/healthz`, {
+  const crossSite = await browserFetch(`${url}/healthz`, {
     headers: { "sec-fetch-site": "cross-site" },
   });
   assert.equal(crossSite.status, 403);
@@ -779,7 +839,7 @@ test("bridges OpenRouter sign-in through the signed backend and consumes one str
     `http://localhost:${gateway.address().port}/openrouter/callback?code=${encodeURIComponent(code)}&state=${startBody.state}`,
   );
 
-  const statusResponse = await fetch(
+  const statusResponse = await browserFetch(
     `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
   );
   assert.equal(statusResponse.status, 200);
@@ -826,7 +886,7 @@ test("keeps callback admission narrow and consumes malformed known states safely
       }
     },
   });
-  const crossOriginStart = await fetch(
+  const crossOriginStart = await browserFetch(
     `${url}/api/web/openrouter/connect/start`,
     {
       method: "POST",
@@ -872,7 +932,7 @@ test("keeps callback admission narrow and consumes malformed known states safely
     0,
     "an unknown state cannot cancel another session",
   );
-  const waitingResponse = await fetch(
+  const waitingResponse = await browserFetch(
     `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
   );
   assert.deepEqual(await waitingResponse.json(), { status: "waiting" });
@@ -887,7 +947,7 @@ test("keeps callback admission narrow and consumes malformed known states safely
     1,
     "malformed callback cancels its matching backend session",
   );
-  const statusResponse = await fetch(
+  const statusResponse = await browserFetch(
     `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
   );
   assert.deepEqual(await statusResponse.json(), {
@@ -977,7 +1037,7 @@ test("cancels an in-flight OpenRouter completion and reports its safe terminal s
   );
   await completionStarted;
 
-  const cancelResponse = await fetch(
+  const cancelResponse = await browserFetch(
     `${url}/api/web/openrouter/connect/cancel`,
     {
       method: "POST",
@@ -989,7 +1049,7 @@ test("cancels an in-flight OpenRouter completion and reports its safe terminal s
   assert.deepEqual(await cancelResponse.json(), { status: "cancelled" });
   assert.equal((await callbackPromise).status, 303);
 
-  const statusResponse = await fetch(
+  const statusResponse = await browserFetch(
     `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
   );
   const statusBody = await statusResponse.text();
@@ -1036,7 +1096,7 @@ test("sanitizes backend completion failures and never returns callback codes or 
   assert.doesNotMatch(callbackOutput, new RegExp(code));
   assert.doesNotMatch(callbackOutput, new RegExp(credential));
 
-  const statusResponse = await fetch(
+  const statusResponse = await browserFetch(
     `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
   );
   const statusBody = await statusResponse.text();
@@ -1046,6 +1106,82 @@ test("sanitizes backend completion failures and never returns callback codes or 
   });
   assert.doesNotMatch(statusBody, new RegExp(code));
   assert.doesNotMatch(statusBody, new RegExp(credential));
+});
+
+test("refuses API requests without a session, with a forged one or with a caller token, and starts one from a launch link once", async (t) => {
+  let forwardedRequests = 0;
+  const devOrigin = "http://127.0.0.1:5173";
+  const { url, issueLaunchToken } = await fixture(t, {
+    session: false,
+    devOrigin,
+    upstreamHandler: async (request, response) => {
+      forwardedRequests += 1;
+      assert.equal(
+        request.headers.cookie,
+        undefined,
+        "cookies stay at the gateway",
+      );
+      assert.equal(request.headers["x-rushdino-caller-token"], undefined);
+      await readRequestBody(request);
+      response.writeHead(204);
+      response.end();
+    },
+  });
+  const sameOrigin = { origin: url, "sec-fetch-site": "same-origin" };
+  const port = new URL(url).port;
+  for (const [label, headers] of [
+    ["no session", {}],
+    ["forged same-origin write", sameOrigin],
+    ["forged cookie", { cookie: `rushdino_session_${port}=${"0".repeat(64)}` }],
+    ["caller token", { "x-rushdino-caller-token": "rdct_agent" }],
+  ]) {
+    const response = await fetch(`${url}/api/config`, {
+      method: "PATCH",
+      headers: { ...sameOrigin, ...headers },
+      body: "{}",
+    });
+    assert.equal(response.status, 401, label);
+  }
+  const unknown = await fetch(`${url}/?launch=rdlt_unknown`, {
+    redirect: "manual",
+  });
+  assert.equal(unknown.status, 401);
+  assert.equal(unknown.headers.get("set-cookie"), null);
+
+  const token = issueLaunchToken();
+  const launched = await fetch(`${url}/tasks?launch=${token}`, {
+    redirect: "manual",
+  });
+  assert.equal(launched.status, 303);
+  assert.equal(launched.headers.get("location"), `${devOrigin}/tasks`);
+  const setCookie = launched.headers.get("set-cookie");
+  for (const attribute of ["HttpOnly", "SameSite=Strict", "Path=/"])
+    assert.ok(setCookie.includes(attribute), `${attribute}: ${setCookie}`);
+  const cookie = setCookie.split(";")[0];
+  const again = await fetch(`${url}/?launch=${token}`, { redirect: "manual" });
+  assert.equal(again.status, 401, "a launch token works once");
+
+  const withCaller = await fetch(`${url}/api/config`, {
+    headers: { cookie, "x-rushdino-caller-token": "rdct_agent" },
+  });
+  assert.equal(withCaller.status, 401, "a caller token never rides a session");
+  assert.equal(forwardedRequests, 0);
+  const admitted = await fetch(`${url}/api/config`, {
+    method: "PATCH",
+    headers: { ...sameOrigin, cookie },
+    body: "{}",
+  });
+  assert.equal(admitted.status, 204);
+  assert.equal(forwardedRequests, 1);
+});
+
+test("refuses to start without an API secret to sign with", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "rushdino-web-gateway-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await assert.rejects(
+    startGateway({ env: { RUSHDINO_HOME: home, RUSHDINO_WEB_PORT: "0" } }),
+    /No API secret/,
+  );
 });
 
 test("refuses a non-loopback backend before binding the gateway", async () => {
@@ -1071,7 +1207,7 @@ test("rejects request bodies over 2 MiB before proxying", async (t) => {
     },
   });
   const body = Buffer.alloc(2 * 1024 * 1024 + 1, 0x61);
-  const response = await fetch(`${url}/api/chat`, {
+  const response = await browserFetch(`${url}/api/chat`, {
     method: "POST",
     headers: { origin: url, "content-type": "application/octet-stream" },
     body,
@@ -1119,7 +1255,7 @@ test("fails the waiting OpenRouter sign-in when the user denies access", async (
   );
   assert.equal(denied.status, 303);
   assert.equal(calls.cancel, 1, "denial cancels the backend session");
-  const status = await fetch(
+  const status = await browserFetch(
     `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
   );
   assert.deepEqual(await status.json(), {
@@ -1140,7 +1276,7 @@ test("leaves concurrent OpenRouter sign-ins waiting when a denial cannot name on
   await openRouterCallback(gateway, "/openrouter/callback?error=access_denied");
   assert.equal(calls.cancel, 0);
   for (const started of [first, second]) {
-    const status = await fetch(
+    const status = await browserFetch(
       `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
     );
     assert.deepEqual(await status.json(), { status: "waiting" });
@@ -1172,7 +1308,7 @@ test("caps OpenRouter sign-in sessions and frees them when they expire", async (
   t.after(() => {
     Date.now = realNow;
   });
-  const expired = await fetch(
+  const expired = await browserFetch(
     `${url}/api/web/openrouter/connect/status?session_id=${sessions[0]}`,
   );
   assert.equal(expired.status, 404);
