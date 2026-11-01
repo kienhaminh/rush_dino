@@ -11,13 +11,13 @@ tokio::task_local! {
     static TURN_THINKING_LEVEL: ThinkingLevel;
 }
 
-pub(crate) async fn with_provider<F: std::future::Future>(
+pub(crate) fn with_provider<F: std::future::Future>(
     provider: Option<std::sync::Arc<Provider>>,
     future: F,
-) -> F::Output {
+) -> impl std::future::Future<Output = F::Output> {
     match provider {
-        Some(provider) => TURN_PROVIDER.scope(provider, future).await,
-        None => future.await,
+        Some(provider) => futures::future::Either::Left(TURN_PROVIDER.scope(provider, future)),
+        None => futures::future::Either::Right(future),
     }
 }
 
@@ -25,11 +25,11 @@ pub(crate) fn current_provider() -> Option<std::sync::Arc<Provider>> {
     TURN_PROVIDER.try_with(Clone::clone).ok()
 }
 
-pub(crate) async fn with_thinking_level<F: std::future::Future>(
+pub(crate) fn with_thinking_level<F: std::future::Future>(
     level: ThinkingLevel,
     future: F,
-) -> F::Output {
-    TURN_THINKING_LEVEL.scope(level, future).await
+) -> impl std::future::Future<Output = F::Output> {
+    TURN_THINKING_LEVEL.scope(level, future)
 }
 
 pub(crate) fn current_thinking_level() -> Option<ThinkingLevel> {

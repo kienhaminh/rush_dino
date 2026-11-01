@@ -471,7 +471,7 @@ impl InboxDispatcher {
             Some(provider.clone()),
             with_tool_execution_context(
                 child_ctx,
-                run_react_loop(
+                Box::pin(run_react_loop(
                     provider,
                     registry,
                     scoped_ctx,
@@ -480,7 +480,7 @@ impl InboxDispatcher {
                     None,
                     None,
                     Some(&trace),
-                ),
+                )),
             ),
         );
         let result = crate::tracing::purpose::within(

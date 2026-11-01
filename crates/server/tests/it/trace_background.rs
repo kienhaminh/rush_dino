@@ -3,14 +3,17 @@
 //! - A message delivered to an inbox-enabled Agent is one `request` root,
 //!   attributed to that Agent, with its `llm_call` children.
 //! - A delegation made inside that inbox turn is a `delegation` span under it.
+//! - A delegation chain at the maximum depth runs on a worker-sized stack.
 //!
 //! Failure modes this guards:
 //! - the dispatcher runs its loop untraced, so the Agent's work is invisible;
 //! - the inbox root lacks the Agent, so filtering by Agent misses it;
 //! - a delegate inside the inbox turn has no scope and records no span;
-//! - a nested span never closes, leaving the tree `running`.
+//! - a nested span never closes, leaving the tree `running`;
+//! - nested ReAct loops outgrow a 2 MiB stack and abort the process.
 //!
-//! Writes `trace_inbox.json` and `trace_inbox_delegation.json` to `$CARGO_TARGET_TMPDIR`.
+//! Writes `trace_inbox.json`, `trace_inbox_delegation.json` and
+//! `trace_inbox_max_depth_delegation.json` to `$CARGO_TARGET_TMPDIR`.
 use std::time::Duration;
 
 use axum::{response::Response, routing::post, Json, Router};
@@ -34,6 +37,23 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
     if system.contains("You scout facts for the team.") {
         return text("scouted: three facts");
     }
+    if let Some(level) = system
+        .split("You relay work at level ")
+        .nth(1)
+        .and_then(|rest| rest.chars().next())
+        .and_then(|digit| digit.to_digit(10))
+    {
+        if level == RELAY_LEVELS {
+            return text("bottom reached");
+        }
+        if last["role"] == "tool" {
+            return text(&format!("relay {level} done"));
+        }
+        return tool_call(
+            "delegate",
+            json!({"agent_name": format!("relay{}", level + 1), "task": "Go one level down"}),
+        );
+    }
     if system.contains("You carry mail for the team.") {
         if last["role"] == "tool" {
             return text("mail delivered with facts");
@@ -42,6 +62,12 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
             return tool_call(
                 "delegate",
                 json!({"agent_name": "scout", "task": "Find three facts"}),
+            );
+        }
+        if last_user.contains("relay down") {
+            return tool_call(
+                "delegate",
+                json!({"agent_name": "relay1", "task": "Go one level down"}),
             );
         }
         return text("mail delivered");
@@ -226,6 +252,90 @@ async fn delegation_inside_an_inbox_turn_is_a_child_span_of_it() {
 
     write_artifact(
         "trace_inbox_delegation.json",
+        &json!({"roots": list, "trace": tree}),
+    );
+}
+
+/// Delegation depth the relay chain reaches: the server's maximum.
+const RELAY_LEVELS: u32 = rushdino_agent::tools::delegate_to_agent::MAX_DELEGATION_DEPTH as u32;
+
+/// The deepest delegation chain an inbox turn can start, on a thread with tokio's default
+/// 2 MiB worker stack: every nested ReAct loop is polled on that one stack.
+#[test]
+fn delegation_at_the_max_depth_inside_an_inbox_turn_fits_a_worker_stack() {
+    std::thread::Builder::new()
+        .name("worker-sized".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime")
+                .block_on(delegation_at_the_max_depth())
+        })
+        .expect("spawn thread")
+        .join()
+        .expect("delegation chain completes without overflowing the stack");
+}
+
+async fn delegation_at_the_max_depth() {
+    let home = tempfile::tempdir().expect("temp home");
+    let base = start_app(home.path()).await;
+    let client = reqwest::Client::new();
+    for level in 1..=RELAY_LEVELS {
+        create_agent(
+            &client,
+            &base,
+            json!({
+                "name": format!("relay{level}"),
+                "description": "Relays work",
+                "systemPrompt": format!("You relay work at level {level}."),
+                "tools": "delegate"
+            }),
+        )
+        .await;
+    }
+    create_agent(
+        &client,
+        &base,
+        json!({
+            "name": "courier",
+            "description": "Carries mail",
+            "systemPrompt": "You carry mail for the team.",
+            "tools": "delegate",
+            "inboxEnabled": true
+        }),
+    )
+    .await;
+
+    assign(&client, &base, "courier", "relay down the chain").await;
+    let (list, tree) = settled_single_root(&client, &base, "agentId=courier&limit=10").await;
+
+    let root = &tree["root"];
+    assert_eq!(root["span"]["status"], "ok", "{root}");
+    assert_eq!(
+        root["span"]["outputExcerpt"], "mail delivered with facts",
+        "{root}"
+    );
+    let mut parent = root;
+    for level in 1..=RELAY_LEVELS {
+        let delegation = children_of(parent)
+            .into_iter()
+            .find(|child| child["span"]["kind"] == "delegation")
+            .unwrap_or_else(|| panic!("delegation at level {level}: {parent}"));
+        assert_eq!(delegation["span"]["name"], format!("relay{level}"));
+        assert_eq!(delegation["span"]["status"], "ok", "{delegation}");
+        let output = if level == RELAY_LEVELS {
+            "bottom reached".to_owned()
+        } else {
+            format!("relay {level} done")
+        };
+        assert_eq!(delegation["span"]["outputExcerpt"], output, "{delegation}");
+        parent = delegation;
+    }
+
+    write_artifact(
+        "trace_inbox_max_depth_delegation.json",
         &json!({"roots": list, "trace": tree}),
     );
 }

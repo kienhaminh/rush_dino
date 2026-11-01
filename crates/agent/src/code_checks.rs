@@ -696,13 +696,11 @@ tokio::task_local! {
 }
 
 /// Runs `future`, collecting the files `edit` and `write` changed inside it.
-pub async fn recording_changes<F: Future>(future: F) -> (F::Output, Vec<PathBuf>) {
-    CHANGED
-        .scope(RefCell::new(Vec::new()), async {
-            let output = future.await;
-            (output, CHANGED.with(|changed| changed.take()))
-        })
-        .await
+pub fn recording_changes<F: Future>(future: F) -> impl Future<Output = (F::Output, Vec<PathBuf>)> {
+    CHANGED.scope(RefCell::new(Vec::new()), async move {
+        let output = future.await;
+        (output, CHANGED.with(|changed| changed.take()))
+    })
 }
 
 /// Records a file `edit` or `write` changed; nothing outside [`recording_changes`].

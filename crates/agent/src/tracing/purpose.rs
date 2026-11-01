@@ -72,8 +72,8 @@ tokio::task_local! {
 }
 
 /// Sets the purpose of the ReAct loop (or single call) running inside `future`.
-pub async fn within<F: Future>(purpose: Purpose, future: F) -> F::Output {
-    LOOP.scope(purpose, future).await
+pub fn within<F: Future>(purpose: Purpose, future: F) -> impl Future<Output = F::Output> {
+    LOOP.scope(purpose, future)
 }
 
 pub fn current() -> Option<Purpose> {

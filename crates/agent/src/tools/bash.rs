@@ -46,11 +46,14 @@ tokio::task_local! {
     static TOOL_EXECUTION_CONTEXT: ToolExecutionContext;
 }
 
-pub async fn with_tool_execution_context<F, T>(context: ToolExecutionContext, future: F) -> T
+pub fn with_tool_execution_context<F, T>(
+    context: ToolExecutionContext,
+    future: F,
+) -> impl Future<Output = T>
 where
     F: Future<Output = T>,
 {
-    TOOL_EXECUTION_CONTEXT.scope(context, future).await
+    TOOL_EXECUTION_CONTEXT.scope(context, future)
 }
 
 pub fn current_tool_execution_context() -> Option<ToolExecutionContext> {

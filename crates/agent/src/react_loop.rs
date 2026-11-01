@@ -1,9 +1,9 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, future::Future, path::PathBuf, pin::Pin, sync::Arc};
 
 use uuid::Uuid;
 
 use rushdino_common::{
-    models::{Message, Role},
+    models::{Message, Role, ToolCall},
     AppError, Result, RichContent,
 };
 use rushdino_providers::{
@@ -21,7 +21,7 @@ use crate::{
     compaction::{compact_messages, needs_compaction},
     engine::AgentConfig,
     react_loop_guard::TurnGuard,
-    tool_dispatch::{compute_base_taint, dispatch_tool_calls, DispatchContext},
+    tool_dispatch::{compute_base_taint, dispatch_tool_calls, DispatchContext, DispatchOutcome},
     tool_registry::{SessionToolContext, ToolRegistry},
 };
 
@@ -184,16 +184,8 @@ async fn drive(
     let mut compaction_stuck = false;
     for iteration in 0..config.max_iterations {
         if !compaction_stuck && needs_compaction(&messages, context_budget, &config.compaction) {
-            let (compacted, failed) = crate::tracing::scope::within(
-                trace,
-                compact_messages(
-                    provider,
-                    messages.clone(),
-                    context_budget,
-                    &config.compaction,
-                ),
-            )
-            .await;
+            let (compacted, failed) =
+                compaction(trace, provider, messages.clone(), context_budget, config).await;
             compaction_stuck = failed;
             let retained: HashSet<&str> = compacted
                 .iter()
@@ -260,20 +252,19 @@ async fn drive(
         if let Some(observer) = tool_observer.as_mut() {
             session_ctx.refresh_tool_observer(observer);
         }
-        let (outcome, changed) =
-            Box::pin(crate::code_checks::recording_changes(dispatch_tool_calls(
-                response.tool_calls,
-                DispatchContext {
-                    registry: registry.clone(),
-                    base_taint: compute_base_taint(&messages),
-                    events: tool_events,
-                    guard: &mut guard,
-                    trace,
-                    observer: tool_observer.as_ref(),
-                    provider: Some(provider.clone()),
-                },
-            )))
-            .await;
+        let (outcome, changed) = dispatch_recording_changes(
+            response.tool_calls,
+            DispatchContext {
+                registry: registry.clone(),
+                base_taint: compute_base_taint(&messages),
+                events: tool_events,
+                guard: &mut guard,
+                trace,
+                observer: tool_observer.as_ref(),
+                provider: Some(provider.clone()),
+            },
+        )
+        .await;
         verify_note = reminders.note_for(&changed);
         messages.extend(outcome.messages);
         crate::project_checkpoint::flush(&messages).await?;
@@ -316,6 +307,29 @@ async fn drive(
         response,
         completion_transcript(messages, archived),
         all_timing,
+    ))
+}
+
+// The helpers below build their futures boxed and outside `drive`, whose poll frame
+// every delegation level repeats on one stack.
+
+fn dispatch_recording_changes<'a>(
+    calls: Vec<ToolCall>,
+    ctx: DispatchContext<'a>,
+) -> impl Future<Output = (DispatchOutcome, Vec<PathBuf>)> + 'a {
+    crate::code_checks::recording_changes(Box::pin(dispatch_tool_calls(calls, ctx)))
+}
+
+fn compaction<'a>(
+    trace: Option<&'a Arc<crate::tracing::TraceContext>>,
+    provider: &'a Arc<Provider>,
+    messages: Vec<Message>,
+    context_budget: usize,
+    config: &'a AgentConfig,
+) -> Pin<Box<impl Future<Output = (Vec<Message>, bool)> + 'a>> {
+    Box::pin(crate::tracing::scope::within(
+        trace,
+        compact_messages(provider, messages, context_budget, &config.compaction),
     ))
 }
 
