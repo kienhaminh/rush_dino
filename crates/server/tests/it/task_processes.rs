@@ -100,17 +100,7 @@ impl Harness {
         let (mut config, credentials) = fixture_config(home, &llm_server.base);
         if scripts {
             config.commands.process.enabled = true;
-            let supervisor = std::env::current_exe()
-                .expect("integration test executable")
-                .parent()
-                .and_then(Path::parent)
-                .expect("Cargo test target directory")
-                .join("rushdino-supervisor");
-            assert!(
-                supervisor.is_file(),
-                "build the rushdino-supervisor helper before this test: {}",
-                supervisor.display()
-            );
+            let supervisor = crate::support::supervisor_helper();
             config.commands.process.supervisor_path = Some(supervisor);
         }
         let (app, state) =

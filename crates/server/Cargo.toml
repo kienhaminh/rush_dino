@@ -12,6 +12,17 @@ path = "src/lib.rs"
 name = "rushdino-server"
 path = "src/main.rs"
 
+# The unconfined Supervisor for Linux integration tests (ADR 0062).
+[[bin]]
+name = "rushdino-supervisor-test"
+path = "src/bin/supervisor_test.rs"
+required-features = ["test-backend"]
+
+[features]
+# Lets integration tests run the Supervisor without OS confinement on Linux
+# (ADR 0062). Enabled only by dev-dependencies, so no release build has it.
+test-backend = ["rushdino-supervisor/test-backend"]
+
 [dependencies]
 async-trait.workspace = true
 arc-swap.workspace = true
@@ -62,6 +73,7 @@ tower.workspace = true
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
+rushdino-server = { path = ".", features = ["test-backend"] }
 # The script worker's engine, to check the lint's globals against it.
 rquickjs.workspace = true
 walkdir.workspace = true

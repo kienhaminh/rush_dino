@@ -27,6 +27,29 @@ pub fn caller_token(
         .issue(caller, std::time::Duration::from_secs(600))
 }
 
+/// The Supervisor helper that runs scripts and processes in these tests: on
+/// macOS the signed production helper built next to the test binary
+/// (`cargo build -p rushdino-supervisor`); on Linux the unconfined test
+/// helper this test build carries (ADR 0062).
+pub fn supervisor_helper() -> std::path::PathBuf {
+    let path = if cfg!(target_os = "linux") {
+        std::path::PathBuf::from(env!("CARGO_BIN_EXE_rushdino-supervisor-test"))
+    } else {
+        std::env::current_exe()
+            .expect("integration test executable")
+            .parent()
+            .and_then(Path::parent)
+            .expect("Cargo test target directory")
+            .join("rushdino-supervisor")
+    };
+    assert!(
+        path.is_file(),
+        "build and sign the rushdino-supervisor helper before this test: {}",
+        path.display()
+    );
+    path
+}
+
 /// Polls `probe` until `ready` holds or 5 s pass, returning the last value.
 /// Trace spans are written asynchronously, so span queries need this.
 pub async fn eventually<T, Fut>(mut probe: impl FnMut() -> Fut, ready: impl Fn(&T) -> bool) -> T

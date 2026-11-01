@@ -5,17 +5,7 @@ use serde_json::{json, Value};
 /// Lets Workflow scripts run: the process backend with the signed Supervisor
 /// helper built next to the integration test binary.
 pub fn enable_scripts(config: &mut rushdino_common::AppConfig) {
-    let supervisor = std::env::current_exe()
-        .expect("integration test executable")
-        .parent()
-        .and_then(std::path::Path::parent)
-        .expect("Cargo test target directory")
-        .join("rushdino-supervisor");
-    assert!(
-        supervisor.is_file(),
-        "build and sign the rushdino-supervisor helper before this test: {}",
-        supervisor.display()
-    );
+    let supervisor = crate::support::supervisor_helper();
     config.commands.process.enabled = true;
     config.commands.process.supervisor_path = Some(supervisor);
 }

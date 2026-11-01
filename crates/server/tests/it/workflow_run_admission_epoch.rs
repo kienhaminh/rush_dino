@@ -84,17 +84,7 @@ async fn workflow_runs_bind_their_epoch_at_admission() {
     });
     config.security.hmac_auth_enabled = true;
     config.commands.process.enabled = true;
-    let supervisor = std::env::current_exe()
-        .expect("integration test executable")
-        .parent()
-        .and_then(std::path::Path::parent)
-        .expect("Cargo test target directory")
-        .join("rushdino-supervisor");
-    assert!(
-        supervisor.is_file(),
-        "build the rushdino-supervisor helper before this test: {}",
-        supervisor.display()
-    );
+    let supervisor = crate::support::supervisor_helper();
     config.commands.process.supervisor_path = Some(supervisor);
     let credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),

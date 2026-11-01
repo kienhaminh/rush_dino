@@ -35,17 +35,7 @@ async fn app(home: &Path) -> (axum::Router, rushdino_server::AppState) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
     config.profiles = vec![profile];
-    let supervisor = std::env::current_exe()
-        .expect("test executable")
-        .parent()
-        .and_then(Path::parent)
-        .expect("target directory")
-        .join("rushdino-supervisor");
-    assert!(
-        supervisor.is_file(),
-        "build the rushdino-supervisor helper before this test: {}",
-        supervisor.display()
-    );
+    let supervisor = crate::support::supervisor_helper();
     config.commands.process.supervisor_path = Some(supervisor);
     support::build_test_app_with_state(home, config, CredentialsConfig::default()).await
 }

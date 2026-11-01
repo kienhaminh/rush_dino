@@ -30,22 +30,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rushdino_supervisor::{
-    channel::recv_fd,
-    protocol::{open, recv, seal, send, PROTOCOL},
-};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    channel::recv_fd,
     journal::{now_ms, Journal},
     label::Label,
+    protocol::{open, recv, seal, send, PROTOCOL},
 };
 
 pub struct Options {
     pub home: PathBuf,
     pub task: String,
     pub idle: Duration,
+    /// The confinement this helper provides, named in every hello.
+    pub backend: &'static str,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -193,6 +193,7 @@ struct Supervisor {
     state: Mutex<State>,
 }
 
+#[cfg(target_os = "macos")]
 fn boot_id() -> String {
     let mut buf = [0u8; 128];
     let mut len = buf.len();
@@ -212,6 +213,13 @@ fn boot_id() -> String {
     String::from_utf8_lossy(&buf[..len])
         .trim_end_matches('\0')
         .to_owned()
+}
+
+#[cfg(target_os = "linux")]
+fn boot_id() -> String {
+    fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .map(|id| id.trim().to_owned())
+        .unwrap_or_default()
 }
 
 fn obj(value: Value) -> Map<String, Value> {
@@ -363,6 +371,7 @@ impl Supervisor {
             self.contact(&mut state, generation);
             return json!({
                 "protocol": PROTOCOL,
+                "backend": self.options.backend,
                 "boot": self.boot,
                 "helper_sha256": self.helper_sha256,
                 "pid": std::process::id(),

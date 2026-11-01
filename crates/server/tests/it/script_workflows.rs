@@ -102,17 +102,7 @@ impl Harness {
             .expect("load isolated config");
         config.security.hmac_auth_enabled = true;
         config.commands.process.enabled = process_backend;
-        let test_binary = std::env::current_exe().expect("integration test executable");
-        let supervisor = test_binary
-            .parent()
-            .and_then(std::path::Path::parent)
-            .expect("Cargo test target directory")
-            .join("rushdino-supervisor");
-        assert!(
-            supervisor.is_file(),
-            "build and sign the rushdino-supervisor helper before this integration test: {}",
-            supervisor.display()
-        );
+        let supervisor = crate::support::supervisor_helper();
         config.commands.process.supervisor_path = Some(supervisor);
         let mut credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),

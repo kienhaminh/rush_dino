@@ -13,7 +13,7 @@ use std::{
     thread,
 };
 
-use rushdino_supervisor::channel::CHANNEL_FD;
+use crate::channel::CHANNEL_FD;
 
 const READ_CHUNK: usize = 64 * 1024;
 

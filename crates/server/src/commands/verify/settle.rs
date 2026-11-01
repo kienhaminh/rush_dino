@@ -8,7 +8,7 @@ use sqlx::Row;
 use super::{snapshot::Snapshot, store_error, Outcome, EVALUATOR};
 use crate::commands::{
     artifact::{Encoding, NewArtifact},
-    process::{self, reason},
+    process::reason,
     task::{now, passed, TaskBinding},
     CommandService,
 };
@@ -132,7 +132,7 @@ impl CommandService {
                 "evaluator": {
                     "kind": "deterministic",
                     "identity": EVALUATOR,
-                    "backend": process::BACKEND,
+                    "backend": self.processes.backend.policy(),
                     "helperSha256": self.processes.backend.helper_sha256(),
                 },
                 "snapshots": snapshots.iter().map(Snapshot::view).collect::<Vec<_>>(),

@@ -2849,6 +2849,7 @@ dependencies = [
  "rushdino-knowledge-graph",
  "rushdino-providers",
  "rushdino-security",
+ "rushdino-server",
  "rushdino-supervisor",
  "rushdino-workspace-hack",
  "self_update",

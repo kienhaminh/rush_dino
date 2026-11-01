@@ -242,9 +242,10 @@ impl Supervisor {
                 });
             }
         }
+        command.env_clear().envs(&request.env);
+        #[cfg(all(target_os = "linux", feature = "test-backend"))]
+        command.env(crate::label::MARKER, &request.domain);
         let spawned = command
-            .env_clear()
-            .envs(&request.env)
             .stdin(if request.session {
                 Stdio::piped()
             } else {

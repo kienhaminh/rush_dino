@@ -42,7 +42,6 @@ const HOST_LOST: &str = "the script's host bridge ended with the previous server
 const OBSERVE: Duration = Duration::from_millis(100);
 const RESEND_STOP: Duration = Duration::from_secs(1);
 const UNREACHABLE_LIMIT: u32 = 50;
-pub(crate) const BACKEND: &str = "seatbelt_label";
 
 pub struct ProcessService {
     pub(crate) backend: Backend,
@@ -418,7 +417,7 @@ impl ProcessService {
                 "outputMaxBytes": output_max,
             },
             "receipt": {
-                "backend": BACKEND,
+                "backend": self.backend.policy(),
                 "protocolVersion": receipt["protocol"],
                 "domainId": receipt["domain"],
                 "bootId": receipt["boot"],
@@ -638,7 +637,7 @@ impl ProcessService {
                 "outputMaxBytes": row.get::<i64, _>("output_max_bytes"),
             },
             "receipt": {
-                "backend": BACKEND,
+                "backend": self.backend.policy(),
                 "domainId": row.get::<Option<String>, _>("domain_id"),
                 "bootId": row.get::<Option<String>, _>("supervisor_boot"),
                 "policySha256": row.get::<Option<String>, _>("policy_sha256"),

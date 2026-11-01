@@ -8,7 +8,7 @@ use std::{
     path::PathBuf,
 };
 
-use rushdino_supervisor::protocol::mac;
+use crate::protocol::mac;
 use serde_json::{json, Map, Value};
 
 pub const MAX_BYTES: u64 = 4 * 1024 * 1024;

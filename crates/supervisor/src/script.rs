@@ -11,8 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::channel::{self, CHANNEL_FD, REPLY_MAX};
 use rquickjs::{Context, Function, Object, Persistent, Runtime};
-use rushdino_supervisor::channel::{self, CHANNEL_FD, REPLY_MAX};
 use serde_json::{json, Value};
 
 const STACK: usize = 512 * 1024;
