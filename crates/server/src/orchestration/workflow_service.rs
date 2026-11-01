@@ -308,7 +308,16 @@ impl OrchestrationService {
                 .as_ref()
                 .is_some_and(|g| g.schema_version == 4)
         {
-            Some(("script".to_owned(), "script".to_owned()))
+            // A script Workflow needs no provider; `agent.run` sessions use the one connected
+            // at admission (ADR 0056).
+            let resolved = match self.background.get() {
+                Some(source) => source.resolve().await.ok(),
+                None => None,
+            };
+            Some(resolved.map_or_else(
+                || ("script".to_owned(), "script".to_owned()),
+                |resolved| (resolved.profile_id, resolved.provider.model().to_owned()),
+            ))
         } else if command.action == GraphAction::Create {
             let source = self
                 .background
