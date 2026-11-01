@@ -36,6 +36,7 @@ export function QuickNavigation({
     },
     { label: "Learning", detail: "Dream changes and pins", to: "/learning" },
     { label: "Automations", detail: "Scheduled runs", to: "/automations" },
+    { label: "Brain", detail: "Memory, knowledge, skills", to: "/brain" },
     { label: "General", detail: "Settings", to: "/settings" },
     {
       label: "Providers",

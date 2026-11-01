@@ -5,12 +5,12 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
 import { Modal } from "../../components/Modal";
-import { request } from "../../lib/http";
+import {
+  brainKeys,
+  soulMemoryApi,
+  type MemoryFile as CoreFile,
+} from "../brain/api";
 
-type CoreFile = { name: string; content: string; exists: boolean };
-type SoulMemoryResponse = { soul: CoreFile; identityFiles: CoreFile[] };
-
-const identityQueryKey = ["system", "soul-memory"] as const;
 const identityFiles = [
   { label: "Soul", file: "SOUL.md" },
   { label: "Identity", file: "IDENTITY.md" },
@@ -30,13 +30,9 @@ function IdentityEditor({
   const [content, setContent] = useState(file.content);
   const client = useQueryClient();
   const save = useMutation({
-    mutationFn: () =>
-      request("/api/system/soul-memory/file", {
-        method: "PATCH",
-        body: { filename: file.name, content },
-      }),
+    mutationFn: () => soulMemoryApi.saveCoreFile(file.name, content),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: identityQueryKey });
+      await client.invalidateQueries({ queryKey: brainKeys.soulMemory });
       onClose();
     },
   });
@@ -99,9 +95,8 @@ function IdentityEditor({
 export function IdentitySettings() {
   const [editing, setEditing] = useState<CoreFile | null>(null);
   const identity = useQuery({
-    queryKey: identityQueryKey,
-    queryFn: ({ signal }) =>
-      request<SoulMemoryResponse>("/api/system/soul-memory", { signal }),
+    queryKey: brainKeys.soulMemory,
+    queryFn: ({ signal }) => soulMemoryApi.state(signal),
     staleTime: 60000,
   });
   const files = identity.data
