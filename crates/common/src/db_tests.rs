@@ -703,3 +703,49 @@ async fn trials_compare_models_upgrade_keeps_trials_and_their_models() {
         .unwrap()
         .is_empty());
 }
+
+// A deferred transaction that reads, then writes after another connection
+// committed, fails at once with "database is locked": busy_timeout does not
+// cover a lock upgrade. BEGIN IMMEDIATE makes the other writer wait instead.
+#[tokio::test]
+async fn read_then_write_transactions_hold_the_write_lock_from_the_start() {
+    let home = tempfile::tempdir().expect("temporary home");
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    sqlx::query("CREATE TABLE counter (n INTEGER)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let count = "SELECT COUNT(*) FROM counter";
+    let insert = "INSERT INTO counter (n) VALUES (1)";
+
+    let mut deferred = pool.begin().await.unwrap();
+    let _: i64 = sqlx::query_scalar(count)
+        .fetch_one(&mut *deferred)
+        .await
+        .unwrap();
+    sqlx::query(insert).execute(&pool).await.unwrap();
+    let upgrade = sqlx::query(insert).execute(&mut *deferred).await;
+    assert!(
+        upgrade
+            .as_ref()
+            .is_err_and(|error| error.to_string().contains("database is locked")),
+        "{upgrade:?}"
+    );
+    deferred.rollback().await.unwrap();
+
+    let mut immediate = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let _: i64 = sqlx::query_scalar(count)
+        .fetch_one(&mut *immediate)
+        .await
+        .unwrap();
+    let other = tokio::spawn({
+        let pool = pool.clone();
+        async move { sqlx::query(insert).execute(&pool).await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    sqlx::query(insert).execute(&mut *immediate).await.unwrap();
+    immediate.commit().await.unwrap();
+    other.await.unwrap().unwrap();
+    let rows: i64 = sqlx::query_scalar(count).fetch_one(&pool).await.unwrap();
+    assert_eq!(rows, 3);
+}

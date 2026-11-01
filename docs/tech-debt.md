@@ -213,7 +213,6 @@ Adapters that still hold rules; move each into the named domain function.
 - **macOS-only server modules:** `antigravity_images`, `codex_images` and `dictation` drive macOS CLIs and are compiled only there.
 - **As root, `machine_health` skips its unreadable-folder checks:** mode 000 does not stop root from reading, so the npm-cache `unreadable` state and the scan's unreadable count cannot be set up.
 
-- **`project_result_dispatch::a_result_that_cannot_be_dispatched_does_not_hold_back_the_others` fails now and then.**
 - **Several Telegram, desktop-trace and recovery tests are flaky under a full parallel run.**
 - **`feat/dreaming` history needs a rewrite before release.**
 - **`jev_memory` sets `TYPESAFE_ENDPOINT` on the test process.**

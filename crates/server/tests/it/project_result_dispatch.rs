@@ -38,9 +38,11 @@ async fn a_result_that_cannot_be_dispatched_does_not_hold_back_the_others() {
         .await;
 
     // A copy of the first request whose synthesis is pinned to a profile
-    // that no longer exists, queued ahead of every other result.
+    // that no longer exists, queued ahead of every other result. The
+    // engine keeps writing, so this read-then-write takes the write lock
+    // up front.
     let pool = h.state.pool();
-    let mut tx = pool.begin().await.expect("tx");
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.expect("tx");
     let synthesis: String = sqlx::query_scalar(
         "SELECT synthesis_run_id FROM project_result_synthesis WHERE project_run_id=?",
     )
