@@ -63,6 +63,11 @@ const StudioPage = lazy(() =>
     default: module.StudioPage,
   })),
 );
+const AutomationsPage = lazy(() =>
+  import("../features/automations/AutomationsPage").then((module) => ({
+    default: module.AutomationsPage,
+  })),
+);
 const SettingsPage = lazy(() =>
   import("../features/settings/SettingsPage").then((module) => ({
     default: module.SettingsPage,
@@ -103,6 +108,7 @@ export function App() {
         <Route path="agents/:id" element={<AgentPage />} />
         <Route path="studios" element={<StudiosPage />} />
         <Route path="studios/:id" element={<StudioPage />} />
+        <Route path="automations" element={<AutomationsPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/chat" replace />} />
       </Route>
