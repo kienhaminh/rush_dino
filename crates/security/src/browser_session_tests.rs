@@ -16,7 +16,9 @@ fn a_launch_token_works_once() {
 fn unknown_altered_and_foreign_launch_tokens_are_refused() {
     let tokens = LaunchTokens::default();
     let token = tokens.issue();
-    let altered = format!("{}0", &token[..token.len() - 1]);
+    let last = if token.ends_with('0') { '1' } else { '0' };
+    let altered = format!("{}{last}", &token[..token.len() - 1]);
+    assert_ne!(altered, token);
     let key = SessionKey::derive(b"secret");
 
     for candidate in [
@@ -95,6 +97,24 @@ fn forged_and_foreign_values_are_not_session_cookies() {
         launch.as_str(),
     ] {
         assert!(!key.verify(candidate, NOW), "{candidate:?}");
+    }
+}
+
+#[test]
+fn a_session_cookie_with_any_signature_digit_changed_is_refused() {
+    let key = SessionKey::derive(b"secret");
+    let cookie = key.issue(NOW);
+    let signature_start = cookie.rfind('.').unwrap() + 1;
+
+    for index in signature_start..cookie.len() {
+        let digit = if &cookie[index..=index] == "0" {
+            "1"
+        } else {
+            "0"
+        };
+        let mut altered = cookie.clone();
+        altered.replace_range(index..=index, digit);
+        assert!(!key.verify(&altered, NOW), "{altered:?}");
     }
 }
 
