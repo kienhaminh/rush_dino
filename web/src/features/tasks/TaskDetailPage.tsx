@@ -27,6 +27,7 @@ import {
   type TaskWorkflowBatch,
 } from "./api";
 import { TaskEditor } from "./TaskEditor";
+import { DoneWhen, PreparationPanel } from "./PreparationPanel";
 import { TaskPrototypes } from "../environments/PrototypeCard";
 import { readableError } from "../../lib/http";
 
@@ -177,10 +178,17 @@ export function TaskDetailPage() {
       )?.name
     : undefined;
   const detail = task.data;
+  const preparing = Boolean(
+    detail?.preparation &&
+    !["approved", "cancelled"].includes(detail.preparation.state),
+  );
+  const awaitsOperator =
+    preparing &&
+    ["asking", "proposed"].includes(detail?.preparation?.state ?? "");
   const action =
     detail?.state === "draft"
       ? "start"
-      : detail?.state === "needs_attention"
+      : detail?.state === "needs_attention" && !awaitsOperator
         ? "resume"
         : null;
   const actionLabel = action === "start" ? "Start task" : "Resume task";
@@ -309,49 +317,76 @@ export function TaskDetailPage() {
           ) : null}
           {detail ? (
             <>
-              <section className="space-y-4 rounded-lg border bg-card p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="font-semibold">Request</h2>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      {projectName ?? "Project"} · Updated{" "}
-                      {displayTime(detail.updatedAt)}
-                    </p>
-                  </div>
-                  {detail.currentProcessName ? (
-                    <Badge variant="outline">
-                      Current Workflow · {detail.currentProcessName}
-                    </Badge>
-                  ) : null}
-                  <Badge variant="outline">
-                    Workflow selection ·{" "}
-                    {humanize(detail.workflowSelection ?? "auto")}
-                  </Badge>
-                </div>
-                <p className="whitespace-pre-wrap text-sm">{detail.request}</p>
-                <div className="space-y-2">
-                  <h3 className="text-sm font-medium">Acceptance criteria</h3>
-                  <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-                    {detail.criteria.map((criterion, index) => (
-                      <li key={`${index}-${criterion}`}>{criterion}</li>
-                    ))}
-                  </ul>
-                </div>
-                {detail.reason ? (
-                  <p className="rounded-md bg-muted/60 p-3 text-sm">
-                    <span className="font-medium">Task status: </span>
-                    {detail.reason.replaceAll("_", " ")}
+              <PreparationPanel task={detail} />
+              {preparing ? (
+                <section className="space-y-2 rounded-lg border bg-card p-4">
+                  <h2 className="font-semibold">Idea</h2>
+                  <p className="text-sm text-muted-foreground">
+                    {projectName ?? "Project"} · Updated{" "}
+                    {displayTime(detail.updatedAt)}
                   </p>
-                ) : null}
-                {detail.result ? (
-                  <section className="space-y-2 border-t pt-4">
-                    <h3 className="font-medium">Task result</h3>
-                    <div className="rounded-lg bg-muted/40 p-3">
-                      <TaskValue value={parseOutput(detail.result)} />
+                  <p className="whitespace-pre-wrap text-sm">
+                    {detail.preparation?.idea}
+                  </p>
+                  {detail.reason && !awaitsOperator ? (
+                    <p className="rounded-md bg-muted/60 p-3 text-sm">
+                      <span className="font-medium">Task status: </span>
+                      {detail.reason}
+                    </p>
+                  ) : null}
+                </section>
+              ) : (
+                <section className="space-y-4 rounded-lg border bg-card p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="font-semibold">Request</h2>
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        {projectName ?? "Project"} · Updated{" "}
+                        {displayTime(detail.updatedAt)}
+                      </p>
                     </div>
-                  </section>
-                ) : null}
-              </section>
+                    {detail.currentProcessName ? (
+                      <Badge variant="outline">
+                        Current Workflow · {detail.currentProcessName}
+                      </Badge>
+                    ) : null}
+                    <Badge variant="outline">
+                      Workflow selection ·{" "}
+                      {humanize(detail.workflowSelection ?? "auto")}
+                    </Badge>
+                  </div>
+                  <p className="whitespace-pre-wrap text-sm">
+                    {detail.request}
+                  </p>
+                  <div className="space-y-2 text-sm">
+                    <h3 className="font-medium">Done when</h3>
+                    <DoneWhen
+                      criteria={detail.criteria}
+                      checked={detail.state === "completed"}
+                    />
+                    {detail.state === "completed" ? (
+                      <p className="text-muted-foreground">
+                        Rex checked the result against Done when. The task is
+                        done.
+                      </p>
+                    ) : null}
+                  </div>
+                  {detail.reason ? (
+                    <p className="rounded-md bg-muted/60 p-3 text-sm">
+                      <span className="font-medium">Task status: </span>
+                      {detail.reason.replaceAll("_", " ")}
+                    </p>
+                  ) : null}
+                  {detail.result ? (
+                    <section className="space-y-2 border-t pt-4">
+                      <h3 className="font-medium">Task result</h3>
+                      <div className="rounded-lg bg-muted/40 p-3">
+                        <TaskValue value={parseOutput(detail.result)} />
+                      </div>
+                    </section>
+                  ) : null}
+                </section>
+              )}
               <TaskPrototypes taskId={detail.id} />
               <section className="space-y-3">
                 <div className="flex flex-wrap items-end justify-between gap-2">
@@ -377,10 +412,12 @@ export function TaskDetailPage() {
                   <div className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground">
                     {detail.state === "draft"
                       ? "No phase has started yet."
-                      : "The first Workflow will appear here when planning begins."}
+                      : preparing
+                        ? "Phase 1 starts when you approve the proposal."
+                        : "The first Workflow will appear here when planning begins."}
                   </div>
                 )}
-                {detail.state === "needs_attention" ? (
+                {detail.state === "needs_attention" && !preparing ? (
                   <p className="text-sm text-muted-foreground">
                     Review any interrupted child execution in its audit page and
                     reconcile its result before resuming.
@@ -667,12 +704,23 @@ function TaskWorkflowBatchCard({ batch }: { batch: TaskWorkflowBatch }) {
       })
     : [];
 
+  const steps = attemptsByNode.filter(({ node }) => !node.id.startsWith("__"));
+  const succeeded = steps.filter(
+    ({ attempt }) => attempt?.status === "succeeded",
+  ).length;
+  const progress = !steps.length
+    ? null
+    : succeeded === steps.length
+      ? `${steps.length} ${steps.length === 1 ? "step" : "steps"}`
+      : `step ${succeeded + 1} of ${steps.length}`;
+
   return (
     <section className="space-y-3 rounded-lg border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
             Batch {batch.ordinal}
+            {progress ? ` · ${progress}` : ""}
           </p>
           <p className="text-sm font-medium">
             {batch.summary || graph?.objective || "Script execution"}
