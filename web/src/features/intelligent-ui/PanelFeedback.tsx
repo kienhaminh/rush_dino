@@ -36,15 +36,17 @@ export function PanelFallback({
   summary?: string;
 }) {
   return (
-    <ScrollArea className="panel-fallback" viewportProps={{ tabIndex: 0 }}>
-      <div className="panel-fallback-content">
-        <Alert variant="destructive">
-          <AlertCircleIcon />
-          <AlertTitle>Interactive view unavailable</AlertTitle>
-          <AlertDescription>{reason}</AlertDescription>
-        </Alert>
-        {summary && <p>{summary}</p>}
-      </div>
-    </ScrollArea>
+    <div className="panel-fallback">
+      <ScrollArea className="h-full" viewportProps={{ tabIndex: 0 }}>
+        <div className="panel-fallback-content">
+          <Alert variant="destructive">
+            <AlertCircleIcon />
+            <AlertTitle>Interactive view unavailable</AlertTitle>
+            <AlertDescription>{reason}</AlertDescription>
+          </Alert>
+          {summary && <p>{summary}</p>}
+        </div>
+      </ScrollArea>
+    </div>
   );
 }

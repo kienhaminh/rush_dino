@@ -40,7 +40,6 @@ export function WorkflowInspector({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="workflow-hub-toggle"
             aria-label={
               open ? "Collapse workflow details" : "Expand workflow details"
             }
@@ -58,7 +57,8 @@ export function WorkflowInspector({
         aria-hidden={!open}
       >
         <Tabs
-          className="workflow-inspector-tabs"
+          className="min-h-0 flex-1"
+          spacing="none"
           value={activeTab}
           onValueChange={(value) => {
             if (
@@ -71,7 +71,7 @@ export function WorkflowInspector({
         >
           <TabsList
             activateOnFocus
-            className="workflow-hub-tabs"
+            className="mx-3 mt-2 mb-3 w-auto self-stretch"
             aria-label="Workflow detail views"
           >
             <TabsTrigger value="workflows">
@@ -83,9 +83,9 @@ export function WorkflowInspector({
             </TabsTrigger>
           </TabsList>
           <ScrollArea
-            className="workflow-hub-body"
+            className="min-h-0 flex-1 overflow-hidden"
             viewportProps={{
-              className: "workflow-hub-viewport",
+              className: "px-4 pt-0.5 pb-6",
               tabIndex: 0,
               "aria-label": "Workflow detail content",
             }}

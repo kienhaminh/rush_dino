@@ -426,7 +426,7 @@ export function WorkingBubble() {
   return (
     <Message>
       <MessageContent>
-        <Bubble variant="muted" className="working-bubble">
+        <Bubble variant="muted">
           <BubbleContent role="status" aria-label="RushDino is working">
             <span className="typing-dots" aria-hidden="true">
               <span />

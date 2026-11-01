@@ -108,7 +108,7 @@ function SpecsLoading() {
     >
       {Array.from({ length: 3 }, (_, index) => (
         <div className="flex items-center gap-3 py-2" key={index}>
-          <Skeleton className="size-8 rounded-md" />
+          <Skeleton className="size-8" />
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             <Skeleton className="h-4 w-2/5" />
             <Skeleton className="h-3 w-1/4" />
@@ -141,11 +141,11 @@ function SpecRow({ spec, onOpen }: { spec: SpecSummary; onOpen: () => void }) {
     <Button
       type="button"
       variant="ghost"
-      className="project-spec-row"
+      size="row"
       onClick={onOpen}
       aria-label={`Open Spec ${spec.title}`}
     >
-      <FileText className="shrink-0 text-muted-foreground" />
+      <FileText className="size-4 shrink-0 text-muted-foreground" />
       <span className="project-spec-identity">
         <span className="flex min-w-0 flex-wrap items-center gap-2">
           <span
@@ -165,7 +165,7 @@ function SpecRow({ spec, onOpen }: { spec: SpecSummary; onOpen: () => void }) {
         </span>
         <span className="project-spec-slug">{spec.slug}</span>
       </span>
-      <span className="shrink-0 text-right text-xs text-muted-foreground">
+      <span className="max-w-[120px] shrink-0 text-right text-xs text-muted-foreground max-[640px]:max-w-[76px]">
         {spec.current === null
           ? "No approved revision"
           : spec.retiredAt
@@ -273,16 +273,18 @@ export function SpecReviewPanel({
             <Alert variant="destructive">
               <AlertCircle />
               <AlertTitle>Spec could not be loaded</AlertTitle>
-              <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-                <span>{messageOf(detailQuery.error)}</span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void detailQuery.refetch()}
-                >
-                  Try again
-                </Button>
+              <AlertDescription>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span>{messageOf(detailQuery.error)}</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void detailQuery.refetch()}
+                  >
+                    Try again
+                  </Button>
+                </div>
               </AlertDescription>
             </Alert>
           ) : detail ? (
@@ -427,21 +429,23 @@ function SpecDetailContent({
         <Alert variant="destructive">
           <AlertCircle />
           <AlertTitle>Spec drift</AlertTitle>
-          <AlertDescription className="flex flex-col gap-2">
-            {detail.drift.map((issue) => (
-              <div
-                className="flex flex-wrap items-center gap-2"
-                key={issue.criterion}
-              >
-                <Badge variant="destructive">
-                  {issue.criterion} ×{issue.occurrences}
-                </Badge>
-                <span>Last seen {formatTime(issue.lastSeenAt)}</span>
-                {typeof issue.lastEvidence === "string" ? (
-                  <span>{issue.lastEvidence}</span>
-                ) : null}
-              </div>
-            ))}
+          <AlertDescription>
+            <div className="flex flex-col gap-2">
+              {detail.drift.map((issue) => (
+                <div
+                  className="flex flex-wrap items-center gap-2"
+                  key={issue.criterion}
+                >
+                  <Badge variant="destructive">
+                    {issue.criterion} ×{issue.occurrences}
+                  </Badge>
+                  <span>Last seen {formatTime(issue.lastSeenAt)}</span>
+                  {typeof issue.lastEvidence === "string" ? (
+                    <span>{issue.lastEvidence}</span>
+                  ) : null}
+                </div>
+              ))}
+            </div>
           </AlertDescription>
         </Alert>
       ) : null}
@@ -478,7 +482,7 @@ function SpecDetailContent({
       ) : activeRevision ? (
         <RevisionContent revision={activeRevision} approved={approved} />
       ) : (
-        <Empty className="rounded-lg border border-dashed p-5">
+        <Empty variant="outline">
           <EmptyHeader>
             <EmptyTitle>No revision history</EmptyTitle>
             <EmptyDescription>

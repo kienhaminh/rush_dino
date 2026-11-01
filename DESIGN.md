@@ -135,6 +135,13 @@ Mono is for machine-authored text: ids, timestamps, token counts, paths, command
 
 Controls are flat: 1 pt hairlines, soft shadows only on floating layers, no lips, wells, gradients or glows. Kits: `macos/Sources/RushDinoMac/Controls/` and `web/src/components/ui/`.
 
+Web controls use the installed shadcn Base Nova components. Component source owns
+appearance and supported variants; screens compose those variants and control
+placement. Do not restyle shared slots from page CSS or global selectors. Keep
+application layout CSS separate from component skins; consumer `className` is
+limited to layout. `bun run lint` checks this with `@shadcn/lint` across all
+screens. Fixed brand artwork keeps its palette.
+
 - **Primary button:** `accent` fill, `onAccent` label, no outline. Hover and press use `accentHover`; disabled keeps the face at 45% opacity.
 - **Secondary button:** transparent with a `borderStrong` hairline; the default for every button. Hover tints it, press uses `selection`. A destructive role turns the label `danger`, tinting with `dangerSurface` on hover and `danger` at 16% on press.
 - **Ghost button:** `textMuted` label, no face until hovered. Icon buttons are 28 pt square ghosts with an `icon` glyph.

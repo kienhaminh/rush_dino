@@ -60,12 +60,19 @@ function MessageScrollerViewport({
 
 function MessageScrollerContent({
   className,
+  layout = "default",
   ...props
-}: React.ComponentProps<typeof MessageScrollerPrimitive.Content>) {
+}: React.ComponentProps<typeof MessageScrollerPrimitive.Content> & {
+  layout?: "default" | "transcript";
+}) {
   return (
     <MessageScrollerPrimitive.Content
       data-slot="message-scroller-content"
-      className={cn("flex h-max min-h-full flex-col gap-6", className)}
+      className={cn(
+        "flex h-max min-h-full flex-col",
+        layout === "transcript" ? "gap-2 px-6 pb-[22px] max-md:px-4" : "gap-6",
+        className,
+      )}
       {...props}
     />
   );

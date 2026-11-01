@@ -58,7 +58,7 @@ export function EmptyChatState({
   };
 
   return (
-    <Empty className="chat-empty gap-6 border-0">
+    <Empty className="min-h-full" variant="plain" size="lg">
       <EmptyHeader>
         <EmptyMedia>
           <MascotAvatar size={compact ? 56 : 72} />
@@ -66,26 +66,27 @@ export function EmptyChatState({
         <EmptyTitle>
           <h2>{greeting}</h2>
         </EmptyTitle>
-        <EmptyDescription className="text-[15px] text-foreground">
-          What can I help you with today?
-        </EmptyDescription>
+        <EmptyDescription>What can I help you with today?</EmptyDescription>
         {!compact && (
           <EmptyDescription>
             Choose a suggestion to get started, or write your own request.
           </EmptyDescription>
         )}
       </EmptyHeader>
-      <EmptyContent className="w-full max-w-[420px] gap-2">
+      <EmptyContent className="w-full max-w-[420px]">
         {starters.map(({ prompt, icon: Icon }) => (
           <Button
             key={prompt}
             variant="outline"
-            className="chat-starter"
+            className="w-full min-h-11 justify-start text-left"
             onClick={() => onPick(prompt)}
           >
             <Icon data-icon="inline-start" />
-            <span>{prompt}</span>
-            <ArrowUpLeft data-icon="inline-end" className="ml-auto" />
+            <span className="min-w-0 flex-1">{prompt}</span>
+            <ArrowUpLeft
+              data-icon="inline-end"
+              className="ml-auto opacity-0 transition-opacity group-hover/button:opacity-100 group-focus-visible/button:opacity-100"
+            />
           </Button>
         ))}
         <Button variant="ghost" onClick={handleShuffle}>

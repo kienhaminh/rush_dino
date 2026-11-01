@@ -17,6 +17,16 @@ import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field";
+import {
   Dialog,
   DialogContent,
   DialogHeader,
@@ -858,143 +868,190 @@ function ProcessEditor({
             className="min-h-0 flex-1"
             viewportProps={{ tabIndex: 0, "aria-label": "Workflow form" }}
           >
-            <div className="space-y-4 p-1">
+            <div className="flex flex-col gap-4 p-1">
               <p className="text-sm text-muted-foreground">
                 A Workflow controls one phase. Fixed runs follow the saved
                 script plan; adaptive workflows can add script batches as
                 evidence changes. Draft versions need approval before use.
               </p>
-              <label className="block space-y-1 text-sm font-medium">
-                Workflow mode
-                <Select
-                  items={workflowModeOptions}
-                  value={mode}
-                  onValueChange={(value) => {
-                    const next = workflowModeOptions.find(
-                      (option) => option.value === value,
-                    )?.value;
-                    if (next) {
-                      setMode(next);
-                      if (next === "adaptive" && !process?.graph) {
-                        setIncludeInitialScripts(false);
+              <FieldGroup spacing="comfortable">
+                <Field>
+                  <FieldLabel htmlFor="workflow-mode">Workflow mode</FieldLabel>
+                  <Select
+                    items={workflowModeOptions}
+                    value={mode}
+                    onValueChange={(value) => {
+                      const next = workflowModeOptions.find(
+                        (option) => option.value === value,
+                      )?.value;
+                      if (next) {
+                        setMode(next);
+                        if (next === "adaptive" && !process?.graph) {
+                          setIncludeInitialScripts(false);
+                        }
                       }
-                    }
-                  }}
-                  disabled={busy}
-                >
-                  <SelectTrigger
-                    className="w-full max-w-full"
-                    aria-label="Workflow mode"
+                    }}
+                    disabled={busy}
                   >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent align="start" alignItemWithTrigger={false}>
-                    <SelectGroup>
-                      {workflowModeOptions.map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <span className="block text-xs font-normal text-muted-foreground">
-                  Fixed keeps this exact plan. Adaptive can add validated
-                  batches. Guided keeps the earlier agent planning behavior.
-                </span>
-              </label>
-              <label className="block space-y-1 text-sm font-medium">
-                Name
-                <Input
-                  required
-                  maxLength={128}
-                  aria-label="Workflow name"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  disabled={busy}
-                />
-                <span
-                  className={`block text-xs font-normal ${nameValid || !name.trim() ? "text-muted-foreground" : "text-destructive"}`}
+                    <SelectTrigger
+                      id="workflow-mode"
+                      className="w-full max-w-full"
+                      aria-describedby="workflow-mode-help"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent align="start" alignItemWithTrigger={false}>
+                      <SelectGroup>
+                        {workflowModeOptions.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription size="sm" id="workflow-mode-help">
+                    Fixed keeps this exact plan. Adaptive can add validated
+                    batches. Guided keeps the earlier agent planning behavior.
+                  </FieldDescription>
+                </Field>
+                <Field
+                  data-invalid={
+                    (!nameValid && Boolean(name.trim())) || undefined
+                  }
                 >
-                  {nameValid || !name.trim()
-                    ? "Use a concise Workflow name."
-                    : "Name is too long; shorten it."}
-                </span>
-              </label>
-              <label className="block space-y-1 text-sm font-medium">
-                Purpose
-                <Textarea
-                  required
-                  maxLength={4096}
-                  rows={2}
-                  aria-label="Workflow purpose"
-                  value={purpose}
-                  onChange={(event) => setPurpose(event.target.value)}
-                  disabled={busy}
-                />
-                <span
-                  className={`block text-xs font-normal ${purposeValid || !purpose.trim() ? "text-muted-foreground" : "text-destructive"}`}
+                  <FieldLabel htmlFor="workflow-name">Name</FieldLabel>
+                  <Input
+                    id="workflow-name"
+                    required
+                    maxLength={128}
+                    aria-invalid={
+                      (!nameValid && Boolean(name.trim())) || undefined
+                    }
+                    aria-describedby="workflow-name-help"
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    disabled={busy}
+                  />
+                  {nameValid || !name.trim() ? (
+                    <FieldDescription size="sm" id="workflow-name-help">
+                      Use a concise Workflow name.
+                    </FieldDescription>
+                  ) : (
+                    <FieldError id="workflow-name-help">
+                      Name is too long; shorten it.
+                    </FieldError>
+                  )}
+                </Field>
+                <Field
+                  data-invalid={
+                    (!purposeValid && Boolean(purpose.trim())) || undefined
+                  }
                 >
-                  {purposeValid || !purpose.trim()
-                    ? "Explain what this Workflow is for."
-                    : "Purpose is too long; shorten it."}
-                </span>
-              </label>
-              <label className="block space-y-1 text-sm font-medium">
-                Instructions
-                <Textarea
-                  required
-                  maxLength={8192}
-                  rows={6}
-                  aria-label="Workflow instructions"
-                  value={instructions}
-                  onChange={(event) => setInstructions(event.target.value)}
-                  disabled={busy}
-                />
-                <span
-                  className={`block text-xs font-normal ${instructionsValid || !instructions.trim() ? "text-muted-foreground" : "text-destructive"}`}
+                  <FieldLabel htmlFor="workflow-purpose">Purpose</FieldLabel>
+                  <Textarea
+                    id="workflow-purpose"
+                    required
+                    maxLength={4096}
+                    rows={2}
+                    aria-invalid={
+                      (!purposeValid && Boolean(purpose.trim())) || undefined
+                    }
+                    aria-describedby="workflow-purpose-help"
+                    value={purpose}
+                    onChange={(event) => setPurpose(event.target.value)}
+                    disabled={busy}
+                  />
+                  {purposeValid || !purpose.trim() ? (
+                    <FieldDescription size="sm" id="workflow-purpose-help">
+                      Explain what this Workflow is for.
+                    </FieldDescription>
+                  ) : (
+                    <FieldError id="workflow-purpose-help">
+                      Purpose is too long; shorten it.
+                    </FieldError>
+                  )}
+                </Field>
+                <Field
+                  data-invalid={
+                    (!instructionsValid && Boolean(instructions.trim())) ||
+                    undefined
+                  }
                 >
-                  {instructionsValid || !instructions.trim()
-                    ? "Describe the guidance for one phase."
-                    : "Instructions are too long; shorten them."}
-                </span>
-              </label>
-              <label className="block space-y-1 text-sm font-medium">
-                Completion criteria{" "}
-                <span className="font-normal text-muted-foreground">
-                  (one per line)
-                </span>
-                <Textarea
-                  required
-                  rows={4}
-                  aria-label="Workflow completion criteria"
-                  value={criteria}
-                  onChange={(event) => setCriteria(event.target.value)}
-                  disabled={busy}
-                />
-                <span
-                  className={`block text-xs font-normal ${criteriaValid ? "text-muted-foreground" : "text-destructive"}`}
-                >
-                  {criteriaHint}
-                </span>
-              </label>
-              <label className="block space-y-1 text-sm font-medium">
-                Maximum steps per phase
-                <Input
-                  required
-                  type="number"
-                  min={1}
-                  max={8}
-                  step={1}
-                  aria-label="Maximum generated steps"
-                  value={maxNodes}
-                  onChange={(event) => setMaxNodes(event.target.value)}
-                  disabled={busy}
-                />
-                <span className="block text-xs font-normal text-muted-foreground">
-                  Choose from 1 to 8 steps or script nodes for each phase.
-                </span>
-              </label>
+                  <FieldLabel htmlFor="workflow-instructions">
+                    Instructions
+                  </FieldLabel>
+                  <Textarea
+                    id="workflow-instructions"
+                    required
+                    maxLength={8192}
+                    rows={6}
+                    aria-invalid={
+                      (!instructionsValid && Boolean(instructions.trim())) ||
+                      undefined
+                    }
+                    aria-describedby="workflow-instructions-help"
+                    value={instructions}
+                    onChange={(event) => setInstructions(event.target.value)}
+                    disabled={busy}
+                  />
+                  {instructionsValid || !instructions.trim() ? (
+                    <FieldDescription size="sm" id="workflow-instructions-help">
+                      Describe the guidance for one phase.
+                    </FieldDescription>
+                  ) : (
+                    <FieldError id="workflow-instructions-help">
+                      Instructions are too long; shorten them.
+                    </FieldError>
+                  )}
+                </Field>
+                <Field data-invalid={!criteriaValid || undefined}>
+                  <FieldLabel htmlFor="workflow-criteria">
+                    Completion criteria{" "}
+                    <span className="font-normal text-muted-foreground">
+                      (one per line)
+                    </span>
+                  </FieldLabel>
+                  <Textarea
+                    id="workflow-criteria"
+                    required
+                    rows={4}
+                    aria-invalid={!criteriaValid || undefined}
+                    aria-describedby="workflow-criteria-help"
+                    value={criteria}
+                    onChange={(event) => setCriteria(event.target.value)}
+                    disabled={busy}
+                  />
+                  {criteriaValid ? (
+                    <FieldDescription size="sm" id="workflow-criteria-help">
+                      {criteriaHint}
+                    </FieldDescription>
+                  ) : (
+                    <FieldError id="workflow-criteria-help">
+                      {criteriaHint}
+                    </FieldError>
+                  )}
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="workflow-max-steps">
+                    Maximum steps per phase
+                  </FieldLabel>
+                  <Input
+                    id="workflow-max-steps"
+                    required
+                    type="number"
+                    min={1}
+                    max={8}
+                    step={1}
+                    value={maxNodes}
+                    onChange={(event) => setMaxNodes(event.target.value)}
+                    disabled={busy}
+                  />
+                  <FieldDescription size="sm" id="workflow-max-steps-help">
+                    Choose from 1 to 8 steps or script nodes for each phase.
+                  </FieldDescription>
+                </Field>
+              </FieldGroup>
               {scriptMode ? (
                 <div className="space-y-4 rounded-lg border p-4">
                   <div>
@@ -1005,44 +1062,56 @@ function ProcessEditor({
                       meets the criteria.
                     </p>
                   </div>
-                  <label className="block space-y-1 text-sm font-medium">
-                    Workflow validator script
-                    <Textarea
-                      aria-label="Workflow validator script"
-                      rows={8}
-                      className="font-mono text-xs"
-                      value={validatorSource}
-                      onChange={(event) =>
-                        setValidatorSource(event.target.value)
-                      }
-                      disabled={busy}
-                    />
-                    <span className="block text-xs font-normal text-muted-foreground">
-                      Use <code>input.criteria</code> and{" "}
-                      <code>input.inputs.outputs</code>. Return a report with a
-                      verdict, summary, criterion results and exact evidence
-                      quotes.
-                    </span>
-                  </label>
-                  {mode === "adaptive" ? (
-                    <label className="flex items-start gap-3 rounded-lg border p-3 text-sm">
-                      <Checkbox
-                        className="mt-0.5"
-                        checked={includeInitialScripts}
-                        onCheckedChange={setIncludeInitialScripts}
+                  <FieldGroup spacing="comfortable">
+                    <Field>
+                      <FieldLabel htmlFor="workflow-validator-source">
+                        Workflow validator script
+                      </FieldLabel>
+                      <Textarea
+                        id="workflow-validator-source"
+                        rows={8}
+                        variant="code"
+                        aria-describedby="workflow-validator-source-help"
+                        value={validatorSource}
+                        onChange={(event) =>
+                          setValidatorSource(event.target.value)
+                        }
                         disabled={busy}
                       />
-                      <span>
-                        <span className="block font-medium">
-                          Provide a starting script batch
-                        </span>
-                        <span className="block text-muted-foreground">
-                          Leave this off to let the Task planner propose the
-                          first batch.
-                        </span>
-                      </span>
-                    </label>
-                  ) : null}
+                      <FieldDescription
+                        size="sm"
+                        id="workflow-validator-source-help"
+                      >
+                        Use <code>input.criteria</code> and{" "}
+                        <code>input.inputs.outputs</code>. Return a report with
+                        a verdict, summary, criterion results and exact evidence
+                        quotes.
+                      </FieldDescription>
+                    </Field>
+                    {mode === "adaptive" ? (
+                      <Field
+                        orientation="horizontal"
+                        data-disabled={busy || undefined}
+                      >
+                        <Checkbox
+                          id="workflow-initial-scripts"
+                          className="mt-0.5"
+                          checked={includeInitialScripts}
+                          onCheckedChange={setIncludeInitialScripts}
+                          disabled={busy}
+                        />
+                        <FieldContent>
+                          <FieldLabel htmlFor="workflow-initial-scripts">
+                            Provide a starting script batch
+                          </FieldLabel>
+                          <FieldDescription size="sm">
+                            Leave this off to let the Task planner propose the
+                            first batch.
+                          </FieldDescription>
+                        </FieldContent>
+                      </Field>
+                    ) : null}
+                  </FieldGroup>
                   {hasInitialScripts ? (
                     <section className="space-y-3" aria-label="Script steps">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1121,168 +1190,215 @@ function ProcessEditor({
                               </Button>
                             ) : null}
                           </div>
-                          <label className="block space-y-1 text-sm font-medium">
-                            Step name
-                            <Input
-                              aria-label={`Step ${index + 1} name`}
-                              value={step.name}
-                              onChange={(event) =>
-                                updateStep(index, { name: event.target.value })
-                              }
-                              disabled={busy}
-                            />
-                          </label>
-                          <label className="block space-y-1 text-sm font-medium">
-                            Instructions
-                            <Textarea
-                              aria-label={`Step ${index + 1} instructions`}
-                              rows={3}
-                              value={step.instructions}
-                              onChange={(event) =>
-                                updateStep(index, {
-                                  instructions: event.target.value,
-                                })
-                              }
-                              disabled={busy}
-                            />
-                          </label>
-                          <fieldset className="space-y-2">
-                            <legend className="text-sm font-medium">
-                              Depends on
-                            </legend>
-                            {index === 0 ? (
-                              <p className="text-xs text-muted-foreground">
-                                This step starts the Workflow and reads Task
-                                context from{" "}
-                                <code>rd.context.workflow.task</code>.
-                              </p>
-                            ) : (
-                              <div className="flex flex-wrap gap-2">
-                                {visibleSteps
-                                  .slice(0, index)
-                                  .map((candidate, dependency) => (
-                                    <label
-                                      key={dependency}
-                                      className="flex items-center gap-2 rounded-md border px-2 py-1 text-xs"
-                                    >
-                                      <Checkbox
-                                        checked={step.dependsOn.includes(
-                                          dependency,
-                                        )}
-                                        onCheckedChange={(checked) =>
-                                          updateStep(index, {
-                                            dependsOn: checked
-                                              ? [...step.dependsOn, dependency]
-                                              : step.dependsOn.filter(
-                                                  (item) => item !== dependency,
-                                                ),
-                                          })
-                                        }
-                                        disabled={busy}
-                                      />
-                                      {candidate.name ||
-                                        `Step ${dependency + 1}`}
-                                    </label>
-                                  ))}
-                              </div>
-                            )}
-                          </fieldset>
-                          <div className="grid gap-3 sm:grid-cols-2">
-                            <label className="block space-y-1 text-sm font-medium">
-                              Input fields{" "}
-                              <span className="font-normal text-muted-foreground">
-                                (one key:type per line)
-                              </span>
-                              <Textarea
-                                aria-label={`Step ${index + 1} input fields`}
-                                rows={3}
-                                placeholder="summary:string"
-                                value={step.inputs}
+                          <FieldGroup spacing="comfortable">
+                            <Field>
+                              <FieldLabel
+                                htmlFor={`workflow-step-${index}-name`}
+                              >
+                                Step name
+                              </FieldLabel>
+                              <Input
+                                id={`workflow-step-${index}-name`}
+                                value={step.name}
                                 onChange={(event) =>
                                   updateStep(index, {
-                                    inputs: event.target.value,
+                                    name: event.target.value,
                                   })
                                 }
                                 disabled={busy}
                               />
-                            </label>
-                            <label className="block space-y-1 text-sm font-medium">
-                              Output fields{" "}
-                              <span className="font-normal text-muted-foreground">
-                                (one key:type per line)
-                              </span>
+                            </Field>
+                            <Field>
+                              <FieldLabel
+                                htmlFor={`workflow-step-${index}-instructions`}
+                              >
+                                Instructions
+                              </FieldLabel>
                               <Textarea
-                                aria-label={`Step ${index + 1} output fields`}
+                                id={`workflow-step-${index}-instructions`}
                                 rows={3}
-                                placeholder="result:string"
-                                value={step.outputs}
+                                value={step.instructions}
                                 onChange={(event) =>
                                   updateStep(index, {
-                                    outputs: event.target.value,
+                                    instructions: event.target.value,
                                   })
                                 }
                                 disabled={busy}
                               />
-                            </label>
-                          </div>
-                          <label className="block space-y-1 text-sm font-medium">
-                            Script source
-                            <Textarea
-                              aria-label={`Step ${index + 1} script source`}
-                              rows={8}
-                              className="font-mono text-xs"
-                              placeholder={
-                                "const request = rd.context.workflow.task.request;\nreturn { result: request };"
-                              }
-                              value={step.source}
-                              onChange={(event) =>
-                                updateStep(index, {
-                                  source: event.target.value,
-                                })
-                              }
-                              disabled={busy}
-                            />
-                            <span className="block text-xs font-normal text-muted-foreground">
-                              Scripts receive mapped fields as{" "}
-                              <code>input</code>. Task request and criteria are
-                              available at <code>rd.context.workflow.task</code>
-                              ; return a JSON object matching the output fields.
-                            </span>
-                          </label>
-                          <div className="grid gap-3 sm:grid-cols-2">
-                            <label className="block space-y-1 text-sm font-medium">
-                              Step validation criteria{" "}
-                              <span className="font-normal text-muted-foreground">
-                                (one per line)
-                              </span>
+                            </Field>
+                            <FieldSet>
+                              <FieldLegend variant="label">
+                                Depends on
+                              </FieldLegend>
+                              {index === 0 ? (
+                                <p className="text-xs text-muted-foreground">
+                                  This step starts the Workflow and reads Task
+                                  context from{" "}
+                                  <code>rd.context.workflow.task</code>.
+                                </p>
+                              ) : (
+                                <FieldGroup spacing="compact">
+                                  {visibleSteps
+                                    .slice(0, index)
+                                    .map((candidate, dependency) => {
+                                      const dependencyId = `workflow-step-${index}-dependency-${dependency}`;
+                                      return (
+                                        <Field
+                                          orientation="horizontal"
+                                          key={dependency}
+                                        >
+                                          <Checkbox
+                                            id={dependencyId}
+                                            checked={step.dependsOn.includes(
+                                              dependency,
+                                            )}
+                                            onCheckedChange={(checked) =>
+                                              updateStep(index, {
+                                                dependsOn: checked
+                                                  ? [
+                                                      ...step.dependsOn,
+                                                      dependency,
+                                                    ]
+                                                  : step.dependsOn.filter(
+                                                      (item) =>
+                                                        item !== dependency,
+                                                    ),
+                                              })
+                                            }
+                                            disabled={busy}
+                                          />
+                                          <FieldLabel htmlFor={dependencyId}>
+                                            {candidate.name ||
+                                              `Step ${dependency + 1}`}
+                                          </FieldLabel>
+                                        </Field>
+                                      );
+                                    })}
+                                </FieldGroup>
+                              )}
+                            </FieldSet>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <Field>
+                                <FieldLabel
+                                  htmlFor={`workflow-step-${index}-inputs`}
+                                >
+                                  Input fields{" "}
+                                  <span className="font-normal text-muted-foreground">
+                                    (one key:type per line)
+                                  </span>
+                                </FieldLabel>
+                                <Textarea
+                                  id={`workflow-step-${index}-inputs`}
+                                  rows={3}
+                                  placeholder="summary:string"
+                                  value={step.inputs}
+                                  onChange={(event) =>
+                                    updateStep(index, {
+                                      inputs: event.target.value,
+                                    })
+                                  }
+                                  disabled={busy}
+                                />
+                              </Field>
+                              <Field>
+                                <FieldLabel
+                                  htmlFor={`workflow-step-${index}-outputs`}
+                                >
+                                  Output fields{" "}
+                                  <span className="font-normal text-muted-foreground">
+                                    (one key:type per line)
+                                  </span>
+                                </FieldLabel>
+                                <Textarea
+                                  id={`workflow-step-${index}-outputs`}
+                                  rows={3}
+                                  placeholder="result:string"
+                                  value={step.outputs}
+                                  onChange={(event) =>
+                                    updateStep(index, {
+                                      outputs: event.target.value,
+                                    })
+                                  }
+                                  disabled={busy}
+                                />
+                              </Field>
+                            </div>
+                            <Field>
+                              <FieldLabel
+                                htmlFor={`workflow-step-${index}-source`}
+                              >
+                                Script source
+                              </FieldLabel>
                               <Textarea
-                                aria-label={`Step ${index + 1} validation criteria`}
-                                rows={3}
-                                value={step.validatorCriteria}
-                                onChange={(event) =>
-                                  updateStep(index, {
-                                    validatorCriteria: event.target.value,
-                                  })
-                                }
-                                disabled={busy}
-                              />
-                            </label>
-                            <label className="block space-y-1 text-sm font-medium">
-                              Step validator script
-                              <Textarea
-                                aria-label={`Step ${index + 1} validator script`}
+                                id={`workflow-step-${index}-source`}
                                 rows={8}
-                                className="font-mono text-xs"
-                                value={step.validatorSource}
+                                variant="code"
+                                aria-describedby={`workflow-step-${index}-source-help`}
+                                placeholder={
+                                  "const request = rd.context.workflow.task.request;\nreturn { result: request };"
+                                }
+                                value={step.source}
                                 onChange={(event) =>
                                   updateStep(index, {
-                                    validatorSource: event.target.value,
+                                    source: event.target.value,
                                   })
                                 }
                                 disabled={busy}
                               />
-                            </label>
-                          </div>
+                              <FieldDescription
+                                size="sm"
+                                id={`workflow-step-${index}-source-help`}
+                              >
+                                Scripts receive mapped fields as{" "}
+                                <code>input</code>. Task request and criteria
+                                are available at{" "}
+                                <code>rd.context.workflow.task</code>; return a
+                                JSON object matching the output fields.
+                              </FieldDescription>
+                            </Field>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <Field>
+                                <FieldLabel
+                                  htmlFor={`workflow-step-${index}-validator-criteria`}
+                                >
+                                  Step validation criteria{" "}
+                                  <span className="font-normal text-muted-foreground">
+                                    (one per line)
+                                  </span>
+                                </FieldLabel>
+                                <Textarea
+                                  id={`workflow-step-${index}-validator-criteria`}
+                                  rows={3}
+                                  value={step.validatorCriteria}
+                                  onChange={(event) =>
+                                    updateStep(index, {
+                                      validatorCriteria: event.target.value,
+                                    })
+                                  }
+                                  disabled={busy}
+                                />
+                              </Field>
+                              <Field>
+                                <FieldLabel
+                                  htmlFor={`workflow-step-${index}-validator-source`}
+                                >
+                                  Step validator script
+                                </FieldLabel>
+                                <Textarea
+                                  id={`workflow-step-${index}-validator-source`}
+                                  rows={8}
+                                  variant="code"
+                                  value={step.validatorSource}
+                                  onChange={(event) =>
+                                    updateStep(index, {
+                                      validatorSource: event.target.value,
+                                    })
+                                  }
+                                  disabled={busy}
+                                />
+                              </Field>
+                            </div>
+                          </FieldGroup>
                           {!parseTypedFields(step.inputs).valid ||
                           !parseTypedFields(step.outputs).valid ? (
                             <p className="text-xs text-destructive">
@@ -1303,22 +1419,29 @@ function ProcessEditor({
                   ) : null}
                 </div>
               ) : null}
-              <label className="flex items-start gap-3 rounded-lg border p-3 text-sm">
-                <Checkbox
-                  className="mt-0.5"
-                  checked={enabled}
-                  onCheckedChange={setEnabled}
-                  disabled={busy}
-                />
-                <span>
-                  <span className="block font-medium">
-                    Enabled for new tasks
-                  </span>
-                  <span className="block text-muted-foreground">
-                    Disabled Workflows remain available in saved phase history.
-                  </span>
-                </span>
-              </label>
+              <div className="rounded-lg border p-3">
+                <Field
+                  orientation="horizontal"
+                  data-disabled={busy || undefined}
+                >
+                  <Checkbox
+                    id="workflow-enabled"
+                    className="mt-0.5"
+                    checked={enabled}
+                    onCheckedChange={setEnabled}
+                    disabled={busy}
+                  />
+                  <FieldContent>
+                    <FieldLabel htmlFor="workflow-enabled">
+                      Enabled for new tasks
+                    </FieldLabel>
+                    <FieldDescription size="sm">
+                      Disabled Workflows remain available in saved phase
+                      history.
+                    </FieldDescription>
+                  </FieldContent>
+                </Field>
+              </div>
               {error ? (
                 <p role="alert" className="text-sm text-destructive">
                   {error}

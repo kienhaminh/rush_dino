@@ -21,7 +21,7 @@ function Message({
       data-slot="message"
       data-align={align}
       className={cn(
-        "group/message relative flex w-full min-w-0 gap-2 text-sm data-[align=end]:flex-row-reverse",
+        "group/message relative flex w-full min-w-0 gap-2 text-sm data-[align=end]:mt-[6px] data-[align=end]:flex-row-reverse",
         className,
       )}
       {...props}
@@ -47,7 +47,7 @@ function MessageContent({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="message-content"
       className={cn(
-        "flex w-full min-w-0 flex-col gap-2.5 wrap-break-word group-data-[align=end]/message:*:data-slot:self-end",
+        "flex w-full min-w-0 flex-col gap-[3px] wrap-break-word group-data-[align=end]/message:*:data-slot:self-end",
         className,
       )}
       {...props}
@@ -73,7 +73,7 @@ function MessageFooter({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="message-footer"
       className={cn(
-        "flex max-w-full min-w-0 items-center px-3 text-xs font-medium text-muted-foreground group-has-data-[variant=ghost]/message:px-0 group-data-[align=end]/message:justify-end",
+        "flex max-w-full min-h-6 min-w-0 items-center gap-1 px-1 text-xs font-normal text-muted-foreground opacity-0 transition-opacity duration-150 data-[pinned]:opacity-100 group-hover/message:opacity-100 group-focus-within/message:opacity-100 max-md:opacity-100 group-has-data-[variant=ghost]/message:px-0 group-data-[align=end]/message:justify-end",
         className,
       )}
       {...props}

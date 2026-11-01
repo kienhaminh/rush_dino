@@ -4,6 +4,7 @@ import { ExternalLink, GitMerge, GitPullRequest, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldContent, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Modal } from "@/components/Modal";
@@ -161,13 +162,19 @@ function PrototypeCard({
         </p>
       ) : null}
       {preflight.data?.stale ? (
-        <p role="status" className="rounded-md bg-amber-500/10 p-3 text-sm">
+        <p
+          role="status"
+          className="rounded-md bg-[var(--attention-surface)] p-3 text-sm"
+        >
           The prototype runs an older commit than its branch. Restart it to try
           the latest change.
         </p>
       ) : null}
       {preflight.data?.worktree_dirty ? (
-        <p role="status" className="rounded-md bg-amber-500/10 p-3 text-sm">
+        <p
+          role="status"
+          className="rounded-md bg-[var(--attention-surface)] p-3 text-sm"
+        >
           The prototype has uncommitted changes.
         </p>
       ) : null}
@@ -416,16 +423,19 @@ function HandoffDialog({
           ) : null}
         </dl>
         {action !== "discard" ? (
-          <label className="block space-y-1 font-medium">
-            <span>{action === "merge" ? "Merge into" : "Base branch"}</span>
+          <Field>
+            <FieldLabel htmlFor="prototype-base-branch">
+              {action === "merge" ? "Merge into" : "Base branch"}
+            </FieldLabel>
             <Input
+              id="prototype-base-branch"
               aria-label="Base branch"
               value={base}
               placeholder="main"
               disabled={Boolean(existingPr)}
               onChange={(event) => setBase(event.target.value.trim())}
             />
-          </label>
+          </Field>
         ) : null}
         {action === "pull_request" ? (
           existingPr ? (
@@ -461,22 +471,30 @@ function HandoffDialog({
               branch {environment.branch} is kept unless you delete it below.
             </p>
             {preflight.branch_merged ? (
-              <label className="flex items-center gap-2">
+              <Field orientation="horizontal">
                 <Checkbox
+                  id="delete-merged-branch"
                   checked={deleteBranch}
                   onCheckedChange={(checked) =>
                     setDeleteBranch(checked === true)
                   }
                   aria-label="Also delete the merged branch"
                 />
-                Also delete the branch (it is merged into{" "}
-                {preflight.base_ref ?? "its base"})
-              </label>
+                <FieldContent>
+                  <FieldLabel htmlFor="delete-merged-branch">
+                    Also delete the branch (it is merged into{" "}
+                    {preflight.base_ref ?? "its base"})
+                  </FieldLabel>
+                </FieldContent>
+              </Field>
             ) : null}
           </>
         ) : null}
         {warnings.map((warning) => (
-          <p key={warning} className="rounded-md bg-amber-500/10 p-2">
+          <p
+            key={warning}
+            className="rounded-md bg-[var(--attention-surface)] p-2"
+          >
             {warning}
           </p>
         ))}

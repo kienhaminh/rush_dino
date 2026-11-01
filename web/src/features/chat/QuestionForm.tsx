@@ -62,28 +62,30 @@ export function QuestionCard({
       </Alert>
     );
   return (
-    <Card className="chat-question">
-      <CardHeader>
-        <Badge variant="secondary" className="question-label">
-          <HelpCircle data-icon="inline-start" />
-          Question
-        </Badge>
-        <CardTitle>{spec.title}</CardTitle>
-        {spec.description && (
-          <CardDescription>{spec.description}</CardDescription>
-        )}
-      </CardHeader>
-      <CardContent>
-        <AgentForm
-          key={request.requestId}
-          spec={spec}
-          prefix={request.requestId}
-          pending={pending}
-          error={error}
-          onSubmit={onSubmit}
-          onCancel={onCancel}
-        />
-      </CardContent>
-    </Card>
+    <div className="w-4/5 max-w-[540px] max-md:w-full">
+      <Card>
+        <CardHeader>
+          <Badge variant="attention">
+            <HelpCircle data-icon="inline-start" />
+            Question
+          </Badge>
+          <CardTitle>{spec.title}</CardTitle>
+          {spec.description && (
+            <CardDescription>{spec.description}</CardDescription>
+          )}
+        </CardHeader>
+        <CardContent>
+          <AgentForm
+            key={request.requestId}
+            spec={spec}
+            prefix={request.requestId}
+            pending={pending}
+            error={error}
+            onSubmit={onSubmit}
+            onCancel={onCancel}
+          />
+        </CardContent>
+      </Card>
+    </div>
   );
 }

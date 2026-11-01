@@ -26,7 +26,7 @@ export function HeaderIconButton({
         render={
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             aria-label={label}
             data-header-control=""
             {...props}

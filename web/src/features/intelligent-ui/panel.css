@@ -178,11 +178,6 @@ body {
   text-align: right;
 }
 
-.panel-open-button {
-  min-height: 32px;
-  white-space: nowrap;
-}
-
 .panel-bars {
   display: grid;
   gap: 16px;
@@ -225,15 +220,6 @@ body {
 .panel-bars progress::-moz-progress-bar {
   border-radius: 999px;
   background: var(--primary);
-}
-
-.panel-checklist {
-  gap: 12px;
-  align-items: flex-start;
-}
-
-.panel-checklist [data-slot="checkbox"] {
-  margin-top: 2px;
 }
 
 .panel-fallback {

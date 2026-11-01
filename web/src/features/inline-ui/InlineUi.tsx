@@ -384,7 +384,7 @@ const COMPONENTS: Record<string, Renderer> = {
         ? Object.keys(first).map((key) => ({ key, label: key }))
         : [];
     return (
-      <Table className="inline-ui-table">
+      <Table>
         {keys.length > 0 && (
           <TableHeader>
             <TableRow>
@@ -553,23 +553,25 @@ const COMPONENTS: Record<string, Renderer> = {
     const step =
       typeof prop("step") === "number" ? (prop("step") as number) : 1;
     return (
-      <Field className="inline-ui-slider">
-        <div>
-          <FieldLabel htmlFor={id}>{text("label")}</FieldLabel>
-          <output htmlFor={id} className="tabular-nums">
-            {displayString(bound)}
-            {text("suffix")}
-          </output>
+      <Field>
+        <div className="inline-ui-slider">
+          <div>
+            <FieldLabel htmlFor={id}>{text("label")}</FieldLabel>
+            <output htmlFor={id} className="tabular-nums">
+              {displayString(bound)}
+              {text("suffix")}
+            </output>
+          </div>
+          <input
+            id={id}
+            type="range"
+            min={min}
+            max={max}
+            step={step}
+            value={typeof bound === "number" ? bound : min}
+            onChange={(event) => setBound(Number(event.target.value))}
+          />
         </div>
-        <input
-          id={id}
-          type="range"
-          min={min}
-          max={max}
-          step={step}
-          value={typeof bound === "number" ? bound : min}
-          onChange={(event) => setBound(Number(event.target.value))}
-        />
       </Field>
     );
   },
@@ -578,7 +580,7 @@ const COMPONENTS: Record<string, Renderer> = {
     const id = useId();
     const list = options(prop("options"));
     return (
-      <Field className="inline-ui-field">
+      <Field>
         {text("label") && <FieldLabel htmlFor={id}>{text("label")}</FieldLabel>}
         <Select
           items={list.map(({ key, label }) => ({ value: key, label }))}
@@ -608,7 +610,7 @@ const COMPONENTS: Record<string, Renderer> = {
     const { text, bound, setBound } = useProps(node);
     const id = useId();
     return (
-      <Field orientation="horizontal" className="inline-ui-field">
+      <Field orientation="horizontal">
         <Checkbox
           id={id}
           checked={truthy(bound)}
@@ -695,7 +697,7 @@ const COMPONENTS: Record<string, Renderer> = {
         setBound(event.target.value),
     };
     return (
-      <Field className="inline-ui-field">
+      <Field>
         {text("label") && <FieldLabel htmlFor={id}>{text("label")}</FieldLabel>}
         {truthy(prop("multiline")) ? (
           <Textarea {...common} />
@@ -712,7 +714,7 @@ const COMPONENTS: Record<string, Renderer> = {
     const variant = text("variant");
     return (
       <Button
-        className="inline-ui-send"
+        className="self-start"
         variant={
           variant === "outline" || variant === "secondary" ? variant : "default"
         }

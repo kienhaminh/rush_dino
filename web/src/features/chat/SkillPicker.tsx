@@ -138,7 +138,6 @@ export function SkillPicker({
         render={
           <InputGroupButton
             size="icon-sm"
-            className="chat-composer-action"
             disabled={disabled}
             aria-label="Choose skills"
             aria-expanded={open}
@@ -155,7 +154,7 @@ export function SkillPicker({
         sideOffset={8}
         initialFocus={false}
         finalFocus={false}
-        className="w-(--anchor-width) max-w-[calc(100vw-2rem)] gap-0 overflow-hidden rounded-2xl p-1"
+        className="w-(--anchor-width) max-w-[calc(100vw-2rem)] overflow-hidden"
       >
         <PopoverTitle className="sr-only">Choose skills</PopoverTitle>
         <Command
@@ -212,7 +211,6 @@ export function SkillPicker({
                       onSelect={() => {
                         if (!selected && !atLimit) onSelectSkill(skill);
                       }}
-                      className="gap-2 rounded-full px-2 py-1.5"
                     >
                       <QuietIcon name="list" />
                       <span className="shrink-0 text-sm">

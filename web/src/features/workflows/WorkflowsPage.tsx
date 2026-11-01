@@ -825,7 +825,7 @@ function CriteriaPanel({
   return (
     <div className="workflow-criteria-panel">
       {verificationFailed ? (
-        <Alert variant="destructive" className="workflow-verification-error">
+        <Alert variant="destructive" className="mb-2">
           <AlertCircle />
           <AlertTitle>Completion verification failed</AlertTitle>
           <AlertDescription>
@@ -833,7 +833,7 @@ function CriteriaPanel({
           </AlertDescription>
         </Alert>
       ) : detail.state === "completed" ? (
-        <Alert className="workflow-verification-success">
+        <Alert className="mb-2">
           <Check />
           <AlertTitle>Workflow completed</AlertTitle>
           <AlertDescription>
@@ -1248,7 +1248,7 @@ export function WorkflowsPage() {
             </Button>
           </div>
         ) : (
-          <Empty className="workflow-empty">
+          <Empty>
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <WorkflowIcon />
@@ -1580,7 +1580,7 @@ export function WorkflowsPage() {
             </DialogContent>
           </Dialog>
           <Dialog open={reviseOpen} onOpenChange={setReviseOpen}>
-            <DialogContent className="workflow-dialog">
+            <DialogContent className="flex max-h-[min(86dvh,820px)] flex-col overflow-hidden sm:max-w-[min(620px,calc(100vw-28px))]">
               <DialogHeader>
                 <DialogTitle>Revise Workflow</DialogTitle>
                 <DialogDescription>
@@ -1590,8 +1590,10 @@ export function WorkflowsPage() {
                 </DialogDescription>
               </DialogHeader>
               <ScrollArea
-                className="workflow-dialog-scroll"
-                viewportProps={{ className: "workflow-dialog-scroll-viewport" }}
+                className="-m-1 min-h-0 w-[calc(100%+8px)] flex-1 overflow-hidden"
+                viewportProps={{
+                  className: "max-h-[max(0px,calc(min(86dvh,820px)-15rem))]",
+                }}
               >
                 <div className="workflow-dialog-scroll-content">
                   <FieldGroup>
@@ -1707,7 +1709,7 @@ export function WorkflowsPage() {
               }
             }}
           >
-            <DialogContent className="workflow-dialog workflow-template-dialog">
+            <DialogContent className="flex max-h-[min(86dvh,820px)] flex-col overflow-hidden sm:max-w-[min(660px,calc(100vw-28px))]">
               <DialogHeader>
                 <DialogTitle>Workflow templates</DialogTitle>
                 <DialogDescription>
@@ -1718,8 +1720,10 @@ export function WorkflowsPage() {
                 </DialogDescription>
               </DialogHeader>
               <ScrollArea
-                className="workflow-dialog-scroll"
-                viewportProps={{ className: "workflow-dialog-scroll-viewport" }}
+                className="-m-1 min-h-0 w-[calc(100%+8px)] flex-1 overflow-hidden"
+                viewportProps={{
+                  className: "max-h-[max(0px,calc(min(86dvh,820px)-15rem))]",
+                }}
               >
                 <div className="workflow-dialog-scroll-content">
                   <h3 className="workflow-dialog-section-title">
@@ -1879,7 +1883,7 @@ export function WorkflowsPage() {
                   )}
                 </div>
               </ScrollArea>
-              <DialogFooter className="workflow-template-footer">
+              <DialogFooter className="items-stretch flex-col sm:items-center sm:flex-row">
                 {templateError ? (
                   <p
                     id="workflow-template-input-error"

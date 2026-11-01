@@ -27,6 +27,17 @@ permits, behind its own origin, CSP and bridge.
 - All tailnet traffic arrives on loopback and shares one rate-limit bucket.
 - The Bun gateway stays for frontend development and a desktop-launched backend,
   with the same launch link and its own in-memory sessions (ADR 0063).
+- Local development reuses `~/.rushdino` by default, including config, provider
+  credentials and database, so starting dev preserves the operator's setup.
+  An explicit `RUSHDINO_HOME` selects a different home; tests use isolated homes.
+- Workspace navigation uses hash routes under `/`; a direct path entry is
+  normalized before the router starts so links never accumulate a second route
+  prefix. Each browser must open its own one-time launch link for a session.
+- The web design system is built on the installed shadcn Base Nova components.
+  Appearance belongs in component variants, with theme values in the shared
+  tokens; screens own layout. `@shadcn/lint` enforces theme colors and component
+  contracts across all screens, with a zero-warning lint gate. Component source
+  owns its variants; fixed mascot artwork keeps its literal palette.
 
 Why: a headless server has no Bun, and the loopback-only Bun gateway left
 servers reached over SSH or Tailscale without a UI. An SSH tunnel was rejected

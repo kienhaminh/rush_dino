@@ -57,26 +57,26 @@ function readableState(state: string) {
   }
 }
 
-function workflowStateClass(state: string) {
+function workflowStateVariant(state: string) {
   switch (state) {
     case "queued":
     case "executing":
     case "running":
-      return "project-state-active";
+      return "default" as const;
     case "awaiting_input":
     case "awaiting_approval":
     case "blocked":
     case "waiting_for_input":
-      return "project-state-attention";
+      return "attention" as const;
     case "cancelling":
-      return "project-state-active";
+      return "default" as const;
     case "completed":
-      return "project-state-completed";
+      return "success" as const;
     case "failed":
     case "aborted":
-      return "project-state-failed";
+      return "destructive" as const;
     default:
-      return "";
+      return "secondary" as const;
   }
 }
 
@@ -105,10 +105,7 @@ function workflowStateIcon(state: string) {
 
 function ProjectState({ state }: { state: string }) {
   return (
-    <Badge
-      variant="secondary"
-      className={`project-state ${workflowStateClass(state)}`}
-    >
+    <Badge variant={workflowStateVariant(state)}>
       {workflowStateIcon(state)}
       {readableState(state)}
     </Badge>
@@ -258,7 +255,7 @@ export function ProjectPage() {
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon"
                   aria-label="Refresh project"
                   title="Refresh project"
                   disabled={query.isFetching}
@@ -272,7 +269,7 @@ export function ProjectPage() {
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon"
                   ref={settingsButtonRef}
                   aria-label="Project settings"
                   title="Project settings"
@@ -298,7 +295,8 @@ export function ProjectPage() {
             ) : null}
 
             <Tabs
-              className="project-tabs"
+              className="min-h-0 flex-1"
+              spacing="none"
               value={tab}
               onValueChange={(value) => {
                 const nextTab = String(value);
@@ -320,7 +318,10 @@ export function ProjectPage() {
                   </TabsList>
                 </div>
               </div>
-              <TabsContent value="overview" className="project-tab-content">
+              <TabsContent
+                value="overview"
+                className="flex min-h-0 flex-col overflow-hidden"
+              >
                 <ScrollArea
                   className="min-h-0 flex-1"
                   viewportProps={{ "aria-label": "Project content" }}
@@ -369,7 +370,7 @@ export function ProjectPage() {
                             type="button"
                             size="sm"
                             variant="ghost"
-                            className="project-section-action"
+                            className="ml-auto"
                             onClick={() => setTab("workflows")}
                           >
                             View all
@@ -450,7 +451,10 @@ export function ProjectPage() {
                   </div>
                 </ScrollArea>
               </TabsContent>
-              <TabsContent value="workflows" className="project-tab-content">
+              <TabsContent
+                value="workflows"
+                className="flex min-h-0 flex-col overflow-hidden"
+              >
                 <ScrollArea
                   className="min-h-0 flex-1"
                   viewportProps={{ "aria-label": "Project content" }}
@@ -480,7 +484,10 @@ export function ProjectPage() {
                   </section>
                 </ScrollArea>
               </TabsContent>
-              <TabsContent value="library" className="project-tab-content">
+              <TabsContent
+                value="library"
+                className="flex min-h-0 flex-col overflow-hidden"
+              >
                 <ScrollArea
                   className="min-h-0 flex-1"
                   viewportProps={{ "aria-label": "Project content" }}
@@ -502,7 +509,10 @@ export function ProjectPage() {
                   />
                 </ScrollArea>
               </TabsContent>
-              <TabsContent value="activity" className="project-tab-content">
+              <TabsContent
+                value="activity"
+                className="flex min-h-0 flex-col overflow-hidden"
+              >
                 <ScrollArea
                   className="min-h-0 flex-1"
                   viewportProps={{ "aria-label": "Project content" }}

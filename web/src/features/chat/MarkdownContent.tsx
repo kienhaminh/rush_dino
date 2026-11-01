@@ -27,7 +27,7 @@ const components: Components = {
     </ol>
   ),
   strong: ({ children }) => <strong className="md-strong">{children}</strong>,
-  table: ({ children }) => <Table className="md-table">{children}</Table>,
+  table: ({ children }) => <Table>{children}</Table>,
   td: ({ children, style }) => (
     <TableCell
       className="min-w-[6em] align-top whitespace-normal"

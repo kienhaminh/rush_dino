@@ -43,28 +43,28 @@ async function render(url: string) {
       </PageActionsSlot.Provider>,
     ),
   );
-  const radios = () => [
-    ...actions.querySelectorAll<HTMLElement>('[role="radio"]'),
+  const buttons = () => [
+    ...actions.querySelectorAll<HTMLElement>("button[aria-pressed]"),
   ];
   const view = () => host.querySelector("#view")?.textContent;
   const where = () => host.querySelector("#where")?.textContent;
-  return { radios, view, where };
+  return { buttons, view, where };
 }
 
 test("Agents and Activity share one page, switched from the title bar", async () => {
-  const { radios, view, where } = await render("/agents");
-  expect(radios().map((r) => r.textContent)).toEqual(["Agents", "Activity"]);
-  expect(radios()[0]!.getAttribute("aria-checked")).toBe("true");
+  const { buttons, view, where } = await render("/agents");
+  expect(buttons().map((r) => r.textContent)).toEqual(["Agents", "Activity"]);
+  expect(buttons()[0]!.getAttribute("aria-pressed")).toBe("true");
   expect(view()).toBe("agents");
-  await act(async () => radios()[1]!.click());
+  await act(async () => buttons()[1]!.click());
   expect(view()).toBe("activity");
   expect(where()).toBe("/agents?view=activity");
-  await act(async () => radios()[0]!.click());
+  await act(async () => buttons()[0]!.click());
   expect(where()).toBe("/agents");
 });
 
 test("the activity view opens from its URL", async () => {
-  const { radios, view } = await render("/agents?view=activity");
+  const { buttons, view } = await render("/agents?view=activity");
   expect(view()).toBe("activity");
-  expect(radios()[1]!.getAttribute("aria-checked")).toBe("true");
+  expect(buttons()[1]!.getAttribute("aria-pressed")).toBe("true");
 });

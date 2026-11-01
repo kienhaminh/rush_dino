@@ -81,15 +81,17 @@ export function SettingsForm({ config }: { config: Config }) {
       }}
       onChange={markEdited}
     >
-      <FieldGroup className="gap-0 divide-y divide-border">
-        <Field className="settings-field" orientation="horizontal">
+      <FieldGroup spacing="none" variant="divided">
+        <Field density="row" orientation="horizontal">
           <FieldContent>
             <FieldLabel htmlFor="settings-failure-limit">
               Failures before auto-pause
             </FieldLabel>
           </FieldContent>
           <Input
-            className="settings-value-input"
+            className="w-[92px] shrink-0"
+            density="compact"
+            align="end"
             id="settings-failure-limit"
             name="failureLimit"
             type="number"
@@ -98,7 +100,7 @@ export function SettingsForm({ config }: { config: Config }) {
             defaultValue={config.limits.consecutive_failures_before_pause}
           />
         </Field>
-        <Field className="settings-field" orientation="horizontal">
+        <Field density="row" orientation="horizontal">
           <FieldContent>
             <FieldLabel htmlFor="settings-log-level">Log level</FieldLabel>
           </FieldContent>
@@ -109,7 +111,8 @@ export function SettingsForm({ config }: { config: Config }) {
             onValueChange={markEdited}
           >
             <SelectTrigger
-              className="settings-value-input"
+              className="w-[92px] shrink-0"
+              size="sm"
               id="settings-log-level"
             >
               <SelectValue />

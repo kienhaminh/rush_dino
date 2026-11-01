@@ -131,10 +131,9 @@ function FormField({
         onValueChange={onChange}
       >
         <SelectTrigger className="w-full min-w-0">
-          <SelectValue
-            className="min-w-0 truncate"
-            placeholder={field.placeholder ?? "Choose…"}
-          />
+          <span className="min-w-0 flex-1 truncate">
+            <SelectValue placeholder={field.placeholder ?? "Choose…"} />
+          </span>
         </SelectTrigger>
         <SelectContent align="start" alignItemWithTrigger={false}>
           <SelectGroup>

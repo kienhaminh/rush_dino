@@ -38,105 +38,109 @@ export function ProviderModels({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         showCloseButton={false}
-        className="flex h-[min(560px,calc(100dvh-2rem))] flex-col gap-3 overflow-hidden sm:max-w-[480px]"
+        className="flex h-[min(560px,calc(100dvh-2rem))] flex-col overflow-hidden sm:max-w-[480px]"
       >
-        <DialogHeader className="shrink-0 gap-1">
-          <div className="flex items-center justify-between gap-3">
-            <DialogTitle
-              className="min-w-0 truncate text-sm"
-              title={profile.name}
-            >
-              Models · {profile.name}
-            </DialogTitle>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Close dialog"
-              onClick={onClose}
-            >
-              <X />
-            </Button>
-          </div>
-          <DialogDescription className="min-w-0 truncate text-xs">
-            {selectedModel
-              ? `Chat: ${selectedModel}`
-              : "No model chosen for chat"}
-          </DialogDescription>
-        </DialogHeader>
-        <Input
-          className="shrink-0"
-          aria-label="Search models"
-          placeholder="Search models…"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-        <p className="shrink-0 text-xs text-muted-foreground" role="status">
-          {filtered?.length ?? 0} of {models.data?.length ?? 0} models
-        </p>
-        <ErrorNotice error={selection.error} />
-        <ScrollArea
-          className="min-h-0 flex-1"
-          viewportProps={{
-            "aria-label": `Models · ${profile.name} content`,
-            tabIndex: 0,
-          }}
-        >
-          <div className="pr-3">
-            <AsyncContent
-              pending={models.isPending}
-              error={models.error}
-              retry={() => models.refetch()}
-            >
-              {filtered?.length ? (
-                <ul aria-label="Models" className="divide-y divide-border">
-                  {filtered.map((model) => (
-                    <li
-                      key={model.id}
-                      className="flex min-w-0 items-start justify-between gap-3 py-2"
-                    >
-                      <div className="min-w-0 break-words">
-                        <p className="text-sm">{model.name || model.id}</p>
-                        {model.name && model.name !== model.id ? (
-                          <p className="mt-0.5 text-xs text-muted-foreground">
-                            {model.id}
-                          </p>
-                        ) : null}
-                      </div>
-                      <div className="flex shrink-0 flex-col items-end gap-1">
-                        {model.openrouter?.is_free ? (
-                          <Badge variant="outline">Free</Badge>
-                        ) : null}
-                        {profile.provider_kind === "openrouter" ? (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={
-                              selection.isPending || selectedModel === model.id
-                            }
-                            onClick={() => selection.mutate(model.id)}
-                          >
-                            {selectedModel === model.id
-                              ? "Selected"
-                              : selection.isPending &&
-                                  selection.variables === model.id
-                                ? "Saving…"
-                                : "Use model"}
-                          </Button>
-                        ) : null}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="py-4 text-sm text-muted-foreground">
-                  {query
-                    ? "No models match your search."
-                    : "No models in this catalog."}
-                </p>
-              )}
-            </AsyncContent>
-          </div>
-        </ScrollArea>
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
+          <DialogHeader className="shrink-0">
+            <div className="flex items-center justify-between gap-3">
+              <DialogTitle className="min-w-0" title={profile.name}>
+                <span className="block truncate text-sm">
+                  Models · {profile.name}
+                </span>
+              </DialogTitle>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Close dialog"
+                onClick={onClose}
+              >
+                <X />
+              </Button>
+            </div>
+            <DialogDescription className="min-w-0">
+              <span className="block truncate text-xs">
+                {selectedModel
+                  ? `Chat: ${selectedModel}`
+                  : "No model chosen for chat"}
+              </span>
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            className="shrink-0"
+            aria-label="Search models"
+            placeholder="Search models…"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+          <p className="shrink-0 text-xs text-muted-foreground" role="status">
+            {filtered?.length ?? 0} of {models.data?.length ?? 0} models
+          </p>
+          <ErrorNotice error={selection.error} />
+          <ScrollArea
+            className="min-h-0 flex-1"
+            viewportProps={{
+              "aria-label": `Models · ${profile.name} content`,
+              tabIndex: 0,
+            }}
+          >
+            <div className="pr-3">
+              <AsyncContent
+                pending={models.isPending}
+                error={models.error}
+                retry={() => models.refetch()}
+              >
+                {filtered?.length ? (
+                  <ul aria-label="Models" className="divide-y divide-border">
+                    {filtered.map((model) => (
+                      <li
+                        key={model.id}
+                        className="flex min-w-0 items-start justify-between gap-3 py-2"
+                      >
+                        <div className="min-w-0 break-words">
+                          <p className="text-sm">{model.name || model.id}</p>
+                          {model.name && model.name !== model.id ? (
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                              {model.id}
+                            </p>
+                          ) : null}
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          {model.openrouter?.is_free ? (
+                            <Badge variant="outline">Free</Badge>
+                          ) : null}
+                          {profile.provider_kind === "openrouter" ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={
+                                selection.isPending ||
+                                selectedModel === model.id
+                              }
+                              onClick={() => selection.mutate(model.id)}
+                            >
+                              {selectedModel === model.id
+                                ? "Selected"
+                                : selection.isPending &&
+                                    selection.variables === model.id
+                                  ? "Saving…"
+                                  : "Use model"}
+                            </Button>
+                          ) : null}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="py-4 text-sm text-muted-foreground">
+                    {query
+                      ? "No models match your search."
+                      : "No models in this catalog."}
+                  </p>
+                )}
+              </AsyncContent>
+            </div>
+          </ScrollArea>
+        </div>
         <div
           className="flex shrink-0 items-center justify-between gap-4 border-t pt-3"
           data-slot="modal-footer"

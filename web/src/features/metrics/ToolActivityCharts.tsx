@@ -162,7 +162,6 @@ function ActivityHeatmap({ data, zone }: { data: ToolActivity; zone: string }) {
                       data-hour={hour}
                       data-count={count ?? "unavailable"}
                       data-unavailable={count === null ? "" : undefined}
-                      className="tool-heatmap-cell"
                       tabIndex={index === focused ? 0 : -1}
                       aria-label={describe(index)}
                       style={
@@ -189,35 +188,31 @@ function ActivityHeatmap({ data, zone }: { data: ToolActivity; zone: string }) {
         {({ payload }) => {
           const cell = payload == null ? undefined : cells[payload];
           return (
-            <TooltipContent
-              className="tool-heatmap-popup"
-              positionerClassName="tool-heatmap-positioner"
-              variant="surface"
-              side="top"
-              sideOffset={6}
-            >
-              {cell && (
-                <>
-                  <b>
-                    {cell.date} · {String(cell.hour).padStart(2, "0")}:00
-                  </b>
-                  {cell.counts ? (
-                    <>
-                      <span>{number(total(cell.counts))} recorded calls</span>
-                      <div className="tool-heatmap-popup-outcomes">
-                        {outcomes.map((o) => (
-                          <span key={o.key}>
-                            {o.label}
-                            <b>{number(cell.counts![o.key])}</b>
-                          </span>
-                        ))}
-                      </div>
-                    </>
-                  ) : (
-                    <span>No coverage</span>
-                  )}
-                </>
-              )}
+            <TooltipContent variant="surface" side="top" sideOffset={6}>
+              <div className="tool-heatmap-popup">
+                {cell && (
+                  <>
+                    <b>
+                      {cell.date} · {String(cell.hour).padStart(2, "0")}:00
+                    </b>
+                    {cell.counts ? (
+                      <>
+                        <span>{number(total(cell.counts))} recorded calls</span>
+                        <div className="tool-heatmap-popup-outcomes">
+                          {outcomes.map((o) => (
+                            <span key={o.key}>
+                              {o.label}
+                              <b>{number(cell.counts![o.key])}</b>
+                            </span>
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <span>No coverage</span>
+                    )}
+                  </>
+                )}
+              </div>
             </TooltipContent>
           );
         }}
@@ -298,6 +293,7 @@ export function ToolActivityCharts({
           >
             <SelectTrigger
               size="sm"
+              variant="secondary"
               className="w-[200px] max-w-full"
               aria-label="Filter tool activity"
             >

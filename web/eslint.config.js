@@ -4,6 +4,7 @@ import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import { defineConfig } from "eslint/config";
+import { plugin as shadcn } from "@shadcn/lint";
 
 export default defineConfig([
   {
@@ -23,10 +24,19 @@ export default defineConfig([
       reactRefresh.configs.vite,
     ],
     languageOptions: { ecmaVersion: 2022, globals: globals.browser },
+    plugins: { shadcn },
+    settings: {
+      shadcn: { note: "Use DESIGN.md and the variants in src/components/ui." },
+    },
+    rules: {
+      "shadcn/no-raw-colors": "error",
+      "shadcn/no-restyle": ["error", { allow: ["layout"] }],
+    },
   },
   {
     files: ["src/components/ui/*.tsx"],
     rules: {
+      "shadcn/no-restyle": "off",
       "react-refresh/only-export-components": [
         "error",
         {
@@ -44,6 +54,11 @@ export default defineConfig([
         },
       ],
     },
+  },
+  {
+    // The mascot is fixed brand artwork, not a themeable interface control.
+    files: ["src/features/chat/MascotAvatar.tsx"],
+    rules: { "shadcn/no-raw-colors": "off" },
   },
   {
     files: [

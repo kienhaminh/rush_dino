@@ -5,6 +5,7 @@ import { QuietIcon } from "@/components/QuietIcon";
 import { AgentAvatar } from "./AgentAvatar";
 import { Card, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import {
@@ -73,9 +74,9 @@ function AgentCard({
       : null;
 
   return (
-    <Card className="agent-card" size="sm">
+    <Card className="h-full" size="sm">
       <Link
-        className="agent-card-link"
+        className="agent-card-link px-(--card-spacing)"
         aria-label={`Open ${agent.name}`}
         to={`/agents/${encodeURIComponent(agent.id)}`}
       >
@@ -94,25 +95,27 @@ function AgentCard({
             {isPaused ? "Paused" : <span className="sr-only">Healthy</span>}
           </span>
         </div>
-        <CardDescription className="line-clamp-2">
-          {agent.description ||
-            "Open this agent to view its instructions and available tools."}
+        <CardDescription>
+          <span className="line-clamp-2">
+            {agent.description ||
+              "Open this agent to view its instructions and available tools."}
+          </span>
         </CardDescription>
         <div className="agent-card-tags">
-          {isMain ? <span className="agent-tag">Main</span> : null}
+          {isMain ? <Badge variant="secondary">Main</Badge> : null}
           {roleTags.map((tag) => (
-            <span className="agent-tag" key={tag}>
+            <Badge variant="secondary" key={tag}>
               {tag}
-            </span>
+            </Badge>
           ))}
           {assignmentRole ? (
-            <span className="agent-tag">{assignmentRole}</span>
+            <Badge variant="secondary">{assignmentRole}</Badge>
           ) : null}
           {projectLabel ? (
-            <span className="agent-tag" data-kind="project">
+            <Badge variant="secondary">
               <QuietIcon name="folder" aria-hidden="true" />
               <span className="truncate">{projectLabel}</span>
-            </span>
+            </Badge>
           ) : null}
           {tools !== null ? (
             <span className="agent-tool-count">
@@ -123,7 +126,7 @@ function AgentCard({
       </Link>
       {isPaused ? (
         <Button
-          className="agent-card-resume"
+          className="self-start"
           size="sm"
           type="button"
           variant="outline"

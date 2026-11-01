@@ -129,43 +129,45 @@ export function StudioSessionPanel({
         ) : null}
         <ErrorNotice error={sessionError} />
       </div>
-      <ScrollArea
-        className="studio-session-messages"
-        viewportProps={{ "aria-label": "Session messages" }}
-      >
-        {messages.length || questions.length ? (
-          <ol>
-            {messages.map((message) => (
-              <li data-role={message.role} key={message.id}>
-                <span className="text-xs font-medium text-muted-foreground">
-                  {roleLabel[message.role] ?? message.role}
-                </span>
-                {message.role === "assistant" ? (
-                  <MarkdownContent content={message.content} />
-                ) : (
-                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                    {message.content}
-                  </p>
-                )}
-              </li>
-            ))}
-            {questions.map((request) => (
-              <li key={request.requestId}>
-                <QuestionForm
-                  conversationKey={studioKeys.conversation(
-                    session!.conversationId,
+      <div className="studio-session-messages">
+        <ScrollArea
+          className="h-full min-h-0"
+          viewportProps={{ "aria-label": "Session messages" }}
+        >
+          {messages.length || questions.length ? (
+            <ol>
+              {messages.map((message) => (
+                <li data-role={message.role} key={message.id}>
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {roleLabel[message.role] ?? message.role}
+                  </span>
+                  {message.role === "assistant" ? (
+                    <MarkdownContent content={message.content} />
+                  ) : (
+                    <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                      {message.content}
+                    </p>
                   )}
-                  request={request}
-                />
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className="studio-session-empty">
-            Ask an agent to change this studio or work in it with you.
-          </p>
-        )}
-      </ScrollArea>
+                </li>
+              ))}
+              {questions.map((request) => (
+                <li key={request.requestId}>
+                  <QuestionForm
+                    conversationKey={studioKeys.conversation(
+                      session!.conversationId,
+                    )}
+                    request={request}
+                  />
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="studio-session-empty">
+              Ask an agent to change this studio or work in it with you.
+            </p>
+          )}
+        </ScrollArea>
+      </div>
       <form
         className="studio-session-composer"
         onSubmit={(event) => {

@@ -107,7 +107,7 @@ export function SettingsPage() {
 
   return (
     <ScrollArea
-      className="settings-scroll min-h-0 flex-1 overflow-hidden"
+      className="min-h-0 flex-1 overflow-hidden"
       viewportProps={{
         "aria-label": "Settings",
         className: "settings-page",

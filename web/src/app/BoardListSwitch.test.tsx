@@ -25,13 +25,15 @@ test("a page that needs it gets Board and List in the title bar", async () => {
     ),
   );
   expect(host.textContent).toBe("");
-  const radios = [...actions.querySelectorAll<HTMLElement>('[role="radio"]')];
-  expect(radios.map((r) => r.textContent)).toEqual(["Board", "List"]);
-  expect(radios.map((r) => r.querySelector("svg") !== null)).toEqual([
+  const buttons = [
+    ...actions.querySelectorAll<HTMLElement>("button[aria-pressed]"),
+  ];
+  expect(buttons.map((r) => r.textContent)).toEqual(["Board", "List"]);
+  expect(buttons.map((r) => r.querySelector("svg") !== null)).toEqual([
     true,
     true,
   ]);
-  expect(radios[1]!.getAttribute("aria-checked")).toBe("true");
-  await act(async () => radios[0]!.click());
+  expect(buttons[1]!.getAttribute("aria-pressed")).toBe("true");
+  await act(async () => buttons[0]!.click());
   expect(chosen).toEqual(["board"]);
 });

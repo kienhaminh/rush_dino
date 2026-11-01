@@ -10,10 +10,16 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -154,7 +160,7 @@ export function ProjectWorkflowLink({
             </div>
           </div>
         ) : workflows.length === 0 ? (
-          <Empty className="min-h-40 border">
+          <Empty variant="outline" className="min-h-40">
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <AlertCircle />
@@ -166,7 +172,7 @@ export function ProjectWorkflowLink({
             </EmptyHeader>
           </Empty>
         ) : unlinkedWorkflows.length === 0 ? (
-          <Empty className="min-h-40 border">
+          <Empty variant="outline" className="min-h-40">
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <AlertCircle />
@@ -179,78 +185,77 @@ export function ProjectWorkflowLink({
           </Empty>
         ) : (
           <>
-            <div className="flex flex-col gap-2">
-              <label className="text-sm font-medium" htmlFor="workflow-search">
-                Search executions
-              </label>
-              <div className="relative">
-                <Search
-                  aria-hidden="true"
-                  className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-                />
-                <Input
-                  id="workflow-search"
-                  type="search"
-                  value={search}
-                  onChange={(event) => {
-                    const nextSearch = event.currentTarget.value;
-                    const term = nextSearch.trim().toLocaleLowerCase();
-                    setSearch(nextSearch);
-                    if (
-                      selectedWorkflow &&
-                      ![
-                        selectedWorkflow.objective,
-                        selectedWorkflow.workflowId,
-                        selectedWorkflow.state,
-                      ].some((value) =>
-                        value.toLocaleLowerCase().includes(term),
-                      )
-                    ) {
-                      setSelectedWorkflowId("");
+            <FieldGroup spacing="comfortable">
+              <Field>
+                <FieldLabel htmlFor="workflow-search">
+                  Search executions
+                </FieldLabel>
+                <InputGroup>
+                  <InputGroupAddon>
+                    <Search aria-hidden="true" />
+                  </InputGroupAddon>
+                  <InputGroupInput
+                    id="workflow-search"
+                    type="search"
+                    value={search}
+                    onChange={(event) => {
+                      const nextSearch = event.currentTarget.value;
+                      const term = nextSearch.trim().toLocaleLowerCase();
+                      setSearch(nextSearch);
+                      if (
+                        selectedWorkflow &&
+                        ![
+                          selectedWorkflow.objective,
+                          selectedWorkflow.workflowId,
+                          selectedWorkflow.state,
+                        ].some((value) =>
+                          value.toLocaleLowerCase().includes(term),
+                        )
+                      ) {
+                        setSelectedWorkflowId("");
+                      }
+                    }}
+                    placeholder="Search by objective or status"
+                  />
+                </InputGroup>
+              </Field>
+              {filteredWorkflows.length ? (
+                <Field>
+                  <FieldLabel htmlFor="workflow-choice">Execution</FieldLabel>
+                  <Select
+                    value={selectedWorkflowId || null}
+                    onValueChange={(value) =>
+                      setSelectedWorkflowId(value ?? "")
                     }
-                  }}
-                  placeholder="Search by objective or status"
-                  className="pl-8"
-                />
-              </div>
-            </div>
-            {filteredWorkflows.length ? (
-              <div className="flex flex-col gap-2">
-                <label
-                  className="text-sm font-medium"
-                  htmlFor="workflow-choice"
-                >
-                  Execution
-                </label>
-                <Select
-                  value={selectedWorkflowId || null}
-                  onValueChange={(value) => setSelectedWorkflowId(value ?? "")}
-                >
-                  <SelectTrigger id="workflow-choice" className="w-full">
-                    <SelectValue placeholder="Choose an execution" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {filteredWorkflows.map((workflow) => (
-                      <SelectItem
-                        key={workflow.workflowId}
-                        value={workflow.workflowId}
-                      >
-                        <span className="min-w-0 flex-1 truncate">
-                          {workflow.objective}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {workflow.state.replaceAll("_", " ")}
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            ) : (
-              <p className="py-3 text-sm text-muted-foreground" role="status">
-                No executions match your search.
-              </p>
-            )}
+                  >
+                    <SelectTrigger id="workflow-choice" className="w-full">
+                      <SelectValue placeholder="Choose an execution" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {filteredWorkflows.map((workflow) => (
+                          <SelectItem
+                            key={workflow.workflowId}
+                            value={workflow.workflowId}
+                          >
+                            <span className="min-w-0 flex-1 truncate">
+                              {workflow.objective}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              {workflow.state.replaceAll("_", " ")}
+                            </span>
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              ) : (
+                <p className="py-3 text-sm text-muted-foreground" role="status">
+                  No executions match your search.
+                </p>
+              )}
+            </FieldGroup>
           </>
         )}
 

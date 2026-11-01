@@ -178,8 +178,10 @@ export function MetricsEpochs({ active = true }: { active?: boolean }) {
             onValueChange={changeConversation}
           >
             <SelectTrigger
+              size="sm"
+              variant="secondary"
               aria-label="Conversation"
-              className="h-7 w-[220px] max-w-full text-[12.5px]"
+              className="w-[220px] max-w-full"
             >
               <SelectValue />
             </SelectTrigger>
@@ -206,8 +208,10 @@ export function MetricsEpochs({ active = true }: { active?: boolean }) {
             disabled={epochs.length === 0 || historyQuery.isPending}
           >
             <SelectTrigger
+              size="sm"
+              variant="secondary"
               aria-label="Epoch A"
-              className="h-7 w-[99px] text-[12.5px]"
+              className="w-[99px]"
             >
               <SelectValue placeholder="Choose" />
             </SelectTrigger>
@@ -234,8 +238,10 @@ export function MetricsEpochs({ active = true }: { active?: boolean }) {
             disabled={epochs.length === 0 || historyQuery.isPending}
           >
             <SelectTrigger
+              size="sm"
+              variant="secondary"
               aria-label="Epoch B"
-              className="h-7 w-[99px] text-[12.5px]"
+              className="w-[99px]"
             >
               <SelectValue placeholder="Choose" />
             </SelectTrigger>

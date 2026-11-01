@@ -62,8 +62,8 @@ test("reads a table right after a paragraph, with alignment", async () => {
     "Cleanup:\n| Target | Size |\n|---|---:|\n| `~/.npm` | 796 MB |",
   );
   expect(host.querySelector("p")?.textContent).toBe("Cleanup:");
-  expect(texts(host, "table.md-table th")).toEqual(["Target", "Size"]);
-  expect(texts(host, "table.md-table td")).toEqual(["~/.npm", "796 MB"]);
+  expect(texts(host, "table th")).toEqual(["Target", "Size"]);
+  expect(texts(host, "table td")).toEqual(["~/.npm", "796 MB"]);
   expect((host.querySelectorAll("td")[1] as HTMLElement).style.textAlign).toBe(
     "right",
   );
@@ -123,7 +123,7 @@ test("renders a fenced block with its language and copy button, and no images", 
   expect(host.querySelector(".md-code-block code")?.textContent).toBe(
     'name = "x"',
   );
-  expect(host.querySelector(".md-code-copy")).not.toBeNull();
+  expect(host.querySelector('button[aria-label="Copy code"]')).not.toBeNull();
   expect(host.querySelector("img")).toBeNull();
   expect(host.querySelector(".md-image-alt")?.textContent).toBe("Chart");
   expect(host.querySelector("code.md-inline-code")?.textContent).toBe("inline");

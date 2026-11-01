@@ -274,7 +274,7 @@ export function AgentInboxPage() {
       <div className="aic" data-view={view}>
         <BoardListSwitch value={view} onChange={chooseView} />
         <div className="aic__tools">
-          <InputGroup className="aic__search">
+          <InputGroup className="w-50 max-md:w-auto max-md:flex-1">
             <InputGroupAddon>
               <SearchIcon aria-hidden="true" />
             </InputGroupAddon>
@@ -344,7 +344,7 @@ export function AgentInboxPage() {
           </span>
         </div>
         {loadingError || commandError ? (
-          <Alert variant="destructive" className="aic__notice">
+          <Alert variant="destructive" className="mx-6 mb-3 w-auto shrink-0">
             <CircleAlertIcon />
             <AlertDescription>
               {commandError ||
@@ -367,7 +367,7 @@ export function AgentInboxPage() {
             <Spinner /> Loading inbox…
           </div>
         ) : !tasks.error && matching.length === 0 ? (
-          <Empty className="aic__blank">
+          <Empty className="min-h-0">
             <EmptyHeader>
               <EmptyTitle>
                 {filtered ? "No matching tasks" : "Your inbox is empty"}
@@ -392,8 +392,12 @@ export function AgentInboxPage() {
           </Empty>
         ) : (
           <ScrollArea
-            className="aic__scroll"
-            viewportProps={{ tabIndex: 0, "aria-label": "Tasks" }}
+            className="min-h-0 min-w-0 flex-1"
+            viewportProps={{
+              tabIndex: 0,
+              "aria-label": "Tasks",
+              className: "overscroll-contain",
+            }}
           >
             <div className="aic__lanes" ref={lanesRef}>
               {laneTasks.map((lane) => (
@@ -633,7 +637,7 @@ function CardSteps({ task, now }: { task: TaskSummary; now: number }) {
         Unable to load steps.{" "}
         <Button
           variant="link"
-          className="h-auto p-0"
+          size="inline"
           onClick={() => void detail.refetch()}
         >
           Retry

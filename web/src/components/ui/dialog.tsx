@@ -43,17 +43,23 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  size = "default",
+  layout = "default",
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
+  size?: "default" | "wide" | "xl";
+  layout?: "default" | "panel";
 }) {
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
+        data-size={size}
+        data-layout={layout}
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground shadow-float ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground shadow-float ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-[size=wide]:max-w-[min(760px,calc(100vw-2rem))] data-[size=xl]:max-w-[min(1240px,calc(100vw-1rem))] data-[layout=panel]:flex data-[layout=panel]:flex-col data-[layout=panel]:h-[min(620px,calc(100dvh-4rem))] data-[layout=panel]:max-h-[calc(100dvh-2rem)] data-[layout=panel]:gap-0 data-[layout=panel]:overflow-hidden data-[layout=panel]:p-0 max-[640px]:data-[layout=panel]:h-[calc(100dvh-2rem)] data-[size=xl]:data-[layout=panel]:h-[min(760px,calc(100dvh-1rem))] data-[size=xl]:data-[layout=panel]:max-h-[calc(100dvh-1rem)] data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
         {...props}

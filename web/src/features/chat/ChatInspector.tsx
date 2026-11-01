@@ -49,10 +49,12 @@ function Stack({
   children: ReactNode;
 }) {
   return (
-    <AccordionItem value={id} className="runtime-status-stack">
+    <AccordionItem className="mb-2 last:mb-0" value={id} variant="card">
       <AccordionTrigger aria-label={title}>
         <span>{title}</span>
-        {summary && <small>{summary}</small>}
+        {summary && (
+          <small data-slot="accordion-trigger-summary">{summary}</small>
+        )}
       </AccordionTrigger>
       <AccordionContent>{children}</AccordionContent>
     </AccordionItem>
@@ -102,96 +104,93 @@ export function ChatInspector({
       viewportProps={{ "aria-label": "Runtime status sections" }}
     >
       <DinoStatusCard conversation={conversation} enabled={open} />
-      <Accordion
-        multiple
-        value={expanded}
-        onValueChange={setExpanded}
-        className="runtime-status-stacks"
-      >
-        <Stack id="context" title="Context">
-          <ContextWindow
-            conversation={conversation}
-            enabled={open && expanded.includes("context")}
-          />
-        </Stack>
-        <Stack
-          id="tasks"
-          title="Running tasks"
-          summary={
-            runs.data
-              ? `${active.length} tasks · ${sessions} sessions`
-              : undefined
-          }
-        >
-          <AsyncContent
-            pending={runs.isPending}
-            error={runs.error}
-            retry={runs.refetch}
+      <div className="runtime-status-stacks">
+        <Accordion multiple value={expanded} onValueChange={setExpanded}>
+          <Stack id="context" title="Context">
+            <ContextWindow
+              conversation={conversation}
+              enabled={open && expanded.includes("context")}
+            />
+          </Stack>
+          <Stack
+            id="tasks"
+            title="Running tasks"
+            summary={
+              runs.data
+                ? `${active.length} tasks · ${sessions} sessions`
+                : undefined
+            }
           >
-            {!active.length && (
-              <p className="runtime-note">No active tasks or sessions.</p>
-            )}
-            {active.map((run) => (
-              <button
-                className="runtime-task"
-                key={run.id}
-                onClick={() => setBackgroundOpen(true)}
-              >
-                <span className="runtime-task-name">
-                  {run.title || "Background task"}
-                </span>
-                <span>{run.state.replaceAll("_", " ")}</span>
-              </button>
-            ))}
-          </AsyncContent>
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => setBackgroundOpen(true)}
+            <AsyncContent
+              pending={runs.isPending}
+              error={runs.error}
+              retry={runs.refetch}
+            >
+              {!active.length && (
+                <p className="runtime-note">No active tasks or sessions.</p>
+              )}
+              {active.map((run) => (
+                <button
+                  className="runtime-task"
+                  key={run.id}
+                  onClick={() => setBackgroundOpen(true)}
+                >
+                  <span className="runtime-task-name">
+                    {run.title || "Background task"}
+                  </span>
+                  <span>{run.state.replaceAll("_", " ")}</span>
+                </button>
+              ))}
+            </AsyncContent>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => setBackgroundOpen(true)}
+            >
+              View all tasks and sessions
+            </Button>
+          </Stack>
+          <Stack
+            id="connectors"
+            title="Connectors"
+            summary={
+              connected === undefined ? undefined : `${connected} connected`
+            }
           >
-            View all tasks and sessions
-          </Button>
-        </Stack>
-        <Stack
-          id="connectors"
-          title="Connectors"
-          summary={
-            connected === undefined ? undefined : `${connected} connected`
-          }
-        >
-          <AsyncContent
-            pending={connectors.isPending}
-            error={connectors.error}
-            retry={connectors.refetch}
-          >
-            {!connectors.data?.length && (
-              <p className="runtime-note">No MCP connectors configured.</p>
-            )}
-            {connectors.data?.map((item) => (
-              <div className="runtime-connector" key={item.name}>
-                <span
-                  className={`runtime-dot ${item.status.kind}`}
-                  aria-hidden="true"
-                />
-                <span>
-                  {item.name}
-                  <small>{item.tool_count} tools</small>
-                </span>
-                <span title={item.status.message}>
-                  {item.status.kind === "error"
-                    ? "Unavailable"
-                    : item.status.kind === "connected"
-                      ? "Connected"
-                      : "Connecting…"}
-                </span>
-              </div>
-            ))}
-          </AsyncContent>
-        </Stack>
-        <Stack id="activity" title="Activity Monitor">
-          <HostActivity open={open && expanded.includes("activity")} />
-        </Stack>
-      </Accordion>
+            <AsyncContent
+              pending={connectors.isPending}
+              error={connectors.error}
+              retry={connectors.refetch}
+            >
+              {!connectors.data?.length && (
+                <p className="runtime-note">No MCP connectors configured.</p>
+              )}
+              {connectors.data?.map((item) => (
+                <div className="runtime-connector" key={item.name}>
+                  <span
+                    className={`runtime-dot ${item.status.kind}`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {item.name}
+                    <small>{item.tool_count} tools</small>
+                  </span>
+                  <span title={item.status.message}>
+                    {item.status.kind === "error"
+                      ? "Unavailable"
+                      : item.status.kind === "connected"
+                        ? "Connected"
+                        : "Connecting…"}
+                  </span>
+                </div>
+              ))}
+            </AsyncContent>
+          </Stack>
+          <Stack id="activity" title="Activity Monitor">
+            <HostActivity open={open && expanded.includes("activity")} />
+          </Stack>
+        </Accordion>
+      </div>
     </ScrollArea>
   );
   const dialog = backgroundOpen && (
@@ -208,21 +207,23 @@ export function ChatInspector({
         >
           <SheetContent
             id="chat-runtime-status"
-            className="runtime-status-sheet flex flex-col gap-2"
             showCloseButton={false}
+            size="sm"
           >
-            <div className="flex items-center justify-between">
-              <SheetTitle className="text-sm">Runtime status</SheetTitle>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Close runtime status"
-                onClick={onClose}
-              >
-                <QuietIcon name="close" />
-              </Button>
+            <div className="flex h-full min-h-0 flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <SheetTitle>Runtime status</SheetTitle>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Close runtime status"
+                  onClick={onClose}
+                >
+                  <QuietIcon name="close" />
+                </Button>
+              </div>
+              {content}
             </div>
-            {content}
           </SheetContent>
         </Sheet>
         {dialog}

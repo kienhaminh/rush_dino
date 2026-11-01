@@ -12,7 +12,7 @@ const toggleVariants = cva(
         // DESIGN.md §5 segmented: a surface pill under the chosen segment on a
         // fill track (the track comes from ToggleGroup), never indigo.
         segmented:
-          "rounded-md bg-transparent text-muted-foreground hover:bg-transparent aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-xs data-[state=on]:bg-card",
+          "rounded-md bg-transparent text-muted-foreground hover:bg-transparent aria-pressed:bg-card aria-pressed:text-foreground data-[state=on]:bg-card",
       },
       size: {
         default:

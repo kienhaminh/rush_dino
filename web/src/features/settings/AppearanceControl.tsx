@@ -14,8 +14,7 @@ export function AppearanceControl() {
   return (
     <ToggleGroup
       aria-label="Appearance"
-      className="settings-appearance"
-      variant="default"
+      variant="segmented"
       spacing={1}
       size="sm"
       value={[appearance]}

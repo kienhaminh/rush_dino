@@ -28,7 +28,7 @@ export function ContentLoading({
       <div className="content-loading-rows" aria-hidden="true">
         {[0, 1, 2].map((row) => (
           <div className="content-loading-row" key={row}>
-            <Skeleton className="size-9 rounded-lg" />
+            <Skeleton className="size-9" />
             <div className="flex min-w-0 flex-1 flex-col gap-2">
               <Skeleton className="h-3 w-2/5" />
               <Skeleton className="h-3 w-3/4" />
@@ -58,7 +58,7 @@ export function AsyncContent({
   if (pending) return <ContentLoading label={pendingTitle} />;
   if (error)
     return (
-      <Empty role="alert" className="content-state">
+      <Empty role="alert" size="lg">
         <EmptyHeader>
           <EmptyMedia variant="icon">
             <AlertCircle />
@@ -88,7 +88,7 @@ export function EmptyState({
   children?: ReactNode;
 }) {
   return (
-    <Empty className="content-state">
+    <Empty size="lg">
       <EmptyHeader>
         <EmptyMedia>
           <img className="size-12" src="/app-icon.png" alt="" />

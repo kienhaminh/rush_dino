@@ -28,14 +28,16 @@ export function DetailSection({
   children: ReactNode;
 }) {
   return (
-    <Card className="detail-section">
-      <CardHeader>
-        <CardTitle>
-          <h2>{title}</h2>
-        </CardTitle>
-      </CardHeader>
-      <CardContent>{children}</CardContent>
-    </Card>
+    <div className="detail-section">
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <h2>{title}</h2>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>{children}</CardContent>
+      </Card>
+    </div>
   );
 }
 export function DetailRow({

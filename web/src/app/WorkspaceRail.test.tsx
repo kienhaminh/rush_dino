@@ -45,6 +45,10 @@ async function render(overrides: Partial<Props> = {}) {
 
 test("every destination is an icon link named for screen readers", async () => {
   const { byLabel } = await render();
+  expect(byLabel("RushDino home")?.tagName).toBe("A");
+  expect(byLabel("Home")?.tagName).toBe("A");
+  expect(byLabel("Settings")?.tagName).toBe("A");
+  expect(byLabel("Settings")?.getAttribute("role")).toBeNull();
   expect(byLabel("Home")?.getAttribute("href")).toBe("/chat");
   expect(byLabel("Tasks")?.getAttribute("aria-current")).toBe("page");
   expect(byLabel("Agents")?.getAttribute("aria-current")).toBeNull();
@@ -53,6 +57,7 @@ test("every destination is an icon link named for screen readers", async () => {
 
 test("Projects sits right under Home", async () => {
   const { host, byLabel } = await render({ projectsActive: true });
+  expect(host.querySelector('[data-slot="separator"]')).not.toBeNull();
   const links = [...host.querySelectorAll("nav > a, nav > button")].map((e) =>
     e.getAttribute("aria-label"),
   );

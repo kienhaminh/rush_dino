@@ -30,6 +30,9 @@ const buttonVariants = cva(
         xs: "h-[20px] gap-1 rounded-md px-2 text-[11px] has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
         sm: "h-[24px] gap-1 rounded-md px-2.5 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
         lg: "h-[32px] gap-1.5 px-3.5 text-[13.5px] has-data-[icon=inline-end]:pr-2.5 has-data-[icon=inline-start]:pl-2.5",
+        row: "h-auto min-h-8 w-full justify-start gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-normal",
+        inline:
+          "h-auto w-auto justify-start rounded-none px-0 py-0 text-left font-normal whitespace-normal",
         icon: "size-[28px]",
         "icon-xs":
           "size-[20px] rounded-md [&_svg:not([class*='size-'])]:size-3",

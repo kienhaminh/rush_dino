@@ -20,22 +20,6 @@
 .project-specs.is-compact .project-specs-header {
   margin-bottom: 6px;
 }
-.project-spec-row {
-  display: flex;
-  height: auto;
-  min-height: 40px;
-  width: 100%;
-  justify-content: flex-start;
-  gap: 10px;
-  border-radius: 8px;
-  padding: 8px;
-  text-align: left;
-  white-space: normal;
-}
-.project-spec-row > svg {
-  width: 16px;
-  height: 16px;
-}
 .project-spec-identity {
   display: flex;
   min-width: 0;
@@ -53,12 +37,6 @@
   font-size: 11.5px;
   color: var(--muted-foreground);
 }
-.project-spec-row > span:last-child {
-  max-width: 120px;
-}
-.project-specs.is-compact .project-spec-row {
-  padding-inline: 0;
-}
 @media (max-width: 640px) {
   .project-spec-identity {
     flex-direction: column;
@@ -67,9 +45,6 @@
   }
   .project-spec-slug {
     max-width: 100%;
-  }
-  .project-spec-row > span:last-child {
-    max-width: 76px;
   }
 }
 

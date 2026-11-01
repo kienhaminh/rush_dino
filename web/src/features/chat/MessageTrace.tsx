@@ -150,12 +150,14 @@ function MessageTrace({
         if (!open) onClose();
       }}
     >
-      <DialogContent showCloseButton={false} className="message-trace-dialog">
-        <DialogHeader className="trace-toolbar">
-          <DialogTitle>Trace</DialogTitle>
-          <DialogDescription className="trace-id">
-            {currentTraceId}
-          </DialogDescription>
+      <DialogContent size="xl" layout="panel" showCloseButton={false}>
+        <div className="trace-toolbar">
+          <DialogHeader>
+            <DialogTitle>Trace</DialogTitle>
+          </DialogHeader>
+          <div className="trace-id flex-1">
+            <DialogDescription>{currentTraceId}</DialogDescription>
+          </div>
           <div className="trace-toolbar-actions">
             <div
               className="trace-segments"
@@ -194,194 +196,198 @@ function MessageTrace({
               Done
             </Button>
           </div>
-        </DialogHeader>
-        <ScrollArea
-          className="trace-browser-scroll"
-          viewportProps={{
-            "aria-label": "Trace browser",
-            className: "trace-browser",
-            role: "region",
-          }}
-        >
-          <aside className="trace-recent" aria-label="Recent traces">
-            <div className="trace-list-filters">
-              <h3>
-                Recent traces <span>{recent.data?.total ?? ""}</span>
-              </h3>
-              <label className="sr-only" htmlFor="trace-scope">
-                Trace scope
-              </label>
-              <Select
-                items={[
-                  {
-                    value: "conversation",
-                    label: "This conversation (desktop)",
-                  },
-                  { value: "all", label: "All traces" },
-                ]}
-                value={scope}
-                onValueChange={(value) => {
-                  if (value != null) {
-                    setScope(value);
-                    setOffset(0);
-                  }
-                }}
-              >
-                <SelectTrigger size="sm" id="trace-scope" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent align="start" alignItemWithTrigger={false}>
-                  <SelectGroup>
-                    {[
-                      {
-                        value: "conversation",
-                        label: "This conversation (desktop)",
-                      },
-                      { value: "all", label: "All traces" },
-                    ].map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <div className="trace-filter-pair">
-                <Select
-                  items={[
-                    { value: "", label: "Any status" },
-                    { value: "error", label: "Errors" },
-                    { value: "running", label: "Running" },
-                    { value: "ok", label: "OK" },
-                  ]}
-                  value={status}
-                  onValueChange={(value) => {
-                    setStatus(value ?? "");
-                    setOffset(0);
-                  }}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    aria-label="Trace status"
-                    className="min-w-0 flex-1"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent align="start" alignItemWithTrigger={false}>
-                    <SelectGroup>
-                      {[
-                        { value: "", label: "Any status" },
-                        { value: "error", label: "Errors" },
-                        { value: "running", label: "Running" },
-                        { value: "ok", label: "OK" },
-                      ].map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <Select
-                  items={[
-                    { value: "", label: "Any time" },
-                    { value: "1", label: "24 hours" },
-                    { value: "7", label: "7 days" },
-                  ]}
-                  value={time}
-                  onValueChange={(value) => {
-                    setTime(value ?? "");
-                    setOffset(0);
-                  }}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    aria-label="Trace time"
-                    className="min-w-0 flex-1"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent align="start" alignItemWithTrigger={false}>
-                    <SelectGroup>
-                      {[
-                        { value: "", label: "Any time" },
-                        { value: "1", label: "24 hours" },
-                        { value: "7", label: "7 days" },
-                      ].map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <ScrollArea
-              className="trace-history-scroll"
-              viewportProps={{
-                "aria-label": "Trace history results",
-                className: "trace-history-list",
-                role: "region",
-              }}
-            >
-              <AsyncContent
-                pending={recent.isPending}
-                error={recent.error}
-                retry={recent.refetch}
-              >
-                {recent.data?.items.map((item) => (
-                  <TraceHistoryRow
-                    key={item.traceId}
-                    item={item}
-                    pressed={currentTraceId === item.traceId}
-                    onSelect={() => setTraceId(item.traceId)}
-                  />
-                ))}
-                {recent.data?.items.length === 0 && (
-                  <p className="trace-empty">No traces match</p>
-                )}
-              </AsyncContent>
-            </ScrollArea>
-            {recent.data && recent.data.total > 50 && (
-              <div className="trace-pagination">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={offset === 0}
-                  onClick={() => setOffset(Math.max(0, offset - 50))}
-                >
-                  Previous
-                </Button>
-                <span>
-                  {offset + 1}–{Math.min(offset + 50, recent.data.total)}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={offset + 50 >= recent.data.total}
-                  onClick={() => setOffset(offset + 50)}
-                >
-                  Next
-                </Button>
-              </div>
-            )}
-          </aside>
-          <AsyncContent
-            pending={query.isPending}
-            error={query.error}
-            retry={query.refetch}
+        </div>
+        <div className="trace-browser-scroll">
+          <ScrollArea
+            className="size-full"
+            viewportProps={{
+              "aria-label": "Trace browser",
+              className: "trace-browser",
+              role: "region",
+            }}
           >
-            {trace && (
-              <TraceView
-                key={currentTraceId}
-                trace={trace}
-                filter={filter}
-                onFilterChange={setFilter}
-              />
-            )}
-          </AsyncContent>
-        </ScrollArea>
+            <aside className="trace-recent" aria-label="Recent traces">
+              <div className="trace-list-filters">
+                <h3>
+                  Recent traces <span>{recent.data?.total ?? ""}</span>
+                </h3>
+                <label className="sr-only" htmlFor="trace-scope">
+                  Trace scope
+                </label>
+                <Select
+                  items={[
+                    {
+                      value: "conversation",
+                      label: "This conversation (desktop)",
+                    },
+                    { value: "all", label: "All traces" },
+                  ]}
+                  value={scope}
+                  onValueChange={(value) => {
+                    if (value != null) {
+                      setScope(value);
+                      setOffset(0);
+                    }
+                  }}
+                >
+                  <SelectTrigger size="sm" id="trace-scope" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="start" alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {[
+                        {
+                          value: "conversation",
+                          label: "This conversation (desktop)",
+                        },
+                        { value: "all", label: "All traces" },
+                      ].map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <div className="trace-filter-pair">
+                  <Select
+                    items={[
+                      { value: "", label: "Any status" },
+                      { value: "error", label: "Errors" },
+                      { value: "running", label: "Running" },
+                      { value: "ok", label: "OK" },
+                    ]}
+                    value={status}
+                    onValueChange={(value) => {
+                      setStatus(value ?? "");
+                      setOffset(0);
+                    }}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label="Trace status"
+                      className="min-w-0 flex-1"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent align="start" alignItemWithTrigger={false}>
+                      <SelectGroup>
+                        {[
+                          { value: "", label: "Any status" },
+                          { value: "error", label: "Errors" },
+                          { value: "running", label: "Running" },
+                          { value: "ok", label: "OK" },
+                        ].map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    items={[
+                      { value: "", label: "Any time" },
+                      { value: "1", label: "24 hours" },
+                      { value: "7", label: "7 days" },
+                    ]}
+                    value={time}
+                    onValueChange={(value) => {
+                      setTime(value ?? "");
+                      setOffset(0);
+                    }}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label="Trace time"
+                      className="min-w-0 flex-1"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent align="start" alignItemWithTrigger={false}>
+                      <SelectGroup>
+                        {[
+                          { value: "", label: "Any time" },
+                          { value: "1", label: "24 hours" },
+                          { value: "7", label: "7 days" },
+                        ].map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="trace-history-scroll">
+                <ScrollArea
+                  className="size-full"
+                  viewportProps={{
+                    "aria-label": "Trace history results",
+                    className: "trace-history-list",
+                    role: "region",
+                  }}
+                >
+                  <AsyncContent
+                    pending={recent.isPending}
+                    error={recent.error}
+                    retry={recent.refetch}
+                  >
+                    {recent.data?.items.map((item) => (
+                      <TraceHistoryRow
+                        key={item.traceId}
+                        item={item}
+                        pressed={currentTraceId === item.traceId}
+                        onSelect={() => setTraceId(item.traceId)}
+                      />
+                    ))}
+                    {recent.data?.items.length === 0 && (
+                      <p className="trace-empty">No traces match</p>
+                    )}
+                  </AsyncContent>
+                </ScrollArea>
+              </div>
+              {recent.data && recent.data.total > 50 && (
+                <div className="trace-pagination">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={offset === 0}
+                    onClick={() => setOffset(Math.max(0, offset - 50))}
+                  >
+                    Previous
+                  </Button>
+                  <span>
+                    {offset + 1}–{Math.min(offset + 50, recent.data.total)}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={offset + 50 >= recent.data.total}
+                    onClick={() => setOffset(offset + 50)}
+                  >
+                    Next
+                  </Button>
+                </div>
+              )}
+            </aside>
+            <AsyncContent
+              pending={query.isPending}
+              error={query.error}
+              retry={query.refetch}
+            >
+              {trace && (
+                <TraceView
+                  key={currentTraceId}
+                  trace={trace}
+                  filter={filter}
+                  onFilterChange={setFilter}
+                />
+              )}
+            </AsyncContent>
+          </ScrollArea>
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -498,136 +504,142 @@ export function TraceView({
             )}
           </div>
         )}
-        <ScrollArea
-          className="trace-tree-scroll"
-          viewportProps={{
-            "aria-label": "Trace spans",
-            className: "trace-tree",
-            role: "region",
-          }}
-        >
-          {rows.map(({ span, depth, children }) => {
-            const left = Math.max(
-              0,
-              Math.min(
-                100,
-                ((Date.parse(span.startedAt) - started) / extent) * 100,
-              ),
-            );
-            const width = Math.max(
-              0.8,
-              Math.min(
-                100 - left,
-                span.durationMs == null
-                  ? 100 - left
-                  : (span.durationMs / extent) * 100,
-              ),
-            );
-            return (
-              <div
-                className={cn(
-                  "trace-span-row",
-                  failurePath.has(span.spanId) && "failure-path",
-                  span.status === "running" && "running",
-                )}
-                key={span.spanId}
-                style={{
-                  paddingLeft: `${Math.min(depth, 12) * 16 + 6}px`,
-                }}
-              >
-                <span className="trace-collapse">
-                  {children && (
-                    <button
-                      type="button"
-                      aria-label={`${collapsed.has(span.spanId) ? "Expand" : "Collapse"} ${span.name}`}
-                      aria-expanded={!collapsed.has(span.spanId)}
-                      onClick={() =>
-                        setCollapsed((previous) => {
-                          const next = new Set(previous);
-                          if (next.has(span.spanId)) next.delete(span.spanId);
-                          else next.add(span.spanId);
-                          return next;
-                        })
-                      }
-                    >
-                      <QuietIcon
-                        name="chevD"
-                        style={{
-                          transform: collapsed.has(span.spanId)
-                            ? "rotate(-90deg)"
-                            : undefined,
-                        }}
-                      />
-                    </button>
+        <div className="trace-tree-scroll">
+          <ScrollArea
+            className="size-full"
+            viewportProps={{
+              "aria-label": "Trace spans",
+              className: "trace-tree",
+              role: "region",
+            }}
+          >
+            {rows.map(({ span, depth, children }) => {
+              const left = Math.max(
+                0,
+                Math.min(
+                  100,
+                  ((Date.parse(span.startedAt) - started) / extent) * 100,
+                ),
+              );
+              const width = Math.max(
+                0.8,
+                Math.min(
+                  100 - left,
+                  span.durationMs == null
+                    ? 100 - left
+                    : (span.durationMs / extent) * 100,
+                ),
+              );
+              return (
+                <div
+                  className={cn(
+                    "trace-span-row",
+                    failurePath.has(span.spanId) && "failure-path",
+                    span.status === "running" && "running",
                   )}
-                </span>
-                <button
-                  type="button"
-                  ref={
-                    selected?.spanId === span.spanId ? selectedRef : undefined
-                  }
-                  className="trace-span-select"
-                  aria-pressed={selected?.spanId === span.spanId}
-                  onClick={() => select(span.spanId)}
-                  title={span.name}
+                  key={span.spanId}
+                  style={{
+                    paddingLeft: `${Math.min(depth, 12) * 16 + 6}px`,
+                  }}
                 >
-                  <QuietIcon
-                    name={
-                      span.kind === "llm_call"
-                        ? "chip"
-                        : span.kind === "tool_call"
-                          ? "settings"
-                          : "trace"
+                  <span className="trace-collapse">
+                    {children && (
+                      <button
+                        type="button"
+                        aria-label={`${collapsed.has(span.spanId) ? "Expand" : "Collapse"} ${span.name}`}
+                        aria-expanded={!collapsed.has(span.spanId)}
+                        onClick={() =>
+                          setCollapsed((previous) => {
+                            const next = new Set(previous);
+                            if (next.has(span.spanId)) next.delete(span.spanId);
+                            else next.add(span.spanId);
+                            return next;
+                          })
+                        }
+                      >
+                        <QuietIcon
+                          name="chevD"
+                          style={{
+                            transform: collapsed.has(span.spanId)
+                              ? "rotate(-90deg)"
+                              : undefined,
+                          }}
+                        />
+                      </button>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    ref={
+                      selected?.spanId === span.spanId ? selectedRef : undefined
                     }
-                  />
-                  <span className="trace-span-name">{span.name}</span>
-                  {failure?.spanId === span.spanId && (
-                    <span className="trace-root-cause">root cause</span>
-                  )}
-                  {span.failureClass ? (
-                    <TraceStatus status="error" label={span.failureClass} />
-                  ) : span.status === "running" ? (
-                    <TraceStatus status={span.status} />
-                  ) : null}
-                  <span className="trace-span-tokens">
-                    {span.promptTokens != null
-                      ? `${span.promptTokens.toLocaleString()} / ${span.completionTokens?.toLocaleString() ?? "—"}`
-                      : ""}
-                  </span>
-                  <span
-                    className="trace-waterfall"
-                    aria-label={`Timing: ${span.durationMs == null ? (span.status === "running" ? "running" : "unavailable") : duration(span.durationMs)}`}
+                    className="trace-span-select"
+                    aria-pressed={selected?.spanId === span.spanId}
+                    onClick={() => select(span.spanId)}
+                    title={span.name}
                   >
-                    <i style={{ left: `${left}%`, width: `${width}%` }} />
-                  </span>
-                  <span className="trace-duration">
-                    {span.durationMs == null ? "—" : duration(span.durationMs)}
-                  </span>
-                </button>
-              </div>
-            );
-          })}
-          {rows.length === 0 && (
-            <p className="trace-empty">
-              No spans match. Try another span filter.
-            </p>
-          )}
-        </ScrollArea>
+                    <QuietIcon
+                      name={
+                        span.kind === "llm_call"
+                          ? "chip"
+                          : span.kind === "tool_call"
+                            ? "settings"
+                            : "trace"
+                      }
+                    />
+                    <span className="trace-span-name">{span.name}</span>
+                    {failure?.spanId === span.spanId && (
+                      <span className="trace-root-cause">root cause</span>
+                    )}
+                    {span.failureClass ? (
+                      <TraceStatus status="error" label={span.failureClass} />
+                    ) : span.status === "running" ? (
+                      <TraceStatus status={span.status} />
+                    ) : null}
+                    <span className="trace-span-tokens">
+                      {span.promptTokens != null
+                        ? `${span.promptTokens.toLocaleString()} / ${span.completionTokens?.toLocaleString() ?? "—"}`
+                        : ""}
+                    </span>
+                    <span
+                      className="trace-waterfall"
+                      aria-label={`Timing: ${span.durationMs == null ? (span.status === "running" ? "running" : "unavailable") : duration(span.durationMs)}`}
+                    >
+                      <i style={{ left: `${left}%`, width: `${width}%` }} />
+                    </span>
+                    <span className="trace-duration">
+                      {span.durationMs == null
+                        ? "—"
+                        : duration(span.durationMs)}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+            {rows.length === 0 && (
+              <p className="trace-empty">
+                No spans match. Try another span filter.
+              </p>
+            )}
+          </ScrollArea>
+        </div>
       </div>
       {selected && (
-        <ScrollArea
-          className="trace-details-scroll"
-          viewportProps={{
-            "aria-label": "Span details",
-            className: "trace-details",
-            role: "region",
-          }}
-        >
-          <SpanDetails
-            span={selected}
-            rootCause={selected.spanId === failure?.spanId}
-          />
-        </ScrollArea>
+        <div className="trace-details-scroll">
+          <ScrollArea
+            className="size-full"
+            viewportProps={{
+              "aria-label": "Span details",
+              className: "trace-details",
+              role: "region",
+            }}
+          >
+            <SpanDetails
+              span={selected}
+              rootCause={selected.spanId === failure?.spanId}
+            />
+          </ScrollArea>
+        </div>
       )}
     </>
   );

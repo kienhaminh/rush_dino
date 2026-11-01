@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/command";
 import { useState } from "react";
 import { QuietIcon } from "@/components/QuietIcon";
+import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorNotice } from "../../components/AsyncContent";
 import type { AvailableModel, ProviderProfile } from "../settings/api";
@@ -62,10 +63,7 @@ export function ModelPicker({
     !!typed &&
     !models.some((option) => option.id === typed);
   return (
-    <Command
-      className="model-picker rounded-none! bg-transparent p-0"
-      defaultValue={model === null ? undefined : `model ${model}`}
-    >
+    <Command defaultValue={model === null ? undefined : `model ${model}`}>
       <CommandInput
         placeholder={
           takesTypedModels(activeProfile)
@@ -121,16 +119,19 @@ export function ModelPicker({
               <span className="truncate" title={option.id}>
                 {option.name || option.id}
               </span>
-              {option.is_free && <span className="model-picker-tag">Free</span>}
+              {option.is_free && <Badge variant="secondary">Free</Badge>}
             </CommandItem>
           ))}
           {loading && (
-            <div role="status" className="model-picker-status">
+            <div
+              role="status"
+              className="flex items-center gap-2 p-3 text-muted-foreground"
+            >
               <Spinner /> Loading models…
             </div>
           )}
           {!!error && (
-            <div className="model-picker-status">
+            <div className="flex items-center gap-2 p-3 text-muted-foreground">
               <ErrorNotice error={error} />
             </div>
           )}
@@ -143,11 +144,7 @@ export function ModelPicker({
         </CommandGroup>
         <CommandSeparator />
         <CommandGroup>
-          <CommandItem
-            value="manage providers"
-            className="model-picker-manage"
-            onSelect={onManage}
-          >
+          <CommandItem value="manage providers" onSelect={onManage}>
             <QuietIcon name="settings" />
             Manage providers…
           </CommandItem>

@@ -12,11 +12,22 @@ function Accordion({ className, ...props }: AccordionPrimitive.Root.Props) {
   );
 }
 
-function AccordionItem({ className, ...props }: AccordionPrimitive.Item.Props) {
+function AccordionItem({
+  className,
+  variant = "default",
+  ...props
+}: AccordionPrimitive.Item.Props & {
+  variant?: "default" | "card";
+}) {
   return (
     <AccordionPrimitive.Item
       data-slot="accordion-item"
-      className={cn("not-last:border-b", className)}
+      data-variant={variant}
+      className={cn(
+        "group/accordion-item not-last:border-b",
+        variant === "card" && "overflow-hidden rounded-lg border bg-card",
+        className,
+      )}
       {...props}
     />
   );
@@ -32,7 +43,7 @@ function AccordionTrigger({
       <AccordionPrimitive.Trigger
         data-slot="accordion-trigger"
         className={cn(
-          "group/accordion-trigger relative flex flex-1 items-start justify-between rounded-lg border border-transparent py-2.5 text-left text-sm font-medium transition-all outline-none hover:underline focus-visible:border-ring focus-visible:ring-[1.5px] focus-visible:ring-ring/65 focus-visible:after:border-ring aria-disabled:pointer-events-none aria-disabled:opacity-50 **:data-[slot=accordion-trigger-icon]:ml-auto **:data-[slot=accordion-trigger-icon]:size-4 **:data-[slot=accordion-trigger-icon]:text-muted-foreground",
+          "group/accordion-trigger relative flex flex-1 items-start justify-between rounded-lg border border-transparent py-2.5 text-left text-sm font-medium transition-all outline-none hover:underline focus-visible:border-ring focus-visible:ring-[1.5px] focus-visible:ring-ring/65 focus-visible:after:border-ring aria-disabled:pointer-events-none aria-disabled:opacity-50 **:data-[slot=accordion-trigger-icon]:ml-auto **:data-[slot=accordion-trigger-icon]:size-4 **:data-[slot=accordion-trigger-icon]:text-muted-foreground group-data-[variant=card]/accordion-item:items-center group-data-[variant=card]/accordion-item:gap-1.5 group-data-[variant=card]/accordion-item:px-2.5 group-data-[variant=card]/accordion-item:py-[9px] group-data-[variant=card]/accordion-item:text-xs group-data-[variant=card]/accordion-item:hover:no-underline **:data-[slot=accordion-trigger-summary]:ml-auto **:data-[slot=accordion-trigger-summary]:text-[11px] **:data-[slot=accordion-trigger-summary]:font-normal **:data-[slot=accordion-trigger-summary]:text-muted-foreground **:data-[slot=accordion-trigger-summary]:whitespace-nowrap group-data-[variant=card]/accordion-item:**:data-[slot=accordion-trigger-icon]:size-3 group-data-[variant=card]/accordion-item:**:data-[slot=accordion-trigger-icon]:text-muted-foreground",
           className,
         )}
         {...props}
@@ -64,7 +75,7 @@ function AccordionContent({
     >
       <div
         className={cn(
-          "h-(--accordion-panel-height) pt-0 pb-2.5 data-ending-style:h-0 data-starting-style:h-0 [&_a]:underline [&_a]:underline-offset-3 [&_a]:hover:text-foreground [&_p:not(:last-child)]:mb-4",
+          "h-(--accordion-panel-height) pt-0 pb-2.5 data-ending-style:h-0 data-starting-style:h-0 [&_a]:underline [&_a]:underline-offset-3 [&_a]:hover:text-foreground [&_p:not(:last-child)]:mb-4 group-data-[variant=card]/accordion-item:px-2.5 group-data-[variant=card]/accordion-item:pb-2.5",
           className,
         )}
       >

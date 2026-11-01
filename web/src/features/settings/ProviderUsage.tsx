@@ -82,11 +82,7 @@ export function ProviderUsage({
           {windows.map((window) => {
             const remaining = remainingPercent(window);
             return (
-              <div
-                className="settings-provider-usage-window"
-                key={window.id}
-                data-low={remaining <= 10 || undefined}
-              >
+              <div className="settings-provider-usage-window" key={window.id}>
                 {!single && (
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <span>{window.label}</span>
@@ -95,6 +91,7 @@ export function ProviderUsage({
                 )}
                 <Progress
                   value={remaining}
+                  tone={remaining <= 10 ? "attention" : "default"}
                   aria-label={`${profileName} ${window.label} remaining`}
                 />
                 {window.resetsAt && (

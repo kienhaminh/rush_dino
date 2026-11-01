@@ -79,6 +79,7 @@ export function MetricsCache({
           >
             <SelectTrigger
               size="sm"
+              variant="secondary"
               aria-label="Prompt cache conversation"
               className="max-w-full"
             >

@@ -64,139 +64,144 @@ export function MetricsPage() {
   const refresh = () =>
     void client.invalidateQueries({ queryKey: ["metrics"] });
   return (
-    <Tabs
-      value={tab}
-      onValueChange={(v) => setFilter("tab", String(v))}
-      className="metrics-page min-h-0 flex-1 gap-0"
-      aria-label="Metrics"
-    >
-      <div className="metrics-bar">
-        <TabsList aria-label="Metrics views">
-          {tabs.map((t) => (
-            <TabsTrigger value={t.toLowerCase()} key={t}>
-              {t}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <div className="metrics-bar-actions">
-          {tab === "epochs" ? (
-            <span className="metrics-muted">All history</span>
-          ) : (
-            <ToggleGroup
-              multiple={false}
-              value={[range]}
-              onValueChange={(v) => {
-                if (v[0]) setFilter("range", v[0]);
-              }}
-              size="sm"
-              variant="segmented"
-              spacing={0.5}
-              aria-label="Metrics time range"
-            >
-              {["24h", "7d", "30d"].map((r) => (
-                <ToggleGroupItem value={r} key={r} aria-label={`Last ${r}`}>
-                  {r}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          )}
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Refresh metrics"
-            aria-busy={fetching}
-            onClick={refresh}
-          >
-            <QuietIcon
-              name="refresh"
-              className={fetching ? "animate-spin" : undefined}
-            />
-          </Button>
-        </div>
-      </div>
-      <ScrollArea
-        className="min-h-0 flex-1 overflow-hidden"
-        viewportProps={{
-          ref: content,
-          role: "region",
-          "aria-label": "Metrics content",
-          tabIndex: 0,
-        }}
+    <div className="metrics-page flex min-h-0 flex-1 flex-col">
+      <Tabs
+        value={tab}
+        onValueChange={(v) => setFilter("tab", String(v))}
+        spacing="none"
+        className="min-h-0 flex-1"
+        aria-label="Metrics"
       >
-        <div className="metrics-body">
-          {tab !== "epochs" && q.isPending && <MetricsSkeleton view={tab} />}
-          {tab !== "epochs" && q.isError && (
-            <div role="alert">
-              <h2>Unable to load metrics</h2>
-              <p className="metrics-muted">{messageOf(q.error)}</p>
-              <Button
-                variant="outline"
+        <div className="metrics-bar">
+          <div className="metrics-tabs">
+            <TabsList aria-label="Metrics views" wrap>
+              {tabs.map((t) => (
+                <TabsTrigger value={t.toLowerCase()} key={t}>
+                  {t}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+          <div className="metrics-bar-actions">
+            {tab === "epochs" ? (
+              <span className="metrics-muted">All history</span>
+            ) : (
+              <ToggleGroup
+                multiple={false}
+                value={[range]}
+                onValueChange={(v) => {
+                  if (v[0]) setFilter("range", v[0]);
+                }}
                 size="sm"
-                onClick={() => void q.refetch()}
+                variant="segmented"
+                spacing={0.5}
+                aria-label="Metrics time range"
               >
-                Try again
-              </Button>
-            </div>
-          )}
-          {q.data && !q.isError && (
-            <>
-              <p className="sr-only">
-                {tab !== "epochs" && (
-                  <>Metrics since {new Date(q.data.since).toLocaleString()}</>
-                )}
-              </p>
-              <TabsContent value="overview" keepMounted>
-                <ChartVisibility visible={tab === "overview"}>
-                  <MetricsOverview data={q.data} />
-                </ChartVisibility>
-              </TabsContent>
-              <TabsContent value="tools" keepMounted>
-                <ChartVisibility visible={tab === "tools"}>
-                  <MetricsTools
-                    data={q.data}
-                    range={range}
-                    active={tab === "tools" && !q.isPlaceholderData}
-                  />
-                </ChartVisibility>
-              </TabsContent>
-              <TabsContent value="cache" keepMounted>
-                <ChartVisibility visible={tab === "cache"}>
-                  <MetricsCache
-                    range={range}
-                    active={tab === "cache" && !q.isPlaceholderData}
-                  />
-                </ChartVisibility>
-              </TabsContent>
-              <TabsContent value="breakdown" keepMounted>
-                <ChartVisibility visible={tab === "breakdown"}>
-                  <BreakdownPanel
+                {["24h", "7d", "30d"].map((r) => (
+                  <ToggleGroupItem value={r} key={r} aria-label={`Last ${r}`}>
+                    {r}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            )}
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Refresh metrics"
+              aria-busy={fetching}
+              onClick={refresh}
+            >
+              <QuietIcon
+                name="refresh"
+                className={fetching ? "animate-spin" : undefined}
+              />
+            </Button>
+          </div>
+        </div>
+        <ScrollArea
+          className="min-h-0 flex-1 overflow-hidden"
+          viewportProps={{
+            ref: content,
+            role: "region",
+            "aria-label": "Metrics content",
+            tabIndex: 0,
+          }}
+        >
+          <div className="metrics-body">
+            {tab !== "epochs" && q.isPending && <MetricsSkeleton view={tab} />}
+            {tab !== "epochs" && q.isError && (
+              <div role="alert">
+                <h2>Unable to load metrics</h2>
+                <p className="metrics-muted">{messageOf(q.error)}</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void q.refetch()}
+                >
+                  Try again
+                </Button>
+              </div>
+            )}
+            {q.data && !q.isError && (
+              <>
+                <p className="sr-only">
+                  {tab !== "epochs" && (
+                    <>Metrics since {new Date(q.data.since).toLocaleString()}</>
+                  )}
+                </p>
+                <TabsContent value="overview" keepMounted>
+                  <ChartVisibility visible={tab === "overview"}>
+                    <MetricsOverview data={q.data} />
+                  </ChartVisibility>
+                </TabsContent>
+                <TabsContent value="tools" keepMounted>
+                  <ChartVisibility visible={tab === "tools"}>
+                    <MetricsTools
+                      data={q.data}
+                      range={range}
+                      active={tab === "tools" && !q.isPlaceholderData}
+                    />
+                  </ChartVisibility>
+                </TabsContent>
+                <TabsContent value="cache" keepMounted>
+                  <ChartVisibility visible={tab === "cache"}>
+                    <MetricsCache
+                      range={range}
+                      active={tab === "cache" && !q.isPlaceholderData}
+                    />
+                  </ChartVisibility>
+                </TabsContent>
+                <TabsContent value="breakdown" keepMounted>
+                  <ChartVisibility visible={tab === "breakdown"}>
+                    <BreakdownPanel
+                      from={q.data.since}
+                      range={range}
+                      active={tab === "breakdown" && !q.isPlaceholderData}
+                    />
+                  </ChartVisibility>
+                </TabsContent>
+                <TabsContent value="compare" keepMounted>
+                  <ComparePanel
                     from={q.data.since}
                     range={range}
-                    active={tab === "breakdown" && !q.isPlaceholderData}
+                    active={tab === "compare" && !q.isPlaceholderData}
                   />
-                </ChartVisibility>
-              </TabsContent>
-              <TabsContent value="compare" keepMounted>
-                <ComparePanel
-                  from={q.data.since}
-                  range={range}
-                  active={tab === "compare" && !q.isPlaceholderData}
-                />
-              </TabsContent>
-              <TabsContent value="bottlenecks" keepMounted>
-                <BottlenecksPanel
-                  from={q.data.since}
-                  range={range}
-                  active={tab === "bottlenecks" && !q.isPlaceholderData}
-                />
-              </TabsContent>
-            </>
-          )}
-          <TabsContent value="epochs" keepMounted>
-            <MetricsEpochs active={tab === "epochs"} />
-          </TabsContent>
-        </div>
-      </ScrollArea>
-    </Tabs>
+                </TabsContent>
+                <TabsContent value="bottlenecks" keepMounted>
+                  <BottlenecksPanel
+                    from={q.data.since}
+                    range={range}
+                    active={tab === "bottlenecks" && !q.isPlaceholderData}
+                  />
+                </TabsContent>
+              </>
+            )}
+            <TabsContent value="epochs" keepMounted>
+              <MetricsEpochs active={tab === "epochs"} />
+            </TabsContent>
+          </div>
+        </ScrollArea>
+      </Tabs>
+    </div>
   );
 }

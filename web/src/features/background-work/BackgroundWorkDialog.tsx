@@ -114,22 +114,26 @@ export function BackgroundWorkDialog({ onClose }: { onClose: () => void }) {
         if (!open) onClose();
       }}
     >
-      <DialogContent className="background-work-dialog" showCloseButton={false}>
-        <DialogHeader className="background-work-heading">
-          <div className="flex min-w-0 items-start gap-3">
-            <ListTodo
-              aria-hidden="true"
-              className="mt-0.5 size-5 shrink-0 text-primary"
-            />
-            <div className="min-w-0">
-              <DialogTitle className="truncate text-base">
-                Background work
-              </DialogTitle>
-              <DialogDescription className="mt-1">
-                Project actions and delegated work
-              </DialogDescription>
+      <DialogContent size="wide" layout="panel" showCloseButton={false}>
+        <div className="flex flex-none items-start justify-between gap-4 px-6 pt-6 pb-5 max-sm:px-4 max-sm:pt-5 max-sm:pb-4">
+          <DialogHeader>
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex min-w-0 items-start gap-3">
+                <ListTodo
+                  aria-hidden="true"
+                  className="mt-0.5 size-5 shrink-0 text-primary"
+                />
+                <div className="min-w-0">
+                  <DialogTitle>
+                    <span className="truncate">Background work</span>
+                  </DialogTitle>
+                  <DialogDescription>
+                    Project actions and delegated work
+                  </DialogDescription>
+                </div>
+              </div>
             </div>
-          </div>
+          </DialogHeader>
           <div className="flex shrink-0 items-center gap-1">
             <Button
               aria-label="Refresh background work"
@@ -156,7 +160,7 @@ export function BackgroundWorkDialog({ onClose }: { onClose: () => void }) {
               Close
             </Button>
           </div>
-        </DialogHeader>
+        </div>
 
         <div className="background-work-toolbar flex items-center justify-between gap-3">
           <ToggleGroup
@@ -165,22 +169,18 @@ export function BackgroundWorkDialog({ onClose }: { onClose: () => void }) {
             multiple={false}
             onValueChange={(value) => setFilter((value[0] as Filter) ?? "all")}
             value={[filter]}
-            variant="outline"
+            variant="segmented"
             size="sm"
             spacing={1}
           >
             {filters.map((item) => (
               <ToggleGroupItem
                 aria-label={`${item.label}: ${counts[item.value]}`}
-                className="gap-1.5 aria-pressed:border-primary/40 aria-pressed:bg-primary/10 aria-pressed:text-primary"
                 key={item.value}
                 value={item.value}
               >
                 {item.label}
-                <Badge
-                  className="h-4 min-w-4 justify-center px-1 text-[10px] leading-none"
-                  variant="secondary"
-                >
+                <Badge className="shrink-0" variant="secondary">
                   {counts[item.value]}
                 </Badge>
               </ToggleGroupItem>
@@ -188,89 +188,93 @@ export function BackgroundWorkDialog({ onClose }: { onClose: () => void }) {
           </ToggleGroup>
         </div>
 
-        <ScrollArea className="background-work-list">
-          <div className="background-work-list-inner min-h-full">
-            {query.isError && (
-              <QueryError
-                error={query.error}
-                hasData={Boolean(query.data)}
-                onRetry={() => void query.refetch()}
-              />
-            )}
+        <div className="background-work-list">
+          <ScrollArea className="h-full">
+            <div className="background-work-list-inner min-h-full">
+              {query.isError && (
+                <QueryError
+                  error={query.error}
+                  hasData={Boolean(query.data)}
+                  onRetry={() => void query.refetch()}
+                />
+              )}
 
-            {!query.data && query.isPending ? (
-              <div
-                className="flex min-h-64 flex-col items-center justify-center gap-2 text-sm text-muted-foreground"
-                role="status"
-              >
-                <Spinner aria-hidden="true" className="size-5 text-primary" />
-                Loading background work…
-              </div>
-            ) : !query.data && query.isError ? (
-              <Empty className="min-h-64 border-0">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <AlertCircle aria-hidden="true" />
-                  </EmptyMedia>
-                  <EmptyTitle>Background work could not load</EmptyTitle>
-                  <EmptyDescription>
-                    Check the connection and try again.
-                  </EmptyDescription>
-                </EmptyHeader>
-                <Button
-                  onClick={() => void query.refetch()}
-                  type="button"
-                  variant="outline"
-                >
-                  Retry
-                </Button>
-              </Empty>
-            ) : items.length === 0 ? (
-              <Empty className="min-h-64 border-0">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <ListTodo aria-hidden="true" />
-                  </EmptyMedia>
-                  <EmptyTitle>No background work yet</EmptyTitle>
-                  <EmptyDescription>
-                    Project actions and delegated work will appear here.
-                  </EmptyDescription>
-                </EmptyHeader>
-              </Empty>
-            ) : (
-              <>
-                {visibleRuns.length === 0 ? (
-                  <Empty className="min-h-64 border-0">
-                    <EmptyHeader>
-                      <EmptyMedia variant="icon">
-                        <ListTodo aria-hidden="true" />
-                      </EmptyMedia>
-                      <EmptyTitle>No matching background work</EmptyTitle>
-                      <EmptyDescription>
-                        There are no runs in this filter right now.
-                      </EmptyDescription>
-                    </EmptyHeader>
-                    <Button
-                      onClick={() => setFilter("all")}
-                      type="button"
-                      variant="outline"
-                    >
-                      Clear filter
-                    </Button>
-                  </Empty>
-                ) : null}
+              {!query.data && query.isPending ? (
                 <div
-                  aria-hidden={visibleRuns.length === 0 || undefined}
-                  className={visibleRuns.length === 0 ? "hidden" : undefined}
+                  className="flex min-h-64 flex-col items-center justify-center gap-2 text-sm text-muted-foreground"
+                  role="status"
                 >
-                  <RunList allRuns={items} runs={visibleRuns} />
+                  <span className="text-primary">
+                    <Spinner aria-hidden="true" className="size-5" />
+                  </span>
+                  Loading background work…
                 </div>
-              </>
-            )}
-          </div>
-        </ScrollArea>
+              ) : !query.data && query.isError ? (
+                <Empty className="min-h-64" variant="plain">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <AlertCircle aria-hidden="true" />
+                    </EmptyMedia>
+                    <EmptyTitle>Background work could not load</EmptyTitle>
+                    <EmptyDescription>
+                      Check the connection and try again.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  <Button
+                    onClick={() => void query.refetch()}
+                    type="button"
+                    variant="outline"
+                  >
+                    Retry
+                  </Button>
+                </Empty>
+              ) : items.length === 0 ? (
+                <Empty className="min-h-64" variant="plain">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <ListTodo aria-hidden="true" />
+                    </EmptyMedia>
+                    <EmptyTitle>No background work yet</EmptyTitle>
+                    <EmptyDescription>
+                      Project actions and delegated work will appear here.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              ) : (
+                <>
+                  {visibleRuns.length === 0 ? (
+                    <Empty className="min-h-64" variant="plain">
+                      <EmptyHeader>
+                        <EmptyMedia variant="icon">
+                          <ListTodo aria-hidden="true" />
+                        </EmptyMedia>
+                        <EmptyTitle>No matching background work</EmptyTitle>
+                        <EmptyDescription>
+                          There are no runs in this filter right now.
+                        </EmptyDescription>
+                      </EmptyHeader>
+                      <Button
+                        onClick={() => setFilter("all")}
+                        type="button"
+                        variant="outline"
+                      >
+                        Clear filter
+                      </Button>
+                    </Empty>
+                  ) : null}
+                  <div
+                    aria-hidden={visibleRuns.length === 0 || undefined}
+                    className={visibleRuns.length === 0 ? "hidden" : undefined}
+                  >
+                    <RunList allRuns={items} runs={visibleRuns} />
+                  </div>
+                </>
+              )}
+            </div>
+          </ScrollArea>
+        </div>
 
-        <DialogFooter className="background-work-footer mx-0 mb-0 rounded-none">
+        <DialogFooter className="mx-0 mb-0">
           <p className="text-xs text-muted-foreground">
             Updates every 5 seconds
             {items.length >= 100 ? " · Showing the latest 100 runs" : ""}
@@ -319,7 +323,6 @@ function RunList({
 
   return (
     <Accordion
-      className="background-work-runs"
       multiple={false}
       onValueChange={setExpandedRuns}
       value={expandedRuns}
@@ -343,12 +346,8 @@ function RunRow({
   const updated = formatTimestamp(run.updatedAt);
 
   return (
-    <AccordionItem
-      className="background-work-run"
-      data-state={run.state}
-      value={run.id}
-    >
-      <AccordionTrigger className="background-work-run-trigger rounded-none hover:no-underline">
+    <AccordionItem data-state={run.state} value={run.id}>
+      <AccordionTrigger className="items-center">
         <span
           aria-hidden="true"
           className="background-work-state"
@@ -362,7 +361,7 @@ function RunRow({
               {run.title.trim() || "Untitled background task"}
             </span>
             <Badge
-              className="background-work-status shrink-0"
+              className="shrink-0"
               data-state={run.state}
               variant={
                 run.state === "failed" || run.state === "blocked"
@@ -384,79 +383,83 @@ function RunRow({
           </span>
         </span>
       </AccordionTrigger>
-      <AccordionContent className="background-work-details">
-        <RunStatus run={run} />
-        {run.error ? (
-          <Alert className="background-work-error" variant="destructive">
-            <AlertCircle aria-hidden="true" />
-            <AlertDescription>{run.error}</AlertDescription>
-          </Alert>
-        ) : null}
-        <RunSection title="Request">
-          {run.inputText ? (
-            <MarkdownContent content={run.inputText} />
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              No request text recorded.
-            </p>
-          )}
-        </RunSection>
-        <RunSection title="Result">
-          {run.outputText ? (
-            <MarkdownContent
-              className="background-work-markdown"
-              content={run.outputText}
-            />
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              {activeStates.has(run.state)
-                ? "Results will appear here when this task finishes."
-                : "No result text recorded."}
-            </p>
-          )}
-        </RunSection>
-        <RunSection title="Run details">
-          <dl className="background-work-metadata">
-            <Metadata
-              label={run.startedAt ? "Started" : "Created"}
-              value={run.startedAt ?? run.createdAt}
-              exactTime
-            />
-            {run.completedAt ? (
-              <Metadata label="Completed" value={run.completedAt} exactTime />
-            ) : null}
-            {run.parentTitle ? (
-              <Metadata label="Related action" value={run.parentTitle} />
-            ) : null}
-          </dl>
-        </RunSection>
-        {children.length > 0 ? (
-          <RunSection title={`Child runs (${children.length})`}>
-            <ul className="background-work-children flex flex-col divide-y">
-              {children.map((child) => (
-                <li
-                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-sm"
-                  key={child.id}
-                >
-                  <span className="min-w-0 flex-1 truncate">
-                    {child.title.trim() || "Untitled background task"}
-                  </span>
-                  <Badge data-state={child.state} variant="outline">
-                    {stateLabel(child.state)}
-                  </Badge>
-                  <time
-                    className="text-xs text-muted-foreground"
-                    dateTime={
-                      isValidDate(child.updatedAt) ? child.updatedAt : undefined
-                    }
-                  >
-                    Updated {formatTimestamp(child.updatedAt)}
-                  </time>
-                </li>
-              ))}
-            </ul>
+      <AccordionContent>
+        <div className="background-work-details">
+          <RunStatus run={run} />
+          {run.error ? (
+            <Alert variant="destructive">
+              <AlertCircle aria-hidden="true" />
+              <AlertDescription>{run.error}</AlertDescription>
+            </Alert>
+          ) : null}
+          <RunSection title="Request">
+            {run.inputText ? (
+              <MarkdownContent content={run.inputText} />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                No request text recorded.
+              </p>
+            )}
           </RunSection>
-        ) : null}
+          <RunSection title="Result">
+            {run.outputText ? (
+              <MarkdownContent
+                className="background-work-markdown"
+                content={run.outputText}
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                {activeStates.has(run.state)
+                  ? "Results will appear here when this task finishes."
+                  : "No result text recorded."}
+              </p>
+            )}
+          </RunSection>
+          <RunSection title="Run details">
+            <dl className="background-work-metadata">
+              <Metadata
+                label={run.startedAt ? "Started" : "Created"}
+                value={run.startedAt ?? run.createdAt}
+                exactTime
+              />
+              {run.completedAt ? (
+                <Metadata label="Completed" value={run.completedAt} exactTime />
+              ) : null}
+              {run.parentTitle ? (
+                <Metadata label="Related action" value={run.parentTitle} />
+              ) : null}
+            </dl>
+          </RunSection>
+          {children.length > 0 ? (
+            <RunSection title={`Child runs (${children.length})`}>
+              <ul className="background-work-children flex flex-col divide-y">
+                {children.map((child) => (
+                  <li
+                    className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-sm"
+                    key={child.id}
+                  >
+                    <span className="min-w-0 flex-1 truncate">
+                      {child.title.trim() || "Untitled background task"}
+                    </span>
+                    <Badge data-state={child.state} variant="outline">
+                      {stateLabel(child.state)}
+                    </Badge>
+                    <time
+                      className="text-xs text-muted-foreground"
+                      dateTime={
+                        isValidDate(child.updatedAt)
+                          ? child.updatedAt
+                          : undefined
+                      }
+                    >
+                      Updated {formatTimestamp(child.updatedAt)}
+                    </time>
+                  </li>
+                ))}
+              </ul>
+            </RunSection>
+          ) : null}
+        </div>
       </AccordionContent>
     </AccordionItem>
   );

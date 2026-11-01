@@ -98,7 +98,7 @@ export function ProjectEditor({
           mutation.mutate(new FormData(event.currentTarget));
         }}
       >
-        <FieldGroup className="gap-4">
+        <FieldGroup spacing="comfortable">
           <Field>
             <FieldLabel htmlFor="project-name">Name</FieldLabel>
             <Input

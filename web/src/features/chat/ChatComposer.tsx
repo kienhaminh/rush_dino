@@ -287,7 +287,7 @@ export function ChatComposer({
           runError
         }
       />
-      <InputGroup ref={composerRef}>
+      <InputGroup ref={composerRef} variant="composer">
         {selectedSkills.length > 0 && (
           <div
             className="flex flex-wrap gap-1 px-2 pt-1"
@@ -405,7 +405,9 @@ export function ChatComposer({
                     config.isError ||
                     saveModelChoice.isPending
                   }
-                  className="chat-model ml-auto rounded-full text-xs"
+                  className="ml-auto"
+                  size="sm"
+                  variant="outline"
                   aria-label={
                     activeModelName
                       ? `Model: ${activeModelName}`
@@ -432,7 +434,7 @@ export function ChatComposer({
             <PopoverContent
               side="top"
               align="end"
-              className="w-72 gap-0 p-1"
+              className="w-72"
               id="model-picker"
               aria-label="Model for this chat"
             >
@@ -481,7 +483,6 @@ export function ChatComposer({
             </PopoverContent>
           </Popover>
           <InputGroupButton
-            className="chat-composer-action chat-mic"
             size="icon-sm"
             disabled
             aria-label="Start dictation (unavailable in web)"
@@ -491,7 +492,6 @@ export function ChatComposer({
           </InputGroupButton>
           {activeRun ? (
             <InputGroupButton
-              className="chat-send"
               variant="destructive"
               size="icon-sm"
               disabled={abort.isPending}
@@ -502,7 +502,6 @@ export function ChatComposer({
             </InputGroupButton>
           ) : (
             <InputGroupButton
-              className="chat-send"
               variant="default"
               size="icon-sm"
               disabled={!canSend}

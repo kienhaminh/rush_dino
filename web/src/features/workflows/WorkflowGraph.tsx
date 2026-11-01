@@ -451,7 +451,6 @@ export function WorkflowGraph({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="rounded-full"
               aria-label="Zoom out"
               title="Zoom out"
               onClick={() => setZoom(Math.max(minimumZoom, scale / 1.2))}
@@ -468,7 +467,6 @@ export function WorkflowGraph({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="rounded-full"
               aria-label="Zoom in"
               title="Zoom in"
               onClick={() => setZoom(Math.min(maximumZoom, scale * 1.2))}
@@ -478,7 +476,6 @@ export function WorkflowGraph({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="rounded-full"
               aria-label="Fit graph"
               title="Fit graph"
               onClick={() => {

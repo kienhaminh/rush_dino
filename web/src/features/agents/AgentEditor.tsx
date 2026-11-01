@@ -90,7 +90,7 @@ export function AgentEditor({ onClose }: { onClose: () => void }) {
           mutation.mutate(form);
         }}
       >
-        <FieldGroup className="gap-4">
+        <FieldGroup spacing="comfortable">
           <Field>
             <FieldLabel htmlFor="agent-name">Agent ID</FieldLabel>
             <Input

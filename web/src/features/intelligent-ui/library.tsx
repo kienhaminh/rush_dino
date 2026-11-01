@@ -153,9 +153,8 @@ function OpenRowButton({ action }: { action: PanelAction | undefined }) {
   if (!action) return null;
   return (
     <Button
-      className="panel-open-button"
       variant="outline"
-      size="sm"
+      size="lg"
       type="button"
       aria-label={`Open ${action.label}`}
       onClick={() =>
@@ -201,76 +200,80 @@ function DataTableView({ props }: { props: { dataRef: string } }) {
         <h2>{binding.title}</h2>
         <Badge variant="secondary">{visibleRows.length} shown</Badge>
       </div>
-      <FieldGroup className="panel-controls">
-        <Field>
-          <FieldLabel htmlFor={`${controlId}-filter`}>Filter status</FieldLabel>
-          <Select
-            items={[
-              { value: "all", label: "All statuses" },
-              ...statuses.map((status) => ({ value: status, label: status })),
-            ]}
-            value={filter.value ?? "all"}
-            onValueChange={(value) => filter.setValue(value ?? "all")}
-          >
-            <SelectTrigger
-              size="sm"
-              id={`${controlId}-filter`}
-              aria-label={`Filter ${binding.title} by status`}
-              className="w-full"
+      <FieldGroup>
+        <div className="panel-controls">
+          <Field>
+            <FieldLabel htmlFor={`${controlId}-filter`}>
+              Filter status
+            </FieldLabel>
+            <Select
+              items={[
+                { value: "all", label: "All statuses" },
+                ...statuses.map((status) => ({ value: status, label: status })),
+              ]}
+              value={filter.value ?? "all"}
+              onValueChange={(value) => filter.setValue(value ?? "all")}
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="start" alignItemWithTrigger={false}>
-              <SelectGroup>
-                {[
-                  { value: "all", label: "All statuses" },
-                  ...statuses.map((status) => ({
-                    value: status,
-                    label: status,
-                  })),
-                ].map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field>
-          <FieldLabel htmlFor={`${controlId}-sort`}>Sort by</FieldLabel>
-          <Select
-            items={[
-              { value: "name", label: "Name" },
-              { value: "status", label: "Status" },
-            ]}
-            value={sort.value ?? "name"}
-            onValueChange={(value) => {
-              if (value != null) sort.setValue(value as "name" | "status");
-            }}
-          >
-            <SelectTrigger
-              size="sm"
-              id={`${controlId}-sort`}
-              aria-label={`Sort ${binding.title}`}
-              className="w-full"
+              <SelectTrigger
+                size="sm"
+                id={`${controlId}-filter`}
+                aria-label={`Filter ${binding.title} by status`}
+                className="w-full"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start" alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {[
+                    { value: "all", label: "All statuses" },
+                    ...statuses.map((status) => ({
+                      value: status,
+                      label: status,
+                    })),
+                  ].map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={`${controlId}-sort`}>Sort by</FieldLabel>
+            <Select
+              items={[
+                { value: "name", label: "Name" },
+                { value: "status", label: "Status" },
+              ]}
+              value={sort.value ?? "name"}
+              onValueChange={(value) => {
+                if (value != null) sort.setValue(value as "name" | "status");
+              }}
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="start" alignItemWithTrigger={false}>
-              <SelectGroup>
-                {[
-                  { value: "name", label: "Name" },
-                  { value: "status", label: "Status" },
-                ].map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
+              <SelectTrigger
+                size="sm"
+                id={`${controlId}-sort`}
+                aria-label={`Sort ${binding.title}`}
+                className="w-full"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start" alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {[
+                    { value: "name", label: "Name" },
+                    { value: "status", label: "Status" },
+                  ].map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </Field>
+        </div>
       </FieldGroup>
       {visibleRows.length ? (
         <div className="panel-table-wrap">
@@ -301,7 +304,7 @@ function DataTableView({ props }: { props: { dataRef: string } }) {
           </Table>
         </div>
       ) : (
-        <Empty className="panel-empty">
+        <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <Table2Icon />
@@ -370,18 +373,22 @@ function ChecklistView() {
     <section className="panel-section">
       <h2>Review</h2>
       <FieldGroup>
-        <Field orientation="horizontal" className="panel-checklist">
-          <Checkbox
-            id={reviewId}
-            checked={reviewed.value ?? false}
-            onCheckedChange={(checked) => reviewed.setValue(checked)}
-          />
-          <FieldContent>
-            <FieldLabel htmlFor={reviewId}>I reviewed this snapshot</FieldLabel>
-            <FieldDescription>
-              Saved for this panel. Project work stays unchanged.
-            </FieldDescription>
-          </FieldContent>
+        <Field orientation="horizontal">
+          <div className="flex w-full min-w-0 items-start gap-3">
+            <Checkbox
+              id={reviewId}
+              checked={reviewed.value ?? false}
+              onCheckedChange={(checked) => reviewed.setValue(checked)}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor={reviewId}>
+                I reviewed this snapshot
+              </FieldLabel>
+              <FieldDescription>
+                Saved for this panel. Project work stays unchanged.
+              </FieldDescription>
+            </FieldContent>
+          </div>
         </Field>
       </FieldGroup>
     </section>

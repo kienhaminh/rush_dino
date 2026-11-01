@@ -111,7 +111,7 @@ export function MetricChart({
       ) : (
         <ChartContainer
           config={config}
-          className="metrics-plot min-w-0 w-full aspect-auto"
+          className="block min-w-0 w-full aspect-auto overflow-visible"
           style={{ height }}
           role="group"
           aria-label={label}
@@ -242,7 +242,7 @@ export function Sparkline({
   return (
     <ChartContainer
       config={{}}
-      className="metrics-spark w-full aspect-auto"
+      className="mt-2 block w-full aspect-auto"
       style={{ height: 26 }}
       aria-hidden="true"
     >

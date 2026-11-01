@@ -1,9 +1,14 @@
 # Local web workspace
 
 The primary operator surface. From the repository root, `./scripts/build-and-run.sh`
-starts the Rust backend and Vite (`http://127.0.0.1:5173`) in a disposable home; see
+starts the Rust backend and Vite (`http://127.0.0.1:5173`) using `~/.rushdino` by default; see
 the root [README](../README.md). On a headless server, `rushdino init --web` serves
 the embedded bundle instead ([ADR 0031](../docs/adr/surfaces.md)).
+
+Use the launch link printed by the launcher in each browser that needs access.
+Browser sessions are separate between browsers and between `localhost` and
+`127.0.0.1`; restarting the gateway also ends its sessions. Workspace routes use
+`/#/chat` and `/#/settings`; direct path entries are normalized to hash routes.
 
 ## Against an existing backend
 
@@ -31,6 +36,11 @@ change the endpoints.
 ```sh
 bun run lint && bun run format:check && bun run typecheck && bun run build && bun run test
 ```
+
+`bun run lint` includes `@shadcn/lint`. Raw UI colors and consumer restyles are errors across the web app; fixed mascot
+artwork is exempt from color checks, and component source may define its own
+variants. The command fails on warnings too.
+Configure those contracts in `eslint.config.js`; layout remains screen-owned.
 
 `web/scripts/smoke.py` is the E2E proof: a real Rust server, its database, the
 gateway and headless Chrome, with only the LLM transport mocked, in temporary

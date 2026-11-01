@@ -57,7 +57,7 @@ export function CodeBlock({
         variant="ghost"
         size="sm"
         type="button"
-        className="md-code-copy"
+        className="ml-auto"
         data-copy-state={copyState}
         disabled={copyState === "pending"}
         onClick={() => void handleCopy()}

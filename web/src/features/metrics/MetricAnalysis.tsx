@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { MetricsSkeleton } from "./MetricsSkeleton";
 import { Button } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Select,
   SelectContent,
@@ -148,25 +149,23 @@ export function BreakdownPanel({
     <section className="metrics-breakdown min-w-0">
       <div className="metrics-toolbar metrics-breakdown-header">
         <h2>Prompt breakdown</h2>
-        <div
-          className="metrics-breakdown-controls flex items-center gap-1"
-          role="group"
+        <ToggleGroup
+          multiple={false}
+          value={[groupBy]}
+          onValueChange={(value) => {
+            if (value[0]) setGroupBy(value[0] as AnalysisGroupBy);
+          }}
+          size="sm"
+          spacing={0.5}
+          variant="segmented"
           aria-label="Group breakdown by"
         >
           {breakdownGroups.map((group) => (
-            <Button
-              key={group.id}
-              type="button"
-              size="sm"
-              variant={groupBy === group.id ? "secondary" : "ghost"}
-              className="h-7 px-2.5 text-xs"
-              aria-pressed={groupBy === group.id}
-              onClick={() => setGroupBy(group.id)}
-            >
+            <ToggleGroupItem key={group.id} value={group.id}>
               {group.title}
-            </Button>
+            </ToggleGroupItem>
           ))}
-        </div>
+        </ToggleGroup>
       </div>
 
       <QueryStatus
@@ -300,8 +299,10 @@ function CohortPicker({
                   }
                 >
                   <SelectTrigger
+                    size="sm"
+                    variant="secondary"
                     aria-label={`${title} ${dimension.label}`}
-                    className="h-7 w-[200px] max-w-full text-xs"
+                    className="w-full max-w-full"
                     disabled={choices.length === 0}
                   >
                     <SelectValue placeholder="Any" />

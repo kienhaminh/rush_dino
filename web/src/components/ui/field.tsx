@@ -7,12 +7,22 @@ import { cn } from "cn";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 
-function FieldSet({ className, ...props }: React.ComponentProps<"fieldset">) {
+function FieldSet({
+  className,
+  variant = "default",
+  ...props
+}: React.ComponentProps<"fieldset"> & {
+  variant?: "default" | "section" | "nested";
+}) {
   return (
     <fieldset
       data-slot="field-set"
+      data-variant={variant}
       className={cn(
         "flex flex-col gap-4 has-[>[data-slot=checkbox-group]]:gap-3 has-[>[data-slot=radio-group]]:gap-3",
+        variant === "section" &&
+          "w-full min-w-0 max-w-full gap-3 border-0 border-t py-3 first:border-t-0 first:pt-0",
+        variant === "nested" && "w-full min-w-0 max-w-full gap-3 border-0 py-0",
         className,
       )}
       {...props}
@@ -38,12 +48,26 @@ function FieldLegend({
   );
 }
 
-function FieldGroup({ className, ...props }: React.ComponentProps<"div">) {
+function FieldGroup({
+  className,
+  spacing = "default",
+  variant = "default",
+  ...props
+}: React.ComponentProps<"div"> & {
+  spacing?: "default" | "compact" | "comfortable" | "none";
+  variant?: "default" | "divided";
+}) {
   return (
     <div
       data-slot="field-group"
+      data-spacing={spacing}
+      data-variant={variant}
       className={cn(
         "group/field-group @container/field-group flex w-full flex-col gap-5 data-[slot=checkbox-group]:gap-3 *:data-[slot=field-group]:gap-4",
+        spacing === "compact" && "gap-3",
+        spacing === "comfortable" && "gap-4",
+        spacing === "none" && "gap-0",
+        variant === "divided" && "divide-y divide-border",
         className,
       )}
       {...props}
@@ -72,14 +96,25 @@ const fieldVariants = cva(
 function Field({
   className,
   orientation = "vertical",
+  density = "default",
   ...props
-}: React.ComponentProps<"div"> & VariantProps<typeof fieldVariants>) {
+}: React.ComponentProps<"div"> &
+  VariantProps<typeof fieldVariants> & {
+    density?: "default" | "compact" | "compact-row" | "row";
+  }) {
   return (
     <div
       role="group"
       data-slot="field"
       data-orientation={orientation}
-      className={cn(fieldVariants({ orientation }), className)}
+      data-density={density}
+      className={cn(
+        fieldVariants({ orientation }),
+        density === "compact" && "gap-1.5",
+        density === "compact-row" && "min-h-[56px] gap-2 py-[10px]",
+        density === "row" && "min-h-[68px] gap-4 py-[15px]",
+        className,
+      )}
       {...props}
     />
   );
@@ -128,12 +163,18 @@ function FieldTitle({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function FieldDescription({ className, ...props }: React.ComponentProps<"p">) {
+function FieldDescription({
+  className,
+  size = "default",
+  ...props
+}: React.ComponentProps<"p"> & { size?: "default" | "sm" }) {
   return (
     <p
       data-slot="field-description"
+      data-size={size}
       className={cn(
         "text-left text-sm leading-normal font-normal text-muted-foreground group-has-data-horizontal/field:text-balance [[data-variant=legend]+&]:-mt-1.5",
+        size === "sm" && "text-xs",
         "last:mt-0 nth-last-2:-mt-1",
         "[&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
         className,

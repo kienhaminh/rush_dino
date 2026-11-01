@@ -5,14 +5,18 @@ import { cn } from "cn";
 function Tabs({
   className,
   orientation = "horizontal",
+  spacing = "default",
   ...props
-}: TabsPrimitive.Root.Props) {
+}: TabsPrimitive.Root.Props & {
+  spacing?: "default" | "none";
+}) {
   return (
     <TabsPrimitive.Root
       data-slot="tabs"
       data-orientation={orientation}
+      data-spacing={spacing}
       className={cn(
-        "group/tabs flex gap-2 data-horizontal:flex-col",
+        "group/tabs flex gap-2 data-horizontal:flex-col data-[spacing=none]:gap-0",
         className,
       )}
       {...props}
@@ -40,13 +44,22 @@ const tabsListVariants = cva(
 function TabsList({
   className,
   variant = "default",
+  wrap = false,
   ...props
-}: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants>) {
+}: TabsPrimitive.List.Props &
+  VariantProps<typeof tabsListVariants> & {
+    wrap?: boolean;
+  }) {
   return (
     <TabsPrimitive.List
       data-slot="tabs-list"
       data-variant={variant}
-      className={cn(tabsListVariants({ variant }), className)}
+      data-wrap={wrap || undefined}
+      className={cn(
+        tabsListVariants({ variant }),
+        wrap && "max-w-full flex-wrap justify-start",
+        className,
+      )}
       {...props}
     />
   );

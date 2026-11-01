@@ -26,6 +26,10 @@ replace those sources of truth.
 | Common | Shared contracts, configuration, migrations, Jev and bundled assets |
 | CLI | Headless bootstrap, service control and recovery; the kill switch works with the server down |
 
+Web screens compose the shadcn design-system components in `web/src/components/ui/`.
+Those components own appearance and variants; screens own layout. The web lint
+gate enforces this boundary and semantic theme colors (ADR 0031).
+
 ```text
 web app / macOS app / Telegram / rushdino CLI
                 |

@@ -121,60 +121,6 @@
   min-height: 44px;
   padding: 8px 0;
 }
-.settings-appearance {
-  flex: none;
-  gap: 1px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--muted);
-}
-.settings-appearance [data-slot="toggle-group-item"] {
-  height: 24px;
-  min-width: 28px;
-  padding: 0 9px;
-  border-radius: 6px;
-  color: var(--muted-foreground);
-  font-size: 12px;
-  font-weight: 500;
-}
-.settings-appearance [data-slot="toggle-group-item"][aria-pressed="true"] {
-  color: var(--foreground);
-  background: var(--card);
-  box-shadow:
-    inset 0 0 0 1px var(--border),
-    0 1px 2px rgb(0 0 0 / 6%);
-}
-.settings-appearance [data-slot="toggle-group-item"]:hover {
-  color: var(--foreground);
-}
-.settings-form .settings-field {
-  min-height: 68px;
-  gap: 16px;
-  padding: 15px 0;
-}
-.settings-form [data-slot="field-label"] {
-  font-size: 13.5px;
-  font-weight: 500;
-  line-height: 16px;
-}
-.settings-form [data-slot="field-description"] {
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 16px;
-}
-.settings-form .settings-value-input {
-  width: 92px;
-  flex: none;
-}
-.settings-form input.settings-value-input,
-.settings-form .settings-value-input[data-slot="select-trigger"] {
-  height: 26px;
-  font-size: 13px;
-}
-.settings-form input.settings-value-input {
-  padding-right: 7px;
-  text-align: right;
-}
 .settings-save-row {
   display: flex;
   flex-wrap: wrap;
@@ -288,10 +234,6 @@
   .settings-openrouter-add > .settings-row-content {
     flex-basis: calc(100% - 32px);
   }
-  .settings-form input.settings-value-input,
-  .settings-form .settings-value-input[data-slot="select-trigger"] {
-    height: 32px;
-  }
   .settings-path {
     max-width: 60%;
   }
@@ -376,14 +318,6 @@
   display: none;
 }
 
-/* The title starts on the same line as the group labels and menu icons. */
-.workspace-sidebar [data-slot="sidebar-group"].settings-sidebar-heading {
-  padding: 4px 10px 0;
-}
-.workspace-sidebar .settings-sidebar-heading h2 {
-  padding-inline: 10px;
-}
-
 .settings-provider-usage {
   margin: 0 0 16px 32px;
   font-size: 11px;
@@ -414,16 +348,6 @@
 .settings-provider-usage-window strong {
   font-size: 13px;
   font-weight: 600;
-}
-.settings-provider-usage [data-slot="progress-track"] {
-  height: 6px;
-}
-.settings-provider-usage [data-slot="progress-indicator"] {
-  border-radius: inherit;
-  transition: none;
-}
-.settings-provider-usage-window[data-low] [data-slot="progress-indicator"] {
-  background: var(--destructive);
 }
 @media (max-width: 640px) {
   .settings-provider-usage {

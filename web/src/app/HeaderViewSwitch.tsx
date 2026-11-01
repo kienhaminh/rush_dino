@@ -1,4 +1,5 @@
-import type { KeyboardEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 type ViewOption<T extends string> = {
   value: T;
@@ -18,39 +19,23 @@ export function HeaderViewSwitch<T extends string>({
   options: readonly ViewOption<T>[];
   onChange: (value: T) => void;
 }) {
-  const move = (event: KeyboardEvent, index: number) => {
-    const step =
-      event.key === "ArrowRight" || event.key === "ArrowDown"
-        ? 1
-        : event.key === "ArrowLeft" || event.key === "ArrowUp"
-          ? -1
-          : 0;
-    if (!step) return;
-    event.preventDefault();
-    const next = options[(index + step + options.length) % options.length]!;
-    onChange(next.value);
-    const radios =
-      event.currentTarget.parentElement?.querySelectorAll<HTMLElement>(
-        '[role="radio"]',
-      );
-    radios?.[options.indexOf(next)]?.focus();
-  };
   return (
-    <div className="header-view-switch" role="radiogroup" aria-label={label}>
-      {options.map((option, index) => (
-        <button
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={option.value === value}
-          tabIndex={option.value === value ? 0 : -1}
-          onClick={() => onChange(option.value)}
-          onKeyDown={(event) => move(event, index)}
-        >
+    <ToggleGroup
+      variant="segmented"
+      size="sm"
+      value={[value]}
+      aria-label={label}
+      onValueChange={(values) => {
+        const selected = options.find((option) => option.value === values[0]);
+        if (selected) onChange(selected.value);
+      }}
+    >
+      {options.map((option) => (
+        <ToggleGroupItem key={option.value} value={option.value}>
           {option.icon}
-          <span className="header-view-label">{option.label}</span>
-        </button>
+          <span className="max-md:sr-only">{option.label}</span>
+        </ToggleGroupItem>
       ))}
-    </div>
+    </ToggleGroup>
   );
 }

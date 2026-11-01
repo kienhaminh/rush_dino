@@ -30,34 +30,33 @@ async function render(value: "board" | "list") {
       />,
     ),
   );
-  const radios = [...host.querySelectorAll<HTMLElement>('[role="radio"]')];
-  return { host, chosen, radios };
+  const buttons = [
+    ...host.querySelectorAll<HTMLElement>("button[aria-pressed]"),
+  ];
+  return { host, chosen, buttons };
 }
 
-test("the switch is a named radio group marking the current view", async () => {
-  const { host, radios } = await render("board");
-  const group = host.querySelector('[role="radiogroup"]')!;
+test("the switch is a named toggle group marking the current view", async () => {
+  const { host, buttons } = await render("board");
+  const group = host.querySelector('[data-slot="toggle-group"]')!;
   expect(group.getAttribute("aria-label")).toBe("Layout");
-  expect(radios.map((r) => r.textContent)).toEqual(["Board", "List"]);
-  expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual([
+  expect(buttons.map((r) => r.textContent)).toEqual(["Board", "List"]);
+  expect(buttons.map((r) => r.getAttribute("aria-pressed"))).toEqual([
     "true",
     "false",
   ]);
-  expect(radios.map((r) => r.tabIndex)).toEqual([0, -1]);
+  expect(buttons.map((r) => r.tabIndex)).toEqual([0, -1]);
 });
 
 test("clicking a view chooses it", async () => {
-  const { radios, chosen } = await render("board");
-  await act(async () => radios[1]!.click());
+  const { buttons, chosen } = await render("board");
+  await act(async () => buttons[1]!.click());
   expect(chosen).toEqual(["list"]);
 });
 
-test("arrow keys move between views", async () => {
-  const { radios, chosen } = await render("list");
-  await act(async () => {
-    radios[1]!.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
-    );
-  });
-  expect(chosen).toEqual(["board"]);
+test("clicking the selected view cannot clear the layout", async () => {
+  const { buttons, chosen } = await render("list");
+  await act(async () => buttons[1]!.click());
+  expect(chosen).toEqual([]);
+  expect(buttons[1]!.getAttribute("aria-pressed")).toBe("true");
 });

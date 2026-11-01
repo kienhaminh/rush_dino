@@ -245,48 +245,45 @@ function ProjectLibraryContent({
             value={filter}
             onValueChange={(value) => setFilter(value as LibraryFilter)}
           >
-            <TabsList
-              aria-label="Filter Library"
-              className="project-library-filters"
-            >
-              {FILTERS.map((item) => {
-                const count =
-                  item.value === "all"
-                    ? totalCount
-                    : item.value === "files"
-                      ? documents.length
-                      : item.value === "specs"
-                        ? specs.length
-                        : item.value === "needs-review"
-                          ? submittedCount
-                          : uploads.length;
-                return (
-                  <TabsTrigger
-                    key={item.value}
-                    value={item.value}
-                    className="project-library-filter"
-                  >
-                    {item.label}
-                    <span className="project-library-filter-count">
-                      {count}
-                    </span>
-                  </TabsTrigger>
-                );
-              })}
-            </TabsList>
+            <div className="project-library-filters">
+              <TabsList aria-label="Filter Library">
+                {FILTERS.map((item) => {
+                  const count =
+                    item.value === "all"
+                      ? totalCount
+                      : item.value === "files"
+                        ? documents.length
+                        : item.value === "specs"
+                          ? specs.length
+                          : item.value === "needs-review"
+                            ? submittedCount
+                            : uploads.length;
+                  return (
+                    <TabsTrigger key={item.value} value={item.value}>
+                      {item.label}
+                      <span className="project-library-filter-count">
+                        {count}
+                      </span>
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
+            </div>
           </Tabs>
           <div className="project-library-controls">
-            <InputGroup className="project-library-search">
-              <InputGroupAddon>
-                <Search aria-hidden="true" />
-              </InputGroupAddon>
-              <InputGroupInput
-                aria-label="Search the Library"
-                placeholder="Search the Library"
-                value={search}
-                onChange={(event) => setSearch(event.currentTarget.value)}
-              />
-            </InputGroup>
+            <div className="project-library-search">
+              <InputGroup>
+                <InputGroupAddon>
+                  <Search aria-hidden="true" />
+                </InputGroupAddon>
+                <InputGroupInput
+                  aria-label="Search the Library"
+                  placeholder="Search the Library"
+                  value={search}
+                  onChange={(event) => setSearch(event.currentTarget.value)}
+                />
+              </InputGroup>
+            </div>
             <Button
               type="button"
               variant="outline"
@@ -511,7 +508,7 @@ function LibraryFolderTree({
 
   return (
     <ScrollArea
-      className="project-library-outline-scroll"
+      className="min-w-0"
       viewportProps={{ className: "project-library-outline-viewport" }}
     >
       <nav className="project-library-outline" aria-label="Library documents">
@@ -754,8 +751,8 @@ function SpecRow({
   return (
     <Button
       type="button"
-      variant="ghost"
-      className={`project-library-row is-compact${selected ? " is-selected" : ""}`}
+      variant={selected ? "secondary" : "ghost"}
+      size="row"
       onClick={onOpen}
       aria-label={`Open Spec ${spec.title}`}
       aria-current={selected ? "page" : undefined}
@@ -794,8 +791,8 @@ function UploadRow({
   return (
     <Button
       type="button"
-      variant="ghost"
-      className={`project-library-row is-compact${selected ? " is-selected" : ""}`}
+      variant={selected ? "secondary" : "ghost"}
+      size="row"
       onClick={onOpen}
       aria-label={`Open upload ${upload.name}`}
       aria-current={selected ? "page" : undefined}

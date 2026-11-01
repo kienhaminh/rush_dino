@@ -44,9 +44,11 @@ export function HostActivity({ open }: { open: boolean }) {
   });
   const data = metrics.data;
   return (
-    <section aria-label="Activity Monitor" className="flex flex-col gap-3">
+    <section aria-label="Activity Monitor" className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <div className="text-sm text-muted-foreground">Activity Monitor</div>
+        <div className="text-[13px] font-semibold text-muted-foreground">
+          Activity Monitor
+        </div>
         <span className="text-xs text-muted-foreground">
           {metrics.isError ? "Offline" : data ? "Live · 2s" : "Loading…"}
         </span>

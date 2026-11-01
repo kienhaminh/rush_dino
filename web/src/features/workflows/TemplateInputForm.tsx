@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { cn } from "cn";
 import {
   Field,
   FieldDescription,
@@ -52,7 +53,7 @@ export function TemplateInputFields({
   }
 
   return (
-    <FieldGroup className="workflow-template-input-fields">
+    <FieldGroup className="min-w-0 max-w-full">
       {form.fields.map((field) =>
         renderNode(
           field,
@@ -95,7 +96,7 @@ function renderNode(
 
   if (node.kind === "unsupported")
     return (
-      <Field key={id} className="workflow-template-unsupported-field">
+      <Field key={id} density="compact">
         <FieldLabel>{node.label}</FieldLabel>
         <p className="workflow-template-field-unsupported">
           This field uses a schema this form cannot collect.
@@ -117,14 +118,15 @@ function renderNode(
         data-invalid={
           invalidControlId === id || invalidControlId === addButtonId(dataPath)
         }
-        className="workflow-template-group"
+        variant={itemRow ? "nested" : "section"}
+        className="min-w-0 max-w-full"
         aria-labelledby={`${fieldsetId}-legend`}
         aria-describedby={errorDescriptionId}
       >
         <FieldLegend
           id={`${fieldsetId}-legend`}
           variant="label"
-          className={`workflow-template-group-legend${itemRow ? " sr-only" : ""}`}
+          className={cn("max-w-full break-words", itemRow && "sr-only")}
         >
           {groupTitle}
           {node.required && !itemRow ? (
@@ -137,7 +139,8 @@ function renderNode(
         {!node.required && !itemRow ? (
           <Field
             orientation="horizontal"
-            className="workflow-template-include-field"
+            density="compact"
+            className="min-w-0 items-center"
           >
             <Checkbox
               id={`${id}-include`}
@@ -159,7 +162,8 @@ function renderNode(
         {node.allowsNull && !node.constant && included ? (
           <Field
             orientation="horizontal"
-            className="workflow-template-include-field"
+            density="compact"
+            className="min-w-0 items-center"
           >
             <Checkbox
               id={`${id}-null`}
@@ -177,7 +181,7 @@ function renderNode(
           </Field>
         ) : null}
         {included && !nullValue ? (
-          <FieldGroup className="workflow-template-group-fields">
+          <FieldGroup spacing="compact" className="min-w-0 max-w-full">
             {node.fields.map((field) =>
               renderNode(
                 field,
@@ -223,14 +227,15 @@ function renderNode(
         data-invalid={
           invalidControlId === id || invalidControlId === addButtonId(dataPath)
         }
-        className="workflow-template-group"
+        variant={itemRow ? "nested" : "section"}
+        className="min-w-0 max-w-full"
         aria-labelledby={`${fieldsetId}-legend`}
         aria-describedby={errorDescriptionId}
       >
         <FieldLegend
           id={`${fieldsetId}-legend`}
           variant="label"
-          className={`workflow-template-group-legend${itemRow ? " sr-only" : ""}`}
+          className={cn("max-w-full break-words", itemRow && "sr-only")}
         >
           {groupTitle}
           {node.required && !itemRow ? (
@@ -248,7 +253,8 @@ function renderNode(
         {!node.required && !itemRow ? (
           <Field
             orientation="horizontal"
-            className="workflow-template-include-field"
+            density="compact"
+            className="min-w-0 items-center"
           >
             <Checkbox
               id={`${id}-include`}
@@ -270,7 +276,8 @@ function renderNode(
         {node.allowsNull && !node.constant && included ? (
           <Field
             orientation="horizontal"
-            className="workflow-template-include-field"
+            density="compact"
+            className="min-w-0 items-center"
           >
             <Checkbox
               id={`${id}-null`}
@@ -288,7 +295,7 @@ function renderNode(
           </Field>
         ) : null}
         {included && !nullValue ? (
-          <FieldGroup className="workflow-template-array-items">
+          <FieldGroup spacing="comfortable" className="min-w-0 max-w-full">
             {arrayValue.map((item, index) => {
               const itemLabel = `Item ${index + 1}`;
               const itemPath = [...dataPath, index];
@@ -306,7 +313,7 @@ function renderNode(
                       type="button"
                       size="sm"
                       variant="ghost"
-                      className="workflow-template-remove-item"
+                      className="shrink-0"
                       aria-label={`Remove ${pathLabel(itemLabels)}`}
                       disabled={!canRemove}
                       onClick={() =>
@@ -339,7 +346,7 @@ function renderNode(
               type="button"
               size="sm"
               variant="outline"
-              className="workflow-template-add-item"
+              className="self-start"
               id={addButtonId(dataPath)}
               aria-label={`Add item to ${fullLabel}`}
               aria-describedby={
@@ -378,9 +385,10 @@ function renderNode(
     return (
       <Field
         key={id}
+        density="compact"
         orientation="horizontal"
         data-invalid={invalidControlId === id}
-        className="workflow-template-include-field"
+        className="min-w-0 items-center"
       >
         <Checkbox
           id={id}
@@ -416,7 +424,7 @@ function renderNode(
             : "No"
           : String(constantValue);
     return (
-      <Field key={id} data-invalid={invalidControlId === id}>
+      <Field key={id} density="compact" data-invalid={invalidControlId === id}>
         {itemRow ? null : (
           <FieldLabel htmlFor={id}>
             {node.label}
@@ -428,7 +436,8 @@ function renderNode(
         {!node.required && value === undefined ? (
           <Field
             orientation="horizontal"
-            className="workflow-template-include-field"
+            density="compact"
+            className="min-w-0 items-center"
           >
             <Checkbox
               id={`${id}-include`}
@@ -465,7 +474,7 @@ function renderNode(
 
   if (node.kind === "null") {
     return (
-      <Field key={id} data-invalid={invalidControlId === id}>
+      <Field key={id} density="compact" data-invalid={invalidControlId === id}>
         <FieldLabel
           htmlFor={`${id}-include`}
           className={itemRow ? "sr-only" : undefined}
@@ -478,7 +487,8 @@ function renderNode(
         {!node.required ? (
           <Field
             orientation="horizontal"
-            className="workflow-template-include-field"
+            density="compact"
+            className="min-w-0 items-center"
           >
             <Checkbox
               id={`${id}-include`}
@@ -561,7 +571,7 @@ function renderNode(
               : notProvidedValue;
 
     return (
-      <Field key={id} data-invalid={invalidControlId === id}>
+      <Field key={id} density="compact" data-invalid={invalidControlId === id}>
         <FieldLabel htmlFor={id} className={itemRow ? "sr-only" : undefined}>
           {fieldLabel}
           {node.required ? (
@@ -626,7 +636,7 @@ function renderNode(
   }
 
   return (
-    <Field key={id} data-invalid={invalidControlId === id}>
+    <Field key={id} density="compact" data-invalid={invalidControlId === id}>
       <FieldLabel htmlFor={id} className={itemRow ? "sr-only" : undefined}>
         {fieldLabel}
         {node.required ? (
@@ -637,7 +647,8 @@ function renderNode(
         {nullableControl ? (
           <Field
             orientation="horizontal"
-            className="workflow-template-include-field"
+            density="compact"
+            className="min-w-0 items-center"
           >
             <Checkbox
               id={`${id}-null`}

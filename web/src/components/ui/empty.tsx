@@ -1,24 +1,60 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 
-function Empty({ className, ...props }: React.ComponentProps<"div">) {
+const emptyVariants = cva(
+  "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-lg border-dashed p-6 text-center text-balance",
+  {
+    variants: {
+      variant: {
+        default: "",
+        outline: "border border-border",
+        plain: "rounded-none border-0",
+      },
+      size: {
+        default: "",
+        lg: "min-h-60 py-8 max-md:px-4",
+      },
+    },
+    defaultVariants: {
+      variant: "default",
+      size: "default",
+    },
+  },
+);
+
+function Empty({
+  className,
+  variant = "default",
+  size = "default",
+  ...props
+}: React.ComponentProps<"div"> & VariantProps<typeof emptyVariants>) {
   return (
     <div
       data-slot="empty"
-      className={cn(
-        "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-lg border-dashed p-6 text-center text-balance",
-        className,
-      )}
+      data-variant={variant}
+      data-size={size}
+      className={cn(emptyVariants({ variant, size, className }))}
       {...props}
     />
   );
 }
 
-function EmptyHeader({ className, ...props }: React.ComponentProps<"div">) {
+function EmptyHeader({
+  className,
+  size = "default",
+  ...props
+}: React.ComponentProps<"div"> & {
+  size?: "default" | "lg";
+}) {
   return (
     <div
       data-slot="empty-header"
-      className={cn("flex max-w-sm flex-col items-center gap-2", className)}
+      data-size={size}
+      className={cn(
+        "flex max-w-sm flex-col items-center gap-2",
+        size === "lg" && "max-w-[440px]",
+        className,
+      )}
       {...props}
     />
   );
@@ -54,12 +90,21 @@ function EmptyMedia({
   );
 }
 
-function EmptyTitle({ className, ...props }: React.ComponentProps<"div">) {
+function EmptyTitle({
+  className,
+  size = "default",
+  ...props
+}: React.ComponentProps<"div"> & {
+  size?: "default" | "lg";
+}) {
   return (
     <div
       data-slot="empty-title"
+      data-size={size}
       className={cn(
         "font-heading text-sm font-medium tracking-tight",
+        size === "lg" &&
+          "text-[28px] leading-tight font-semibold max-md:text-2xl",
         className,
       )}
       {...props}
@@ -67,12 +112,20 @@ function EmptyTitle({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function EmptyDescription({ className, ...props }: React.ComponentProps<"p">) {
+function EmptyDescription({
+  className,
+  variant = "default",
+  ...props
+}: React.ComponentProps<"p"> & {
+  variant?: "default" | "lead";
+}) {
   return (
     <div
       data-slot="empty-description"
+      data-variant={variant}
       className={cn(
         "text-sm/relaxed text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
+        variant === "lead" && "text-[15px] leading-6 text-foreground",
         className,
       )}
       {...props}

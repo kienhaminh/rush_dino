@@ -177,7 +177,10 @@ export function ChatPage() {
                         id="cscroll"
                         aria-label="Main conversation"
                       >
-                        <MessageScrollerContent className="chat-transcript mx-auto">
+                        <MessageScrollerContent
+                          className="mx-auto w-full max-w-[816px]"
+                          layout="transcript"
+                        >
                           <InlineUiSend.Provider
                             value={
                               busy
@@ -341,7 +344,7 @@ function MessageList({
       <Fragment key={message.id}>
         {separator && (
           <MessageScrollerItem messageId={`date-${message.id}`}>
-            <Marker className="justify-center text-xs">
+            <Marker className="justify-center">
               <MarkerContent>{separator}</MarkerContent>
             </Marker>
           </MessageScrollerItem>

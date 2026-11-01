@@ -63,7 +63,8 @@ export function AgentFileEditor({
             <FieldLabel htmlFor="agent-file-content">Content</FieldLabel>
             <Textarea
               id="agent-file-content"
-              className="min-h-80 font-mono"
+              className="min-h-80"
+              variant="code"
               name="content"
               defaultValue={file.content}
               rows={16}

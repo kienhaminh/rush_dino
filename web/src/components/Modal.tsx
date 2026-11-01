@@ -37,11 +37,8 @@ export function Modal({
         className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-xl"
       >
         <DialogHeader className="shrink-0 flex-row items-center justify-between">
-          <DialogTitle
-            className="min-w-0 line-clamp-2 break-words"
-            title={title}
-          >
-            {title}
+          <DialogTitle className="min-w-0" title={title}>
+            <span className="line-clamp-2 break-words">{title}</span>
           </DialogTitle>
           <Button
             variant="ghost"

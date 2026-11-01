@@ -8,6 +8,8 @@ import {
   ZAxis,
   type ScatterShapeProps,
 } from "recharts";
+import { InfoIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -127,7 +129,7 @@ function Scatter({
   return (
     <ChartContainer
       config={toolEfficiencyChartConfig}
-      className="tool-efficiency-plot tool-efficiency-chart aspect-auto"
+      className="relative w-full aspect-auto"
       style={{ height: 270 }}
       role="group"
       aria-label="Tool execution efficiency"
@@ -316,7 +318,11 @@ export function ToolOptimizationCharts({
             }
           }}
         >
-          <SelectTrigger size="sm" aria-label="Filter tool optimization">
+          <SelectTrigger
+            size="sm"
+            variant="secondary"
+            aria-label="Filter tool optimization"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent align="start" alignItemWithTrigger={false}>
@@ -339,7 +345,11 @@ export function ToolOptimizationCharts({
             }
           }}
         >
-          <SelectTrigger size="sm" aria-label="Minimum tool calls">
+          <SelectTrigger
+            size="sm"
+            variant="secondary"
+            aria-label="Minimum tool calls"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent align="start" alignItemWithTrigger={false}>
@@ -365,10 +375,15 @@ export function ToolOptimizationCharts({
               <h3>Execution efficiency</h3>
               <Tooltip>
                 <TooltipTrigger
-                  className="tool-optimization-info"
-                  aria-label="About execution efficiency"
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="About execution efficiency"
+                    />
+                  }
                 >
-                  ⓘ
+                  <InfoIcon />
                 </TooltipTrigger>
                 <TooltipContent>
                   Bubble area: measured total execution time. Color: failed /
@@ -409,10 +424,15 @@ export function ToolOptimizationCharts({
               <span className="metrics-estimate-label">Estimate</span>
               <Tooltip>
                 <TooltipTrigger
-                  className="tool-optimization-info"
-                  aria-label="About quality estimates"
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="About quality estimates"
+                    />
+                  }
                 >
-                  ⓘ
+                  <InfoIcon />
                 </TooltipTrigger>
                 <TooltipContent>
                   Jev scores below 40%. Warning rates use assessed calls and can

@@ -62,12 +62,13 @@ export function WorkspaceLayout() {
   const [pinned, setPinned] = useState(true);
   return (
     <SidebarProvider
+      layout="rail"
       open={hasSidebar && (page === "settings" || pinned)}
       onOpenChange={(open) =>
         hasSidebar && page !== "settings" && setPinned(open)
       }
       style={{ "--sidebar-width": "240px" } as React.CSSProperties}
-      className="workspace-shell h-dvh min-h-0 overflow-hidden"
+      className="h-dvh min-h-0 overflow-hidden"
     >
       <WorkspaceShell hasSidebar={hasSidebar} />
     </SidebarProvider>
@@ -205,7 +206,6 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
       )}
       <Sidebar
         variant="inset"
-        className="workspace-sidebar"
         aria-label="Workspace navigation"
         data-peek={peeking ? "" : undefined}
         data-hide-now={hideNow ? "" : undefined}
@@ -227,8 +227,8 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
         <SidebarContent>
           {isSettings ? (
             <>
-              <SidebarGroup className="settings-sidebar-heading">
-                <h2 className="flex h-10 items-center px-2 text-xl font-bold text-foreground dark:text-white">
+              <SidebarGroup spacing="compact">
+                <h2 className="flex h-10 items-center px-2.5 text-xl font-bold text-foreground">
                   Settings
                 </h2>
               </SidebarGroup>
@@ -268,10 +268,11 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
           ) : (
             <>
               {/* The rail carries these on desktop; the mobile sheet has no rail. */}
-              <SidebarGroup className="workspace-search-group md:hidden">
+              <SidebarGroup className="mb-2.5 md:hidden">
                 <Button
                   variant="outline"
-                  className="workspace-search"
+                  className="w-full justify-start"
+                  size="default"
                   aria-label="Search workspace"
                   onClick={() => setSearching(true)}
                 >
@@ -309,7 +310,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>
-              <SidebarGroup className="workspace-projects-group">
+              <SidebarGroup className="mt-2.5">
                 <SidebarGroupLabel>
                   Projects
                   <SidebarGroupAction
@@ -354,7 +355,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                     </Button>
                   ) : projects.data?.items.length === 0 ? (
                     <Button
-                      className="sidebar-create-project"
+                      className="h-auto min-h-[34px] w-full justify-start whitespace-normal"
                       variant="ghost"
                       size="sm"
                       onClick={() => setCreating(true)}
@@ -408,7 +409,11 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
           className="quiet-header flex shrink-0 items-center"
           data-settings={isSettings ? "" : undefined}
         >
-          <SidebarTrigger aria-label="Toggle sidebar" className="md:hidden" />
+          <SidebarTrigger
+            aria-label="Toggle sidebar"
+            className="md:hidden"
+            size="icon"
+          />
           {page === "processes" ? (
             <>
               <Link

@@ -133,11 +133,13 @@ function DocumentBranch({
               <li key={documentKey(document)}>
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant={
+                    selected === documentKey(document) ? "secondary" : "ghost"
+                  }
+                  size="row"
                   aria-label={`Read project document ${document.path}`}
                   aria-pressed={selected === documentKey(document)}
                   title={document.path}
-                  className={`project-library-row is-document${selected === documentKey(document) ? " is-selected" : ""}`}
                   onClick={() => onSelect(document)}
                 >
                   <FileText

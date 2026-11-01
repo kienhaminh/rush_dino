@@ -61,48 +61,50 @@ function ApprovalBanner({
   const domains = requestedDomains(revision, studio.approvedPermissions);
   const bridge = requestedBridge(revision, studio.approvedPermissions);
   return (
-    <Alert className="studio-approval">
+    <Alert className="my-3 mx-3 w-auto">
       <QuietIcon name="settings" />
       <AlertTitle>Revision {revision.revision} needs your approval</AlertTitle>
       <AlertDescription>
-        <p>{authorLabel(revision.author)} asks this studio to:</p>
-        <ScrollArea
-          className="studio-domains-scroll"
-          viewportProps={{ "aria-label": "Requested permissions" }}
-        >
-          <ul className="studio-domains">
-            {domains.map((domain) => (
-              <li key={domain}>
-                Reach <code>https://{domain}</code>
-              </li>
-            ))}
-            {bridge.map((permission) => (
-              <li key={permission}>{bridgeLabel[permission]}</li>
-            ))}
-          </ul>
-        </ScrollArea>
-        <p>
-          {studio.activeRevision
-            ? `The studio keeps running revision ${studio.activeRevision} until you decide.`
-            : "The studio stays closed until you decide."}
-        </p>
-        <ErrorNotice error={decide.error} />
-        <div className="flex flex-wrap gap-2">
-          <Button
-            disabled={decide.isPending}
-            onClick={() => decide.mutate("approve")}
-            type="button"
+        <div className="grid gap-2">
+          <p>{authorLabel(revision.author)} asks this studio to:</p>
+          <ScrollArea
+            className="max-h-30"
+            viewportProps={{ "aria-label": "Requested permissions" }}
           >
-            Approve
-          </Button>
-          <Button
-            disabled={decide.isPending}
-            onClick={() => decide.mutate("reject")}
-            type="button"
-            variant="outline"
-          >
-            Reject
-          </Button>
+            <ul className="studio-domains">
+              {domains.map((domain) => (
+                <li key={domain}>
+                  Reach <code>https://{domain}</code>
+                </li>
+              ))}
+              {bridge.map((permission) => (
+                <li key={permission}>{bridgeLabel[permission]}</li>
+              ))}
+            </ul>
+          </ScrollArea>
+          <p>
+            {studio.activeRevision
+              ? `The studio keeps running revision ${studio.activeRevision} until you decide.`
+              : "The studio stays closed until you decide."}
+          </p>
+          <ErrorNotice error={decide.error} />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={decide.isPending}
+              onClick={() => decide.mutate("approve")}
+              type="button"
+            >
+              Approve
+            </Button>
+            <Button
+              disabled={decide.isPending}
+              onClick={() => decide.mutate("reject")}
+              type="button"
+              variant="outline"
+            >
+              Reject
+            </Button>
+          </div>
         </div>
       </AlertDescription>
     </Alert>
@@ -124,67 +126,71 @@ function RevisionList({
     onSuccess: () => client.invalidateQueries({ queryKey: studioKeys.all }),
   });
   return (
-    <ScrollArea
-      className="studio-revisions"
-      viewportProps={{ "aria-label": "Revisions" }}
-    >
-      <h2>Revisions</h2>
-      <ErrorNotice error={activate.error} />
-      <ol>
-        {studio.revisions.map((revision) => (
-          <li key={revision.revision}>
-            <div className="flex items-center justify-between gap-2">
-              <strong>Revision {revision.revision}</strong>
-              {revision.active ? (
-                <Badge>Active</Badge>
-              ) : (
-                <Badge variant="outline">{statusLabel[revision.status]}</Badge>
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {authorLabel(revision.author)} · {revision.fileCount} files ·{" "}
-              {new Date(revision.createdAt).toLocaleString()}
-            </p>
-            {revision.permissions.network.length ? (
+    <div className="studio-revisions">
+      <ScrollArea
+        className="h-full min-h-0"
+        viewportProps={{ "aria-label": "Revisions" }}
+      >
+        <h2>Revisions</h2>
+        <ErrorNotice error={activate.error} />
+        <ol>
+          {studio.revisions.map((revision) => (
+            <li key={revision.revision}>
+              <div className="flex items-center justify-between gap-2">
+                <strong>Revision {revision.revision}</strong>
+                {revision.active ? (
+                  <Badge>Active</Badge>
+                ) : (
+                  <Badge variant="outline">
+                    {statusLabel[revision.status]}
+                  </Badge>
+                )}
+              </div>
               <p className="text-xs text-muted-foreground">
-                Network: {revision.permissions.network.join(", ")}
+                {authorLabel(revision.author)} · {revision.fileCount} files ·{" "}
+                {new Date(revision.createdAt).toLocaleString()}
               </p>
-            ) : null}
-            {revision.permissions.storage ||
-            revision.permissions.agent ||
-            revision.permissions.projectFiles ? (
-              <p className="text-xs text-muted-foreground">
-                {bridgePermissions(revision)
-                  .map((permission) => bridgeLabel[permission])
-                  .join(" · ")}
-              </p>
-            ) : null}
-            {revision.status === "ready" && !revision.active ? (
-              <Button
-                disabled={activate.isPending}
-                onClick={() => activate.mutate(revision.revision)}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                Use this revision
-              </Button>
-            ) : null}
-            {revision.status === "awaiting_approval" &&
-            revision.revision !== reviewing ? (
-              <Button
-                onClick={() => onReview(revision.revision)}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                Review
-              </Button>
-            ) : null}
-          </li>
-        ))}
-      </ol>
-    </ScrollArea>
+              {revision.permissions.network.length ? (
+                <p className="text-xs text-muted-foreground">
+                  Network: {revision.permissions.network.join(", ")}
+                </p>
+              ) : null}
+              {revision.permissions.storage ||
+              revision.permissions.agent ||
+              revision.permissions.projectFiles ? (
+                <p className="text-xs text-muted-foreground">
+                  {bridgePermissions(revision)
+                    .map((permission) => bridgeLabel[permission])
+                    .join(" · ")}
+                </p>
+              ) : null}
+              {revision.status === "ready" && !revision.active ? (
+                <Button
+                  disabled={activate.isPending}
+                  onClick={() => activate.mutate(revision.revision)}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Use this revision
+                </Button>
+              ) : null}
+              {revision.status === "awaiting_approval" &&
+              revision.revision !== reviewing ? (
+                <Button
+                  onClick={() => onReview(revision.revision)}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Review
+                </Button>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      </ScrollArea>
+    </div>
   );
 }
 
@@ -335,33 +341,47 @@ function StudioView({ studio }: { studio: StudioDetail }) {
             </p>
           </div>
         )}
-        <Tabs className="studio-side" defaultValue="session">
-          <TabsList aria-label="Studio panels" className="studio-side-tabs">
-            <TabsTrigger value="session">Session</TabsTrigger>
-            <TabsTrigger value="revisions">Revisions</TabsTrigger>
-          </TabsList>
-          <TabsContent className="studio-side-panel" value="session">
-            <StudioSessionPanel
-              activity={activity}
-              conversation={conversation.data}
-              onProjectChange={(next) =>
-                setParams(next ? { project: next } : {}, { replace: true })
-              }
-              open={Boolean(active && studio.entry && studio.frameKey)}
-              projectId={projectId}
-              session={session.data}
-              sessionError={session.error}
-              studio={studio}
-            />
-          </TabsContent>
-          <TabsContent className="studio-side-panel" value="revisions">
-            <RevisionList
-              onReview={setChosen}
-              reviewing={pending?.revision}
-              studio={studio}
-            />
-          </TabsContent>
-        </Tabs>
+        <div className="studio-side">
+          <Tabs
+            spacing="none"
+            defaultValue="session"
+            className="min-h-0 flex-1"
+          >
+            <div className="studio-side-tabs">
+              <TabsList aria-label="Studio panels">
+                <TabsTrigger value="session">Session</TabsTrigger>
+                <TabsTrigger value="revisions">Revisions</TabsTrigger>
+              </TabsList>
+            </div>
+            <TabsContent
+              className="flex min-h-0 flex-1 flex-col"
+              value="session"
+            >
+              <StudioSessionPanel
+                activity={activity}
+                conversation={conversation.data}
+                onProjectChange={(next) =>
+                  setParams(next ? { project: next } : {}, { replace: true })
+                }
+                open={Boolean(active && studio.entry && studio.frameKey)}
+                projectId={projectId}
+                session={session.data}
+                sessionError={session.error}
+                studio={studio}
+              />
+            </TabsContent>
+            <TabsContent
+              className="flex min-h-0 flex-1 flex-col"
+              value="revisions"
+            >
+              <RevisionList
+                onReview={setChosen}
+                reviewing={pending?.revision}
+                studio={studio}
+              />
+            </TabsContent>
+          </Tabs>
+        </div>
       </div>
       {deleting ? (
         <DeleteStudio onClose={() => setDeleting(false)} studio={studio} />

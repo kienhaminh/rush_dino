@@ -115,7 +115,7 @@ export function TeamActivityPage() {
               <SelectTrigger
                 size="sm"
                 aria-label="Filter by agent"
-                className="w-36 text-xs"
+                className="w-36"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -137,7 +137,7 @@ export function TeamActivityPage() {
               <SelectTrigger
                 size="sm"
                 aria-label="Filter by time"
-                className="w-32 text-xs"
+                className="w-32"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -159,7 +159,7 @@ export function TeamActivityPage() {
               <SelectTrigger
                 size="sm"
                 aria-label="Filter by message status"
-                className="w-32 text-xs"
+                className="w-32"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -258,7 +258,7 @@ function ActivityFeed({
           </span>
           <div className="team-filters">{filters}</div>
           <Button
-            className="team-refresh"
+            className="[grid-area:refresh]"
             variant="ghost"
             size="icon-sm"
             aria-label="Refresh team activity"
