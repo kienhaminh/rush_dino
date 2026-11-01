@@ -2632,6 +2632,12 @@ mod tests {
         let (code, output) = run(&shop.folder, &["make", "test"]);
         assert_eq!(code, 0, "{output}");
         let change = shop.change();
+        // Python keys its bytecode cache on whole-second mtime and size, and the change rewrites
+        // `tests/test_server.py` to the same size within the second: drop the cache from the first
+        // run so the second one reads the changed sources.
+        for cache in ["shop/__pycache__", "shop/api/__pycache__", "tests/__pycache__"] {
+            let _ = std::fs::remove_dir_all(shop.folder.join(cache));
+        }
         let (code, output) = run(&shop.folder, &["make", "test"]);
         assert_eq!(code, 0, "{output}");
         let config = std::fs::read_to_string(shop.folder.join("shop/config.py")).unwrap();

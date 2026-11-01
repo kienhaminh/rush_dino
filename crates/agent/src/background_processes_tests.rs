@@ -75,6 +75,12 @@ async fn a_process_starts_logs_matches_a_ready_line_and_stops() {
         .unwrap();
     assert_eq!(ready.outcome, WaitResult::Matched);
     assert_eq!(ready.line.unwrap().text, "ready on 4000");
+    // stderr has its own pipe and reader, so its line can land after a later stdout one.
+    let warned = registry
+        .wait(None, "dev", wait_for("^warn$", 10))
+        .await
+        .unwrap();
+    assert_eq!(warned.outcome, WaitResult::Matched);
 
     let page = registry
         .logs(None, &started.id, LogQuery::default())
