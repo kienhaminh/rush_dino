@@ -24,7 +24,7 @@ mod cron_runs;
 pub mod danger;
 pub mod dreaming;
 pub mod engine;
-pub mod engine_agent_tools;
+mod engine_agent_tools;
 mod engine_agents;
 mod engine_assistant_runs;
 mod engine_background;

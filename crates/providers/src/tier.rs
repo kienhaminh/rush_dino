@@ -49,9 +49,6 @@ impl ModelTier {
     }
 }
 
-/// What each tier is for, for tool descriptions that let an agent pick one.
-pub const TIER_GUIDE: &str = "How much capability the work needs. fast: lookups, summaries, reformatting, classifying, filling a template, many repeated small steps, any step with a clear check (cheapest, about 1x). balanced: ordinary coding and edits, writing documents from sources, reviewing a patch, running a short Workflow (about 20x fast). deep: multi-phase plans, architecture, debugging with no known cause, work where a mistake is costly (about 80-100x fast). Choose the lowest tier that can do the work. A tier never runs a costlier model than the caller's own: one above it is lowered to the caller's tier. It resolves to a model of the active provider when the agent runs";
-
 /// The model a tier stands for on one profile, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResolvedModel {
