@@ -239,7 +239,7 @@ Adapters that still hold rules; move each into the named domain function.
 - **Web has not ported the native Machine and Channels screens.**
 - **Web Automations cannot edit or delete a cron job, or create one that admits a Workflow:** the list cannot tell which Workflows the server will schedule, and cron fields take no ranges, so "Weekdays" cannot be stored.
 - **Web Brain saves are last-write-wins:** the soul-memory and skill routes take no version, and saving a skill resets its `metadata`, `license` and `compatibility` frontmatter.
-- **The web Knowledge graph lays out entities by a simple deterministic force pass:** past about 100 entities it reads as rows of dots; facts carry no entity type, so it has no type groups or legend, and no 3D view.
+- **The web Knowledge graph has no type groups, legend or 3D view:** facts carry no entity type. Only the selected entity and its neighbours are labelled; the rest show their name on hover.
 - **Skills have no "Run evals" endpoint;** the web Skills tab shows eval status only.
 - **Experiments have no verdicts and no web view of a Trial's diff or Apply;** the results poll every 2 s and each poll recomputes every Trial's diff summary.
 - **Web Learning shows only the global dream scope,** and its pinned instructions are read-only.

@@ -98,27 +98,33 @@ export function entityDetail(name: string, facts: GraphFact[]) {
 
 export type Point = { x: number; y: number };
 
-/**
- * A deterministic force layout: entities start on a circle, repel each
- * other and are pulled together along their connections.
- */
+/** Lays the graph out and fits it inside a `width` × `height` box. */
 export function layoutGraph(
   graph: KnowledgeGraph,
   width: number,
   height: number,
   padding = 32,
 ): Map<string, Point> {
-  const cx = width / 2;
-  const cy = height / 2;
-  const radius = Math.min(width, height) / 2 - padding;
+  return fitPoints(forceLayout(graph), width, height, padding);
+}
+
+/**
+ * A deterministic force layout in unit space: entities start on a spiral,
+ * busiest in the middle, repel each other, are pulled together along their
+ * connections and held near the centre so unconnected groups stay close.
+ */
+export function forceLayout(graph: KnowledgeGraph): Map<string, Point> {
   const count = graph.entities.length;
+  // The simulation runs in a unit square; fitting scales it afterwards.
+  const k = 1 / Math.sqrt(Math.max(count, 1));
   type Node = Point & { name: string; dx: number; dy: number };
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
   const nodes: Node[] = graph.entities.map((entity, index) => {
-    const angle = (2 * Math.PI * index) / count;
+    const radius = 0.5 * Math.sqrt((index + 0.5) / Math.max(count, 1));
     return {
       name: entity.name,
-      x: count === 1 ? cx : cx + radius * Math.cos(angle),
-      y: count === 1 ? cy : cy + radius * Math.sin(angle),
+      x: radius * Math.cos(index * goldenAngle),
+      y: radius * Math.sin(index * goldenAngle),
       dx: 0,
       dy: 0,
     };
@@ -129,9 +135,7 @@ export function layoutGraph(
     const to = byName.get(edge.to);
     return from && to && from !== to ? [[from, to] as const] : [];
   });
-  const area = (width - 2 * padding) * (height - 2 * padding);
-  const k = Math.sqrt(area / Math.max(count, 1));
-  const iterations = count > 1 ? 120 : 0;
+  const iterations = count > 1 ? 300 : 0;
   // Pushes `a` away from `b` by `force(distance)`, and `b` the other way.
   const push = (a: Node, b: Node, force: (distance: number) => number) => {
     const dx = a.x - b.x;
@@ -145,26 +149,21 @@ export function layoutGraph(
     b.dy -= fy;
   };
   for (let step = 0; step < iterations; step++) {
-    const temperature = (radius / 4) * (1 - step / iterations);
+    const temperature = 0.1 * (1 - step / iterations);
     nodes.forEach((node, index) => {
-      for (const other of nodes.slice(index + 1))
-        push(node, other, (distance) => (k * k) / distance);
+      for (let other = index + 1; other < nodes.length; other++)
+        push(node, nodes[other]!, (distance) => (k * k) / distance);
     });
     for (const [from, to] of links)
       push(from, to, (distance) => -(distance * distance) / k);
     for (const node of nodes) {
-      const length = Math.max(Math.hypot(node.dx, node.dy), 0.01);
+      // Gravity keeps unconnected groups from drifting apart.
+      node.dx -= 2 * node.x;
+      node.dy -= 2 * node.y;
+      const length = Math.max(Math.hypot(node.dx, node.dy), 0.0001);
       const move = Math.min(length, temperature);
-      node.x = clamp(
-        node.x + (node.dx / length) * move,
-        padding,
-        width - padding,
-      );
-      node.y = clamp(
-        node.y + (node.dy / length) * move,
-        padding,
-        height - padding,
-      );
+      node.x += (node.dx / length) * move;
+      node.y += (node.dy / length) * move;
       node.dx = 0;
       node.dy = 0;
     }
@@ -172,8 +171,35 @@ export function layoutGraph(
   return new Map(nodes.map((node) => [node.name, { x: node.x, y: node.y }]));
 }
 
-function clamp(value: number, min: number, max: number) {
-  return Math.min(Math.max(value, min), max);
+/** Scales and centres points into the box, keeping their proportions. */
+export function fitPoints(
+  points: Map<string, Point>,
+  width: number,
+  height: number,
+  padding = 32,
+): Map<string, Point> {
+  const xs = [...points.values()].map((point) => point.x);
+  const ys = [...points.values()].map((point) => point.y);
+  const minX = Math.min(...xs);
+  const minY = Math.min(...ys);
+  const spanX = Math.max(...xs) - minX;
+  const spanY = Math.max(...ys) - minY;
+  const scale = Math.min(
+    spanX > 0 ? (width - 2 * padding) / spanX : Infinity,
+    spanY > 0 ? (height - 2 * padding) / spanY : Infinity,
+  );
+  const fit = Number.isFinite(scale) ? scale : 0;
+  const offsetX = (width - spanX * fit) / 2;
+  const offsetY = (height - spanY * fit) / 2;
+  return new Map(
+    [...points].map(([name, point]) => [
+      name,
+      {
+        x: offsetX + (point.x - minX) * fit,
+        y: offsetY + (point.y - minY) * fit,
+      },
+    ]),
+  );
 }
 
 export function groupSkills(items: SkillRecord[]) {

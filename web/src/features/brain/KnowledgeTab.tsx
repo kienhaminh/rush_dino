@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Circle, Minus, Plus, Trash2 } from "lucide-react";
 import { AsyncContent, EmptyState } from "@/components/AsyncContent";
@@ -10,8 +10,9 @@ import { brainKeys, factLimit, graphApi, type GraphFact } from "./api";
 import {
   buildGraph,
   entityDetail,
+  fitPoints,
+  forceLayout,
   formatUpdated,
-  layoutGraph,
   type KnowledgeGraph,
 } from "./brain-model";
 import {
@@ -21,10 +22,8 @@ import {
   BrainRow,
 } from "./BrainList";
 
-const width = 640;
-const height = 480;
-/** Past this many entities only the busiest and the selection are labelled. */
-const labelLimit = 24;
+/** The canvas size before it has been measured. */
+const initialSize = { width: 640, height: 480 };
 
 function matches(fact: GraphFact, query: string) {
   const needle = query.trim().toLowerCase();
@@ -143,9 +142,25 @@ function GraphView({
   onSelect: (name: string) => void;
 }) {
   const [zoom, setZoom] = useState(1);
-  const positions = useMemo(() => layoutGraph(graph, width, height), [graph]);
-  const labelled = new Set(
-    graph.entities.slice(0, labelLimit).map((entity) => entity.name),
+  const canvas = useRef<SVGSVGElement>(null);
+  const [{ width, height }, setSize] = useState(initialSize);
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    // Laying out at the canvas's own size keeps labels at their real type size.
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      if (width > 0 && height > 0)
+        setSize({ width: Math.round(width), height: Math.round(height) });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const layout = useMemo(() => forceLayout(graph), [graph]);
+  const positions = useMemo(
+    () => fitPoints(layout, width, height),
+    [layout, width, height],
   );
   const focus = (selected && positions.get(selected)) || {
     x: width / 2,
@@ -192,6 +207,7 @@ function GraphView({
         </Button>
       </div>
       <svg
+        ref={canvas}
         className="brain-graph-canvas"
         viewBox={`${viewX} ${viewY} ${viewWidth} ${viewHeight}`}
         preserveAspectRatio="xMidYMid meet"
@@ -239,13 +255,25 @@ function GraphView({
                 }
               }}
             >
-              <circle r={radius} />
-              {labelled.has(entity.name) ||
-              isSelected ||
-              neighbours.has(entity.name) ? (
-                <text x={radius + 4} y={4}>
+              <circle r={radius}>
+                <title>{entity.name}</title>
+              </circle>
+              {/* Only the selection and its neighbours are labelled; the rest name themselves on hover. */}
+              {isSelected ? (
+                <text y={-radius - 6} textAnchor="middle">
                   {entity.name}
                 </text>
+              ) : neighbours.has(entity.name) ? (
+                // Neighbour labels point away from the selection so they fan out.
+                point.x < focus.x ? (
+                  <text x={-radius - 4} y={4} textAnchor="end">
+                    {entity.name}
+                  </text>
+                ) : (
+                  <text x={radius + 4} y={4}>
+                    {entity.name}
+                  </text>
+                )
               ) : null}
             </g>
           );

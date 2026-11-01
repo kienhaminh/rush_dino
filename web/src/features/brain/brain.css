@@ -262,7 +262,11 @@
 .brain-graph-node text {
   fill: var(--muted-foreground);
   font-size: var(--type-micro);
+  paint-order: stroke;
   pointer-events: none;
+  stroke: var(--background);
+  stroke-linejoin: round;
+  stroke-width: 3px;
 }
 
 .brain-graph-node[data-selected] text {

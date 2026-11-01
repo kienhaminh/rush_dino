@@ -143,6 +143,19 @@ test("lays a graph out the same way every time, inside the canvas", () => {
   expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(10);
 });
 
+test("keeps many unconnected groups off the edges of the canvas", () => {
+  const graph = buildGraph(
+    Array.from({ length: 50 }, (_, index) =>
+      fact(`s${index}`, "r", `o${index}`),
+    ),
+  );
+  const points = [...layoutGraph(graph, 640, 480).values()];
+  const onEdge = points.filter(
+    (point) => point.x < 34 || point.x > 606 || point.y < 34 || point.y > 446,
+  );
+  expect(onEdge.length).toBeLessThan(points.length / 4);
+});
+
 test("places a single entity in the middle", () => {
   const graph = buildGraph([fact("A", "is", "A")]);
   expect(layoutGraph(graph, 600, 400).get("A")).toEqual({ x: 300, y: 200 });
