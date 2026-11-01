@@ -41,6 +41,7 @@ const pageIcon: Record<string, QuietIconName> = {
   workflows: "workflows",
   studios: "studio",
   experiments: "experiment",
+  learning: "learning",
   projects: "folder",
   settings: "settings",
 };
@@ -202,6 +203,12 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
             icon: "experiment",
             active: page === "experiments",
           },
+          {
+            to: "/learning",
+            label: "Learning",
+            icon: "learning",
+            active: page === "learning",
+          },
         ]}
         settingsActive={isSettings}
         connection={connection}
@@ -319,6 +326,12 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                       "Experiments",
                       <QuietIcon name="experiment" />,
                       page === "experiments",
+                    )}
+                    {nav(
+                      "/learning",
+                      "Learning",
+                      <QuietIcon name="learning" />,
+                      page === "learning",
                     )}
                   </SidebarMenu>
                 </SidebarGroupContent>
@@ -458,6 +471,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                       agents: "Agents",
                       studios: "Studios",
                       experiments: "Experiments",
+                      learning: "Learning",
                       settings: "Settings",
                     } as Record<string, string>
                   )[page] ?? "RushDino")}

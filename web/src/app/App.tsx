@@ -66,6 +66,9 @@ const StudioPage = lazy(() =>
 const ExperimentsPage = lazy(() =>
   import("../features/experiments/ExperimentsPage").then((module) => ({
     default: module.ExperimentsPage,
+const LearningPage = lazy(() =>
+  import("../features/learning/LearningPage").then((module) => ({
+    default: module.LearningPage,
   })),
 );
 const SettingsPage = lazy(() =>
@@ -110,6 +113,7 @@ export function App() {
         <Route path="studios/:id" element={<StudioPage />} />
         <Route path="experiments" element={<ExperimentsPage />} />
         <Route path="experiments/:id" element={<ExperimentsPage />} />
+        <Route path="learning" element={<LearningPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/chat" replace />} />
       </Route>

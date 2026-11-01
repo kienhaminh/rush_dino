@@ -34,6 +34,7 @@ export function QuickNavigation({
       detail: "Compare models on the same inputs",
       to: "/experiments",
     },
+    { label: "Learning", detail: "Dream changes and pins", to: "/learning" },
     { label: "General", detail: "Settings", to: "/settings" },
     {
       label: "Providers",
