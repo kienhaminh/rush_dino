@@ -21,6 +21,7 @@ import {
   type TaskPreparation,
   type TaskProposal,
 } from "./api";
+import { approvedText, phaseOneText } from "./preparation-model";
 
 type CommandBody =
   | { action: "answer"; questionId: string; answer?: string; skip?: boolean }
@@ -41,32 +42,6 @@ function useTaskCommand(task: TaskDetail) {
       client.setQueryData(taskKeys.detail(task.id), updated),
     onSettled: () => client.invalidateQueries({ queryKey: taskKeys.all }),
   });
-}
-
-function processSteps(process?: ProcessDefinition) {
-  return (process?.graph?.nodes ?? [])
-    .map((node) => node.id)
-    .filter((id) => !id.startsWith("__"))
-    .map((id) => id.replaceAll("_", " "));
-}
-
-function phaseOneText(
-  proposal: TaskProposal,
-  processes: ProcessDefinition[] = [],
-) {
-  const process = processes.find((item) => item.id === proposal.processId);
-  if (!process)
-    return { name: "Planner chooses", detail: "No Workflow pinned" };
-  const steps = processSteps(process);
-  return {
-    name: process.name,
-    detail: [
-      process.mode === "fixed" ? "Fixed" : "Adaptive",
-      steps.length ? steps.join(", ") : null,
-    ]
-      .filter(Boolean)
-      .join(" · "),
-  };
 }
 
 function answeredText(questions: PreparationQuestion[]) {
@@ -162,10 +137,7 @@ export function PreparationPanel({ task }: { task: TaskDetail }) {
       </div>
       {settled ? (
         <p className="text-sm text-muted-foreground">
-          Done when approved.{" "}
-          {preparation.approved
-            ? `${phaseOneText(preparation.approved, processes.data?.items).name} chosen for Phase 1.`
-            : null}
+          {approvedText(preparation.approved, processes.data?.items)}
         </p>
       ) : (
         <p className="rounded-md bg-muted/60 p-3 text-sm">
