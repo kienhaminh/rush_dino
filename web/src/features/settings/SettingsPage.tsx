@@ -161,6 +161,14 @@ export function SettingsPage() {
                         key={profile.id}
                         profile={profile}
                         onEdit={() => setEditing(profile)}
+                        usageConnected={
+                          !usage.isError &&
+                          usage.data?.some(
+                            (s) =>
+                              s.profileId === profile.id &&
+                              s.status === "available",
+                          )
+                        }
                         nameSuffix={
                           profile.provider_kind === "vercel" ? (
                             <VercelFreeModels profile={profile} />
@@ -203,8 +211,8 @@ export function SettingsPage() {
               {profiles.data?.length ? (
                 <p className="settings-footnote">
                   Choose a provider and model in the chat composer for each
-                  turn. Connection tests send a short request with the default
-                  model and may use tokens.
+                  turn. Model tests send a short request with the default model
+                  and may use tokens.
                 </p>
               ) : null}
             </div>

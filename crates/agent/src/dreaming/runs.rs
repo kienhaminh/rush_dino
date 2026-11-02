@@ -265,6 +265,38 @@ pub async fn list(pool: &SqlitePool, scope: &DreamScope, limit: i64) -> Result<V
     .collect()
 }
 
+/// A pending skill review, suitable for finding its scope and opening the review.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingSkillReview {
+    pub id: String,
+    pub scope: String,
+    pub skill: String,
+    pub rationale: String,
+    pub created_at: String,
+}
+
+/// Pending skill reviews across all scopes. Decisions remove them from this list.
+pub async fn pending_skill_reviews(pool: &SqlitePool) -> Result<Vec<PendingSkillReview>> {
+    let rows = sqlx::query(
+        "SELECT id,scope,skill,rationale,created_at FROM dream_skill_proposals \
+         WHERE status='proposed' ORDER BY created_at DESC, id DESC",
+    )
+    .fetch_all(pool)
+    .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(PendingSkillReview {
+                id: row.try_get("id")?,
+                scope: row.try_get("scope")?,
+                skill: row.try_get("skill")?,
+                rationale: row.try_get("rationale")?,
+                created_at: row.try_get("created_at")?,
+            })
+        })
+        .collect()
+}
+
 /// When the scope's last scheduled or manual dream started, if any did.
 pub async fn last_started(pool: &SqlitePool, scope: &DreamScope) -> Result<Option<String>> {
     Ok(sqlx::query_scalar(

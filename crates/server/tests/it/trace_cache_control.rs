@@ -193,6 +193,21 @@ async fn run(home: &Path) -> Value {
         .to_owned();
     let stable = wait_for(&api, 3, desktop_calls).await;
     assert_eq!(stable.len(), 3, "tool call, its follow-up, one more turn");
+    let selected = &stable[0];
+    let context_path = format!(
+        "/api/traces/{}/spans/{}/context",
+        selected["traceId"].as_str().unwrap(),
+        selected["spanId"].as_str().unwrap()
+    );
+    let context = api.get(&context_path).await;
+    assert!(context["sections"]
+        .as_array()
+        .is_some_and(
+            |sections| sections.iter().any(|section| section["label"] == "Messages"
+                && section["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("list workflows")))
+        ));
     let digest = stable[0]["attributes"]["prefixDigest"]
         .as_str()
         .expect("prefix digest")

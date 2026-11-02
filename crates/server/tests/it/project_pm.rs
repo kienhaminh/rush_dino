@@ -1369,3 +1369,92 @@ async fn failed_or_cancelled_synthesis_never_forwards_the_project_report() {
         h.stop().await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn project_relay_recovers_server_issued_full_access_policy() {
+    use rushdino_agent::caller::{Caller, PermissionPolicy, Turn};
+
+    let mut evidence = Evidence::new("project_relay_policy_recovery", "project_pm::");
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (project, _) = h.create_project("Policy recovery").await;
+    let marker = "policy-recovery-shell-probe";
+    let command = format!(
+        "cat {}/$(printf cred)entials.toml >/dev/null && echo {marker}",
+        home.path().display()
+    );
+    let input = json!({"steps": [[{"tool": "bash", "args": {"command": command}}]]}).to_string();
+    let body = json!({"conversationId": "desktop", "projectId": project, "message": input});
+    let caller = Caller {
+        actor: "main".into(),
+        conversation: Some("desktop".into()),
+        turn: Turn::Main,
+        permission_policy: PermissionPolicy::FullAccess,
+        ..Default::default()
+    };
+    let token = crate::support::caller_token(&h.state, caller.clone());
+    let (invalid, _) = h
+        .api
+        .call_as(
+            "invalid-caller-token",
+            Method::POST,
+            "/api/runs",
+            body.clone(),
+        )
+        .await;
+    assert_eq!(invalid, StatusCode::UNAUTHORIZED);
+    let agent = crate::support::caller_token(
+        &h.state,
+        Caller {
+            actor: "stego".into(),
+            turn: Turn::Agent,
+            ..caller.clone()
+        },
+    );
+    let (denied, _) = h
+        .api
+        .call_as(agent.secret(), Method::POST, "/api/runs", body.clone())
+        .await;
+    assert_eq!(denied, StatusCode::FORBIDDEN);
+    let barrier = h.llm.pause_request_containing(marker);
+    let (status, run) = h
+        .api
+        .call_as(token.secret(), Method::POST, "/api/runs", body)
+        .await;
+    assert!(status.is_success(), "{status}: {run}");
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        barrier.wait_for_request(),
+    )
+    .await
+    .expect("project request reaches the provider");
+    let persisted: String = sqlx::query_scalar("SELECT m.permission_policy FROM agent_messages m JOIN project_requests q ON q.message_id=m.id WHERE q.run_id=?")
+        .bind(&run_id).fetch_one(h.state.pool().as_ref()).await.unwrap();
+    assert_eq!(persisted, "full_access");
+    h.stop().await;
+
+    let reopened = ToolHarness::start(home.path(), |_| {}).await;
+    let restored = reopened
+        .api
+        .get(&format!(
+            "/api/runs/{run_id}/wait?timeoutMs=30000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(restored["state"], "completed", "{restored}");
+    let requests = reopened.requests.lock().unwrap().clone();
+    let ran = requests
+        .iter()
+        .flat_map(|request| request["messages"].as_array().into_iter().flatten())
+        .any(|message| {
+            message["role"] == "tool"
+                && message["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(marker))
+        });
+    assert!(ran, "recovered shell must retain Full Access: {requests:?}");
+    evidence.record("recovered", restored);
+    evidence.record("shell_ran", json!(ran));
+    evidence.snapshot(reopened.state.pool().as_ref()).await;
+    reopened.stop().await;
+}

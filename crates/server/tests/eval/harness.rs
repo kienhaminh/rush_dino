@@ -311,6 +311,12 @@ impl Eval {
         self.turn_in(self.conversation().await, message).await
     }
 
+    /// Sends a turn with the operator's Full Access policy through chat admission.
+    pub async fn turn_full_access(&self, message: &str) -> Turn {
+        self.turn_in_with_policy(self.conversation().await, message, "full_access")
+            .await
+    }
+
     /// Sends `message` in the desktop conversation, the only one trusted with Tasks.
     pub async fn desktop_turn(&self, message: &str) -> Turn {
         self.turn_in("desktop".to_owned(), message).await
@@ -328,6 +334,11 @@ impl Eval {
     }
 
     pub async fn turn_in(&self, conversation: String, message: &str) -> Turn {
+        self.turn_in_with_policy(conversation, message, "standard")
+            .await
+    }
+
+    async fn turn_in_with_policy(&self, conversation: String, message: &str, policy: &str) -> Turn {
         let ws_url = self.server.api.base.replacen("http://", "ws://", 1) + "/api/ws/chat";
         let mut request = ws_url.into_client_request().unwrap();
         request.headers_mut().insert(
@@ -339,7 +350,7 @@ impl Eval {
         let (mut socket, _) = connect_async(request).await.expect("connect websocket");
         socket
             .send(Message::Text(
-                json!({"conversation_id": conversation, "message": message}).to_string(),
+                json!({"conversation_id": conversation, "message": message, "permission_policy": policy}).to_string(),
             ))
             .await
             .expect("send chat");

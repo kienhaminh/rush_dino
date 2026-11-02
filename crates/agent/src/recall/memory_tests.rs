@@ -54,17 +54,26 @@ async fn memory_comes_in_separate_project_and_global_layers() {
         ("b", "p2", "Shop prices are shown in yen."),
     ] {
         sqlx::query(
-            "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at) \
-             VALUES (?,?,'memory','prices','currency',?,'positive',?,'active','now','now')",
+            "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,evidence_json,status,created_at,updated_at) \
+             VALUES (?,?,'memory','prices','currency',?,'positive',?,?,'active','now','now')",
         )
         .bind(id)
         .bind(scope)
         .bind(scope)
         .bind(text)
+        .bind(if id == "a" { "[\"o1\"]" } else { "[]" })
         .execute(pool.as_ref())
         .await
         .unwrap();
     }
+    sqlx::query(
+        "INSERT INTO observations (id,source_id,project_id,provenance,kind,content,evidence_json,created_at) \
+         VALUES ('o1','source-1','p1','user','correction','Billing prices use dollars.', \
+                 '{\"conversationId\":\"chat-1\",\"messageId\":\"message-1\"}','now')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
     let tool = MemoryRecall::new(
         Arc::new(MemoryManager::new(home.path().to_path_buf())),
         ObservationStore::new(pool),
@@ -81,6 +90,15 @@ async fn memory_comes_in_separate_project_and_global_layers() {
         serde_json::from_str(&in_project(json!({"query": "prices"})).await.unwrap()).unwrap();
     assert_eq!(both["project"]["name"], "Billing", "{both}");
     assert_eq!(both["project"]["memory"][0]["id"], "a", "{both}");
+    assert_eq!(both["project"]["memory"][0]["evidence"], json!(["o1"]));
+    assert_eq!(
+        both["project"]["observations"][0]["evidence"]["conversationId"],
+        "chat-1"
+    );
+    assert_eq!(
+        both["project"]["observations"][0]["evidence"]["messageId"],
+        "message-1"
+    );
     assert_eq!(both["project"]["memory"].as_array().unwrap().len(), 1);
     assert_eq!(both["global"]["memory"][0]["id"], "g", "{both}");
     assert_eq!(both["global"]["memory"].as_array().unwrap().len(), 1);
@@ -152,6 +170,8 @@ async fn memory_comes_in_separate_project_and_global_layers() {
         run_id: None,
         delegation_depth: 0,
         turn: crate::caller::Turn::Agent,
+        permission_policy: crate::caller::PermissionPolicy::default(),
+        permission_task: None,
         workspace_override: None,
         root_run_id: None,
         root_chat: None,
@@ -169,4 +189,5 @@ async fn memory_comes_in_separate_project_and_global_layers() {
     .unwrap();
     assert!(group.get("projects").is_none(), "{group}");
     assert!(!group.to_string().contains("dollars"), "{group}");
+    assert!(!group.to_string().contains("message-1"), "{group}");
 }

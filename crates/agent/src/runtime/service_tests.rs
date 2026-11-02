@@ -517,3 +517,93 @@ async fn a_busy_lane_does_not_hold_up_another_conversation_and_idle_lanes_are_dr
         "an idle lane stayed in the map"
     );
 }
+
+#[tokio::test]
+async fn a_new_run_waits_behind_a_manual_conversation_operation() {
+    let runtime = std::sync::Arc::new(AgentRuntime::in_memory().await.0);
+    let (operation_entered_tx, operation_entered_rx) = tokio::sync::oneshot::channel();
+    let (release_operation_tx, release_operation_rx) = tokio::sync::oneshot::channel();
+
+    let operation = {
+        let runtime = runtime.clone();
+        tokio::spawn(async move {
+            runtime
+                .with_idle_conversation_lane("conv-manual", async {
+                    operation_entered_tx
+                        .send(())
+                        .expect("report that manual work holds the lane");
+                    release_operation_rx
+                        .await
+                        .expect("release manual operation");
+                    Ok(())
+                })
+                .await
+        })
+    };
+    operation_entered_rx
+        .await
+        .expect("manual operation acquired the conversation lane");
+
+    let duplicate = runtime
+        .with_idle_conversation_lane("conv-manual", async { Ok(()) })
+        .await;
+    assert!(
+        matches!(duplicate, Err(rushdino_common::AppError::Conflict(_))),
+        "a second manual operation should not wait and compact again"
+    );
+
+    let (run_inserted_tx, run_inserted_rx) = tokio::sync::oneshot::channel();
+    let queued_run = {
+        let runtime = runtime.clone();
+        tokio::spawn(async move {
+            insert_run_for(&runtime, "after-manual", "conv-manual").await;
+            run_inserted_tx.send(()).expect("report inserted run");
+            runtime
+                .start_admitted_run("after-manual", "conv-manual", None)
+                .await
+        })
+    };
+    run_inserted_rx
+        .await
+        .expect("new run was inserted while compaction held the lane");
+    tokio::task::yield_now().await;
+    assert!(
+        !queued_run.is_finished(),
+        "new chat should wait until manual compaction releases the lane"
+    );
+
+    release_operation_tx
+        .send(())
+        .expect("release the lane for the chat");
+    operation
+        .await
+        .expect("join manual operation")
+        .expect("manual operation succeeds");
+    let (_, started) = queued_run
+        .await
+        .expect("join queued chat")
+        .expect("new chat enters its lane");
+    assert!(started);
+}
+
+async fn insert_run_for(runtime: &AgentRuntime, run_id: &str, conversation_id: &str) {
+    runtime
+        .insert_assistant_run(
+            run_id,
+            AssistantRunParams {
+                session_id: conversation_id,
+                conversation_id,
+                title: run_id,
+                input_text: run_id,
+                provider: "openai",
+                model: "gpt-5",
+                fallback_profile_id: None,
+                origin: RunOriginMetadata::default(),
+                parent_session_id: None,
+                parent_run_id: None,
+                selected_skills: &[],
+            },
+        )
+        .await
+        .expect("insert run");
+}

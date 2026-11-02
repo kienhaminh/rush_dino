@@ -163,7 +163,9 @@ mod tests {
     fn truncate_preserves_utf8_boundaries() {
         let content = "🎉".repeat(100); // 400 bytes
         let result = truncate_bootstrap_content(&content, "test.md", 50);
-        assert!(std::str::from_utf8(result.as_bytes()).is_ok());
+        assert!(result.starts_with("🎉"));
+        assert!(result.ends_with("🎉"));
+        assert!(result.contains("[...truncated, read test.md for full content...]"));
     }
 
     #[test]

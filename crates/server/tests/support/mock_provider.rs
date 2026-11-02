@@ -80,6 +80,16 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Respo
     format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n").into_response()
 }
 
+async fn responses(State(mock): State<Mock>, Json(body): Json<Value>) -> Response {
+    mock.requests.lock().unwrap().push(body);
+    let content = mock.content.lock().unwrap().clone();
+    let delta = json!({"type": "response.output_text.delta", "delta": content});
+    let completed = json!({"type": "response.completed", "response": {"usage": {
+        "input_tokens": 100, "output_tokens": 50, "total_tokens": 150
+    }}});
+    format!("data: {delta}\n\ndata: {completed}\n\n").into_response()
+}
+
 fn test_config(home: &Path, llm: &str) -> AppConfig {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create test home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
@@ -107,6 +117,7 @@ pub async fn setup_with_state(home: &Path, mock: Mock) -> (Signed, rushdino_serv
     let llm = signed::serve(
         Router::new()
             .route("/v1/chat/completions", post(completions))
+            .route("/v1/responses", post(responses))
             .with_state(mock),
     )
     .await;

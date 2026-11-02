@@ -182,13 +182,8 @@ mod tests {
 
     #[test]
     fn title_from_does_not_panic_on_multibyte_utf8() {
-        // Each emoji is 4 bytes; 16 * 4 = 64 bytes, which straddles the 60-byte boundary.
-        let emoji_str = "🎉".repeat(16);
-        let result = title_from(&emoji_str);
-        // Must not exceed 60 bytes.
-        assert!(result.len() <= 60);
-        // Must still be valid UTF-8 (not truncated mid-codepoint).
-        assert!(std::str::from_utf8(result.as_bytes()).is_ok());
+        let input = format!("a{}", "🎉".repeat(16));
+        assert_eq!(title_from(&input), format!("a{}", "🎉".repeat(14)));
     }
 
     fn prompt_in(home: &std::path::Path) -> String {

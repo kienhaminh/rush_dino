@@ -11,7 +11,8 @@ use rushdino_common::Result;
 use super::{references_sensitive_file, ToolExecutionContext};
 use crate::{
     system_broker::{
-        InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
+        InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, ShellLaunch,
+        SystemBroker,
     },
     tool_registry::Tool,
 };
@@ -37,6 +38,24 @@ impl SystemBroker for MockBroker {
         })
     }
 
+    async fn prepare_shell(&self, request: &ShellExecRequest) -> Result<ShellLaunch> {
+        Ok(ShellLaunch {
+            workspace: request.workspace.clone(),
+            cwd: PathBuf::from("/tmp/host"),
+            fence: None,
+            env: vec![],
+            caller_token: None,
+        })
+    }
+
+    async fn execute_prepared_shell(
+        &self,
+        request: ShellExecRequest,
+        _: ShellLaunch,
+    ) -> Result<ShellExecResult> {
+        self.execute_shell(request).await
+    }
+
     async fn request_user_input(&self, _request: InputRequest) -> Result<InputRequestResult> {
         Ok(InputRequestResult::cancelled())
     }
@@ -50,7 +69,14 @@ async fn shell_exec_forwards_request_to_broker() {
         PathBuf::from("/tmp/home"),
         None,
     ));
-    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"), library);
+    let tool = super::ShellExecTool::new(
+        30,
+        broker.clone(),
+        PathBuf::from("/tmp/home"),
+        library,
+        crate::danger::Guard::new(broker.clone(), None, vec![], PathBuf::from("/tmp"), true),
+        crate::safety::test_safety().await,
+    );
 
     let output = super::with_tool_execution_context(
         ToolExecutionContext {
@@ -60,6 +86,8 @@ async fn shell_exec_forwards_request_to_broker() {
             run_id: Some("run-1".to_owned()),
             delegation_depth: 0,
             turn: crate::caller::Turn::Agent,
+            permission_policy: crate::caller::PermissionPolicy::default(),
+            permission_task: None,
             workspace_override: None,
             root_run_id: None,
             root_chat: None,
@@ -97,7 +125,14 @@ async fn shell_exec_accepts_bounded_long_checks_and_rejects_invalid_deadlines_be
         PathBuf::from("/tmp/home"),
         None,
     ));
-    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"), library);
+    let tool = super::ShellExecTool::new(
+        30,
+        broker.clone(),
+        PathBuf::from("/tmp/home"),
+        library,
+        crate::danger::Guard::new(broker.clone(), None, vec![], PathBuf::from("/tmp"), true),
+        crate::safety::test_safety().await,
+    );
     tool.execute(json!({"command":"cargo test --workspace", "timeoutSeconds":900}))
         .await
         .expect("long check admitted");
@@ -138,7 +173,14 @@ async fn a_backgrounded_command_is_refused_with_a_hint_and_never_runs() {
         PathBuf::from("/tmp/home"),
         None,
     ));
-    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"), library);
+    let tool = super::ShellExecTool::new(
+        30,
+        broker.clone(),
+        PathBuf::from("/tmp/home"),
+        library,
+        crate::danger::Guard::new(broker.clone(), None, vec![], PathBuf::from("/tmp"), true),
+        crate::safety::test_safety().await,
+    );
     for command in ["npm run dev &", "nohup python -m http.server"] {
         let error = tool
             .execute(json!({ "command": command }))
@@ -199,7 +241,14 @@ async fn workspace_only_closes_the_project_folders_to_shell_writes() {
         home.path().to_path_buf(),
         None,
     ));
-    let tool = super::ShellExecTool::new(30, broker.clone(), home.path().to_path_buf(), library);
+    let tool = super::ShellExecTool::new(
+        30,
+        broker.clone(),
+        home.path().to_path_buf(),
+        library,
+        crate::danger::Guard::new(broker.clone(), None, vec![], PathBuf::from("/tmp"), true),
+        crate::safety::test_safety().await,
+    );
     let writable =
         |broker: &MockBroker| broker.last_request.lock().unwrap().take().unwrap().writable;
     let project = || Some(crate::project_scope::ProjectScope::Project("shop".into()));

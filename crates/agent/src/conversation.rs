@@ -236,6 +236,106 @@ impl ConversationManager {
         Ok(messages)
     }
 
+    /// The context a future turn with `model` would see, without changing the
+    /// conversation's model binding or discarding its current summary.
+    pub(crate) async fn context_messages_for_compaction(
+        &self,
+        id: &str,
+        model: &str,
+    ) -> Result<Vec<Message>> {
+        let row = sqlx::query(
+            "SELECT context_model, context_start_id, context_summary FROM conversations WHERE id = ?1",
+        )
+        .bind(id)
+        .fetch_optional(self.pool.as_ref())
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("conversation {id} not found")))?;
+        let previous_model: Option<String> = row.get("context_model");
+        let mut start_id: Option<String> = row.get("context_start_id");
+        let mut summary: Option<String> = row.get("context_summary");
+        if previous_model.as_deref() != Some(model) && previous_model.is_some() {
+            start_id = sqlx::query_scalar(
+                "SELECT id FROM messages WHERE conversation_id = ?1 AND role = 'user' \
+                 ORDER BY created_at DESC LIMIT 1 OFFSET ?2",
+            )
+            .bind(id)
+            .bind((SWITCH_CONTEXT_EXCHANGES - 1) as i64)
+            .fetch_optional(self.pool.as_ref())
+            .await?;
+            summary = None;
+        }
+
+        let mut messages = match start_id.as_deref() {
+            Some(start) => match self.messages_from(id, start).await? {
+                Some(tail) => {
+                    let mut context: Vec<Message> = summary
+                        .as_deref()
+                        .map(crate::compaction::summary_pair)
+                        .map(|pair| pair.to_vec())
+                        .unwrap_or_default();
+                    context.extend(tail);
+                    context
+                }
+                None => self.get_messages(id).await?,
+            },
+            None => self.get_messages(id).await?,
+        };
+        if id == rushdino_common::models::DESKTOP_CONVERSATION_ID {
+            messages = crate::context::completed_tool_history(&messages);
+        }
+        Ok(messages)
+    }
+
+    pub(crate) async fn persist_context_compaction(
+        &self,
+        conversation_id: &str,
+        model: &str,
+        start_message_id: &str,
+        summary: &str,
+        variant: crate::epoch::PromptVariant,
+        fresh: crate::epoch::EpochSnapshot,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let conversation_exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id = ?1)")
+                .bind(conversation_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if !conversation_exists {
+            return Err(AppError::NotFound(format!(
+                "conversation {conversation_id} not found"
+            )));
+        }
+        let cursor_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id = ?1 AND id = ?2)",
+        )
+        .bind(conversation_id)
+        .bind(start_message_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !cursor_exists {
+            return Err(AppError::Conflict(
+                "The conversation changed while its context was being compacted.".to_owned(),
+            ));
+        }
+
+        crate::epoch::EpochStore::rebind_conversation_on(&mut tx, conversation_id, variant, fresh)
+            .await?;
+        sqlx::query(
+            "UPDATE conversations SET context_model = ?1, context_start_id = ?2, \
+             context_summary = ?3, updated_at = ?4 WHERE id = ?5",
+        )
+        .bind(model)
+        .bind(start_message_id)
+        .bind(summary)
+        .bind(Utc::now().to_rfc3339())
+        .bind(conversation_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn list_conversations(&self) -> Result<Vec<Conversation>> {
         self.list_owned_conversations("local").await
     }

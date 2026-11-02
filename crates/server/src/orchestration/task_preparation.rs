@@ -169,6 +169,9 @@ impl OrchestrationService {
         mut input: TaskIdeaInput,
     ) -> Result<Value> {
         caller::may_control(caller, "Tasks")?;
+        if let Some(caller) = caller {
+            caller.permission_policy.ensure_supported()?;
+        }
         input.validate()?;
         caller::bind_project(caller, Some(&input.project_id))?;
         let digest = command_digest(

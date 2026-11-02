@@ -68,10 +68,11 @@ impl RuntimeState {
         let background_processes = rushdino_agent::background_processes::BackgroundProcesses::new(
             initial_config.data_dir.join("background-processes"),
         );
-        background_processes.watch_kill_switch(orchestration.safety.kill_switch.subscribe());
+        background_processes
+            .watch_kill_switch(orchestration.safety.kill_switch.subscribe_engagements());
         runtime
             .caller_tokens()
-            .watch_kill_switch(orchestration.safety.kill_switch.subscribe());
+            .watch_kill_switch(orchestration.safety.kill_switch.subscribe_engagements());
         Self {
             background_processes,
             refresh_lock: tokio::sync::Mutex::new(()),

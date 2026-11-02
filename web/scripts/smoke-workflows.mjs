@@ -235,28 +235,28 @@ try {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  await send("Page.navigate", { url: `${base}/#/processes` });
+  await send("Page.navigate", { url: `${base}/processes` });
   await wait(
-    `location.hash==='#/processes'&&document.querySelector('h1')?.textContent==='Phase guides'&&!!document.querySelector('[aria-label="Phase guide catalog"]')`,
+    `(location.pathname + location.search)==='/processes'&&document.querySelector('h1')?.textContent==='Phase guides'&&!!document.querySelector('[aria-label="Phase guide catalog"]')`,
     "phase guide catalog route",
   );
   await wait(
     `!![...document.querySelectorAll('article')].find(node=>node.innerText.includes('Analysis')&&node.innerText.includes('Version 1'))`,
     "seeded Analysis phase guide",
   );
-  await send("Page.navigate", { url: `${base}/#/workflows` });
+  await send("Page.navigate", { url: `${base}/workflows` });
   await wait(
-    `location.hash==='#/workflows'&&document.querySelector('.workflow-empty-page h2')?.textContent.trim()==='No workflows yet'&&document.querySelector('.workflow-empty-page a[href="#/chat"]')?.textContent.includes('Talk to Dino')`,
+    `(location.pathname + location.search)==='/workflows'&&document.querySelector('.workflow-empty-page h2')?.textContent.trim()==='No workflows yet'&&document.querySelector('.workflow-empty-page a[href="/chat"]')?.textContent.includes('Talk to Dino')`,
     "empty Workflows page",
   );
-  await send("Page.navigate", { url: `${base}/#/executions` });
+  await send("Page.navigate", { url: `${base}/executions` });
   await wait(
-    `location.hash==='#/workflows'&&!!document.querySelector('.workflow-empty-page')`,
+    `(location.pathname + location.search)==='/workflows'&&!!document.querySelector('.workflow-empty-page')`,
     "legacy execution history route redirects to Workflows",
   );
   pass("Phase guide catalog and empty Workflows page are reachable");
 
-  await send("Page.navigate", { url: `${base}/#/chat` });
+  await send("Page.navigate", { url: `${base}/chat` });
   await wait(
     `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
     "chat composer",
@@ -273,7 +273,7 @@ try {
     "created Project",
   );
   const projectId = await evaluate(
-    `decodeURIComponent(location.hash.match(/^#\\/projects\\/([^/?]+)/)?.[1]??'')`,
+    `decodeURIComponent((location.pathname + location.search).match(/^\\/projects\\/([^/?]+)/)?.[1]??'')`,
   );
   assert.match(
     projectId,
@@ -319,7 +319,7 @@ try {
     "Chat creates a real Project-bound Workflow and the list API returns it",
   );
 
-  await send("Page.navigate", { url: `${base}/#/chat` });
+  await send("Page.navigate", { url: `${base}/chat` });
   await wait(
     `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
     "chat before internal Workflow link",
@@ -375,12 +375,12 @@ try {
     "Workflow Markdown link is actionable",
   );
   await wait(
-    `location.hash.endsWith(${JSON.stringify(`/workflows/${workflow.workflowId}`)})&&!!document.querySelector('.workflow-node')`,
+    `(location.pathname + location.search).endsWith(${JSON.stringify(`/workflows/${workflow.workflowId}`)})&&!!document.querySelector('.workflow-node')`,
     "internal Workflow link opens its detail route",
   );
   pass("rushdino://workflows links navigate to the Workflow detail route");
 
-  await send("Page.navigate", { url: `${base}/#/projects/${projectId}` });
+  await send("Page.navigate", { url: `${base}/projects/${projectId}` });
   await wait(
     `document.querySelector('.project-header h1')?.textContent==='Workflow browser smoke'`,
     "Project with linked Workflow",
@@ -396,7 +396,7 @@ try {
     "Project Workflow row is a navigable link",
   );
   await wait(
-    `location.hash.endsWith(${JSON.stringify(`/workflows/${workflow.workflowId}`)})&&!!document.querySelector('.workflow-node')`,
+    `(location.pathname + location.search).endsWith(${JSON.stringify(`/workflows/${workflow.workflowId}`)})&&!!document.querySelector('.workflow-node')`,
     "Project Workflow row opens its graph",
   );
   pass("Project Workflow row opens the linked detail graph");
@@ -427,7 +427,7 @@ try {
     "Fit restores the graph without panel or toolbar overlap",
   );
 
-  await send("Page.navigate", { url: `${base}/#/projects/${projectId}` });
+  await send("Page.navigate", { url: `${base}/projects/${projectId}` });
   await wait(
     `document.querySelector('.project-header h1')?.textContent==='Workflow browser smoke'`,
     "Project before sidebar navigation",
@@ -441,7 +441,7 @@ try {
   );
   await click("Workflows");
   await wait(
-    `location.hash.endsWith(${JSON.stringify(`/workflows/${latestWorkflow.workflowId}`)})&&!!document.querySelector('.workflow-node')`,
+    `(location.pathname + location.search).endsWith(${JSON.stringify(`/workflows/${latestWorkflow.workflowId}`)})&&!!document.querySelector('.workflow-node')`,
     "Workflows sidebar opens the latest Workflow graph",
   );
   await click("Executions");
@@ -451,7 +451,7 @@ try {
   );
   await click("Browser smoke dependency workflow");
   await wait(
-    `location.hash.endsWith(${JSON.stringify(`/workflows/${workflow.workflowId}`)})&&!!document.querySelector('.workflow-node')`,
+    `(location.pathname + location.search).endsWith(${JSON.stringify(`/workflows/${workflow.workflowId}`)})&&!!document.querySelector('.workflow-node')`,
     "workflow detail graph",
   );
   const graph = await evaluate(`(()=>({
@@ -622,7 +622,7 @@ try {
   await installVerificationFixture(workflow.workflowId);
   await send("Page.reload", { ignoreCache: true });
   await wait(
-    `location.hash.endsWith(${JSON.stringify(`/workflows/${workflow.workflowId}`)})&&!!document.querySelector('.workflow-node')`,
+    `(location.pathname + location.search).endsWith(${JSON.stringify(`/workflows/${workflow.workflowId}`)})&&!!document.querySelector('.workflow-node')`,
     "workflow detail after installing verifier report fixture",
   );
   await wait(
@@ -871,13 +871,13 @@ try {
   await screenshot("workflow-templates-mobile-scroll");
   await click("Run template");
   await wait(
-    `location.hash.includes('/workflows/work_')&&!location.hash.endsWith(${JSON.stringify("/workflows/" + workflow.workflowId)})&&!document.querySelector('[role=dialog]')&&!!document.querySelector('.workflow-node')`,
+    `(location.pathname + location.search).includes('/workflows/work_')&&!(location.pathname + location.search).endsWith(${JSON.stringify("/workflows/" + workflow.workflowId)})&&!document.querySelector('[role=dialog]')&&!!document.querySelector('.workflow-node')`,
     "template run opens the created Workflow",
     30000,
   );
   await send("Emulation.clearDeviceMetricsOverride");
   const templateRunDetail = await evaluate(
-    `(async()=>{const id=decodeURIComponent(location.hash.split('/').at(-1));const response=await fetch('/api/workflows/'+id);if(!response.ok)throw new Error(await response.text());return response.json()})()`,
+    `(async()=>{const id=decodeURIComponent((location.pathname + location.search).split('/').at(-1));const response=await fetch('/api/workflows/'+id);if(!response.ok)throw new Error(await response.text());return response.json()})()`,
   );
   assert.deepEqual(
     templateRunDetail.graph.input,
@@ -943,7 +943,7 @@ try {
     "Dependency graph, criteria, lifecycle, readable attempts, and typed template inputs work",
   );
 
-  await send("Page.navigate", { url: `${base}/#/chat` });
+  await send("Page.navigate", { url: `${base}/chat` });
   await wait(
     `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
     "chat before legacy graph fixture",
@@ -986,7 +986,7 @@ try {
   );
   const exceptionsBeforeLegacy = exceptions.length;
   await send("Page.navigate", {
-    url: `${base}/#/workflows/${legacyWorkflow.workflowId}`,
+    url: `${base}/workflows/${legacyWorkflow.workflowId}`,
   });
   await wait(
     `document.querySelector('.quiet-header')?.textContent.includes('Browser smoke legacy graph')&&!!document.querySelector('.workflow-node')`,
@@ -1060,7 +1060,7 @@ try {
   pass("Legacy v2 graph renders and remains v2 after revision");
 
   await send("Page.navigate", {
-    url: `${base}/#/workflows/missing-workflow-smoke`,
+    url: `${base}/workflows/missing-workflow-smoke`,
   });
   await wait(
     `document.querySelector('.workflow-detail-error')?.textContent.includes('Unable to load this workflow')`,
@@ -1073,13 +1073,13 @@ try {
   );
   await click("Back to Workflows");
   await wait(
-    `/^#\\/workflows\\/(?!missing-workflow-smoke)/.test(location.hash)&&!!document.querySelector('.workflow-node')`,
+    `/^\\/workflows\\/(?!missing-workflow-smoke)/.test((location.pathname + location.search))&&!!document.querySelector('.workflow-node')`,
     "return to the latest Workflow from a missing workflow",
   );
   pass("Missing workflow id exposes retry and navigation back to Workflows");
 
   await send("Page.navigate", {
-    url: `${base}/#/workflows/${workflow.workflowId}`,
+    url: `${base}/workflows/${workflow.workflowId}`,
   });
   await wait(
     `!!document.querySelector('.workflow-node')`,
@@ -1152,7 +1152,7 @@ try {
   const { title: legacyNoticeTitle } = await installLegacyNoticeFixture(
     workflow.workflowId,
   );
-  await send("Page.navigate", { url: `${base}/#/chat` });
+  await send("Page.navigate", { url: `${base}/chat` });
   await wait(
     `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
     "chat for historical Workflow notice compatibility",
@@ -1204,7 +1204,7 @@ try {
     "Historical Workflow link is actionable",
   );
   await wait(
-    `location.hash.endsWith(${JSON.stringify(`/workflows/${workflow.workflowId}`)})&&!!document.querySelector('.workflow-node')`,
+    `(location.pathname + location.search).endsWith(${JSON.stringify(`/workflows/${workflow.workflowId}`)})&&!!document.querySelector('.workflow-node')`,
     "historical notice opens its original Workflow",
   );
   pass(

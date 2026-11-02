@@ -651,7 +651,7 @@ def main():
         start_gateway(home, backend_port, web_port, gateway_log, processes)
         base = f"http://127.0.0.1:{web_port}"
         report["runtime"] = {
-            "webUrl": base + "/#/chat",
+            "webUrl": base + "/chat",
             "backendPort": backend_port,
             "gatewayPort": web_port,
             "home": str(home) if args.keep_runtime else "temporary; removed after run",
@@ -715,7 +715,7 @@ def main():
             # A one-time launch link starts the gateway's browser session (ADR 0063).
             _, launch = run_api(client, "POST", "/api/web/launch-tokens", {})
             page.goto(f"{base}/?launch={launch['token']}", wait_until="domcontentloaded")
-            page.goto(base + "/#/chat", wait_until="domcontentloaded")
+            page.goto(base + "/chat", wait_until="domcontentloaded")
             wait_chat(page)
 
             send_panel_prompt(page, "valid", 1)
@@ -989,7 +989,7 @@ def main():
             attach_browser_observers(
                 page2, page2_records, page2_errors, page2_actions, page2_conflicts, page2_diagnostics
             )
-            page2.goto(base + "/#/chat", wait_until="domcontentloaded")
+            page2.goto(base + "/chat", wait_until="domcontentloaded")
             wait_chat(page2)
             expect(page2.locator(PANEL)).to_have_count(panel_count, timeout=30_000)
             scroll_transcript(page2, "top")
@@ -1100,7 +1100,7 @@ def main():
             assert mount["origin"] == "null"
             assert len(page2_actions) == action_requests_before_forgery, page2_actions
             assert page2.url == url_before_forgery, page2.url
-            assert "#/chat" in page2.url
+            assert "/chat" in page2.url
             report["checks"]["admittedActionBoundary"] = {
                 "passed": True,
                 "unknownActionHttpStatus": invalid_action,
@@ -1174,7 +1174,7 @@ def main():
                 "entityId": project["id"],
             }, accepted_body
             page.wait_for_function(
-                "projectId => location.hash.includes('/projects/' + projectId)",
+                "projectId => (location.pathname + location.search).includes('/projects/' + projectId)",
                 arg=project["id"],
                 timeout=15_000,
             )

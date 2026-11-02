@@ -677,3 +677,77 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
     );
     write_artifact("dreaming_measurement_regression_return.json", &journal);
 }
+
+#[tokio::test]
+async fn project_guidance_measures_only_its_project_turns() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.min_opportunities = 1;
+    })
+    .await;
+    let project = env.create_project("Measurement").await;
+    let other = env.create_project("Other").await;
+    let claim_scope = format!("project:{project}");
+    evaluate(&env, |_, request| (request.starts_with("Summarize"), false));
+    env.respond_with(move |body| {
+        if is_stage(body, "extract") {
+            let (label, text) = labeled_lines(body).into_iter().rfind(|(label, _)| label.starts_with('u'))?;
+            return Some(json!({"observations": [{"source": label, "content": text}]}).to_string());
+        }
+        if is_stage(body, "comprehend") {
+            return Some(json!({"applies": !text_of(&body["messages"][1]).contains(NEAR_MISS)}).to_string());
+        }
+        if !is_stage(body, "propose") { return None; }
+        let evidence = labels(body, 'o', "English");
+        let operations = if evidence.is_empty() { vec![] } else {
+            vec![json!({"op":"add", "kind":"guidance", "subject":"user", "attribute":"summary language", "issue":"summary language", "scope":claim_scope, "polarity":"positive", "conditions":"when writing summaries", "target":"project", "text":ENGLISH, "evidence":evidence, "near_miss":labels(body, 'q', NEAR_MISS).first()})]
+        };
+        Some(json!({"operations":operations}).to_string())
+    });
+    env.say_to(&project, "Summarize one", "Résumé.").await;
+    env.say_to(&project, "Actually, summaries in English", "Sure.")
+        .await;
+    env.say_to(&project, NEAR_MISS, "Traduit.").await;
+    env.say_to(&project, "Summarize two", "Résumé.").await;
+    env.say_to(&project, "Actually, write summaries in English", "Sure.")
+        .await;
+    let dream = env.dream_of(&project).await;
+    assert_eq!(dream["status"], "completed", "{dream}");
+    let journal = env.journal_of(&project).await;
+    let proposal = journal["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["operation"] == "add" && change["status"] == "proposed")
+        .cloned()
+        .unwrap_or_else(|| panic!("Project Guidance waits for approval: {journal}"));
+    env.approve(&proposal).await;
+    env.api()
+        .post(
+            &format!("/api/sessions/project-main-{project}/reset"),
+            json!({}),
+        )
+        .await;
+    env.say_to(&project, "Summarize measured", "Résumé.").await;
+    env.say_to(&project, "Thanks", "Sure.").await;
+    env.say_to(&other, "Summarize elsewhere", "Résumé.").await;
+    env.say_to(&other, "Thanks elsewhere", "Sure.").await;
+    let dream = env.dream_of(&project).await;
+    assert_eq!(dream["status"], "completed", "{dream}");
+    let records = env.records_of(&project).await;
+    let english = record(&records, ENGLISH);
+    assert_eq!(english["effect"]["opportunities"], 1, "{english}");
+    assert_eq!(english["effect"]["verdict"], "low_compliance", "{english}");
+    let id = english["id"].as_str().unwrap();
+    let measured = env
+        .api()
+        .get(&format!("/api/dreams/records/{id}/measurements"))
+        .await;
+    let turns = measured["measurements"].as_array().unwrap();
+    assert_eq!(turns.len(), 1, "{measured}");
+    assert_eq!(turns[0]["request"], "Summarize measured");
+    write_artifact(
+        "dreaming_measurement_project.json",
+        &json!({"records":records,"measurements":measured}),
+    );
+}

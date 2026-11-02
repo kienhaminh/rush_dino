@@ -1,5 +1,8 @@
 //! Trial results: per-model figures side by side (ADR 0007).
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 use rushdino_common::Result;
 
@@ -7,8 +10,8 @@ use crate::{
     engine::AgentEngine,
     experiments::{
         results::{
-            by_model, duration_ms, DiffSummary, ExperimentResults, InputModelResults, InputResults,
-            ModelResults, TrialResult,
+            by_model, duration_ms, epoch_cohorts, DiffSummary, ExperimentResults,
+            InputModelResults, InputResults, ModelResults, TrialResult,
         },
         Trial, TrialDir,
     },
@@ -35,27 +38,45 @@ impl AgentEngine {
             let mut results = Vec::new();
             for trial in self.trials.trials(&input.id).await? {
                 let (result, rows) = self.trial_result(trial, folder.cloned()).await?;
-                all.push((result.trial.model.clone(), rows));
-                results.push((result.trial.model.clone(), result));
+                all.push((result.trial.model.clone(), (result.clone(), rows.clone())));
+                results.push((result.trial.model.clone(), (result, rows)));
             }
             inputs.push(InputResults {
                 input,
+                mixed_epochs: results
+                    .iter()
+                    .map(|(_, (trial, _))| &trial.trial.epoch_id)
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    > 1,
                 models: by_model(&listed, results)
                     .into_iter()
                     .map(|(model, trials)| InputModelResults::of(model, trials))
                     .collect(),
             });
         }
+        let mixed_epochs = all
+            .iter()
+            .map(|(_, (trial, _))| &trial.trial.epoch_id)
+            .collect::<BTreeSet<_>>()
+            .len()
+            > 1;
         let models = by_model(&listed, all)
             .into_iter()
-            .map(|(model, rows)| ModelResults {
-                trials: rows.len(),
-                figures: cohort::figures(&rows.into_iter().flatten().collect::<Vec<_>>()),
-                model,
+            .map(|(model, runs)| {
+                let epoch_cohorts = epoch_cohorts(&runs);
+                ModelResults {
+                    trials: runs.len(),
+                    figures: cohort::figures(runs.iter().flat_map(|(_, rows)| rows.iter())),
+                    mixed_epochs: epoch_cohorts.len() > 1,
+                    epoch_cohorts,
+                    model,
+                }
             })
             .collect();
         Ok(ExperimentResults {
             experiment_id: experiment_id.to_owned(),
+            mixed_epochs,
             models,
             inputs,
         })

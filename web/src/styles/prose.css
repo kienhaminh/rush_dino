@@ -21,10 +21,10 @@
     @apply relative my-3 overflow-hidden rounded-lg border bg-background;
   }
   .md-code-block pre {
-    @apply overflow-x-auto p-4 text-xs leading-relaxed;
+    @apply m-0 overflow-x-auto px-3 py-3 text-xs leading-relaxed;
   }
   .md-code-lang {
-    @apply flex items-center justify-between gap-2 border-b px-3 py-2 text-xs text-muted-foreground;
+    @apply flex min-h-8 items-center gap-2 border-b px-3 text-xs text-muted-foreground;
   }
   .md-copy-feedback {
     @apply text-xs text-muted-foreground;

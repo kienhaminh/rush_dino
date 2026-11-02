@@ -98,6 +98,26 @@ for (const state of ["failed", "aborted"] as const) {
       const sendButton = () =>
         host.querySelector<HTMLButtonElement>('[aria-label="Send message"]');
       await waitFor(() => !!sendButton() && !sendButton()!.disabled);
+      const security = host.querySelector<HTMLButtonElement>(
+        '[aria-label="Security level"]',
+      );
+      expect(security?.textContent).toContain("Standard");
+      await act(async () => security!.click());
+      await waitFor(
+        () => document.body.textContent?.includes("shell sandbox") === true,
+      );
+      expect(document.body.textContent).toContain("approvals");
+      expect(document.body.textContent).toContain("your account");
+      const level = state === "failed" ? "Auto Review" : "Full Access";
+      await waitFor(() =>
+        [...document.querySelectorAll('[role="option"]')].some((option) =>
+          option.textContent?.includes(level),
+        ),
+      );
+      const option = [
+        ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+      ].find((item) => item.textContent?.includes(level))!;
+      await act(async () => option.click());
       await act(async () => sendButton()!.click());
       await waitFor(
         () =>
@@ -106,6 +126,9 @@ for (const state of ["failed", "aborted"] as const) {
           !!host.querySelector('[aria-label="You: Try this"]'),
       );
       await waitFor(() => !!host.textContent?.includes("Sending…"));
+      expect((sent[0] as { permissionPolicy: string }).permissionPolicy).toBe(
+        state === "failed" ? "auto_review" : "full_access",
+      );
       expect(host.textContent).not.toContain("Not sent · Old failure");
       expect(
         [...host.querySelectorAll("button")].some(

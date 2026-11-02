@@ -314,6 +314,8 @@ impl crate::engine::AgentEngine {
             run_id: None,
             delegation_depth: 0,
             turn: crate::caller::Turn::Agent,
+            permission_policy: crate::caller::PermissionPolicy::default(),
+            permission_task: None,
             workspace_override: Some(copy.to_path_buf()),
             root_run_id: None,
             root_chat: None,

@@ -260,3 +260,38 @@ async fn deleting_needs_the_current_version_and_a_command_id_replays() {
         .unwrap();
     assert!(service.store.graph_get(&owner, &work).await.is_err());
 }
+
+#[tokio::test]
+async fn unsupported_policy_cannot_start_or_restart_workflow_execution() {
+    let (_home, service) = setup().await;
+    let owner = service.graph_owner().unwrap().to_owned();
+    let work = create(&service, None, "policy-workflow", "p-a")
+        .await
+        .unwrap();
+    let caller = Caller {
+        permission_policy: rushdino_agent::caller::PermissionPolicy::FullAccess,
+        ..agent(Some("p-a"), 0)
+    };
+    for action in [
+        GraphAction::Start,
+        GraphAction::Resume,
+        GraphAction::Retry,
+        GraphAction::Revise,
+    ] {
+        let command = GraphCommand {
+            action,
+            command_id: format!("policy-{action:?}"),
+            expected_version: 0,
+            graph: (action == GraphAction::Revise).then(graph),
+            reason: None,
+        };
+        let error = service
+            .workflow_command(&owner, Some(&caller), &work, &command)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, OperationError::App(AppError::Validation(ref message)) if message.contains("permission policy is not supported")),
+            "{error:?}"
+        );
+    }
+}

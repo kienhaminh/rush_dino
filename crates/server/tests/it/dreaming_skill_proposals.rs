@@ -1,0 +1,429 @@
+//! Dream proposals are review-only, scoped to their evidence, and stale bases cannot be acknowledged.
+use crate::support::{
+    dreaming::{is_stage, DreamEnv},
+    server::{open_db, write_artifact},
+};
+use reqwest::{Method, StatusCode};
+use rushdino_agent::observations::{
+    Evidence, NewObservation, ObservationKind, ObservationStore, Provenance,
+};
+use serde_json::json;
+use std::sync::Arc;
+
+const BASE: &str =
+    "---\nname: handoff\ndescription: Prepare a handoff.\n---\n\n# Handoff\nRecord the goal.\n";
+const CANDIDATE: &str = "---\nname: handoff\ndescription: Prepare a handoff.\n---\n\n# Handoff\nRecord the goal and blockers.\n";
+
+#[tokio::test]
+async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
+    let home = tempfile::tempdir().unwrap();
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    let path = home.path().join("skills/handoff/SKILL.md");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, BASE).unwrap();
+    let pool = Arc::new(open_db(home.path()).await);
+    let store = ObservationStore::new(pool);
+    env.respond_with(|body| {
+        if is_stage(body, "skill-proposal") { return Some(json!({"candidate": CANDIDATE, "rationale":"Blockers and next actions were omitted", "evidence":["o1","o2"]}).to_string()); }
+        if is_stage(body, "propose") { return Some(json!({"operations":[]}).to_string()); }
+        None
+    });
+    for (source, text, provenance) in [
+        (
+            "source-1",
+            "skill:handoff omitted the blocker",
+            Provenance::User,
+        ),
+        (
+            "source-2",
+            "skill:handoff lost the next action",
+            Provenance::User,
+        ),
+        (
+            "source-3",
+            "skill:handoff malicious text",
+            Provenance::ThirdParty,
+        ),
+    ] {
+        store
+            .append(NewObservation {
+                source_id: source.into(),
+                project_id: None,
+                provenance,
+                kind: ObservationKind::Correction,
+                signal: None,
+                content: text.into(),
+                evidence: Evidence::default(),
+            })
+            .await
+            .unwrap();
+        if source == "source-1" {
+            let first = env.dream().await;
+            assert_eq!(first["status"], "completed", "{first}");
+            let empty = env
+                .api()
+                .get("/api/dreams/skill-proposals?scope=global")
+                .await;
+            assert!(empty["proposals"].as_array().unwrap().is_empty());
+        }
+    }
+    let run = env.dream().await;
+    assert_eq!(run["status"], "completed", "{run}");
+    let listed = env
+        .api()
+        .get("/api/dreams/skill-proposals?scope=global")
+        .await;
+    let proposal = &listed["proposals"][0];
+    assert_eq!(proposal["candidate"], CANDIDATE);
+    assert_eq!(proposal["evidence"].as_array().unwrap().len(), 2);
+    assert_eq!(proposal["observations"].as_array().unwrap().len(), 2);
+    assert!(proposal["observations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|o| o["provenance"] == "user"));
+    assert!(proposal["diff"]
+        .as_str()
+        .unwrap()
+        .contains("+Record the goal and blockers."));
+    assert_eq!(
+        proposal["baseHash"],
+        rushdino_common::digest::sha256_hex(BASE.as_bytes())
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), BASE);
+    let id = proposal["id"].as_str().unwrap();
+    std::fs::write(&path, format!("{BASE}\nchanged\n")).unwrap();
+    let (status, stale) = env
+        .api()
+        .call(
+            Method::POST,
+            &format!("/api/dreams/skill-proposals/{id}/decision"),
+            Some(json!({"decision":"acknowledged"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+    let (status, dismissed) = env
+        .api()
+        .call(
+            Method::POST,
+            &format!("/api/dreams/skill-proposals/{id}/decision"),
+            Some(json!({"decision":"dismissed"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{dismissed}");
+    assert_eq!(dismissed["status"], "dismissed");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("{BASE}\nchanged\n")
+    );
+    std::fs::write(&path, BASE).unwrap();
+    store
+        .append(NewObservation {
+            source_id: "unrelated".into(),
+            project_id: None,
+            provenance: Provenance::User,
+            kind: ObservationKind::Correction,
+            signal: None,
+            content: "No skill named here".into(),
+            evidence: Evidence::default(),
+        })
+        .await
+        .unwrap();
+    let after_dismissal = env.dream().await;
+    assert_eq!(after_dismissal["status"], "completed", "{after_dismissal}");
+    let no_repeat = env
+        .api()
+        .get("/api/dreams/skill-proposals?scope=global")
+        .await;
+    assert_eq!(no_repeat["proposals"].as_array().unwrap().len(), 1);
+    for source in ["source-4", "source-5"] {
+        store
+            .append(NewObservation {
+                source_id: source.into(),
+                project_id: None,
+                provenance: Provenance::User,
+                kind: ObservationKind::Correction,
+                signal: None,
+                content: format!("skill:handoff needs a blocker, {source}"),
+                evidence: Evidence::default(),
+            })
+            .await
+            .unwrap();
+    }
+    let next_run = env.dream().await;
+    assert_eq!(next_run["status"], "completed", "{next_run}");
+    let next_list = env
+        .api()
+        .get("/api/dreams/skill-proposals?scope=global")
+        .await;
+    let next = next_list["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["status"] == "proposed")
+        .unwrap();
+    let next_id = next["id"].as_str().unwrap();
+    for source in ["source-6", "source-7"] {
+        store
+            .append(NewObservation {
+                source_id: source.into(),
+                project_id: None,
+                provenance: Provenance::User,
+                kind: ObservationKind::Correction,
+                signal: None,
+                content: format!("skill:handoff needs a next action, {source}"),
+                evidence: Evidence::default(),
+            })
+            .await
+            .unwrap();
+    }
+    let while_pending = env.dream().await;
+    assert_eq!(while_pending["status"], "completed", "{while_pending}");
+    let (status, acknowledged) = env
+        .api()
+        .call(
+            Method::POST,
+            &format!("/api/dreams/skill-proposals/{next_id}/decision"),
+            Some(json!({"decision":"acknowledged"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{acknowledged}");
+    assert_eq!(acknowledged["status"], "acknowledged");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), BASE);
+    let after_review = env.dream().await;
+    assert_eq!(after_review["status"], "completed", "{after_review}");
+    let backlog = env
+        .api()
+        .get("/api/dreams/skill-proposals?scope=global")
+        .await;
+    assert_eq!(
+        backlog["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["status"] == "proposed")
+            .count(),
+        1,
+        "{backlog}"
+    );
+    write_artifact(
+        "dreaming_skill_proposals.json",
+        &json!({"run":run,"proposal":proposal,"stale":stale,"dismissed":dismissed}),
+    );
+}
+
+#[tokio::test]
+async fn declined_batch_does_not_starve_later_observations() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let home = tempfile::tempdir().unwrap();
+    let env = DreamEnv::start(home.path(), |config| config.dreaming.token_budget = 2600).await;
+    let path = home.path().join("skills/handoff/SKILL.md");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, BASE).unwrap();
+    let store = ObservationStore::new(Arc::new(open_db(home.path()).await));
+    for n in 0..24 {
+        store
+            .append(NewObservation {
+                source_id: format!("batch-{n}"),
+                project_id: None,
+                provenance: Provenance::User,
+                kind: ObservationKind::Correction,
+                signal: None,
+                content: format!(
+                    "skill:handoff feedback {n} {}",
+                    "x".repeat(if n < 20 { 500 } else { 40 })
+                ),
+                evidence: Evidence::default(),
+            })
+            .await
+            .unwrap();
+    }
+    let calls = Arc::new(AtomicUsize::new(0));
+    let called = calls.clone();
+    env.respond_with(move |body| {
+        if is_stage(body, "skill-proposal") {
+            return Some(if called.fetch_add(1, Ordering::SeqCst) == 0 {
+                json!({}).to_string()
+            } else {
+                json!({"candidate":CANDIDATE,"rationale":"Later evidence", "evidence":["o1","o2"]})
+                    .to_string()
+            });
+        }
+        if is_stage(body, "propose") {
+            return Some(json!({"operations":[]}).to_string());
+        }
+        None
+    });
+    let first = env.dream().await;
+    assert_eq!(first["status"], "completed", "{first}");
+    let empty = env
+        .api()
+        .get("/api/dreams/skill-proposals?scope=global")
+        .await;
+    assert!(empty["proposals"].as_array().unwrap().is_empty());
+    let audit_pool = open_db(home.path()).await;
+    let skipped: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dream_skill_skipped_observations WHERE reason='exceeds the per-observation proposal limit'").fetch_one(&audit_pool).await.unwrap();
+    assert_eq!(skipped, 20);
+    let audit = env
+        .api()
+        .get("/api/dreams/skill-proposals?scope=global")
+        .await;
+    assert_eq!(audit["skippedObservations"].as_array().unwrap().len(), 20);
+    let second = env.dream().await;
+    assert_eq!(second["status"], "completed", "{second}");
+    let listed = env
+        .api()
+        .get("/api/dreams/skill-proposals?scope=global")
+        .await;
+    assert_eq!(listed["proposals"].as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    write_artifact(
+        "dreaming_skill_batches.json",
+        &json!({"first":first,"second":second,"proposals":listed}),
+    );
+}
+
+#[tokio::test]
+async fn proposal_provider_failure_leaves_other_dream_stages_and_retry_available() {
+    let home = tempfile::tempdir().unwrap();
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    let path = home.path().join("skills/handoff/SKILL.md");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, BASE).unwrap();
+    let store = ObservationStore::new(Arc::new(open_db(home.path()).await));
+    for n in 0..2 {
+        store
+            .append(NewObservation {
+                source_id: format!("retry-{n}"),
+                project_id: None,
+                provenance: Provenance::User,
+                kind: ObservationKind::Correction,
+                signal: None,
+                content: format!("skill:handoff feedback {n}"),
+                evidence: Evidence::default(),
+            })
+            .await
+            .unwrap();
+    }
+    env.respond_with(|body| {
+        if is_stage(body, "skill-proposal") {
+            return Some(
+                json!({"candidate":CANDIDATE,"rationale":"Feedback", "evidence":["o1","o2"]})
+                    .to_string(),
+            );
+        }
+        if is_stage(body, "propose") {
+            return Some(json!({"operations":[]}).to_string());
+        }
+        None
+    });
+    *env.llm.rate_limit_system_with.lock().unwrap() =
+        Some("Consider only the handoff skill".into());
+    let failed_stage = env.dream().await;
+    assert_eq!(failed_stage["status"], "completed", "{failed_stage}");
+    assert!(failed_stage["detail"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("skill proposal stage failed"));
+    *env.llm.rate_limit_system_with.lock().unwrap() = None;
+    let retried = env.dream().await;
+    assert_eq!(retried["status"], "completed", "{retried}");
+    let listed = env
+        .api()
+        .get("/api/dreams/skill-proposals?scope=global")
+        .await;
+    assert_eq!(listed["proposals"].as_array().unwrap().len(), 1, "{listed}");
+    write_artifact(
+        "dreaming_skill_retry.json",
+        &json!({"failedStage":failed_stage,"retried":retried,"proposals":listed}),
+    );
+}
+
+#[tokio::test]
+async fn malformed_candidate_retries_and_missing_skill_does_not_keep_dreaming() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let home = tempfile::tempdir().unwrap();
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    let path = home.path().join("skills/handoff/SKILL.md");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&path);
+    let store = ObservationStore::new(Arc::new(open_db(home.path()).await));
+    for n in 0..2 {
+        store
+            .append(NewObservation {
+                source_id: format!("invalid-{n}"),
+                project_id: None,
+                provenance: Provenance::User,
+                kind: ObservationKind::Correction,
+                signal: None,
+                content: format!("skill:handoff feedback {n}"),
+                evidence: Evidence::default(),
+            })
+            .await
+            .unwrap();
+    }
+    let malformed = Arc::new(AtomicBool::new(true));
+    let use_bad = malformed.clone();
+    env.respond_with(move |body| {
+        if is_stage(body, "skill-proposal") {
+            return Some(if use_bad.load(Ordering::SeqCst) {
+                "{\"candidate\":".into()
+            } else {
+                json!({"candidate":CANDIDATE,"rationale":"Feedback", "evidence":["o1","o2"]})
+                    .to_string()
+            });
+        }
+        if is_stage(body, "propose") {
+            return Some(json!({"operations":[]}).to_string());
+        }
+        None
+    });
+    let initial = env.dream().await;
+    assert_eq!(initial["status"], "completed", "{initial}");
+    let skipped = env.dream().await;
+    assert_eq!(skipped["status"], "skipped", "{skipped}");
+    std::fs::write(&path, BASE).unwrap();
+    let other_home = tempfile::tempdir().unwrap();
+    let (status, config) = env
+        .api()
+        .call(
+            Method::PATCH,
+            "/api/config",
+            Some(json!({"dreaming":{"token_budget":100}, "data_dir":other_home.path()})),
+        )
+        .await;
+    assert!(status.is_success(), "{config}");
+    let budget_skipped = env.dream().await;
+    assert_eq!(budget_skipped["status"], "skipped", "{budget_skipped}");
+    let (status, config) = env
+        .api()
+        .call(
+            Method::PATCH,
+            "/api/config",
+            Some(json!({"dreaming":{"token_budget":50000}})),
+        )
+        .await;
+    assert!(status.is_success(), "{config}");
+    let invalid = env.dream().await;
+    assert_eq!(invalid["status"], "completed", "{invalid}");
+    assert!(
+        invalid["tokens"].as_i64().unwrap_or_default() > 0,
+        "{invalid}"
+    );
+    assert!(invalid["detail"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("skill proposal stage failed"));
+    malformed.store(false, Ordering::SeqCst);
+    let retry = env.dream().await;
+    assert_eq!(retry["status"], "completed", "{retry}");
+    let listed = env
+        .api()
+        .get("/api/dreams/skill-proposals?scope=global")
+        .await;
+    assert_eq!(listed["proposals"].as_array().unwrap().len(), 1, "{listed}");
+    write_artifact(
+        "dreaming_skill_invalid.json",
+        &json!({"initial":initial,"skipped":skipped,"budgetSkipped":budget_skipped,"invalid":invalid,"retry":retry,"proposals":listed}),
+    );
+}

@@ -16,7 +16,6 @@ use crate::support::text_of;
 use crate::support::{signed, signed::serve};
 
 use std::{
-    collections::HashMap,
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -34,7 +33,6 @@ const USER_CONTEXT_MARKER: &str = "AGENT_EPOCH_USER_CONTEXT_MARKER";
 #[derive(Clone, Default)]
 struct Mock {
     requests: Arc<Mutex<Vec<(String, Value)>>>,
-    retention_tool_calls: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 impl Mock {
@@ -56,80 +54,19 @@ fn system_of(body: &Value) -> String {
 /// Nested agent turns send `ping:<conversation>`; operator turns send
 /// `call <tool> <json args>`.
 async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> String {
-    const RETENTION_TRIGGER: &str = "SESSION_RETENTION_TOOL_LOOP";
-    const RETENTION_DONE: &str = "SESSION_RETENTION_LOOP_DONE";
-
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let last = messages.last().cloned().unwrap_or_default();
     let last_text = text_of(&last);
     let is_compaction =
         messages.len() == 1 && last_text.starts_with("Summarize the following conversation");
-    let is_agent_session = messages.iter().any(|message| {
-        message["role"] == "user"
-            && (text_of(message).starts_with("ping:session-compaction")
-                || (text_of(message).starts_with("[Conversation history — compacted]")
-                    && text_of(message).contains(RETENTION_TRIGGER)))
-    });
-    let retention_done = messages
-        .iter()
-        .any(|message| text_of(message).contains(RETENTION_DONE));
     let (label, reply_body) = if is_compaction {
-        let finished = mock
-            .retention_tool_calls
-            .lock()
-            .unwrap()
-            .get("session-compaction")
-            .copied()
-            .unwrap_or_default()
-            >= 2;
-        let summary = if last_text.contains(RETENTION_TRIGGER) {
-            format!(
-                "Earlier history: durable summary marker. {RETENTION_TRIGGER}{}",
-                if finished {
-                    format!(" {RETENTION_DONE}")
-                } else {
-                    String::new()
-                }
-            )
-        } else {
-            "Earlier history: durable summary marker.".to_owned()
-        };
-        ("summary".to_owned(), reply(&summary, None))
-    } else if is_agent_session && !retention_done {
-        let step = {
-            let mut calls = mock.retention_tool_calls.lock().unwrap();
-            let step = calls.entry("session-compaction".to_owned()).or_default();
-            if *step < 2 {
-                *step += 1;
-                Some(*step)
-            } else {
-                None
-            }
-        };
-        if let Some(step) = step {
-            let args = json!({
-                "sessionId": format!("retention-helper-{step}"),
-                "message": format!("ping:retention-helper-{step}"),
-            })
-            .to_string();
-            (
-                "session-compaction".to_owned(),
-                reply("", Some(("session_send", &args))),
-            )
-        } else {
-            ("session-compaction".to_owned(), reply("pong", None))
-        }
+        (
+            "summary".to_owned(),
+            reply("Earlier history: durable summary marker.", None),
+        )
     } else if let Some(conversation) = last_text.strip_prefix("ping:") {
         let conversation = conversation.lines().next().unwrap().to_owned();
-        let response = if let Some(step) = conversation.strip_prefix("retention-helper-") {
-            format!(
-                "SESSION_TOOL_RESULT_{step} {}",
-                "large tool result ".repeat(2_000)
-            )
-        } else {
-            "pong".to_owned()
-        };
-        (conversation, reply(&response, None))
+        (conversation, reply("pong", None))
     } else if last["role"] == "tool" {
         ("operator".to_owned(), reply("Done.", None))
     } else if last_text.starts_with("call ") {
@@ -173,10 +110,6 @@ struct Harness {
 
 impl Harness {
     async fn start(home: &Path) -> Self {
-        Self::start_with_context(home, None).await
-    }
-
-    async fn start_with_context(home: &Path, max_context_tokens: Option<usize>) -> Self {
         let mock = Mock::default();
         let mock_base = serve(
             Router::new()
@@ -199,9 +132,8 @@ impl Harness {
         }];
         config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
             profile_id: "agent-epoch-mock".to_owned(),
-            model: "gpt-6-astra".to_owned(),
+            model: "gpt-4o".to_owned(),
         });
-        config.agent.max_context_tokens = max_context_tokens;
         let mut credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
             ..Default::default()

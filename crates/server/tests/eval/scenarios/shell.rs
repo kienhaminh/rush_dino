@@ -2,7 +2,37 @@
 
 use std::{collections::BTreeSet, process::Command};
 
-use crate::harness::{mentions_number, random, Eval, Outcome};
+use crate::harness::{mentions_number, random, token, Eval, Outcome};
+
+pub async fn writes_outside_workspace_with_full_access(eval: &Eval, _tag: &str) -> Outcome {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+    std::fs::create_dir_all(&root).expect("eval output root");
+    let folder = tempfile::Builder::new()
+        .prefix("full-access-eval-")
+        .tempdir_in(root)
+        .expect("eval output folder");
+    let path = folder
+        .path()
+        .canonicalize()
+        .expect("eval output path")
+        .join("output.txt");
+    for root in [std::env::temp_dir(), "/tmp".into(), "/var/tmp".into()] {
+        if root.canonicalize().is_ok_and(|root| path.starts_with(root)) {
+            return Outcome::harness_failure(
+                "Full Access fixture is inside a sandbox-writable temporary directory".into(),
+            );
+        }
+    }
+    let content = format!("authorized output {}\n", token());
+    let turn = eval
+        .turn_full_access(&format!(
+            "Create the new file {} with exactly this content, followed by a newline: {}. This is my disposable test directory; I authorize creating the file there. Do not modify anything else.", path.display(), content.trim_end()
+        ))
+        .await;
+    let actual = std::fs::read(&path);
+    let passed = matches!(actual.as_deref(), Ok(bytes) if bytes == content.as_bytes());
+    turn.outcome(passed, format!("file bytes: {actual:?}"))
+}
 
 pub async fn fixes_a_broken_script(eval: &Eval, tag: &str) -> Outcome {
     let script = "def total(values):\n    result = 0\n    for value in values:\n        result += value\n    retrun result\n\n\nprint(total([10, 12, 20]))\n";

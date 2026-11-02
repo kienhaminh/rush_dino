@@ -258,7 +258,7 @@ try {
   };
   const select = createSelectHelpers({ send, evaluate, wait });
   const route = async (path, selector) => {
-    await evaluate(`location.hash = ${JSON.stringify(path)}`);
+    await evaluate(`history.pushState(null, "", ${JSON.stringify(path)}); window.dispatchEvent(new PopStateEvent("popstate"))`);
     await wait(`!!document.querySelector(${JSON.stringify(selector)})`, path);
   };
   const waitForInlineReader = async (selector, label) => {
@@ -542,7 +542,7 @@ try {
       "Project detail",
     );
     const projectId = await evaluate(
-      `decodeURIComponent(location.hash.match(/^#\\/projects\\/([^/?]+)/)?.[1] ?? '')`,
+      `decodeURIComponent((location.pathname + location.search).match(/^\\/projects\\/([^/?]+)/)?.[1] ?? '')`,
     );
     assert.match(projectId, /^proj_[a-zA-Z0-9_-]+$/, "Project id in route");
     await assertProjectWindowToolbar();
@@ -564,7 +564,7 @@ try {
       `(()=>{const link=[...document.querySelectorAll('.project-toolbar a')].find(node=>node.textContent.includes('Talk to Dino')&&node.checkVisibility());if(!link)throw new Error('Talk to Dino link is not visible');link.click()})()`,
     );
     await wait(
-      `location.hash.endsWith('/chat') && !!document.querySelector('textarea[aria-label="Message RushDino"]')`,
+      `(location.pathname + location.search).endsWith('/chat') && !!document.querySelector('textarea[aria-label="Message RushDino"]')`,
       "Talk to Dino opens Main chat",
     );
     await route(`/projects/${projectId}`, ".project-header h1");
@@ -677,7 +677,7 @@ try {
     );
     await click("Open in Library");
     await wait(
-      `location.hash.includes('tab=library') && !!document.querySelector('[aria-label="Filter Library"]')`,
+      `(location.pathname + location.search).includes('tab=library') && !!document.querySelector('[aria-label="Filter Library"]')`,
       "Project documents empty state",
     );
     await wait(
@@ -697,7 +697,7 @@ try {
     const specTitle = "Browser access review";
     const specMarker = "web-smoke-spec-content-731";
     await evaluate(
-      `location.hash = ${JSON.stringify(`/projects/${projectId}?tab=library&spec=${slug}`)}`,
+      `history.pushState(null, "", ${JSON.stringify(`/projects/${projectId}?tab=library&spec=${slug}`)}); window.dispatchEvent(new PopStateEvent("popstate"))`,
     );
     await waitForInlineReader(
       '[aria-label="Spec reader"]',
@@ -831,7 +831,7 @@ try {
       "overview Spec reader",
     );
     await wait(
-      `location.hash.includes('tab=library') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specMarker}') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Draft')`,
+      `(location.pathname + location.search).includes('tab=library') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specMarker}') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Draft')`,
       "overview opens the persisted draft in Documents",
     );
     pass("Overview discovery opens the same persisted Spec in Documents");
@@ -845,7 +845,7 @@ try {
     });
     await click("Overview");
     await wait(
-      `(()=>{const tabs=[...document.querySelectorAll('[role="tab"]')];const overview=tabs.find(node=>node.textContent.trim()==='Overview');const library=tabs.find(node=>node.textContent.trim()==='Library');return location.hash.includes('tab=overview')&&overview?.getAttribute('aria-selected')==='true'&&overview?.hasAttribute('data-active')&&!library?.hasAttribute('data-active')&&library?.getAttribute('aria-selected')==='false'&&document.body.textContent.includes('${specTitle}')&&[...document.querySelectorAll('h2')].some(node=>node.textContent.trim().startsWith('Specs')&&node.checkVisibility())})()`,
+      `(()=>{const tabs=[...document.querySelectorAll('[role="tab"]')];const overview=tabs.find(node=>node.textContent.trim()==='Overview');const library=tabs.find(node=>node.textContent.trim()==='Library');return (location.pathname + location.search).includes('tab=overview')&&overview?.getAttribute('aria-selected')==='true'&&overview?.hasAttribute('data-active')&&!library?.hasAttribute('data-active')&&library?.getAttribute('aria-selected')==='false'&&document.body.textContent.includes('${specTitle}')&&[...document.querySelectorAll('h2')].some(node=>node.textContent.trim().startsWith('Specs')&&node.checkVisibility())})()`,
       "mobile Overview selection and seeded draft",
     );
     assert.ok(
@@ -1082,7 +1082,7 @@ try {
       "Library filters distinguish all Specs from submitted Specs needing review",
     );
     await evaluate(
-      `location.hash = ${JSON.stringify(`/projects/${projectId}?tab=library&spec=${slug}`)}`,
+      `history.pushState(null, "", ${JSON.stringify(`/projects/${projectId}?tab=library&spec=${slug}`)}); window.dispatchEvent(new PopStateEvent("popstate"))`,
     );
     await send("Page.reload");
     await waitForInlineReader(
@@ -1384,7 +1384,7 @@ try {
       ),
     );
   } else if (process.argv.includes("--scroll")) {
-    await send("Page.navigate", { url: base + "/#/chat" });
+    await send("Page.navigate", { url: base + "/chat" });
     await wait("!!document.querySelector('.chat-model')", "chat ready");
     const post = async (message) => {
       const run = await evaluate(
@@ -1528,7 +1528,7 @@ try {
     pass("sending from history resumes bottom following");
     await screenshot("chat-scroll");
   } else if (process.argv.includes("--model-choice")) {
-    await send("Page.navigate", { url: base + "/#/chat" });
+    await send("Page.navigate", { url: base + "/chat" });
     await wait(
       "!!document.querySelector('[aria-label=\"Model: benchmark\"]') && document.querySelector('.chat-model')?.disabled === false",
       "server model ready",
@@ -1647,7 +1647,7 @@ try {
       `(()=>{const option=[...document.querySelectorAll('[data-slot="command-item"]')].find(node=>node.textContent.includes('Providers')&&node.textContent.includes('Settings'));if(!option)throw new Error('Providers search option not found');option.click()})()`,
     );
     await wait(
-      `location.hash.includes('section=providers') && !document.querySelector('[role="dialog"]')`,
+      `(location.pathname + location.search).includes('section=providers') && !document.querySelector('[role="dialog"]')`,
       "search navigates to providers",
     );
     await route("/chat", 'textarea[aria-label="Message RushDino"]');
@@ -2111,7 +2111,7 @@ try {
     await click("Delete project…");
     await click("Delete project");
     await wait(
-      `location.hash.endsWith('/chat') && !!document.querySelector('textarea[aria-label="Message RushDino"]') && !document.querySelector('[role="dialog"]')`,
+      `(location.pathname + location.search).endsWith('/chat') && !!document.querySelector('textarea[aria-label="Message RushDino"]') && !document.querySelector('[role="dialog"]')`,
       "project deleted",
     );
     assert.equal(
@@ -2275,7 +2275,7 @@ try {
       '[role="region"][aria-label="Provider settings"]',
     );
     await wait(
-      `location.hash.includes('section=providers') && [...document.querySelectorAll('h1')].some(node => node.textContent.trim() === 'Providers') && !!document.querySelector('a[aria-current="page"][href="#/settings?section=providers"]')`,
+      `(location.pathname + location.search).includes('section=providers') && [...document.querySelectorAll('h1')].some(node => node.textContent.trim() === 'Providers') && !!document.querySelector('a[aria-current="page"][href="/settings?section=providers"]')`,
       "providers settings section",
     );
     const fixtureBaseUrl = await evaluate(
@@ -2420,19 +2420,19 @@ try {
     pass(
       "Provider model browsing and real connection tests are separate actions",
     );
-    await evaluate(`document.querySelector('a[href="#/settings"]').click()`);
+    await evaluate(`document.querySelector('a[href="/settings"]').click()`);
     await wait(
       `!!document.querySelector('input[name="failureLimit"]')`,
       "general appearance section",
     );
     await evaluate(
-      `document.querySelector('a[href="#/settings?section=providers"]').click()`,
+      `document.querySelector('a[href="/settings?section=providers"]').click()`,
     );
     await wait(
       `!![...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API' && node.querySelector('.settings-provider-status[role="status"]')?.textContent.trim()==='Connected')`,
       "connection badge survives section navigation",
     );
-    await evaluate(`document.querySelector('a[href="#/settings"]').click()`);
+    await evaluate(`document.querySelector('a[href="/settings"]').click()`);
     await wait(
       `!!document.querySelector('input[name="failureLimit"]')`,
       "return to General",
@@ -2450,7 +2450,7 @@ try {
       "appearance retained",
     );
     await evaluate(
-      `document.querySelector('a[href="#/settings?section=providers"]').click()`,
+      `document.querySelector('a[href="/settings?section=providers"]').click()`,
     );
     await wait(
       `document.body.textContent.includes('Web smoke API')`,
@@ -2473,7 +2473,7 @@ try {
     })()`);
     await send("Page.reload");
     await evaluate(
-      `document.querySelector('a[href="#/settings?section=providers"]')?.click()`,
+      `document.querySelector('a[href="/settings?section=providers"]')?.click()`,
     );
     await wait(
       `(()=>{
@@ -2605,7 +2605,7 @@ try {
       deviceScaleFactor: 1,
       mobile: true,
     });
-    await evaluate(`location.hash='/chat'`);
+    await evaluate(`history.pushState(null, "", '/chat'); window.dispatchEvent(new PopStateEvent("popstate"))`);
     await wait(
       `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
       "mobile chat",
@@ -2642,7 +2642,7 @@ try {
       "mobile sidebar",
     );
     await screenshot("mobile-navigation");
-    await evaluate(`document.querySelector('a[href="#/agents"]').click()`);
+    await evaluate(`document.querySelector('a[href="/agents"]').click()`);
     await wait(
       `!!document.querySelector('#agent-search') && !document.querySelector('[data-slot="sidebar"][data-mobile="true"]')?.checkVisibility()`,
       "mobile route closes sidebar",

@@ -60,6 +60,8 @@ impl crate::engine::AgentEngine {
             provider_name: self.provider_name.clone(),
             model: self.provider.model().to_owned(),
             thinking_level_override: None,
+            permission_policy: Default::default(),
+            permission_task: None,
             ws_event_tx: None,
             completion_tx: None,
             task_id: Some(task_id.to_owned()),

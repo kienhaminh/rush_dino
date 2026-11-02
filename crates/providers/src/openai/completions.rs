@@ -26,6 +26,10 @@ pub enum MaxTokensField {
     MaxCompletionTokens,
 }
 
+#[cfg(test)]
+#[path = "completions_finish_tests.rs"]
+mod finish_tests;
+
 /// Thinking/reasoning format used by an endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThinkingFormat {

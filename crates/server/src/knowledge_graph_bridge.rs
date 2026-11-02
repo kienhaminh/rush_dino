@@ -44,6 +44,26 @@ impl KnowledgeGraphAccess for KnowledgeGraphBridge {
         Ok(())
     }
 
+    async fn ingest_text_retryable(
+        &self,
+        source_type: &str,
+        source_ref: &str,
+        text: &str,
+        scope: Option<&ProjectScope>,
+    ) -> Result<()> {
+        let project = scope.and_then(ProjectScope::project_id);
+        let stats = self
+            .service
+            .ingest_text(source_type, source_ref, text, project)
+            .await?;
+        if stats.failed > 0 {
+            return Err(rushdino_common::AppError::Agent(
+                "knowledge graph extraction failed".into(),
+            ));
+        }
+        Ok(())
+    }
+
     async fn facts_for_prompt(
         &self,
         query: &str,

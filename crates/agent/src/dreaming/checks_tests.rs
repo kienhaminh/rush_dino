@@ -315,3 +315,21 @@ fn guidance_with_a_command_url_or_permission_waits() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+#[test]
+fn project_guidance_with_an_unrecognized_command_waits_for_approval() {
+    use super::{waits_for_approval, Reach};
+    let reach = Reach {
+        kind: "guidance",
+        target: Some("project"),
+        claim_scope: "project:alpha",
+        text: "When testing, pytest quickly.",
+        stated: true,
+    };
+    assert!(waits_for_approval(&reach).is_some());
+    assert!(waits_for_approval(&Reach {
+        kind: "memory",
+        ..reach
+    })
+    .is_none());
+}

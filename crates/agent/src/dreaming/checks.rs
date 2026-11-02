@@ -279,6 +279,12 @@ fn project_target(target: &str) -> bool {
             .any(|prefix| target.starts_with(prefix))
 }
 
+/// Whether the current prompt delivery paths can carry this target in its scope.
+pub(crate) fn guidance_target_supported(target: Option<&str>, claim_scope: &str) -> bool {
+    let project = claim_scope.starts_with("project:");
+    (target == Some("main") && !project) || (target == Some("project") && project)
+}
+
 /// What a change reaches, for the approval gate.
 pub(crate) struct Reach<'a> {
     pub kind: &'a str,
@@ -291,9 +297,8 @@ pub(crate) struct Reach<'a> {
 }
 
 /// Why a change waits for the operator, or `None` when it applies with undo: changes within
-/// one Project apply; Guidance for Main, the PM, the team or every Project, global Memory and
-/// Guidance with a command, URL or permission or credential verb wait, and so does global
-/// Memory the user did not state in Main.
+/// one Project apply, but all Guidance waits because commands cannot be identified reliably.
+/// Global Memory the user did not state in Main also waits.
 pub(crate) fn waits_for_approval(reach: &Reach<'_>) -> Option<String> {
     let in_project = reach.claim_scope.starts_with("project:");
     if reach.kind == "guidance" {
@@ -302,7 +307,7 @@ pub(crate) fn waits_for_approval(reach: &Reach<'_>) -> Option<String> {
         }
         let target = reach.target.unwrap_or_default();
         if in_project && project_target(target) {
-            return None;
+            return Some("Guidance waits for approval because it may contain a command".to_owned());
         }
         return Some(if in_project {
             format!("Guidance for {target} reaches beyond one Project")

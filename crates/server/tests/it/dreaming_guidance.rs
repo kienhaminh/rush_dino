@@ -335,3 +335,63 @@ async fn approved_rule(env: &DreamEnv) {
         .unwrap_or_else(|| panic!("the proposal: {journal:#}"));
     env.approve(&proposal).await;
 }
+
+#[tokio::test]
+async fn unsupported_guidance_targets_are_dropped_with_their_target_in_the_journal() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    env.jev.answer_with(|name, _, state| match name {
+        "feedback" => Some(noul(
+            if state["follow_up"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("Actually")
+            {
+                0.9
+            } else {
+                0.05
+            },
+        )),
+        "faithful" => Some(noul(0.9)),
+        _ => None,
+    });
+    env.respond_with(|body| {
+        if is_stage(body, "extract") {
+            let (label, text) = labeled_lines(body).into_iter().rfind(|(label, _)| label.starts_with('u'))?;
+            return Some(json!({"observations":[{"source":label,"content":text}]}).to_string());
+        }
+        if is_stage(body, "propose") {
+            let evidence: Vec<_> = labeled_lines(body).into_iter().filter(|(label, _)| label.starts_with('o')).map(|(label, _)| label).collect();
+            let operations: Vec<_> = ["agent:writer", "team", "skill:review", "tool:bash", "user_preferences"].into_iter().map(|target| json!({"op":"add", "kind":"guidance", "subject":"user", "attribute":target, "scope":"global", "polarity":"positive", "conditions":"when writing summaries", "target":target, "text":RULE, "evidence":evidence})).collect();
+            return Some(json!({"operations":operations}).to_string());
+        }
+        None
+    });
+    env.say("Summarize the meeting", "A summary.").await;
+    env.say("Actually, write summaries in English.", "Sure.")
+        .await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let journal = env.journal().await;
+    let changes = journal["changes"].as_array().unwrap();
+    for target in [
+        "agent:writer",
+        "team",
+        "skill:review",
+        "tool:bash",
+        "user_preferences",
+    ] {
+        assert!(
+            changes.iter().any(|change| change["operation"] == "add"
+                && change["status"] == "dropped"
+                && change["reason"].as_str().is_some_and(
+                    |reason| reason.contains(target) && reason.contains("not supported")
+                )),
+            "{target}: {journal}"
+        );
+    }
+    write_artifact(
+        "dreaming_unsupported_guidance.json",
+        &json!({"journal":journal, "records":env.records().await}),
+    );
+}

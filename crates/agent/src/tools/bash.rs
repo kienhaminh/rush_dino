@@ -43,6 +43,8 @@ pub struct ToolExecutionContext {
     /// The kind of turn, which decides whether actor `main` is Main (ADR 0064); a context built
     /// for another agent from this one never copies it.
     pub turn: crate::caller::Turn,
+    pub permission_policy: crate::caller::PermissionPolicy,
+    pub permission_task: Option<String>,
 }
 
 tokio::task_local! {
@@ -83,6 +85,8 @@ pub struct ShellExecTool {
     broker: SharedSystemBroker,
     home: PathBuf,
     library: Arc<Library>,
+    guard: Arc<crate::danger::Guard>,
+    safety: Arc<crate::safety::Safety>,
 }
 
 impl ShellExecTool {
@@ -92,12 +96,16 @@ impl ShellExecTool {
         broker: SharedSystemBroker,
         home: PathBuf,
         library: Arc<Library>,
+        guard: Arc<crate::danger::Guard>,
+        safety: Arc<crate::safety::Safety>,
     ) -> Self {
         Self {
             timeout_secs,
             broker,
             home,
             library,
+            guard,
+            safety,
         }
     }
 
@@ -130,8 +138,8 @@ impl Tool for ShellExecTool {
     fn description(&self) -> &str {
         "Execute a bash command and return its output (exit status, stdout, stderr). \
          Use for shell operations, running tests, git commands, build tools, and system tasks. \
-         The command starts in the workspace and can write only there, in temp directories and in \
-         package caches; it can read anywhere and use the network. It runs to completion and its \
+         The command starts in the workspace; its filesystem access follows the current run's \
+         security level and operating-system permissions. It runs to completion and its \
          process group is killed when it ends: start servers and watchers with \
          `rushdino process start`, never with `&` or `nohup`."
     }
@@ -171,7 +179,12 @@ impl Tool for ShellExecTool {
             return Err(AppError::Validation(hint));
         }
 
-        if references_sensitive_file(command) {
+        let context = current_tool_execution_context();
+        if references_sensitive_file(command)
+            && !context.as_ref().is_some_and(|ctx| {
+                ctx.permission_policy == crate::caller::PermissionPolicy::FullAccess
+            })
+        {
             return Err(AppError::Validation(
                 "Access denied: bash commands may not reference credential files. \
                  Enter keys in Settings → API Keys instead."
@@ -189,26 +202,67 @@ impl Tool for ShellExecTool {
                 })?,
         };
         let cwd = args.get("cwd").and_then(Value::as_str).map(PathBuf::from);
-        let context = current_tool_execution_context();
         let caller = crate::caller::Caller::current();
         let workspace = context
             .as_ref()
             .and_then(|ctx| ctx.workspace_override.clone())
             .unwrap_or_else(|| self.home.clone());
 
-        let result = self
-            .broker
-            .execute_shell(ShellExecRequest {
-                command: command.to_owned(),
-                workspace,
-                runtime_home: self.home.clone(),
-                writable: self.project_folders().await,
-                host_cwd: cwd,
-                timeout_secs,
-                session_id: context.as_ref().and_then(|ctx| ctx.session_id.clone()),
-                conversation_id: context.as_ref().and_then(|ctx| ctx.conversation_id.clone()),
-                run_id: context.and_then(|ctx| ctx.run_id),
-                caller,
+        let request = ShellExecRequest {
+            command: command.to_owned(),
+            workspace,
+            runtime_home: self.home.clone(),
+            writable: self.project_folders().await,
+            workspace_only: writes_workspace_only(),
+            host_cwd: cwd,
+            timeout_secs,
+            session_id: context.as_ref().and_then(|ctx| ctx.session_id.clone()),
+            conversation_id: context.as_ref().and_then(|ctx| ctx.conversation_id.clone()),
+            run_id: context.as_ref().and_then(|ctx| ctx.run_id.clone()),
+            caller,
+        };
+        let guard = &self.guard;
+        let safety = &self.safety;
+        let result = safety
+            .kill_switch
+            .guard(async {
+                let launch = self.broker.prepare_shell(&request).await?;
+                let policy = match context
+                    .as_ref()
+                    .map(|ctx| ctx.permission_policy)
+                    .unwrap_or_default()
+                {
+                    crate::caller::PermissionPolicy::Standard => {
+                        crate::danger::GuardPolicy::Standard
+                    }
+                    crate::caller::PermissionPolicy::AutoReview => {
+                        crate::danger::GuardPolicy::AutoReview {
+                            task: context
+                                .as_ref()
+                                .and_then(|ctx| ctx.permission_task.as_deref()),
+                        }
+                    }
+                    crate::caller::PermissionPolicy::FullAccess => {
+                        crate::danger::GuardPolicy::FullAccess
+                    }
+                };
+                let chat = context.as_ref().and_then(crate::danger::Chat::of);
+                let agent = context.as_ref().map_or("main", |ctx| ctx.actor_id.as_str());
+                guard
+                    .authorize_launch(
+                        policy,
+                        agent,
+                        chat.as_ref(),
+                        &request.command,
+                        Some(&launch.workspace),
+                        Some(&launch.cwd),
+                        launch.fence.as_ref(),
+                    )
+                    .await?;
+                if safety.kill_switch.engaged() {
+                    return Err(crate::safety::halted());
+                }
+                self.broker.execute_prepared_shell(request, launch).await
             })
             .await?;
 

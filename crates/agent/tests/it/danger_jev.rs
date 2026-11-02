@@ -28,9 +28,8 @@ use rushdino_agent::{
     system_broker::{
         InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
     },
-    tools::{
-        bash::{with_tool_execution_context, ToolExecutionContext},
-        danger_gate::DangerGate,
+    tools::bash::{
+        current_tool_execution_context, with_tool_execution_context, ToolExecutionContext,
     },
     Tool,
 };
@@ -115,6 +114,32 @@ impl Tool for Shell {
     }
 }
 
+struct DangerGate {
+    shell: Shell,
+    guard: Arc<Guard>,
+}
+impl DangerGate {
+    fn wrap(shell: Shell, guard: Arc<Guard>) -> Self {
+        Self { shell, guard }
+    }
+    async fn execute(&self, args: Value) -> Result<String> {
+        let context = current_tool_execution_context();
+        let chat = context.as_ref().and_then(rushdino_agent::danger::Chat::of);
+        let workspace = context
+            .as_ref()
+            .and_then(|ctx| ctx.workspace_override.as_deref());
+        self.guard
+            .authorize(
+                "scout",
+                chat.as_ref(),
+                args["command"].as_str().unwrap(),
+                workspace,
+            )
+            .await?;
+        self.shell.execute(args).await
+    }
+}
+
 fn context() -> ToolExecutionContext {
     ToolExecutionContext {
         actor_id: "scout".to_owned(),
@@ -123,6 +148,8 @@ fn context() -> ToolExecutionContext {
         run_id: Some("run-1".to_owned()),
         delegation_depth: 0,
         turn: rushdino_agent::caller::Turn::Agent,
+        permission_policy: rushdino_agent::caller::PermissionPolicy::default(),
+        permission_task: None,
         workspace_override: Some("/work/app".into()),
         root_run_id: None,
         root_chat: None,
@@ -373,4 +400,45 @@ async fn without_the_shell_sandbox_reading_the_runtime_secrets_asks() {
         with_tool_execution_context(context(), gate.execute(json!({"command": "ls -la ~"}))).await;
     assert_eq!(listed.unwrap(), "ran");
     assert_eq!(questions(&chat).len(), commands.len());
+}
+
+#[tokio::test]
+async fn jev_receives_the_resolved_working_directory() {
+    let seen = Seen::default();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/jev", listener.local_addr().unwrap());
+    let router = Router::new()
+        .route("/jev", post(jev))
+        .with_state(seen.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let chat = Arc::new(Chat {
+        asked: Mutex::default(),
+        answers: Mutex::default(),
+    });
+    let guard = Guard::new(
+        chat,
+        Some(Arc::new(
+            JevClient::with_endpoint("jev-key", endpoint).unwrap(),
+        )),
+        vec![],
+        "/work/home".into(),
+        true,
+    );
+    guard
+        .authorize_launch(
+            rushdino_agent::danger::GuardPolicy::Standard,
+            "scout",
+            None,
+            "cargo test",
+            Some(std::path::Path::new("/work/app")),
+            Some(std::path::Path::new("/work/app/subdir")),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        seen.lock().unwrap()[0]["state"]["workspace"],
+        "/work/app/subdir"
+    );
+    server.abort();
 }

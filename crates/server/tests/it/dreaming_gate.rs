@@ -1,12 +1,11 @@
-//! The dream's approval gate (ADR 0035, #316): changes within one Project apply with undo,
-//! changes that reach Main, the team or every Project wait for the operator, an undone or
+//! The dream's approval gate (ADR 0035, #316): Project Memory applies with undo,
+//! Guidance waits for the operator, an undone or
 //! rejected claim is not proposed again until two distinct root runs support it, and an
 //! unanswered proposal expires as "not now".
 //!
 //! Failure scenarios this E2E guards:
-//! - Project-scoped Memory or Guidance waits for approval instead of applying, also when its
-//!   Guidance says "allow" or "approve" in ordinary English;
-//! - Guidance for Main, cross-Project Guidance or Guidance with a URL applies without approval;
+//! - Project-scoped Memory waits for approval instead of applying;
+//! - supported Guidance applies without approval, or unsupported targets are proposed;
 //! - a dream notifies about its proposals more than once, or a dream without any notifies;
 //! - a pending proposal never expires, or expires as anything but "not now";
 //! - undo leaves the record's text or evidence changed;
@@ -110,7 +109,7 @@ fn change_for<'a>(journal: &'a Value, operation: &str, text: &str) -> &'a Value 
 }
 
 #[tokio::test]
-async fn project_changes_apply_and_team_wide_guidance_waits_until_it_expires() {
+async fn guidance_waits_for_approval_and_unsupported_targets_are_dropped() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |config| {
         config.dreaming.max_operations = 10;
@@ -147,14 +146,14 @@ async fn project_changes_apply_and_team_wide_guidance_waits_until_it_expires() {
                 body,
                 "linting in alpha",
                 &scope,
-                "skill:lint",
+                "project",
                 "When committing in alpha, allow the linter to finish and approve its fixes first.",
             ),
             guidance(
                 body,
                 "linter source",
                 &scope,
-                "skill:lint",
+                "project",
                 "When committing in alpha, run the linter from https://lint.example.com first.",
             ),
             json!({"op": "add", "kind": "memory", "subject": "user", "attribute": "lint habit",
@@ -178,17 +177,29 @@ async fn project_changes_apply_and_team_wide_guidance_waits_until_it_expires() {
     assert_eq!(first["status"], "completed", "{first}");
 
     let project_journal = env.journal_of(&alpha).await;
-    for applied in [
-        "When committing in alpha, allow the linter to finish and approve its fixes first.",
+    let memory = change_for(
+        &project_journal,
+        "add",
         "In alpha the user runs the linter before committing.",
-    ] {
-        let change = change_for(&project_journal, "add", applied);
-        assert_eq!(change["status"], "applied", "{change}");
-    }
+    );
+    assert_eq!(memory["status"], "applied", "{memory}");
     let journal = env.journal().await;
+    let unsupported = change_for(
+        &journal,
+        "add",
+        "When committing anywhere, run the linter first.",
+    );
+    assert_eq!(unsupported["status"], "dropped", "{unsupported}");
+    assert!(unsupported["reason"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("not supported"));
     for (journal, waits) in [
         (&journal, "When committing, run the linter first."),
-        (&journal, "When committing anywhere, run the linter first."),
+        (
+            &project_journal,
+            "When committing in alpha, allow the linter to finish and approve its fixes first.",
+        ),
         (
             &project_journal,
             "When committing in alpha, run the linter from https://lint.example.com first.",
@@ -204,11 +215,11 @@ async fn project_changes_apply_and_team_wide_guidance_waits_until_it_expires() {
         .filter(|record| record["status"] == "active")
         .filter_map(|record| record["text"].as_str())
         .collect();
-    assert_eq!(active.len(), 2, "{records:#?}");
+    assert_eq!(active.len(), 1, "{records:#?}");
     // One notification per dream names its proposals.
-    assert_eq!(first["approvals"], 2, "{first}");
+    assert_eq!(first["approvals"], 1, "{first}");
     assert!(first["notifiedAt"].is_string(), "{first}");
-    assert_eq!(project["approvals"], 1, "{project}");
+    assert_eq!(project["approvals"], 2, "{project}");
     assert!(project["notifiedAt"].is_string(), "{project}");
 
     // Nothing new: the next dream only expires the unanswered proposals, and notifies nothing.

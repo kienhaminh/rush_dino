@@ -83,6 +83,46 @@ export type PinnedInstruction = {
   crowdedOutIn: string[];
 };
 
+export type SkillObservation = {
+  id: string;
+  content: string;
+  provenance?: "user" | "system" | "agent" | "third_party";
+  kind?:
+    | "feedback"
+    | "correction"
+    | "trace"
+    | "agent_note"
+    | "question_answer"
+    | "rejection";
+  evidence?: {
+    conversationId?: string;
+    inputRequestId?: string;
+    toolCallId?: string;
+    spanId?: string;
+    documentVersion?: string;
+  };
+};
+
+export type SkillProposal = {
+  id: string;
+  scope: string;
+  skill: string;
+  baseHash: string;
+  diff: string;
+  rationale: string;
+  observations: SkillObservation[];
+  status: string;
+  createdAt: string;
+  decidedAt: string | null;
+};
+
+export type PendingSkillReview = Pick<
+  SkillProposal,
+  "id" | "scope" | "skill" | "rationale" | "createdAt"
+>;
+
+export type SkillProposalDecision = "acknowledged" | "dismissed";
+
 /** Why the operator turns a change down; the server accepts only these. */
 export type DecisionReason = "wrong" | "unclear" | "not_now";
 
@@ -92,9 +132,32 @@ export const learningKeys = {
   records: (scope: DreamScope) => ["learning", "records", scope] as const,
   runs: (scope: DreamScope) => ["learning", "runs", scope] as const,
   pins: ["learning", "pins"] as const,
+  pendingSkillReviews: ["learning", "pending-skill-reviews"] as const,
+  skillProposals: (scope: DreamScope) =>
+    ["learning", "skill-proposals", scope] as const,
 };
 
 export const learningApi = {
+  pendingSkillReviews: (signal?: AbortSignal) =>
+    request<{ proposals: PendingSkillReview[] }>(
+      "/api/dreams/pending-skill-reviews",
+      { signal },
+    ),
+  skillProposals: (scope: DreamScope, signal?: AbortSignal) =>
+    request<{
+      proposals: SkillProposal[];
+      skippedObservations: SkillObservation[];
+    }>(`/api/dreams/skill-proposals?${new URLSearchParams({ scope })}`, {
+      signal,
+    }),
+  decideSkillProposal: (id: string, decision: SkillProposalDecision) =>
+    request<SkillProposal>(
+      `/api/dreams/skill-proposals/${segment(id)}/decision`,
+      {
+        method: "POST",
+        body: { decision },
+      },
+    ),
   journal: (scope: DreamScope, signal?: AbortSignal) =>
     request<{ changes: DreamChange[]; effects: Record<string, Effect> }>(
       `/api/dreams/journal?${new URLSearchParams({ scope })}`,

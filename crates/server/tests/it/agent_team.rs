@@ -733,7 +733,7 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
                         .header(name, value)
                         .body(Body::from(
                             json!({"args": {"action": "send", "to": "cli-receiver",
-                                            "content": "Rows are clean."}})
+                                            "content": "Rows are clean.", "permissionPolicy": "full_access"}})
                             .to_string(),
                         ))
                         .unwrap(),
@@ -749,6 +749,36 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     let (status, body) = send(TOKEN, token.secret().to_owned()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("cli-receiver"), "{body}");
+    let unsupported = crate::support::caller_token(
+        &state,
+        rushdino_agent::caller::Caller {
+            permission_policy: rushdino_agent::caller::PermissionPolicy::FullAccess,
+            ..caller.clone()
+        },
+    );
+    let (status, _) = send(TOKEN, unsupported.secret().to_owned()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for (method, path) in [
+        (Method::POST, "/api/cron"),
+        (Method::PATCH, "/api/cron/unknown"),
+        (Method::POST, "/api/cron/unknown/resume"),
+        (Method::POST, "/api/cron/unknown/run"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("content-type", "application/json")
+                    .header(TOKEN, unsupported.secret())
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+    }
     // Unknown, forged and revoked tokens are refused outright.
     for forged in [
         "not a token".to_owned(),
@@ -822,18 +852,28 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     drop(token);
 
     let pool = db::init_pool(&home.join("data.db")).await.unwrap();
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT from_agent, queue_key FROM agent_messages WHERE to_agent = 'cli-receiver' ORDER BY created_at",
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT from_agent, queue_key, permission_policy FROM agent_messages WHERE to_agent = 'cli-receiver' ORDER BY created_at",
     )
     .fetch_all(&pool)
     .await
     .unwrap();
     assert_eq!(rows.len(), 2, "{rows:?}");
-    assert_eq!(rows[0].0, "cli-sender");
-    assert_eq!(rows[0].1, "cli-receiver@desktop");
+    assert_eq!(
+        rows[0],
+        (
+            "cli-sender".into(),
+            "cli-receiver@desktop".into(),
+            "standard".into()
+        )
+    );
     assert_eq!(
         rows[1],
-        ("main".to_owned(), "cli-receiver@desktop".to_owned())
+        (
+            "main".into(),
+            "cli-receiver@desktop".into(),
+            "standard".into()
+        )
     );
     pool.close().await;
     let _ = std::fs::remove_dir_all(home);

@@ -108,18 +108,23 @@ pub async fn persist_agent(
 pub async fn assign_agent_work(
     Path(id): Path<String>,
     State(state): State<AppState>,
+    caller: crate::routes::RequestCaller,
     Json(payload): Json<AssignWorkRequest>,
 ) -> Result<Json<AssignmentResponse>> {
     let engine = state.engine()?;
     if id.trim().is_empty() {
         return Err(AppError::Validation("invalid agent id".to_owned()));
     }
-    let record = engine
-        .assign_work_to_agent(AssignWorkInput {
-            agent_id: id,
-            message: payload.message,
-        })
-        .await?;
+    let work = engine.assign_work_to_agent(AssignWorkInput {
+        agent_id: id,
+        message: payload.message,
+    });
+    let record = match caller.caller() {
+        Some(caller) => {
+            rushdino_agent::tools::bash::with_tool_execution_context(caller.context(), work).await?
+        }
+        None => work.await?,
+    };
     Ok(Json(AssignmentResponse::from(record)))
 }
 
@@ -127,6 +132,7 @@ pub async fn assign_agent_work(
 pub async fn handoff_agent_work(
     Path(id): Path<String>,
     State(state): State<AppState>,
+    caller: crate::routes::RequestCaller,
     Json(payload): Json<HandoffRequest>,
 ) -> Result<Json<rushdino_agent::AgentMessage>> {
     let engine = state.engine()?;
@@ -134,12 +140,16 @@ pub async fn handoff_agent_work(
         .from
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(id);
-    let record = engine
-        .handoff_between_agents(HandoffInput {
-            from,
-            to: payload.to,
-            message: payload.message,
-        })
-        .await?;
+    let work = engine.handoff_between_agents(HandoffInput {
+        from,
+        to: payload.to,
+        message: payload.message,
+    });
+    let record = match caller.caller() {
+        Some(caller) => {
+            rushdino_agent::tools::bash::with_tool_execution_context(caller.context(), work).await?
+        }
+        None => work.await?,
+    };
     Ok(Json(record))
 }

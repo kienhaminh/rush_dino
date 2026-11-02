@@ -5,7 +5,10 @@ use serde::Serialize;
 
 use super::{ExperimentModel, SuiteRun, Trial, TrialInput};
 use crate::{
-    tracing::cohort::CohortFigures,
+    tracing::{
+        cohort::{self, CohortFigures},
+        rollup::RollupRow,
+    },
     workspace_fork::{ApplyReport, ChangeKind, Diff},
 };
 
@@ -13,6 +16,7 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 pub struct ExperimentResults {
     pub experiment_id: String,
+    pub mixed_epochs: bool,
     pub models: Vec<ModelResults>,
     pub inputs: Vec<InputResults>,
 }
@@ -25,6 +29,8 @@ pub struct ModelResults {
     pub model: ExperimentModel,
     pub trials: usize,
     pub figures: CohortFigures,
+    pub mixed_epochs: bool,
+    pub epoch_cohorts: Vec<EpochCohort>,
 }
 
 /// Per-model aggregates over every input of one suite run.
@@ -34,6 +40,7 @@ pub struct SuiteRunResults {
     pub run: SuiteRun,
     /// True once no Trial of the run is queued or running.
     pub finished: bool,
+    pub mixed_epochs: bool,
     pub models: Vec<SuiteModelResults>,
     pub inputs: Vec<SuiteInputResults>,
 }
@@ -49,6 +56,8 @@ pub struct SuiteModelResults {
     pub figures: CohortFigures,
     /// Mean and spread per Trial over the run's completed Trials.
     pub per_trial: BTreeMap<&'static str, Spread>,
+    pub mixed_epochs: bool,
+    pub epoch_cohorts: Vec<EpochCohort>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -56,6 +65,7 @@ pub struct SuiteModelResults {
 pub struct SuiteInputResults {
     pub position: i64,
     pub input: TrialInput,
+    pub mixed_epochs: bool,
     pub models: Vec<InputModelResults>,
 }
 
@@ -63,6 +73,7 @@ pub struct SuiteInputResults {
 #[serde(rename_all = "camelCase")]
 pub struct InputResults {
     pub input: TrialInput,
+    pub mixed_epochs: bool,
     pub models: Vec<InputModelResults>,
 }
 
@@ -74,18 +85,55 @@ pub struct InputModelResults {
     pub status_counts: BTreeMap<String, usize>,
     /// Over completed Trials, per figure.
     pub spread: BTreeMap<&'static str, Spread>,
+    pub mixed_epochs: bool,
+    pub epoch_cohorts: Vec<EpochCohort>,
     pub trials: Vec<TrialResult>,
 }
 
 impl InputModelResults {
-    pub fn of(model: ExperimentModel, trials: Vec<TrialResult>) -> Self {
+    pub fn of(model: ExperimentModel, runs: Vec<(TrialResult, Vec<RollupRow>)>) -> Self {
+        let epoch_cohorts = epoch_cohorts(&runs);
+        let trials: Vec<_> = runs.into_iter().map(|(trial, _)| trial).collect();
         Self {
             model,
             status_counts: status_counts(&trials),
             spread: spread(&trials),
+            mixed_epochs: epoch_cohorts.len() > 1,
+            epoch_cohorts,
             trials,
         }
     }
+}
+
+/// Figures and completed-Trial spread for one frozen harness Epoch.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpochCohort {
+    pub epoch_id: String,
+    pub trials: usize,
+    pub status_counts: BTreeMap<String, usize>,
+    pub figures: CohortFigures,
+    pub spread: BTreeMap<&'static str, Spread>,
+}
+
+pub fn epoch_cohorts(runs: &[(TrialResult, Vec<RollupRow>)]) -> Vec<EpochCohort> {
+    let mut groups: BTreeMap<&str, Vec<&(TrialResult, Vec<RollupRow>)>> = BTreeMap::new();
+    for run in runs {
+        groups.entry(&run.0.trial.epoch_id).or_default().push(run);
+    }
+    groups
+        .into_iter()
+        .map(|(epoch_id, runs)| {
+            let trials: Vec<_> = runs.iter().map(|(trial, _)| trial.clone()).collect();
+            EpochCohort {
+                epoch_id: epoch_id.to_owned(),
+                trials: trials.len(),
+                status_counts: status_counts(&trials),
+                figures: cohort::figures(runs.iter().flat_map(|(_, rows)| rows.iter())),
+                spread: spread(&trials),
+            }
+        })
+        .collect()
 }
 
 /// `items` grouped by model: the Experiment's listed models first, then any other

@@ -164,6 +164,8 @@ impl crate::AgentEngine {
             run_id: Some(run_id.clone()),
             delegation_depth: 1,
             turn: crate::caller::Turn::Agent,
+            permission_policy: crate::caller::PermissionPolicy::default(),
+            permission_task: None,
             workspace_override: Some(workspace.clone()),
             root_run_id: None,
             root_chat: request.chat.map(|chat| RootChat {

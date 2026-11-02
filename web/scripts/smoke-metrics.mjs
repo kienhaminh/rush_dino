@@ -12,7 +12,7 @@ export async function smokeMetrics({
   pass,
 }) {
   const select = createSelectHelpers({ send, evaluate, wait });
-  await send("Page.navigate", { url: `${base}/#/chat` });
+  await send("Page.navigate", { url: `${base}/chat` });
   await wait(
     `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
     "chat fixture is ready",
@@ -24,14 +24,14 @@ export async function smokeMetrics({
     `(async()=>['completed','failed','aborted'].includes((await(await fetch('/api/runs/${run.id}')).json()).snapshot.state))()`,
     "recorded metrics run settles",
   );
-  await send("Page.navigate", { url: `${base}/#/settings?section=metrics` });
+  await send("Page.navigate", { url: `${base}/settings?section=metrics` });
   await wait(
     `!!document.querySelector('[aria-label="Metrics content"] h3')`,
     "Metrics overview loaded",
   );
   assert.ok(
     await evaluate(
-      `!!document.querySelector('a[aria-current="page"][href="#/settings?section=metrics"]')`,
+      `!!document.querySelector('a[aria-current="page"][href="/settings?section=metrics"]')`,
     ),
   );
   const counts = await evaluate(
@@ -55,7 +55,7 @@ export async function smokeMetrics({
   );
   await click("Last 24h");
   await wait(
-    `location.hash.includes('range=24h') && document.querySelector('[aria-label="Last 24h"]').getAttribute('aria-pressed')==='true'`,
+    `(location.pathname + location.search).includes('range=24h') && document.querySelector('[aria-label="Last 24h"]').getAttribute('aria-pressed')==='true'`,
     "range changes and stays selected",
   );
   await click("Breakdown");
@@ -235,7 +235,7 @@ export async function smokeMetrics({
   await evaluate(`window.__metricsReloadPending = true`);
   await send("Page.reload", {});
   await wait(
-    `!window.__metricsReloadPending && document.querySelector('[aria-label="Metrics content"]') && document.querySelector('[role="tab"][aria-selected="true"]')?.textContent==='Epochs' && location.hash.includes('range=24h')`,
+    `!window.__metricsReloadPending && document.querySelector('[aria-label="Metrics content"]') && document.querySelector('[role="tab"][aria-selected="true"]')?.textContent==='Epochs' && (location.pathname + location.search).includes('range=24h')`,
     "tab and range survive reload",
   );
   const geometry = await evaluate(

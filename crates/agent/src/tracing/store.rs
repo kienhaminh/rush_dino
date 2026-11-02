@@ -19,7 +19,7 @@ use super::{
 };
 
 enum QueuedOp {
-    Insert(Box<SpanRecord>),
+    Insert(Box<SpanRecord>, Option<String>),
     Finish(Box<SpanFinish>, String),
     Reopen(String),
 }
@@ -100,13 +100,29 @@ impl TraceStore {
             .filter(|previous| previous != digest)
     }
 
-    pub fn record(&self, mut span: SpanRecord) {
+    pub fn record_context(
+        &self,
+        span: SpanRecord,
+        context: super::request_context::RequestContext,
+    ) {
+        self.record_inner(
+            span,
+            Some(serde_json::to_string(&context).expect("context serializes")),
+        );
+    }
+
+    pub fn record(&self, span: SpanRecord) {
+        self.record_inner(span, None);
+    }
+
+    fn record_inner(&self, mut span: SpanRecord, context: Option<String>) {
         span.input_excerpt = span.input_excerpt.as_deref().map(|t| self.redact(t));
         span.output_excerpt = span.output_excerpt.as_deref().map(|t| self.redact(t));
-        match self.tx.try_send(QueuedOp::Insert(Box::new(span))) {
+        match self.tx.try_send(QueuedOp::Insert(Box::new(span), context)) {
             Ok(()) => {}
             Err(tokio::sync::mpsc::error::TrySendError::Full(mut op)) => {
-                if let QueuedOp::Insert(ref mut span) = op {
+                if let QueuedOp::Insert(ref mut span, ref mut context) = op {
+                    *context = None;
                     span.strip_excerpts();
                 }
                 self.dropped_excerpts.fetch_add(1, Ordering::Relaxed);
@@ -168,8 +184,18 @@ impl TraceStore {
     async fn drain(self: Arc<Self>, mut rx: mpsc::Receiver<QueuedOp>) {
         while let Some(op) = rx.recv().await {
             match op {
-                QueuedOp::Insert(span) => {
-                    if let Err(err) = insert_span(self.pool.as_ref(), &span).await {
+                QueuedOp::Insert(span, context) => {
+                    let result: Result<()> = async {
+                        let mut tx = self.pool.begin().await?;
+                        insert_span(&mut *tx, &span).await?;
+                        if let Some(context) = context {
+                            sqlx::query("INSERT INTO trace_request_contexts (span_id, content_json) VALUES (?, ?)")
+                                .bind(&span.span_id).bind(context).execute(&mut *tx).await?;
+                        }
+                        tx.commit().await?;
+                        Ok(())
+                    }.await;
+                    if let Err(err) = result {
                         tracing::warn!("trace span write failed: {err}");
                     }
                 }

@@ -99,6 +99,7 @@ async function render(spans: unknown[], data = conversation, compact = false) {
   );
   return {
     host,
+    client,
     text: host.textContent!,
     close: async () => {
       await act(async () => view.unmount());
@@ -277,3 +278,145 @@ test("uses the request's actual model for breakdown when historical usage record
     await view.close();
   }
 });
+
+test("context details uses the selected call snapshot and labels historical excerpts", async () => {
+  const view = await render([
+    root,
+    call({ inputExcerpt: "Historical snippet" }),
+  ]);
+  view.client.setQueryData(["request-context", "trace", "last"], {
+    sections: [
+      {
+        label: "System prompt",
+        content: "Recorded system instructions",
+        truncated: false,
+      },
+    ],
+    mediaOmitted: false,
+  });
+  const button = [...view.host.querySelectorAll("button")].find((item) =>
+    item.textContent?.includes("View context"),
+  )!;
+  await act(async () => button.click());
+  expect(document.body.textContent).toContain("Recorded system instructions");
+  expect(document.body.textContent).toContain("Latest recorded request");
+  await act(async () => {
+    view.client.setQueryData(["request-context", "trace", "last"], null);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(document.body.textContent).toContain("Detailed context was not saved");
+  expect(document.body.textContent).toContain("Historical snippet");
+  await view.close();
+});
+
+test("manual compaction stays disabled during an active run", async () => {
+  const view = await render([], {
+    ...conversation,
+    activeRun: {
+      id: "run",
+      state: "running",
+      title: "Working",
+      error: null,
+      model: "fixture",
+    },
+  });
+  const button = [...view.host.querySelectorAll("button")].find((item) =>
+    item.textContent?.includes("Compact session"),
+  )!;
+  expect(button.disabled).toBe(true);
+  await view.close();
+});
+
+test("manual compaction shows pending and completion without replacing recorded usage", async () => {
+  const originalFetch = globalThis.fetch;
+  let finish!: (response: Response) => void;
+  const calls: { path: string; method?: string }[] = [];
+  globalThis.fetch = ((path: string, options?: RequestInit) => {
+    calls.push({ path, method: options?.method });
+    return new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+  }) as typeof fetch;
+  const view = await render([root, call()], {
+    ...conversation,
+    latestMetrics: { ...conversation.latestMetrics!, limitTokens: 1200 },
+  });
+  try {
+    const button = [...view.host.querySelectorAll("button")].find((item) =>
+      item.textContent?.includes("Compact session"),
+    )!;
+    await act(async () => {
+      button.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(button.disabled).toBe(true);
+    expect(view.host.textContent).toContain("Compacting…");
+    expect(calls).toEqual([
+      { path: "/api/conversations/desktop/compact", method: "POST" },
+    ]);
+    await act(async () => {
+      finish(Response.json({ status: "compacted" }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(button.textContent).toContain("Compacted");
+    expect(button.disabled).toBe(true);
+    expect(view.host.textContent).not.toContain("Session compacted");
+    expect(view.host.textContent).toContain("System prompt");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await view.close();
+  }
+});
+
+test("manual compaction reports failures and can be retried", async () => {
+  const originalFetch = globalThis.fetch;
+  let attempts = 0;
+  globalThis.fetch = (async () =>
+    ++attempts === 1
+      ? Response.json({ error: "Provider unavailable" }, { status: 503 })
+      : Response.json({ status: "unchanged" })) as typeof fetch;
+  const view = await render([root, call()], {
+    ...conversation,
+    latestMetrics: { ...conversation.latestMetrics!, limitTokens: 1200 },
+  });
+  try {
+    const button = [...view.host.querySelectorAll("button")].find((item) =>
+      item.textContent?.includes("Compact session"),
+    )!;
+    await act(async () => {
+      button.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(
+      "Provider unavailable",
+    );
+    expect(button.disabled).toBe(false);
+    await act(async () => {
+      button.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(view.host.textContent).toContain("No older history to compact");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await view.close();
+  }
+});
+
+test.each([0, 750, 751])(
+  "compact threshold with %i tokens used",
+  async (used) => {
+    const view = await render([], {
+      ...conversation,
+      latestMetrics: {
+        ...conversation.latestMetrics!,
+        contextTokens: used,
+        limitTokens: 1000,
+      },
+    });
+    const button = [...view.host.querySelectorAll("button")].find((item) =>
+      item.textContent?.includes("Compact session"),
+    )!;
+    expect(button.disabled).toBe(used <= 750);
+    await view.close();
+  },
+);

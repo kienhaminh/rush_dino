@@ -95,7 +95,7 @@ export async function smokeToolActivity({
   await send("Page.bringToFront");
   await send("Emulation.setTimezoneOverride", { timezoneId: "Asia/Kolkata" });
   await send("Page.navigate", {
-    url: base + "/#/settings?section=metrics&tab=tools",
+    url: base + "/settings?section=metrics&tab=tools",
   });
   await wait(
     `!!document.querySelector('[aria-label="Tool call outcomes over time"] svg[role="application"]')`,

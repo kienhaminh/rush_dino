@@ -256,15 +256,15 @@ export async function smokeNestedTemplateInputs({
     ),
     "true",
   );
-  const oldHash = await evaluate("location.hash");
+  const oldHash = await evaluate("(location.pathname + location.search)");
   await click("Run template");
   await wait(
-    `location.hash!==${JSON.stringify(oldHash)}&&!document.querySelector('[role=dialog]')&&!!document.querySelector('.workflow-node')`,
+    `(location.pathname + location.search)!==${JSON.stringify(oldHash)}&&!document.querySelector('[role=dialog]')&&!!document.querySelector('.workflow-node')`,
     "nested template creates a new real workflow",
     30000,
   );
   const actual = await evaluate(
-    `(async()=>{const id=decodeURIComponent(location.hash.split('/').at(-1));const r=await fetch('/api/workflows/'+id);if(!r.ok)throw new Error(await r.text());return (await r.json()).graph.input})()`,
+    `(async()=>{const id=decodeURIComponent((location.pathname + location.search).split('/').at(-1));const r=await fetch('/api/workflows/'+id);if(!r.ok)throw new Error(await r.text());return (await r.json()).graph.input})()`,
   );
   assert.deepEqual(
     actual,

@@ -184,7 +184,7 @@ export async function smokeStudios({
     );
   };
 
-  await send("Page.navigate", { url: base + "/#/studios" });
+  await send("Page.navigate", { url: base + "/studios" });
   await wait("document.readyState === 'complete'", "app shell");
   const published = await post(`/api/studios/${STUDIO}/revisions`, BUNDLE);
   assert.equal(published.status, 200, JSON.stringify(published.body));
@@ -196,7 +196,7 @@ export async function smokeStudios({
   const blocked = await api(`/api/studios/${STUDIO}/storage?revision=1`);
   assert.notEqual(blocked.status, 200, "Pending revisions reach no storage");
 
-  await send("Page.navigate", { url: `${base}/#/studios/${STUDIO}` });
+  await send("Page.navigate", { url: `${base}/studios/${STUDIO}` });
   await wait(
     `document.body.innerText.includes('Approve') && document.body.innerText.includes('Keep its own data') && document.body.innerText.includes('Send messages to the agents') && document.body.innerText.includes("Read and write the files of its session's Project")`,
     "approval card lists bridge permissions",
@@ -345,7 +345,7 @@ export async function smokeStudios({
   const projectId = project.body.id;
   reattachFrame();
   await send("Page.navigate", {
-    url: `${base}/#/studios/${STUDIO}?project=${encodeURIComponent(projectId)}`,
+    url: `${base}/studios/${STUDIO}?project=${encodeURIComponent(projectId)}`,
   });
   const bound = await waitLog(
     (entry) => entry.ready?.projectId === projectId,

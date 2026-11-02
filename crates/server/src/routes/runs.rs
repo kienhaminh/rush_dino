@@ -16,6 +16,8 @@ use crate::state::AppState;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateRunRequest {
     pub message: String,
+    #[serde(default, alias = "permission_policy")]
+    pub permission_policy: rushdino_agent::caller::PermissionPolicy,
     #[serde(default)]
     pub skill_names: Vec<String>,
     pub session_id: Option<String>,
@@ -75,6 +77,7 @@ pub async fn create_run(
         .await?
     };
     overrides.selected_skills = selected_skills;
+    overrides.permission_policy = payload.permission_policy;
     let project_id = match payload.project_id.as_deref() {
         Some(project) => {
             Some(crate::project_store::resolve_project(state.pool().as_ref(), project).await?)

@@ -55,7 +55,12 @@ export type Span = {
   attributes: Record<string, unknown> | null;
 };
 export type TraceNode = { span: Span; children: TraceNode[] };
-export type Trace = { traceId: string; root: TraceNode | null; spans: Span[] };
+export type Trace = {
+  traceId: string;
+  root: TraceNode | null;
+  spans: Span[];
+  linkedTraces?: { traceId: string; status: string; costMicroUsd: number }[];
+};
 
 export function MessageTraceButton({ traceId }: { traceId?: string | null }) {
   const [open, setOpen] = useState(false);
@@ -121,7 +126,7 @@ function MessageTrace({
         (span) => span.status === "running" || !span.endedAt,
       )
         ? 2000
-        : false,
+        : 5000,
   });
   const recent = useQuery({
     queryKey: ["recent-traces", scope, status, time, offset, openedAt],
@@ -161,6 +166,15 @@ function MessageTrace({
             <DialogDescription>{currentTraceId}</DialogDescription>
           </div>
           <div className="trace-toolbar-actions">
+            {currentTraceId !== traceId && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setTraceId(traceId)}
+              >
+                Back to original trace
+              </Button>
+            )}
             <div
               className="trace-segments"
               role="group"
@@ -385,6 +399,7 @@ function MessageTrace({
                   trace={trace}
                   filter={filter}
                   onFilterChange={setFilter}
+                  onSelectTrace={setTraceId}
                 />
               )}
             </AsyncContent>
@@ -399,10 +414,12 @@ export function TraceView({
   trace,
   filter,
   onFilterChange,
+  onSelectTrace,
 }: {
   trace: Trace;
   filter: SpanFilter;
   onFilterChange: (filter: SpanFilter) => void;
+  onSelectTrace?: (traceId: string) => void;
 }) {
   const [selectedId, select] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -494,6 +511,22 @@ export function TraceView({
                 ? ` · ${cost(sum("costMicroUsd")!)}`
                 : ""}
             </p>
+            {!!trace.linkedTraces?.length && onSelectTrace && (
+              <section>
+                <p>Background knowledge extraction</p>
+                {trace.linkedTraces.map((linked, index) => (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    key={linked.traceId}
+                    onClick={() => onSelectTrace(linked.traceId)}
+                  >
+                    Extraction {index + 1} · {linked.status} ·{" "}
+                    {cost(linked.costMicroUsd)}
+                  </Button>
+                ))}
+              </section>
+            )}
             {failure && (
               <button
                 type="button"

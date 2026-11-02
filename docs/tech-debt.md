@@ -21,6 +21,8 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 
 ## Shell safety (ADR 0017, 0018)
 
+- **Task and Workflow starts refuse Auto Review and Full Access.** Their execution and recovery paths do not yet preserve the selected run policy.
+
 - **The Jev risk bars rest on a small sample.**
 - **Every command that is not plainly read-only waits up to two seconds for Jev and is sent, redacted, to TypeSafe.**
 - **The shell danger detector is a heuristic; without a TypeSafe key nothing else judges a command.**
@@ -129,7 +131,6 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **Recall still reads the operator's general conversations for agents outside a Project** (ADR 0047, 0064): `session search`, and its `read`/`get` of a conversation it found, page through whole messages (tool results included) of general sessions that `session list|get` no longer show such an agent. Recall is the deliberate, labelled knowledge path, but the text is the same; narrowing recall to excerpts for agents other than Main would close it.
 - **Without Seatbelt a Trial answers only plain `rushdino` calls** (ADR 0055): `bash` is blocked there, so a pipe or script that runs `rushdino` gets the `bash` fixture or "not available in a trial".
 - **A Trial's CLI fixtures and call log sit in its writable home** (ADR 0055): the agent's shell can edit them and skew its own record; they could move outside the Trial home behind a broker.
-- **Trial results do not split a model's figures by Epoch** (ADR 0007): each Trial records the Epoch it ran, but results group by model only, so an input rerun after a prompt change mixes both harnesses into one model's mean and spread; run it in a new Experiment to keep them apart.
 - **The Trial shim links to whichever `rushdino` is installed** (ADR 0055): a CLI older than its trial mode still cannot reach the server from a Trial, but fails with a connection error instead of naming the unmatched command.
 - **A process that can read `credentials.toml` can still sign as the operator** (ADR 0061, 0063): operator authentication is always on, so this needs the file: an agent's shell on a host where neither fence (Seatbelt, Landlock) applies (there every command that could read it first asks in chat), or any other process of the same user. Closing it needs the secret out of the user's reach, such as the system keychain or an operator socket outside the fence.
 - **A process that can read the browser's cookie store can reuse a browser session** (ADR 0063) for up to 30 days; rotating the API secret by hand (delete `api_secret` and restart) ends every session. There is no per-session revocation or sign-out yet.
@@ -166,7 +167,6 @@ Adapters that still hold rules; move each into the named domain function.
 
 ## Memory (ADR 0035)
 
-- **Guidance holding a command can still auto-apply.**
 - **A detected instruction over the pin budget is dropped without telling the user.**
 - **Memory search still counts every Observation as unconsolidated.**
 - **Memory search scores every Observation of the scope in Rust.**
@@ -180,8 +180,9 @@ Adapters that still hold rules; move each into the named domain function.
 - **Late-judgment checks in `pinned_detection` read `pinned_instructions.superseded_by`.**
 - **The dream scheduler waits a real minute.**
 - **A dream with no evaluator configured defers only through a path no E2E reaches.**
-- **Guidance delivery ignores `target` and differs by prompt.**
-- **Merged and split Guidance skip the comprehension test.**
+- **Skill, tool and user-preference Guidance has no recipient-specific delivery.** It is withheld from shared prompts; existing items remain in the journal. New and changed Guidance is limited to Main and Project targets until comprehension and measurement use the intended recipient's actual prompt and turns.
+- **Named-agent and team Guidance is not measured against recipient turns.** Previously active items can still be delivered, but their comprehension and effect need durable recipient attribution before new or changed items can be approved.
+- **Skill proposal evaluation is a developer-only pilot.** The handoff pilot uses explicit skill loading and limited outcome checks and needs real-model runs before its results can support a quality claim; reviewed proposals do not apply a candidate or open a pull request.
 - **A comprehension answer that is not JSON counts as a misread.**
 - **Dreams have no group stage (planned).**
 - **Rejection memory keys on the claim key, not the Issue.**
@@ -189,13 +190,11 @@ Adapters that still hold rules; move each into the named domain function.
 - **Derived Memory reaches no system prompt, and no dream proposes an AGENTS.md edit.**
 - **Library merges and splits are not proposed, and moves are only logged.**
 - **Only Project agents' `write` and `edit` count as agent writes to the Library.**
-- **Measurement is global-only.**
 - **The Isolated flag has no UI.**
 - **Raising strips Project entities by model and a name check.**
 - **Promotion reads only `add` and `attach`.**
 - **The command detector is a cautious heuristic.**
 - **Near-misses come from the scope's recent requests.**
-- **The Learning page journal has no Project scope.**
 - **A Telegram group member's message is attributed only by a unit test.**
 - **A Verifier failure never reverts Guidance.**
 - **An unanswered reply holds the measured checkpoint.**
@@ -311,6 +310,8 @@ Adapters that still hold rules; move each into the named domain function.
 
 Decisions in `docs/adr/` that the code does not yet follow.
 
+- **Dropped delegation futures do not always complete their child-run record.** The retained worktree remains available for recovery; cancellation needs a durable lifecycle owner to reconcile the run after an interrupted setup.
+
 - **`manual` still routes an API request that names a profile but no model.** The run is forced to `auto`, so Jev routes it with a TypeSafe key set (models.md says manual means no routing). The web always sends a model.
 - **Studio export/import and tool-scope widening are not built** (surfaces.md, ADR 0035).
 - **Spans are not pinned to open Issues, and no LLM labels quality failures** (runtime-and-safety.md, ADR 0003).
@@ -319,3 +320,6 @@ Decisions in `docs/adr/` that the code does not yet follow.
 - **`rushdino configure --help` omits `vercel`** although the provider parser accepts it.
 
 - **Gateway catalogs do not report exact reasoning-effort ranges.** OpenRouter, Vercel and OpenCode currently expose a reasoning flag but no verified per-model effort enum. Their chat picker uses the provider default rather than guessing levels; add validated transport-specific metadata before offering overrides. Explicit thinking-off is not yet exposed in the chat picker because the existing unified Off value omits the OpenAI effort parameter rather than sending `none`.
+
+- **Context inspection is text-only and bounded.** Per-call snapshots omit media and keep at most 256 KiB of redacted text; truncated sections are labelled. Historical traces without snapshots retain only their short input excerpt. Provider-specific wire formatting is outside this view.
+- **The Knowledge extraction queue has no size limit.** A prolonged provider outage can accumulate pending messages. After eight failed attempts items remain quarantined in the queue and need manual repair; no interface currently surfaces or requeues them.

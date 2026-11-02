@@ -23,12 +23,11 @@ use crate::{
     tool_registry::{SessionToolContext, ToolRegistry},
     tools::{
         agent_turn::AgentTurnCtx, bash::ShellExecTool, command_task_gate::CommandTaskGate,
-        danger_gate::DangerGate, delegate_to_agent::DelegateToAgentTool, file_edit::FileEditTool,
-        file_read::FileReadTool, file_write::FileWriteTool, glob_search::GlobSearchTool,
-        grep_search::GrepSearchTool, library_guard::LibraryGuard,
-        present_message::PresentMessageTool, request_user_input::RequestUserInputTool,
-        skill_load::SkillLoadTool, skill_search::SkillSearchTool, web_fetch::WebFetchTool,
-        web_search::WebSearchTool,
+        delegate_to_agent::DelegateToAgentTool, file_edit::FileEditTool, file_read::FileReadTool,
+        file_write::FileWriteTool, glob_search::GlobSearchTool, grep_search::GrepSearchTool,
+        library_guard::LibraryGuard, present_message::PresentMessageTool,
+        request_user_input::RequestUserInputTool, skill_load::SkillLoadTool,
+        skill_search::SkillSearchTool, web_fetch::WebFetchTool, web_search::WebSearchTool,
     },
     tracing::{ModelIdentity, SpanOpener, TraceStore},
 };
@@ -117,12 +116,16 @@ pub fn build_engine_deps(
         jev.clone().filter(|_| config.tool_evaluation),
         trace_secrets.clone(),
     ));
-    let guard = Guard::new(
+    let guard = Guard::new_with_reviewer(
         system_broker.clone(),
         jev.clone(),
         trace_secrets.clone(),
         home_dir.clone(),
         crate::seatbelt::shell_fence().is_some(),
+        Some(Arc::new(crate::approval_review::Reviewer::new(
+            provider.clone(),
+            trace_secrets.clone(),
+        ))),
     );
     let tracer = TraceStore::new(
         pool.clone(),
@@ -194,14 +197,13 @@ pub fn build_engine_deps(
     // there.
     let file_states = Arc::new(crate::file_state::FileStateStore::default());
     let registry = Arc::new_cyclic(|_| {
-        let shell_exec = DangerGate::wrap(
-            ShellExecTool::new(
-                tool_timeout,
-                system_broker_c.clone(),
-                home_c.clone(),
-                library.clone(),
-            ),
+        let shell_exec = ShellExecTool::new(
+            tool_timeout,
+            system_broker_c.clone(),
+            home_c.clone(),
+            library.clone(),
             guard.clone(),
+            safety.clone(),
         );
 
         let r = ToolRegistry::new();

@@ -95,6 +95,13 @@ export function ExperimentDetail({ id }: { id: string }) {
   });
   const run = useRun(id);
   const active = hasActiveTrials(results.data);
+  const epochLabels = labelsForEpochs(
+    results.data?.inputs.flatMap((input) =>
+      input.models.flatMap((model) =>
+        model.trials.map((trial) => trial.epochId),
+      ),
+    ) ?? [],
+  );
 
   return (
     <AsyncContent
@@ -213,12 +220,28 @@ export function ExperimentDetail({ id }: { id: string }) {
               </p>
             ) : null}
             <ErrorNotice error={run.error} />
+            {results.data?.inputs.length ? (
+              <p className="text-sm text-muted-foreground">
+                Completed means a Trial finished running; it does not assess
+                output quality.
+              </p>
+            ) : null}
+            {results.data?.mixedEpochs ? (
+              <p
+                role="status"
+                className="rounded-lg border border-attention/40 bg-attention-surface p-3 text-sm text-attention"
+              >
+                These results include multiple Epochs. Instructions and tools
+                may differ, so compare results within the same Epoch.
+              </p>
+            ) : null}
             {[...(results.data?.inputs ?? [])].reverse().map((input) => (
               <InputResultsCard
                 key={input.input.id}
                 input={input}
                 listed={experiment.data.models}
                 profileName={profileName}
+                epochLabels={epochLabels}
                 canRun={!experiment.data.archivedAt}
                 running={run.isPending}
                 onRun={() => run.mutate(rerunBody(input.input))}
@@ -241,6 +264,41 @@ export function ExperimentDetail({ id }: { id: string }) {
       ) : null}
     </AsyncContent>
   );
+}
+
+function fingerprint(id: string): string {
+  let hash = 2166136261;
+  for (let index = 0; index < id.length; index++) {
+    hash = Math.imul(hash ^ id.charCodeAt(index), 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function labelsForEpochs(ids: string[]): Map<string, string> {
+  const groups = new Map<string, string[]>();
+  for (const id of new Set(ids)) {
+    const short = fingerprint(id);
+    groups.set(short, [...(groups.get(short) ?? []), id]);
+  }
+  const labels = new Map<string, string>();
+  for (const [short, group] of groups) {
+    const secondary = (id: string) => fingerprint([...id].reverse().join(""));
+    for (const id of group) {
+      let suffix = "";
+      if (group.length > 1) {
+        const extra = secondary(id);
+        suffix = `-${extra}`;
+        if (group.filter((other) => secondary(other) === extra).length > 1) {
+          const encoded = Array.from(id, (char) =>
+            char.charCodeAt(0).toString(16).padStart(4, "0"),
+          ).join("");
+          suffix += `-${BigInt(`0x1${encoded}`).toString(36)}`;
+        }
+      }
+      labels.set(id, `Epoch ${short}${suffix}`);
+    }
+  }
+  return labels;
 }
 
 const emptyFolder = "none";
@@ -346,6 +404,7 @@ function InputResultsCard({
   input,
   listed,
   profileName,
+  epochLabels,
   canRun,
   running,
   onRun,
@@ -353,6 +412,7 @@ function InputResultsCard({
   input: InputResults;
   listed: ExperimentModel[];
   profileName: (model: ExperimentModel) => string;
+  epochLabels: Map<string, string>;
   canRun: boolean;
   running: boolean;
   onRun: () => void;
@@ -379,12 +439,19 @@ function InputResultsCard({
           ) : null}
         </div>
       </header>
+      {input.mixedEpochs ? (
+        <p className="text-sm text-attention">
+          This input was run with multiple Epochs; compare Trials within the
+          same Epoch.
+        </p>
+      ) : null}
       <div className="grid gap-3 md:grid-cols-2">
         {input.models.map((group) => (
           <ModelResults
             key={`${group.profileId}:${group.model}`}
             group={group}
             profileName={profileName}
+            epochLabels={epochLabels}
           />
         ))}
       </div>
@@ -395,9 +462,11 @@ function InputResultsCard({
 function ModelResults({
   group,
   profileName,
+  epochLabels,
 }: {
   group: InputModelResults;
   profileName: (model: ExperimentModel) => string;
+  epochLabels: Map<string, string>;
 }) {
   return (
     <section
@@ -418,9 +487,26 @@ function ModelResults({
           ) : null}
         </h3>
         <span className="text-xs text-muted-foreground">
+          {group.mixedEpochs ? "All Epochs · " : ""}
           {modelsSummary(group)}
         </span>
       </div>
+      {group.epochCohorts?.map((cohort) => (
+        <p
+          key={cohort.epochId}
+          className="text-xs text-muted-foreground [overflow-wrap:anywhere]"
+        >
+          {epochLabels.get(cohort.epochId)} ·{" "}
+          {modelsSummary({
+            ...group,
+            statusCounts: cohort.statusCounts,
+            spread: cohort.spread,
+            trials: group.trials.filter(
+              (trial) => trial.epochId === cohort.epochId,
+            ),
+          })}
+        </p>
+      ))}
       <ol className="space-y-2">
         {group.trials.map((trial) => {
           const status = trialStatus(trial);
@@ -430,11 +516,14 @@ function ModelResults({
               key={trial.id}
               className="space-y-1 rounded-md border bg-card p-3"
             >
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-semibold">
                   #{trial.repeatIndex + 1}
                 </span>
                 <Badge variant={status.variant}>{status.label}</Badge>
+                <span className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                  {epochLabels.get(trial.epochId)}
+                </span>
               </div>
               {text ? (
                 <p className="line-clamp-6 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">

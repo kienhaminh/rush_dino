@@ -155,6 +155,8 @@ fn desktop_context() -> ToolExecutionContext {
         run_id: None,
         delegation_depth: 0,
         turn: crate::caller::Turn::Agent,
+        permission_policy: crate::caller::PermissionPolicy::default(),
+        permission_task: None,
         workspace_override: None,
         root_run_id: None,
         root_chat: None,

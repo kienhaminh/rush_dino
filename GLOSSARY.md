@@ -35,6 +35,9 @@ _Avoid_: Model level, model size
 Main chat's model/effort choice, saved on the server and used by every run that names no model: `manual` uses the picker's model with no routing; `auto` (needs a TypeSafe key) lets Jev choose a Model tier and effort per run, falling back to Main chat's model.
 _Avoid_: Model routing mode
 
+**Security level**:
+The operator's per-run choice of shell authorization: Standard asks when needed, Auto Review independently reviews those requests, and Full Access removes shell approval and confinement. Delegated work inherits it (ADR 0066).
+
 **Background provider**:
 The provider for runs that name no model (cron, inbox, Project turns, Workflows, Telegram, Background sessions): Main chat's pick, else the last Main request's named profile, else the first resolving profile. A Workflow keeps the provider it pinned. In `auto`, Jev chooses tier/effort within it, never above the run's model.
 _Avoid_: Background model

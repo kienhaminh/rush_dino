@@ -238,7 +238,7 @@
 }
 .settings-provider-usage-windows {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 .settings-provider-usage-windows:empty {
@@ -257,9 +257,6 @@
 @media (max-width: 640px) {
   .settings-provider-usage {
     margin-left: 0;
-  }
-  .settings-provider-usage-windows {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 

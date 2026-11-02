@@ -163,7 +163,7 @@ def main():
             def navigation():
                 ready("/chat")
                 page.get_by_role("link", name="Tasks", exact=True).click()
-                expect(page).to_have_url(base + "/#/tasks")
+                expect(page).to_have_url(base + "/tasks")
                 expect(page.get_by_text("No tasks yet", exact=True)).to_be_visible()
                 page.keyboard.press("Meta+k" if sys.platform == "darwin" else "Control+k")
                 search = page.get_by_role("dialog", name="Search workspace", exact=True).get_by_role("combobox", name="Search pages and projects", exact=True)
@@ -171,7 +171,7 @@ def main():
                 search.fill("Taste UI sample project")
                 page.keyboard.press("ArrowDown")
                 page.keyboard.press("Enter")
-                expect(page).to_have_url(base + "/#/projects/" + project["id"])
+                expect(page).to_have_url(base + "/projects/" + project["id"])
                 expect(page.get_by_role("dialog")).to_have_count(0)
                 for label in [re.compile(r"^Executions\b"), "Library", "Activity", "Overview"]:
                     page.get_by_role("tab", name=label, exact=True).click()
@@ -355,7 +355,7 @@ def main():
                 page.set_viewport_size({"width": 1440, "height": 900})
                 held = []
                 page.route("**/api/tasks", lambda request: held.append(request))
-                page.goto(base + "/?taste-loading#/tasks", wait_until="domcontentloaded")
+                page.goto(base + "/?taste-loading/tasks", wait_until="domcontentloaded")
                 expect(page.get_by_text("Loading tasks…", exact=True)).to_be_visible()
                 capture("tasks-loading")
                 page.unroute("**/api/tasks")
@@ -491,7 +491,7 @@ def main():
                 assert page.locator(panels.PANEL).first.evaluate("el => el.getBoundingClientRect().right <= window.innerWidth"), "Inline OpenUI panel is wider than the viewport"
                 capture("mobile-openui-dark")
                 frame.get_by_role("button", name="Open " + project["name"], exact=True).click()
-                expect(page).to_have_url(base + "/#/projects/" + project["id"])
+                expect(page).to_have_url(base + "/projects/" + project["id"])
                 expect(page.get_by_role("heading", name=project["name"], exact=True)).to_be_visible()
                 capture("mobile-project-after-openui-action-dark")
                 return {"stateSurvivedThemeAndReopen": True, "projectActionNavigated": True, "mobileInlinePanelFits": True}

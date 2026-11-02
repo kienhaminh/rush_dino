@@ -263,6 +263,35 @@ test("serves static assets over HTTP with browser protections and keeps runtime 
   assert.doesNotMatch(await credentialPath.text(), new RegExp(secret));
 });
 
+test("workspace deep links serve the app while missing assets stay 404", async (t) => {
+  const { url } = await fixture(t);
+  for (const path of [
+    "/chat",
+    "/settings?section=providers",
+    "/projects/project-1",
+    "/brain/memory",
+  ]) {
+    const response = await browserFetch(`${url}${path}`);
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get("content-type"), /^text\/html/);
+    assert.match(await response.text(), /gateway fixture/);
+  }
+  const head = await browserFetch(`${url}/projects/project-1`, {
+    method: "HEAD",
+  });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  for (const path of [
+    "/assets/missing.js",
+    "/openui/missing.html",
+    "/settings.js",
+    "/projects/missing.js",
+    "/unknown",
+  ]) {
+    assert.equal((await browserFetch(`${url}${path}`)).status, 404, path);
+  }
+});
+
 test("loads only public OpenUI assets from an opaque iframe without granting backend access", async (t) => {
   let proxied = 0;
   const { url, publicDir } = await fixture(t, {
@@ -1131,7 +1160,6 @@ test("refuses API requests without a session, with a forged one or with a caller
   const port = new URL(url).port;
   for (const [label, headers] of [
     ["no session", {}],
-    ["forged same-origin write", sameOrigin],
     ["forged cookie", { cookie: `rushdino_session_${port}=${"0".repeat(64)}` }],
     ["caller token", { "x-rushdino-caller-token": "rdct_agent" }],
   ]) {

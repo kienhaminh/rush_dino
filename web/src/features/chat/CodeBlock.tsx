@@ -52,42 +52,44 @@ export function CodeBlock({
 
   return (
     <div className="md-code-block">
-      {language ? <div className="md-code-lang">{language}</div> : null}
-      <Button
-        variant="ghost"
-        size="sm"
-        type="button"
-        className="ml-auto"
-        data-copy-state={copyState}
-        disabled={copyState === "pending"}
-        onClick={() => void handleCopy()}
-        aria-label={label}
-        title={label}
-      >
-        {copyState === "pending" ? (
-          <LoaderCircle size={12} className="spin" />
-        ) : copyState === "copied" ? (
-          <Check size={12} />
-        ) : copyState === "failed" ? (
-          <AlertCircle size={12} className="text-destructive" />
-        ) : (
-          <Copy size={12} />
-        )}
-      </Button>
-      {copyState !== "idle" ? (
-        <span
-          className="md-copy-feedback"
-          role="status"
-          aria-live="polite"
+      <div className="md-code-lang">
+        <span>{language ?? "Code"}</span>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          type="button"
+          className="ml-auto"
           data-copy-state={copyState}
+          disabled={copyState === "pending"}
+          onClick={() => void handleCopy()}
+          aria-label={label}
+          title={label}
         >
-          {copyState === "pending"
-            ? "Copying…"
-            : copyState === "copied"
-              ? "Copied"
-              : "Could not copy; try again."}
-        </span>
-      ) : null}
+          {copyState === "pending" ? (
+            <LoaderCircle size={12} className="spin" />
+          ) : copyState === "copied" ? (
+            <Check size={12} />
+          ) : copyState === "failed" ? (
+            <AlertCircle size={12} className="text-destructive" />
+          ) : (
+            <Copy size={12} />
+          )}
+        </Button>
+        {copyState !== "idle" ? (
+          <span
+            className="md-copy-feedback"
+            role="status"
+            aria-live="polite"
+            data-copy-state={copyState}
+          >
+            {copyState === "pending"
+              ? "Copying…"
+              : copyState === "copied"
+                ? "Copied"
+                : "Could not copy; try again."}
+          </span>
+        ) : null}
+      </div>
       <pre>
         <code>{code}</code>
       </pre>

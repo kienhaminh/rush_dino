@@ -204,7 +204,7 @@ try {
     mobile: false,
   });
 
-  await send("Page.navigate", { url: `${base}/#/processes` });
+  await send("Page.navigate", { url: `${base}/processes` });
   await wait(
     `document.body.innerText.includes('Analysis')&&!!document.querySelector('[aria-label="Phase guide catalog"]')`,
     "seeded phase guide catalog",
@@ -244,7 +244,7 @@ try {
   assert.equal(revisedProcess.instructions, editedInstructions);
   await screenshot("tasks-process-catalog-revision");
 
-  await send("Page.navigate", { url: `${base}/#/inbox` });
+  await send("Page.navigate", { url: `${base}/inbox` });
   await wait(
     `document.body.innerText.includes('Your inbox is empty')`,
     "Agent inbox route after navigation",
@@ -319,7 +319,7 @@ try {
   );
   await openTask("Browser task draft");
   await wait(
-    `location.hash.includes(${JSON.stringify(`/tasks/${created.id}`)})&&!document.querySelector('.aic')&&document.body.innerText.includes('Phase history')&&document.body.innerText.includes('Create a result that demonstrates dynamic Task planning.')`,
+    `(location.pathname + location.search).includes(${JSON.stringify(`/tasks/${created.id}`)})&&!document.querySelector('.aic')&&document.body.innerText.includes('Phase history')&&document.body.innerText.includes('Create a result that demonstrates dynamic Task planning.')`,
     "Task detail shows the saved request",
   );
   await click("Edit draft");
@@ -478,7 +478,7 @@ try {
 
   await click("Agent inbox");
   await wait(
-    `location.hash.endsWith('/inbox')&&document.body.innerText.includes('Browser task dynamic phase')`,
+    `(location.pathname + location.search).endsWith('/inbox')&&document.body.innerText.includes('Browser task dynamic phase')`,
     "return to Agent inbox",
   );
   await click("New task");
@@ -526,7 +526,7 @@ try {
   assert.equal(cancellation.workflowSelection, "auto");
   await openTask("Browser task cancellation");
   await wait(
-    `location.hash.includes(${JSON.stringify(`/tasks/${cancellation.id}`)})`,
+    `(location.pathname + location.search).includes(${JSON.stringify(`/tasks/${cancellation.id}`)})`,
     "cancellation Task detail",
   );
   await click("Start task");
@@ -562,7 +562,7 @@ try {
 
   await click("Agent inbox");
   await wait(
-    `location.hash.endsWith('/inbox')&&document.querySelectorAll('.aic__card').length>=2`,
+    `(location.pathname + location.search).endsWith('/inbox')&&document.querySelectorAll('.aic__card').length>=2`,
     "Agent inbox lists every Task",
   );
   const laneColumns = `getComputedStyle(document.querySelector('.aic__lanes')).gridTemplateColumns.split(' ').length`;

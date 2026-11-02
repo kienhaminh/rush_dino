@@ -5,15 +5,17 @@ use rushdino_common::Result;
 use crate::{
     agent_manager::AgentTemplate,
     conversation_completion::TurnCompletion,
-    dreaming::DreamScope,
     epoch::{prompt_snapshot, Epoch, EpochSnapshot, EpochStatus, PromptVariant},
     tool_registry::SessionToolContext,
 };
 
 impl crate::engine::AgentEngine {
     pub(crate) async fn current_epoch_snapshot(&self, variant: PromptVariant) -> EpochSnapshot {
-        self.epoch_snapshot_with(variant, &self.main_tooling(), self.agent_manager.list())
-            .await
+        let mut snapshot = self
+            .epoch_snapshot_with(variant, &self.main_tooling(), self.agent_manager.list())
+            .await;
+        crate::dreaming::records::add_agent_guidance(&self.pool, None, true, &mut snapshot).await;
+        snapshot
     }
 
     /// Global agent definitions are reusable from every Project and appear in Main's prompt too.
@@ -37,7 +39,8 @@ impl crate::engine::AgentEngine {
             variant,
         )
         .await;
-        snapshot.layers.guidance = self.guidance_section(None).await;
+        snapshot.layers.guidance =
+            crate::dreaming::records::global_guidance_section(&self.pool, "main").await;
         snapshot
     }
 
@@ -73,34 +76,10 @@ impl crate::engine::AgentEngine {
         }
     }
 
-    /// The approved Guidance a conversation carries: Main's, then `project`'s own when it is a
-    /// Project's conversation. No other Project's Guidance reaches it.
-    async fn guidance_section(&self, project: Option<&str>) -> String {
-        let mut items = match crate::dreaming::records::active_guidance(
-            &self.pool,
-            &DreamScope::Global,
-        )
-        .await
-        {
-            Ok(items) => items,
-            Err(error) => {
-                tracing::warn!("approved guidance unavailable: {error}");
-                Vec::new()
-            }
-        };
-        if let Some(project) = project {
-            match crate::dreaming::records::project_guidance(&self.pool, project).await {
-                Ok(own) => items.extend(own),
-                Err(error) => tracing::warn!(project, "Project guidance unavailable: {error}"),
-            }
-        }
-        crate::dreaming::records::guidance_section(items.iter().map(|item| item.text.as_str()))
-    }
-
     /// The prompt a conversation's next Epoch would freeze, with its Project's
     /// approved Specs and, for a general background session, the tools of
     /// its kind of action.
-    async fn conversation_snapshot(
+    pub(crate) async fn conversation_snapshot(
         &self,
         conversation_id: &str,
         variant: PromptVariant,
@@ -138,9 +117,12 @@ impl crate::engine::AgentEngine {
         let project = conversation
             .as_ref()
             .and_then(|conversation| conversation.project_id.as_deref());
-        if project.is_some() {
-            snapshot.layers.guidance = self.guidance_section(project).await;
+        if let Some(project) = project {
+            snapshot.layers.guidance =
+                crate::dreaming::records::project_guidance_section(&self.pool, project).await;
         }
+        crate::dreaming::records::add_agent_guidance(&self.pool, project, true, &mut snapshot)
+            .await;
         if let Some(body) = self.pinned_section(project).await {
             snapshot.layers.pinned_instructions = crate::pinned_instructions::titled(&body);
         }
@@ -170,7 +152,7 @@ impl crate::engine::AgentEngine {
     }
 
     /// BOOTSTRAP.md leaves the home only when a new Epoch is frozen, so a bound prompt never changes under a conversation.
-    fn retire_bootstrap(&self) {
+    pub(crate) fn retire_bootstrap(&self) {
         if crate::engine_bootstrap::onboarding_done(&self.memory) {
             self.memory.delete_named("BOOTSTRAP.md");
         }
@@ -248,12 +230,24 @@ impl crate::engine::AgentEngine {
 
     /// Captures a Run's Epoch with global Guidance and, for `project`, its context and Guidance.
     pub async fn capture_project_run_epoch(&self, project: Option<&str>) -> Result<String> {
-        let mut snapshot = self.current_epoch_snapshot(PromptVariant::Operator).await;
+        let mut snapshot = self
+            .epoch_snapshot_with(
+                PromptVariant::Operator,
+                &self.main_tooling(),
+                self.agent_manager.list(),
+            )
+            .await;
         if let Some(project) = project {
             snapshot.layers.project_context =
                 crate::project_context::snapshot(&self.pool, self.memory.root(), project).await?;
-            snapshot.layers.guidance = self.guidance_section(Some(project)).await;
+            snapshot.layers.guidance =
+                crate::dreaming::records::project_guidance_section(&self.pool, project).await;
+        } else {
+            snapshot.layers.guidance =
+                crate::dreaming::records::global_guidance_section(&self.pool, "team").await;
         }
+        crate::dreaming::records::add_agent_guidance(&self.pool, project, false, &mut snapshot)
+            .await;
         Ok(self.epochs.capture(snapshot).await?.id)
     }
 

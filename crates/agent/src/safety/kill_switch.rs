@@ -1,10 +1,10 @@
-use std::future::Future;
+use std::{future::Future, time::Instant};
 
 use chrono::Utc;
 use rushdino_common::Result;
 use serde::Serialize;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
-use tokio::sync::watch;
+use tokio::sync::{watch, Mutex};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +18,8 @@ pub struct KillSwitchState {
 pub struct KillSwitch {
     pool: SqlitePool,
     engaged: watch::Sender<bool>,
+    engagements: watch::Sender<Option<Instant>>,
+    admission: Mutex<()>,
 }
 
 impl KillSwitch {
@@ -26,6 +28,8 @@ impl KillSwitch {
         Ok(Self {
             pool,
             engaged: watch::Sender::new(state.engaged),
+            engagements: watch::Sender::new(state.engaged.then(Instant::now)),
+            admission: Mutex::new(()),
         })
     }
 
@@ -95,9 +99,28 @@ impl KillSwitch {
     }
 
     pub async fn set(&self, engaged: bool, actor: &str) -> Result<KillSwitchState> {
+        let _admission = self.admission.lock().await;
         let state = Self::write(&self.pool, engaged, actor).await?;
         self.engaged.send_replace(engaged);
+        if engaged {
+            self.engagements.send_replace(Some(Instant::now()));
+        }
         Ok(state)
+    }
+
+    /// Serializes an irreversible start with changes to the switch.
+    pub async fn admit<T>(&self, start: impl FnOnce() -> Result<T>) -> Result<T> {
+        let _admission = self.admission.lock().await;
+        if self.engaged() {
+            return Err(super::halted());
+        }
+        start()
+    }
+
+    /// Orders an operator start with switch changes without restricting the operator.
+    pub async fn serialize_start<T>(&self, start: impl FnOnce() -> Result<T>) -> Result<T> {
+        let _admission = self.admission.lock().await;
+        start()
     }
 
     pub async fn state(&self) -> Result<KillSwitchState> {
@@ -112,11 +135,19 @@ impl KillSwitch {
         self.engaged.subscribe()
     }
 
+    /// A monotonic signal that retains an engagement even after a rapid release.
+    pub fn subscribe_engagements(&self) -> watch::Receiver<Option<Instant>> {
+        self.engagements.subscribe()
+    }
+
     /// Resolves once the switch is engaged.
     pub fn until_engaged(&self) -> impl Future<Output = ()> + Send + 'static {
-        let mut rx = self.engaged.subscribe();
+        let mut events = self.engagements.subscribe();
+        let already_engaged = self.engaged();
         async move {
-            let _ = rx.wait_for(|engaged| *engaged).await;
+            if !already_engaged {
+                let _ = events.changed().await;
+            }
         }
     }
 
@@ -125,13 +156,18 @@ impl KillSwitch {
     where
         F: Future<Output = Result<T>>,
     {
+        let until_engaged = self.until_engaged();
         if self.engaged() {
             return Err(super::halted());
         }
         tokio::select! {
             biased;
-            () = self.until_engaged() => Err(super::halted()),
+            () = until_engaged => Err(super::halted()),
             result = work => result,
         }
     }
 }
+
+#[cfg(test)]
+#[path = "kill_switch_tests.rs"]
+mod tests;

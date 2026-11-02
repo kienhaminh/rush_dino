@@ -162,6 +162,27 @@ async fn web_listener_admits_only_same_origin_tailnet_and_loopback_requests() {
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
     assert!(headers.contains_key(header::CONTENT_SECURITY_POLICY));
 
+    for path in ["/chat", "/projects/example", "/settings/models?tab=active"] {
+        let (status, headers, body) = web.send(Method::GET, path, &web.local(), &[], None).await;
+        record("workspace route", status);
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(body, INDEX, "{path}");
+        assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=utf-8");
+    }
+    let (status, headers, body) = web
+        .send(Method::HEAD, "/chat/conversation", &web.local(), &[], None)
+        .await;
+    record("workspace route HEAD", status);
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.is_empty());
+    assert_eq!(headers[header::CONTENT_LENGTH], INDEX.len().to_string());
+    assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=utf-8");
+    for path in ["/chat/missing.js", "/chatty", "/chat/%2e%2e/secret.txt"] {
+        let (status, _, _) = web.send(Method::GET, path, &web.local(), &[], None).await;
+        record("missing or unsafe route", status);
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+
     let (status, headers, _) = web
         .send(Method::GET, "/app.js", TAILNET_HOST, &[], None)
         .await;

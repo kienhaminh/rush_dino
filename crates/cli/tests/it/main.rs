@@ -28,6 +28,7 @@ mod repo_context;
 mod schema_baseline;
 mod script_worker;
 mod session_cli;
+mod skill_proposals;
 mod task_admission;
 mod trial_cli;
 mod verification_settle;

@@ -12,6 +12,7 @@ mod raise;
 pub mod records;
 pub mod runs;
 pub mod schedule;
+pub mod skill_proposals;
 
 use std::sync::Arc;
 
@@ -151,6 +152,14 @@ impl Dreamer {
         if !latest.is_beyond(&checkpoint)
             && !library_behind
             && !questions_behind
+            && !skill_proposals::has_ready(
+                &self.pool,
+                scope,
+                &self.home,
+                settings.token_budget,
+                settings.max_operations,
+            )
+            .await?
             && !records::stale_regressions(&self.pool, scope, &runtime.model).await?
         {
             return Ok((
@@ -184,6 +193,25 @@ impl Dreamer {
                 Gathered::OverBudget => return Ok(over_budget()),
                 Gathered::Done => {}
             }
+            let spent = u64::try_from(runs::get(&self.pool, id).await?.tokens).unwrap_or(0);
+            let skill_failure = if let Err(error) = (skill_proposals::Proposer {
+                pool: &self.pool,
+                home: &self.home,
+                provider: &runtime.provider,
+                model: &runtime.model,
+                dream_id: id,
+                scope,
+                budget: settings.token_budget.saturating_sub(spent),
+                max_operations: settings.max_operations,
+            })
+            .run()
+            .await
+            {
+                tracing::warn!(dream = id, %error, "skill proposal stage failed");
+                true
+            } else {
+                false
+            };
             let measurer = measure::Measurer {
                 pool: &self.pool,
                 jev: self.jev.as_deref(),
@@ -239,6 +267,19 @@ impl Dreamer {
                     library::Housekept::OverBudget => return Ok(over_budget()),
                 }
             }
+            let outcome = if skill_failure {
+                let (status, detail) = outcome;
+                let warning = "skill proposal stage failed; see server log";
+                (
+                    status,
+                    Some(detail.map_or_else(
+                        || warning.to_owned(),
+                        |detail| format!("{detail}; {warning}"),
+                    )),
+                )
+            } else {
+                outcome
+            };
             Ok(outcome)
         })
         .await;

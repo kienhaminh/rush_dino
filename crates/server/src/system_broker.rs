@@ -141,43 +141,74 @@ impl SystemBroker for LocalSystemBroker {
             ))
         })?;
         let cwd = resolve_cwd(request.host_cwd.as_deref(), &workspace)?;
-        // An agent's command gets a token bound to its Caller for as long as it runs (ADR 0061);
-        // whoever runs the command holds the token and revokes it by dropping it.
-        let caller_token = request.caller.clone().map(|caller| {
-            self.runtime
-                .caller_tokens()
-                .issue(caller, std::time::Duration::from_secs(request.timeout_secs))
+        let full_access = request.caller.as_ref().is_some_and(|caller| {
+            caller.permission_policy == rushdino_agent::caller::PermissionPolicy::FullAccess
         });
-        let env = caller_token
-            .iter()
-            .map(|token| {
-                (
-                    rushdino_agent::caller_tokens::CALLER_TOKEN_ENV.to_owned(),
-                    token.secret().to_owned(),
-                )
-            })
-            .collect();
-        let fence = seatbelt::shell_fence().is_some().then(|| {
-            let folders: Vec<PathBuf> = request
-                .writable
-                .iter()
-                .filter_map(|folder| {
-                    crate::writable_folders::writable_folder(folder, &self.local_clis.home)
-                })
-                .collect();
-            seatbelt::Fence::for_workspace(&workspace, &request.runtime_home, &folders)
-        });
+        if request.workspace_only && seatbelt::shell_fence().is_none() {
+            return Err(AppError::Agent(
+                "delegated workspace requires an available shell fence".into(),
+            ));
+        }
+        let fence = (request.workspace_only || !full_access && seatbelt::shell_fence().is_some())
+            .then(|| {
+                let folders: Vec<PathBuf> = request
+                    .writable
+                    .iter()
+                    .filter_map(|folder| {
+                        crate::writable_folders::writable_folder(folder, &self.local_clis.home)
+                    })
+                    .collect();
+                let mut fence =
+                    seatbelt::Fence::for_workspace(&workspace, &request.runtime_home, &folders);
+                if request.workspace_only {
+                    fence.writable = vec![workspace.clone()];
+                }
+                fence
+            });
         Ok(ShellLaunch {
             workspace,
             cwd,
             fence,
-            env,
-            caller_token,
+            env: Vec::new(),
+            caller_token: None,
         })
+    }
+
+    async fn activate_shell(
+        &self,
+        request: &ShellExecRequest,
+        mut launch: ShellLaunch,
+    ) -> Result<ShellLaunch> {
+        if launch.caller_token.is_some() || !launch.env.is_empty() {
+            return Err(AppError::Validation(
+                "shell launch already activated".into(),
+            ));
+        }
+        launch.caller_token = request.caller.clone().map(|caller| {
+            self.runtime
+                .caller_tokens()
+                .issue(caller, std::time::Duration::from_secs(request.timeout_secs))
+        });
+        if let Some(token) = &launch.caller_token {
+            launch.env.push((
+                rushdino_agent::caller_tokens::CALLER_TOKEN_ENV.to_owned(),
+                token.secret().to_owned(),
+            ));
+        }
+        Ok(launch)
     }
 
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
         let launch = self.prepare_shell(&request).await?;
+        self.execute_prepared_shell(request, launch).await
+    }
+
+    async fn execute_prepared_shell(
+        &self,
+        request: ShellExecRequest,
+        launch: ShellLaunch,
+    ) -> Result<ShellExecResult> {
+        let launch = self.activate_shell(&request, launch).await?;
         let timeout = std::time::Duration::from_secs(request.timeout_secs);
         let env: Vec<(&str, &std::ffi::OsStr)> = launch
             .env

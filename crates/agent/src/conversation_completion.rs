@@ -12,8 +12,15 @@ use crate::{
 };
 
 pub(crate) enum TranscriptPolicy<'a> {
-    Preserve { suppressed_reply: Option<&'a str> },
+    Preserve {
+        suppressed_reply: Option<&'a str>,
+    },
     Append,
+    PreserveAndQueue {
+        suppressed_reply: Option<&'a str>,
+        project_id: Option<&'a str>,
+        origin_trace_id: &'a str,
+    },
 }
 
 pub(crate) struct TurnCompletion<'a> {
@@ -73,7 +80,10 @@ impl ConversationManager {
                 return false;
             }
             match &turn.transcript {
-                TranscriptPolicy::Preserve { suppressed_reply } => {
+                TranscriptPolicy::Preserve { suppressed_reply }
+                | TranscriptPolicy::PreserveAndQueue {
+                    suppressed_reply, ..
+                } => {
                     !(synthetic.contains(message.id.as_str())
                         || (message.role == Role::Assistant
                             && message.tool_calls.is_none()
@@ -101,6 +111,21 @@ impl ConversationManager {
                         .bind(&message.id).bind(Utc::now().to_rfc3339()).bind(project_run).bind(conversation_id)
                         .execute(&mut *tx).await?;
                 }
+                if let TranscriptPolicy::PreserveAndQueue {
+                    project_id,
+                    origin_trace_id,
+                    ..
+                } = &turn.transcript
+                {
+                    sqlx::query(
+                        "INSERT INTO kg_ingestion_queue (message_id, project_id, origin_trace_id) VALUES (?, ?, ?)",
+                    )
+                    .bind(&message.id)
+                    .bind(project_id)
+                    .bind(origin_trace_id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
                 stored.push(message.clone());
             }
         }
@@ -116,7 +141,11 @@ impl ConversationManager {
             .bind(serde_json::json!(turn.opening_ids).to_string())
             .fetch_one(&mut *tx)
             .await?;
-        if matches!(turn.transcript, TranscriptPolicy::Preserve { .. }) && !reset {
+        if matches!(
+            turn.transcript,
+            TranscriptPolicy::Preserve { .. } | TranscriptPolicy::PreserveAndQueue { .. }
+        ) && !reset
+        {
             if let Some((index, summary)) = summary {
                 if let Some(start) = turn.messages.iter().skip(index + 2).find(|message| {
                     message.role != Role::System && message.is_ephemeral != Some(true)

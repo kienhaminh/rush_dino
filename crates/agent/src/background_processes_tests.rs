@@ -323,7 +323,7 @@ async fn the_lifetime_stops_a_process() {
 async fn the_kill_switch_stops_every_process() {
     let home = tempfile::tempdir().unwrap();
     let registry = BackgroundProcesses::new(home.path().join("bg"));
-    let (engaged, rx) = watch::channel(false);
+    let (engaged, rx) = watch::channel(None);
     registry.watch_kill_switch(rx);
     let mut ids = Vec::new();
     for actor in ["main", "bronto"] {
@@ -337,7 +337,7 @@ async fn the_kill_switch_stops_every_process() {
             .unwrap()
             .id,
     );
-    engaged.send(true).unwrap();
+    engaged.send(Some(StdInstant::now())).unwrap();
     for id in &ids {
         let outcome = registry
             .wait(
@@ -654,4 +654,41 @@ async fn a_fenced_process_keeps_the_runtime_state_closed() {
     }
     assert!(!outside.join("escaped").exists());
     assert!(workspace.join("made").exists());
+}
+
+#[tokio::test]
+async fn rapid_engage_and_release_still_stops_running_processes() {
+    let home = tempfile::tempdir().unwrap();
+    let safety = crate::safety::test_safety().await;
+    let events = safety.kill_switch.subscribe_engagements();
+    let registry = BackgroundProcesses::new(home.path().join("bg"));
+    let process = registry
+        .start(launch("exec sleep 30", home.path()))
+        .unwrap();
+    safety.kill_switch.set(true, "test").await.unwrap();
+    safety.kill_switch.set(false, "test").await.unwrap();
+    let later = registry
+        .start(launch("exec sleep 30", home.path()))
+        .unwrap();
+    registry.watch_kill_switch(events);
+    let outcome = registry
+        .wait(
+            None,
+            &process.id,
+            WaitQuery {
+                timeout_secs: Some(10),
+                ..WaitQuery::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome.process.stop_reason.as_deref(),
+        Some(reason::KILL_SWITCH)
+    );
+    assert_eq!(
+        registry.find(None, &later.id).unwrap().status().state,
+        State::Running
+    );
+    registry.stop(None, &later.id).await.unwrap();
 }

@@ -254,6 +254,7 @@ pub async fn process_responses_stream(
                 if data == "[DONE]" {
                     let _ = tx
                         .send(ChatChunk {
+                            finish_reason: Some("unknown".to_owned()),
                             ttft_ms,
                             total_ms: Some(call_start.elapsed().as_millis() as i64),
                             ..ChatChunk::end()
@@ -414,7 +415,25 @@ pub async fn process_responses_stream(
                     }
 
                     // -------------------------- Completion ---------------------------------
-                    "response.completed" | "response.done" => {
+                    "response.completed" | "response.done" | "response.incomplete" => {
+                        let finish_reason = if event_type == "response.incomplete"
+                            || event.pointer("/response/status").and_then(Value::as_str)
+                                == Some("incomplete")
+                        {
+                            Some(
+                                match event
+                                    .pointer("/response/incomplete_details/reason")
+                                    .and_then(Value::as_str)
+                                {
+                                    Some("max_output_tokens") => "length",
+                                    Some(reason) => reason,
+                                    None => "incomplete",
+                                }
+                                .to_owned(),
+                            )
+                        } else {
+                            None
+                        };
                         let usage = event.pointer("/response/usage").and_then(|u| {
                             let input =
                                 u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
@@ -437,6 +456,7 @@ pub async fn process_responses_stream(
                         let _ = tx
                             .send(ChatChunk {
                                 usage,
+                                finish_reason,
                                 ttft_ms,
                                 total_ms: Some(call_start.elapsed().as_millis() as i64),
                                 ..ChatChunk::end()

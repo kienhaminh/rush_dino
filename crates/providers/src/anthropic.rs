@@ -200,6 +200,7 @@ impl AnthropicProvider {
             // Track time-to-first-token (ms from request sent to first text/tool delta received).
             let mut ttft_ms: Option<i64> = None;
             let mut stopped = false;
+            let mut finish_reason = None;
 
             while let Some(item) = stream.next().await {
                 let chunk = match item {
@@ -316,6 +317,11 @@ impl AnthropicProvider {
                             }
                         }
                         "message_delta" => {
+                            if let Some(reason) =
+                                value.pointer("/delta/stop_reason").and_then(Value::as_str)
+                            {
+                                finish_reason = Some(reason.to_owned());
+                            }
                             // Anthropic sends output_tokens in message_delta.usage
                             if let Some(u) = value.get("usage") {
                                 output_tokens +=
@@ -361,6 +367,7 @@ impl AnthropicProvider {
             let _ = tx
                 .send(ChatChunk {
                     usage: final_usage,
+                    finish_reason,
                     total_ms: Some(call_start.elapsed().as_millis() as i64),
                     ttft_ms,
                     ..ChatChunk::end()
@@ -873,3 +880,7 @@ mod tests {
 #[cfg(test)]
 #[path = "anthropic_effort_tests.rs"]
 mod effort_tests;
+
+#[cfg(test)]
+#[path = "anthropic_finish_tests.rs"]
+mod finish_tests;

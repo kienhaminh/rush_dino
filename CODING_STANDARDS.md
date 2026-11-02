@@ -29,7 +29,7 @@
 
 - Local development defaults to `~/.rushdino` to reuse the operator's config, providers and data; respect an explicit `RUSHDINO_HOME`. Use a disposable `RUSHDINO_HOME=<tmpdir>` for tests and isolated sanity runs. Store secrets in `credentials.toml`, never `config.toml`; keep secrets out of logs, traces, errors, and evidence artifacts.
 - The macOS app manages Telegram connections; the web and macOS apps answer agent questions in chat; a Telegram run asks and is answered in its chat. The CLI handles bootstrap, service control, and hard repair.
-- Every UI change updates the [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) canvas on Claude Design in the same task, including affected screens, interactions, and states; shared parts live in the [Design System](https://claude.ai/artifact/Sy3N6Ah5z8psCYRYcECtdC).
+- If you are Claude Code, every UI change updates the [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) canvas on Claude Design in the same task, including affected screens, interactions, and states; shared parts live in the [Design System](https://claude.ai/artifact/Sy3N6Ah5z8psCYRYcECtdC).
 - Follow [DESIGN.md](DESIGN.md) for colour, type, components and voice. A token change updates `macos/Sources/RushDinoMac/Theme.swift`, `web/src/styles/tokens.css`, `landing/app/globals.css` and the Design System artifact together.
 
 ## Verification

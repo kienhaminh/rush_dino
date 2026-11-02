@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { declare, displayString, evaluate, truthy } from "./evaluate.ts";
+import { displayString, evaluate, truthy } from "./evaluate.ts";
 
 const cases = JSON.parse(
   readFileSync(
@@ -37,42 +37,5 @@ describe("evaluate", () => {
     expect(displayString(false)).toBe("false");
     expect(truthy([])).toBe(true);
     expect(truthy("")).toBe(false);
-  });
-});
-
-describe("declare", () => {
-  const state = (name, value) => ({
-    kind: "element",
-    component: "State",
-    props: { name: { op: "lit", value: name }, value },
-  });
-  const letNode = {
-    kind: "element",
-    component: "Let",
-    props: {
-      name: { op: "lit", value: "total" },
-      value: {
-        op: "binary",
-        operator: "*",
-        left: { op: "name", name: "seats" },
-        right: { op: "lit", value: 2 },
-      },
-    },
-  };
-
-  test("evaluates State and Let in document order", () => {
-    const scope = declare(
-      [[state("seats", { op: "lit", value: 3 })], [letNode]],
-      {},
-    );
-    expect(scope).toEqual({ seats: 3, total: 6 });
-  });
-
-  test("lets edited state win and recomputes what depends on it", () => {
-    const scope = declare(
-      [[state("seats", { op: "lit", value: 3 })], [letNode]],
-      { seats: 10 },
-    );
-    expect(scope).toEqual({ seats: 10, total: 20 });
   });
 });

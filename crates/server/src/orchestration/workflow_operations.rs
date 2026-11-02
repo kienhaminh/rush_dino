@@ -293,6 +293,14 @@ impl OrchestrationService {
         command: &GraphCommand,
     ) -> OperationResult<Value> {
         caller::may_control(caller, "Workflows")?;
+        if matches!(
+            command.action,
+            GraphAction::Start | GraphAction::Resume | GraphAction::Retry | GraphAction::Revise
+        ) {
+            if let Some(caller) = caller {
+                caller.permission_policy.ensure_supported()?;
+            }
+        }
         if command.action == GraphAction::Create {
             return Err(refused(
                 Refusal::Invalid,

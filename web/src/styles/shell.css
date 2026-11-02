@@ -37,6 +37,27 @@
     padding: calc((var(--header-height) - 32px) / 2) 0 12px;
     background: var(--sidebar);
   }
+  [data-layout="rail"] [data-slot="sidebar-clip"] {
+    position: fixed;
+    z-index: 30;
+    inset: var(--header-height) 0 8px var(--rail-width);
+    clip-path: inset(0 round var(--corner-lg) 0 0 var(--corner-lg));
+    pointer-events: none;
+  }
+  [data-layout="rail"] [data-slot="sidebar-clip"]::after {
+    position: absolute;
+    z-index: 40;
+    inset: 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    border-left: 1px solid var(--border);
+    border-radius: var(--corner-lg) 0 0 var(--corner-lg);
+    content: "";
+    pointer-events: none;
+  }
+  [data-layout="rail"] [data-slot="sidebar-container"] {
+    pointer-events: auto;
+  }
   .workspace-rail-status {
     position: absolute;
     right: 6px;
@@ -75,7 +96,7 @@
      divider between them. Peeking, it floats over the page. */
   [data-layout="rail"] [data-slot="sidebar-container"] {
     top: var(--header-height) !important;
-    height: calc(100svh - var(--header-height) - 6px) !important;
+    height: calc(100svh - var(--header-height) - 8px) !important;
     padding: 0;
   }
   [data-layout="rail"]

@@ -163,6 +163,8 @@ impl crate::engine::AgentEngine {
             provider_name: provider_name.to_owned(),
             model: model.to_owned(),
             thinking_level_override: choice.thinking_level,
+            permission_policy: Default::default(),
+            permission_task: None,
             ws_event_tx: None,
             completion_tx: None,
             task_id: None,

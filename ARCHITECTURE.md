@@ -10,7 +10,9 @@ implementation reference, so this file keeps only the shape and the rules.
 
 SQLite owns durable run, policy, approval and delivery state; workspace files own
 instructions and Documents. Derived indexes, Knowledge and trace projections never
-replace those sources of truth.
+replace those sources of truth. Model-context inspection reads a bounded, redacted
+request snapshot owned by its trace span, fetched only on demand; it does not
+reconstruct historical model input from the current conversation or workspace.
 
 | Boundary | Owns |
 | --- | --- |
@@ -68,7 +70,8 @@ keeps its original ADR number, so code that cites "ADR 00xx" still resolves.
 - **Memory is product state.** Identity and shared memory have explicit ownership
   and refresh rules.
 - **Safety is structural.** Policy and execution scope live in admission and
-  execution contracts, not in prompts.
+  execution contracts, not in prompts. The operator's run security level travels
+  with delegated work; Full Access explicitly removes shell confinement (ADR 0066).
 - **Lean core.** Core owns continuity, orchestration, safety and operability.
   Optional capability goes to teammates, skills, workspace assets or extensions.
 - **Logic lives in domain functions.** Tools, CLI commands, HTTP routes and the

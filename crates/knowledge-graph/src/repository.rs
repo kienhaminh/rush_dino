@@ -36,81 +36,79 @@ impl KnowledgeGraphRepository {
         Self { pool }
     }
 
-    pub async fn upsert_source(
+    pub async fn source_is_current(
         &self,
         source_type: &str,
         source_ref: &str,
-        content_hash: &str,
-        project_id: Option<&str>,
-    ) -> Result<(String, bool)> {
-        let row = sqlx::query(
-            "SELECT id, content_hash FROM kg_sources WHERE source_type = ?1 AND source_ref = ?2",
-        )
-        .bind(source_type)
-        .bind(source_ref)
-        .fetch_optional(&self.pool)
-        .await?;
-
-        let now = Utc::now().to_rfc3339();
-
-        if let Some(row) = row {
-            let id: String = row.try_get("id")?;
-            let existing_hash: String = row.try_get("content_hash")?;
-            if existing_hash == content_hash {
-                return Ok((id, false));
-            }
-
-            sqlx::query("UPDATE kg_sources SET content_hash = ?1, updated_at = ?2 WHERE id = ?3")
-                .bind(content_hash)
-                .bind(now)
-                .bind(&id)
-                .execute(&self.pool)
-                .await?;
-            return Ok((id, true));
-        }
-
-        let id = Uuid::new_v4().to_string();
-        sqlx::query(
-            "INSERT INTO kg_sources (id, source_type, source_ref, content_hash, updated_at, project_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )
-        .bind(&id)
-        .bind(source_type)
-        .bind(source_ref)
-        .bind(content_hash)
-        .bind(now)
-        .bind(project_id)
-        .execute(&self.pool)
-        .await?;
-
-        Ok((id, true))
+        hash: &str,
+    ) -> Result<bool> {
+        Ok(sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM kg_sources WHERE source_type=? AND source_ref=? AND content_hash=?)")
+            .bind(source_type).bind(source_ref).bind(hash).fetch_one(&self.pool).await?)
     }
 
-    pub async fn upsert_triples(
+    pub async fn commit_extraction(
         &self,
-        source_id: &str,
+        source_type: &str,
+        source_ref: &str,
+        hash: &str,
+        project_id: Option<&str>,
         triples: &[ExtractedTriple],
-    ) -> Result<u32> {
-        let mut count = 0_u32;
+    ) -> Result<bool> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let existing = sqlx::query(
+            "SELECT id, content_hash FROM kg_sources WHERE source_type=? AND source_ref=?",
+        )
+        .bind(source_type)
+        .bind(source_ref)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let now = Utc::now().to_rfc3339();
+        let source_id = if let Some(row) = existing {
+            if row.try_get::<String, _>("content_hash")? == hash {
+                return Ok(false);
+            }
+            let id: String = row.try_get("id")?;
+            sqlx::query("UPDATE kg_sources SET content_hash=?, updated_at=? WHERE id=?")
+                .bind(hash)
+                .bind(&now)
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
+            id
+        } else {
+            let id = Uuid::new_v4().to_string();
+            sqlx::query("INSERT INTO kg_sources (id,source_type,source_ref,content_hash,updated_at,project_id) VALUES (?,?,?,?,?,?)")
+                .bind(&id).bind(source_type).bind(source_ref).bind(hash).bind(&now).bind(project_id).execute(&mut *tx).await?;
+            id
+        };
         for triple in triples {
-            let subject_id = self
-                .upsert_entity(&triple.subject, triple.subject_type.as_deref())
-                .await?;
-            let object_id = self
-                .upsert_entity(&triple.object, triple.object_type.as_deref())
-                .await?;
-            let relation_id = self
-                .upsert_relation(
-                    &subject_id,
-                    &normalize_predicate(&triple.predicate),
-                    &object_id,
-                    triple.confidence.unwrap_or(0.5),
-                )
-                .await?;
-            self.insert_evidence(&relation_id, source_id, triple.evidence_snippet.as_deref())
-                .await?;
-            count = count.saturating_add(1);
+            let mut entities = Vec::with_capacity(2);
+            for (name, kind) in [
+                (&triple.subject, &triple.subject_type),
+                (&triple.object, &triple.object_type),
+            ] {
+                let normalized = normalize_name(name);
+                let id = Uuid::new_v4().to_string();
+                sqlx::query("INSERT INTO kg_entities (id,canonical_name,normalized_name,entity_type,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?) ON CONFLICT(normalized_name) DO UPDATE SET canonical_name=excluded.canonical_name, entity_type=COALESCE(excluded.entity_type,kg_entities.entity_type), last_seen_at=excluded.last_seen_at")
+                    .bind(&id).bind(name).bind(&normalized).bind(kind).bind(&now).bind(&now).execute(&mut *tx).await?;
+                let id: String =
+                    sqlx::query_scalar("SELECT id FROM kg_entities WHERE normalized_name=?")
+                        .bind(normalized)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                entities.push(id);
+            }
+            let predicate = normalize_predicate(&triple.predicate);
+            let relation_id = Uuid::new_v4().to_string();
+            sqlx::query("INSERT INTO kg_relations (id,subject_entity_id,predicate,object_entity_id,confidence,support_count,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,1,?,?) ON CONFLICT(subject_entity_id,predicate,object_entity_id) DO UPDATE SET confidence=MAX(kg_relations.confidence,excluded.confidence), support_count=kg_relations.support_count+1, last_seen_at=excluded.last_seen_at")
+                .bind(&relation_id).bind(&entities[0]).bind(&predicate).bind(&entities[1]).bind(triple.confidence.unwrap_or(0.5)).bind(&now).bind(&now).execute(&mut *tx).await?;
+            let relation_id: String = sqlx::query_scalar("SELECT id FROM kg_relations WHERE subject_entity_id=? AND predicate=? AND object_entity_id=?")
+                .bind(&entities[0]).bind(&predicate).bind(&entities[1]).fetch_one(&mut *tx).await?;
+            sqlx::query("INSERT INTO kg_relation_evidence (id,relation_id,source_id,snippet,created_at) VALUES (?,?,?,?,?)")
+                .bind(Uuid::new_v4().to_string()).bind(relation_id).bind(&source_id).bind(&triple.evidence_snippet).bind(&now).execute(&mut *tx).await?;
         }
-        Ok(count)
+        tx.commit().await?;
+        Ok(true)
     }
 
     pub async fn query_facts(
@@ -261,134 +259,6 @@ impl KnowledgeGraphRepository {
         Ok(result.rows_affected() > 0)
     }
 
-    async fn upsert_entity(
-        &self,
-        canonical_name: &str,
-        entity_type: Option<&str>,
-    ) -> Result<String> {
-        let normalized = normalize_name(canonical_name);
-        let now = Utc::now().to_rfc3339();
-
-        let row = sqlx::query("SELECT id FROM kg_entities WHERE normalized_name = ?1")
-            .bind(&normalized)
-            .fetch_optional(&self.pool)
-            .await?;
-
-        if let Some(row) = row {
-            let id: String = row.try_get("id")?;
-            sqlx::query(
-                "UPDATE kg_entities
-                 SET canonical_name = ?1,
-                     entity_type = COALESCE(?2, entity_type),
-                     last_seen_at = ?3
-                 WHERE id = ?4",
-            )
-            .bind(canonical_name)
-            .bind(entity_type)
-            .bind(now)
-            .bind(&id)
-            .execute(&self.pool)
-            .await?;
-            return Ok(id);
-        }
-
-        let id = Uuid::new_v4().to_string();
-        sqlx::query(
-            "INSERT INTO kg_entities (id, canonical_name, normalized_name, entity_type, first_seen_at, last_seen_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )
-        .bind(&id)
-        .bind(canonical_name)
-        .bind(&normalized)
-        .bind(entity_type)
-        .bind(&now)
-        .bind(&now)
-        .execute(&self.pool)
-        .await?;
-
-        Ok(id)
-    }
-
-    async fn upsert_relation(
-        &self,
-        subject_entity_id: &str,
-        predicate: &str,
-        object_entity_id: &str,
-        confidence: f32,
-    ) -> Result<String> {
-        let now = Utc::now().to_rfc3339();
-
-        let row = sqlx::query(
-            "SELECT id, support_count, confidence
-             FROM kg_relations
-             WHERE subject_entity_id = ?1 AND predicate = ?2 AND object_entity_id = ?3",
-        )
-        .bind(subject_entity_id)
-        .bind(predicate)
-        .bind(object_entity_id)
-        .fetch_optional(&self.pool)
-        .await?;
-
-        if let Some(row) = row {
-            let id: String = row.try_get("id")?;
-            let support_count: i64 = row.try_get("support_count")?;
-            let existing_confidence: f64 = row.try_get("confidence")?;
-            let next_confidence = existing_confidence.max(confidence as f64);
-            sqlx::query(
-                "UPDATE kg_relations
-                 SET confidence = ?1,
-                     support_count = ?2,
-                     last_seen_at = ?3
-                 WHERE id = ?4",
-            )
-            .bind(next_confidence)
-            .bind(support_count + 1)
-            .bind(now)
-            .bind(&id)
-            .execute(&self.pool)
-            .await?;
-            return Ok(id);
-        }
-
-        let id = Uuid::new_v4().to_string();
-        sqlx::query(
-            "INSERT INTO kg_relations (id, subject_entity_id, predicate, object_entity_id, confidence, support_count, first_seen_at, last_seen_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        )
-        .bind(&id)
-        .bind(subject_entity_id)
-        .bind(predicate)
-        .bind(object_entity_id)
-        .bind(confidence)
-        .bind(1_i64)
-        .bind(&now)
-        .bind(&now)
-        .execute(&self.pool)
-        .await?;
-
-        Ok(id)
-    }
-
-    async fn insert_evidence(
-        &self,
-        relation_id: &str,
-        source_id: &str,
-        snippet: Option<&str>,
-    ) -> Result<()> {
-        sqlx::query(
-            "INSERT INTO kg_relation_evidence (id, relation_id, source_id, snippet, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-        )
-        .bind(Uuid::new_v4().to_string())
-        .bind(relation_id)
-        .bind(source_id)
-        .bind(snippet)
-        .bind(Utc::now().to_rfc3339())
-        .execute(&self.pool)
-        .await?;
-        Ok(())
-    }
-
     async fn load_evidence(
         &self,
         relation_id: &str,
@@ -449,11 +319,6 @@ mod tests {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
         rushdino_common::db::run_migrations(&pool).await.unwrap();
         let repository = KnowledgeGraphRepository::new(pool);
-        let (source, changed) = repository
-            .upsert_source("conversation_message", "m1", "hash-1", None)
-            .await
-            .unwrap();
-        assert!(changed);
         let triple = ExtractedTriple {
             subject: "Kien".into(),
             predicate: "works on".into(),
@@ -463,15 +328,23 @@ mod tests {
             confidence: Some(0.9),
             evidence_snippet: Some("Kien is building RushDino".into()),
         };
-        repository
-            .upsert_triples(&source, &[triple.clone(), triple])
+        assert!(repository
+            .commit_extraction(
+                "conversation_message",
+                "m1",
+                "hash-1",
+                None,
+                &[triple.clone(), triple.clone()]
+            )
             .await
-            .unwrap();
-        let (_, unchanged) = repository
-            .upsert_source("conversation_message", "m1", "hash-1", None)
-            .await
-            .unwrap();
-        assert!(!unchanged, "same content is not extracted twice");
+            .unwrap());
+        assert!(
+            !repository
+                .commit_extraction("conversation_message", "m1", "hash-1", None, &[triple])
+                .await
+                .unwrap(),
+            "replay does not duplicate evidence"
+        );
 
         let facts = repository
             .query_facts("rushdino", &FactScope::All, 10)

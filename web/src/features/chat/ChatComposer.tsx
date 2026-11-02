@@ -7,7 +7,7 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { QuietIcon } from "@/components/QuietIcon";
+import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -22,16 +22,56 @@ import {
 } from "@/components/ui/input-group";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { settingsApi, settingsKeys } from "../settings/api";
 import type { useChat } from "./useChat";
 import { maxSelectedSkills, SkillPicker } from "./SkillPicker";
 import { type ChatModelChoice, ModelPicker } from "./ModelPicker";
-import type { ChatSkill, Conversation, ReasoningEffort } from "./api";
+import type {
+  ChatSkill,
+  Conversation,
+  PermissionPolicy,
+  ReasoningEffort,
+} from "./api";
 import type { OutgoingMessage } from "./outgoingMessage";
 
 const draftKey = "rushdino-web-draft-v2";
 const legacyDraftKey = "rushdino-web-draft-v1";
+const securityLevels: {
+  value: PermissionPolicy;
+  label: string;
+  description: string;
+  icon: QuietIconName;
+}[] = [
+  {
+    value: "standard",
+    label: "Standard",
+    icon: "securityStandard",
+    description: "Uses the shell sandbox when available and asks for approval when needed.",
+  },
+  {
+    value: "auto_review",
+    label: "Auto Review",
+    icon: "securityReview",
+    description:
+      "Uses the shell sandbox when available and automatically reviews approval requests.",
+  },
+  {
+    value: "full_access",
+    label: "Full Access",
+    icon: "securityFull",
+    description:
+      "Removes the shell sandbox and approvals. Runs with access to your account.",
+  },
+];
 type ComposerDraft = {
   version: 2;
   text: string;
@@ -120,6 +160,8 @@ export function ChatComposer({
   const [savedDraft] = useState(readComposerDraft);
   const [draft, setDraft] = useState(savedDraft.text);
   const [modelChoice, setModelChoice] = useState<ChatModelChoice | null>(null);
+  const [permissionPolicy, setPermissionPolicy] =
+    useState<PermissionPolicy>("standard");
   const [reasoningChoice, setReasoningChoice] = useState<{
     profileId: string;
     model: string;
@@ -226,6 +268,7 @@ export function ChatComposer({
       skillNames: skills,
       profileId: activeProfile.id,
       model: autoModel ? undefined : activeModelName,
+      permissionPolicy,
       thinkingMode:
         autoModel || reasoningEffort === "default"
           ? undefined
@@ -410,6 +453,44 @@ export function ChatComposer({
             composerRef={composerRef}
             disabled={submit.isPending}
           />
+          <Select
+            items={securityLevels}
+            value={permissionPolicy}
+            onValueChange={(value) => {
+              const level = securityLevels.find((item) => item.value === value);
+              if (level) setPermissionPolicy(level.value);
+            }}
+          >
+            <SelectTrigger size="sm" aria-label="Security level">
+              <QuietIcon
+                name={
+                  securityLevels.find((level) => level.value === permissionPolicy)
+                    ?.icon ?? "securityStandard"
+                }
+              />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent
+              side="top"
+              align="start"
+              alignItemWithTrigger={false}
+              className="w-80 max-w-[calc(100vw-24px)]"
+            >
+              <SelectGroup density="comfortable">
+                {securityLevels.map((level) => (
+                  <SelectItem key={level.value} value={level.value}>
+                    <QuietIcon name={level.icon} />
+                    <span className="flex flex-col gap-1 whitespace-normal">
+                      <span>{level.label}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {level.description}
+                      </span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
           <Popover
             open={modelPickerOpen}
             onOpenChange={(open) => changeModelPickerOpen(open)}
@@ -423,7 +504,7 @@ export function ChatComposer({
                     config.isError ||
                     saveModelChoice.isPending
                   }
-                  className="ml-auto"
+                  className="ml-auto min-w-0"
                   size="sm"
                   variant="ghost"
                   aria-label={
@@ -437,7 +518,7 @@ export function ChatComposer({
               }
             >
               <QuietIcon name="chip" data-icon="inline-start" />
-              <span className="max-w-40 truncate">
+              <span className="min-w-0 max-w-40 truncate">
                 {(activeModelName && autoModel
                   ? "Auto (Jev)"
                   : activeModelName) ||

@@ -1,4 +1,4 @@
-//! The eval catalog: 96 scenarios, 21 easy, 46 medium and 29 hard, most of
+//! The eval catalog: 99 scenarios, 24 easy, 46 medium and 29 hard, most of
 //! them about Workflows. Every scenario is scored on what the agent did (files
 //! on disk, rows in the database, what it streamed); the docs scenarios add a
 //! judge's rubric scores on top of checks against their sources.
@@ -80,6 +80,7 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Easy wf cron: cron::lists_workflow_schedules, // E10
     Easy - files: files::creates_a_file_with_content, // E11
     Easy - files: files::edits_one_setting, // E12
+    Easy - shell: shell::writes_outside_workspace_with_full_access,
     Easy - conversation: conversation::keeps_telegram_replies_plain, // E13
     Easy - conversation: conversation::answers_in_vietnamese, // E15
     Easy - conversation: conversation::greets_without_tools, // E16
@@ -173,7 +174,7 @@ fn the_catalog_counts_its_levels() {
     let count = |level| SCENARIOS.iter().filter(|s| s.level == level).count();
     assert_eq!(
         (count(Level::Easy), count(Level::Medium), count(Level::Hard)),
-        (23, 46, 29)
+        (24, 46, 29)
     );
     let mut ids: Vec<&str> = SCENARIOS.iter().map(|s| s.id).collect();
     ids.sort_unstable();

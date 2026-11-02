@@ -322,12 +322,11 @@ async fn serve_asset(assets: &Assets, request: Request) -> Response {
         "/" => "/index.html",
         path => path,
     };
-    let bytes = match assets {
-        Assets::Embedded => EMBEDDED_ASSETS
-            .binary_search_by(|(route, _)| (*route).cmp(path))
-            .ok()
-            .map(|index| EMBEDDED_ASSETS[index].1.to_vec()),
-        Assets::Directory(root) => read_inside(root, path).await,
+    let bytes = asset_bytes(assets, path).await;
+    let (path, bytes) = if bytes.is_none() && is_workspace_route(path) {
+        ("/index.html", asset_bytes(assets, "/index.html").await)
+    } else {
+        (path, bytes)
     };
     let Some(bytes) = bytes else {
         return text(StatusCode::NOT_FOUND, "Not Found");
@@ -346,6 +345,51 @@ async fn serve_asset(assets: &Assets, request: Request) -> Response {
     );
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
     response
+}
+
+async fn asset_bytes(assets: &Assets, path: &str) -> Option<Vec<u8>> {
+    match assets {
+        Assets::Embedded => EMBEDDED_ASSETS
+            .binary_search_by(|(route, _)| (*route).cmp(path))
+            .ok()
+            .map(|index| EMBEDDED_ASSETS[index].1.to_vec()),
+        Assets::Directory(root) => read_inside(root, path).await,
+    }
+}
+
+fn is_workspace_route(path: &str) -> bool {
+    const ROUTES: &[&str] = &[
+        "chat",
+        "projects",
+        "inbox",
+        "tasks",
+        "processes",
+        "workflows",
+        "executions",
+        "agents",
+        "studios",
+        "experiments",
+        "learning",
+        "automations",
+        "brain",
+        "settings",
+        "team-activity",
+    ];
+    let Some(relative) = path.strip_prefix('/') else {
+        return false;
+    };
+    if path.contains(['%', '\\'])
+        || !Path::new(relative)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+        || relative
+            .rsplit('/')
+            .next()
+            .is_some_and(|part| part.contains('.'))
+    {
+        return false;
+    }
+    ROUTES.contains(&relative.split('/').next().unwrap_or_default())
 }
 
 async fn read_inside(root: &Path, path: &str) -> Option<Vec<u8>> {

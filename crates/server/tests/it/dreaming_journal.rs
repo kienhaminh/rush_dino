@@ -645,7 +645,7 @@ async fn the_operator_decides_merges_splits_rephrases_and_retirements() {
         let tidy = labels(body, 'o', "tidy up");
         vec![
             json!({"op": "merge", "records": [british, dialect],
-                   "text": "When replying, use British English spelling."}),
+                   "text": "When replying, use British English spelling.", "near_miss": near_miss(body)}),
             json!({"op": "merge", "records": [british, american],
                    "text": "When replying, use British English."}),
             json!({"op": "merge", "records": [british, dialect],

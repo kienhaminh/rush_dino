@@ -14,6 +14,8 @@ use crate::state::AppState;
 #[derive(Debug, Deserialize)]
 pub struct ChatRequest {
     pub message: String,
+    #[serde(default)]
+    pub permission_policy: rushdino_agent::caller::PermissionPolicy,
     pub profile_id: Option<String>,
     pub model: Option<String>,
     pub thinking_mode: Option<rushdino_providers::types::ThinkingLevel>,
@@ -73,13 +75,14 @@ pub async fn chat(
         );
     }
 
-    let overrides = crate::run_overrides::resolve_run_overrides(
+    let mut overrides = crate::run_overrides::resolve_run_overrides(
         &state,
         request.profile_id,
         request.model,
         request.thinking_mode,
     )
     .await?;
+    overrides.permission_policy = request.permission_policy;
     let session_id = Uuid::new_v4().to_string();
     let (run, result_rx) = engine
         .submit_http_run_with_overrides(&session_id, conversation_id, &request.message, overrides)

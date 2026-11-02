@@ -59,20 +59,32 @@ export type TrialResult = Trial & {
   diff: DiffSummary | null;
 };
 
+export type EpochCohort = {
+  epochId: string;
+  trials: number;
+  statusCounts: Record<string, number>;
+  figures: { costMicroUsd: number };
+  spread: Record<string, Spread>;
+};
+
 export type InputModelResults = ExperimentModel & {
   statusCounts: Record<string, number>;
   /** Over completed Trials, keyed by figure (`costMicroUsd`, `durationMs`, …). */
   spread: Record<string, Spread>;
   trials: TrialResult[];
+  mixedEpochs?: boolean;
+  epochCohorts?: EpochCohort[];
 };
 
 export type InputResults = {
   input: TrialInput;
+  mixedEpochs?: boolean;
   models: InputModelResults[];
 };
 
 export type ExperimentResults = {
   experimentId: string;
+  mixedEpochs?: boolean;
   inputs: InputResults[];
 };
 

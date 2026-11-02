@@ -40,6 +40,18 @@ async fn collect_sse(sse_body: &str, call_start: Instant) -> ChatResponse {
 }
 
 #[tokio::test]
+async fn incomplete_response_reports_reason() {
+    for (reason, expected) in [
+        ("max_output_tokens", "length"),
+        ("content_filter", "content_filter"),
+    ] {
+        let sse = format!("data: {{\"type\":\"response.incomplete\",\"response\":{{\"status\":\"incomplete\",\"incomplete_details\":{{\"reason\":\"{reason}\"}}}}}}\n\n");
+        let response = collect_sse(&sse, Instant::now()).await;
+        assert_eq!(response.finish_reason, expected);
+    }
+}
+
+#[tokio::test]
 async fn output_text_delta_records_ttft_from_call_start_and_done_sentinel() {
     // Model work before the response arrives with an old request-start Instant.
     // This keeps the assertion deterministic without sleeping in the test.
@@ -81,7 +93,6 @@ async fn refusal_delta_records_ttft_and_response_done_finishes_the_stream() {
 
     assert_eq!(response.content, "I cannot help with that.");
     let ttft_ms = response.ttft_ms.expect("visible refusal should set TTFT");
-    assert!(ttft_ms >= 0);
     let total_ms = response
         .total_ms
         .expect("response.done should set total time");

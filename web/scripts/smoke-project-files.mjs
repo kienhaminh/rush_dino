@@ -71,7 +71,7 @@ export async function smokeProjectFiles({
     join(root, "node_modules", "vendor", "README.md"),
     "Dependency file must not appear.",
   );
-  await send("Page.navigate", { url: `${base}/#/chat` });
+  await send("Page.navigate", { url: `${base}/chat` });
   await wait(
     `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
     "Main composer",
@@ -254,7 +254,7 @@ export async function smokeProjectFiles({
     "relative parent link opens a document within the registered root",
   );
   assert.ok(
-    (await evaluate("location.hash")).includes("tab=library"),
+    (await evaluate("(location.pathname + location.search)")).includes("tab=library"),
     "relative document link keeps the Library route",
   );
   await click("Read project document docs/adr/0001-storage.markdown");

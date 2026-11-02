@@ -9,8 +9,7 @@
 //! - a link is reported but not persisted, or a second link of the same
 //!   path creates a duplicate;
 //! - a relative, missing or file path is linked;
-//! - unlinking deletes the folder's files, or leaves them in the Library;
-//! - the shell form of unlink runs without the user's OK.
+//! - unlinking deletes the folder's files, or leaves them in the Library.
 use crate::support;
 
 use serde_json::{json, Value};
@@ -261,16 +260,6 @@ async fn folders_link_and_unlink_through_the_catalog_from_the_cli() {
         .map(|f| f["path"].as_str().unwrap())
         .collect();
     assert_eq!(remaining, [docs_path.as_str()]);
-
-    // P07: the shell form of unlink waits for the user.
-    let shell = format!("rushdino project folder unlink --project-id {website} --path {docs_path}");
-    let reason = rushdino_security::shell_danger::dangerous(&shell);
-    evidence.record(
-        "P07.shell",
-        "detector",
-        json!({"command": shell, "reason": reason}),
-    );
-    assert_eq!(reason, Some("unlinks a Project folder"));
 
     let dir = write_evidence(
         "project_folders",

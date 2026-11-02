@@ -22,5 +22,7 @@ export function subscriptionQuota(subscription?: Subscription): number | null {
 }
 
 export function quotaWindowLabel(label: string): string {
+  if (label === "5-hour") return "Current session";
+  if (label === "7-day") return "Weekly";
   return label === "Codex 7-day" ? "Weekly usage" : label;
 }

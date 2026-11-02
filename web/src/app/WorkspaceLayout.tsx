@@ -18,12 +18,14 @@ import {
   SidebarGroupContent,
   SidebarMenu,
   SidebarMenuItem,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarInset,
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
 import { request } from "../lib/http";
+import { learningApi, learningKeys } from "../features/learning/api";
 import { projectsApi, projectKeys } from "../features/projects/api";
 import { ProjectEditor } from "../features/projects/ProjectEditor";
 import { MascotAvatar } from "../features/chat/MascotAvatar";
@@ -32,6 +34,7 @@ import { QuickNavigation } from "./QuickNavigation";
 import { SidebarToggle, WorkspaceRail } from "./WorkspaceRail";
 import { useSidebarPeek } from "./useSidebarPeek";
 import { AutonomyBanner, WorkspaceControls } from "./WorkspaceControls";
+import { PendingSkillReviewNotice } from "./PendingSkillReviewNotice";
 
 /** The title bar names each page with its sidebar icon, as in the mock. */
 const pageIcon: Record<string, QuietIconName> = {
@@ -87,6 +90,13 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
     queryKey: projectKeys.all,
     queryFn: ({ signal }) => projectsApi.list(signal),
   });
+  const pendingReviews = useQuery({
+    queryKey: learningKeys.pendingSkillReviews,
+    queryFn: ({ signal }) => learningApi.pendingSkillReviews(signal),
+    refetchInterval: 30000,
+    retry: false,
+  });
+  const pendingCount = pendingReviews.data?.proposals.length ?? 0;
   const health = useQuery({
     queryKey: ["health"],
     queryFn: ({ signal }) =>
@@ -142,6 +152,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
     label: string,
     icon: React.ReactNode,
     active = location.pathname === to,
+    count = 0,
   ) => (
     <SidebarMenuItem key={to}>
       <SidebarMenuButton
@@ -154,6 +165,11 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
           <span>{label}</span>
         </>
       </SidebarMenuButton>
+      {count > 0 ? (
+        <SidebarMenuBadge aria-label={`${count} pending skill reviews`}>
+          {count}
+        </SidebarMenuBadge>
+      ) : null}
     </SidebarMenuItem>
   );
   return (
@@ -210,6 +226,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
             label: "Learning",
             icon: "learning",
             active: page === "learning",
+            count: pendingCount,
           },
           {
             to: "/automations",
@@ -346,6 +363,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                       "Learning",
                       <QuietIcon name="learning" />,
                       page === "learning",
+                      pendingCount,
                     )}
                     {nav(
                       "/automations",
@@ -535,6 +553,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
         </header>
         <div className="workspace-card flex min-h-0 min-w-0 flex-1 flex-col">
           <AutonomyBanner />
+          <PendingSkillReviewNotice reviews={pendingReviews.data?.proposals} />
           {/* Keyed by page: a suspended page stays mounted while hidden, and its
             portalled title-bar actions would linger over the next one. */}
           <Suspense key={page} fallback={<ContentLoading />}>

@@ -127,3 +127,39 @@ async fn delegated_agents_cannot_control_tasks_and_input_is_validated() {
         .await
         .is_ok());
 }
+
+#[tokio::test]
+async fn unsupported_policy_cannot_start_or_resume_task_work() {
+    let (_home, service, owner) = setup().await;
+    let task = service
+        .create_task(&owner, None, input("draft-policy", "p-a"))
+        .await
+        .unwrap();
+    let caller = Caller {
+        permission_policy: rushdino_agent::caller::PermissionPolicy::FullAccess,
+        ..agent(Some("p-a"), 0)
+    };
+    for action in ["start", "resume"] {
+        let request = TaskCommand {
+            command_id: format!("policy-{action}"),
+            expected_version: 0,
+            action: action.into(),
+            ..Default::default()
+        };
+        let error = service
+            .command_task(
+                &owner,
+                Some(&caller),
+                task["id"].as_str().unwrap(),
+                &request,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("permission policy is not supported"),
+            "{error}"
+        );
+    }
+}

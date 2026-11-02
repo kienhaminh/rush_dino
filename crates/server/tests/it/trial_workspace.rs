@@ -60,8 +60,8 @@ use walkdir::WalkDir;
 
 /// Seatbelt runs `bash`; elsewhere it is blocked and the fork falls back to a Git worktree.
 const CONFINED: bool = cfg!(target_os = "macos");
-const MODEL_A: &str = "gpt-6-astra";
-const MODEL_B: &str = "gpt-6-sol";
+const MODEL_A: &str = "gpt-4.1";
+const MODEL_B: &str = "gpt-4.1-mini";
 
 #[derive(Default)]
 struct Mock {

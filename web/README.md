@@ -10,7 +10,8 @@ Browser sessions are separate between browsers and between `localhost` and
 `127.0.0.1`. Sessions last 30 days and survive gateway/backend restarts with the
 same API secret and gateway port. Rotating the API secret ends existing sessions.
 Upgrading from memory-only gateway sessions requires opening one new launch link. Workspace routes use
-`/#/chat` and `/#/settings`; direct path entries are normalized to hash routes.
+`/chat` and `/settings?section=providers`. Old `/#/…` links are upgraded on entry;
+both the gateway and embedded web server support direct entry and refresh at workspace paths.
 
 ## Against an existing backend
 

@@ -1,5 +1,5 @@
 use axum::{extract::Path, extract::Query, extract::State, Json};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use tracing::debug;
 
@@ -60,6 +60,16 @@ pub struct CreateConversationRequest {
     pub source: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompactConversationRequest {}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactConversationResponse {
+    pub status: &'static str,
+}
+
 pub async fn list_conversations(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
     let engine = state.engine()?;
     let items = engine
@@ -89,6 +99,30 @@ pub async fn create_conversation(
         .create_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, source, title)
         .await?;
     Ok(Json(conversation))
+}
+
+pub async fn compact_conversation(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(_request): Json<CompactConversationRequest>,
+) -> Result<Json<CompactConversationResponse>> {
+    let engine = state.engine()?;
+    engine
+        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
+        .await?;
+    let overrides = crate::run_overrides::resolve_run_overrides(&state, None, None, None).await?;
+    let provider = overrides.provider.ok_or_else(|| {
+        AppError::Provider("A chat provider is required to compact this conversation.".to_owned())
+    })?;
+    let model = overrides.model.ok_or_else(|| {
+        AppError::Provider("A chat model is required to compact this conversation.".to_owned())
+    })?;
+    let compacted = engine
+        .compact_conversation(&id, provider.as_ref(), &model)
+        .await?;
+    Ok(Json(CompactConversationResponse {
+        status: if compacted { "compacted" } else { "unchanged" },
+    }))
 }
 
 /// `?pending=true` adds `pendingChanges`, which rebuilds the next prompt to compare it.

@@ -26,6 +26,8 @@ struct WsChatRequest {
     profile_id: Option<String>,
     model: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
+    #[serde(default)]
+    permission_policy: rushdino_agent::caller::PermissionPolicy,
 }
 
 pub async fn ws_chat(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
@@ -145,7 +147,15 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                 continue;
             };
 
-            let request = parse_chat_payload(&text);
+            let request = match parse_chat_payload(&text) {
+                Ok(request) => request,
+                Err(err) => {
+                    let _ = outbound_tx
+                        .send(json!({"type":"error", "message":err}))
+                        .await;
+                    continue;
+                }
+            };
             if request.frame_type.as_deref() == Some("select_conversation") {
                 let Some(conversation_id) = request.conversation_id.as_deref() else {
                     let _ = outbound_tx
@@ -241,7 +251,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                 .await
                 .insert(conversation.id.clone(), conversation.source.clone());
             let source = conversation.source.clone();
-            let overrides = match if request.project_id.is_some() {
+            let mut overrides = match if request.project_id.is_some() {
                 crate::run_overrides::resolve_project_run_overrides(
                     &state_for_overrides,
                     request.profile_id,
@@ -270,6 +280,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                 }
             };
 
+            overrides.permission_policy = request.permission_policy;
             let submitted = if let Some(project) = request.project_id.as_deref() {
                 engine
                     .project_requests
@@ -527,11 +538,12 @@ struct ParsedChatPayload {
     profile_id: Option<String>,
     model: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
+    permission_policy: rushdino_agent::caller::PermissionPolicy,
 }
 
-fn parse_chat_payload(text: &str) -> ParsedChatPayload {
+fn parse_chat_payload(text: &str) -> std::result::Result<ParsedChatPayload, String> {
     if let Ok(request) = serde_json::from_str::<WsChatRequest>(text) {
-        return ParsedChatPayload {
+        return Ok(ParsedChatPayload {
             frame_type: request.frame_type,
             message: request.message,
             conversation_id: request.conversation_id,
@@ -539,9 +551,13 @@ fn parse_chat_payload(text: &str) -> ParsedChatPayload {
             profile_id: request.profile_id,
             model: request.model,
             thinking_mode: request.thinking_mode,
-        };
+            permission_policy: request.permission_policy,
+        });
     }
-    ParsedChatPayload {
+    if text.trim_start().starts_with('{') {
+        return Err("invalid chat request".into());
+    }
+    Ok(ParsedChatPayload {
         frame_type: None,
         message: Some(text.to_owned()),
         conversation_id: None,
@@ -549,7 +565,8 @@ fn parse_chat_payload(text: &str) -> ParsedChatPayload {
         profile_id: None,
         model: None,
         thinking_mode: None,
-    }
+        permission_policy: Default::default(),
+    })
 }
 
 #[cfg(test)]

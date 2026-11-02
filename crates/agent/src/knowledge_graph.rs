@@ -18,6 +18,17 @@ pub trait KnowledgeGraphAccess: Send + Sync {
         scope: Option<&ProjectScope>,
     ) -> Result<()>;
 
+    /// Returns an error when extraction should be retried by a durable caller.
+    async fn ingest_text_retryable(
+        &self,
+        source_type: &str,
+        source_ref: &str,
+        text: &str,
+        scope: Option<&ProjectScope>,
+    ) -> Result<()> {
+        self.ingest_text(source_type, source_ref, text, scope).await
+    }
+
     async fn facts_for_prompt(
         &self,
         query: &str,

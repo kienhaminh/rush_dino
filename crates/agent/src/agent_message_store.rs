@@ -49,6 +49,29 @@ pub struct AgentMessage {
     pub state: AgentMessageState,
     pub reply_to_message_id: Option<String>,
     pub failure_reason: Option<String>,
+    #[serde(skip)]
+    pub(crate) permission_policy: crate::caller::PermissionPolicy,
+    #[serde(skip)]
+    pub(crate) permission_task: Option<String>,
+}
+
+pub(crate) fn policy_key(policy: crate::caller::PermissionPolicy) -> &'static str {
+    match policy {
+        crate::caller::PermissionPolicy::Standard => "standard",
+        crate::caller::PermissionPolicy::AutoReview => "auto_review",
+        crate::caller::PermissionPolicy::FullAccess => "full_access",
+    }
+}
+
+pub(crate) fn policy_from_db(value: &str) -> Result<crate::caller::PermissionPolicy> {
+    match value {
+        "standard" => Ok(crate::caller::PermissionPolicy::Standard),
+        "auto_review" => Ok(crate::caller::PermissionPolicy::AutoReview),
+        "full_access" => Ok(crate::caller::PermissionPolicy::FullAccess),
+        _ => Err(rushdino_common::AppError::Validation(
+            "invalid persisted permission policy".into(),
+        )),
+    }
 }
 
 const INBOX_PREFIX: &str = "inbox-";
@@ -116,6 +139,8 @@ impl AgentMessageStore {
             state: AgentMessageState::from_db(&state),
             reply_to_message_id: row.try_get("reply_to_message_id")?,
             failure_reason: row.try_get("failure_reason")?,
+            permission_policy: policy_from_db(&row.try_get::<String, _>("permission_policy")?)?,
+            permission_task: row.try_get("permission_task")?,
         })
     }
 
@@ -140,6 +165,11 @@ impl AgentMessageStore {
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         let context = crate::tools::bash::current_tool_execution_context();
+        let permission_policy = context
+            .as_ref()
+            .map(|ctx| ctx.permission_policy)
+            .unwrap_or_default();
+        let permission_task = context.as_ref().and_then(|ctx| ctx.permission_task.clone());
         let queue_key = inbox_queue_key(
             to,
             origin_of_conversation(
@@ -151,8 +181,8 @@ impl AgentMessageStore {
 
         sqlx::query(
             "INSERT INTO agent_messages \
-             (id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason, queue_key) \
-             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL, ?8)",
+             (id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason, queue_key, permission_policy, permission_task) \
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL, ?8, ?9, ?10)",
         )
         .bind(&id)
         .bind(from)
@@ -162,6 +192,8 @@ impl AgentMessageStore {
         .bind(state.as_str())
         .bind(reply_to_message_id)
         .bind(&queue_key)
+        .bind(policy_key(permission_policy))
+        .bind(&permission_task)
         .execute(self.pool.as_ref())
         .await?;
 
@@ -179,12 +211,14 @@ impl AgentMessageStore {
             state,
             reply_to_message_id: reply_to_message_id.map(str::to_owned),
             failure_reason: None,
+            permission_policy,
+            permission_task,
         })
     }
 
     pub async fn get(&self, message_id: &str) -> Result<Option<AgentMessage>> {
         let row = sqlx::query(
-            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason \
+            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason, permission_policy, permission_task \
              FROM agent_messages WHERE id = ?1",
         )
         .bind(message_id)
@@ -197,7 +231,7 @@ impl AgentMessageStore {
     /// Project coordinator jobs use the inbox as transport, not as a team exchange.
     pub(crate) async fn get_exchange(&self, message_id: &str) -> Result<Option<AgentMessage>> {
         let row = sqlx::query(
-            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason \
+            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason, permission_policy, permission_task \
              FROM agent_messages \
              WHERE id = ?1 AND NOT EXISTS (\
                  SELECT 1 FROM project_requests q JOIN runtime_runs r ON r.id = q.run_id \
@@ -211,11 +245,11 @@ impl AgentMessageStore {
 
     pub async fn inbox(&self, agent_name: &str, unread_only: bool) -> Result<Vec<AgentMessage>> {
         let query = if unread_only {
-            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason \
+            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason, permission_policy, permission_task \
              FROM agent_messages WHERE to_agent = ?1 AND read = 0 \
              ORDER BY created_at DESC LIMIT 20"
         } else {
-            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason \
+            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason, permission_policy, permission_task \
              FROM agent_messages WHERE to_agent = ?1 \
              ORDER BY created_at DESC LIMIT 20"
         };
@@ -230,7 +264,7 @@ impl AgentMessageStore {
 
     pub async fn list_all(&self, limit: i64) -> Result<Vec<AgentMessage>> {
         let rows = sqlx::query(
-            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason \
+            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason, permission_policy, permission_task \
              FROM agent_messages ORDER BY created_at DESC LIMIT ?1",
         )
         .bind(limit)
@@ -249,7 +283,7 @@ impl AgentMessageStore {
         since: Option<&str>,
     ) -> Result<Vec<AgentMessage>> {
         let rows = sqlx::query(
-            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason \
+            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason, permission_policy, permission_task \
              FROM agent_messages \
              WHERE (?1 IS NULL OR created_at < ?1 OR (created_at = ?1 AND id < ?2)) \
                AND (?3 IS NULL OR from_agent = ?3 OR to_agent = ?3) \
@@ -274,7 +308,7 @@ impl AgentMessageStore {
     pub(crate) async fn replies(&self, message_id: &str) -> Result<(Vec<AgentMessage>, bool)> {
         const REPLY_LIMIT: i64 = 100;
         let rows = sqlx::query(
-            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason \
+            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason, permission_policy, permission_task \
              FROM agent_messages WHERE reply_to_message_id = ?1 \
                AND NOT EXISTS (SELECT 1 FROM project_requests q JOIN runtime_runs r ON r.id = q.run_id \
                    WHERE q.message_id = agent_messages.id AND r.source = 'project_main') \

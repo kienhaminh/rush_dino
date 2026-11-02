@@ -286,6 +286,11 @@ impl OrchestrationService {
         request: &TaskCommand,
     ) -> Result<Value> {
         caller::may_control(caller, "Tasks")?;
+        if matches!(request.action.as_str(), "start" | "resume") {
+            if let Some(caller) = caller {
+                caller.permission_policy.ensure_supported()?;
+            }
+        }
         if caller.is_some() && matches!(request.action.as_str(), "answer" | "approve") {
             return Err(AppError::Validation(
                 "Only the operator answers Preparation questions or approves a Proposal.".into(),

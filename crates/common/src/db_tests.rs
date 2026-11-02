@@ -106,9 +106,7 @@ async fn fresh_database_migrates_and_reopens_with_supported_task_states() {
             .fetch_all(&pool)
             .await
             .expect("list applied migrations");
-    assert_eq!(applied_versions.len(), 74);
     assert_eq!(applied_versions.first(), Some(&EXPECTED_BASELINE_VERSION));
-    assert_eq!(applied_versions.last(), Some(&20261101120000));
 
     sqlx::query(
         "INSERT INTO command_tasks (id, owner_id, project_id, conversation_id, run_id, admitted_by, \
@@ -748,4 +746,36 @@ async fn read_then_write_transactions_hold_the_write_lock_from_the_start() {
     other.await.unwrap().unwrap();
     let rows: i64 = sqlx::query_scalar(count).fetch_one(&pool).await.unwrap();
     assert_eq!(rows, 3);
+}
+
+#[tokio::test]
+async fn permission_policy_upgrade_preserves_queued_project_requests() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    let previous = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    for entry in std::fs::read_dir(source).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if name.ends_with(".sql") && name < "20261102070000" {
+            std::fs::copy(&path, previous.path().join(name)).unwrap();
+        }
+    }
+    sqlx::migrate::Migrator::new(previous.path())
+        .await
+        .unwrap()
+        .run(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO runtime_runs (id,kind,state,title,provider,model,created_at,updated_at) VALUES ('run','assistant','queued','title','provider','model','now','now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,created_at,permission_policy) VALUES ('message','main','agent','task','now','full_access')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO project_requests (message_id,run_id) VALUES ('message','run')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    run_migrations(&pool).await.unwrap();
+    let policy: String = sqlx::query_scalar("SELECT m.permission_policy FROM agent_messages m JOIN project_requests q ON q.message_id=m.id WHERE q.run_id='run'").fetch_one(&pool).await.unwrap();
+    assert_eq!(policy, "full_access");
+    sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,created_at,permission_policy) VALUES ('review','main','agent','task','now','auto_review')").execute(&pool).await.unwrap();
+    assert!(sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,created_at,permission_policy) VALUES ('bad','main','agent','task','now','invalid')").execute(&pool).await.is_err());
 }

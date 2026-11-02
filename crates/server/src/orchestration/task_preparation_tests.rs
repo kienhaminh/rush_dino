@@ -377,3 +377,27 @@ async fn cancel_ends_preparation_and_a_failed_call_resumes_with_rex() {
     assert_eq!(cancelled["state"], "cancelled");
     assert_eq!(cancelled["preparation"]["state"], "cancelled");
 }
+
+#[tokio::test]
+async fn unsupported_policy_cannot_start_idea_preparation() {
+    let (_home, service, owner) = setup().await;
+    let caller = rushdino_agent::caller::Caller {
+        actor: "main".into(),
+        permission_policy: rushdino_agent::caller::PermissionPolicy::FullAccess,
+        ..Default::default()
+    };
+    let error = service
+        .create_task_idea(
+            &owner,
+            Some(&caller),
+            idea("unsupported", "Prepare release notes"),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("permission policy is not supported"),
+        "{error}"
+    );
+}

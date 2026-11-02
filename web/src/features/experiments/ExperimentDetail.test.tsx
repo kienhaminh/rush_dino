@@ -112,6 +112,10 @@ test("shows each model's trials with status, output and figures", () => {
   expect(text).toContain("Anthropic");
   expect(text).toContain("Run again");
   expect(text).toContain("Default repeats per model");
+  expect(text).toContain(
+    "Completed means a Trial finished running; it does not assess output quality.",
+  );
+  expect(text).not.toContain("multiple Epochs");
   expect(text).not.toContain("Stop trials");
 });
 
@@ -130,4 +134,84 @@ test("an archived experiment can no longer run or change", () => {
   expect(text).not.toContain("Run again");
   expect(text).not.toContain("Add model");
   expect(text).not.toContain("Default repeats per model");
+});
+
+test("separates mixed Epoch figures and labels the pooled mean", () => {
+  const data = results({});
+  const input = data.inputs[0];
+  const group = input.models[0];
+  const spread = (mean: number) => ({
+    n: 1,
+    mean,
+    min: mean,
+    max: mean,
+    stddev: 0,
+  });
+  data.mixedEpochs = true;
+  input.mixedEpochs = true;
+  group.mixedEpochs = true;
+  group.statusCounts = { completed: 2 };
+  group.trials = [
+    trial({ figures: { costMicroUsd: 10_000 } }),
+    trial({
+      id: "t3",
+      epochId: "ep2",
+      repeatIndex: 1,
+      figures: { costMicroUsd: 30_000 },
+    }),
+  ];
+  group.spread = { costMicroUsd: { ...spread(20_000), n: 2 } };
+  group.epochCohorts = [
+    {
+      epochId: "ep1",
+      trials: 1,
+      statusCounts: { completed: 1 },
+      figures: { costMicroUsd: 10_000 },
+      spread: { costMicroUsd: spread(10_000) },
+    },
+    {
+      epochId: "ep2",
+      trials: 1,
+      statusCounts: { completed: 1 },
+      figures: { costMicroUsd: 30_000 },
+      spread: { costMicroUsd: spread(30_000) },
+    },
+  ];
+
+  const text = render(experiment(), data).replace(/\s+/g, " ");
+  expect(text).toContain("These results include multiple Epochs.");
+  expect(text).toContain("This input was run with multiple Epochs;");
+  expect(text).toContain("compare Trials within the same Epoch.");
+  expect(text).toContain("All Epochs · 2 of 2 completed · mean $0.02");
+  expect(text).toMatch(/Epoch [a-z0-9]+ · 1 of 1 completed · mean \$0\.01/);
+  expect(text).toMatch(/Epoch [a-z0-9]+ · 1 of 1 completed · mean \$0\.03/);
+});
+
+test("keeps an Epoch label stable when another Epoch is added", () => {
+  const data = results({});
+  const before = render(experiment(), data).replace(/\s+/g, " ");
+  data.inputs[0].models[1].trials[0].epochId = "aaa";
+  const after = render(experiment(), data).replace(/\s+/g, " ");
+
+  const label = before.match(/Epoch ([a-z0-9]+) /)?.[1];
+  expect(label).toBeDefined();
+  expect(after).toContain(`Epoch ${label}`);
+  expect(after).not.toContain("Epoch ep1");
+});
+
+test("disambiguates colliding Epoch fingerprints", () => {
+  const data = results({});
+  const first = "epoch_0000000000000000000000000000789b";
+  const second = "epoch_000000000000000000000000000489c8";
+  data.inputs[0].models[0].trials[0].epochId = first;
+  data.inputs[0].models[1].trials[0].epochId = second;
+  const text = render(experiment(), data).replace(/\s+/g, " ");
+  const labels = [...text.matchAll(/Epoch ([a-z0-9-]+) /g)].map(
+    (match) => match[1],
+  );
+  expect(labels).toHaveLength(2);
+  expect(labels.every((label) => label.startsWith("19e8v3-"))).toBe(true);
+  expect(labels[0]).not.toBe(labels[1]);
+  expect(text).not.toContain(first);
+  expect(text).not.toContain(second);
 });

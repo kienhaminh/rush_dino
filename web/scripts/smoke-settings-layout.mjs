@@ -9,7 +9,7 @@ export async function smokeSettingsLayout({
   screenshot,
   pass,
 }) {
-  await send("Page.navigate", { url: base + "/#/settings" });
+  await send("Page.navigate", { url: base + "/settings" });
   await wait(
     `!!document.querySelector('input[name="failureLimit"]')`,
     "general settings loaded",
@@ -52,14 +52,14 @@ export async function smokeSettingsLayout({
   );
   await screenshot("settings-general-desktop");
   await evaluate(
-    `document.querySelector('a[href="#/settings?section=providers"]').click()`,
+    `document.querySelector('a[href="/settings?section=providers"]').click()`,
   );
   await wait(
     `!!document.querySelector('[aria-label="Provider settings"]')`,
     "providers loaded",
   );
   await screenshot("settings-providers-desktop");
-  await evaluate(`document.querySelector('a[href="#/settings"]').click()`);
+  await evaluate(`document.querySelector('a[href="/settings"]').click()`);
   await wait(
     `!!document.querySelector('input[name="failureLimit"]')`,
     "general restored",
@@ -67,7 +67,7 @@ export async function smokeSettingsLayout({
   pass(
     "Original Settings navigation, grouped content, routing work on desktop",
   );
-  await evaluate(`location.hash='/settings?section=metrics'`);
+  await evaluate(`history.pushState(null, "", '/settings?section=metrics'); window.dispatchEvent(new PopStateEvent("popstate"))`);
   await wait(
     `!!document.querySelector('.metrics-bar [role="tab"]')`,
     "Metrics toolbar loaded",
@@ -129,7 +129,7 @@ export async function smokeSettingsLayout({
   );
   await click("Overview");
 
-  await evaluate(`location.hash='/settings'`);
+  await evaluate(`history.pushState(null, "", '/settings'); window.dispatchEvent(new PopStateEvent("popstate"))`);
   await wait(
     `!!document.querySelector('input[name="failureLimit"]')`,
     "General restored before mobile checks",
@@ -148,11 +148,11 @@ export async function smokeSettingsLayout({
     `document.querySelector('[data-slot="sidebar-trigger"]').click()`,
   );
   await wait(
-    `!!document.querySelector('[data-mobile="true"] a[href="#/settings?section=providers"]')`,
+    `!!document.querySelector('[data-mobile="true"] a[href="/settings?section=providers"]')`,
     "mobile navigation open",
   );
   await evaluate(
-    `document.querySelector('[data-mobile="true"] a[href="#/settings?section=providers"]').click()`,
+    `document.querySelector('[data-mobile="true"] a[href="/settings?section=providers"]').click()`,
   );
   await wait(
     `!!document.querySelector('[role="region"][aria-label="Provider settings"]') && !document.querySelector('[role="dialog"]')`,
@@ -163,7 +163,7 @@ export async function smokeSettingsLayout({
     "mobile no horizontal overflow",
   );
   await screenshot("settings-providers-mobile");
-  await send("Page.navigate", { url: base + "/#/settings" });
+  await send("Page.navigate", { url: base + "/settings" });
   await wait(
     `!!document.querySelector('input[name="failureLimit"]')`,
     "mobile general loaded",
@@ -187,7 +187,7 @@ export async function smokeSettingsLayout({
     "mobile general no horizontal overflow",
   );
   await screenshot("settings-general-mobile");
-  await evaluate(`location.hash='/settings?section=metrics'`);
+  await evaluate(`history.pushState(null, "", '/settings?section=metrics'); window.dispatchEvent(new PopStateEvent("popstate"))`);
   await wait(
     `!!document.querySelector('.metrics-bar [role="tab"]')`,
     "Mobile Metrics toolbar loaded",

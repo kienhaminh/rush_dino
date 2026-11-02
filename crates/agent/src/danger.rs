@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     agent_progress::humanize_agent_name,
+    approval_review::{ReviewInput, ReviewOutcome, Reviewer},
     system_broker::{
         InputFieldOption, InputFieldSpec, InputFieldType, InputRequest, InputRequestKind,
         InputRequestPayload, InputRequestSpec, InputRequestStatus, SharedSystemBroker,
@@ -72,6 +73,14 @@ pub struct Guard {
     /// Whether shell commands run in the fence (ADR 0018); without it each one waits for the user
     /// unless it is plainly read-only and reads no file contents.
     sandbox: bool,
+    reviewer: Option<Arc<Reviewer>>,
+}
+
+/// Authorization selected by trusted run admission, with the original task snapshot when available.
+pub enum GuardPolicy<'a> {
+    Standard,
+    AutoReview { task: Option<&'a str> },
+    FullAccess,
 }
 
 impl Guard {
@@ -84,11 +93,23 @@ impl Guard {
         home: PathBuf,
         sandbox: bool,
     ) -> Arc<Self> {
+        Self::new_with_reviewer(broker, jev, secrets, home, sandbox, None)
+    }
+
+    pub fn new_with_reviewer(
+        broker: SharedSystemBroker,
+        jev: Option<Arc<JevClient>>,
+        secrets: Vec<String>,
+        home: PathBuf,
+        sandbox: bool,
+        reviewer: Option<Arc<Reviewer>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             broker,
             jev: jev.map(|client| (client, ExcerptRedactor::new(secrets, JEV_EXCERPT_BYTES))),
             home,
             sandbox,
+            reviewer,
         })
     }
 
@@ -131,6 +152,47 @@ impl Guard {
         command: &str,
         workspace: Option<&Path>,
     ) -> Result<()> {
+        self.authorize_with_policy(GuardPolicy::Standard, agent, chat, command, workspace)
+            .await
+    }
+
+    pub async fn authorize_with_policy(
+        &self,
+        policy: GuardPolicy<'_>,
+        agent: &str,
+        chat: Option<&Chat>,
+        command: &str,
+        workspace: Option<&Path>,
+    ) -> Result<()> {
+        self.authorize_launch(policy, agent, chat, command, workspace, workspace, None)
+            .await
+    }
+
+    /// Authorize the resolved launch, including its effective write scope.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn authorize_launch(
+        &self,
+        policy: GuardPolicy<'_>,
+        agent: &str,
+        chat: Option<&Chat>,
+        command: &str,
+        workspace: Option<&Path>,
+        cwd: Option<&Path>,
+        fence: Option<&crate::seatbelt::Fence>,
+    ) -> Result<()> {
+        let task = match policy {
+            GuardPolicy::Standard => None,
+            GuardPolicy::FullAccess => return Ok(()),
+            GuardPolicy::AutoReview { task } => {
+                let task = task.filter(|task| !task.trim().is_empty());
+                if task.is_none() || self.reviewer.is_none() {
+                    return Err(AppError::Validation(
+                        "automatic approval review is unavailable".into(),
+                    ));
+                }
+                task
+            }
+        };
         let flagged = dangerous(command);
         // The server judges the command a background process runs when it starts (ADR 0060).
         let quick = if self.sandbox {
@@ -142,7 +204,7 @@ impl Guard {
             return Ok(());
         }
         let reason = if self.sandbox {
-            match self.jev_risk(command, flagged, workspace).await {
+            match self.jev_risk(command, flagged, cwd.or(workspace)).await {
                 Some(risk) if risk >= bar(flagged) => Some(flagged.unwrap_or(JEV_REASON)),
                 Some(_) => None,
                 None => flagged,
@@ -153,6 +215,38 @@ impl Guard {
         let Some(reason) = reason else {
             return Ok(());
         };
+        if let Some(task) = task {
+            let cwd = cwd
+                .or(workspace)
+                .or(Some(&self.home))
+                .and_then(Path::to_str)
+                .ok_or_else(|| {
+                    AppError::Validation("automatic approval review is unavailable".into())
+                })?;
+            let workspace = workspace.unwrap_or(&self.home).to_str().ok_or_else(|| {
+                AppError::Validation("automatic approval review is unavailable".into())
+            })?;
+            let reviewer = self.reviewer.as_ref().expect("reviewer checked above");
+            let scope = match fence {
+                Some(fence) => {
+                    let writable: Option<Vec<_>> =
+                        fence.writable.iter().map(|path| path.to_str()).collect();
+                    let protected: Option<Vec<_>> =
+                        fence.protected.iter().map(|path| path.to_str()).collect();
+                    format!("Writes allowed: {}; protected from reads and writes: {}; reads elsewhere and network allowed", writable.ok_or_else(|| AppError::Validation("automatic approval review is unavailable".into()))?.join(", "), protected.ok_or_else(|| AppError::Validation("automatic approval review is unavailable".into()))?.join(", "))
+                }
+                None => "Unconfined: filesystem reads and writes and network allowed".to_owned(),
+            };
+            return match reviewer.review(&ReviewInput { task, command, workspace, cwd, scope: &scope, reason }).await {
+                ReviewOutcome::Allow { .. } => Ok(()),
+                ReviewOutcome::Deny { .. } => Err(AppError::Refused {
+                    kind: RefusalKind::Invalid,
+                    code: REVIEW_REJECTED,
+                    message: "The independent reviewer did not allow this command. It did not run; do not retry it another way.".into(),
+                }),
+                ReviewOutcome::Unavailable => Err(AppError::Validation("automatic approval review is unavailable".into())),
+            };
+        }
         let Some(chat) = chat else {
             return Err(AppError::Agent(format!(
                 "This command {reason} and needs the user's OK, but there is no chat to ask in."
@@ -226,3 +320,8 @@ impl Guard {
 
 /// The refusal code of a command the user did not allow.
 pub const APPROVAL_REJECTED: &str = "approval_rejected";
+pub const REVIEW_REJECTED: &str = "review_rejected";
+
+#[cfg(test)]
+#[path = "danger_tests.rs"]
+mod tests;

@@ -1,5 +1,5 @@
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Weak},
 };
 
@@ -110,6 +110,133 @@ pub struct DelegateToAgentTool {
     pub session_hook: Option<Arc<dyn crate::session_hook::ToolSessionHook>>,
 }
 
+/// Select only a Git root already within the caller's trusted Project or workspace.
+async fn delegation_repository(
+    pool: &sqlx::SqlitePool,
+    project: Option<&str>,
+    parent: &ToolExecutionContext,
+    requested: Option<&str>,
+) -> Result<Option<PathBuf>> {
+    let mut candidates: Vec<String> = if let Some(project) = project {
+        sqlx::query_scalar(
+            "SELECT path FROM project_folders WHERE project_id=? ORDER BY created_at",
+        )
+        .bind(project)
+        .fetch_all(pool)
+        .await?
+    } else if requested.is_some()
+        && parent.turn == crate::caller::Turn::Main
+        && parent.delegation_depth == 0
+    {
+        sqlx::query_scalar("SELECT DISTINCT path FROM project_folders ORDER BY path")
+            .fetch_all(pool)
+            .await?
+    } else {
+        Vec::new()
+    };
+    if let Some(workspace) = parent.workspace_override.as_ref() {
+        candidates.push(workspace.to_string_lossy().into_owned());
+    }
+    // A global Main turn needs to identify the linked repository explicitly.
+    if project.is_none() && requested.is_none() && parent.workspace_override.is_none() {
+        return Ok(None);
+    }
+    let requested = requested.map(str::to_owned);
+    crate::workspace_fork::blocking(move || {
+        let mut roots = Vec::new();
+        for candidate in candidates {
+            let path = PathBuf::from(candidate);
+            if !path.is_dir() || !crate::delegation_worktrees::eligible(&path)? {
+                continue;
+            }
+            let canonical = path.canonicalize()?;
+            if !roots.contains(&canonical) {
+                roots.push(canonical);
+            }
+        }
+        if let Some(requested) = requested {
+            let path = Path::new(&requested).canonicalize().map_err(|error| {
+                AppError::Validation(format!("repository is unavailable: {error}"))
+            })?;
+            return if roots.contains(&path) {
+                Ok(Some(path))
+            } else {
+                Err(AppError::Validation(
+                    "repository must be a linked Project Git root or the caller's Git workspace"
+                        .into(),
+                ))
+            };
+        }
+        match roots.as_slice() {
+            [] => Ok(None),
+            [root] => Ok(Some(root.clone())),
+            _ => Err(AppError::Validation(format!(
+                "This Project has multiple Git repositories; choose one with the repository argument: {}",
+                roots.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ")
+            ))),
+        }
+    })
+    .await
+}
+
+fn worktree_limit(repo: &Path) -> Result<Option<usize>> {
+    let path = repo.join(".rushdino/delegation-worktrees.toml");
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let value: toml::Value = toml::from_str(&text).map_err(|error| {
+        AppError::Validation(format!("invalid delegation worktree policy: {error}"))
+    })?;
+    let limit = value
+        .get("max_linked_worktrees")
+        .and_then(toml::Value::as_integer)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or_else(|| {
+            AppError::Validation("max_linked_worktrees must be a non-negative integer".into())
+        })?;
+    Ok(Some(limit))
+}
+
+fn retain_worktree_error(
+    error: AppError,
+    worktree: Option<&crate::delegation_worktrees::DelegationWorktree>,
+) -> AppError {
+    let Some(worktree) = worktree else {
+        return error;
+    };
+    let suffix = format!(
+        "; worktree retained at {} on branch {}",
+        worktree.path.display(),
+        worktree.branch
+    );
+    match error {
+        AppError::Refused {
+            kind,
+            code,
+            message,
+        } => AppError::Refused {
+            kind,
+            code,
+            message: format!("{message}{suffix}"),
+        },
+        AppError::Halted(reason, message) => AppError::Halted(reason, format!("{message}{suffix}")),
+        AppError::ProviderFailed(mut failure) => {
+            failure.message.push_str(&suffix);
+            AppError::ProviderFailed(failure)
+        }
+        AppError::Validation(message) => AppError::Validation(format!("{message}{suffix}")),
+        AppError::Conflict(message) => AppError::Conflict(format!("{message}{suffix}")),
+        AppError::Provider(message) => AppError::Provider(format!("{message}{suffix}")),
+        AppError::Agent(message) => AppError::Agent(format!("{message}{suffix}")),
+        other => {
+            tracing::error!(error = %other, "delegated work failed");
+            AppError::Agent(format!("delegated work failed{suffix}"))
+        }
+    }
+}
+
 #[async_trait]
 impl Tool for DelegateToAgentTool {
     fn name(&self) -> &str {
@@ -123,7 +250,8 @@ impl Tool for DelegateToAgentTool {
 
     fn description(&self) -> &str {
         "Delegate the current task to a specialist agent. \
-         See the Available Agents list in your system prompt."
+         See the Available Agents list in your system prompt. For repository work, \
+         name a linked Git root with `repository` when the intended repository is not unambiguous."
     }
 
     fn parameters(&self) -> Value {
@@ -137,6 +265,10 @@ impl Tool for DelegateToAgentTool {
                 "task": {
                     "type": "string",
                     "description": "The task description to pass to the target agent"
+                },
+                "repository": {
+                    "type": "string",
+                    "description": "Optional linked Project Git root for the agent's separate worktree"
                 }
             },
             "required": ["agent_name", "task"]
@@ -152,6 +284,17 @@ impl Tool for DelegateToAgentTool {
             .get("task")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("task is required".to_owned()))?;
+        let requested_repository = args
+            .get("repository")
+            .map(|value| {
+                value
+                    .as_str()
+                    .filter(|path| !path.trim().is_empty())
+                    .ok_or_else(|| {
+                        AppError::Validation("repository must be a non-empty path".into())
+                    })
+            })
+            .transpose()?;
 
         // Read the task-local context once; used both for the depth guard and
         // to propagate session IDs into the child context.
@@ -162,6 +305,8 @@ impl Tool for DelegateToAgentTool {
             run_id: None,
             delegation_depth: 0,
             turn: crate::caller::Turn::Agent,
+            permission_policy: crate::caller::PermissionPolicy::default(),
+            permission_task: None,
             workspace_override: None,
             root_run_id: None,
             root_chat: None,
@@ -364,6 +509,26 @@ impl Tool for DelegateToAgentTool {
         }
 
         let child_run_id = Uuid::new_v4().to_string();
+        let repository = delegation_repository(
+            &self.conversation.pool(),
+            project.as_deref(),
+            &parent_ctx,
+            requested_repository,
+        )
+        .await?;
+        let worktree = if let Some(repo) = &repository {
+            let repo = repo.clone();
+            let assignment = child_run_id.clone();
+            Some(
+                crate::workspace_fork::blocking(move || {
+                    let limit = worktree_limit(&repo)?;
+                    crate::delegation_worktrees::create(&repo, &assignment, limit)
+                })
+                .await?,
+            )
+        } else {
+            None
+        };
         if let Some(hook) = &self.session_hook {
             let child_title = format!("{agent_name}: {}", title_from(task));
             let _ = hook
@@ -378,151 +543,187 @@ impl Tool for DelegateToAgentTool {
                 })
                 .await;
         }
-        if project.is_some() && epoch.agent_prompt(agent_name).is_none() {
-            let mut snapshot = epoch.snapshot.clone();
-            snapshot.agents.push(crate::epoch::EpochAgent {
-                name: template.name.clone(),
-                system_prompt: template.system_prompt.clone(),
-                tools: Some(parse_tool_list(&template.tools)),
+        let setup = async {
+            if project.is_some() && epoch.agent_prompt(agent_name).is_none() {
+                let mut snapshot = epoch.snapshot.clone();
+                snapshot.agents.push(crate::epoch::EpochAgent {
+                    name: template.name.clone(),
+                    system_prompt: template.system_prompt.clone(),
+                    tools: Some(parse_tool_list(&template.tools)),
+                });
+                snapshot.agents.sort_by(|a, b| a.name.cmp(&b.name));
+                epoch = self
+                    .epochs
+                    .rebind_conversation(&conv_id_str, variant, snapshot)
+                    .await?;
+            }
+
+            // --- Per-agent tool scoping ---
+            // Parse the template's `tools` field and create a filtered SessionToolContext.
+            let allowed = parse_tool_list(&template.tools);
+            let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
+            let scoped_ctx = Arc::new(if project.is_some() {
+                session_ctx.for_project_specialist(&refs)
+            } else {
+                session_ctx.for_teammate(&refs)
             });
-            snapshot.agents.sort_by(|a, b| a.name.cmp(&b.name));
-            epoch = self
-                .epochs
-                .rebind_conversation(&conv_id_str, variant, snapshot)
+
+            // --- Per-agent model override ---
+            let provider =
+                crate::model_choice::current_provider().unwrap_or_else(|| self.provider.clone());
+            let child_config = match crate::model_choice::model_override(&template, &provider) {
+                Some(model) => AgentConfig {
+                    model_override: Some(model),
+                    ..self.config.clone()
+                },
+                None => self.config.clone(),
+            };
+
+            // --- Per-agent workspace isolation ---
+            let agent_workspace = if let Some(worktree) = &worktree {
+                worktree.path.clone()
+            } else { match project.as_deref() {
+                Some(project_id) => self
+                    .home_dir
+                    .join("agents")
+                    .join(agent_name)
+                    .join("projects")
+                    .join(project_id)
+                    .join("workspace"),
+                None => self
+                    .home_dir
+                    .join("agents")
+                    .join(agent_name)
+                    .join("workspace"),
+            }};
+            std::fs::create_dir_all(&agent_workspace)
+                .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
+
+            let tool_names: Vec<String> = scoped_ctx
+                .active_definitions()
+                .iter()
+                .map(|d| d.name.clone())
+                .collect();
+            let pins = crate::pinned_instructions::PinnedInstructions::new(
+                self.conversation.pool().clone(),
+                self.config.pinned_instructions_max_chars,
+            )
+            .brief(project.as_deref())
+            .await;
+            let mut messages = crate::agent_run_prompt::agent_run_messages(
+                epoch.require_agent_prompt(agent_name)?,
+                &agent_workspace,
+                &tool_names,
+                &[
+                    (
+                        "Your Task History",
+                        self.task_memory.load_task_log(&conv_id_str),
+                    ),
+                    ("Parent Context", parent_ctx.parent_context.clone()),
+                    (
+                        "Project context",
+                        project
+                            .as_ref()
+                            .map(|_| epoch.snapshot.layers.project_context.clone()),
+                    ),
+                    (crate::pinned_instructions::TITLE, pins),
+                ],
+            );
+            if let Some(worktree) = &worktree {
+                if let Some(system) = messages.iter_mut().find(|message| message.role == Role::System) {
+                    let instruction = format!(
+                        "## Assigned Git worktree\nYour workspace is the separate worktree `{}` on branch `{}`. Make the requested repository changes there, not in the original linked checkout. The runtime will commit your assignment changes on this branch after the delegation finishes; do not commit the original checkout or unrelated pre-existing changes. Report any incomplete work and check failures honestly.",
+                        worktree.path.display(), worktree.branch
+                    );
+                    if let Some(layers) = system.system_layers.as_mut() {
+                        layers.push(instruction);
+                        system.content = layers.join("\n\n");
+                    } else {
+                        system.content.push_str("\n\n");
+                        system.content.push_str(&instruction);
+                    }
+                }
+            }
+
+            let child_parent_context = Some(format!(
+                "Delegated by parent agent. Task: {}",
+                if task.len() > 500 { &task[..500] } else { task }
+            ));
+
+            // Keep global agent sessions stable and isolate each Project assignment by session.
+            self.epochs
+                .bind_conversation(&conv_id_str, &epoch.id, variant)
                 .await?;
-        }
 
-        // --- Per-agent tool scoping ---
-        // Parse the template's `tools` field and create a filtered SessionToolContext.
-        let allowed = parse_tool_list(&template.tools);
-        let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
-        let scoped_ctx = Arc::new(if project.is_some() {
-            session_ctx.for_project_specialist(&refs)
-        } else {
-            session_ctx.for_teammate(&refs)
-        });
+            messages.push(Message::new(
+                Uuid::new_v4().to_string(),
+                Role::User,
+                task.to_owned(),
+            ));
+            // Persist the opening messages before the loop so they are visible
+            // even if the react loop errors out.
+            let mut persisted = std::collections::HashSet::new();
+            for message in messages.iter().filter(|m| m.is_ephemeral != Some(true)) {
+                self.conversation
+                    .save_message(&conv_id_str, message)
+                    .await?;
+                persisted.insert(message.id.clone());
+            }
 
-        // --- Per-agent model override ---
-        let provider =
-            crate::model_choice::current_provider().unwrap_or_else(|| self.provider.clone());
-        let child_config = match crate::model_choice::model_override(&template, &provider) {
-            Some(model) => AgentConfig {
-                model_override: Some(model),
-                ..self.config.clone()
-            },
-            None => self.config.clone(),
-        };
+            // Build the child context: isolated conversation, workspace, incremented depth.
+            // Use the sub-agent's own conv_id as its session_id so that tool calls
+            // (sandbox approvals, usage metrics) are attributed to the sub-agent's
+            // session rather than leaking into the main session.
+            // Propagate ws_event_tx so nested delegations also stream events.
+            let parent_ws_tx = parent_ctx.ws_event_tx.clone();
+            let child_ctx = ToolExecutionContext {
+                actor_id: agent_name.to_owned(),
+                session_id: if project.is_some() {
+                    parent_ctx.session_id.clone()
+                } else {
+                    Some(conv_id_str.clone())
+                },
+                conversation_id: if project.is_some() {
+                    parent_ctx.conversation_id.clone()
+                } else {
+                    Some(conv_id_str.clone())
+                },
+                run_id: if project.is_some() {
+                    parent_ctx.run_id.clone()
+                } else {
+                    Some(child_run_id.clone())
+                },
+                delegation_depth: current_depth + 1,
+                turn: crate::caller::Turn::Agent,
+                permission_policy: parent_ctx.permission_policy,
+                permission_task: parent_ctx.permission_task.clone(),
+                workspace_override: Some(agent_workspace),
+                root_run_id: parent_ctx.run_id.clone().or(parent_ctx.root_run_id.clone()),
+                root_chat: parent_ctx.root_chat.clone().or_else(|| {
+                    Some(RootChat {
+                        session_id: parent_ctx.session_id.clone(),
+                        conversation_id: parent_ctx.conversation_id.clone()?,
+                    })
+                }),
+                parent_context: child_parent_context,
+                ws_event_tx: parent_ws_tx.clone(),
+            };
 
-        // --- Per-agent workspace isolation ---
-        let agent_workspace = match project.as_deref() {
-            Some(project_id) => self
-                .home_dir
-                .join("agents")
-                .join(agent_name)
-                .join("projects")
-                .join(project_id)
-                .join("workspace"),
-            None => self
-                .home_dir
-                .join("agents")
-                .join(agent_name)
-                .join("workspace"),
-        };
-        std::fs::create_dir_all(&agent_workspace)
-            .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
-
-        let tool_names: Vec<String> = scoped_ctx
-            .active_definitions()
-            .iter()
-            .map(|d| d.name.clone())
-            .collect();
-        let pins = crate::pinned_instructions::PinnedInstructions::new(
-            self.conversation.pool().clone(),
-            self.config.pinned_instructions_max_chars,
-        )
-        .brief(project.as_deref())
-        .await;
-        let mut messages = crate::agent_run_prompt::agent_run_messages(
-            epoch.require_agent_prompt(agent_name)?,
-            &agent_workspace,
-            &tool_names,
-            &[
-                (
-                    "Your Task History",
-                    self.task_memory.load_task_log(&conv_id_str),
-                ),
-                ("Parent Context", parent_ctx.parent_context.clone()),
-                (
-                    "Project context",
-                    project
-                        .as_ref()
-                        .map(|_| epoch.snapshot.layers.project_context.clone()),
-                ),
-                (crate::pinned_instructions::TITLE, pins),
-            ],
-        );
-
-        let child_parent_context = Some(format!(
-            "Delegated by parent agent. Task: {}",
-            if task.len() > 500 { &task[..500] } else { task }
-        ));
-
-        // Keep global agent sessions stable and isolate each Project assignment by session.
-        self.epochs
-            .bind_conversation(&conv_id_str, &epoch.id, variant)
-            .await?;
-
-        messages.push(Message::new(
-            Uuid::new_v4().to_string(),
-            Role::User,
-            task.to_owned(),
-        ));
-        // Persist the opening messages before the loop so they are visible
-        // even if the react loop errors out.
-        let mut persisted = std::collections::HashSet::new();
-        for message in messages.iter().filter(|m| m.is_ephemeral != Some(true)) {
-            self.conversation
-                .save_message(&conv_id_str, message)
-                .await?;
-            persisted.insert(message.id.clone());
-        }
-
-        // Build the child context: isolated conversation, workspace, incremented depth.
-        // Use the sub-agent's own conv_id as its session_id so that tool calls
-        // (sandbox approvals, usage metrics) are attributed to the sub-agent's
-        // session rather than leaking into the main session.
-        // Propagate ws_event_tx so nested delegations also stream events.
-        let parent_ws_tx = parent_ctx.ws_event_tx.clone();
-        let child_ctx = ToolExecutionContext {
-            actor_id: agent_name.to_owned(),
-            session_id: if project.is_some() {
-                parent_ctx.session_id.clone()
-            } else {
-                Some(conv_id_str.clone())
-            },
-            conversation_id: if project.is_some() {
-                parent_ctx.conversation_id.clone()
-            } else {
-                Some(conv_id_str.clone())
-            },
-            run_id: if project.is_some() {
-                parent_ctx.run_id.clone()
-            } else {
-                Some(child_run_id.clone())
-            },
-            delegation_depth: current_depth + 1,
-            turn: crate::caller::Turn::Agent,
-            workspace_override: Some(agent_workspace),
-            root_run_id: parent_ctx.run_id.clone().or(parent_ctx.root_run_id.clone()),
-            root_chat: parent_ctx.root_chat.clone().or_else(|| {
-                Some(RootChat {
-                    session_id: parent_ctx.session_id.clone(),
-                    conversation_id: parent_ctx.conversation_id.clone()?,
-                })
-            }),
-            parent_context: child_parent_context,
-            ws_event_tx: parent_ws_tx.clone(),
-        };
+            Ok::<_, AppError>((scoped_ctx, provider, child_config, messages, persisted, child_ctx, parent_ws_tx))
+        }.await;
+        let (scoped_ctx, provider, child_config, messages, persisted, child_ctx, parent_ws_tx) =
+            match setup {
+                Ok(setup) => setup,
+                Err(error) => {
+                    let error = retain_worktree_error(error, worktree.as_ref());
+                    if let Some(hook) = &self.session_hook {
+                        let _ = hook
+                            .on_child_run_completed(&child_run_id, None, Some(&error.to_string()))
+                            .await;
+                    }
+                    return Err(error);
+                }
+            };
 
         // Create a streaming channel for the delegate's react loop. If the
         // parent has a ws_event_tx, spawn a forwarder task that wraps each
@@ -605,23 +806,36 @@ impl Tool for DelegateToAgentTool {
         if let Some(trace) = &trace {
             trace.bind_epoch(&epoch.id);
         }
-        let delegation = crate::safety::guarded::nested_killable(with_tool_execution_context(
-            child_ctx,
-            crate::tracing::purpose::within(
-                crate::tracing::Purpose::Delegation,
-                Box::pin(run_react_loop(
-                    provider.clone(),
-                    registry,
-                    scoped_ctx,
-                    messages,
-                    &child_config,
-                    child_event_tx,
-                    None,
-                    trace.as_ref(),
-                )),
-            ),
-        ));
-        let result = self.safety.kill_switch.guard(delegation).await;
+        let delegation = async {
+            let run = with_tool_execution_context(
+                child_ctx,
+                crate::tracing::purpose::within(
+                    crate::tracing::Purpose::Delegation,
+                    Box::pin(run_react_loop(
+                        provider.clone(),
+                        registry,
+                        scoped_ctx,
+                        messages,
+                        &child_config,
+                        child_event_tx,
+                        None,
+                        trace.as_ref(),
+                    )),
+                ),
+            );
+            if worktree.is_some() {
+                crate::tools::bash::workspace_only(run).await
+            } else {
+                run.await
+            }
+        };
+        let delegation = crate::safety::guarded::nested_killable(delegation);
+        let result = self
+            .safety
+            .kill_switch
+            .guard(delegation)
+            .await
+            .map_err(|error| retain_worktree_error(error, worktree.as_ref()));
         self.safety
             .record_agent_outcome(agent_name, &conv_id_str, &result)
             .await;
@@ -647,6 +861,39 @@ impl Tool for DelegateToAgentTool {
             err => err,
         })?;
 
+        let mut reported = response.content.clone();
+        let mut handoff_error = None;
+        if let (Some(repository), Some(worktree)) = (&repository, &worktree) {
+            let committed = self
+                .safety
+                .kill_switch
+                .admit(|| {
+                    crate::delegation_worktrees::finish(
+                        repository,
+                        &worktree.path,
+                        "chore(agent): complete delegated work",
+                    )
+                })
+                .await;
+            let handoff = match committed {
+                Ok(Some(commit)) => format!(
+                    "Worktree: {}\nBranch: {}\nCommit: {}\nOnly assignment changes were committed; pre-existing uncommitted changes remain outside the commit. Nothing was merged into the original checkout.",
+                    worktree.path.display(), worktree.branch, commit
+                ),
+                Ok(None) => format!(
+                    "Worktree: {}\nBranch: {}\nNo assignment changes to commit. The worktree is retained.",
+                    worktree.path.display(), worktree.branch
+                ),
+                Err(error) => {
+                    let reason = format!("Commit was not completed: {error}");
+                    handoff_error = Some(reason.clone());
+                    format!("Worktree: {}\nBranch: {}\n{reason}\nThe worktree is retained for review; nothing was merged into the original checkout.", worktree.path.display(), worktree.branch)
+                }
+            };
+            reported.push_str("\n\n");
+            reported.push_str(&handoff);
+        }
+
         let opening_ids = persisted.into_iter().collect::<Vec<_>>();
         let complete_res = self
             .conversation
@@ -661,7 +908,8 @@ impl Tool for DelegateToAgentTool {
             )
             .await;
 
-        if let Err(error) = &complete_res {
+        if let Err(error) = complete_res {
+            let error = retain_worktree_error(error, worktree.as_ref());
             if let Some(trace) = &trace {
                 trace.finish_error(Some(&error.to_string()));
             }
@@ -670,12 +918,12 @@ impl Tool for DelegateToAgentTool {
                     .on_child_run_completed(&child_run_id, None, Some(&error.to_string()))
                     .await;
             }
-            return Err(complete_res.unwrap_err());
+            return Err(error);
         }
 
         if let Some(hook) = &self.session_hook {
             let _ = hook
-                .on_child_run_completed(&child_run_id, Some(&response.content), None)
+                .on_child_run_completed(&child_run_id, Some(&reported), handoff_error.as_deref())
                 .await;
         }
         if let Some(trace) = &trace {
@@ -683,10 +931,7 @@ impl Tool for DelegateToAgentTool {
         }
 
         // Persist the task + outcome to the agent's memory log. Best-effort only.
-        if let Err(e) = self
-            .task_memory
-            .append_task(&conv_id_str, task, &response.content)
-        {
+        if let Err(e) = self.task_memory.append_task(&conv_id_str, task, &reported) {
             tracing::warn!(agent = agent_name, error = %e, "failed to write agent task log");
         }
 
@@ -701,7 +946,7 @@ impl Tool for DelegateToAgentTool {
             );
         }
 
-        Ok(response.content)
+        Ok(reported)
     }
 }
 
@@ -836,6 +1081,8 @@ mod tests {
             conversation_id: None,
             delegation_depth: MAX_DELEGATION_DEPTH,
             turn: crate::caller::Turn::Agent,
+            permission_policy: crate::caller::PermissionPolicy::default(),
+            permission_task: None,
             run_id: None,
             workspace_override: None,
             root_run_id: None,

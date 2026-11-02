@@ -38,6 +38,7 @@ pub struct TraceDetailResponse {
     pub trace_id: String,
     pub root: Option<TreeNode>,
     pub spans: Vec<rushdino_agent::tracing::SpanDto>,
+    pub linked_traces: Vec<rushdino_agent::tracing::query::LinkedTraceDto>,
 }
 
 pub async fn list_traces(
@@ -77,10 +78,27 @@ pub async fn get_trace(
     if spans.is_empty() {
         return Err(AppError::NotFound(format!("trace {trace_id} not found")));
     }
+    let linked_traces =
+        rushdino_agent::tracing::query::linked_traces(state.pool().as_ref(), &trace_id).await?;
     let root = build_tree(spans.clone());
     Ok(Json(TraceDetailResponse {
         trace_id,
         root,
         spans,
+        linked_traces,
     }))
+}
+
+pub async fn get_context(
+    State(state): State<AppState>,
+    Path((trace_id, span_id)): Path<(String, String)>,
+) -> Result<Json<Option<rushdino_agent::tracing::request_context::RequestContext>>> {
+    Ok(Json(
+        rushdino_agent::tracing::request_context::get_request_context(
+            state.pool().as_ref(),
+            &trace_id,
+            &span_id,
+        )
+        .await?,
+    ))
 }

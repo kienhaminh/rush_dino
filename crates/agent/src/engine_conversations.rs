@@ -1,4 +1,8 @@
+use std::collections::HashSet;
+
+use rushdino_common::models::{ConversationKind, Role};
 use rushdino_common::{models::Message, Result};
+use rushdino_providers::{catalog::context_budget, Provider};
 
 impl crate::engine::AgentEngine {
     pub async fn list_owned_conversations(
@@ -101,6 +105,138 @@ impl crate::engine::AgentEngine {
             }
         }
         Ok(messages)
+    }
+
+    /// Manually summarize older context while preserving the transcript. Returns `false` when
+    /// there is only the latest exchange or no eligible history to summarize.
+    pub async fn compact_conversation(
+        &self,
+        conversation_id: &str,
+        provider: &Provider,
+        model: &str,
+    ) -> Result<bool> {
+        let conversation = self.conversation.get_conversation(conversation_id).await?;
+        if conversation.kind != ConversationKind::User {
+            return Err(rushdino_common::AppError::Validation(
+                "Only user conversations can be compacted manually.".to_owned(),
+            ));
+        }
+        let context_model = format!("{}/{model}", provider.label());
+        self.runtime
+            .with_idle_conversation_lane(conversation_id, async {
+                let mut messages = self
+                    .conversation
+                    .context_messages_for_compaction(conversation_id, &context_model)
+                    .await?;
+                let persisted_ids: HashSet<String> =
+                    messages.iter().map(|message| message.id.clone()).collect();
+                let mut prefix = Message::new(
+                    uuid::Uuid::new_v4().to_string(),
+                    Role::System,
+                    String::new(),
+                );
+                prefix.is_ephemeral = Some(true);
+                messages.insert(0, prefix);
+
+                let max_tokens = context_budget(model, self.config.max_context_tokens);
+                if !crate::compaction::needs_manual_compaction(
+                    &messages,
+                    max_tokens,
+                    &self.config.compaction,
+                ) {
+                    return Ok(false);
+                }
+                let auth_method = match provider.kind_and_auth().1 {
+                    rushdino_common::config::AuthMethod::ApiKey => "apikey",
+                    rushdino_common::config::AuthMethod::OAuth => "oauth",
+                    rushdino_common::config::AuthMethod::None => "none",
+                };
+                let trace = crate::tracing::TraceContext::new(
+                    self.tracer.clone(),
+                    uuid::Uuid::new_v4().to_string(),
+                    Some(conversation_id.to_owned()),
+                    provider.label(),
+                    model,
+                    auth_method,
+                    Some("Manual conversation compaction"),
+                );
+                let result: Result<bool> = async {
+                    let (compacted, changed) = crate::tracing::scope::within(
+                        Some(&trace),
+                        crate::compaction::compact_messages_manually(
+                            provider,
+                            &messages,
+                            max_tokens,
+                            &self.config.compaction,
+                        ),
+                    )
+                    .await?;
+                    if !changed {
+                        return Ok(false);
+                    }
+
+                    let (summary_index, summary) = compacted
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find_map(|(index, message)| {
+                            (!persisted_ids.contains(&message.id))
+                                .then(|| crate::compaction::summary_of(message).map(|s| (index, s)))
+                                .flatten()
+                        })
+                        .ok_or_else(|| {
+                            rushdino_common::AppError::Agent(
+                                "Manual compaction did not produce a summary exchange.".to_owned(),
+                            )
+                        })?;
+                    let start_message_id = compacted
+                        .iter()
+                        .skip(summary_index + 2)
+                        .find(|message| {
+                            persisted_ids.contains(&message.id)
+                                && message.role != Role::System
+                                && message.is_ephemeral != Some(true)
+                        })
+                        .map(|message| message.id.clone())
+                        .ok_or_else(|| {
+                            rushdino_common::AppError::Agent(
+                                "Manual compaction did not retain a stored conversation message."
+                                    .to_owned(),
+                            )
+                        })?;
+
+                    self.retire_bootstrap();
+                    let fresh = self
+                        .conversation_snapshot(
+                            conversation_id,
+                            crate::epoch::PromptVariant::Operator,
+                        )
+                        .await;
+                    self.conversation
+                        .persist_context_compaction(
+                            conversation_id,
+                            &context_model,
+                            &start_message_id,
+                            summary,
+                            crate::epoch::PromptVariant::Operator,
+                            fresh,
+                        )
+                        .await?;
+                    Ok(true)
+                }
+                .await;
+                match result {
+                    Ok(compacted) => {
+                        trace.finish_ok(None);
+                        Ok(compacted)
+                    }
+                    Err(error) => {
+                        trace.finish_error(Some(&error.to_string()));
+                        Err(error)
+                    }
+                }
+            })
+            .await
     }
 
     /// Ensure the desktop conversation exists.

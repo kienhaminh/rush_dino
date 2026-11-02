@@ -177,21 +177,32 @@ impl ChatResponse {
             if chunk.usage.is_some() {
                 response.usage = chunk.usage;
             }
+            if let Some(reason) = chunk.finish_reason {
+                response.finish_reason = reason;
+            }
             if chunk.done {
                 response.total_ms = chunk.total_ms;
                 response.ttft_ms = chunk.ttft_ms;
-                break;
+                return Ok(response);
             }
         }
-        Ok(response)
+        Err(rushdino_common::AppError::ProviderFailed(
+            rushdino_common::ProviderFailure::stream("stream ended before the response finished"),
+        ))
     }
 }
+
+#[cfg(test)]
+#[path = "types_tests.rs"]
+mod tests;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatChunk {
     pub delta: String,
     pub tool_calls: Vec<ToolCall>,
     pub done: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -213,6 +224,7 @@ impl ChatChunk {
             delta: String::new(),
             tool_calls: Vec::new(),
             done: false,
+            finish_reason: None,
             usage: None,
             thinking_delta: None,
             total_ms: None,

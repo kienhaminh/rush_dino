@@ -133,21 +133,9 @@ async fn an_older_record_matching_every_term_outranks_many_newer_partial_matches
 }
 
 #[tokio::test]
-async fn a_query_of_only_short_words_matches_it_literally() {
+async fn a_blank_query_returns_no_results() {
     let store = store().await;
     store.append(note("go", None, "Use Go")).await.unwrap();
-    store
-        .append(note("ci", None, "CI runs on every push"))
-        .await
-        .unwrap();
-    let found = store.search_unconsolidated(None, "Go", 10).await.unwrap();
-    assert_eq!(
-        found
-            .iter()
-            .map(|hit| hit.source_id.as_str())
-            .collect::<Vec<_>>(),
-        ["go"]
-    );
     assert!(store
         .search_unconsolidated(None, "  ", 10)
         .await

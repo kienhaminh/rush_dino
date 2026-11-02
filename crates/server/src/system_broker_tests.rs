@@ -12,7 +12,7 @@ use std::{
 };
 
 use rushdino_agent::{
-    caller::Caller,
+    caller::{Caller, PermissionPolicy},
     caller_tokens::{CallerTokens, CALLER_TOKEN_ENV},
     ShellExecRequest, SystemBroker,
 };
@@ -45,6 +45,7 @@ fn request(
     timeout_secs: u64,
 ) -> ShellExecRequest {
     ShellExecRequest {
+        workspace_only: false,
         command: command.to_owned(),
         workspace: home.to_path_buf(),
         runtime_home: home.join("runtime"),
@@ -171,5 +172,90 @@ async fn an_operator_command_gets_no_token() {
         .await
         .unwrap();
     assert!(launch.caller_token.is_none() && launch.env.is_empty());
+    assert!(tokens.is_empty());
+}
+
+#[tokio::test]
+async fn full_access_shell_can_read_runtime_state_that_standard_shell_cannot() {
+    if rushdino_agent::seatbelt::shell_fence().is_none() {
+        eprintln!("sandbox unavailable; policy comparison not exercised");
+        return;
+    }
+    eprintln!("testing with {:?}", rushdino_agent::seatbelt::shell_fence());
+    let home = tempfile::tempdir().unwrap();
+    let (broker, _) = broker(home.path()).await;
+    let runtime = home.path().join("runtime");
+    std::fs::create_dir(&runtime).unwrap();
+    std::fs::write(runtime.join("credentials.toml"), "sandbox-policy-test").unwrap();
+    let command = format!("cat {}", runtime.join("credentials.toml").display());
+    let standard = broker
+        .execute_shell(request(home.path(), &command, Some(bronto()), 10))
+        .await
+        .unwrap();
+    assert!(!standard.stdout.contains("sandbox-policy-test"));
+    assert_ne!(standard.exit_status, "exit status: 0");
+
+    let full = Caller {
+        permission_policy: PermissionPolicy::FullAccess,
+        ..bronto()
+    };
+    let output = broker
+        .execute_shell(request(home.path(), &command, Some(full), 10))
+        .await
+        .unwrap();
+    assert!(output.stdout.contains("sandbox-policy-test"), "{output:?}");
+    assert_eq!(output.exit_status, "exit status: 0");
+}
+
+#[tokio::test]
+async fn delegated_shell_cannot_write_outside_its_worktree_in_either_policy() {
+    let home = tempfile::tempdir().unwrap();
+    let (broker, _) = broker(home.path()).await;
+    let workspace = home.path().join("worktree");
+    std::fs::create_dir(&workspace).unwrap();
+    let original = home.path().join("original");
+    std::fs::write(&original, "unchanged").unwrap();
+    for policy in [PermissionPolicy::Standard, PermissionPolicy::FullAccess] {
+        let caller = Caller {
+            permission_policy: policy,
+            ..bronto()
+        };
+        let mut req = request(
+            home.path(),
+            &format!("echo changed > '{}'", original.display()),
+            Some(caller),
+            10,
+        );
+        req.workspace = workspace.clone();
+        req.workspace_only = true;
+        let result = broker.execute_shell(req).await;
+        if rushdino_agent::seatbelt::shell_fence().is_some() {
+            assert_ne!(result.unwrap().exit_status, "exit status: 0");
+        } else {
+            assert!(result.is_err(), "an unavailable fence must fail closed");
+        }
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), "unchanged");
+    }
+}
+
+#[tokio::test]
+async fn caller_token_is_issued_only_when_the_approved_launch_is_activated() {
+    let home = tempfile::tempdir().unwrap();
+    let (broker, tokens) = broker(home.path()).await;
+    let request = request(home.path(), "true", Some(bronto()), 1);
+    let launch = broker.prepare_shell(&request).await.unwrap();
+    assert!(
+        tokens.is_empty(),
+        "preparation must not start the token lifetime"
+    );
+    assert!(launch.caller_token.is_none());
+    let launch = broker.activate_shell(&request, launch).await.unwrap();
+    let token = launch.caller_token.as_ref().unwrap().secret();
+    assert_eq!(tokens.resolve(token), Some(bronto()));
+    assert!(launch
+        .env
+        .iter()
+        .any(|(name, value)| name == CALLER_TOKEN_ENV && value == token));
+    drop(launch);
     assert!(tokens.is_empty());
 }

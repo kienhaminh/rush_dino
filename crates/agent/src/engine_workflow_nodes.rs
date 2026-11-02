@@ -79,7 +79,7 @@ impl crate::AgentEngine {
         crate::runtime_context::add_current_time(&mut request);
         let purpose =
             crate::tracing::purpose::current().unwrap_or(crate::tracing::Purpose::WorkflowNode);
-        let call = crate::tracing::LlmCall::start(&request, purpose);
+        let call = crate::tracing::LlmCall::start(&request, purpose).with_context(&request, trace);
         let response = provider.chat(request).await;
         crate::tracing::hooks::note_llm_call(trace, &call, &response);
         let response = response?;

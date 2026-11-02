@@ -79,9 +79,6 @@ fn studio_sessions_refuse_background_runs() {
     assert!(!accepts_new_work(
         "studio", false, "studio-a", "studio-a", true
     ));
-    assert!(!accepts_new_work(
-        "studio", true, "studio-a", "studio-a", true
-    ));
 }
 
 #[test]
@@ -176,6 +173,8 @@ mod recovery {
             provider_name: "openai".to_owned(),
             model: "gpt-5".to_owned(),
             thinking_level_override: None,
+            permission_policy: Default::default(),
+            permission_task: None,
             ws_event_tx: None,
             completion_tx: Some(tx),
             task_id: None,

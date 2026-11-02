@@ -172,7 +172,7 @@ impl Harness {
         }];
         config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
             profile_id: "delegation-mock".to_owned(),
-            model: "gpt-6-astra".to_owned(),
+            model: "gpt-4.1".to_owned(),
         });
         let mut credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
@@ -426,4 +426,45 @@ async fn delegation_and_inbox_turns_use_the_epoch_agent_prompt() {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("delegation_epochs.json");
     std::fs::write(&path, serde_json::to_string_pretty(&artifact).unwrap())
         .expect("write artifact");
+}
+
+#[tokio::test]
+async fn named_agent_guidance_reaches_only_its_recipient_after_epoch_refresh() {
+    let home = tempfile::tempdir().expect("temp home");
+    let h = Harness::start(home.path()).await;
+    let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    h.api.turn("desktop", "hello").await;
+    sqlx::query("INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES ('test-guidance', 'global', 'guidance', 's', 'a', 'global', 'positive', 'agent:writer', 'When writing, include the frozen guidance marker.', 'active', 'now', 'now')")
+        .execute(&pool).await.unwrap();
+    let before = h
+        .delegate("writer", "task:before")
+        .await
+        .expect("writer before reset");
+    assert!(!system_of(&before).contains("frozen guidance marker"));
+    h.reset("desktop").await;
+    let writer = h
+        .delegate("writer", "task:writer")
+        .await
+        .expect("writer after reset");
+    let researcher = h
+        .delegate("researcher", "task:researcher")
+        .await
+        .expect("researcher after reset");
+    assert!(system_of(&writer).contains("frozen guidance marker"));
+    assert!(!system_of(&researcher).contains("frozen guidance marker"));
+    let inbox = h.send_inbox("check guidance").await;
+    assert!(system_of(&inbox).contains("frozen guidance marker"));
+    sqlx::query("UPDATE derived_records SET status='retired' WHERE id='test-guidance'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let retained = h
+        .delegate("writer", "task:retained")
+        .await
+        .expect("writer before next reset");
+    assert!(system_of(&retained).contains("frozen guidance marker"));
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("named_agent_guidance.json");
+    std::fs::write(path, serde_json::to_string_pretty(&json!({"before": system_of(&before), "writer": system_of(&writer), "researcher": system_of(&researcher), "inbox": system_of(&inbox), "retained": system_of(&retained)})).unwrap()).unwrap();
 }

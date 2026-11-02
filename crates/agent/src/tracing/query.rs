@@ -70,6 +70,39 @@ pub struct TraceRootDto {
     pub span_count: i64,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedTraceDto {
+    pub trace_id: String,
+    pub status: String,
+    pub conversation_id: Option<String>,
+    pub project_id: Option<String>,
+    pub cost_micro_usd: i64,
+}
+
+pub async fn linked_traces(pool: &SqlitePool, trace_id: &str) -> Result<Vec<LinkedTraceDto>> {
+    let rows = sqlx::query(
+        "SELECT r.trace_id, r.status, r.conversation_id, r.project_id, \
+           (SELECT COALESCE(SUM(s.cost_micro_usd), 0) FROM trace_spans s WHERE s.trace_id = r.trace_id) AS cost_micro_usd \
+         FROM trace_spans r WHERE r.parent_span_id IS NULL AND r.trace_id <> ?1 \
+           AND CASE WHEN json_valid(r.attributes_json) THEN json_extract(r.attributes_json, '$.origin_trace_id') END = ?1 \
+         ORDER BY r.started_at ASC, r.span_id ASC",
+    )
+    .bind(trace_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| LinkedTraceDto {
+            trace_id: row.get("trace_id"),
+            status: row.get("status"),
+            conversation_id: row.get("conversation_id"),
+            project_id: row.get("project_id"),
+            cost_micro_usd: row.get("cost_micro_usd"),
+        })
+        .collect())
+}
+
 #[derive(Debug, Default)]
 pub struct TraceListFilter {
     pub status: Option<String>,

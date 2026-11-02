@@ -16,7 +16,10 @@ const HOUR: Duration = Duration::from_secs(3600);
 #[test]
 fn a_token_resolves_to_its_caller_only_while_its_handle_lives() {
     let tokens = CallerTokens::new();
-    let caller = agent("bronto", "desktop", Some("p1"));
+    let caller = Caller {
+        permission_policy: crate::caller::PermissionPolicy::FullAccess,
+        ..agent("bronto", "desktop", Some("p1"))
+    };
     let token = tokens.issue(caller.clone(), HOUR);
     let secret = token.secret().to_owned();
     assert!(
@@ -108,10 +111,10 @@ fn resetting_a_conversation_and_the_kill_switch_revoke_tokens() {
 #[tokio::test]
 async fn engaging_the_kill_switch_revokes_every_token() {
     let tokens = CallerTokens::new();
-    let (engage, engaged) = watch::channel(false);
+    let (engage, engaged) = watch::channel(None);
     tokens.watch_kill_switch(engaged);
     let token = tokens.issue(agent("main", "desktop", None), HOUR);
-    engage.send(true).unwrap();
+    engage.send(Some(Instant::now())).unwrap();
     for _ in 0..100 {
         if tokens.resolve(token.secret()).is_none() {
             return;
@@ -137,4 +140,24 @@ fn redaction_hides_the_token_and_any_token_shaped_text() {
     assert_eq!(redacted.matches(REDACTED).count(), 2, "{redacted}");
     assert_eq!(redact("nothing here"), "nothing here");
     assert!(!format!("{token:?}").contains(token.secret()));
+}
+
+#[tokio::test]
+async fn rapid_engage_and_release_still_revokes_tokens() {
+    let safety = crate::safety::test_safety().await;
+    let events = safety.kill_switch.subscribe_engagements();
+    let tokens = CallerTokens::new();
+    let token = tokens.issue(agent("main", "desktop", None), HOUR);
+    safety.kill_switch.set(true, "test").await.unwrap();
+    safety.kill_switch.set(false, "test").await.unwrap();
+    let later = tokens.issue(agent("main", "desktop", None), HOUR);
+    tokens.watch_kill_switch(events);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while tokens.resolve(token.secret()).is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(tokens.resolve(later.secret()).is_some());
 }

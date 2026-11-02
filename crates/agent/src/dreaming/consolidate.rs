@@ -6,7 +6,7 @@
 //! polarity, condition or scope stay apart with a logged near-collision, every stored
 //! qualifier must survive an edit, and Jev must find the text faithful to its sources. A
 //! failed check drops the operation with its reason in the journal; the records stay as they
-//! were. New and rephrased Guidance must also pass the comprehension test; an item with one
+//! were. New and rewritten Guidance must also pass the comprehension test; an item with one
 //! episode waits for a second before it is tested and proposed. Each batch commits with the checkpoint past it, unless the operation bound cut it
 //! short, in which case the next dream proposes it again and skips the edits already pending.
 use std::{collections::HashMap, sync::Arc};
@@ -53,12 +53,12 @@ const PROPOSE_MAX_TOKENS: u32 = 3_000;
 const PROPOSE_INSTRUCTIONS: &str = "You maintain the assistant's derived Memory and Guidance \
 from Observations. Propose only these operations, as JSON {\"operations\":[...]}: \
 add {kind: memory|guidance, subject, attribute, scope: global|project:<id>|target:<name>, \
-polarity: positive|negative, conditions, target (Guidance only: main, team, skill:<name>, \
-tool:<name>, user_preferences), issue (Guidance only: the recurring problem it addresses, \
+polarity: positive|negative, conditions, target (Guidance only: main for global claims, \
+project for Project claims), issue (Guidance only: the recurring problem it addresses, \
 in a few words), text, qualifiers: [conditions, negations, scopes, dates and \
 entities the text must keep], evidence: [o labels], near_miss (Guidance only: the q label of a recent request where its \
 condition does not hold)}; merge {records: [r labels], text, \
-evidence}; split {record, parts: [{text, qualifiers}], evidence}; rephrase {record, text, evidence, \
+evidence, near_miss}; split {record, parts: [{text, qualifiers, near_miss}], evidence}; rephrase {record, text, evidence, \
 near_miss}; retire {record, reason, evidence}; flag_conflict {records, reason}; reclassify {record, tier: \
 short_term|long_term}. Write new text from the Observations, not from earlier records; keep \
 every condition, negation, scope and date; add nothing they do not say. Guidance reads \
@@ -357,6 +357,13 @@ impl Consolidator<'_> {
         } else {
             None
         };
+        if kind == "guidance" && !checks::guidance_target_supported(target.as_deref(), &claim.scope)
+        {
+            return Err(Stop::Drop(format!(
+                "Guidance target {} is not supported for delivery in this scope",
+                target.as_deref().unwrap_or("<missing>")
+            )));
+        }
         let near_miss = near_miss_of(proposed, labels)?;
         let ids: Vec<String> = evidence
             .iter()
@@ -424,7 +431,7 @@ impl Consolidator<'_> {
         let qualifiers = checks::qualifiers_at_add(&text, &proposed.qualifiers);
         let (status, text, detail, cases) = if kind == "guidance" {
             let candidate = Candidate {
-                record_id: &id,
+                excluded_ids: std::slice::from_ref(&id),
                 text: text.clone(),
                 qualifiers: &qualifiers,
                 evidence: &ids,
@@ -506,6 +513,7 @@ impl Consolidator<'_> {
         plan: &mut Plan,
     ) -> Checked<()> {
         let record = active_record_of(proposed.record.as_deref(), labels, known)?;
+        supported_record(&record)?;
         let text = text_of(proposed, &record.kind)?;
         kept_qualifiers(&record.qualifiers, &text)?;
         let mut evidence = cited_optional(&proposed.evidence, labels)?;
@@ -538,7 +546,7 @@ impl Consolidator<'_> {
         let mut text = text;
         if record.kind == "guidance" {
             let candidate = Candidate {
-                record_id: &record.id,
+                excluded_ids: std::slice::from_ref(&record.id),
                 text,
                 qualifiers: &record.qualifiers,
                 evidence: &all,
@@ -592,6 +600,14 @@ impl Consolidator<'_> {
         if rest.is_empty() {
             return Err(Stop::Drop("a merge joins at least two records".to_owned()));
         }
+        for input in &inputs {
+            supported_record(input)?;
+        }
+        if first.kind == "guidance" && rest.iter().any(|other| other.target != first.target) {
+            return Err(Stop::Drop(
+                "a Guidance merge requires the same target for every input".to_owned(),
+            ));
+        }
         let input_ids: Vec<String> = inputs.iter().map(|input| input.id.clone()).collect();
         self.edit_unblocked("merge", &input_ids, &cited_ids(proposed, labels)?)
             .await?;
@@ -629,11 +645,49 @@ impl Consolidator<'_> {
             }
         }
         kept_qualifiers(&qualifiers, &text)?;
-        self.faithful(&text, &self.sources(&evidence).await?)
+        let mut observations = self.observations(&evidence).await?;
+        observations.sort_by_key(|observation| observation.sequence);
+        evidence = observations
+            .iter()
+            .map(|observation| observation.id.clone())
+            .collect();
+        let sources = self
+            .sources(if first.kind == "guidance" {
+                held_in(&evidence)
+            } else {
+                &evidence
+            })
             .await?;
+        self.faithful(&text, &sources).await?;
+        let id = Uuid::new_v4().to_string();
+        let mut text = text;
+        let mut comprehension = None;
+        if first.kind == "guidance" {
+            let candidate = Candidate {
+                excluded_ids: &input_ids,
+                text,
+                qualifiers: &qualifiers,
+                evidence: &evidence,
+                sources,
+                near_miss: near_miss_of(proposed, labels)?,
+            };
+            let Comprehended::Passed {
+                text: passed,
+                detail,
+                cases,
+            } = self.comprehend(candidate, plan).await?
+            else {
+                return Err(Stop::Drop(
+                    "merged Guidance needs two episodes and a near-miss for its comprehension test"
+                        .to_owned(),
+                ));
+            };
+            text = passed;
+            comprehension = Some((detail, cases));
+        }
         let now = Utc::now().to_rfc3339();
         let merged = DerivedRecord {
-            id: Uuid::new_v4().to_string(),
+            id,
             text: text.clone(),
             qualifiers,
             evidence: evidence.clone(),
@@ -649,6 +703,13 @@ impl Consolidator<'_> {
         change.base_version = Some(0);
         change.inputs = input_ids;
         change.detail = json!({"inputVersions": versions(&inputs)});
+        if let Some((detail, cases)) = comprehension {
+            change.detail["comprehension"] = detail;
+            for (episode, applies) in cases {
+                plan.cases
+                    .push((merged.id.clone(), change.id.clone(), episode, applies));
+            }
+        }
         change.text = Some(text);
         change.evidence = evidence;
         plan.changes.push(change);
@@ -666,6 +727,7 @@ impl Consolidator<'_> {
         plan: &mut Plan,
     ) -> Checked<()> {
         let input = record_of(proposed.record.as_deref(), labels, known)?;
+        supported_record(&input)?;
         if proposed.parts.len() < 2 {
             return Err(Stop::Drop("a split yields at least two records".to_owned()));
         }
@@ -675,23 +737,52 @@ impl Consolidator<'_> {
             &cited_ids(proposed, labels)?,
         )
         .await?;
-        let sources = self.sources(&input.evidence).await?;
+        let sources = self
+            .sources(if input.kind == "guidance" {
+                held_in(&input.evidence)
+            } else {
+                &input.evidence
+            })
+            .await?;
         let now = Utc::now().to_rfc3339();
         let mut parts = Vec::new();
+        let mut comprehension = Vec::new();
         for part in &proposed.parts {
-            let text = text_of(part, &input.kind)?;
+            let mut text = text_of(part, &input.kind)?;
             self.faithful(&text, &sources).await?;
             let claim = self
                 .registered(claim_of(part, Some(&input), self.own_scope().as_deref())?)
                 .await?;
+            let id = Uuid::new_v4().to_string();
+            let qualifiers = checks::qualifiers_at_add(&text, &part.qualifiers);
+            if input.kind == "guidance" {
+                let candidate = Candidate {
+                    excluded_ids: std::slice::from_ref(&input.id),
+                    text,
+                    qualifiers: &qualifiers,
+                    evidence: &input.evidence,
+                    sources: sources.clone(),
+                    near_miss: near_miss_of(part, labels)?,
+                };
+                let Comprehended::Passed {
+                    text: passed,
+                    detail,
+                    cases,
+                } = self.comprehend(candidate, plan).await?
+                else {
+                    return Err(Stop::Drop("each split Guidance item needs two episodes and a near-miss for its comprehension test".to_owned()));
+                };
+                text = passed;
+                comprehension.push((id.clone(), detail, cases));
+            }
             parts.push(DerivedRecord {
-                id: Uuid::new_v4().to_string(),
+                id,
                 subject: claim.subject,
                 attribute: claim.attribute,
                 claim_scope: claim.scope,
                 polarity: claim.polarity,
                 conditions: claim.conditions,
-                qualifiers: checks::qualifiers_at_add(&text, &part.qualifiers),
+                qualifiers,
                 text,
                 status: "proposed".to_owned(),
                 version: 0,
@@ -712,6 +803,13 @@ impl Consolidator<'_> {
             "inputVersions": versions(std::slice::from_ref(&input)),
         });
         change.evidence = input.evidence.clone();
+        for (id, detail, cases) in comprehension {
+            change.detail["comprehension"][&id] = detail;
+            for (episode, applies) in cases {
+                plan.cases
+                    .push((id.clone(), change.id.clone(), episode, applies));
+            }
+        }
         plan.changes.push(change);
         known.extend(parts.iter().cloned());
         plan.records.extend(parts);
@@ -790,6 +888,7 @@ impl Consolidator<'_> {
         near_miss: Option<String>,
         plan: &mut Plan,
     ) -> Checked<()> {
+        supported_record(record)?;
         // The add may wait in this batch's plan; commit writes it before settling it.
         let planned = plan
             .changes
@@ -808,7 +907,7 @@ impl Consolidator<'_> {
         let stored = waiting.detail["nearMiss"].as_str().map(str::to_owned);
         let near_miss = near_miss.or(stored);
         let candidate = Candidate {
-            record_id: &record.id,
+            excluded_ids: std::slice::from_ref(&record.id),
             text: record.text.clone(),
             qualifiers: &record.qualifiers,
             evidence: &record.evidence,
@@ -882,6 +981,7 @@ impl Consolidator<'_> {
         evidence: Vec<String>,
         plan: &mut Plan,
     ) -> Checked<()> {
+        supported_record(&retired)?;
         self.edit_unblocked("return", std::slice::from_ref(&retired.id), &evidence)
             .await?;
         let mut change = self.change("return", "proposed");
@@ -1272,6 +1372,18 @@ fn cited_optional<'a>(
                 .ok_or_else(|| Stop::Drop(format!("evidence {label} is not an Observation")))
         })
         .collect()
+}
+
+fn supported_record(record: &DerivedRecord) -> Checked<()> {
+    if record.kind == "guidance"
+        && !checks::guidance_target_supported(record.target.as_deref(), &record.claim_scope)
+    {
+        return Err(Stop::Drop(format!(
+            "Guidance target {} is not supported for delivery in this scope",
+            record.target.as_deref().unwrap_or("<missing>")
+        )));
+    }
+    Ok(())
 }
 
 /// Only user and system Observations may support Guidance (ADR 0035).

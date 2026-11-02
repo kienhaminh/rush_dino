@@ -22,7 +22,7 @@ fn a_reply_with_no_saved_message_carries_no_message_id() {
 
 #[test]
 fn parse_chat_payload_accepts_plain_text() {
-    let payload = parse_chat_payload("hello");
+    let payload = parse_chat_payload("hello").unwrap();
 
     assert_eq!(payload.message.as_deref(), Some("hello"));
     assert_eq!(payload.profile_id, None);

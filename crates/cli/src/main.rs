@@ -87,6 +87,8 @@ enum Command {
     /// Skills: list, install and remove
     #[command(alias = "skills")]
     Skill(commands::skills::SkillsArgs),
+    /// Review Dreamer skill proposals; acknowledgement does not apply changes
+    SkillProposal(commands::skill_proposals::SkillProposalArgs),
     /// Runs: list, start, wait for and abort
     #[command(alias = "runs")]
     Run(commands::runs::RunsArgs),
@@ -94,6 +96,8 @@ enum Command {
     Cron(commands::cron::CronArgs),
     /// Run a project branch in its own worktree and reach it at a *.localhost URL
     Env(commands::env::EnvArgs),
+    /// List and remove retained delegation worktrees
+    Worktree(commands::worktrees::WorktreeArgs),
     /// Background processes: start, list, status, logs, wait for output and stop
     #[command(alias = "processes")]
     Process(commands::process::ProcessArgs),
@@ -151,9 +155,11 @@ async fn run() -> Result<()> {
         Command::Memory(args) => commands::search::memory(args).await,
         Command::Knowledge(args) => commands::search::knowledge(args).await,
         Command::Skill(args) => commands::skills::run(args).await,
+        Command::SkillProposal(args) => commands::skill_proposals::run(args).await,
         Command::Run(args) => commands::runs::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
         Command::Env(args) => commands::env::run(args).await,
+        Command::Worktree(args) => commands::worktrees::run(args).await,
         Command::Process(args) => commands::process::run(args).await,
         Command::Config(args) => commands::config::run(args).await,
         Command::KillSwitch(args) => commands::kill_switch::run(args).await,

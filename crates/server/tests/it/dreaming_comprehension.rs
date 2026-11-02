@@ -494,3 +494,136 @@ async fn an_item_citing_two_episodes_is_written_without_the_held_out_one() {
         &json!({"journal": journal, "faithfulSources": checked}),
     );
 }
+
+#[tokio::test]
+async fn merged_and_split_guidance_require_comprehension_for_every_output() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| config.dreaming.max_operations = 20).await;
+    evaluate(&env);
+    model(&env, RULE, |body| {
+        let records = labels(body, 'r', "guidance");
+        let stage = labels(body, 'o', "Actually, reorganize");
+        if stage.is_empty() && records.is_empty() {
+            let evidence = labels(body, 'o', "English");
+            if evidence.len() < 2 {
+                return vec![];
+            }
+            let mut first = add(RULE, json!(evidence), near_miss(body));
+            first["attribute"] = json!("summary language");
+            let mut second = first.clone();
+            second["attribute"] = json!("summary style");
+            second["issue"] = json!("summary style");
+            second["text"] = json!("When writing summaries, use English.");
+            return vec![first, second];
+        }
+        if stage.is_empty() || records.len() < 2 {
+            return vec![];
+        }
+        vec![
+            json!({"op":"merge", "records":records, "text":RULE}),
+            json!({"op":"split", "record":records[0], "parts":[
+                {"text":RULE, "near_miss":near_miss(body)},
+                {"text":"When writing summaries, use English."}
+            ]}),
+        ]
+    });
+    env.say("Summarize the meeting", "Résumé.").await;
+    env.say("Actually, write summaries in English.", "Sure.")
+        .await;
+    env.say(NEAR_MISS, "Note traduite.").await;
+    env.say("Summarize the standup", "Résumé.").await;
+    env.say("Actually, summaries in English please.", "Sure.")
+        .await;
+    env.dream().await;
+    let initial = env.journal().await;
+    let adds = changes(&initial, "add");
+    assert_eq!(
+        adds.iter().filter(|c| c["status"] == "proposed").count(),
+        2,
+        "{initial:#}"
+    );
+    for add in &adds {
+        env.approve(add).await;
+    }
+    env.say("Actually, reorganize the guidance.", "Sure.").await;
+    let from = sent(&env);
+    env.dream().await;
+    let journal = env.journal().await;
+    for op in ["merge", "split"] {
+        let changes = changes(&journal, op);
+        assert_eq!(changes.len(), 1, "{journal:#}");
+        assert_eq!(changes[0]["status"], "dropped", "{journal:#}");
+        assert!(changes[0]["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("near-miss"));
+    }
+    assert_eq!(
+        env.records()
+            .await
+            .iter()
+            .filter(|r| r["status"] == "active")
+            .count(),
+        2
+    );
+    assert_eq!(
+        calls(&env, from, "comprehend").len(),
+        2,
+        "only the split's first part can be tested"
+    );
+    model(&env, RULE, |body| {
+        let records = labels(body, 'r', "active");
+        if !labels(body, 'o', "Actually, merge").is_empty() && records.len() >= 2 {
+            return vec![
+                json!({"op":"merge", "records":records, "text":RULE, "near_miss":near_miss(body)}),
+            ];
+        }
+        if !labels(body, 'o', "Actually, split").is_empty() && !records.is_empty() {
+            return vec![json!({"op":"split", "record":records[0], "parts":[
+                {"attribute":"summary language", "text":RULE, "near_miss":near_miss(body)},
+                {"attribute":"summary style", "text":"When writing summaries, use English.", "near_miss":near_miss(body)}
+            ]})];
+        }
+        vec![]
+    });
+    env.say("Actually, merge the guidance.", "Sure.").await;
+    let from = sent(&env);
+    env.dream().await;
+    let journal = env.journal().await;
+    let merge = changes(&journal, "merge")
+        .into_iter()
+        .find(|c| c["status"] == "proposed")
+        .expect("tested merge");
+    assert_eq!(calls(&env, from, "comprehend").len(), 2);
+    let cases = env
+        .api()
+        .get(&format!(
+            "/api/dreams/records/{}/cases",
+            merge["recordId"].as_str().unwrap()
+        ))
+        .await;
+    assert_eq!(cases["cases"].as_array().unwrap().len(), 2);
+    env.approve(&merge).await;
+
+    env.say("Actually, split the guidance.", "Sure.").await;
+    let from = sent(&env);
+    env.dream().await;
+    let journal = env.journal().await;
+    let split = changes(&journal, "split")
+        .into_iter()
+        .find(|c| c["status"] == "proposed")
+        .expect("tested split");
+    assert_eq!(calls(&env, from, "comprehend").len(), 4);
+    for part in split["detail"]["parts"].as_array().unwrap() {
+        let cases = env
+            .api()
+            .get(&format!(
+                "/api/dreams/records/{}/cases",
+                part.as_str().unwrap()
+            ))
+            .await;
+        assert_eq!(cases["cases"].as_array().unwrap().len(), 2, "{cases}");
+    }
+    env.approve(&split).await;
+    write_artifact("dreaming_comprehension_edits.json", &journal);
+}

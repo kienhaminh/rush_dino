@@ -45,6 +45,37 @@ pub struct Caller {
     /// Which turn the command ran in; only `Turn::Main` can make the caller Main.
     #[serde(default, skip_serializing_if = "Turn::is_agent")]
     pub turn: Turn,
+    /// Policy inherited by work started from this run.
+    #[serde(default, skip_serializing_if = "PermissionPolicy::is_standard")]
+    pub permission_policy: PermissionPolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_task: Option<String>,
+}
+
+/// Per-run policy inherited by work started within a run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionPolicy {
+    #[default]
+    Standard,
+    AutoReview,
+    FullAccess,
+}
+
+impl PermissionPolicy {
+    /// Reject non-standard policies at entry points that cannot propagate them.
+    pub fn ensure_supported(self) -> Result<()> {
+        match self {
+            Self::Standard => Ok(()),
+            Self::AutoReview | Self::FullAccess => Err(AppError::Validation(
+                "permission policy is not supported".into(),
+            )),
+        }
+    }
+
+    fn is_standard(&self) -> bool {
+        *self == Self::Standard
+    }
 }
 
 /// The kind of turn a Caller runs in, set by the code that starts the turn, never by a request
@@ -103,6 +134,8 @@ impl Caller {
             workspace,
             workspace_only: crate::tools::bash::writes_workspace_only(),
             turn: context.turn,
+            permission_policy: context.permission_policy,
+            permission_task: context.permission_task,
         })
     }
 
@@ -158,6 +191,8 @@ impl Caller {
             parent_context: None,
             ws_event_tx: None,
             turn: self.turn,
+            permission_policy: self.permission_policy,
+            permission_task: self.permission_task.clone(),
         }
     }
 }
@@ -370,6 +405,8 @@ mod tests {
             parent_context: None,
             ws_event_tx: None,
             turn: Turn::Agent,
+            permission_policy: PermissionPolicy::FullAccess,
+            permission_task: Some("operator task".into()),
         };
         let caller = crate::tools::bash::with_tool_execution_context(
             context,
@@ -381,6 +418,19 @@ mod tests {
         .unwrap();
         assert_eq!(caller.project.as_deref(), Some("p1"));
         let back = caller.context();
+        assert_eq!(back.permission_policy, PermissionPolicy::FullAccess);
+        assert_eq!(back.permission_task.as_deref(), Some("operator task"));
+        let serialized = serde_json::to_string(&caller).unwrap();
+        let restored: Caller = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(restored.permission_policy, PermissionPolicy::FullAccess);
+        assert_eq!(restored.permission_task.as_deref(), Some("operator task"));
+        let legacy: Caller = serde_json::from_str(r#"{"actor":"bronto"}"#).unwrap();
+        assert_eq!(legacy.permission_policy, PermissionPolicy::Standard);
+        assert_eq!(legacy.permission_task, None);
+        assert!(serde_json::from_str::<Caller>(
+            r#"{"actor":"bronto","permissionPolicy":"unknown"}"#
+        )
+        .is_err());
         assert_eq!(back.actor_id, "bronto");
         assert_eq!(back.root_chat.unwrap().conversation_id, "desktop");
     }

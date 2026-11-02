@@ -28,6 +28,7 @@ pub(crate) async fn main_snapshot(
     )
     .await;
     fill_layers(pool, memory.root(), project, &mut snapshot.layers).await?;
+    crate::dreaming::records::add_agent_guidance(pool, Some(project), false, &mut snapshot).await;
     Ok(snapshot)
 }
 

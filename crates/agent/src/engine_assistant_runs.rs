@@ -141,6 +141,8 @@ impl crate::engine::AgentEngine {
             profile_id: None,
             thinking_level: choice.effort,
             selected_skills: Vec::new(),
+            permission_policy: Default::default(),
+            permission_task: None,
         }
     }
 
@@ -163,11 +165,12 @@ impl crate::engine::AgentEngine {
         session_id: &str,
         conversation_id: &str,
         user_input: &str,
-        overrides: AssistantRunOverrides,
+        mut overrides: AssistantRunOverrides,
     ) -> Result<(
         RunSnapshot,
         oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
     )> {
+        overrides.permission_task = Some(user_input.to_owned());
         self.submit_http_run_selected(session_id, conversation_id, user_input, false, overrides)
             .await
     }
@@ -186,8 +189,14 @@ impl crate::engine::AgentEngine {
             conversation_id,
             message,
             project,
-            overrides,
+            mut overrides,
         } = start;
+        if let Some(caller) = caller {
+            overrides.permission_policy = caller.permission_policy;
+            overrides.permission_task = caller.permission_task.clone();
+        } else {
+            overrides.permission_task = Some(message.to_owned());
+        }
         if let Some(project) = project {
             caller::may_start_turn(caller, Some(project))?;
             // Main handing work to a Project relays it: the task is Main's words, not the
@@ -195,7 +204,7 @@ impl crate::engine::AgentEngine {
             let relayed_by = caller.and_then(Caller::main_relay);
             return self
                 .project_requests
-                .enqueue_with_overrides(
+                .enqueue_from_caller_with_overrides(
                     project,
                     conversation_id,
                     session_id,
@@ -203,6 +212,7 @@ impl crate::engine::AgentEngine {
                     relayed_by.clone().flatten().as_deref(),
                     relayed_by.is_none(),
                     overrides,
+                    caller,
                 )
                 .await;
         }
@@ -212,7 +222,7 @@ impl crate::engine::AgentEngine {
             .await?;
         caller::may_start_turn(caller, conversation.project_id.as_deref())?;
         let input = caller::turn_input(caller, message);
-        self.submit_http_run_with_overrides(session_id, conversation_id, &input, overrides)
+        self.submit_http_run_selected(session_id, conversation_id, &input, false, overrides)
             .await
             .map(|(run, _)| run)
     }
@@ -268,9 +278,10 @@ impl crate::engine::AgentEngine {
         session_id: &str,
         conversation_id: &str,
         user_input: &str,
-        overrides: AssistantRunOverrides,
+        mut overrides: AssistantRunOverrides,
         event_tx: mpsc::Sender<WsStreamEvent>,
     ) -> Result<RunSnapshot> {
+        overrides.permission_task = Some(user_input.to_owned());
         self.admit_assistant_run(
             session_id,
             conversation_id,
@@ -373,6 +384,8 @@ impl crate::engine::AgentEngine {
                 provider_name,
                 model,
                 thinking_level_override,
+                permission_policy: overrides.permission_policy,
+                permission_task: overrides.permission_task,
                 ws_event_tx,
                 completion_tx,
                 task_id: None,
@@ -526,6 +539,8 @@ impl crate::engine::AgentEngine {
                         &job.provider_name,
                         &model,
                         thinking_level_override,
+                        job.permission_policy,
+                        job.permission_task.clone(),
                         ws_event_tx.clone(),
                     )),
                 );
@@ -655,6 +670,8 @@ impl crate::engine::AgentEngine {
         provider_name: &str,
         model: &str,
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
+        permission_policy: crate::caller::PermissionPolicy,
+        permission_task: Option<String>,
         ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     ) -> Result<(ChatResponse, Option<String>)> {
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
@@ -741,6 +758,8 @@ impl crate::engine::AgentEngine {
             run_id: Some(run_id.clone()),
             delegation_depth: 0,
             turn,
+            permission_policy,
+            permission_task,
             workspace_override: None,
             root_run_id: None,
             root_chat: None,
@@ -862,15 +881,28 @@ impl crate::engine::AgentEngine {
             }
         }
         let _ = forwarder.await;
+        let ingest_scope = crate::project_scope::current();
+        let queue_ingestion = self.knowledge_graph.is_some() && self.jev.is_none();
         let stored = self
             .complete_conversation_turn(
                 &conversation_id,
                 TurnCompletion {
                     opening_ids: &history_ids,
                     messages: &all_messages,
-                    transcript: TranscriptPolicy::Preserve {
-                        suppressed_reply: is_telegram_group
-                            .then_some(crate::engine::telegram_groups::TELEGRAM_SILENT),
+                    transcript: if queue_ingestion {
+                        TranscriptPolicy::PreserveAndQueue {
+                            suppressed_reply: is_telegram_group
+                                .then_some(crate::engine::telegram_groups::TELEGRAM_SILENT),
+                            origin_trace_id: &trace.trace_id,
+                            project_id: ingest_scope
+                                .as_ref()
+                                .and_then(crate::project_scope::ProjectScope::project_id),
+                        }
+                    } else {
+                        TranscriptPolicy::Preserve {
+                            suppressed_reply: is_telegram_group
+                                .then_some(crate::engine::telegram_groups::TELEGRAM_SILENT),
+                        }
                     },
                 },
                 epoch_id.is_some(),
@@ -884,12 +916,10 @@ impl crate::engine::AgentEngine {
                 return Err(error);
             }
         };
+        if queue_ingestion {
+            self.kg_ingestion_notify.notify_one();
+        }
         for message in &stored {
-            crate::tracing::scope::within(
-                Some(&trace),
-                self.maybe_ingest_message("conversation_message", message),
-            )
-            .await;
             self.tracer
                 .link_message(&trace.trace_id, &message.id, &conversation_id)
                 .await;

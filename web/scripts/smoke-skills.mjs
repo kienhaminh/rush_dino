@@ -10,7 +10,7 @@ export async function smokeSkills({
   screenshot,
   pass,
 }) {
-  await send("Page.navigate", { url: base + "/#/chat" });
+  await send("Page.navigate", { url: base + "/chat" });
   await wait("!!document.querySelector('textarea')", "chat composer");
   // Exercise a stale server response without replacing the real admission/provider path.
   await evaluate(`(() => {
@@ -129,12 +129,12 @@ export async function smokeSkills({
     `document.querySelector('textarea')?.value === 'web-smoke-selected-skill-first' && !!document.querySelector('[aria-label="Remove skill ${name}"]')`,
     "draft and selected skill are ready before navigation",
   );
-  await evaluate("location.hash='/settings'");
+  await evaluate(`history.pushState(null, "", '/settings'); window.dispatchEvent(new PopStateEvent("popstate"))`);
   await wait(
     `!!document.querySelector('.settings-page')`,
     "navigate away from the composer",
   );
-  await evaluate("location.hash='/chat'");
+  await evaluate(`history.pushState(null, "", '/chat'); window.dispatchEvent(new PopStateEvent("popstate"))`);
   await wait(
     `document.querySelector('textarea')?.value === 'web-smoke-selected-skill-first' && !!document.querySelector('[aria-label="Remove skill ${name}"]')`,
     "draft and selected skill survive route navigation",

@@ -107,6 +107,8 @@ fn context(conversation_id: &str, actor_id: &str, delegation_depth: u8) -> ToolE
         run_id: None,
         delegation_depth,
         turn: crate::caller::Turn::Agent,
+        permission_policy: crate::caller::PermissionPolicy::default(),
+        permission_task: None,
         workspace_override: None,
         root_run_id: None,
         root_chat: None,

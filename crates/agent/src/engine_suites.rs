@@ -1,5 +1,5 @@
 //! Running a benchmark suite's inputs with an Experiment's models.
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 use rushdino_common::{config::ExperimentsConfig, Result};
 
@@ -7,7 +7,7 @@ use crate::{
     engine::AgentEngine,
     experiments::{
         results::{
-            by_model, spread, status_counts, InputModelResults, SuiteInputResults,
+            by_model, epoch_cohorts, spread, status_counts, InputModelResults, SuiteInputResults,
             SuiteModelResults, SuiteRunResults, TrialResult,
         },
         SuiteRun, SuiteStore, TrialInput,
@@ -88,21 +88,34 @@ impl AgentEngine {
             for trial in self.trials.trials(input_id).await? {
                 finished &= !matches!(trial.status.as_str(), "queued" | "running");
                 let (result, rows) = self.trial_result(trial, None).await?;
-                all.push((result.trial.model.clone(), (result.clone(), rows)));
-                results.push((result.trial.model.clone(), result));
+                all.push((result.trial.model.clone(), (result.clone(), rows.clone())));
+                results.push((result.trial.model.clone(), (result, rows)));
             }
             inputs.push(SuiteInputResults {
                 position: position as i64,
                 input,
+                mixed_epochs: results
+                    .iter()
+                    .map(|(_, (trial, _))| &trial.trial.epoch_id)
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    > 1,
                 models: by_model(&listed, results)
                     .into_iter()
                     .map(|(model, trials)| InputModelResults::of(model, trials))
                     .collect(),
             });
         }
+        let mixed_epochs = all
+            .iter()
+            .map(|(_, (trial, _))| &trial.trial.epoch_id)
+            .collect::<BTreeSet<_>>()
+            .len()
+            > 1;
         let models = by_model(&listed, all)
             .into_iter()
             .map(|(model, runs)| {
+                let epoch_cohorts = epoch_cohorts(&runs);
                 let (trials, rows): (Vec<TrialResult>, Vec<Vec<RollupRow>>) =
                     runs.into_iter().unzip();
                 SuiteModelResults {
@@ -110,6 +123,8 @@ impl AgentEngine {
                     status_counts: status_counts(&trials),
                     figures: cohort::figures(&rows.into_iter().flatten().collect::<Vec<_>>()),
                     per_trial: spread(&trials),
+                    mixed_epochs: epoch_cohorts.len() > 1,
+                    epoch_cohorts,
                     model,
                 }
             })
@@ -117,6 +132,7 @@ impl AgentEngine {
         Ok(SuiteRunResults {
             run,
             finished,
+            mixed_epochs,
             models,
             inputs,
         })

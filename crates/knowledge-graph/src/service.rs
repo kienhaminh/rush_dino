@@ -76,56 +76,61 @@ impl KnowledgeGraphService {
         let clipped = truncate_chars(trimmed, self.config.max_extraction_chars as usize);
         let hash = sha256_hex(clipped);
 
-        let (source_id, changed) = self
+        if self
             .repository
-            .upsert_source(source_type, source_ref, &hash, project_id)
-            .await?;
-
-        if !changed {
+            .source_is_current(source_type, source_ref, &hash)
+            .await?
+        {
             stats.skipped = 1;
             return Ok(stats);
         }
 
-        if let Some(jev) = &self.jev {
+        let skip = if let Some(jev) = &self.jev {
             match jev.has_durable_fact(clipped).await {
-                Ok(false) => {
-                    stats.skipped = 1;
-                    return Ok(stats);
-                }
-                Ok(true) => {}
+                Ok(value) => !value,
                 Err(err) => {
                     tracing::warn!(
                         source_type,
                         source_ref,
                         "Jev durable-fact check failed: {err}"
                     );
+                    false
                 }
             }
-        }
-
-        let triples = extract_triples(
-            &self.provider,
-            self.chat_hook.as_ref(),
-            clipped,
-            self.config.max_extraction_chars as usize,
-        )
-        .await;
-        match triples {
-            Ok(triples) if triples.is_empty() => {
-                stats.skipped = 1;
+        } else {
+            false
+        };
+        let triples = if skip {
+            Vec::new()
+        } else {
+            match extract_triples(
+                &self.provider,
+                self.chat_hook.as_ref(),
+                clipped,
+                self.config.max_extraction_chars as usize,
+            )
+            .await
+            {
+                Ok(triples) => triples,
+                Err(error) => {
+                    tracing::warn!(
+                        source_type,
+                        source_ref,
+                        "knowledge graph extraction failed: {error}"
+                    );
+                    stats.failed = 1;
+                    return Ok(stats);
+                }
             }
-            Ok(triples) => {
-                let _ = self.repository.upsert_triples(&source_id, &triples).await?;
-                stats.ingested = 1;
-            }
-            Err(err) => {
-                tracing::warn!(
-                    source_type,
-                    source_ref,
-                    "knowledge graph extraction failed: {err}"
-                );
-                stats.failed = 1;
-            }
+        };
+        let changed = self
+            .repository
+            .commit_extraction(source_type, source_ref, &hash, project_id, &triples)
+            .await?;
+        if !changed || triples.is_empty() {
+            stats.skipped = 1;
+        } else {
+            stats.ingested = 1;
         }
 
         Ok(stats)

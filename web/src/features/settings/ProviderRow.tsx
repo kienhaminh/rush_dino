@@ -46,12 +46,14 @@ export function ProviderRow({
   onEdit,
   menuItems,
   nameSuffix,
+  usageConnected = false,
   children,
 }: {
   profile: ProviderProfile;
   onEdit: () => void;
   menuItems?: ReactNode;
   nameSuffix?: ReactNode;
+  usageConnected?: boolean;
   children?: ReactNode;
 }) {
   const [viewModels, setViewModels] = useState(false);
@@ -101,9 +103,10 @@ export function ProviderRow({
     refetchInterval: 60_000,
   });
   const check = lastCheck.data ?? null;
-  const connected = check?.connected ?? false;
+  const modelPassed = check?.connected ?? false;
+  const connected = usageConnected || modelPassed;
   const failedVerification =
-    verification.isPending || connected || !check
+    verification.isPending || modelPassed || !check
       ? null
       : {
           message: check.message || RESTORED_FAILURE,
@@ -111,17 +114,21 @@ export function ProviderRow({
         };
   const state = verification.isPending
     ? "checking"
-    : connected
-      ? "connected"
-      : check
-        ? "failed"
-        : "unchecked";
+    : check
+      ? modelPassed
+        ? "passed"
+        : "failed"
+      : "unchecked";
   const status = {
-    checking: "Checking…",
-    connected: "Connected",
-    failed: "Connection failed",
-    unchecked: "Not checked",
+    checking: "Testing model…",
+    passed: "Model test passed",
+    failed: "Model test failed",
+    unchecked: "Model not tested",
   }[state];
+  const showStatus =
+    state === "checking" ||
+    state === "failed" ||
+    (state === "unchecked" && !connected);
   // A test that never reached the server is about RushDino, not the provider.
   const feedback = verification.error
     ? verification.error instanceof ApiError
@@ -139,21 +146,23 @@ export function ProviderRow({
         <div className="settings-row-content">
           <div className="flex flex-wrap items-center gap-2">
             <strong className="settings-row-name">{profile.name}</strong>
-            {(state === "checking" || state === "connected") && (
+            {(connected || verification.isPending) && (
               <ConnectionIndicator
                 key={verification.submittedAt}
-                checking={verification.isPending}
-                fresh={verification.isSuccess && connected}
+                checking={verification.isPending && !connected}
+                fresh={verification.isSuccess && modelPassed}
                 title={
-                  check
-                    ? `Last checked ${new Date(check.checkedAt).toLocaleString()}. Test again to refresh.`
-                    : undefined
+                  usageConnected
+                    ? "Subscription usage retrieved successfully."
+                    : check
+                      ? `Model last tested ${new Date(check.checkedAt).toLocaleString()}.`
+                      : undefined
                 }
               />
             )}
           </div>
           <div className="settings-provider-detail">
-            {(state === "failed" || state === "unchecked") && (
+            {showStatus && (
               <span role="status">
                 {state === "failed" ? (
                   <Badge variant="destructive">{status}</Badge>
@@ -164,17 +173,15 @@ export function ProviderRow({
             )}
             {catalog.data && (
               <span>
-                {(state === "failed" || state === "unchecked") && (
-                  <span aria-hidden="true">· </span>
-                )}
+                {showStatus && <span aria-hidden="true">· </span>}
                 {catalog.data.length} models
               </span>
             )}
             {nameSuffix && (
               <span className="inline-flex items-center gap-2">
-                {(catalog.data ||
-                  state === "failed" ||
-                  state === "unchecked") && <span aria-hidden="true">·</span>}
+                {(catalog.data || showStatus) && (
+                  <span aria-hidden="true">·</span>
+                )}
                 {nameSuffix}
               </span>
             )}
@@ -185,11 +192,11 @@ export function ProviderRow({
             size="sm"
             type="button"
             variant="outline"
-            aria-label={`Test connection for ${profile.name}`}
+            aria-label={`Test model for ${profile.name}`}
             disabled={verification.isPending}
             onClick={() => verification.mutate(profile)}
           >
-            {verification.isPending ? "Testing…" : "Test"}
+            {verification.isPending ? "Testing…" : "Test model"}
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger

@@ -162,14 +162,15 @@ async fn project_guidance_reaches_only_its_project() {
         "the Project dream reads what the user sent its Project: {observations:#?}"
     );
     let journal = env.journal_of(&atlas).await;
-    let applied = journal["changes"]
+    let proposal = journal["changes"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|change| change["operation"] == "add" && change["status"] == "applied")
+        .find(|change| change["operation"] == "add" && change["status"] == "proposed")
         .cloned()
-        .unwrap_or_else(|| panic!("Project Guidance applies with undo: {journal:#}"));
-    assert_eq!(applied["gate"], "auto", "{applied}");
+        .unwrap_or_else(|| panic!("Project Guidance waits for approval: {journal:#}"));
+    assert_eq!(proposal["gate"], "approval", "{proposal}");
+    env.approve(&proposal).await;
     assert!(
         env.journal().await["changes"]
             .as_array()
@@ -299,7 +300,7 @@ async fn project_guidance_with_a_command_waits_for_approval() {
 
 const LINT: &str = "When committing code, fix every lint warning first.";
 
-/// Failure scenario: Project Guidance applies without approval but is never held to the
+/// Failure scenario: Project Guidance is never held to the
 /// Guidance budget, so it piles up in every Project prompt.
 #[tokio::test]
 async fn project_guidance_over_its_budget_retires_the_weakest_item() {
@@ -378,6 +379,15 @@ async fn project_guidance_over_its_budget_retires_the_weakest_item() {
     .await;
     let dreamed = env.dream_of(&atlas).await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let journal = env.journal_of(&atlas).await;
+    for proposal in journal["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|change| change["operation"] == "add" && change["status"] == "proposed")
+    {
+        env.approve(proposal).await;
+    }
     let records = env.records_of(&atlas).await;
     let active = |records: &[Value], text: &str| {
         records
@@ -388,7 +398,7 @@ async fn project_guidance_over_its_budget_retires_the_weakest_item() {
     };
     assert!(
         active(&records, RULE) && active(&records, LINT),
-        "both items apply with undo: {records:#?}"
+        "both items are active after approval: {records:#?}"
     );
 
     env.say_to(&atlas, "Commit the tests", "Committed.").await;

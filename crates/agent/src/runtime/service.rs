@@ -292,6 +292,46 @@ impl AgentRuntime {
         Ok((next, start_now))
     }
 
+    /// Runs a conversation operation while its assistant lane is idle and held.
+    /// Turns admitted during the operation wait, then read the resulting context.
+    pub(crate) async fn with_idle_conversation_lane<T, F>(
+        &self,
+        conversation_id: &str,
+        operation: F,
+    ) -> Result<T>
+    where
+        F: std::future::Future<Output = Result<T>>,
+    {
+        let lane = self.lane(conversation_id);
+        let guard = match lane.try_lock() {
+            Ok(guard) => guard,
+            Err(_) => {
+                return Err(rushdino_common::AppError::Conflict(
+                    "The conversation is already being updated; try compaction again shortly."
+                        .to_owned(),
+                ));
+            }
+        };
+        let live_run = match self.store.has_live_conversation_run(conversation_id).await {
+            Ok(live) => live,
+            Err(error) => {
+                self.retire_if_idle(conversation_id, &lane, &guard);
+                return Err(error);
+            }
+        };
+        if guard.active_run_id.is_some() || !guard.queue.is_empty() || live_run {
+            self.retire_if_idle(conversation_id, &lane, &guard);
+            return Err(rushdino_common::AppError::Conflict(
+                "A conversation run is active or queued; try compaction again when it finishes."
+                    .to_owned(),
+            ));
+        }
+
+        let result = operation.await;
+        self.retire_if_idle(conversation_id, &lane, &guard);
+        result
+    }
+
     async fn fail_unadmitted(&self, run_id: &str) {
         if let Err(error) = self.mark_failed(run_id, UNADMITTED_ERROR).await {
             tracing::debug!(run_id = %run_id, %error, "failed to fail an unadmitted run");

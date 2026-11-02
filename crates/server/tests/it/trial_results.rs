@@ -39,8 +39,8 @@ use support::{
     text_of,
 };
 
-const MODEL_A: &str = "gpt-6-astra";
-const MODEL_B: &str = "gpt-6-sol";
+const MODEL_A: &str = "gpt-4.1";
+const MODEL_B: &str = "gpt-4.1-mini";
 
 /// (prompt, cached, completion) per call of `model`; answers in the repeat
 /// phase add 10 completion tokens per earlier answer of the same model.
@@ -367,6 +367,63 @@ async fn trial_results_compare_models_side_by_side() {
         summary_a["figures"]["tokens"]["prompt"],
         8 * usage(MODEL_A).0
     );
+
+    // A later harness must not be presented as part of the same evidence cohort.
+    let changed = &model_of(repeated, MODEL_A)["trials"][0];
+    let epoch = changed["epochId"].as_str().unwrap();
+    sqlx::query("INSERT INTO prompt_epochs (id,digest,layers_json,agents_json,tool_digest,created_at) SELECT 'later-epoch','later-digest',layers_json,agents_json,tool_digest,created_at FROM prompt_epochs WHERE id = ?")
+        .bind(epoch).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE trials SET epoch_id='later-epoch', status='failed' WHERE id=?")
+        .bind(changed["id"].as_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mixed = results(&app, &exp).await;
+    assert_eq!(mixed["mixedEpochs"], true, "{mixed}");
+    assert_eq!(
+        input_results(&mixed, &repeat)["mixedEpochs"],
+        true,
+        "{mixed}"
+    );
+    assert_eq!(
+        model_of(input_results(&mixed, &repeat), MODEL_B)["mixedEpochs"],
+        false
+    );
+    let input_model = model_of(input_results(&mixed, &repeat), MODEL_A);
+    let model = mixed["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["model"] == MODEL_A)
+        .unwrap();
+    let original = input_model["epochCohorts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["epochId"] == epoch)
+        .unwrap();
+    assert_eq!(
+        original["statusCounts"],
+        json!({"completed": 2}),
+        "{original}"
+    );
+    assert_eq!(original["spread"]["costMicroUsd"]["n"], 2, "{original}");
+    for entry in [input_model, model] {
+        assert_eq!(entry["mixedEpochs"], true, "{entry}");
+        let later = entry["epochCohorts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["epochId"] == "later-epoch")
+            .unwrap();
+        assert_eq!(later["trials"], 1, "{later}");
+        assert_eq!(later["statusCounts"], json!({"failed": 1}), "{later}");
+        assert_eq!(
+            later["figures"]["costMicroUsd"], changed["figures"]["costMicroUsd"],
+            "{later}"
+        );
+        assert!(later["spread"].as_object().unwrap().is_empty(), "{later}");
+    }
 
     artifact.insert("repeats".into(), repeated.clone());
 

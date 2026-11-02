@@ -7,6 +7,7 @@ import type {
 import type { UiBlock } from "../inline-ui/types";
 export type ReasoningEffort =
   "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type PermissionPolicy = "standard" | "auto_review" | "full_access";
 export type Run = {
   id: string;
   state: string;
@@ -115,6 +116,8 @@ export const chatKeys = {
   skillCatalog: ["skills", "catalog"] as const,
 };
 export const chatApi = {
+  compact: (id: string) =>
+    request<{ status: "compacted" | "unchanged" }>(`/api/conversations/${segment(id)}/compact`, { method: "POST", body: {} }),
   skills: (signal?: AbortSignal) =>
     request<{ items: ChatSkill[] }>("/api/skill-catalog", { signal }),
   conversation: (signal?: AbortSignal) =>
@@ -139,6 +142,7 @@ export const chatApi = {
     profileId?: string;
     model?: string;
     thinkingMode?: ReasoningEffort;
+    permissionPolicy?: PermissionPolicy;
   }) =>
     request<Run>("/api/runs", {
       method: "POST",

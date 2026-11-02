@@ -284,6 +284,12 @@ api_routes! {
     "/api/background-processes/:id/stop" {
         POST routes::background_processes::stop => Agent "Stop a background process and its process group",
     }
+    "/api/projects/:project/folders/:folder/delegation-worktrees" {
+        GET routes::delegation_worktrees::list => "List retained delegation worktrees",
+    }
+    "/api/projects/:project/folders/:folder/delegation-worktrees/:assignment" {
+        DELETE routes::delegation_worktrees::remove => "Remove an unchanged delegation worktree",
+    }
     "/api/environments" {
         GET routes::environments::list_environments => Main "List runnable environments",
         POST routes::environments::create_environment => Main "Create a project environment and start it",
@@ -421,9 +427,21 @@ api_routes! {
     "/api/conversations/:id" {
         GET routes::conversations::get_conversation => "Get a conversation",
     }
+    "/api/conversations/:id/compact" {
+        POST routes::conversations::compact_conversation => "Manually compact a conversation",
+    }
     "/api/dreams" {
         GET routes::dreams::list => "List a scope's dreams, newest first",
         POST routes::dreams::start => "Start a dream of a scope (operator trigger)",
+    }
+    "/api/dreams/pending-skill-reviews" {
+        GET routes::dreams::pending_skill_reviews => "List pending skill reviews across dream scopes",
+    }
+    "/api/dreams/skill-proposals" {
+        GET routes::dreams::skill_proposals => "List review-only skill proposals for a dream scope",
+    }
+    "/api/dreams/skill-proposals/:id/decision" {
+        POST routes::dreams::decide_skill_proposal => "Record a review decision on a skill proposal without changing the skill",
     }
     "/api/dreams/journal" {
         GET routes::dreams::journal => "List a scope's journal of dream changes, newest first",
@@ -544,6 +562,9 @@ api_routes! {
     }
     "/api/traces" {
         GET routes::traces::list_traces => "List traces",
+    }
+    "/api/traces/:trace_id/spans/:span_id/context" {
+        GET routes::traces::get_context => "Get recorded model context",
     }
     "/api/traces/:trace_id" {
         GET routes::traces::get_trace => "Get a trace",

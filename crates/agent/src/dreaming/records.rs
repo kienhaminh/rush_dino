@@ -211,11 +211,69 @@ pub(crate) async fn project_guidance(
 /// and its PM; empty when there is none or it cannot be read.
 pub(crate) async fn project_guidance_section(pool: &SqlitePool, project: &str) -> String {
     match project_guidance(pool, project).await {
-        Ok(items) => guidance_section(items.iter().map(|item| item.text.as_str())),
+        Ok(items) => guidance_section(
+            items
+                .iter()
+                .filter(|item| item.target.as_deref() == Some("project"))
+                .map(|item| item.text.as_str()),
+        ),
         Err(error) => {
             tracing::warn!(project, "Project guidance unavailable: {error}");
             String::new()
         }
+    }
+}
+
+/// Global Guidance for a shared prompt recipient. Named targets are delivered only where
+/// that recipient is known, never through a shared prompt.
+pub(crate) async fn global_guidance_section(pool: &SqlitePool, target: &str) -> String {
+    match active_guidance(pool, &DreamScope::Global).await {
+        Ok(items) => guidance_section(
+            items
+                .iter()
+                .filter(|item| item.target.as_deref() == Some(target))
+                .map(|item| item.text.as_str()),
+        ),
+        Err(error) => {
+            tracing::warn!("approved guidance unavailable: {error}");
+            String::new()
+        }
+    }
+}
+
+/// Freezes named-agent Guidance into only the matching agent's prompt.
+pub(crate) async fn add_agent_guidance(
+    pool: &SqlitePool,
+    project: Option<&str>,
+    include_team: bool,
+    snapshot: &mut crate::epoch::EpochSnapshot,
+) {
+    let items = match project {
+        Some(project) => project_guidance(pool, project).await,
+        None => active_guidance(pool, &DreamScope::Global).await,
+    };
+    match items {
+        Ok(items) => {
+            for agent in &mut snapshot.agents {
+                let target = format!("agent:{}", agent.name);
+                let section = guidance_section(
+                    items
+                        .iter()
+                        .filter(|item| {
+                            item.target.as_deref() == Some(target.as_str())
+                                || (include_team
+                                    && project.is_none()
+                                    && item.target.as_deref() == Some("team"))
+                        })
+                        .map(|item| item.text.as_str()),
+                );
+                if !section.is_empty() {
+                    agent.system_prompt.push_str("\n\n");
+                    agent.system_prompt.push_str(&section);
+                }
+            }
+        }
+        Err(error) => tracing::warn!(?project, "agent guidance unavailable: {error}"),
     }
 }
 
@@ -389,17 +447,28 @@ pub async fn journal(
     scope: &DreamScope,
     limit: i64,
 ) -> Result<Vec<DreamChange>> {
-    sqlx::query(&format!(
-        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 \
-         ORDER BY created_at DESC, rowid DESC LIMIT ?2"
+    let rows = sqlx::query(&format!(
+        "SELECT {CHANGE_COLUMNS}, \
+         (SELECT target FROM derived_records WHERE id=dream_changes.record_id) AS record_target, \
+         (SELECT claim_scope FROM derived_records WHERE id=dream_changes.record_id AND kind='guidance' \
+          AND status IN ('active','waiting','proposed')) AS guidance_scope \
+         FROM dream_changes WHERE scope=?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2"
     ))
     .bind(scope.as_str())
     .bind(limit)
     .fetch_all(pool)
-    .await?
-    .iter()
-    .map(map_change)
-    .collect()
+    .await?;
+    rows.iter().map(|row| {
+        let mut change = map_change(row)?;
+        let target: Option<String> = row.try_get("record_target")?;
+        let claim_scope: Option<String> = row.try_get("guidance_scope")?;
+        if let Some(detail) = change.detail.as_object_mut().filter(|_| claim_scope.as_deref().is_some_and(|scope| !super::checks::guidance_target_supported(target.as_deref(), scope))) {
+            detail.insert("deliveryWarning".to_owned(), json!(format!(
+                "Guidance target {} cannot be newly applied until its delivery and evaluation are supported", target.as_deref().unwrap_or("<missing>")
+            )));
+        }
+        Ok(change)
+    }).collect()
 }
 
 pub(crate) async fn insert_record(
@@ -755,6 +824,15 @@ async fn apply_in(
             record.status
         )));
     }
+    if matches!(
+        change.operation.as_str(),
+        "add" | "merge" | "split" | "rephrase" | "return"
+    ) {
+        ensure_deliverable(&record)?;
+        for id in created_by(change).iter().filter(|id| **id != record_id) {
+            ensure_deliverable(&record_in(tx, id).await?)?;
+        }
+    }
     let creates = matches!(change.operation.as_str(), "add" | "merge" | "split");
     if !creates && change.operation != "return" && record.status != "active" {
         return Err(AppError::Conflict(format!(
@@ -785,6 +863,14 @@ async fn apply_in(
             return Err(AppError::Conflict(format!(
                 "record {input} changed since this proposal"
             )));
+        }
+        if change.operation == "merge"
+            && record.kind == "guidance"
+            && (input_record.kind != "guidance" || input_record.target != record.target)
+        {
+            return Err(AppError::Conflict(
+                "a Guidance merge requires the same target for every input".to_owned(),
+            ));
         }
         replaced.push(input_record);
     }
@@ -841,6 +927,18 @@ async fn apply_in(
         .bind(detail.to_string())
         .execute(&mut **tx)
         .await?;
+    Ok(())
+}
+
+fn ensure_deliverable(record: &DerivedRecord) -> Result<()> {
+    if record.kind == "guidance"
+        && !super::checks::guidance_target_supported(record.target.as_deref(), &record.claim_scope)
+    {
+        return Err(AppError::Conflict(format!(
+            "Guidance target {} is not supported for delivery in this scope",
+            record.target.as_deref().unwrap_or("<missing>")
+        )));
+    }
     Ok(())
 }
 
@@ -1457,3 +1555,7 @@ fn shown_status(row: &SqliteRow) -> Result<String> {
         status
     })
 }
+
+#[cfg(test)]
+#[path = "records_tests.rs"]
+mod tests;

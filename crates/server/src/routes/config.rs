@@ -128,8 +128,13 @@ pub async fn patch_config(
         || (changes_chat_choice && state.engine_opt().is_none())
     {
         crate::refresh_engine_provider(&state).await?;
-    } else if changes_chat_choice {
-        state.runtime.update_config(Arc::new(updated.clone()));
+    } else if changes_chat_choice || current.dreaming != updated.dreaming {
+        let mut live = (*state.config()).clone();
+        if changes_chat_choice {
+            live.chat_model_choice = updated.chat_model_choice.clone();
+        }
+        live.dreaming = updated.dreaming.clone();
+        state.runtime.update_config(Arc::new(live));
     }
     if mcp_reload_required(&current, &updated) {
         if let Some(engine) = state.engine_opt() {

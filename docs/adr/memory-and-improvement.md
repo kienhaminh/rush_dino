@@ -5,7 +5,7 @@ RushDino learns from what the user already says in conversation, not from rating
 ## Improvements are risk-tiered and judged by user signal (ADR 0004, ADR 0035, Dreaming)
 
 - The system proposes improvements to skills, agent prompts, Memory, user preferences and Workflows, driven by Issues and metrics.
-- Low-risk changes, such as employee-agent skill or prompt tweaks, apply automatically with a changelog entry and one-click undo. High-risk changes wait for user approval: Main's prompt or the coordination role's prompt, Workflow structure, agent permissions or tools, and deleting important memory. For learned Guidance and Memory, ADR 0035, Dreaming narrows the low-risk tier to changes within one Project (see below).
+- High-risk changes wait for user approval: Main's prompt or the coordination role's prompt, Workflow structure, agent permissions or tools, and deleting important memory. Learned Guidance changes also wait for approval (ADR 0068); Memory follows the scope rules below.
 - A change is judged by comparing user feedback and the rate of wrong or unwanted results before and after, over several runs. Where explicit feedback is absent, Verifier results stand in, and silence counts as acceptance only for output the user actually saw. A worse result rolls back automatically. Guidance items use their own measurement in addition to before/after comparison, because one user's volume is too low for before/after comparison alone.
 - Personalisation comes from implicit signals in conversation (the user correcting, contradicting or restating a request, or giving an instruction), distilled by Dreaming. The user is never asked to rate replies.
 - 24/7 safety: auto-pause of a Workflow or agent after repeated failures, a global kill switch, and notifications only when the user is needed. There are no spend budgets (ADR 0033).
@@ -66,7 +66,7 @@ Why: periodic whole-memory summarization was rejected because repeated summariza
 
 - A Guidance item is one imperative instruction in the form "when ‹condition›, ‹action›", at most 200 characters, with a target (Main, the team, a skill, a tool, user preferences, a Project, or a shared Agent within one Project), evidence links and an Issue.
 - Guidance in a scope shares one prompt budget. The Dreamer keeps it within budget by merging and retiring, never by truncating.
-- Comprehension test: before applying a new or rephrased item, the Dreamer gives the runtime model the assembled Epoch prompt with the item, a held-out evidence episode the item was not written from, and a near-miss from a real trace of the same Issue where it must not apply, and checks the predicted behavior. An item that fails is rephrased at most twice, then dropped. Passing cases become a regression suite. A semantic check against the original sources still precedes application.
+- Comprehension test: before proposing a new, rephrased or merged item, or any part of a split, the Dreamer gives the runtime model the assembled Epoch prompt with the item, a held-out evidence episode the item was not written from, and a near-miss from a real trace of the same Issue where it must not apply, and checks the predicted behavior. An item that fails is rephrased at most twice, then dropped. Passing cases become a regression suite. A semantic check against the original sources still precedes proposal.
 - Each item records its opportunities (turns where its condition applied), compliance and harm, judged by Jev against a hand-labeled sample. Too few opportunities means "insufficient data" and the item stays.
 - An item is reverted on harm in at least two complied opportunities, counted only when it was the sole newly admitted item on that turn, or on a Verifier failure traced to its action. Persistently low compliance retires it.
 - At most one new item per Issue enters each Epoch.
@@ -107,13 +107,29 @@ Why (ADR 0046): routing every question through Main cost a model turn and a tool
 
 ## Dreaming applies with undo and asks for approval for what reaches everyone (ADR 0035, Dreaming, ADR 0004)
 
-- The Dreamer applies changes itself, with a changelog entry and one-click undo, within one Project: Project Memory; Guidance for that Project or for a shared Agent, skill or tool there; tier changes; outdated marks; link repairs. It also applies global Memory the user stated in Main.
-- Everything else that reaches everyone waits for approval: Guidance for Main, the team, or a shared Agent, skill or tool across Projects; user preferences and global Memory the user did not state; AGENTS.md edits; and any Guidance containing a command, URL, or permission or credential verb. ADR 0004's high-risk list still applies.
+- The Dreamer applies changes itself, with a changelog entry and one-click undo, within one Project: Project Memory; tier changes; outdated marks; link repairs. It also applies global Memory the user stated in Main.
+- Guidance changes and everything else that reaches everyone wait for approval: user preferences and global Memory the user did not state, AGENTS.md edits, and the high-risk changes in ADR 0004.
 - An undo or rejection records a reason (wrong, unclear, not now) on the claim key and its Issue. They are not proposed again until two distinct root runs afterwards support them or the user states them.
 - A pending proposal blocks its Issue and expires as "not now".
 - Approvals are the only non-silent part of dreaming, batched into one notification per dream; the Learning page is the journal of changes, measured effects and pending approvals.
 
-Why: approving every Dreamer change reintroduces the manual bottleneck ADR 0004 avoids for low-risk changes; undo, measurement and the approval gate on what reaches everyone bound the risk.
+Why: Memory changes remain scoped and reversible; Guidance can express arbitrary actions, so reliably distinguishing a harmless instruction from an executable command requires review rather than a keyword heuristic.
+
+## Guidance changes require approval (ADR 0068)
+
+- New and changed Guidance is proposed for operator approval in every scope, including a Project. The comprehension and provenance checks still apply before a proposal; approval does not widen its target or permissions.
+- Existing active Guidance remains active until explicitly changed or undone. Derived Memory retains its existing scope-based admission rules.
+- Until comprehension and measurement can use the intended recipient's actual prompt and turns, new and changed Guidance is limited to global Main and Project-wide targets. Previously active items remain inspectable; unsupported pending changes cannot be approved and may be retired.
+
+Why: arbitrary command names and shell syntax cannot be exhaustively identified by a command detector, and an unrecognized command in automatically applied Guidance could steer an agent without review.
+
+## Review-only skill proposal pilot (ADR 0069)
+
+- The Dreamer may propose a revision of the `handoff` skill from scoped user or system Observations explicitly naming it. The proposal records the source Observations, base hash, candidate, diff and rationale. It never writes the installed skill.
+- An operator can inspect proposals and record acknowledgement or dismissal through `rushdino skill-proposal` or the dreams API. Acknowledgement checks that the base hash is still current and records review only; applying a revision remains a separate, deliberate action.
+- The developer-only paired skill pilot runs isolated baseline and candidate homes and records the actual loaded skill hash. It does not change the model-only Trial contract or promote candidates.
+
+Why: a bounded review-only pilot tests whether recurring evidence produces useful changes without giving a background model authority to rewrite shared instructions.
 
 ## The operator compares models in side-by-side Trials on copies of the workspace (ADR 0007)
 

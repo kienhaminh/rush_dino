@@ -104,3 +104,61 @@ async fn websocket_chat_persists_override_metadata_in_run_snapshot() {
     server.abort();
     let _ = server.await;
 }
+
+#[tokio::test]
+async fn unknown_permission_policy_is_rejected_on_chat_surfaces() {
+    let home = tempfile::tempdir().unwrap();
+    let (base_url, server) = spawn_test_server(home.path()).await;
+    let client = reqwest::Client::new();
+    for (path, body) in [
+        (
+            "/api/chat",
+            json!({"message": "hello", "permission_policy": "unknown"}),
+        ),
+        (
+            "/api/runs",
+            json!({"message": "hello", "permissionPolicy": "unknown"}),
+        ),
+    ] {
+        let response = client
+            .post(format!("{base_url}{path}"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            response.status().is_client_error(),
+            "{path}: {}",
+            response.status()
+        );
+    }
+    let ws_url = base_url.replacen("http://", "ws://", 1) + "/api/ws/chat";
+    let (mut socket, _) = connect_async(&ws_url).await.unwrap();
+    socket
+        .send(Message::Text(
+            json!({"message": "hello", "permission_policy": "unknown"}).to_string(),
+        ))
+        .await
+        .unwrap();
+    let frame = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let payload: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+    assert_eq!(payload["type"], "error");
+    assert!(payload["message"]
+        .as_str()
+        .unwrap()
+        .contains("invalid chat request"));
+    let runs: Value = client
+        .get(format!("{base_url}/api/runs"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(runs["items"].as_array().unwrap().is_empty());
+    server.abort();
+}

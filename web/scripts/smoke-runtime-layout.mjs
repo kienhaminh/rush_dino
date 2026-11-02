@@ -23,7 +23,7 @@ export async function smokeRuntimeLayout({
       "No horizontal page overflow",
     );
   await viewport(1259);
-  await send("Page.navigate", { url: base + "/#/chat" });
+  await send("Page.navigate", { url: base + "/chat" });
   await wait(
     `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
     "chat loaded",
@@ -40,7 +40,7 @@ export async function smokeRuntimeLayout({
   );
   assert.ok(
     await evaluate(
-      `location.hash==='#/chat' && document.title.includes('RushDino') && !document.querySelector('vite-error-overlay')`,
+      `(location.pathname + location.search)==='/chat' && document.title.includes('RushDino') && !document.querySelector('vite-error-overlay')`,
     ),
     "Expected chat page without a framework error overlay",
   );
@@ -94,9 +94,9 @@ export async function smokeRuntimeLayout({
   pass(
     "Runtime status is a sibling column at 1259px and 1024px; toggling reclaims conversation width",
   );
-  await send("Page.navigate", { url: base + "/#/agents" });
+  await send("Page.navigate", { url: base + "/agents" });
   await wait(
-    `location.hash==='#/agents' && !!document.querySelector('[aria-label="Agents"]') && !document.querySelector('.chat-workspace')`,
+    `(location.pathname + location.search)==='/agents' && !!document.querySelector('[aria-label="Agents"]') && !document.querySelector('.chat-workspace')`,
     "agents loaded",
   );
   assert.equal(
@@ -110,7 +110,7 @@ export async function smokeRuntimeLayout({
     await evaluate(`!!document.querySelector('#chat-runtime-status')`),
     false,
   );
-  await send("Page.navigate", { url: base + "/#/chat" });
+  await send("Page.navigate", { url: base + "/chat" });
   await wait(
     `!!document.querySelector('aside#chat-runtime-status')`,
     "chat toggle and panel restored",

@@ -16,6 +16,7 @@ use super::{
 /// purpose, prompt-token estimate and start time.
 #[derive(Debug, Clone)]
 pub struct LlmCall {
+    pub(crate) context: Option<super::request_context::RequestContext>,
     pub(crate) excerpt: String,
     pub(crate) prefix_digest: String,
     /// False for requests that change the prefix by design, e.g. the no-tools wrap-up.
@@ -28,6 +29,7 @@ pub struct LlmCall {
 impl LlmCall {
     pub fn start(request: &ChatRequest, purpose: Purpose) -> Self {
         Self {
+            context: None,
             excerpt: super::excerpt_of_messages(&request.messages, 2000),
             prefix_digest: prefix_digest(request),
             compare_prefix: purpose.shares_prefix(),
@@ -35,6 +37,19 @@ impl LlmCall {
             purpose,
             estimate: PromptEstimate::of(request),
         }
+    }
+
+    pub fn with_context(
+        mut self,
+        request: &ChatRequest,
+        trace: Option<&std::sync::Arc<TraceContext>>,
+    ) -> Self {
+        self.context = trace.map(|trace| {
+            super::request_context::RequestContext::capture(request, |text, limit| {
+                trace.store.redact_with_limit(text, limit)
+            })
+        });
+        self
     }
 
     pub fn wrap_up(request: &ChatRequest) -> Self {

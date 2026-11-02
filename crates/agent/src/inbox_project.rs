@@ -466,6 +466,8 @@ impl InboxDispatcher {
             run_id: Some(binding.run_id.clone()),
             delegation_depth: 0,
             turn,
+            permission_policy: binding.permission_policy,
+            permission_task: binding.permission_task.clone(),
             workspace_override: Some(workspace.clone()),
             root_run_id: Some(binding.run_id.clone()),
             root_chat: Some(crate::tools::bash::RootChat {
@@ -690,6 +692,13 @@ impl InboxDispatcher {
             &mut fresh.layers,
         )
         .await?;
+        crate::dreaming::records::add_agent_guidance(
+            &requests.pool,
+            Some(&binding.project_id),
+            false,
+            &mut fresh,
+        )
+        .await;
         let epoch = self
             .turn
             .epochs
@@ -849,6 +858,8 @@ impl InboxDispatcher {
             run_id: Some(binding.run_id.clone()),
             delegation_depth: 0,
             turn: crate::caller::Turn::Agent,
+            permission_policy: binding.permission_policy,
+            permission_task: binding.permission_task.clone(),
             workspace_override: Some(workspace),
             root_run_id: Some(binding.run_id.clone()),
             root_chat: None,
@@ -916,6 +927,13 @@ impl InboxDispatcher {
                         &mut fresh.layers,
                     )
                     .await?;
+                    crate::dreaming::records::add_agent_guidance(
+                        &requests.pool,
+                        Some(&binding.project_id),
+                        false,
+                        &mut fresh,
+                    )
+                    .await;
                     Ok(Some((crate::epoch::PromptVariant::AgentTurn, fresh)))
                 },
             )

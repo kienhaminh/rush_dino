@@ -420,6 +420,17 @@ function validateBrowserRequest(request, port, developmentOrigins, pathname) {
   return { ok: true };
 }
 
+function isWorkspaceRoute(pathname) {
+  return (
+    /^\/(chat|projects|inbox|tasks|processes|workflows|executions|team-activity|agents|studios|experiments|learning|automations|brain|settings)(?:\/|$)/.test(
+      pathname,
+    ) &&
+    !/[%\\]/.test(pathname) &&
+    !pathname.split("/").some((part) => part === "." || part === "..") &&
+    !pathname.split("/").at(-1).includes(".")
+  );
+}
+
 async function serveAsset(request, response, pathname, assetsRoot) {
   let canonicalRoot;
   try {
@@ -433,7 +444,13 @@ async function serveAsset(request, response, pathname, assetsRoot) {
   try {
     canonicalPath = await realpath(filePath);
   } catch {
-    return sendText(response, 404, "Not Found");
+    if (!isWorkspaceRoute(pathname))
+      return sendText(response, 404, "Not Found");
+    try {
+      canonicalPath = await realpath(join(canonicalRoot, "index.html"));
+    } catch {
+      return sendText(response, 404, "Not Found");
+    }
   }
 
   if (!isInside(canonicalRoot, canonicalPath)) {

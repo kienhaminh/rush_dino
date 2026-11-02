@@ -253,7 +253,7 @@ try {
     mobile: false,
   });
 
-  await send("Page.navigate", { url: `${base}/#/processes` });
+  await send("Page.navigate", { url: `${base}/processes` });
   await wait(
     `!!document.querySelector('[aria-label="Phase guide catalog"]')&&[...document.querySelectorAll('button')].some(button=>button.textContent.includes('New Workflow'))`,
     "phase guide catalog and create action",
@@ -483,7 +483,7 @@ return {
     graphPreserved: true,
   };
 
-  await send("Page.navigate", { url: `${base}/#/inbox` });
+  await send("Page.navigate", { url: `${base}/inbox` });
   await wait(
     `!!document.querySelector('[aria-label="Agent inbox"]')`,
     "Agent inbox page",
@@ -531,7 +531,7 @@ return {
   assert.equal(task.preferredProcessId, approved.id);
   await openTask("Browser fixed script task");
   await wait(
-    `location.hash.includes(${JSON.stringify(`/tasks/${task.id}`)})&&document.body.innerText.includes('Produce the fixed-script-output value.')`,
+    `(location.pathname + location.search).includes(${JSON.stringify(`/tasks/${task.id}`)})&&document.body.innerText.includes('Produce the fixed-script-output value.')`,
     "Task detail opens with the saved request",
   );
   await click("Start task");
@@ -639,9 +639,9 @@ return {
   await noHorizontalOverflow("Task detail at desktop width");
   await screenshot("script-task-validation");
 
-  await send("Page.navigate", { url: `${base}/#/inbox` });
+  await send("Page.navigate", { url: `${base}/inbox` });
   await wait(
-    `location.hash==='#/inbox'&&!!document.querySelector('[aria-label="Agent inbox"]')&&document.body.innerText.includes('Browser fixed script task')`,
+    `(location.pathname + location.search)==='/inbox'&&!!document.querySelector('[aria-label="Agent inbox"]')&&document.body.innerText.includes('Browser fixed script task')`,
     "return to Agent inbox",
   );
   await click("New task");
@@ -711,7 +711,7 @@ return {
 
   await openTask("Browser adaptive PM script task");
   await wait(
-    `location.hash.includes(${JSON.stringify(`/tasks/${adaptiveTask.id}`)})&&document.body.innerText.includes('Create a deterministic result and validate every acceptance criterion.')`,
+    `(location.pathname + location.search).includes(${JSON.stringify(`/tasks/${adaptiveTask.id}`)})&&document.body.innerText.includes('Create a deterministic result and validate every acceptance criterion.')`,
     "adaptive Task detail opens",
   );
   await click("Start task");

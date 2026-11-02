@@ -10,7 +10,7 @@ export async function smokeQuestions({
   screenshot,
   pass,
 }) {
-  await send("Page.navigate", { url: `${base}/#/chat` });
+  await send("Page.navigate", { url: `${base}/chat` });
   await wait(
     `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
     "Main composer",

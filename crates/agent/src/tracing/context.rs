@@ -377,7 +377,14 @@ impl TraceContext {
         span.duration_ms = Some(timing.duration_ms);
         span.input_excerpt = Some(call.excerpt.clone());
         span.output_excerpt = Some(response_excerpt.to_owned());
-        self.emit(span);
+        if let Some(trial) = &self.attribution.trial {
+            trial.stamp(&mut span);
+        }
+        if let Some(context) = &call.context {
+            self.store.record_context(span, context.clone());
+        } else {
+            self.store.record(span);
+        }
     }
 
     /// Records a failed LLM call; a provider failure also tags this span.

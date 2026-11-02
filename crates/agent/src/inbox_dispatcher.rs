@@ -376,7 +376,14 @@ impl InboxDispatcher {
             .conversation
             .create_agent_conversation_with_id(&conv_id, &format!("{agent_name}: inbox"))
             .await?;
-        let fresh = agent_turn_snapshot(&self.turn, &session_ctx.for_main()).await;
+        let mut fresh = agent_turn_snapshot(&self.turn, &session_ctx.for_main()).await;
+        crate::dreaming::records::add_agent_guidance(
+            self.turn.conversation.pool().as_ref(),
+            None,
+            true,
+            &mut fresh,
+        )
+        .await;
         let epoch = self
             .turn
             .epochs
@@ -439,6 +446,8 @@ impl InboxDispatcher {
             run_id: None,
             delegation_depth: 0,
             turn: crate::caller::Turn::Agent,
+            permission_policy: message.permission_policy,
+            permission_task: message.permission_task.clone(),
             workspace_override: Some(agent_workspace),
             root_run_id: None,
             root_chat: None,
@@ -504,10 +513,15 @@ impl InboxDispatcher {
                     transcript: TranscriptPolicy::Append,
                 },
                 async {
-                    Ok(Some((
-                        PromptVariant::AgentTurn,
-                        agent_turn_snapshot(&self.turn, &session_ctx.for_main()).await,
-                    )))
+                    let mut fresh = agent_turn_snapshot(&self.turn, &session_ctx.for_main()).await;
+                    crate::dreaming::records::add_agent_guidance(
+                        self.turn.conversation.pool().as_ref(),
+                        None,
+                        true,
+                        &mut fresh,
+                    )
+                    .await;
+                    Ok(Some((PromptVariant::AgentTurn, fresh)))
                 },
             )
             .await

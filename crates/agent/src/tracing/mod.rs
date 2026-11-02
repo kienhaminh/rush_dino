@@ -10,6 +10,7 @@ pub mod opener;
 pub mod purpose;
 pub mod query;
 pub mod redact;
+pub mod request_context;
 pub mod retention;
 pub mod rollup;
 pub mod scope;

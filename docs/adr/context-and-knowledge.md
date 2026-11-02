@@ -6,6 +6,7 @@ A conversation's system prompt is an Epoch snapshot, refreshed only at the next 
 
 - A conversation captures its system prompt when its context starts and keeps it across turns and server restarts.
 - Changes to instruction files, user preferences, skill and agent indexes, Project context, Dreamer Guidance items and Pinned instructions reach the prompt at the next successful compaction or context reset. The next turn uses the refreshed prompt; the current turn keeps its original one. Failed compaction keeps the existing prompt. In Project prompts, the Project's Guidance replaces Main's.
+- The operator can also compact a session from the Context panel before the automatic threshold. Manual compaction summarizes the context the selected model would receive, keeps the latest exchange and the configured share of current history, and leaves the stored transcript intact. A running or queued turn blocks the operation; incoming turns wait until its summary, cursor and refreshed Epoch are saved together.
 - No code-side contract check rebinds a bound prompt: when RushDino's own prompt text changes, a conversation takes it up at its next compaction or reset (ADR 0042).
 - Exception: Pinned instructions (ADR 0035) reach the current Main conversation at once as a context message outside the cache-stable prefix, and the Epoch at its next refresh.
 - Starting a conversation, resetting its context or switching its provider or model loads the current files. Main loads `AGENTS.md` (or the onboarding `BOOTSTRAP.md`), `SOUL.md`, `IDENTITY.md` and `USER.md`.
@@ -117,3 +118,9 @@ Why: the contract checks multiplied with every prompt change, each a hidden rebi
 
 Why: the operational guidance cost several thousand tokens on every turn, most of which never coordinate anything. The cost is one extra `skill_load` call on turns that do.
 
+
+## Conversation facts follow a durable post-turn queue (ADR 0071)
+
+Assistant-turn messages and their pending Knowledge extraction commit together. A background worker extracts them in conversation order, retries failures with backoff, and resumes after restart; failures in one conversation do not hold up others. After eight failed attempts it retains and logs the failed item for repair and advances that conversation. The next turn may start before its predecessor's facts are available, and its user-message extraction may precede them. Each background attempt has its own trace linked to the originating turn, so its model cost remains attributable without extending the finished turn.
+
+Why: model extraction can take much longer than delivering an answer. Persisting the work separately keeps the reply responsive without losing extraction on a restart. Accepted cost: Knowledge is eventually consistent and pending work can accumulate while extraction is unavailable.

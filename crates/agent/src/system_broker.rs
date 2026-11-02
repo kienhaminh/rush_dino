@@ -16,6 +16,8 @@ pub struct ShellExecRequest {
     /// Further directories the command may write in: the folders linked to the Project the
     /// agent works for. The server drops any that is not a project directory.
     pub writable: Vec<PathBuf>,
+    /// Confine writes strictly to the assigned workspace, regardless of permission policy.
+    pub workspace_only: bool,
     pub host_cwd: Option<PathBuf>,
     pub timeout_secs: u64,
     pub session_id: Option<String>,
@@ -217,6 +219,26 @@ pub trait SystemBroker: Send + Sync {
     async fn prepare_shell(&self, _request: &ShellExecRequest) -> Result<ShellLaunch> {
         Err(rushdino_common::AppError::Agent(
             "background processes are unavailable through this broker".to_owned(),
+        ))
+    }
+    /// Issues execution credentials after the launch has been authorized.
+    async fn activate_shell(
+        &self,
+        _request: &ShellExecRequest,
+        _launch: ShellLaunch,
+    ) -> Result<ShellLaunch> {
+        Err(rushdino_common::AppError::Agent(
+            "shell activation is unavailable through this broker".into(),
+        ))
+    }
+    /// Executes the exact launch prepared and authorized by the caller.
+    async fn execute_prepared_shell(
+        &self,
+        _request: ShellExecRequest,
+        _launch: ShellLaunch,
+    ) -> Result<ShellExecResult> {
+        Err(rushdino_common::AppError::Agent(
+            "prepared shell execution is unavailable through this broker".into(),
         ))
     }
     async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult>;

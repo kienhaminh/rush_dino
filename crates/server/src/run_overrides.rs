@@ -132,6 +132,8 @@ pub(crate) async fn resolve_profile_override(
         profile_id: Some(resolved.profile_id),
         thinking_level: thinking_mode,
         selected_skills: Vec::new(),
+        permission_policy: Default::default(),
+        permission_task: None,
     })
 }
 

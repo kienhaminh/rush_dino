@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, Weak},
-    time::Duration,
+    time::{Duration, Instant as StdInstant},
 };
 
 use chrono::{DateTime, Utc};
@@ -200,6 +200,7 @@ struct Entry {
     fenced: bool,
     owner: Option<Owner>,
     started_at: DateTime<Utc>,
+    started_instant: StdInstant,
     expires_at: DateTime<Utc>,
     pid: Option<u32>,
     output: Mutex<Output>,
@@ -283,18 +284,31 @@ impl BackgroundProcesses {
     }
 
     /// Stops every process each time `engaged` turns true (the kill switch).
-    pub fn watch_kill_switch(self: &Arc<Self>, mut engaged: watch::Receiver<bool>) {
+    pub fn watch_kill_switch(self: &Arc<Self>, mut engaged: watch::Receiver<Option<StdInstant>>) {
         let registry = Arc::downgrade(self);
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return;
         };
         handle.spawn(async move {
             loop {
-                if *engaged.borrow_and_update() {
+                let cutoff = *engaged.borrow_and_update();
+                if let Some(cutoff) = cutoff {
                     let Some(registry) = registry.upgrade() else {
                         return;
                     };
-                    let stopped = registry.stop_all(reason::KILL_SWITCH).await;
+                    let targets: Vec<_> = registry
+                        .entries()
+                        .iter()
+                        .filter(|entry| entry.running() && entry.started_instant <= cutoff)
+                        .cloned()
+                        .collect();
+                    let stopped = targets.len();
+                    futures::future::join_all(
+                        targets
+                            .iter()
+                            .map(|entry| stop_entry(entry, reason::KILL_SWITCH)),
+                    )
+                    .await;
                     if stopped > 0 {
                         tracing::info!(stopped, "kill switch stopped background processes");
                     }
@@ -379,6 +393,7 @@ impl BackgroundProcesses {
             fenced: launch.fence.is_some(),
             owner,
             started_at,
+            started_instant: StdInstant::now(),
             expires_at: started_at
                 + chrono::Duration::from_std(lifetime).unwrap_or(chrono::Duration::MAX),
             pid: child.id(),

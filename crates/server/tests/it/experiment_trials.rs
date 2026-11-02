@@ -49,8 +49,8 @@ use support::{
 };
 use tower::util::ServiceExt;
 
-const MODEL_A: &str = "gpt-6-astra";
-const MODEL_B: &str = "gpt-6-sol";
+const MODEL_A: &str = "gpt-4.1";
+const MODEL_B: &str = "gpt-4.1-mini";
 const PAGE: &str = "<html><body><nav>Menu</nav><main><p>Trial fact: 42</p></main></body></html>";
 
 #[derive(Default)]

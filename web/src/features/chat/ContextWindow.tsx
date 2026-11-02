@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { request, segment } from "@/lib/http";
 import { Progress } from "@/components/ui/progress";
+import { ContextActions } from "./ContextActions";
+import { ContextDetails } from "./ContextDetails";
 import { Button } from "@/components/ui/button";
 import type { Conversation } from "./api";
 import type { CSSProperties } from "react";
@@ -16,6 +18,7 @@ type Span = {
   promptTokens: number | null;
   completionTokens: number | null;
   startedAt: string;
+  inputExcerpt?: string | null;
   attributes: {
     purpose?: string;
     promptBreakdown?: Record<string, unknown>;
@@ -163,9 +166,14 @@ export function ContextWindow({
   }
   if (!metrics)
     return (
-      <p className="runtime-note">
-        Context not measured yet. Send a message to collect usage.
-      </p>
+      <div>
+        <p className="runtime-note">
+          Context not measured yet. Send a message to collect usage.
+        </p>
+        {conversation && (
+          <ContextActions key={conversation.id} conversation={conversation} />
+        )}
+      </div>
     );
   return (
     <div>
@@ -260,6 +268,23 @@ export function ContextWindow({
             {((free / limit!) * 100).toFixed(1)}%
           </span>
         </div>
+      )}
+      {conversation && (
+        <ContextActions
+          key={`${conversation.id}:${metrics.measuredAt ?? ""}`}
+          conversation={conversation}
+          usedFraction={used !== null && limit ? used / limit : null}
+        >
+          {traceId && span && (
+            <ContextDetails
+              key={span.spanId}
+              traceId={traceId}
+              spanId={span.spanId}
+              model={span.model}
+              excerpt={span.inputExcerpt}
+            />
+          )}
+        </ContextActions>
       )}
       {!hasParts && trace.isFetching && (
         <p className="runtime-note">Loading usage breakdown…</p>

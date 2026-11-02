@@ -1,9 +1,7 @@
 use super::{inbox_conversation_id, inbox_queue_key, origin_of_conversation};
 
 #[test]
-fn a_message_queues_per_teammate_and_origin_conversation() {
-    assert_eq!(inbox_queue_key("ankylo", Some("desktop")), "ankylo@desktop");
-    assert_eq!(inbox_queue_key("ankylo", Some("chat-7")), "ankylo@chat-7");
+fn a_message_without_an_origin_uses_the_teammate_queue() {
     // Without an origin (the HTTP route, a legacy row) the teammate keeps one queue.
     assert_eq!(inbox_queue_key("ankylo", None), "ankylo");
 }
@@ -47,6 +45,8 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
         run_id: None,
         delegation_depth: 0,
         turn: crate::caller::Turn::Agent,
+        permission_policy: crate::caller::PermissionPolicy::default(),
+        permission_task: None,
         workspace_override: None,
         root_run_id: None,
         root_chat: None,
@@ -74,4 +74,64 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
             .unwrap();
     keys.sort();
     assert_eq!(keys, ["ankylo@chat-7", "ankylo@desktop"]);
+}
+
+#[tokio::test]
+async fn queued_policy_survives_reopening_and_legacy_messages_default_to_standard() {
+    use crate::caller::PermissionPolicy;
+    use crate::tools::bash::with_tool_execution_context;
+
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("queue.db");
+    let pool = std::sync::Arc::new(rushdino_common::db::init_pool(&path).await.unwrap());
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let store = super::AgentMessageStore::new(pool.clone());
+    let caller = crate::caller::Caller {
+        actor: "main".into(),
+        permission_policy: PermissionPolicy::FullAccess,
+        permission_task: Some("original operator task".into()),
+        ..Default::default()
+    };
+    let sent = with_tool_execution_context(
+        caller.context(),
+        store.send(
+            "main",
+            "ankylo",
+            "task",
+            super::AgentMessageState::Pending,
+            None,
+        ),
+    )
+    .await
+    .unwrap();
+    drop(store);
+    pool.close().await;
+    drop(pool);
+    let pool = std::sync::Arc::new(rushdino_common::db::init_pool(&path).await.unwrap());
+    let reopened = super::AgentMessageStore::new(pool.clone());
+    let recovered = reopened
+        .claim_next_pending("ankylo")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(recovered.permission_policy, PermissionPolicy::FullAccess);
+    assert_eq!(
+        recovered.permission_task.as_deref(),
+        Some("original operator task")
+    );
+    sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,read,state,created_at,queue_key) VALUES ('legacy','main','stego','task',0,'pending','2020','stego')")
+        .execute(pool.as_ref()).await.unwrap();
+    assert_eq!(
+        reopened
+            .claim_next_pending("stego")
+            .await
+            .unwrap()
+            .unwrap()
+            .permission_policy,
+        PermissionPolicy::Standard
+    );
+    let public_message = serde_json::to_value(sent).unwrap();
+    let object = public_message.as_object().unwrap();
+    assert!(!object.contains_key("permission_policy"));
+    assert!(!object.contains_key("permission_task"));
 }

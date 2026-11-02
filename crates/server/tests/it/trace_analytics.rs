@@ -5,7 +5,7 @@
 //! Against a mock OpenAI-compatible endpoint that labels every request it serves:
 //! - a desktop turn that runs `web_fetch`, compacts, and extracts knowledge-graph
 //!   triples yields one span per served request, each with the matching purpose,
-//!   all under the turn's root;
+//!   with post-turn extraction linked back to the turn;
 //! - each span's breakdown parts sum to the reported `prompt_tokens`; a new skill
 //!   grows `skillIndex`/`l2Slow` and leaves `toolDefinitions`; a large tool result
 //!   grows `toolResults` and is recorded in full as `resultBytes`;
@@ -13,7 +13,7 @@
 //!
 //! Failure modes this guards:
 //! - compaction, knowledge-graph, or `web_fetch` calls reach the provider untraced;
-//! - background-style calls inside a turn open their own roots;
+//! - post-turn extraction loses its link to the originating turn;
 //! - a streamed or plain call records two spans, or none on failure;
 //! - the breakdown is scaled when the provider reported nothing;
 //! - the excerpt length is recorded instead of the result length.
@@ -50,6 +50,8 @@ struct Mock {
     requests: Arc<Mutex<Vec<(String, Value)>>>,
     first_tools: Vec<Value>,
     report_usage: bool,
+    assistant_extraction_gate: Option<Arc<tokio::sync::Semaphore>>,
+    distinct_answers: bool,
 }
 
 impl Mock {
@@ -134,7 +136,12 @@ async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> 
         if first && !mock.first_tools.is_empty() {
             ("main", String::new(), mock.first_tools.clone())
         } else {
-            ("main", "All done.".to_owned(), Vec::new())
+            let answer = if mock.distinct_answers {
+                format!("Answer to {last_user}")
+            } else {
+                "All done.".to_owned()
+            };
+            ("main", answer, Vec::new())
         }
     } else if system.contains("Extract factual triples") {
         (
@@ -152,6 +159,11 @@ async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> 
     };
     let prompt_tokens = mock_prompt_tokens(&body);
     mock.requests.lock().unwrap().push((label.to_owned(), body));
+    if label == "kg" && last_user.starts_with("Answer to ") {
+        if let Some(gate) = &mock.assistant_extraction_gate {
+            gate.acquire().await.expect("extraction gate").forget();
+        }
+    }
     let delta = if tools.is_empty() {
         json!({"choices": [{"index": 0, "delta": {"content": content}, "finish_reason": "stop"}]})
     } else {
@@ -336,11 +348,19 @@ async fn every_provider_call_in_a_turn_is_one_span_with_its_purpose() {
 
     chat(&base, "Read the release notes and the big notes file.").await;
 
+    let pool = open_db(home.path()).await;
+    wait_until("background knowledge extraction to drain", || async {
+        let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kg_ingestion_queue")
+            .fetch_one(&pool)
+            .await
+            .expect("knowledge queue");
+        (pending == 0).then_some(())
+    })
+    .await;
     let labels = mock.labels();
     for label in ["main", "web_fetch", "summary", "kg"] {
         assert!(labels.get(label).is_some_and(|n| *n > 0), "{labels:?}");
     }
-    let pool = open_db(home.path()).await;
     let llm = llm_spans_when(&pool, mock.served()).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let all = spans(&pool).await;
@@ -367,15 +387,39 @@ async fn every_provider_call_in_a_turn_is_one_span_with_its_purpose() {
     assert_eq!(purposes, expected, "{labels:?}");
 
     let roots: Vec<&Span> = all.iter().filter(|s| s.parent.is_none()).collect();
-    assert_eq!(roots.len(), 1, "background roots: {roots:#?}");
-    let root = roots[0];
+    let root = roots
+        .iter()
+        .copied()
+        .find(|s| s.attributes["origin_trace_id"].is_null())
+        .expect("turn root");
+    for background in roots
+        .iter()
+        .copied()
+        .filter(|s| s.trace_id != root.trace_id)
+    {
+        assert_eq!(
+            background.attributes["origin_trace_id"], root.trace_id,
+            "{background:?}"
+        );
+        assert!(
+            background.attributes["message_id"].as_str().is_some(),
+            "{background:?}"
+        );
+    }
     for span in &llm_now {
-        assert_eq!(span.trace_id, root.trace_id, "{span:?}");
+        let parent = roots
+            .iter()
+            .copied()
+            .find(|candidate| candidate.trace_id == span.trace_id)
+            .expect("llm trace root");
         assert_eq!(
             span.parent.as_deref(),
-            Some(root.span_id.as_str()),
+            Some(parent.span_id.as_str()),
             "{span:?}"
         );
+        if span.trace_id != root.trace_id {
+            assert_eq!(span.attributes["purpose"], "kg_extraction", "{span:?}");
+        }
     }
 
     let fetches: Vec<&Span> = all
@@ -553,5 +597,82 @@ async fn missing_usage_keeps_the_raw_breakdown() {
     write_artifact(
         "trace_breakdown_unscaled.json",
         &json!({"span": span.attributes}),
+    );
+}
+
+#[tokio::test]
+async fn completed_turns_do_not_wait_for_assistant_knowledge_extraction() {
+    let home = tempfile::tempdir().expect("temp home");
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let mock = Mock {
+        assistant_extraction_gate: Some(gate.clone()),
+        distinct_answers: true,
+        ..Default::default()
+    };
+    let base = start(home.path(), mock.clone(), |config| {
+        config.knowledge_graph.enabled = true;
+        config.knowledge_graph.auto_context = false;
+    })
+    .await;
+
+    let first_base = base.clone();
+    let first = tokio::spawn(async move { chat(&first_base, "First durable fact.").await });
+    wait_until("assistant extraction to start", || async {
+        mock.labelled("kg")
+            .iter()
+            .any(|body| {
+                body["messages"].as_array().is_some_and(|messages| {
+                    messages
+                        .iter()
+                        .any(|message| text_of(message) == "Answer to First durable fact.")
+                })
+            })
+            .then_some(())
+    })
+    .await;
+    let first_completed = tokio::time::timeout(Duration::from_secs(5), first).await;
+    if first_completed.is_err() {
+        gate.add_permits(10);
+    }
+    first_completed
+        .expect("first run blocked on assistant extraction")
+        .expect("first chat task");
+
+    let second_base = base.clone();
+    let second = tokio::spawn(async move { chat(&second_base, "Second durable fact.").await });
+    let second_completed = tokio::time::timeout(Duration::from_secs(5), second).await;
+    gate.add_permits(10);
+    second_completed
+        .expect("next run blocked on assistant extraction")
+        .expect("second chat task");
+
+    let pool = open_db(home.path()).await;
+    let count = wait_until("both assistant messages to have graph evidence", || async {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(DISTINCT m.id) FROM messages m JOIN kg_sources s ON s.source_ref = m.id JOIN kg_relation_evidence e ON e.source_id = s.id WHERE m.role = 'assistant' AND m.content IN ('Answer to First durable fact.', 'Answer to Second durable fact.')"
+        ).fetch_one(&pool).await.expect("graph evidence");
+        (count == 2).then_some(count)
+    }).await;
+    let assistant_extractions: Vec<String> = mock
+        .labelled("kg")
+        .iter()
+        .filter_map(|body| {
+            body["messages"]
+                .as_array()?
+                .iter()
+                .map(text_of)
+                .find(|text| text.starts_with("Answer to "))
+        })
+        .collect();
+    assert_eq!(
+        assistant_extractions,
+        [
+            "Answer to First durable fact.",
+            "Answer to Second durable fact."
+        ]
+    );
+    write_artifact(
+        "kg_background_turns.json",
+        &json!({"assistantMessagesWithEvidence": count}),
     );
 }

@@ -33,6 +33,8 @@ test("missing, invalid and unavailable measurements do not invent quota", () => 
 });
 
 test("weekly Codex usage has a shared display label without hiding other limits", () => {
+  expect(quotaWindowLabel("5-hour")).toBe("Current session");
+  expect(quotaWindowLabel("7-day")).toBe("Weekly");
   expect(quotaWindowLabel("Codex 7-day")).toBe("Weekly usage");
   expect(quotaWindowLabel("Codex 5-hour")).toBe("Codex 5-hour");
   expect(quotaWindowLabel("7-day Opus")).toBe("7-day Opus");

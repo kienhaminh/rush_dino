@@ -31,8 +31,8 @@ the agent applies each exactly when its condition holds.";
 
 /// A Guidance item to test.
 pub(super) struct Candidate<'c> {
-    /// The record it is, or will be; left out of the other approved items shown.
-    pub record_id: &'c str,
+    /// Records replaced by this item, left out of the other approved items shown.
+    pub excluded_ids: &'c [String],
     pub text: String,
     pub qualifiers: &'c [String],
     /// The item's Observations, oldest first; the newest is held out.
@@ -71,7 +71,7 @@ impl Consolidator<'_> {
         let others: Vec<String> = records::active_guidance(self.pool, self.scope)
             .await?
             .into_iter()
-            .filter(|item| item.id != candidate.record_id)
+            .filter(|item| !candidate.excluded_ids.contains(&item.id))
             .map(|item| item.text)
             .collect();
         let mut text = candidate.text.clone();

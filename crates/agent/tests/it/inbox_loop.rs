@@ -20,6 +20,8 @@ fn context(actor: &str) -> ToolExecutionContext {
         run_id: None,
         delegation_depth: 0,
         turn: rushdino_agent::caller::Turn::Agent,
+        permission_policy: rushdino_agent::caller::PermissionPolicy::default(),
+        permission_task: None,
         workspace_override: None,
         root_run_id: None,
         root_chat: None,

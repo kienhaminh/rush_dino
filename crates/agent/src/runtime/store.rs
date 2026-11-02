@@ -72,6 +72,16 @@ impl RunStore {
         }
     }
 
+    pub(super) async fn has_live_conversation_run(&self, conversation_id: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE conversation_id = ?1 \
+             AND state NOT IN ('completed', 'failed', 'aborted'))",
+        )
+        .bind(conversation_id)
+        .fetch_one(self.pool.as_ref())
+        .await?)
+    }
+
     /// Fails the runs created before `booted_at` that never reached a terminal state.
     pub async fn reconcile_incomplete_runs(&self, booted_at: &str) -> Result<()> {
         let now = Utc::now().to_rfc3339();

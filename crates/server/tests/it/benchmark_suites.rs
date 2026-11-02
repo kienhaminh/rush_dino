@@ -53,8 +53,8 @@ use support::{
     text_of,
 };
 
-const MODEL_A: &str = "gpt-6-astra";
-const MODEL_B: &str = "gpt-6-sol";
+const MODEL_A: &str = "gpt-4.1";
+const MODEL_B: &str = "gpt-4.1-mini";
 const INPUTS: [&str; 3] = [
     "fetch: read the page",
     "write: first notes",
@@ -374,6 +374,50 @@ async fn suites_run_with_models_and_drift_on_schedule() {
         summaries += model_summaries;
     }
     assert_eq!(summaries, 1, "one Trial fetched, the other got the cache");
+    let changed = &first["inputs"][0]["models"][0]["trials"][0];
+    let original_epoch = changed["epochId"].as_str().unwrap();
+    sqlx::query("INSERT INTO prompt_epochs (id,digest,layers_json,agents_json,tool_digest,created_at) SELECT 'later-suite-epoch','later-suite-digest',layers_json,agents_json,tool_digest,created_at FROM prompt_epochs WHERE id = ?")
+        .bind(original_epoch).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE trials SET epoch_id='later-suite-epoch', status='failed' WHERE id=?")
+        .bind(changed["id"].as_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, mixed) = send(
+        &app,
+        Method::GET,
+        &format!("/api/suite-runs/{}", first["run"]["id"].as_str().unwrap()),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(mixed["mixedEpochs"], true, "{mixed}");
+    assert_eq!(mixed["inputs"][0]["mixedEpochs"], true, "{mixed}");
+    assert_eq!(mixed["inputs"][0]["models"][0]["mixedEpochs"], false);
+    let entry = model_results(&mixed, MODEL_A);
+    assert_eq!(entry["mixedEpochs"], true, "{entry}");
+    let later = entry["epochCohorts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["epochId"] == "later-suite-epoch")
+        .unwrap();
+    assert_eq!(later["trials"], 1, "{later}");
+    assert_eq!(later["statusCounts"], json!({"failed": 1}), "{later}");
+    assert_eq!(
+        later["figures"]["costMicroUsd"], changed["figures"]["costMicroUsd"],
+        "{later}"
+    );
+    assert!(later["spread"].as_object().unwrap().is_empty(), "{later}");
+    assert_eq!(
+        mixed["inputs"][0]["models"][0]["epochCohorts"][0]["epochId"],
+        "later-suite-epoch"
+    );
+    sqlx::query("UPDATE trials SET epoch_id=?, status='completed' WHERE id=?")
+        .bind(original_epoch)
+        .bind(changed["id"].as_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(mock.page_hits.load(Ordering::SeqCst), 1);
     let recorded = fetch_results(&pool, &first).await;
     assert_eq!(recorded.len(), 2, "{recorded:?}");

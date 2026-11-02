@@ -117,6 +117,8 @@ pub struct AgentEngine {
     pub(crate) process_launcher: Arc<crate::engine_background_processes::ProcessLauncher>,
     inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
     inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
+    pub(crate) kg_ingestion_notify: Arc<tokio::sync::Notify>,
+    kg_ingestion_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
 }
 
 #[derive(Debug, Clone)]
@@ -177,6 +179,8 @@ pub(crate) struct AssistantRunJob {
     pub(crate) provider_name: String,
     pub(crate) model: String,
     pub(crate) thinking_level_override: Option<ThinkingLevel>,
+    pub(crate) permission_policy: crate::caller::PermissionPolicy,
+    pub(crate) permission_task: Option<String>,
     pub(crate) ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     pub(crate) completion_tx:
         Option<oneshot::Sender<std::result::Result<AssistantRunOutput, String>>>,
@@ -187,6 +191,8 @@ pub(crate) struct AssistantRunJob {
 
 #[derive(Default)]
 pub struct AssistantRunOverrides {
+    pub permission_policy: crate::caller::PermissionPolicy,
+    pub permission_task: Option<String>,
     pub model_selection: Option<rushdino_common::config::ModelSelection>,
     pub provider: Option<Arc<Provider>>,
     pub provider_name: Option<String>,
@@ -224,6 +230,22 @@ pub(crate) async fn persist_usage_metric_from_execution(
 
 impl AgentEngine {
     pub fn start_background_work(self: &Arc<Self>) {
+        let mut kg_task = self
+            .kg_ingestion_task
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if kg_task.is_none() {
+            if let Some(graph) = &self.knowledge_graph {
+                *kg_task = Some(crate::engine_kg_ingestion::start(
+                    self.pool.clone(),
+                    graph.clone(),
+                    self.kg_ingestion_notify.clone(),
+                    self.tracer.clone(),
+                    self.trace_identity(),
+                ));
+            }
+        }
+        drop(kg_task);
         let mut task = self
             .inbox_task
             .lock()
@@ -234,6 +256,15 @@ impl AgentEngine {
     }
 
     pub async fn stop_background_work(&self) {
+        let kg_task = self
+            .kg_ingestion_task
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        if let Some(task) = kg_task {
+            let _ = task.stop.send(true);
+            let _ = task.task.await;
+        }
         let task = self
             .inbox_task
             .lock()
@@ -306,6 +337,8 @@ impl AgentEngine {
         Ok(Self {
             inbox_dispatcher,
             inbox_task: Default::default(),
+            kg_ingestion_task: Default::default(),
+            kg_ingestion_notify: Arc::new(tokio::sync::Notify::new()),
             provider,
             pool: deps.pool.clone(),
             project_team: deps.project_team,
@@ -489,6 +522,14 @@ impl AgentEngine {
 
 impl Drop for AgentEngine {
     fn drop(&mut self) {
+        if let Some(task) = self
+            .kg_ingestion_task
+            .get_mut()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+        {
+            task.task.abort();
+        }
         if let Some(task) = self
             .inbox_task
             .get_mut()

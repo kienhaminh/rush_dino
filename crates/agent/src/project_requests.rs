@@ -21,6 +21,8 @@ pub struct ProjectRun {
     pub origin_conversation_id: String,
     pub origin_session_id: Option<String>,
     pub root_run_id: Option<String>,
+    pub(crate) permission_policy: crate::caller::PermissionPolicy,
+    pub(crate) permission_task: Option<String>,
 }
 
 /// Where a Project request came from: the operator's Main chat, a background
@@ -208,6 +210,38 @@ impl ProjectRequests {
         save_user_message: bool,
         overrides: crate::engine::AssistantRunOverrides,
     ) -> Result<RunSnapshot> {
+        self.enqueue_from_caller_with_overrides(
+            project,
+            origin,
+            session,
+            task,
+            root_run,
+            save_user_message,
+            overrides,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn enqueue_from_caller_with_overrides(
+        &self,
+        project: &str,
+        origin: &str,
+        session: &str,
+        task: &str,
+        root_run: Option<&str>,
+        save_user_message: bool,
+        overrides: crate::engine::AssistantRunOverrides,
+        caller: Option<&crate::caller::Caller>,
+    ) -> Result<RunSnapshot> {
+        let permission_policy = caller
+            .map(|caller| caller.permission_policy)
+            .unwrap_or(overrides.permission_policy);
+        let permission_task = caller.map_or_else(
+            || Some(task.to_owned()),
+            |caller| caller.permission_task.clone(),
+        );
         let conversation = self
             .conversation
             .get_owned_conversation("local", origin)
@@ -242,6 +276,8 @@ impl ProjectRequests {
                 RequestOrigin::Background
             },
             prepared,
+            permission_policy,
+            permission_task,
         )
         .await
     }
@@ -259,6 +295,8 @@ impl ProjectRequests {
             AppError::Validation("the Studio session is not bound to a Project".into())
         })?;
         let origin = &session.conversation_id;
+        let permission_policy = overrides.permission_policy;
+        let permission_task = Some(task.to_owned());
         let prepared = self.prepare_request(project, task, overrides).await?;
         self.enqueue_prepared(
             project,
@@ -269,6 +307,8 @@ impl ProjectRequests {
             true,
             RequestOrigin::Studio,
             prepared,
+            permission_policy,
+            permission_task,
         )
         .await
     }
@@ -331,6 +371,8 @@ impl ProjectRequests {
         title: Option<&str>,
         overrides: crate::engine::AssistantRunOverrides,
     ) -> Result<RunSnapshot> {
+        let permission_policy = overrides.permission_policy;
+        let permission_task = Some(task.to_owned());
         let mut prepared = self.prepare_request(project, task, overrides).await?;
         let title = title
             .map(str::trim)
@@ -369,6 +411,8 @@ impl ProjectRequests {
                 true,
                 RequestOrigin::Background,
                 prepared,
+                permission_policy,
+                permission_task,
             )
             .await
         }
@@ -446,6 +490,8 @@ impl ProjectRequests {
         save_user_message: bool,
         origin_kind: RequestOrigin,
         prepared: PreparedProjectRequest,
+        permission_policy: crate::caller::PermissionPolicy,
+        permission_task: Option<String>,
     ) -> Result<RunSnapshot> {
         self.conversation
             .create_agent_conversation_with_id(
@@ -528,8 +574,8 @@ impl ProjectRequests {
         .await?;
         sqlx::query("INSERT INTO runtime_run_projects (run_id,project_id,agent_id,session_id,origin_conversation_id,root_run_id) VALUES (?,?,?,?,?,?)")
             .bind(&id).bind(project).bind(&prepared.agent_id).bind(&prepared.session_id).bind(origin).bind(root_run).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,read,state,created_at,queue_key) VALUES (?,'main',?,?,0,'pending',?,?)")
-            .bind(&message).bind(&prepared.agent_id).bind(task).bind(&now).bind(&prepared.session_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,read,state,created_at,queue_key,permission_policy,permission_task) VALUES (?,'main',?,?,0,'pending',?,?,?,?)")
+            .bind(&message).bind(&prepared.agent_id).bind(task).bind(&now).bind(&prepared.session_id).bind(crate::agent_message_store::policy_key(permission_policy)).bind(&permission_task).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO project_requests (message_id,run_id,model_selection,thinking_level,origin_session_id) VALUES (?,?,?,?,?)")
             .bind(message)
             .bind(&id)
@@ -570,17 +616,24 @@ impl ProjectRequests {
     }
 
     pub async fn for_message(&self, message: &str) -> Result<Option<ProjectRun>> {
-        let row = sqlx::query("SELECT p.*,q.origin_session_id FROM runtime_run_projects p JOIN project_requests q ON q.run_id=p.run_id WHERE q.message_id=?")
+        let row = sqlx::query("SELECT p.*,q.origin_session_id,m.permission_policy,m.permission_task FROM runtime_run_projects p JOIN project_requests q ON q.run_id=p.run_id JOIN agent_messages m ON m.id=q.message_id WHERE q.message_id=?")
             .bind(message).fetch_optional(self.pool.as_ref()).await?;
-        Ok(row.map(|r| ProjectRun {
-            run_id: r.get("run_id"),
-            project_id: r.get("project_id"),
-            agent_id: r.get("agent_id"),
-            session_id: r.get("session_id"),
-            origin_conversation_id: r.get("origin_conversation_id"),
-            origin_session_id: r.get("origin_session_id"),
-            root_run_id: r.get("root_run_id"),
-        }))
+        row.map(|r| {
+            Ok(ProjectRun {
+                run_id: r.get("run_id"),
+                project_id: r.get("project_id"),
+                agent_id: r.get("agent_id"),
+                session_id: r.get("session_id"),
+                origin_conversation_id: r.get("origin_conversation_id"),
+                origin_session_id: r.get("origin_session_id"),
+                root_run_id: r.get("root_run_id"),
+                permission_task: r.try_get("permission_task")?,
+                permission_policy: crate::agent_message_store::policy_from_db(
+                    &r.try_get::<String, _>("permission_policy")?,
+                )?,
+            })
+        })
+        .transpose()
     }
 
     pub async fn is_active_main_run(

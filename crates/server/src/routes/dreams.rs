@@ -94,6 +94,50 @@ pub struct RejectRequest {
     reason: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillProposalDecision {
+    decision: String,
+}
+
+pub async fn pending_skill_reviews(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+) -> std::result::Result<Json<Value>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    let proposals = dreaming::runs::pending_skill_reviews(state.pool().as_ref()).await?;
+    Ok(Json(json!({"proposals": proposals})))
+}
+
+pub async fn skill_proposals(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Query(query): Query<ListQuery>,
+) -> std::result::Result<Json<Value>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
+    let proposals = dreaming::skill_proposals::list(state.pool().as_ref(), &scope).await?;
+    Ok(Json(json!(proposals)))
+}
+
+pub async fn decide_skill_proposal(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path(id): Path<String>,
+    Json(request): Json<SkillProposalDecision>,
+) -> std::result::Result<Json<dreaming::skill_proposals::SkillProposal>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    Ok(Json(
+        dreaming::skill_proposals::decide(
+            state.pool().as_ref(),
+            &state.config().data_dir,
+            &id,
+            &request.decision,
+        )
+        .await?,
+    ))
+}
+
 /// A scope's journal of dream changes, newest first.
 pub async fn journal(
     State(state): State<AppState>,

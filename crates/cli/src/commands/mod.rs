@@ -20,6 +20,7 @@ pub mod runs;
 pub mod scoped;
 pub mod search;
 pub mod sessions;
+pub mod skill_proposals;
 pub mod skills;
 pub mod specs;
 pub mod start;
@@ -46,3 +47,4 @@ pub(crate) fn print_json(value: &Value) -> rushdino_common::Result<()> {
     println!("{}", serde_json::to_string(value).unwrap_or_default());
     Ok(())
 }
+pub mod worktrees;

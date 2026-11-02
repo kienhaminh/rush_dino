@@ -74,6 +74,7 @@ impl MemoryRecall {
                     "content": observation.content,
                     "provenance": observation.provenance,
                     "kind": observation.kind,
+                    "evidence": observation.evidence,
                     "createdAt": observation.created_at,
                     "unconsolidated": true
                 })
@@ -94,6 +95,7 @@ impl MemoryRecall {
                         "subject": record.subject,
                         "attribute": record.attribute,
                         "tier": record.tier,
+                        "evidence": record.evidence,
                         "updatedAt": record.updated_at
                     })
                 })

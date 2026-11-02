@@ -69,14 +69,24 @@ Why: forwarded reports read as several voices and bury the answer. One synthesiz
 
 Why: unattended work must recover from restarts without silently replaying side effects or repeating answers.
 
+## Delegated repository worktrees (ADR 0067)
+
+- Eligible direct delegations use a separate branch and worktree containing a snapshot of the linked Git checkout, including its uncommitted tracked and non-ignored untracked files. The original checkout and index are not changed. Unsupported snapshots fail closed.
+- A successful assignment commits only its own changes. Changes overlapping the original dirty snapshot require manual review instead. Worktrees and branches are retained; the result identifies their location and commit. No merge is automatic.
+- Worktree shells are confined to the assigned worktree even under Full Access, and background process starts are unavailable there. An active assignment cannot be removed. The operator can inspect and safely remove retained worktrees with `rushdino worktree list` and `rushdino worktree rm`, scoped to a Project and linked folder; removal preserves the branch and refuses changed work.
+- Repository configuration may cap linked worktrees; RushDino's cap is two. Snapshot creation does not run repository setup hooks.
+
+Why: concurrent specialists need independent changes and an inspectable handoff without overwriting the operator's checkout.
+
 ## Agents decide when to ask (ADR 0016, 0017)
 
-- Tool calls and shell commands go ahead without approval, except a risky shell command (ADR 0017). Command tasks do not wait for approval either. Permission modes and a Decisions panel are not built.
-- A shell command Jev rates risky, or one the detector flags when Jev cannot answer, shows an Allow/Deny card in Main's chat; a delegate's card goes to the chat of the run it works for. A run with no chat to ask in, such as a cron job or background session, fails the command and says so.
+- Shell authorization follows the operator-selected per-run security level (ADR 0066). Command tasks remain separate and do not wait for approval. A Decisions panel is not built.
+- Direct delegation, agent-started process callers, Project relays and inbox queues inherit the run's security level and original operator request. Task and Workflow starts refuse elevated levels until their own durable propagation supports them.
+- Under Standard, a risky shell command shows an Allow/Deny card in the run's chat; a run without a chat fails the command. Auto Review and Full Access follow ADR 0066.
 - Otherwise an agent asks the user only through `request_user_input`, a question or form card in the chat while the run waits for input, and only when the answer changes the work.
 - Telegram has no question card: the run asks in plain text, and the next message from the same user in that chat answers it. Other users or chats start their own run, and a question answered elsewhere or timed out no longer catches the next message. An authorized Telegram account can start any command an agent can run; Telegram groups have no local tools.
 - A secret is never typed into a chat field, because the value would reach the model. Credentials are entered in Settings.
-- An agent stays bounded by its tool scope, its Project scope, the kill switch, auto-pause, the confinement of processes and scripts, and the refusal to read credential files.
+- An agent stays bounded by its tool scope, its Project scope, the kill switch and auto-pause. Shell confinement and credential protection depend on the selected security level (ADR 0066); other process and script confinement is unchanged.
 - Approval gates on artifacts, such as Spec revisions, are separate and unchanged.
 
-Why: approving every tool call made the operator an inbox, and runs without a chat session could not ask at all; they still cannot, so their risky commands fail instead of waiting. The team's value is that agents split and coordinate work among themselves. ADR 0014's permission modes and Decisions panel were rejected for this reason.
+Why: approving every tool call made the operator an inbox. Shell checks remain separate from artifact decisions; ADR 0066 adds an explicit choice of shell security for each chat run.

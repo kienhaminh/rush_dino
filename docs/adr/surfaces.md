@@ -8,6 +8,14 @@ server-owned OpenUI panels. Neither may run model-written code. Work that needs
 real code gets a Studio: a sandboxed app that agents build and the operator
 permits, behind its own origin, CSP and bridge.
 
+## Learning review and comparison (ADR 0070)
+
+- Learning shows Dreamer changes and skill proposals by global or Project scope, plus a workspace-wide list and navigation count of pending skill reviews. A review link opens the proposal in its scope; a missing proposal is explained.
+- Skill review shows the diff, evidence and unevaluated status. Acknowledging or dismissing records review only and does not apply the skill; a changed base is reported as a conflict.
+- Experiment results distinguish mixed Epochs and expose each cohort separately. Trial completion describes execution, not output quality.
+
+Why: operators need to inspect proposed changes in context without mistaking review for application or pooled trials for comparable results.
+
 ## The server hosts the browser workspace (ADR 0031)
 
 - One binary. The server embeds the built web app and serves it on its own
@@ -30,9 +38,10 @@ permits, behind its own origin, CSP and bridge.
 - Local development reuses `~/.rushdino` by default, including config, provider
   credentials and database, so starting dev preserves the operator's setup.
   An explicit `RUSHDINO_HOME` selects a different home; tests use isolated homes.
-- Workspace navigation uses hash routes under `/`; a direct path entry is
-  normalized before the router starts so links never accumulate a second route
-  prefix. Each browser must open its own one-time launch link for a session.
+- Workspace navigation uses browser history paths such as `/chat` and
+  `/settings?section=providers`. Legacy hash links are upgraded before the router
+  starts. Both web hosts serve the app shell for workspace paths on direct entry
+  and refresh, while missing assets and API routes retain their own responses. Each browser must open its own one-time launch link for a session.
 - The web design system is built on the installed shadcn Base Nova components.
   Appearance belongs in component variants, with theme values in the shared
   tokens; screens own layout. `@shadcn/lint` enforces theme colors and component
@@ -78,7 +87,10 @@ permits, behind its own origin, CSP and bridge.
   Secondary summaries separate values from supporting text; conversation counts
   explicitly mean newly created conversations, and tool error rates appear only
   when there are tool calls in the selected range.
-- The desktop rail shows configured subscription provider logos inside quota rings
+- The desktop rail shows only subscription providers with a successful recorded
+  connection check, using the same connection state as Settings. Unchecked or
+  failed providers are hidden; connection checks are read without probing the provider.
+  Connected provider logos appear inside quota rings
   above Settings. Rings show the lowest remaining percentage across quota windows;
   below 15% both the rail ring and Settings Providers quota bar use danger red.
   The ring keeps a red track at zero remaining.
@@ -91,7 +103,18 @@ permits, behind its own origin, CSP and bridge.
 - Context breakdown follows the actual provider/model recorded on the request
   trace, including older turns whose usage ledger recorded the configured default.
   It still selects only the latest successful primary call, excluding side calls
-  and delegated work.
+  and delegated work. “View context” opens grouped text captured from that call's
+  application-side request before provider formatting, not reconstructed history.
+  Snapshots are redacted before persistence, capped at 256 KiB of text with explicit
+  truncation markers, omit media, and are fetched only on demand through an
+  operator-only endpoint. They are deleted with their owning trace span. Historical
+  calls without snapshots show only their labelled saved excerpt. The reader renders
+  prompt Markdown, separates recorded message roles and tool definitions, and folds
+  parameter schemas. A Raw view preserves the saved text for inspection.
+  Context actions share a footer without a divider: inspect the recorded request or compact
+  older session history when the latest context usage exceeds 75%. The button shows
+  pending and compacted states; unchanged and failure are reported inline;
+  usage remains the last recorded measurement until the next message.
 - The Context panel reports prompt caching as cache-read tokens divided by all
   input tokens across the latest turn, independently of context-window occupancy.
   Missing or inconsistent usage is unavailable, not a zero-percent cache hit.

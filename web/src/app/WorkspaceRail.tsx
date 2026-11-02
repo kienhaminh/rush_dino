@@ -16,6 +16,7 @@ export type RailItem = {
   label: string;
   icon: QuietIconName;
   active: boolean;
+  count?: number;
 };
 
 /** One icon in the rail, named by a tooltip on its right. */
@@ -164,15 +165,33 @@ export function WorkspaceRail({
         <RailButton
           key={item.to}
           label={item.label}
+          className={item.count ? "relative" : undefined}
+          hint={
+            item.count
+              ? `${item.label} · ${item.count} pending skill reviews`
+              : item.label
+          }
           render={
             <Link
               to={item.to}
-              aria-label={item.label}
+              aria-label={
+                item.count
+                  ? `${item.label}, ${item.count} pending skill reviews`
+                  : item.label
+              }
               aria-current={item.active ? "page" : undefined}
             />
           }
         >
           <QuietIcon name={item.icon} />
+          {item.count ? (
+            <span
+              aria-hidden="true"
+              className="absolute right-0 top-0 flex min-w-4 h-4 items-center justify-center rounded-full bg-primary px-1 text-xs text-primary-foreground"
+            >
+              {item.count}
+            </span>
+          ) : null}
         </RailButton>
       ))}
       <div className="mt-auto flex flex-col items-center gap-1">

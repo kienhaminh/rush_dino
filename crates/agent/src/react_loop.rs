@@ -166,6 +166,27 @@ async fn drive(
     let (registry, session_ctx) = session_ctx.for_turn(&registry);
     let registry = Arc::new(registry);
     let session_ctx = Arc::new(session_ctx);
+    if crate::tools::bash::current_tool_execution_context().is_some_and(|context| {
+        context.permission_policy == crate::caller::PermissionPolicy::FullAccess
+    }) && session_ctx
+        .active_definitions()
+        .iter()
+        .any(|tool| tool.name == "bash")
+    {
+        if let Some(system) = messages
+            .iter_mut()
+            .find(|message| message.role == Role::System)
+        {
+            let guidance = "## Shell access for this run\nThe operator selected Full Access. Bash and agent-started background shell processes run without RushDino's shell sandbox or shell approval gate, subject to operating-system permissions. For an action the operator has authorized, do not assume bash is confined to the workspace or temporary directories; use bash when the requested file is outside the file tools' allowed roots. The read, write and edit tools keep their own path restrictions, and other application permissions, the kill switch and the user's instructions still apply. Report actual tool results and errors; do not infer that access is allowed or denied without trying.";
+            if let Some(layers) = system.system_layers.as_mut() {
+                layers.push(guidance.to_owned());
+                system.content = layers.join("\n\n");
+            } else {
+                system.content.push_str("\n\n");
+                system.content.push_str(guidance);
+            }
+        }
+    }
     let mut tool_observer =
         session_ctx.tool_observer(&tool_assessment_task(&messages), provider, config, trace);
     let mut last_presented_content: Option<RichContent> = None;
@@ -218,7 +239,8 @@ async fn drive(
         let call = crate::tracing::LlmCall::start(
             &request,
             crate::tracing::purpose::of_iteration(iteration),
-        );
+        )
+        .with_context(&request, trace);
         let response = turns.call(request, &call, &messages).await?;
 
         if response.tool_calls.is_empty() {
@@ -296,7 +318,8 @@ async fn drive(
     wrap_up_request
         .messages
         .push(wrap_up_notice(guard.stalled(), &all_timing));
-    let wrap_up_call = crate::tracing::LlmCall::wrap_up(&wrap_up_request);
+    let wrap_up_call =
+        crate::tracing::LlmCall::wrap_up(&wrap_up_request).with_context(&wrap_up_request, trace);
     let response = turns
         .call(wrap_up_request, &wrap_up_call, &messages)
         .await?;
