@@ -151,7 +151,7 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
     .fetch_one(&pool)
     .await
     .expect("completed migrations");
-    assert_eq!(partial_result, (1, 73));
+    assert_eq!(partial_result, (1, 74));
     pool.close().await;
 
     let legacy = tempfile::tempdir().expect("legacy home");
