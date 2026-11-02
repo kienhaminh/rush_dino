@@ -268,7 +268,9 @@ impl Signed {
                     {
                         return payload;
                     }
-                    Some("error") => panic!("chat failed: {payload}"),
+                    Some("error") => panic!(
+                        "chat failed while awaiting run {accepted_run:?}: {payload}"
+                    ),
                     _ => {}
                 }
             }

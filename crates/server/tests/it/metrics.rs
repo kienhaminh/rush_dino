@@ -83,11 +83,22 @@ async fn run(home: &Path) -> Value {
     chat_over_socket(&base, "desktop").await;
     chat_over_socket(&base, "desktop").await;
 
-    let day: Value = metrics(&base, "range=24h&tzOffsetMinutes=420")
-        .await
-        .json()
-        .await
-        .expect("metrics json");
+    // Trace spans are persisted asynchronously after the provider call finishes.
+    let day: Value = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let day: Value = metrics(&base, "range=24h&tzOffsetMinutes=420")
+                .await
+                .json()
+                .await
+                .expect("metrics json");
+            if day["totals"]["llmCalls"].as_i64().unwrap_or(0) >= 2 {
+                break day;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("two LLM calls appear in metrics within timeout");
     let totals = &day["totals"];
     let pool = support::server::open_db(home).await;
     let measured: i64 = sqlx::query_scalar(

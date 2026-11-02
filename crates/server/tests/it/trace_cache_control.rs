@@ -82,7 +82,19 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
 }
 
 async fn start(home: &Path) -> Signed {
-    let mock = serve(Router::new().route("/v1/chat/completions", post(mock_completions))).await;
+    let mock = serve(
+        Router::new()
+            .route("/v1/chat/completions", post(mock_completions))
+            .fallback(
+                |method: axum::http::Method, uri: axum::http::Uri| async move {
+                    (
+                        axum::http::StatusCode::NOT_FOUND,
+                        format!("unexpected mock provider request: {method} {uri}"),
+                    )
+                },
+            ),
+    )
+    .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     config.profiles = vec![ProviderProfile {
