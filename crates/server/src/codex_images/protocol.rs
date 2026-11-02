@@ -142,17 +142,16 @@ impl Client {
                         });
                     }
                 }
-                "item/started" => {
+                "item/started"
                     if params["threadId"].as_str() == Some(thread_id)
-                        && params["turnId"].as_str() == Some(turn_id)
-                    {
-                        let item_type = params["item"]["type"].as_str().ok_or_else(failed)?;
-                        if !matches!(
-                            item_type,
-                            "userMessage" | "agentMessage" | "reasoning" | "imageGeneration"
-                        ) {
-                            return Err(unsupported_action());
-                        }
+                        && params["turnId"].as_str() == Some(turn_id) =>
+                {
+                    let item_type = params["item"]["type"].as_str().ok_or_else(failed)?;
+                    if !matches!(
+                        item_type,
+                        "userMessage" | "agentMessage" | "reasoning" | "imageGeneration"
+                    ) {
+                        return Err(unsupported_action());
                     }
                 }
                 _ => {}
