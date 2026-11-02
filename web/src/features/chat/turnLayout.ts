@@ -22,10 +22,15 @@ export function turnLayout(
   const notes = new Map<number, TurnNote[]>();
   const hidden = new Set<number>();
   let activeNotes: TurnNote[] = [];
+  let activeHeaderIndex: number | null = null;
   const placed = new Set<string>();
 
-  const layOut = (turn: [number, TurnMessage][]) => {
-    const traceId = turn.map(([, m]) => m.traceId).find(Boolean);
+  const layOut = (
+    turn: [number, TurnMessage][],
+    pendingTraceId?: string | null,
+  ) => {
+    const traceId =
+      turn.map(([, m]) => m.traceId).find(Boolean) ?? pendingTraceId;
     if (!traceId || placed.has(traceId)) return;
     placed.add(traceId);
     const live = traceId === activeTraceId;
@@ -39,6 +44,7 @@ export function turnLayout(
     }));
     lines.forEach(([i]) => hidden.add(i));
     if (live) {
+      activeHeaderIndex = turn.find(([i]) => !hidden.has(i))?.[0] ?? null;
       activeNotes = turnNotes;
       return;
     }
@@ -57,6 +63,6 @@ export function turnLayout(
     layOut(turn);
     turn = [];
   });
-  layOut(turn);
-  return { headers, notes, hidden, activeNotes };
+  layOut(turn, activeTraceId);
+  return { headers, notes, hidden, activeNotes, activeHeaderIndex };
 }

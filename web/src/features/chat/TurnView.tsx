@@ -70,7 +70,10 @@ export function UserTurn({
               className="flex min-w-0 items-center gap-1 text-destructive"
               title={error}
             >
-              <AlertCircle className="size-3 shrink-0" aria-hidden="true" />
+              <AlertCircle
+                className="size-[12px] shrink-0"
+                aria-hidden="true"
+              />
               <span className="truncate">
                 Not sent · {shortRunError(error)}
               </span>
@@ -290,11 +293,11 @@ export function CopyButton({ content }: { content: string }) {
         {state === "pending" ? (
           <Spinner />
         ) : state === "copied" ? (
-          <Check size={13} />
+          <Check size={12} />
         ) : state === "failed" ? (
           <AlertCircle />
         ) : (
-          <Copy size={13} />
+          <Copy size={12} />
         )}
       </Button>
       {state !== "idle" ? (

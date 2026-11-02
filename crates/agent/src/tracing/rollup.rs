@@ -106,6 +106,10 @@ pub struct Latency {
 pub struct RollupRow {
     pub dims: Dims,
     pub totals: PurposeTotals,
+    /// Sum of measured nonnegative integer TTFTs in milliseconds.
+    pub ttft_sum_ms: i64,
+    /// Number of spans with a measured nonnegative integer TTFT.
+    pub ttft_count: i64,
     /// Distinct traces of a row read from detailed spans; `None` once rolled up.
     pub trace_ids: Option<BTreeSet<String>>,
     pub latency: Latency,
@@ -116,6 +120,8 @@ struct Bucket {
     totals: PurposeTotals,
     turns: BTreeSet<String>,
     durations: Vec<i64>,
+    ttft_sum_ms: i64,
+    ttft_count: i64,
 }
 
 const SPAN_COLUMNS: &str =
@@ -163,6 +169,12 @@ impl Bucket {
         totals.cache_write_tokens += sum("cache_write_tokens");
         totals.cost_micro_usd += sum("cost_micro_usd");
         let attributes = attributes_of(row);
+        if row.get::<String, _>("kind") == "llm_call" {
+            if let Some(ttft_ms) = ttft_ms(&attributes["ttftMs"]) {
+                self.ttft_sum_ms += ttft_ms;
+                self.ttft_count += 1;
+            }
+        }
         add_counts(
             &mut totals.prompt_breakdown,
             &breakdown_counts(&attributes["promptBreakdown"]),
@@ -182,6 +194,8 @@ impl Bucket {
         RollupRow {
             dims,
             totals: self.totals,
+            ttft_sum_ms: self.ttft_sum_ms,
+            ttft_count: self.ttft_count,
             trace_ids: Some(self.turns),
             latency: Latency {
                 p50_ms: percentile(&self.durations, 50),
@@ -197,6 +211,10 @@ fn attributes_of(row: &SqliteRow) -> serde_json::Value {
     row.get::<Option<String>, _>("attributes_json")
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default()
+}
+
+pub(super) fn ttft_ms(value: &serde_json::Value) -> Option<i64> {
+    value.as_u64().and_then(|value| i64::try_from(value).ok())
 }
 
 fn dims_of(row: &SqliteRow) -> Dims {
@@ -255,6 +273,8 @@ pub(super) async fn roll_up(
     for RollupRow {
         dims,
         totals,
+        ttft_sum_ms,
+        ttft_count,
         latency,
         ..
     } in bucket_rows(&rows, None)
@@ -264,9 +284,9 @@ pub(super) async fn roll_up(
              conversation_id, kind, purpose, call_count, turn_count, failure_count, \
              failures_by_class_json, prompt_tokens, completion_tokens, cache_read_tokens, \
              cache_write_tokens, cost_micro_usd, latency_p50_ms, latency_p95_ms, latency_p99_ms, \
-             prompt_breakdown_json, result_bytes, created_at) \
+             prompt_breakdown_json, result_bytes, ttft_sum_ms, ttft_count, created_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
-             ?19, ?20, ?21, ?22, ?23, ?24)",
+             ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
         )
         .bind(dims.day)
         .bind(dims.project_id)
@@ -291,6 +311,8 @@ pub(super) async fn roll_up(
         .bind(latency.p99_ms)
         .bind(serde_json::to_string(&totals.prompt_breakdown).unwrap_or_else(|_| "{}".into()))
         .bind(totals.result_bytes)
+        .bind(ttft_sum_ms)
+        .bind(ttft_count)
         .bind(created_at)
         .execute(&mut **tx)
         .await?;
@@ -334,7 +356,7 @@ fn bind_filter<'q>(
 
 /// A rolled-up day that `bound` cuts mid-day and whose spans are all still
 /// retained, so it can be read from spans instead of its whole-day rollup.
-async fn partial_day(
+pub(super) async fn partial_day(
     pool: &SqlitePool,
     watermark: &Option<String>,
     bound: &Option<String>,
@@ -368,7 +390,7 @@ pub async fn rows(pool: &SqlitePool, filter: &RollupFilter) -> Result<Vec<Rollup
         "SELECT day, project_id, agent_id, provider, model, epoch_id, conversation_id, kind, \
          purpose, call_count, turn_count, failure_count, failures_by_class_json, prompt_tokens, \
          completion_tokens, cache_read_tokens, cache_write_tokens, cost_micro_usd, latency_p50_ms, \
-         latency_p95_ms, latency_p99_ms, prompt_breakdown_json, result_bytes \
+         latency_p95_ms, latency_p99_ms, prompt_breakdown_json, result_bytes, ttft_sum_ms, ttft_count \
          FROM trace_purpose_rollups WHERE ?1 IS NOT NULL AND day <= ?1 \
          AND (?2 IS NULL OR day >= substr(?2, 1, 10)) \
          AND (?3 IS NULL OR day < ?3 OR (length(?3) > 10 AND day = substr(?3, 1, 10))) {FILTERS} \
@@ -396,6 +418,8 @@ pub async fn rows(pool: &SqlitePool, filter: &RollupFilter) -> Result<Vec<Rollup
             continue;
         }
         out.push(RollupRow {
+            ttft_sum_ms: row.get("ttft_sum_ms"),
+            ttft_count: row.get("ttft_count"),
             totals: PurposeTotals {
                 kind: dims.kind.clone(),
                 epoch_id: dims.epoch_id.clone(),

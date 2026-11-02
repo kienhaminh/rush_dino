@@ -1,6 +1,8 @@
+import "./ChatMotion.css";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   Fragment,
+  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -32,6 +34,7 @@ import {
   UserTurn,
 } from "./TurnView";
 import { turnLayout } from "./turnLayout";
+import { isOutgoingRecorded, type OutgoingMessage } from "./outgoingMessage";
 import { useTurnTrace } from "./useTurnTrace";
 import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
@@ -89,16 +92,44 @@ export function ChatPage() {
     [messages, activeRun?.traceId],
   );
   const latest = runs.data?.items[0];
-  const busy = submit.isPending || !!activeRun;
-  // The message being sent shows at once, before the server has it, and stays
-  // as a failed message with Retry when the send fails.
+  const [pendingSend, setPendingSend] = useState<OutgoingMessage | null>(null);
+  const currentSubmission = pendingSend?.body === submit.variables;
   const outgoing =
-    submit.isPending || submit.isError ? submit.variables : undefined;
-  const [outgoingAt, setOutgoingAt] = useState("");
-  const onSend = useCallback(() => {
-    setOutgoingAt(new Date().toISOString());
-    setSendScrollRequest((request) => request + 1);
-  }, []);
+    pendingSend &&
+    !isOutgoingRecorded(
+      pendingSend,
+      messages,
+      currentSubmission ? submit.data?.traceId : undefined,
+    )
+      ? pendingSend
+      : null;
+  if (pendingSend && !outgoing) {
+    setPendingSend(null);
+  }
+  const submittedRun = currentSubmission ? submit.data : undefined;
+  const outgoingRun = latest?.id === submittedRun?.id ? latest : submittedRun;
+  const runFailed =
+    outgoingRun?.state === "failed" || outgoingRun?.state === "aborted";
+  const sendError =
+    (currentSubmission && submit.isError
+      ? submit.error.message || "Message could not be sent"
+      : null) ??
+    (runFailed
+      ? outgoingRun.error || "Run ended before the message was saved"
+      : null);
+  const awaitingMessage = !!outgoing && !sendError;
+  const busy = submit.isPending || awaitingMessage || !!activeRun;
+  const onSend = useCallback(
+    (body: OutgoingMessage["body"]) => {
+      setPendingSend({
+        body,
+        createdAt: new Date().toISOString(),
+        previousIds: new Set(messages.map((message) => message.id)),
+      });
+      setSendScrollRequest((request) => request + 1);
+    },
+    [messages],
+  );
   const pickDraft = useCallback(
     (text: string) => composerRef.current?.pickDraft(text),
     [],
@@ -198,6 +229,14 @@ export function ChatPage() {
                               onCopyToComposer={pickDraft}
                               onSendAgain={handleSendAgain}
                               layout={layout}
+                              activeTurn={
+                                activeRun ? (
+                                  <ActiveTurn
+                                    trace={activeTrace}
+                                    notes={layout.activeNotes}
+                                  />
+                                ) : null
+                              }
                             />
                           </InlineUiSend.Provider>
                           {outgoing && (
@@ -206,28 +245,24 @@ export function ChatPage() {
                                 message={{
                                   id: "outgoing",
                                   role: "user",
-                                  content: outgoing.message,
-                                  created_at: outgoingAt,
+                                  content: outgoing.body.message,
+                                  created_at: outgoing.createdAt,
                                 }}
-                                sending={submit.isPending}
-                                error={
-                                  submit.isError
-                                    ? submit.error.message
-                                    : undefined
-                                }
+                                sending={awaitingMessage}
+                                error={sendError ?? undefined}
                                 onRetry={() =>
                                   composerRef.current?.send(
-                                    outgoing.message,
-                                    outgoing.skillNames ?? [],
+                                    outgoing.body.message,
+                                    outgoing.body.skillNames,
                                   )
                                 }
                                 onCopyToComposer={
-                                  submit.isError ? pickDraft : undefined
+                                  sendError ? pickDraft : undefined
                                 }
                               />
                             </MessageScrollerItem>
                           )}
-                          {activeRun && (
+                          {activeRun && layout.activeHeaderIndex === null && (
                             <MessageScrollerItem messageId="working">
                               <ActiveTurn
                                 trace={activeTrace}
@@ -235,14 +270,16 @@ export function ChatPage() {
                               />
                             </MessageScrollerItem>
                           )}
-                          {!activeRun && latest?.state === "failed" && (
-                            <MessageScrollerItem messageId="failure">
-                              <FailureBubble
-                                error={latest.error ?? undefined}
-                                onSendAgain={handleSendAgain}
-                              />
-                            </MessageScrollerItem>
-                          )}
+                          {!activeRun &&
+                            latest?.state === "failed" &&
+                            !(outgoing && runFailed) && (
+                              <MessageScrollerItem messageId="failure">
+                                <FailureBubble
+                                  error={latest.error ?? undefined}
+                                  onSendAgain={handleSendAgain}
+                                />
+                              </MessageScrollerItem>
+                            )}
                           {data.pendingInputRequests.map((r) => (
                             <MessageScrollerItem
                               key={r.requestId}
@@ -261,10 +298,14 @@ export function ChatPage() {
               <ChatComposer
                 ref={composerRef}
                 chat={chat}
+                awaitingMessage={awaitingMessage}
                 activeRun={activeRun}
                 connectionLost={conversation.isError}
                 runError={
-                  latest?.state === "failed" && latest.error && !messages.length
+                  latest?.state === "failed" &&
+                  latest.error &&
+                  !messages.length &&
+                  !outgoing
                     ? new Error(latest.error)
                     : null
                 }
@@ -320,6 +361,7 @@ function MessageList({
   onCopyToComposer,
   onSendAgain,
   layout,
+  activeTurn,
 }: {
   messages: Message[];
   lastUserIndex: number;
@@ -328,6 +370,7 @@ function MessageList({
   onCopyToComposer: (content: string) => void;
   onSendAgain: () => void;
   layout: ReturnType<typeof turnLayout>;
+  activeTurn: ReactNode;
 }) {
   const today = new Date();
   let previous: string | null = null;
@@ -348,6 +391,11 @@ function MessageList({
             <Marker className="justify-center">
               <MarkerContent>{separator}</MarkerContent>
             </Marker>
+          </MessageScrollerItem>
+        )}
+        {index === layout.activeHeaderIndex && activeTurn && (
+          <MessageScrollerItem messageId="working">
+            {activeTurn}
           </MessageScrollerItem>
         )}
         <MessageScrollerItem messageId={message.id}>

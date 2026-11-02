@@ -479,17 +479,17 @@ pub async fn list_provider_models(
     let (profile, models) = load_profile_catalog(&config, &profile_id)?;
     if profile.provider_kind == Provider::OpenRouter {
         let result = state.openrouter_catalog.models(&profile, false).await?;
-        return Ok(catalog_response(result.models, result.source));
+        return Ok(catalog_response(result.models, result.source, &profile));
     }
     if profile.provider_kind == Provider::OpenCode {
         let result = state.opencode_catalog.models(&profile, false).await?;
-        return Ok(catalog_response(result.models, result.source));
+        return Ok(catalog_response(result.models, result.source, &profile));
     }
     if profile.provider_kind == Provider::Vercel {
         let result = state.vercel_catalog.models(&profile, false).await?;
-        return Ok(catalog_response(result.models, result.source));
+        return Ok(catalog_response(result.models, result.source, &profile));
     }
-    Ok(catalog_response(models, "static_catalog"))
+    Ok(catalog_response(models, "static_catalog", &profile))
 }
 
 pub async fn verify_provider_connection(
@@ -797,7 +797,32 @@ pub(crate) fn load_profile_catalog(
     Ok((profile, defaults))
 }
 
-fn catalog_response(models: Vec<ModelInfo>, source: &'static str) -> Response {
+#[derive(Serialize)]
+struct CatalogModel {
+    #[serde(flatten)]
+    model: ModelInfo,
+    reasoning_efforts: Vec<rushdino_providers::types::ThinkingLevel>,
+}
+
+fn catalog_response(
+    models: Vec<ModelInfo>,
+    source: &'static str,
+    profile: &ProviderProfile,
+) -> Response {
+    let models: Vec<_> = models
+        .into_iter()
+        .map(|model| {
+            let efforts = if model.is_reasoning == Some(true) {
+                rushdino_providers::catalog::reasoning_efforts(&profile.provider_kind, &model.id)
+            } else {
+                Vec::new()
+            };
+            CatalogModel {
+                model,
+                reasoning_efforts: efforts,
+            }
+        })
+        .collect();
     let mut response = Json(models).into_response();
     response.headers_mut().insert(
         MODEL_SOURCE_HEADER.clone(),

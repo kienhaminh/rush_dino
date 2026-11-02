@@ -5,7 +5,7 @@ import { cn } from "cn";
 // DESIGN.md §5 buttons: md radius, 28pt default face, flat (no shadows),
 // 120ms hover. Secondary is the outlined hairline; ghost reads muted.
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm [line-height:normal] font-medium whitespace-nowrap transition-colors duration-120 outline-none select-none focus-visible:ring focus-visible:ring-ring/65 disabled:pointer-events-none disabled:opacity-45 aria-invalid:border-destructive aria-invalid:ring aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-xs [line-height:normal] font-medium whitespace-nowrap transition-colors duration-120 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/65 disabled:pointer-events-none disabled:opacity-45 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[16px]",
   {
     variants: {
       variant: {
@@ -26,17 +26,18 @@ const buttonVariants = cva(
       },
       size: {
         default:
-          "h-[28px] gap-1.5 px-3 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
-        xs: "h-[20px] gap-1 rounded-md px-2 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-[24px] gap-1 rounded-md px-2.5 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
+          "h-[28px] gap-1.5 px-2.75 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
+        xs: "h-[20px] gap-1 rounded-md px-2 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-[12px]",
+        sm: "h-[24px] gap-1 rounded-md px-2.5 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-[16px]",
         lg: "h-[32px] gap-1.5 px-3.5 text-sm has-data-[icon=inline-end]:pr-2.5 has-data-[icon=inline-start]:pl-2.5",
         row: "h-auto min-h-8 w-full justify-start gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-normal",
         inline:
           "h-auto w-auto justify-start rounded-none px-0 py-0 text-left font-normal whitespace-normal",
         icon: "size-[28px]",
         "icon-xs":
-          "size-[20px] rounded-md [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm": "size-[24px] rounded-md",
+          "size-[20px] rounded-md [&_svg:not([class*='size-'])]:size-[12px]",
+        "icon-sm":
+          "size-[24px] rounded-md [&_svg:not([class*='size-'])]:size-[16px]",
         "icon-lg": "size-[32px]",
       },
     },

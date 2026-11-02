@@ -163,6 +163,7 @@ impl CodexResponsesProvider {
         let url = self.url.clone();
         let access_token = self.access_token.clone();
 
+        let call_start = std::time::Instant::now();
         crate::spawn_stream(tx.clone(), async move {
             let request = client
                 .post(url)
@@ -202,7 +203,7 @@ impl CodexResponsesProvider {
                 return;
             }
 
-            process_responses_stream(response, tx).await;
+            process_responses_stream(response, tx, call_start).await;
         });
 
         Ok(rx)

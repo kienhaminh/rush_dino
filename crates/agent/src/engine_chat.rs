@@ -4,7 +4,7 @@ use rushdino_providers::types::ChatResponse;
 use crate::{
     background_model::BackgroundChoice,
     conversation_completion::{TranscriptPolicy, TurnCompletion},
-    engine::AgentConfig,
+    engine::{persist_usage_metric_from_execution, AgentConfig},
     engine_bootstrap::{session_title_from_id, title_from, user_message},
     react_loop::run_react_loop,
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
@@ -184,7 +184,13 @@ impl crate::engine::AgentEngine {
             }
         }
 
-        self.persist_usage_metric(conversation_id, &response).await;
+        persist_usage_metric_from_execution(
+            &self.usage_metrics,
+            conversation_id,
+            &response,
+            &identity,
+        )
+        .await;
         if owns_trace {
             trace.finish_ok(Some(&response.content));
         }

@@ -2,6 +2,67 @@ use rushdino_common::models::DESKTOP_CONVERSATION_ID;
 
 use super::accepts_new_work;
 
+#[tokio::test]
+async fn assistant_usage_metrics_record_the_execution_provider_and_model() {
+    use rushdino_providers::types::{ChatResponse, Usage};
+
+    let (_runtime, pool) = crate::runtime::AgentRuntime::in_memory().await;
+    let metrics = crate::usage_metrics_store::UsageMetricsStore::new(pool.clone());
+    sqlx::query(
+        "INSERT INTO conversations (id, title, source, created_at, updated_at) \
+         VALUES ('assistant-conversation', 'Assistant test', 'test', datetime('now'), datetime('now'))",
+    )
+    .execute(pool.as_ref())
+    .await
+    .expect("conversation row");
+    let response = ChatResponse {
+        content: "done".to_owned(),
+        tool_calls: Vec::new(),
+        rich_content: None,
+        usage: Some(Usage {
+            prompt_tokens: 13,
+            completion_tokens: 5,
+            total_tokens: 18,
+            ..Usage::default()
+        }),
+        finish_reason: "stop".to_owned(),
+        total_ms: Some(120),
+        ttft_ms: Some(35),
+        thinking: None,
+    };
+    let execution_identity = crate::tracing::ModelIdentity {
+        provider: "openai-codex".to_owned(),
+        model: "gpt-6.1-terra".to_owned(),
+        auth_method: "oauth".to_owned(),
+    };
+
+    crate::engine::persist_usage_metric_from_execution(
+        &metrics,
+        "assistant-conversation",
+        &response,
+        &execution_identity,
+    )
+    .await;
+
+    let row = sqlx::query(
+        "SELECT provider, model, auth_method, prompt_tokens, completion_tokens, total_tokens, ttft_ms, total_ms \
+         FROM usage_metrics WHERE conversation_id = ?1",
+    )
+    .bind("assistant-conversation")
+    .fetch_one(pool.as_ref())
+    .await
+    .expect("usage row");
+    use sqlx::Row;
+    assert_eq!(row.get::<String, _>("provider"), "openai-codex");
+    assert_eq!(row.get::<String, _>("model"), "gpt-6.1-terra");
+    assert_eq!(row.get::<String, _>("auth_method"), "oauth");
+    assert_eq!(row.get::<i64, _>("prompt_tokens"), 13);
+    assert_eq!(row.get::<i64, _>("completion_tokens"), 5);
+    assert_eq!(row.get::<i64, _>("total_tokens"), 18);
+    assert_eq!(row.get::<i64, _>("ttft_ms"), 35);
+    assert_eq!(row.get::<i64, _>("total_ms"), 120);
+}
+
 #[test]
 fn only_unbound_studio_sessions_take_foreground_runs() {
     assert!(accepts_new_work(

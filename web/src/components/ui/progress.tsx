@@ -7,19 +7,31 @@ function Progress({
   className,
   children,
   value,
+  min = 0,
+  max = 100,
   tone = "default",
   ...props
 }: ProgressPrimitive.Root.Props & { tone?: ProgressTone }) {
+  const rawPercentage =
+    value == null || !Number.isFinite(value)
+      ? 0
+      : ((value - min) * 100) / (max - min);
+  const percentage = Number.isNaN(rawPercentage)
+    ? 0
+    : Math.min(100, Math.max(0, rawPercentage));
+
   return (
     <ProgressPrimitive.Root
       value={value}
+      min={min}
+      max={max}
       data-slot="progress"
       className={cn("flex flex-wrap gap-3", className)}
       {...props}
     >
       {children}
       <ProgressTrack>
-        <ProgressIndicator tone={tone} />
+        <ProgressIndicator tone={tone} percentage={percentage} />
       </ProgressTrack>
     </ProgressPrimitive.Root>
   );
@@ -41,18 +53,34 @@ function ProgressTrack({ className, ...props }: ProgressPrimitive.Track.Props) {
 function ProgressIndicator({
   className,
   tone = "default",
+  percentage,
+  style,
   ...props
-}: ProgressPrimitive.Indicator.Props & { tone?: ProgressTone }) {
+}: ProgressPrimitive.Indicator.Props & {
+  tone?: ProgressTone;
+  percentage?: number;
+}) {
   return (
     <ProgressPrimitive.Indicator
       data-slot="progress-indicator"
       className={cn(
         "h-full rounded-full",
+        percentage !== undefined &&
+          "w-full origin-left transition-transform duration-200 ease-out motion-reduce:transition-none",
         tone === "default" && "bg-primary",
         tone === "attention" && "bg-attention-fill",
         tone === "destructive" && "bg-destructive",
         className,
       )}
+      style={
+        percentage === undefined
+          ? style
+          : {
+              ...style,
+              width: "100%",
+              transform: `scaleX(${percentage / 100})`,
+            }
+      }
       {...props}
     />
   );

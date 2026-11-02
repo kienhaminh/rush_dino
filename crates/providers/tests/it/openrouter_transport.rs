@@ -131,7 +131,7 @@ async fn openrouter_uses_chat_completions_and_openrouter_compatible_fields() {
         .is_none());
 }
 
-async fn spawn_sse_server(
+pub(super) async fn spawn_sse_server(
     response_body: &str,
 ) -> (String, JoinHandle<()>, oneshot::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0")

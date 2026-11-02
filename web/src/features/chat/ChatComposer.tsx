@@ -27,7 +27,8 @@ import { settingsApi, settingsKeys } from "../settings/api";
 import type { useChat } from "./useChat";
 import { maxSelectedSkills, SkillPicker } from "./SkillPicker";
 import { type ChatModelChoice, ModelPicker } from "./ModelPicker";
-import type { ChatSkill, Conversation } from "./api";
+import type { ChatSkill, Conversation, ReasoningEffort } from "./api";
+import type { OutgoingMessage } from "./outgoingMessage";
 
 const draftKey = "rushdino-web-draft-v2";
 const legacyDraftKey = "rushdino-web-draft-v1";
@@ -99,6 +100,7 @@ export function ChatComposer({
   chat: { profiles, config, saveModelChoice, submit, abort },
   activeRun,
   connectionLost,
+  awaitingMessage,
   runError,
   onSend,
 }: {
@@ -109,14 +111,20 @@ export function ChatComposer({
   >;
   activeRun: Conversation["activeRun"] | undefined;
   connectionLost: boolean;
+  awaitingMessage: boolean;
   runError: Error | null;
   /** Called as a message goes out, before the server answers. */
-  onSend: () => void;
+  onSend: (body: OutgoingMessage["body"]) => void;
 }) {
   const navigate = useNavigate();
   const [savedDraft] = useState(readComposerDraft);
   const [draft, setDraft] = useState(savedDraft.text);
   const [modelChoice, setModelChoice] = useState<ChatModelChoice | null>(null);
+  const [reasoningChoice, setReasoningChoice] = useState<{
+    profileId: string;
+    model: string;
+    effort: ReasoningEffort | "default";
+  } | null>(null);
   const [selectedSkills, setSelectedSkills] = useState(
     savedDraft.selectedSkills,
   );
@@ -150,6 +158,7 @@ export function ChatComposer({
     setSkillPickerOpen(open);
   };
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
+  const modelSearchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     saveComposerDraft(draft, selectedSkills);
   }, [draft, selectedSkills]);
@@ -169,7 +178,12 @@ export function ChatComposer({
     profiles.data?.[0];
   // In auto, sending no model lets Jev pick; the picked model is its fallback.
   const autoModel = config.data?.agent?.effective_model_selection === "auto";
-  const busy = submit.isPending || !!activeRun;
+  const reasoningEffort =
+    reasoningChoice?.profileId === activeProfile?.id &&
+    reasoningChoice?.model === activeModelName
+      ? reasoningChoice.effort
+      : "default";
+  const busy = submit.isPending || awaitingMessage || !!activeRun;
   const canSend =
     !!draft.trim() &&
     !!activeProfile &&
@@ -207,17 +221,20 @@ export function ChatComposer({
       setDraft("");
       setSelectedSkills([]);
     }
-    onSend();
-    submit
-      .mutateAsync({
-        message,
-        skillNames: skills,
-        profileId: activeProfile.id,
-        model: autoModel ? undefined : activeModelName,
-      })
-      .catch(() => {
-        /* The failed message in the conversation shows the error. */
-      });
+    const body = {
+      message,
+      skillNames: skills,
+      profileId: activeProfile.id,
+      model: autoModel ? undefined : activeModelName,
+      thinkingMode:
+        autoModel || reasoningEffort === "default"
+          ? undefined
+          : reasoningEffort,
+    };
+    onSend(body);
+    submit.mutateAsync(body).catch(() => {
+      /* The failed message in the conversation shows the error. */
+    });
   }
   const models = useQuery({
     queryKey: settingsKeys.models(browsedProfile?.id ?? ""),
@@ -234,6 +251,7 @@ export function ChatComposer({
   )
     modelOptions.push({ id: activeModelName, name: activeModelName });
   const selectModelChoice = (next: ChatModelChoice) => {
+    setReasoningChoice(null);
     setModelChoice(next);
     saveModelChoice.mutate(
       { profile_id: next.profileId, model: next.model },
@@ -407,7 +425,7 @@ export function ChatComposer({
                   }
                   className="ml-auto"
                   size="sm"
-                  variant="outline"
+                  variant="ghost"
                   aria-label={
                     activeModelName
                       ? `Model: ${activeModelName}`
@@ -433,17 +451,22 @@ export function ChatComposer({
             </PopoverTrigger>
             <PopoverContent
               side="top"
+              collisionPadding={12}
+              initialFocus={(interaction) =>
+                interaction === "touch"
+                  ? true
+                  : (modelSearchRef.current ?? true)
+              }
               align="end"
-              className="w-72"
               id="model-picker"
               aria-label="Model for this chat"
             >
               {profiles.isPending ? (
-                <p role="status">
+                <p role="status" className="flex flex-col gap-3 p-2">
                   <Spinner /> Loading provider profiles…
                 </p>
               ) : profiles.isError ? (
-                <div>
+                <div className="flex flex-col gap-3 p-2">
                   <ErrorNotice error={profiles.error} />
                   <Button
                     variant="outline"
@@ -455,7 +478,7 @@ export function ChatComposer({
                 </div>
               ) : browsedProfile ? (
                 <ModelPicker
-                  key={browsedProfile.id}
+                  searchInputRef={modelSearchRef}
                   profiles={profiles.data ?? []}
                   activeProfile={browsedProfile}
                   onBrowse={setBrowsedProfileId}
@@ -471,9 +494,22 @@ export function ChatComposer({
                   }
                   onSelect={selectModelChoice}
                   onManage={manageProviders}
+                  reasoning={{
+                    value: reasoningEffort,
+                    automatic: autoModel,
+                    onChange: (effort) => {
+                      if (activeProfile && browsingChosen) {
+                        setReasoningChoice({
+                          profileId: activeProfile.id,
+                          model: activeModelName,
+                          effort,
+                        });
+                      }
+                    },
+                  }}
                 />
               ) : (
-                <div>
+                <div className="flex flex-col gap-3 p-2">
                   <p>No provider profiles are configured.</p>
                   <Button size="sm" onClick={manageProviders}>
                     Connect a provider
@@ -498,7 +534,12 @@ export function ChatComposer({
               onClick={stopRun}
               aria-label={abort.isPending ? "Stopping run" : "Stop run"}
             >
-              {abort.isPending ? <Spinner /> : <QuietIcon name="stop" />}
+              <span
+                className="chat-state-icon"
+                key={abort.isPending ? "stopping" : "stop"}
+              >
+                {abort.isPending ? <Spinner /> : <QuietIcon name="stop" />}
+              </span>
             </InputGroupButton>
           ) : (
             <InputGroupButton
@@ -508,7 +549,12 @@ export function ChatComposer({
               onClick={() => send()}
               aria-label={submit.isPending ? "Sending message" : "Send message"}
             >
-              {submit.isPending ? <Spinner /> : <QuietIcon name="up" />}
+              <span
+                className="chat-state-icon"
+                key={submit.isPending ? "sending" : "send"}
+              >
+                {submit.isPending ? <Spinner /> : <QuietIcon name="up" />}
+              </span>
             </InputGroupButton>
           )}
         </InputGroupAddon>

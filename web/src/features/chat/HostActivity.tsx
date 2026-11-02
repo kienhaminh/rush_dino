@@ -1,9 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import type { UseQueryResult } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { request } from "../../lib/http";
 
-type HostMetrics = {
+export type HostMetrics = {
   cpuUsagePercent: number | null;
   memoryUsedBytes: number | null;
   memoryTotalBytes: number | null;
@@ -31,28 +30,14 @@ function uptimeLabel(seconds: number) {
   return `${days ? `${days}d ` : ""}${hours}h ${minutes}m`;
 }
 
-export function HostActivity({ open }: { open: boolean }) {
-  const metrics = useQuery({
-    queryKey: ["system", "host-metrics"],
-    queryFn: ({ signal }) =>
-      request<HostMetrics>("/api/system/host-metrics", { signal }),
-    enabled: open,
-    refetchInterval: open ? 2000 : false,
-    refetchIntervalInBackground: false,
-    staleTime: 1000,
-    retry: 1,
-  });
+export function HostActivity({
+  metrics,
+}: {
+  metrics: UseQueryResult<HostMetrics, Error>;
+}) {
   const data = metrics.data;
   return (
     <section aria-label="Activity Monitor" className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="text-sm font-semibold text-muted-foreground">
-          Activity Monitor
-        </div>
-        <span className="text-xs text-muted-foreground">
-          {metrics.isError ? "Offline" : data ? "Live · 2s" : "Loading…"}
-        </span>
-      </div>
       {!data && !metrics.isError && (
         <p role="status" className="text-xs text-muted-foreground">
           Measuring host activity…
@@ -109,10 +94,6 @@ export function HostActivity({ open }: { open: boolean }) {
                 : uptimeLabel(data.uptimeSecs)}
             </span>
           </div>
-          <p className="text-xs text-muted-foreground">
-            Server host · Last sample{" "}
-            {new Date(data.sampledAt).toLocaleTimeString()}
-          </p>
         </>
       )}
       {metrics.isError && (

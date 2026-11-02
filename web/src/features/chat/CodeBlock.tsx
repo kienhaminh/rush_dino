@@ -65,13 +65,13 @@ export function CodeBlock({
         title={label}
       >
         {copyState === "pending" ? (
-          <LoaderCircle size={13} className="spin" />
+          <LoaderCircle size={12} className="spin" />
         ) : copyState === "copied" ? (
-          <Check size={13} />
+          <Check size={12} />
         ) : copyState === "failed" ? (
-          <AlertCircle size={13} className="text-destructive" />
+          <AlertCircle size={12} className="text-destructive" />
         ) : (
-          <Copy size={13} />
+          <Copy size={12} />
         )}
       </Button>
       {copyState !== "idle" ? (

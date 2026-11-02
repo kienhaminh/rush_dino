@@ -24,6 +24,10 @@ export type ProviderProfile = {
 };
 export type AvailableModel = {
   id: string;
+  is_reasoning?: boolean | null;
+  reasoning_efforts?: (
+    "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+  )[];
   name?: string | null;
   /** Set when the catalog knows the model costs nothing per token. */
   is_free?: boolean;

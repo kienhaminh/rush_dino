@@ -303,6 +303,8 @@ Adapters that still hold rules; move each into the named domain function.
 
 ## Schema
 
+- **Historical turn usage can name the engine default instead of the executed model.** New writes use the execution identity, and Context resolves breakdown from the request trace. Old usage rows have no trace/run foreign key, so safely backfilling their provider/model requires an explicit correlation strategy; do not infer it from the current model preference.
+
 - **`trial_applies` has a writer and no reader.**
 
 ## Docs ahead of code
@@ -315,3 +317,5 @@ Decisions in `docs/adr/` that the code does not yet follow.
 - **Document versions: ADR 0022 says managed Git, ADR 0011 (proposed) and ADR 0035 say DB-backed.** Decide before building Library merges and splits.
 - **The web app does not follow DESIGN.md type and token names.** It uses the system font with 14px body text instead of Inter/JetBrains Mono at 16px, and shadcn token names instead of the semantic tokens; `Theme.swift` says `raised`/`sunken` and `pink` where DESIGN.md says `surfaceRaised`/`surfaceSunken` and `rose` (DESIGN.md itself names both pink and rose).
 - **`rushdino configure --help` omits `vercel`** although the provider parser accepts it.
+
+- **Gateway catalogs do not report exact reasoning-effort ranges.** OpenRouter, Vercel and OpenCode currently expose a reasoning flag but no verified per-model effort enum. Their chat picker uses the provider default rather than guessing levels; add validated transport-specific metadata before offering overrides. Explicit thinking-off is not yet exposed in the chat picker because the existing unified Off value omits the OpenAI effort parameter rather than sending `none`.

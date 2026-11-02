@@ -68,7 +68,7 @@ export function SettingsForm({ config }: { config: Config }) {
   };
   return (
     <form
-      className="settings-form flex flex-col gap-0"
+      className="flex flex-col gap-0"
       aria-label="Runtime settings"
       onSubmit={(event) => {
         event.preventDefault();
@@ -82,14 +82,14 @@ export function SettingsForm({ config }: { config: Config }) {
       onChange={markEdited}
     >
       <FieldGroup spacing="none" variant="divided">
-        <Field density="row" orientation="horizontal">
+        <Field density="compact-row" orientation="horizontal">
           <FieldContent>
             <FieldLabel htmlFor="settings-failure-limit">
               Failures before auto-pause
             </FieldLabel>
           </FieldContent>
           <Input
-            className="w-[92px] shrink-0"
+            className="w-36 shrink-0"
             density="compact"
             align="end"
             id="settings-failure-limit"
@@ -100,7 +100,7 @@ export function SettingsForm({ config }: { config: Config }) {
             defaultValue={config.limits.consecutive_failures_before_pause}
           />
         </Field>
-        <Field density="row" orientation="horizontal">
+        <Field density="compact-row" orientation="horizontal">
           <FieldContent>
             <FieldLabel htmlFor="settings-log-level">Log level</FieldLabel>
           </FieldContent>
@@ -111,7 +111,7 @@ export function SettingsForm({ config }: { config: Config }) {
             onValueChange={markEdited}
           >
             <SelectTrigger
-              className="w-[92px] shrink-0"
+              className="w-36 shrink-0"
               size="sm"
               id="settings-log-level"
             >

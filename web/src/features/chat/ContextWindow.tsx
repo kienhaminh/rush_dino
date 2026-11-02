@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { request, segment } from "@/lib/http";
+import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
 import type { Conversation } from "./api";
 import type { CSSProperties } from "react";
@@ -55,11 +56,22 @@ const mainCalls = new Set(["chat", "tool_loop", "wrap_up"]);
 export function ContextWindow({
   conversation,
   enabled,
+  compact: compactView = false,
 }: {
   conversation?: Conversation;
   enabled: boolean;
+  compact?: boolean;
 }) {
   const metrics = conversation?.latestMetrics;
+  const turnInput = tokens(metrics?.promptTokens);
+  const cacheRead = tokens(metrics?.cacheReadTokens);
+  const cacheRate =
+    turnInput !== null &&
+    turnInput > 0 &&
+    cacheRead !== null &&
+    cacheRead <= turnInput
+      ? (cacheRead / turnInput) * 100
+      : null;
   const traceId = conversation?.messages
     .slice()
     .reverse()
@@ -84,8 +96,8 @@ export function ContextWindow({
         item.kind === "llm_call" &&
         item.status === "ok" &&
         item.conversationId === conversation?.id &&
-        item.model === metrics?.model &&
-        item.provider === metrics?.provider &&
+        item.model === (root?.model ?? metrics?.model) &&
+        item.provider === (root?.provider ?? metrics?.provider) &&
         (!root || item.parentSpanId === root.spanId) &&
         mainCalls.has(item.attributes?.purpose ?? ""),
     )
@@ -133,6 +145,22 @@ export function ContextWindow({
           },
         ];
   const free = limit && used !== null ? Math.max(0, limit - used) : null;
+  if (compactView) {
+    if (!metrics || used === null || !limit) return <span>Unavailable</span>;
+    const percent = (used / limit) * 100;
+    return (
+      <div className="flex items-center gap-2">
+        <Progress
+          className="w-20"
+          aria-label="Context window used"
+          aria-valuetext={`${percent.toFixed(1)}% used`}
+          title={`${percent.toFixed(1)}% used`}
+          value={Math.min(100, percent)}
+        />
+        <span>{percent.toFixed(1)}%</span>
+      </div>
+    );
+  }
   if (!metrics)
     return (
       <p className="runtime-note">
@@ -152,11 +180,13 @@ export function ContextWindow({
         <span>
           {used === null
             ? "Context unavailable"
-            : estimated
-              ? "Estimated context"
-              : scaled === true
-                ? "Context used"
-                : "Recorded context"}
+            : limit
+              ? `${((used / limit) * 100).toFixed(1)}% used`
+              : estimated
+                ? "Estimated context"
+                : scaled === true
+                  ? "Context used"
+                  : "Recorded context"}
         </span>
         <span>
           {used === null
@@ -193,15 +223,16 @@ export function ContextWindow({
             ))}
         </div>
       )}
-      {used !== null && (
-        <p className="runtime-note context-progress-label">
-          <span>Estimate</span>
-          <span>
-            {limit
-              ? `${((used / limit) * 100).toFixed(1)}% used`
-              : "Window limit unavailable"}
-          </span>
-        </p>
+      <p className="runtime-note context-progress-label">
+        <span>{used !== null ? "Estimate" : ""}</span>
+        <span aria-label="Prompt caching">
+          {cacheRate === null
+            ? "Unavailable"
+            : `${cacheRate.toFixed(1)}% cached`}
+        </span>
+      </p>
+      {used !== null && !limit && (
+        <p className="runtime-note">Window limit unavailable</p>
       )}
       {rows.map((part) => (
         <div className="context-part" key={part.label}>
@@ -230,28 +261,13 @@ export function ContextWindow({
           </span>
         </div>
       )}
-      {!hasParts && (
-        <p className="runtime-note">
-          {trace.isFetching
-            ? "Loading usage breakdown…"
-            : "Detailed allocation unavailable for this request."}
-        </p>
-      )}
-      {scaled === undefined && used !== null && (
-        <p className="runtime-note">
-          Usage provenance unavailable in this trace.
-        </p>
+      {!hasParts && trace.isFetching && (
+        <p className="runtime-note">Loading usage breakdown…</p>
       )}
       {trace.isError && (
         <Button variant="ghost" size="xs" onClick={() => void trace.refetch()}>
           Retry breakdown
         </Button>
-      )}
-      {metrics?.cacheReadTokens != null && (
-        <p className="runtime-note">
-          Turn cache reads (all calls): {compact(metrics.cacheReadTokens)}{" "}
-          tokens.
-        </p>
       )}
     </div>
   );

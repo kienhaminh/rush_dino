@@ -1319,3 +1319,57 @@ test("caps OpenRouter sign-in sessions and frees them when they expire", async (
   const restarted = await startOpenRouterSession(url);
   assert.equal(restarted.response.status, 200, "expired sessions free slots");
 });
+
+// Restart and cookie integrity are exercised through the public HTTP boundary.
+test("browser sessions survive restart but reject tampering, expiry and secret rotation", async (t) => {
+  const { gateway, upstream, url, home, publicDir } = await fixture(t);
+  const cookie = sessionCookies.get(url);
+  const port = new URL(url).port;
+  await closeServer(gateway);
+  const env = {
+    RUSHDINO_HOME: home,
+    RUSHDINO_SERVER_URL: baseUrl(upstream),
+    RUSHDINO_WEB_PORT: port,
+  };
+  let restarted = await startGateway({ env, staticDir: publicDir });
+  liveServers.add(restarted);
+  t.after(() => closeServer(restarted));
+  const status = async (value) =>
+    (await fetch(`${url}/api/config`, { headers: { cookie: value } })).status;
+  assert.equal(
+    await status(cookie),
+    200,
+    "same cookie survives a new gateway instance",
+  );
+  const [name, value] = cookie.split("=");
+  const parts = value.split(".");
+  const tampered = value.slice(0, -1) + (value.endsWith("0") ? "1" : "0");
+  assert.equal(await status(`${name}=${tampered}`), 401);
+  parts[1] = String(Number(parts[1]) + 86400);
+  assert.equal(
+    await status(`${name}=${parts.join(".")}`),
+    401,
+    "expiry cannot be extended",
+  );
+  const key = createHmac("sha256", DEFAULT_SECRET)
+    .update("rushdino browser session v1")
+    .digest();
+  const body = `rdbs1.${Math.floor(Date.now() / 1000) - 1}.${"ab".repeat(16)}`;
+  const expired = `${body}.${createHmac("sha256", key).update(body).digest("hex")}`;
+  assert.equal(
+    await status(`${name}=${expired}`),
+    401,
+    "valid signature does not bypass expiry",
+  );
+  await closeServer(restarted);
+  restarted = await startGateway({
+    env: { ...env, RUSHDINO_API_SECRET: "rotated-secret" },
+    staticDir: publicDir,
+  });
+  liveServers.add(restarted);
+  assert.equal(
+    await status(cookie),
+    401,
+    "secret rotation revokes previous sessions",
+  );
+});

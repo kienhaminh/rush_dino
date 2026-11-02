@@ -80,7 +80,7 @@ const call = (overrides = {}) => ({
   },
   ...overrides,
 });
-async function render(spans: unknown[], data = conversation) {
+async function render(spans: unknown[], data = conversation, compact = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -93,7 +93,7 @@ async function render(spans: unknown[], data = conversation) {
   await act(async () =>
     view.render(
       <QueryClientProvider client={client}>
-        <ContextWindow conversation={data} enabled />
+        <ContextWindow conversation={data} enabled compact={compact} />
       </QueryClientProvider>,
     ),
   );
@@ -196,6 +196,83 @@ test("missing latest-call breakdown does not borrow an older call's tools or tre
     expect(view.text).not.toContain("bash");
     expect(view.text).not.toContain("1.8K");
     expect(view.text).toContain("unavailable");
+  } finally {
+    await view.close();
+  }
+});
+
+for (const [name, promptTokens, cacheReadTokens, expected] of [
+  ["turn totals rather than last-call context", 1800, 900, "50.0%"],
+  ["reported cache miss", 1800, 0, "0.0%"],
+  ["fully cached input", 1800, 1800, "100.0%"],
+  ["unreported caching", 1800, null, "Unavailable"],
+  ["no input tokens", 0, 0, "Unavailable"],
+  ["inconsistent usage", 1800, 2000, "Unavailable"],
+] as const) {
+  test(`prompt cache rate: ${name}`, async () => {
+    const view = await render([root, call()], {
+      ...conversation,
+      latestMetrics: {
+        ...conversation.latestMetrics!,
+        promptTokens,
+        cacheReadTokens,
+      },
+    });
+    try {
+      expect(
+        view.host.querySelector('[aria-label="Prompt caching"]')?.textContent,
+      ).toContain(expected);
+    } finally {
+      await view.close();
+    }
+  });
+}
+
+test("collapsed context shows latest-call occupancy rather than aggregate input", async () => {
+  const view = await render(
+    [root, call()],
+    {
+      ...conversation,
+      latestMetrics: { ...conversation.latestMetrics!, limitTokens: 4000 },
+    },
+    true,
+  );
+  try {
+    const progress = view.host.querySelector('[role="progressbar"]');
+    expect(progress?.getAttribute("aria-valuenow")).toBe("26.875");
+    expect(view.text).not.toContain("System prompt");
+  } finally {
+    await view.close();
+  }
+});
+
+test("collapsed context does not invent a percentage without a window limit", async () => {
+  const view = await render([root, call()], conversation, true);
+  try {
+    expect(view.host.querySelector('[role="progressbar"]')).toBeNull();
+    expect(view.text).toContain("Unavailable");
+  } finally {
+    await view.close();
+  }
+});
+
+test("uses the request's actual model for breakdown when historical usage recorded the default model", async () => {
+  const view = await render([
+    { ...root, provider: "openai", model: "selected-model" },
+    call({ provider: "openai", model: "selected-model" }),
+    call({
+      spanId: "side",
+      provider: "openai",
+      model: "selected-model",
+      startedAt: "2026-10-22T00:00:06Z",
+      attributes: { purpose: "kg_extraction" },
+    }),
+  ]);
+  try {
+    expect(view.text).toContain("System prompt");
+    expect(view.text).toContain("Tool definitions");
+    expect(view.text).toContain("Messages");
+    expect(view.text).not.toContain("Used context");
   } finally {
     await view.close();
   }

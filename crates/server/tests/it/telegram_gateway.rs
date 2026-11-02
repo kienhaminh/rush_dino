@@ -191,7 +191,7 @@ async fn telegram_updates_response(api: &TelegramApi, offset: Option<i64>) -> im
     api.poll_attempts.fetch_add(1, Ordering::SeqCst);
     let should_fail = api
         .fail_polls_left
-        .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
             left.checked_sub(1)
         })
         .is_ok();
@@ -232,7 +232,7 @@ async fn telegram_send_message(
     let forced_failure = api.hold_all_sends.load(Ordering::SeqCst);
     let rate_limit = api
         .failed_sends_left
-        .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
             (left > 0).then(|| left - 1)
         })
         .is_ok();

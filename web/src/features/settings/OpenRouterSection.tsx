@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { MoreHorizontal } from "lucide-react";
+import { MoreHorizontal, LogIn, Plus, RefreshCw } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,7 +13,8 @@ import {
 import { ErrorNotice } from "../../components/AsyncContent";
 import { settingsApi, settingsKeys } from "./api";
 import type { ProviderProfile } from "./api";
-import { ProviderLogo, ProviderRow } from "./ProviderRow";
+import { ProviderRow } from "./ProviderRow";
+import { ProviderLogo } from "@/components/ProviderLogo";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { FreeModels, NewTag } from "./FreeModels";
 
@@ -87,14 +88,19 @@ function OpenRouterProfile({
         menuItems={
           <>
             <DropdownMenuItem onClick={onSignIn}>
+              <LogIn size={16} strokeWidth={1.5} aria-hidden="true" />
               Sign in with OpenRouter
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={onAdd}>Add profile</DropdownMenuItem>
+            <DropdownMenuItem onClick={onAdd}>
+              <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+              Add profile
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
               disabled={sync.isPending}
               onClick={() => sync.mutate()}
             >
+              <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
               {sync.isPending ? "Syncing catalog…" : "Sync catalog"}
             </DropdownMenuItem>
           </>
@@ -133,7 +139,7 @@ export function OpenRouterSection({
       ))}
       {!profiles.length && (
         <div className="settings-row settings-openrouter-add">
-          <ProviderLogo kind="openrouter" />
+          <ProviderLogo kind="openrouter" size={20} />
           <div className="settings-row-content">
             <p className="settings-row-name">OpenRouter</p>
           </div>
@@ -149,11 +155,15 @@ export function OpenRouterSection({
             >
               <MoreHorizontal />
             </DropdownMenuTrigger>
-            <DropdownMenuContent>
+            <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={() => setSignIn(true)}>
+                <LogIn size={16} strokeWidth={1.5} aria-hidden="true" />
                 Sign in with OpenRouter
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={onAdd}>Add profile</DropdownMenuItem>
+              <DropdownMenuItem onClick={onAdd}>
+                <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+                Add profile
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

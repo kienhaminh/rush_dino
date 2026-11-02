@@ -34,6 +34,7 @@ await rm(output, { recursive: true, force: true });
 await build({
   configFile: path.join(webRoot, "vite.config.ts"),
   root: webRoot,
+  publicDir: false,
   base: "./",
   define: {
     __VALIDATION_WORKER__: JSON.stringify(validationWorker),

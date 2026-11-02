@@ -40,8 +40,11 @@ impl OpenAIHybridProvider {
             OpenAIAuth::ApiKey { api_key } => {
                 let base_url = base_url.trim().to_owned();
                 let provider_hint = Some("openai".to_owned());
-                let is_reasoning_model =
-                    model.starts_with('o') || model.contains("pro") || model.contains("reason");
+                let is_reasoning_model = model.starts_with("gpt-5")
+                    || model.starts_with("gpt-6")
+                    || model.starts_with('o')
+                    || model.contains("pro")
+                    || model.contains("reason");
                 Self {
                     backend: OpenAIBackend::ApiKey {
                         completions: CompletionsProvider::new(
@@ -77,10 +80,25 @@ impl OpenAIHybridProvider {
 
     fn use_responses_for_model(model: &str) -> bool {
         let model = model.trim();
-        model.starts_with("gpt-5") || model.starts_with('o') || model.contains("codex")
+        model.starts_with("gpt-5")
+            || model.starts_with("gpt-6")
+            || model.starts_with('o')
+            || model.contains("codex")
+    }
+
+    fn prepare_request(&self, mut request: ChatRequest) -> ChatRequest {
+        let model = request.model.as_deref().unwrap_or(&self.default_model);
+        if crate::catalog::get_static_models(rushdino_common::config::Provider::OpenAI)
+            .iter()
+            .any(|entry| entry.id == model && entry.is_reasoning == Some(false))
+        {
+            request.thinking_level = None;
+        }
+        request
     }
 
     pub async fn chat(&self, request: ChatRequest) -> Result<ChatResponse> {
+        let request = self.prepare_request(request);
         match &self.backend {
             OpenAIBackend::Codex(p) => p.chat(request).await,
             OpenAIBackend::ApiKey {
@@ -101,6 +119,7 @@ impl OpenAIHybridProvider {
     }
 
     pub async fn stream_chat(&self, request: ChatRequest) -> Result<mpsc::Receiver<ChatChunk>> {
+        let request = self.prepare_request(request);
         match &self.backend {
             OpenAIBackend::Codex(p) => p.stream_chat(request).await,
             OpenAIBackend::ApiKey {
@@ -111,13 +130,30 @@ impl OpenAIHybridProvider {
                     .model
                     .as_deref()
                     .unwrap_or(self.default_model.as_str());
+                let reasoning_effort = request
+                    .thinking_level
+                    .as_ref()
+                    .and_then(|level| level.openai_reasoning_effort())
+                    .map(str::to_owned);
                 if Self::use_responses_for_model(model) {
                     responses
-                        .stream_chat(request, ResponsesStreamOptions::default())
+                        .stream_chat(
+                            request,
+                            ResponsesStreamOptions {
+                                reasoning_effort,
+                                ..Default::default()
+                            },
+                        )
                         .await
                 } else {
                     completions
-                        .stream_chat(request, CompletionsStreamOptions::default())
+                        .stream_chat(
+                            request,
+                            CompletionsStreamOptions {
+                                reasoning_effort,
+                                ..Default::default()
+                            },
+                        )
                         .await
                 }
             }
@@ -128,3 +164,7 @@ impl OpenAIHybridProvider {
         self.default_model.as_str()
     }
 }
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;

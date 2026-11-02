@@ -47,7 +47,7 @@ export function ModelSelectionControl({ config }: { config: Config }) {
   });
   return (
     <div className="flex flex-col gap-0">
-      <div className="px-4">
+      <div>
         <FieldGroup spacing="none" variant="divided">
           <Field density="compact-row" orientation="responsive">
             <FieldContent className="min-w-0">
@@ -70,7 +70,11 @@ export function ModelSelectionControl({ config }: { config: Config }) {
                 }
               }}
             >
-              <SelectTrigger className="w-36" id="settings-model-selection">
+              <SelectTrigger
+                className="w-36 shrink-0"
+                size="sm"
+                id="settings-model-selection"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="start" alignItemWithTrigger={false}>

@@ -3,6 +3,8 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Subscription } from "./api";
+import { quotaWindowLabel } from "./subscriptionQuota";
+import { QuotaResetTime } from "./QuotaResetTime";
 
 const percent = (value: number) =>
   new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value);
@@ -30,7 +32,6 @@ export function ProviderUsage({
   if (!pending && !known) return null;
   const status = subscription?.status === "stale" ? "Out of date" : null;
   const windows = subscription?.windows ?? [];
-  // One window needs no label of its own: its share left sits beside Plan.
   const single = windows.length === 1;
   return (
     <section
@@ -38,27 +39,30 @@ export function ProviderUsage({
       aria-label={`Usage for ${profileName}`}
     >
       <div className="settings-provider-usage-heading">
-        <span>
-          Plan
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span>
+            {single ? quotaWindowLabel(windows[0]!.label) : "Usage limits"}
+          </span>
           {subscription?.planType && (
-            <span className="ml-2 text-muted-foreground">
-              {subscription.planType}
+            <span className="text-muted-foreground">
+              Plan: {subscription.planType}
             </span>
           )}
-        </span>
+        </div>
         <div className="flex items-center gap-2">
           {!pending && single && <Remaining window={windows[0]!} />}
           {!pending && status && (
             <span className="text-muted-foreground">{status}</span>
           )}
           <Button
-            size="icon-xs"
+            size="icon-sm"
             variant="ghost"
             disabled={refreshing}
             aria-label={`Refresh usage for ${profileName}`}
             onClick={onRefresh}
           >
             <RefreshCw
+              strokeWidth={1.5}
               className={
                 refreshing
                   ? "animate-spin motion-reduce:animate-none"
@@ -85,19 +89,17 @@ export function ProviderUsage({
               <div className="settings-provider-usage-window" key={window.id}>
                 {!single && (
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span>{window.label}</span>
+                    <span>{quotaWindowLabel(window.label)}</span>
                     <Remaining window={window} />
                   </div>
                 )}
                 <Progress
                   value={remaining}
-                  tone={remaining <= 10 ? "attention" : "default"}
-                  aria-label={`${profileName} ${window.label} remaining`}
+                  tone={remaining < 15 ? "destructive" : "default"}
+                  aria-label={`${profileName} ${quotaWindowLabel(window.label)} remaining`}
                 />
                 {window.resetsAt && (
-                  <span className="text-muted-foreground">
-                    Resets {new Date(window.resetsAt).toLocaleString()}
-                  </span>
+                  <QuotaResetTime resetsAt={window.resetsAt} />
                 )}
               </div>
             );

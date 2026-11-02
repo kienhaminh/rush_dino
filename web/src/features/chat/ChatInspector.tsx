@@ -12,7 +12,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { QuietIcon } from "@/components/QuietIcon";
 import { AsyncContent } from "@/components/AsyncContent";
 import { request } from "@/lib/http";
-import { HostActivity } from "./HostActivity";
+import { HostActivity, type HostMetrics } from "./HostActivity";
 import { ContextWindow } from "./ContextWindow";
 import { DinoStatusCard } from "./DinoStatusCard";
 import { BackgroundWorkDialog } from "../background-work/BackgroundWorkDialog";
@@ -46,16 +46,14 @@ function Stack({
 }: {
   id: string;
   title: string;
-  summary?: string;
+  summary?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <AccordionItem className="mb-2 last:mb-0" value={id} variant="card">
       <AccordionTrigger aria-label={title}>
         <span>{title}</span>
-        {summary && (
-          <small data-slot="accordion-trigger-summary">{summary}</small>
-        )}
+        {summary && <div data-slot="accordion-trigger-summary">{summary}</div>}
       </AccordionTrigger>
       <AccordionContent>{children}</AccordionContent>
     </AccordionItem>
@@ -75,6 +73,17 @@ export function ChatInspector({
 }) {
   const [expanded, setExpanded] = useState<string[]>(["context"]);
   const [backgroundOpen, setBackgroundOpen] = useState(false);
+  const activityOpen = open && expanded.includes("activity");
+  const hostMetrics = useQuery({
+    queryKey: ["system", "host-metrics"],
+    queryFn: ({ signal }) =>
+      request<HostMetrics>("/api/system/host-metrics", { signal }),
+    enabled: activityOpen,
+    refetchInterval: activityOpen ? 2000 : false,
+    refetchIntervalInBackground: false,
+    staleTime: 1000,
+    retry: 1,
+  });
   const runs = useQuery({
     queryKey: ["background-runs"],
     queryFn: ({ signal }) =>
@@ -107,7 +116,23 @@ export function ChatInspector({
       <DinoStatusCard conversation={conversation} enabled={open} />
       <div className="runtime-status-stacks">
         <Accordion multiple value={expanded} onValueChange={setExpanded}>
-          <Stack id="context" title="Context">
+          <Stack
+            id="context"
+            title="Context"
+            summary={
+              <div
+                className="chat-context-summary"
+                data-visible={!expanded.includes("context")}
+                aria-hidden={expanded.includes("context")}
+              >
+                <ContextWindow
+                  conversation={conversation}
+                  enabled={open && !expanded.includes("context")}
+                  compact
+                />
+              </div>
+            }
+          >
             <ContextWindow
               conversation={conversation}
               enabled={open && expanded.includes("context")}
@@ -187,8 +212,20 @@ export function ChatInspector({
               ))}
             </AsyncContent>
           </Stack>
-          <Stack id="activity" title="Activity Monitor">
-            <HostActivity open={open && expanded.includes("activity")} />
+          <Stack
+            id="activity"
+            title="Activity Monitor"
+            summary={
+              activityOpen
+                ? hostMetrics.isError
+                  ? "Offline"
+                  : hostMetrics.data
+                    ? "Live · 2s"
+                    : "Loading…"
+                : undefined
+            }
+          >
+            <HostActivity metrics={hostMetrics} />
           </Stack>
         </Accordion>
       </div>

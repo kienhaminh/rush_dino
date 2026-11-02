@@ -12,10 +12,26 @@ import {
 } from "../brain/api";
 
 const identityFiles = [
-  { label: "Soul", file: "SOUL.md" },
-  { label: "Identity", file: "IDENTITY.md" },
-  { label: "Instructions", file: "AGENTS.md" },
-  { label: "About you", file: "USER.md" },
+  {
+    label: "Soul",
+    file: "SOUL.md",
+    description: "Personality, values and tone.",
+  },
+  {
+    label: "Identity",
+    file: "IDENTITY.md",
+    description: "Name, role and how Dino introduces itself.",
+  },
+  {
+    label: "Instructions",
+    file: "AGENTS.md",
+    description: "Working rules for your agents.",
+  },
+  {
+    label: "About you",
+    file: "USER.md",
+    description: "Your preferences and personal context.",
+  },
 ];
 
 function IdentityEditor({
@@ -113,8 +129,11 @@ export function IdentitySettings() {
         {identityFiles.map((item) => {
           const file = files.find((entry) => entry.name === item.file);
           return (
-            <div key={item.file} className="settings-row settings-identity-row">
-              <p className="settings-row-name">{item.label}</p>
+            <div key={item.file} className="settings-row">
+              <div className="settings-row-content">
+                <p className="settings-row-name">{item.label}</p>
+                <p className="settings-row-description">{item.description}</p>
+              </div>
               <Button
                 type="button"
                 variant="ghost"

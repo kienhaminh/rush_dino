@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import signal
-import socket
 import subprocess
 import sys
 import time
@@ -132,10 +131,7 @@ def main():
     port = int(env.get('RUSHDINO_PORT', '28847'))
     if not 1 <= port <= 65535:
         raise ValueError('RUSHDINO_PORT must be between 1 and 65535 for development')
-    if not env.get('RUSHDINO_WEB_PORT'):
-        with socket.socket() as listener:
-            listener.bind(('127.0.0.1', 0))
-            env['RUSHDINO_WEB_PORT'] = str(listener.getsockname()[1])
+    env['RUSHDINO_WEB_PORT'] = env.get('RUSHDINO_WEB_PORT') or '5183'
     url = f'http://127.0.0.1:{port}'
     env.update(RUSHDINO_HOST='127.0.0.1', RUSHDINO_PORT=str(port),
                RUSHDINO_WEB__ENABLED='false', RUSHDINO_SERVER_URL=url)

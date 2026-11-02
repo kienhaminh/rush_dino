@@ -256,7 +256,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
           {isSettings ? (
             <>
               <SidebarGroup spacing="compact">
-                <h2 className="flex h-10 items-center px-2.5 text-xl font-bold text-foreground">
+                <h2 className="flex h-10 items-center px-2 text-xl font-bold text-foreground">
                   Settings
                 </h2>
               </SidebarGroup>
@@ -479,7 +479,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
           ) : isChat || isSettings ? null : pageIcon[page] ? (
             <QuietIcon
               name={pageIcon[page]}
-              className="size-4 text-muted-foreground"
+              className="size-[16px] text-muted-foreground"
             />
           ) : null}
           <span className="shrink-0 text-sm font-semibold">

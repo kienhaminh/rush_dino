@@ -1,4 +1,5 @@
 import { cloneElement, type ReactElement, type ReactNode } from "react";
+import { SubscriptionQuotaRail } from "./SubscriptionQuotaRail";
 import { CommandIcon } from "lucide-react";
 import { Link } from "react-router-dom";
 import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
@@ -140,7 +141,7 @@ export function WorkspaceRail({
               aria-label="Command K"
             >
               <CommandIcon
-                className="size-3"
+                className="size-[12px]"
                 strokeWidth={1.5}
                 aria-hidden="true"
               />
@@ -158,11 +159,7 @@ export function WorkspaceRail({
       >
         <QuietIcon name="search" />
       </RailButton>
-      <Separator
-        orientation="vertical"
-        className="my-1 h-4 w-px shrink-0"
-        aria-hidden="true"
-      />
+      <Separator className="my-1 max-w-5" aria-hidden="true" />
       {items.map((item) => (
         <RailButton
           key={item.to}
@@ -178,26 +175,29 @@ export function WorkspaceRail({
           <QuietIcon name={item.icon} />
         </RailButton>
       ))}
-      <RailButton
-        label="Settings"
-        active={settingsActive}
-        className="relative mt-auto"
-        hint={`Settings · ${connection === "connected" ? "Connected" : connection === "offline" ? "Offline" : "Connecting"}`}
-        render={
-          <Link
-            to="/settings"
-            aria-label="Settings"
-            aria-current={settingsActive ? "page" : undefined}
+      <div className="mt-auto flex flex-col items-center gap-1">
+        <SubscriptionQuotaRail />
+        <RailButton
+          label="Settings"
+          active={settingsActive}
+          className="relative"
+          hint={`Settings · ${connection === "connected" ? "Connected" : connection === "offline" ? "Offline" : "Connecting"}`}
+          render={
+            <Link
+              to="/settings"
+              aria-label="Settings"
+              aria-current={settingsActive ? "page" : undefined}
+            />
+          }
+        >
+          <QuietIcon name="settings" />
+          <span
+            className="workspace-rail-status"
+            data-connection={connection}
+            aria-hidden="true"
           />
-        }
-      >
-        <QuietIcon name="settings" />
-        <span
-          className="workspace-rail-status"
-          data-connection={connection}
-          aria-hidden="true"
-        />
-      </RailButton>
+        </RailButton>
+      </div>
     </nav>
   );
 }
@@ -236,7 +236,7 @@ export function SidebarToggle({
             aria-label="Command B"
           >
             <CommandIcon
-              className="size-3"
+              className="size-[12px]"
               strokeWidth={1.5}
               aria-hidden="true"
             />

@@ -9,18 +9,23 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { InputGroup, InputGroupAddon } from "@/components/ui/input-group";
 import { SearchIcon, CheckIcon } from "lucide-react";
 
 function Command({
   className,
+  variant = "default",
   ...props
-}: React.ComponentProps<typeof CommandPrimitive>) {
+}: React.ComponentProps<typeof CommandPrimitive> & {
+  variant?: "default" | "embedded";
+}) {
   return (
     <CommandPrimitive
       data-slot="command"
+      data-variant={variant}
       className={cn(
-        "flex size-full flex-col overflow-hidden rounded-xl! bg-popover p-1 text-popover-foreground",
+        "flex size-full flex-col overflow-hidden rounded-xl! bg-popover p-1 text-popover-foreground data-[variant=embedded]:overflow-visible data-[variant=embedded]:p-0",
         className,
       )}
       {...props}
@@ -66,7 +71,10 @@ function CommandInput({
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Input>) {
   return (
-    <div data-slot="command-input-wrapper" className="p-1 pb-0">
+    <div
+      data-slot="command-input-wrapper"
+      className="p-1 pb-0 in-data-[variant=embedded]:p-0"
+    >
       <InputGroup className="h-8! rounded-lg! border-input/30 bg-input/30 shadow-none! *:data-[slot=input-group-addon]:pl-2!">
         <CommandPrimitive.Input
           data-slot="command-input"
@@ -77,7 +85,7 @@ function CommandInput({
           {...props}
         />
         <InputGroupAddon>
-          <SearchIcon className="size-4 shrink-0 opacity-50" />
+          <SearchIcon className="size-[16px] shrink-0 opacity-50" />
         </InputGroupAddon>
       </InputGroup>
     </div>
@@ -86,8 +94,28 @@ function CommandInput({
 
 function CommandList({
   className,
+  scrollArea = false,
   ...props
-}: React.ComponentProps<typeof CommandPrimitive.List>) {
+}: React.ComponentProps<typeof CommandPrimitive.List> & {
+  scrollArea?: boolean;
+}) {
+  if (scrollArea) {
+    return (
+      <ScrollArea
+        className="min-h-0 in-data-[variant=embedded]:-mr-2.5"
+        viewportProps={{ className: "max-h-72" }}
+      >
+        <CommandPrimitive.List
+          data-slot="command-list"
+          className={cn(
+            "outline-none in-data-[variant=embedded]:pr-2.5",
+            className,
+          )}
+          {...props}
+        />
+      </ScrollArea>
+    );
+  }
   return (
     <CommandPrimitive.List
       data-slot="command-list"
@@ -121,7 +149,20 @@ function CommandGroup({
     <CommandPrimitive.Group
       data-slot="command-group"
       className={cn(
-        "overflow-hidden p-1 text-foreground **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:py-1.5 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground",
+        "overflow-hidden p-1 text-foreground in-data-[variant=embedded]:px-0 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:py-1.5 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+function CommandLabel({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="command-label"
+      className={cn(
+        "px-2 py-1.5 text-xs font-medium text-muted-foreground",
         className,
       )}
       {...props}
@@ -151,7 +192,7 @@ function CommandItem({
     <CommandPrimitive.Item
       data-slot="command-item"
       className={cn(
-        "group/command-item relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none in-data-[slot=dialog-content]:rounded-lg! data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-muted data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-selected:*:[svg]:text-foreground",
+        "group/command-item relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none in-data-[slot=dialog-content]:rounded-lg! data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-muted data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[16px] data-selected:*:[svg]:text-foreground",
         className,
       )}
       {...props}
@@ -185,6 +226,7 @@ export {
   CommandList,
   CommandEmpty,
   CommandGroup,
+  CommandLabel,
   CommandItem,
   CommandShortcut,
   CommandSeparator,

@@ -283,3 +283,131 @@ test("shows a teammate from its delegation span, which the server records beside
 
   await act(async () => view.unmount());
 });
+
+test("distinguishes schedule actions, unknown input, and failed calls", async () => {
+  const root = span("root", "request", "Schedules", "running");
+  const actions = [
+    "create",
+    "update",
+    "delete",
+    "get",
+    "pause",
+    "resume",
+    "run_now",
+    "future_action",
+  ];
+  const spans = [
+    root,
+    ...actions.map((action, index) =>
+      span(`s${index + 1}`, "tool_call", "cron_manage", "ok", { action }),
+    ),
+    span("s9", "tool_call", "cron_manage", "error", { action: "delete" }),
+    {
+      ...span("s10", "tool_call", "cron_manage", "ok"),
+      inputExcerpt: "{truncated",
+    },
+    span("s11", "tool_call", "skill_search", "ok", { query: "slides" }),
+    span("s12", "tool_call", "read", "error", { path: "missing.md" }),
+    span("s13", "tool_call", "read", "ok", { path: "README.md" }),
+    span("s14", "tool_call", "workflow", "ok", { action: "create" }),
+    span("s15", "tool_call", "workflow", "ok", { action: "list" }),
+    span("s16", "tool_call", "project", "ok", { action: "remove" }),
+    span("s17", "tool_call", "unknown_tool", "error"),
+  ];
+  const host = document.body.appendChild(document.createElement("div"));
+  const view = createRoot(host);
+  await act(async () =>
+    view.render(
+      <ThinkingTrace
+        trace={{
+          traceId: "actions",
+          root: { span: root, children: [] },
+          spans,
+        }}
+        now={start + 10000}
+      />,
+    ),
+  );
+  const steps = [...host.querySelectorAll(".thinking-step")];
+  expect(
+    steps.map((step) => step.querySelector(".thinking-label")?.textContent),
+  ).toEqual([
+    "Created a schedule",
+    "Updated a schedule",
+    "Deleted a schedule",
+    "Checked a schedule",
+    "Paused a schedule",
+    "Resumed a schedule",
+    "Triggered a schedule",
+    "Used schedule tool",
+    "Failed: Deleting a schedule",
+    "Used schedule tool",
+    "Searched skills",
+    "Failed: Reading",
+    "Created a workflow",
+    "Listed workflows",
+    "Deleted a project",
+    "Failed: Using unknown_tool",
+  ]);
+  expect(
+    new Set(
+      steps.slice(0, 3).map((step) => step.querySelector("svg")?.innerHTML),
+    ).size,
+  ).toBe(3);
+  expect(
+    steps[10]?.querySelector("svg")?.classList.contains("lucide-book-open"),
+  ).toBe(true);
+  expect(
+    steps[11]?.querySelector("svg")?.classList.contains("lucide-file-text"),
+  ).toBe(true);
+  await act(async () => view.unmount());
+});
+
+test("hides completed answer-only traces but keeps activity, actions, and failures", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const view = createRoot(host);
+  const render = async (status: string, children: Span[], thoughts = false) => {
+    const root = span("root", "request", "Hello", status);
+    await act(async () =>
+      view.render(
+        <ThinkingTrace
+          trace={{
+            traceId: "simple",
+            root: { span: root, children: [] },
+            spans: [root, ...children],
+          }}
+          thoughts={thoughts}
+          now={start + 4000}
+        />,
+      ),
+    );
+  };
+  const answerOnly = [
+    span("s1", "llm_call", "model", "ok"),
+    span("s2", "tool_call", "message", "ok"),
+  ];
+  await render("running", answerOnly);
+  expect(host.querySelector(".thinking-header")?.textContent).toContain("Working");
+  await render("ok", answerOnly);
+  expect(host.querySelector(".thinking-trace")).toBeNull();
+  await render("ok", answerOnly, true);
+  expect(host.querySelector(".thinking-trace")).not.toBeNull();
+  await render("ok", [
+    ...answerOnly,
+    span("s3", "tool_call", "read", "ok", { path: "README.md" }),
+  ]);
+  expect(host.querySelector(".thinking-header")?.textContent).toContain(
+    "Worked for 1s",
+  );
+  await render("ok", [span("s1", "delegation", "reviewer", "ok")]);
+  expect(host.querySelector(".thinking-trace")).not.toBeNull();
+  await render("error", answerOnly);
+  expect(host.querySelector(".thinking-header")?.textContent).toContain(
+    "Stopped after 1s",
+  );
+  await render("cancelled", answerOnly);
+  expect(host.querySelector(".thinking-header")?.textContent).toContain(
+    "Stopped after 1s",
+  );
+  await act(async () => view.unmount());
+});

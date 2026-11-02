@@ -143,7 +143,7 @@ function PrototypeCard({
             rel="noreferrer"
           >
             Open prototype
-            <ExternalLink className="size-4" aria-hidden="true" />
+            <ExternalLink className="size-[16px]" aria-hidden="true" />
           </a>
         ) : null}
       </div>
@@ -374,7 +374,7 @@ function HandoffDialog({
               rel="noreferrer"
             >
               Open compare page
-              <ExternalLink className="size-4" aria-hidden="true" />
+              <ExternalLink className="size-[16px]" aria-hidden="true" />
             </a>
           ) : existingPr ? (
             <a
@@ -384,7 +384,7 @@ function HandoffDialog({
               rel="noreferrer"
             >
               Open pull request
-              <ExternalLink className="size-4" aria-hidden="true" />
+              <ExternalLink className="size-[16px]" aria-hidden="true" />
             </a>
           ) : (
             <Button

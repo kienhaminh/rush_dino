@@ -612,11 +612,22 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
 
     // Opus 4.6 and Sonnet 4.6 use adaptive thinking (model decides when/how much).
     // Older models use budget-based thinking with an explicit token budget.
-    let is_adaptive_model = model.contains("opus-4-6") || model.contains("sonnet-4-6");
+    let is_adaptive_model = crate::catalog::is_adaptive_anthropic_model(&model);
 
     let thinking_level = request.thinking_level.as_ref();
     let thinking_budget = thinking_level.and_then(|l| l.anthropic_budget_tokens());
-    let thinking_effort = thinking_level.and_then(|l| l.anthropic_effort());
+    let thinking_effort = thinking_level
+        .and_then(|l| l.anthropic_effort())
+        .map(|effort| {
+            // Preserve the legacy mapping for configured overrides on 4.6 models.
+            if effort == "xhigh"
+                && (model.starts_with("claude-opus-4-6") || model.starts_with("claude-sonnet-4-6"))
+            {
+                "high"
+            } else {
+                effort
+            }
+        });
 
     // When budget-based thinking is enabled, max_tokens must exceed budget_tokens.
     let max_tokens = if !is_adaptive_model {
@@ -858,3 +869,7 @@ mod tests {
         assert!(body_haiku["system"][0].get("cache_control").is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "anthropic_effort_tests.rs"]
+mod effort_tests;

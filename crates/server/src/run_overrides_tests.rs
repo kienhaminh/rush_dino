@@ -32,7 +32,7 @@ async fn resolve_profile_override_builds_run_specific_provider_and_model() {
         profiles: vec![profile("primary"), profile("secondary")],
         chat_model_choice: Some(rushdino_common::config::ChatModelChoice {
             profile_id: "secondary".to_owned(),
-            model: "gpt-4.1-mini".to_owned(),
+            model: "gpt-6.1-sol".to_owned(),
         }),
         ..AppConfig::default()
     };
@@ -61,7 +61,7 @@ async fn resolve_profile_override_builds_run_specific_provider_and_model() {
 
     assert_eq!(overrides.profile_id.as_deref(), Some("secondary"));
     assert_eq!(overrides.provider_name.as_deref(), Some("openai"));
-    assert_eq!(overrides.model.as_deref(), Some("gpt-4.1-mini"));
+    assert_eq!(overrides.model.as_deref(), Some("gpt-6.1-sol"));
     assert_eq!(overrides.thinking_level, Some(ThinkingLevel::Low));
     assert!(
         overrides.provider.is_some(),
@@ -91,5 +91,35 @@ async fn resolve_profile_override_rejects_unknown_profile() {
 
     assert!(err.to_string().contains("does not exist"));
 
+    let _ = fs::remove_file(credentials_path);
+}
+
+#[tokio::test]
+async fn non_reasoning_model_rejects_explicit_effort() {
+    let credentials_path = temp_credentials_path();
+    let config = AppConfig {
+        profiles: vec![profile("primary")],
+        ..AppConfig::default()
+    };
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "primary".into(),
+        ProfileSecrets {
+            api_key: Some("test-key".into()),
+            ..ProfileSecrets::default()
+        },
+    );
+    credentials.save_to_path(&credentials_path).unwrap();
+    let result = resolve_profile_override(
+        &config,
+        &credentials_path,
+        "primary",
+        Some("gpt-4.1"),
+        Some(ThinkingLevel::High),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(rushdino_common::AppError::Validation(message)) if message.contains("reasoning effort"))
+    );
     let _ = fs::remove_file(credentials_path);
 }

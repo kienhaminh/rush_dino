@@ -89,6 +89,7 @@ HTTPServer(('127.0.0.1', int(os.environ['RUSHDINO_PORT'])), Handler).serve_forev
 
     def test_dev_defaults_to_existing_user_home(self):
         self.env.pop('RUSHDINO_HOME')
+        self.env['RUSHDINO_WEB_PORT'] = '5283'
         self.env['HOME'] = str(self.root / 'user')
         home = Path(self.env['HOME']) / '.rushdino'
         home.mkdir(parents=True)
@@ -101,7 +102,13 @@ HTTPServer(('127.0.0.1', int(os.environ['RUSHDINO_PORT'])), Handler).serve_forev
                 self.wait_for(lambda rows: 'web:run dev' in rows, process)
                 backend = next(row.split(':') for row in self.events() if row.startswith('backend:'))
                 self.assertEqual(backend[2], str(home))
+                self.assertIn('gateway:5283', self.events())
                 self.assertEqual(credentials.read_text(), 'api_secret = "0011aabb"\n')
+                deadline = time.monotonic() + 15
+                while '/?launch=rdlt_stub' not in (self.root / 'output').read_text():
+                    if process.poll() is not None or time.monotonic() > deadline:
+                        self.fail('Launcher did not print a launch link')
+                    time.sleep(.05)
             finally:
                 process.terminate()
                 process.wait(timeout=15)
@@ -116,7 +123,7 @@ HTTPServer(('127.0.0.1', int(os.environ['RUSHDINO_PORT'])), Handler).serve_forev
                 initial = self.events()
                 self.assertEqual(initial[0], 'backend-build')
                 self.assertEqual(len(initial), 4, initial)
-                self.assertTrue(initial[3].removeprefix('gateway:').isdigit(), initial)
+                self.assertEqual(initial[3], 'gateway:5183', 'Stable gateway port preserves browser cookies')
                 (self.root / 'web/src/change.ts').write_text('export const changed = true;')
                 time.sleep(1)
                 self.assertEqual(self.events(), initial, 'Web edits must use HMR without rebuilding Rust')

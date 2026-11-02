@@ -5,6 +5,8 @@ import type {
   PanelStateResponse,
 } from "../intelligent-ui/types";
 import type { UiBlock } from "../inline-ui/types";
+export type ReasoningEffort =
+  "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type Run = {
   id: string;
   state: string;
@@ -136,6 +138,7 @@ export const chatApi = {
     skillNames: string[];
     profileId?: string;
     model?: string;
+    thinkingMode?: ReasoningEffort;
   }) =>
     request<Run>("/api/runs", {
       method: "POST",

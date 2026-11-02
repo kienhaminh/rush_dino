@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { AsyncContent } from "../../components/AsyncContent";
@@ -34,7 +35,9 @@ function SettingsGroup({
   return (
     <section className="settings-group" aria-label={title || label}>
       {title ? <h2 className="settings-group-title">{title}</h2> : null}
-      <div className="settings-list">{children}</div>
+      <Card variant="flush">
+        <div className="settings-list">{children}</div>
+      </Card>
     </section>
   );
 }
@@ -120,7 +123,7 @@ export function SettingsPage() {
           title={providersView ? "Providers" : "General"}
           subtitle={
             providersView
-              ? "Manage the AI providers available to your workspace."
+              ? "Connect providers, then choose a model in chat"
               : "Appearance, behavior and your local server connection."
           }
         >
@@ -210,7 +213,7 @@ export function SettingsPage() {
               <SettingsGroup title="Local server">
                 <div className="settings-row">
                   <div className="settings-row-content">
-                    <h2 className="settings-row-name">Server</h2>
+                    <p className="settings-row-name">Connection</p>
                     <div className="settings-server-meta">
                       <span
                         className="settings-connection"
@@ -247,10 +250,9 @@ export function SettingsPage() {
               <SettingsGroup title="Appearance">
                 <div className="settings-row settings-appearance-row">
                   <div className="settings-row-content">
-                    <h2 className="settings-row-name">Appearance</h2>
+                    <p className="settings-row-name">Theme</p>
                     <p className="settings-row-description">
-                      Follow your device, or always use the light or dark
-                      appearance.
+                      Use your device setting or choose a theme.
                     </p>
                   </div>
                   <AppearanceControl />

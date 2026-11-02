@@ -1,4 +1,9 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 import { createReadStream } from "node:fs";
 import { realpath, readFile, stat } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
@@ -43,9 +48,8 @@ const HOP_BY_HOP_HEADERS = new Set([
   "upgrade",
 ]);
 // A browser session starts from a one-time launch token the server issued (`rushdino open`)
-// and lives in this gateway's memory until it expires or the gateway stops (ADR 0063).
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const MAX_SESSIONS = 64;
+// and survives restarts with the same API secret (ADR 0063).
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const LAUNCH_REDEEM_PATH = "/api/web/launch-tokens/redeem";
 const CALLER_TOKEN_HEADER = "x-rushdino-caller-token";
 const SUPPORTED_METHODS = new Set([
@@ -74,7 +78,9 @@ export async function startGateway({
     );
   }
   const assetsRoot = resolve(staticDir);
-  const sessions = new Map();
+  const sessionKey = createHmac("sha256", secret)
+    .update("rushdino browser session v1")
+    .digest();
   const openrouterConnect = createOpenRouterConnectBridge({
     serverUrl,
     signRequest: (method, pathname, body) =>
@@ -89,7 +95,7 @@ export async function startGateway({
       assetsRoot,
       developmentOrigins,
       openrouterConnect,
-      sessions,
+      sessionKey,
     }).catch(() => {
       if (response.destroyed || response.writableEnded) return;
       if (response.headersSent) {
@@ -222,18 +228,31 @@ function launchTokenOf(request, target, pathname) {
 }
 
 function hasSession(request, context) {
-  const now = Date.now();
-  for (const [id, expires] of context.sessions) {
-    if (expires <= now) context.sessions.delete(id);
-  }
   const name = cookieName(context);
   return (request.headers.cookie ?? "")
     .split(";")
     .map((pair) => pair.trim().split("="))
     .some(
       ([key, value]) =>
-        key === name && value !== undefined && context.sessions.has(value),
+        key === name && verifySession(value, context.sessionKey),
     );
+}
+
+// Same signed-cookie format as rushdino_security::browser_session.
+function verifySession(value, key) {
+  if (
+    typeof value !== "string" ||
+    !/^rdbs1\.\d{1,16}\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(value)
+  )
+    return false;
+  const [prefix, expires, id, signature] = value.split(".");
+  const expiry = Number(expires);
+  if (!Number.isSafeInteger(expiry) || expiry <= Math.floor(Date.now() / 1000))
+    return false;
+  const expected = createHmac("sha256", key)
+    .update(`${prefix}.${expires}.${id}`)
+    .digest();
+  return timingSafeEqual(expected, Buffer.from(signature, "hex"));
 }
 
 // Spends the launch token at the server, then starts this gateway's own session and sends the
@@ -271,11 +290,12 @@ async function launch(response, token, pathname, context) {
       "This launch link is invalid, already used or expired. Run `rushdino open` for a new one.",
     );
   }
-  while (context.sessions.size >= MAX_SESSIONS) {
-    context.sessions.delete(context.sessions.keys().next().value);
-  }
-  const id = randomBytes(32).toString("hex");
-  context.sessions.set(id, Date.now() + SESSION_TTL_MS);
+  const expires = Math.floor((Date.now() + SESSION_TTL_MS) / 1000);
+  const bodyValue = `rdbs1.${expires}.${randomBytes(16).toString("hex")}`;
+  const signature = createHmac("sha256", context.sessionKey)
+    .update(bodyValue)
+    .digest("hex");
+  const id = `${bodyValue}.${signature}`;
   response.statusCode = 303;
   response.setHeader(
     "set-cookie",

@@ -196,6 +196,32 @@ pub struct AssistantRunOverrides {
     pub selected_skills: Vec<crate::skill_manager::LoadedSkill>,
 }
 
+pub(crate) async fn persist_usage_metric_from_execution(
+    usage_metrics: &UsageMetricsStore,
+    conversation_id: &str,
+    response: &ChatResponse,
+    identity: &crate::tracing::ModelIdentity,
+) {
+    let Some(usage) = response.usage.as_ref() else {
+        return;
+    };
+
+    if let Err(err) = usage_metrics
+        .insert_usage(
+            conversation_id,
+            &identity.provider,
+            &identity.model,
+            &identity.auth_method,
+            usage,
+            response.ttft_ms,
+            response.total_ms,
+        )
+        .await
+    {
+        tracing::warn!("failed to persist usage metric: {err}");
+    }
+}
+
 impl AgentEngine {
     pub fn start_background_work(self: &Arc<Self>) {
         let mut task = self
@@ -333,38 +359,6 @@ impl AgentEngine {
             .await
         {
             tracing::debug!("knowledge graph ingest failed for {}: {err}", message.id);
-        }
-    }
-
-    pub(crate) async fn persist_usage_metric(
-        &self,
-        conversation_id: &str,
-        response: &ChatResponse,
-    ) {
-        let Some(usage) = response.usage.as_ref() else {
-            return;
-        };
-
-        let auth_method_db = match self.auth_method {
-            AuthMethod::ApiKey => "apikey",
-            AuthMethod::OAuth => "oauth",
-            AuthMethod::None => "none",
-        };
-
-        if let Err(err) = self
-            .usage_metrics
-            .insert_usage(
-                conversation_id,
-                &self.provider_name,
-                self.provider.model(),
-                auth_method_db,
-                usage,
-                response.ttft_ms,
-                response.total_ms,
-            )
-            .await
-        {
-            tracing::warn!("failed to persist usage metric: {err}");
         }
     }
 

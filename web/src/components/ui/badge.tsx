@@ -6,7 +6,7 @@ import { cn } from "cn";
 // DESIGN.md §5 badges: pill, status-colour label on its surface tint;
 // success is outlined.
 const badgeVariants = cva(
-  "group/badge inline-flex h-[20px] w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border border-transparent px-2 text-xs [line-height:normal] font-medium whitespace-nowrap transition-colors focus-visible:border-ring focus-visible:ring focus-visible:ring-ring/65 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 aria-invalid:border-destructive [&>svg]:pointer-events-none [&>svg]:size-3!",
+  "group/badge inline-flex h-[20px] w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border border-transparent px-2 text-xs [line-height:normal] font-medium whitespace-nowrap transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/65 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 aria-invalid:border-destructive [&>svg]:pointer-events-none [&>svg]:size-[12px]!",
   {
     variants: {
       variant: {

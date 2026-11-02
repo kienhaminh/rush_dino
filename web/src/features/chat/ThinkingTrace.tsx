@@ -4,6 +4,7 @@ import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
 import { cn } from "@/lib/utils";
 import type { Span, Trace } from "./MessageTrace";
 import type { TurnNote } from "./turnLayout";
+import { traceAction } from "./traceAction";
 import "./ThinkingTrace.css";
 
 type Icon = QuietIconName;
@@ -103,8 +104,18 @@ const serviceNames: Record<string, string> = {
 };
 
 const stepKinds: Record<string, StepKind> = {
+  tool_search: {
+    icon: "search",
+    live: () => "Finding tools",
+    done: () => "Searched available tools",
+  },
+  cron_list: {
+    icon: "schedule",
+    live: () => "Checking schedules",
+    done: () => "Checked schedules",
+  },
   read: {
-    icon: "folder",
+    icon: "file",
     chip: fileName,
     live: () => "Reading",
     done: (count) => `Read ${plural(count, "file")}`,
@@ -118,8 +129,8 @@ const stepKinds: Record<string, StepKind> = {
       `Searched the web ${count === 1 ? "once" : `${count} times`}`,
   },
   web_fetch: {
-    icon: "side",
-    chipIcon: "side",
+    icon: "web",
+    chipIcon: "web",
     chip: (span) => hostOf(inputField(span, "url")),
     live: () => "Fetching",
     done: (count) => `Fetched ${plural(count, "page")}`,
@@ -139,19 +150,19 @@ const stepKinds: Record<string, StepKind> = {
     done: () => "Found files",
   },
   memory_search: {
-    icon: "list",
+    icon: "memory",
     detail: (span) => inputField(span, "query"),
     live: () => "Recalling",
     done: () => "Checked memory",
   },
   library_search: {
-    icon: "list",
+    icon: "book",
     detail: (span) => inputField(span, "query"),
     live: () => "Searching the Library",
     done: () => "Searched the Library",
   },
   knowledge_graph: {
-    icon: "list",
+    icon: "graph",
     detail: (span) => inputField(span, "query"),
     live: () => "Looking up facts",
     done: () => "Looked up facts",
@@ -163,7 +174,7 @@ const stepKinds: Record<string, StepKind> = {
     done: (count) => `Edited ${plural(count, "file")}`,
   },
   write: {
-    icon: "pen",
+    icon: "fileAdd",
     chip: fileName,
     live: () => "Writing",
     done: (count) => `Wrote ${plural(count, "file")}`,
@@ -190,7 +201,7 @@ const stepKinds: Record<string, StepKind> = {
     done: () => "Built a Studio",
   },
   image: {
-    icon: "studio",
+    icon: "image",
     detail: (span) => inputField(span, "prompt"),
     chip: (span) => {
       const name = inputField(span, "filename");
@@ -208,21 +219,6 @@ const stepKinds: Record<string, StepKind> = {
       span.status === "error"
         ? `${agentOf(span)} couldn't finish`
         : `${agentOf(span)} finished`,
-  },
-  session_manage: {
-    icon: "agents",
-    chip: (span) =>
-      inputField(span, "action") === "create"
-        ? inputField(span, "title")
-        : null,
-    live: (_, span) =>
-      inputField(span, "action") === "get"
-        ? "Checking the sessions"
-        : "Starting a session",
-    done: (count, span) =>
-      inputField(span, "action") === "get"
-        ? "Checked the sessions"
-        : `Started ${plural(count, "session")}`,
   },
   session_send: {
     icon: "chat",
@@ -242,12 +238,12 @@ const stepKinds: Record<string, StepKind> = {
     live: (_, span) =>
       ({ send: "Messaging a teammate", check: "Checking the inbox" })[
         inputField(span, "action") ?? ""
-      ] ?? "Waiting on the sessions",
+      ] ?? (inputField(span, "action") === "wait" ? "Waiting on the sessions" : "Using the inbox"),
     done: (count, span) =>
       ({
         send: `Messaged ${plural(count, "teammate")}`,
         check: "Checked the inbox",
-      })[inputField(span, "action") ?? ""] ?? "Heard back from a session",
+      })[inputField(span, "action") ?? ""] ?? (inputField(span, "action") === "wait" ? "Finished waiting on sessions" : "Used the inbox"),
   },
   spawn_agents: {
     icon: "agents",
@@ -256,14 +252,24 @@ const stepKinds: Record<string, StepKind> = {
     live: () => "Adding a teammate",
     done: (count) => `Added ${plural(count, "teammate")}`,
   },
-  workflow: {
-    icon: "workflows",
-    detail: (span) => inputField(span, "name"),
-    live: () => "Running a workflow",
-    done: () => "Ran a workflow",
+  skill_search: {
+    icon: "book",
+    detail: (span) => inputField(span, "query"),
+    live: () => "Searching skills",
+    done: () => "Searched skills",
+  },
+  memory_write: {
+    icon: "memory",
+    live: () => "Saving memory",
+    done: () => "Saved memory",
+  },
+  coding_agent: {
+    icon: "term",
+    live: () => "Running a coding agent",
+    done: () => "Coding agent finished",
   },
   skill_load: {
-    icon: "list",
+    icon: "book",
     detail: (span) => inputField(span, "name"),
     live: () => "Loading a skill",
     done: () => "Loaded a skill",
@@ -276,7 +282,7 @@ const stepKinds: Record<string, StepKind> = {
     done: () => "Read your message",
   },
   request_user_input: {
-    icon: "chat",
+    icon: "question",
     live: () => "Waiting for your answer",
     done: () => "Got your answer",
   },
@@ -318,7 +324,10 @@ function stepKind(span: Span): StepKind {
           ? `${span.name} couldn't finish`
           : `${span.name} finished`,
     };
-  const known = stepKinds[span.name];
+  const action = traceAction(span.name, inputField(span, "action"));
+  if (action) return action;
+  const toolName = span.name === "shell" ? "bash" : span.name;
+  const known = Object.hasOwn(stepKinds, toolName) ? stepKinds[toolName] : undefined;
   if (known) return known;
   // A connector tool is registered as `{server}__{tool}`.
   const [server, tool] = span.name.split("__");
@@ -326,7 +335,7 @@ function stepKind(span: Span): StepKind {
     const service =
       serviceNames[server] ?? server.charAt(0).toUpperCase() + server.slice(1);
     return {
-      icon: "agents",
+      icon: "connector",
       detail: () => tool,
       code: true,
       live: () => `Calling ${service}`,
@@ -337,7 +346,7 @@ function stepKind(span: Span): StepKind {
     };
   }
   return {
-    icon: "settings",
+    icon: "tool",
     live: () => `Using ${span.name}`,
     done: () => `Used ${span.name}`,
   };
@@ -460,7 +469,11 @@ function stepsOf(
       label:
         step.status === "running"
           ? kind.live(count, span)
-          : kind.done(count, span),
+          : step.status === "error" && !step.team
+            ? `Failed: ${kind.live(count, span)}`
+            : step.status === "cancelled"
+              ? `Cancelled: ${kind.live(count, span)}`
+              : kind.done(count, span),
     };
   });
 }
@@ -550,7 +563,7 @@ function TeammateCard({ team, now }: { team: Teammate; now: number }) {
                 step.status === "error" && "failed",
               )}
             >
-              <QuietIcon name={step.icon} size={11} aria-hidden="true" />
+              <QuietIcon name={step.icon} size={12} aria-hidden="true" />
               <span>{step.label}</span>
               {(step.detail ?? step.sources[0]) && (
                 <code>{step.detail ?? step.sources.join(", ")}</code>
@@ -602,6 +615,13 @@ export function ThinkingTrace({
   const clock = useNow(live, now);
   if (!root) return null;
   const failed = root.status === "error";
+  const cancelled = root.status === "cancelled";
+  const hasActions = trace.spans.some(
+    (span) => span.kind === "delegation" ||
+      (span.kind === "tool_call" && span.name !== "message" && span.name !== "user_message"),
+  );
+  // Inline chat hides successful answer-only runs; the diagnostic view keeps model calls.
+  if (!thoughts && root.status === "ok" && !hasActions) return null;
   const elapsed = live
     ? clock - Date.parse(root.startedAt)
     : (root.durationMs ?? 0);
@@ -611,7 +631,7 @@ export function ThinkingTrace({
   const timeline = interleave(steps, notes);
   const title = live
     ? "Working"
-    : failed
+    : failed || cancelled
       ? `Stopped after ${seconds(elapsed)}`
       : `Worked for ${seconds(elapsed)}`;
 
@@ -631,17 +651,17 @@ export function ThinkingTrace({
         ) : failed ? (
           <AlertCircle
             className="thinking-end-icon failed"
-            size={14}
+            size={16}
             aria-hidden="true"
           />
         ) : (
-          <QuietIcon name="trace" size={14} className="thinking-end-icon" />
+          <QuietIcon name="history" size={16} className="thinking-end-icon" />
         )}
         <span className={cn(live && "thinking-shimmer")}>{title}</span>
         {live && <span className="thinking-timer">{seconds(elapsed)}</span>}
         <QuietIcon
           name="chevD"
-          size={14}
+          size={16}
           className={cn("thinking-chevron", !open && "closed")}
         />
       </button>
@@ -676,7 +696,7 @@ export function ThinkingTrace({
                   )}
                 >
                   <span className="thinking-node" aria-hidden="true">
-                    <QuietIcon name={step.icon} size={13} />
+                    <QuietIcon name={step.icon} size={12} />
                   </span>
                   <div className="thinking-body">
                     <span
@@ -685,7 +705,9 @@ export function ThinkingTrace({
                         running && "thinking-shimmer",
                       )}
                     >
-                      {step.label}
+                      <span key={step.label} className="chat-state-label">
+                        {step.label}
+                      </span>
                     </span>
                     {step.detail &&
                       (step.code ? (
@@ -701,7 +723,7 @@ export function ThinkingTrace({
                             className="thinking-source"
                             title={source}
                           >
-                            <QuietIcon name={step.chipIcon} size={11} />
+                            <QuietIcon name={step.chipIcon} size={12} />
                             <span>{source}</span>
                           </span>
                         ))}
@@ -727,7 +749,7 @@ export function ThinkingTrace({
             {failed && (
               <li className="thinking-step done failed">
                 <span className="thinking-node" aria-hidden="true">
-                  <AlertCircle size={13} />
+                  <AlertCircle size={12} />
                 </span>
                 <div className="thinking-body">
                   <span className="thinking-label">

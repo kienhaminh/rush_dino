@@ -108,6 +108,21 @@ pub(crate) async fn resolve_profile_override(
     .await?;
     let provider = ProviderService::from_config(&resolved.provider_config)?;
     let model = provider.model().to_owned();
+    if let Some(level) = &thinking_mode {
+        let known = rushdino_providers::catalog::get_static_models(resolved.provider_kind.clone())
+            .iter()
+            .any(|entry| entry.id == model);
+        if known
+            && !matches!(level, ThinkingLevel::Off | ThinkingLevel::Adaptive)
+            && !rushdino_providers::catalog::reasoning_efforts(&resolved.provider_kind, &model)
+                .contains(level)
+        {
+            return Err(rushdino_common::AppError::Validation(format!(
+                "Model {model} does not support reasoning effort {}",
+                level.as_str()
+            )));
+        }
+    }
 
     Ok(AssistantRunOverrides {
         model_selection: None,

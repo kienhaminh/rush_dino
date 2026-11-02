@@ -6,7 +6,10 @@ use rushdino_providers::types::{ChatRequest, ChatResponse, Usage};
 use serde_json::{Map, Value};
 
 use super::{
-    breakdown::PromptEstimate, context::TraceContext, purpose::Purpose, types::SpanStatus,
+    breakdown::PromptEstimate,
+    context::{LlmTiming, TraceContext},
+    purpose::Purpose,
+    types::SpanStatus,
 };
 
 /// One provider request as it is sent: excerpt, cacheable-prefix digest,
@@ -110,7 +113,10 @@ pub fn note_llm_ok(
         call,
         &excerpt,
         &usage,
-        call.elapsed_ms(),
+        LlmTiming {
+            duration_ms: call.elapsed_ms(),
+            ttft_ms: response.ttft_ms,
+        },
         SpanStatus::Ok,
         reported,
     );
@@ -123,7 +129,10 @@ pub fn note_llm_err(trace: Option<&std::sync::Arc<TraceContext>>, call: &LlmCall
         call,
         &excerpt,
         &Default::default(),
-        call.elapsed_ms(),
+        LlmTiming {
+            duration_ms: call.elapsed_ms(),
+            ttft_ms: None,
+        },
         SpanStatus::Error,
         None,
     );
@@ -145,3 +154,7 @@ pub fn note_tool_call(
         .collect();
     Some(trace.record_tool_call(tool_name, &args_excerpt, result, duration_ms, failure_kind))
 }
+
+#[cfg(test)]
+#[path = "hooks_ttft_tests.rs"]
+mod ttft_tests;

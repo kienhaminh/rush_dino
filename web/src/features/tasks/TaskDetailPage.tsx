@@ -207,7 +207,7 @@ export function TaskDetailPage() {
           className="inline-flex h-8 items-center gap-1 rounded-lg border bg-background px-3 text-sm font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
           to="/inbox"
         >
-          <ArrowLeft className="size-4" aria-hidden="true" />
+          <ArrowLeft className="size-[16px]" aria-hidden="true" />
           Tasks
         </Link>
         {detail ? (
@@ -739,7 +739,7 @@ function TaskWorkflowBatchCard({ batch }: { batch: TaskWorkflowBatch }) {
             to={`/workflows/${encodeURIComponent(batch.workflowId)}`}
           >
             Open execution audit{" "}
-            <ExternalLink className="size-3" aria-hidden="true" />
+            <ExternalLink className="size-[12px]" aria-hidden="true" />
           </Link>
         </div>
       </div>

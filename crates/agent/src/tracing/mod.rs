@@ -16,6 +16,7 @@ pub mod scope;
 pub mod store;
 pub mod traced;
 pub mod types;
+pub mod usage;
 
 pub use context::{
     excerpt_of_messages, Attribution, ModelIdentity, SpanStart, TraceContext, TrialIds,

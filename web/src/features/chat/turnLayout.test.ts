@@ -131,7 +131,43 @@ test("the run in flight keeps its lines for the live steps", () => {
     "t1",
   );
   expect([...layout.hidden]).toEqual([1]);
+  expect(layout.activeHeaderIndex).toBeNull();
   expect(layout.activeNotes).toEqual([
     { id: "n", text: "Checking.", at: at(1) },
   ]);
+});
+
+test("live steps precede the first persisted answer while the run is still active", () => {
+  const layout = turnLayout(
+    [
+      {
+        id: "u",
+        role: "user",
+        content: "q",
+        created_at: at(0),
+        traceId: "live",
+      },
+      {
+        id: "a",
+        role: "assistant",
+        content: "Answer",
+        created_at: at(1),
+        traceId: "live",
+      },
+    ],
+    "live",
+  );
+  expect(layout.activeHeaderIndex).toBe(1);
+  expect(layout.headers.size).toBe(0);
+});
+
+test("live placement also covers the persistence gap before answer trace links arrive", () => {
+  const layout = turnLayout(
+    [
+      { id: "u", role: "user", content: "q", created_at: at(0) },
+      { id: "a", role: "assistant", content: "Answer", created_at: at(1) },
+    ],
+    "live",
+  );
+  expect(layout.activeHeaderIndex).toBe(1);
 });

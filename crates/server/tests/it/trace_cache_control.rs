@@ -37,7 +37,8 @@ use support::{
     text_of,
 };
 
-const MODEL: &str = "gpt-6-astra";
+// This fixture speaks Chat Completions; Responses streaming has separate coverage.
+const MODEL: &str = "gpt-4o";
 const SECRET: &str = "trace-cache-control-secret";
 
 async fn mock_completions(Json(body): Json<Value>) -> String {

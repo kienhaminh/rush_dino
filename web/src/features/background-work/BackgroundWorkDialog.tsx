@@ -122,7 +122,7 @@ export function BackgroundWorkDialog({ onClose }: { onClose: () => void }) {
               <div className="flex min-w-0 items-start gap-3">
                 <ListTodo
                   aria-hidden="true"
-                  className="mt-0.5 size-5 shrink-0 text-primary"
+                  className="mt-0.5 size-[20px] shrink-0 text-primary"
                 />
                 <div className="min-w-0">
                   <DialogTitle>

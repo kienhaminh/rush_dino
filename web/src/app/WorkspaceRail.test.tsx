@@ -7,6 +7,8 @@ afterAll(() => GlobalRegistrator.unregister());
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
+const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+const { settingsKeys } = await import("@/features/settings/api");
 const { SidebarToggle, WorkspaceRail } = await import("./WorkspaceRail");
 type Props = React.ComponentProps<typeof WorkspaceRail>;
 
@@ -31,11 +33,15 @@ async function render(overrides: Partial<Props> = {}) {
     ...overrides,
   };
   const host = document.body.appendChild(document.createElement("div"));
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(settingsKeys.profiles, []);
   await act(async () =>
     createRoot(host).render(
-      <MemoryRouter>
-        <WorkspaceRail {...props} />
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <WorkspaceRail {...props} />
+        </MemoryRouter>
+      </QueryClientProvider>,
     ),
   );
   const byLabel = (label: string) =>

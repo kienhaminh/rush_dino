@@ -146,7 +146,7 @@ keeps its palette.
 
 - **Primary button:** `accent` fill, `onAccent` label, no outline. Hover and press use `accentHover`; disabled keeps the face at 45% opacity.
 - **Secondary button:** transparent with a `borderStrong` hairline; the default for every button. Hover tints it, press uses `selection`. A destructive role turns the label `danger`, tinting with `dangerSurface` on hover and `danger` at 16% on press.
-- **Ghost button:** `textMuted` label, no face until hovered. Icon buttons are 28 pt square ghosts with an `icon` glyph.
+- **Ghost button:** `textMuted` label, no face until hovered. Icon glyphs default to 16 px regardless of button size; extra-small buttons and dense metadata use 12 px. Input-group actions share the same scale. Button hit areas are sized independently.
 - **Text link:** `accentText`, tinted `accentSurface` while hovered.
 - **Switch:** a 30 × 18 pill track, `accent` when on and `icon` when off, with a round thumb.
 - **Tick box:** an outlined `textSubtle` square, or an `accent` square with an `onAccent` check. Use it for multi-choice lists; use the switch for a single setting.
@@ -161,7 +161,7 @@ keeps its palette.
 - **Workflow step:** an 8–10 pt status dot (green done, indigo live with a ring, `borderStrong` pending), then the label.
 - **User message bubble:** `accentSurface` fill, `text` colour, `lg` radius, no border. Agent replies sit directly on `canvas`.
 - **Error banner or card:** `dangerSurface` fill; says what failed and what happens next.
-- **Icons:** the 16 pt QuietIcon set (1.4 stroke) for navigation and headers; Lucide at 1.75 stroke elsewhere. No Unicode glyphs as icons.
+- **Icons:** Lucide React, 16 px by default across navigation, headers and actions. Use only 12, 16, 20, 24 or 32 px glyphs: 12 for dense metadata, 16 for controls, and 20/24/32 for standalone or empty-state illustrations. Keep glyph dimensions independent of the root font size. No Unicode glyphs as icons.
 
 ### 5.3 Motion
 

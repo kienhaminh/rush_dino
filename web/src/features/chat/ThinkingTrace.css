@@ -35,17 +35,18 @@
   max-width: none;
   overflow: visible;
   border: 0;
+  margin-bottom: 8px;
   border-radius: 0;
   background: none;
   box-shadow: none;
 }
 
 .thinking-trace.open .thinking-header {
-  width: auto;
-  min-height: 28px;
+  width: 100%;
+  min-height: 32px;
   gap: 12px;
-  padding: 0;
-  border-bottom: 0;
+  padding: 0 0 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
   color: var(--muted-foreground);
 }
 

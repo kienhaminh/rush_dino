@@ -199,7 +199,7 @@ impl RunStore {
         #[cfg(test)]
         if self
             .failing_reads
-            .try_update(
+            .fetch_update(
                 std::sync::atomic::Ordering::SeqCst,
                 std::sync::atomic::Ordering::SeqCst,
                 |left| left.checked_sub(1),

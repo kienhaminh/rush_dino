@@ -7,7 +7,9 @@ the embedded bundle instead ([ADR 0031](../docs/adr/surfaces.md)).
 
 Use the launch link printed by the launcher in each browser that needs access.
 Browser sessions are separate between browsers and between `localhost` and
-`127.0.0.1`; restarting the gateway also ends its sessions. Workspace routes use
+`127.0.0.1`. Sessions last 30 days and survive gateway/backend restarts with the
+same API secret and gateway port. Rotating the API secret ends existing sessions.
+Upgrading from memory-only gateway sessions requires opening one new launch link. Workspace routes use
 `/#/chat` and `/#/settings`; direct path entries are normalized to hash routes.
 
 ## Against an existing backend
@@ -18,7 +20,7 @@ browser that holds its session. It reads only `RUSHDINO_HOME/credentials.toml` (
 secret; for a backend the macOS app launched, pass its per-launch secret. Start a
 browser session with a launch link from that backend
 (`RUSHDINO_HOME=<runtime home> rushdino open --url http://127.0.0.1:<gateway port>`);
-the gateway spends it at the backend and keeps the session in memory until it stops.
+the gateway spends it at the backend and issues a signed, expiring session cookie.
 
 ```sh
 cd web
@@ -29,7 +31,8 @@ RUSHDINO_HOME=<runtime home> bun run start   # gateway serving web/dist on :3000
 
 `RUSHDINO_SERVER_URL` (default `http://127.0.0.1:28847`, loopback HTTP only),
 `RUSHDINO_WEB_PORT` (default `3000`) and `RUSHDINO_WEB_VITE_PORT` (default `5173`)
-change the endpoints.
+change the endpoints. The managed launcher defaults the gateway to `5183` to keep
+its port-scoped browser session stable across restarts.
 
 ## Verification
 

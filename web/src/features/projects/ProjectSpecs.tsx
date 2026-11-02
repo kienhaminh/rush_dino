@@ -145,7 +145,7 @@ function SpecRow({ spec, onOpen }: { spec: SpecSummary; onOpen: () => void }) {
       onClick={onOpen}
       aria-label={`Open Spec ${spec.title}`}
     >
-      <FileText className="size-4 shrink-0 text-muted-foreground" />
+      <FileText className="size-[16px] shrink-0 text-muted-foreground" />
       <span className="project-spec-identity">
         <span className="flex min-w-0 flex-wrap items-center gap-2">
           <span

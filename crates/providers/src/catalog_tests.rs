@@ -19,3 +19,40 @@ fn an_unknown_model_uses_the_cap() {
     assert_eq!(context_budget("local-llama", DEFAULT_CONTEXT_CAP), 272_000);
     assert_eq!(context_budget("local-llama", 12_000), 12_000);
 }
+
+#[test]
+fn reasoning_efforts_are_model_specific() {
+    use crate::types::ThinkingLevel;
+    assert!(reasoning_efforts(&Provider::OpenAI, "gpt-4.1").is_empty());
+    assert!(reasoning_efforts(&Provider::OpenAI, "unknown").is_empty());
+    assert_eq!(
+        reasoning_efforts(&Provider::OpenAI, "gpt-5-pro"),
+        vec![ThinkingLevel::High]
+    );
+    assert!(reasoning_efforts(&Provider::OpenAI, "gpt-6.1-sol").contains(&ThinkingLevel::Max));
+    assert!(
+        !reasoning_efforts(&Provider::Anthropic, "claude-opus-4-6").contains(&ThinkingLevel::Xhigh)
+    );
+    assert!(
+        reasoning_efforts(&Provider::Anthropic, "claude-opus-4-6").contains(&ThinkingLevel::Max)
+    );
+    assert!(reasoning_efforts(&Provider::Anthropic, "claude-sonnet-5-5")
+        .contains(&ThinkingLevel::Xhigh));
+    assert!(reasoning_efforts(&Provider::Anthropic, "claude-3-5-sonnet-20241022").is_empty());
+}
+
+#[test]
+fn catalog_includes_current_models_without_duplicates() {
+    for (provider, ids) in [
+        (Provider::OpenAI, vec!["gpt-6.1-sol", "gpt-6.1-terra"]),
+        (
+            Provider::Anthropic,
+            vec!["claude-sonnet-5-5", "claude-haiku-5-5"],
+        ),
+    ] {
+        let models = get_static_models(provider);
+        for id in ids {
+            assert_eq!(models.iter().filter(|m| m.id == id).count(), 1);
+        }
+    }
+}

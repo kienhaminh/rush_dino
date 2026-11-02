@@ -11,10 +11,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
   CircleAlertIcon,
+  CircleIcon,
+  Layers2Icon,
+  LoaderCircleIcon,
   CircleCheck,
   PlusIcon,
   RotateCwIcon,
   SearchIcon,
+  SparklesIcon,
+  TriangleIcon,
 } from "lucide-react";
 import { BoardListSwitch, type BoardListView } from "../../app/BoardListSwitch";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -777,78 +782,17 @@ function CardSteps({ task, now }: { task: TaskSummary; now: number }) {
 }
 
 function SparkIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-      <path
-        d="M7 1.2c.4 2.9 1.9 4.4 4.8 4.8-2.9.4-4.4 1.9-4.8 4.8C6.6 7.9 5.1 6.4 2.2 6 5.1 5.6 6.6 4.1 7 1.2Z"
-        fill="currentColor"
-      />
-      <circle cx="11.6" cy="11.4" r="1.1" fill="currentColor" opacity="0.55" />
-    </svg>
-  );
+  return <SparklesIcon size={16} aria-hidden="true" />;
 }
 
-const line = {
-  fill: "none",
-  stroke: "currentColor",
-  strokeWidth: 1.2,
-  strokeLinecap: "round",
-  strokeLinejoin: "round",
-} as const;
-
 function PhasesIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-      <path d="M6 1.5 10.5 4 6 6.5 1.5 4 6 1.5Z" {...line} />
-      <path d="M1.5 6.5 6 9l4.5-2.5" {...line} />
-    </svg>
-  );
+  return <Layers2Icon size={12} aria-hidden="true" />;
 }
 
 function StateIcon({ status }: { status: Status }) {
-  if (status === "running")
-    return (
-      <svg width="12" height="12" viewBox="0 0 12 12">
-        <circle
-          cx="6"
-          cy="6"
-          r="4.6"
-          fill="none"
-          stroke="currentColor"
-          strokeOpacity="0.25"
-          strokeWidth="1.6"
-        />
-        <path
-          d="M6 1.4a4.6 4.6 0 0 1 4.6 4.6"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
+  if (status === "running") return <LoaderCircleIcon size={12} />;
   if (status === "waiting")
-    return (
-      <svg width="12" height="12" viewBox="0 0 12 12">
-        <path d="M6 1.6 11 10.2H1L6 1.6Z" fill="currentColor" />
-      </svg>
-    );
-  if (status === "draft")
-    return (
-      <svg width="12" height="12" viewBox="0 0 12 12">
-        <circle
-          cx="6"
-          cy="6"
-          r="3.6"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-        />
-      </svg>
-    );
-  return (
-    <svg width="12" height="12" viewBox="0 0 12 12">
-      <circle cx="6" cy="6" r="3.4" fill="currentColor" />
-    </svg>
-  );
+    return <TriangleIcon size={12} fill="currentColor" />;
+  if (status === "draft") return <CircleIcon size={12} />;
+  return <CircleIcon size={12} fill="currentColor" />;
 }

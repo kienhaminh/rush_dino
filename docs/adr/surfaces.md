@@ -36,8 +36,12 @@ permits, behind its own origin, CSP and bridge.
 - The web design system is built on the installed shadcn Base Nova components.
   Appearance belongs in component variants, with theme values in the shared
   tokens; screens own layout. `@shadcn/lint` enforces theme colors and component
-  contracts across all screens, with a zero-warning lint gate. Component source
-  owns its variants; fixed mascot artwork keeps its literal palette. Tokens
+  contracts across all screens, with a zero-warning lint gate. Web interface icons
+  use Lucide React; provider logos and mascot artwork retain their own assets. Component source
+  owns its variants; fixed mascot artwork keeps its literal palette. Icon controls
+  use a 16 px default glyph and 12 px for dense details, independent of hit-area
+  size and root typography; standalone icon sizes are 20, 24 and 32 px.
+  Tokens
   live in `web/src/styles/tokens.css` and reach Tailwind utilities through
   `theme.css`; charts draw from the shared `--chart-1..8` series. App-wide
   shell, prose and layout styles sit in `web/src/styles/`; a feature's own
@@ -52,6 +56,93 @@ permits, behind its own origin, CSP and bridge.
   400–600, token colours, zero-blur rings or `--elevation-float` shadows, and
   padding, margin and gaps on the 4-pt grid; raw values live only in
   `tokens.css`. The root is 16 px, so Tailwind's spacing unit is 4 px.
+
+- Settings keeps one centered, scrollable column and the existing navigation.
+  Grouped rows use the shared Card surface with a flush variant; each group
+  owns one inset so nested forms do not accumulate padding. Identity descriptions
+  explain the files without exposing their contents in the overview. Provider
+  rows separate the name, status and catalog details. Neutral states and catalog
+  counts use quiet text. Connection tests show a spinner beside the provider name;
+  fresh success briefly shows Connected before settling to a circular check.
+  The standard Lucide CircleCheck stays anchored while the acknowledgement
+  surface recedes; both strokes remain 2 CSS pixels, independent of the icon
+  viewBox. The settled indicator occupies only its icon footprint.
+  Restored success stays compact, failures retain a semantic badge, and reduced
+  motion skips the shrinking transition.
+  Usage names its quota window separately from the subscription plan, with the plan inline in the heading. Codex’s seven-day window is labelled “Weekly usage” in both Settings and the rail tooltip. Actions wrap
+  below the name on narrow screens, and usage stays attached to its provider.
+- Metrics uses the Settings heading and shared icon scale. Empty periods keep
+  numeric summaries but omit empty sparklines and repeated empty state groups.
+  Independently recorded activity stays visible when another ledger is empty;
+  missing cache measurements display unavailable rather than a zero hit rate.
+  Secondary summaries separate values from supporting text; conversation counts
+  explicitly mean newly created conversations, and tool error rates appear only
+  when there are tool calls in the selected range.
+- The desktop rail shows configured subscription provider logos inside quota rings
+  above Settings. Rings show the lowest remaining percentage across quota windows;
+  below 15% both the rail ring and Settings Providers quota bar use danger red.
+  The ring keeps a red track at zero remaining.
+  Tooltips give each quota window one row with right-aligned remaining percentage
+  and a secondary reset countdown, without repeating the aggregate percentage.
+  The rail and Settings Providers share the same reset countdown component.
+  The countdown refreshes while visible; its title preserves the exact timestamp.
+  Unknown quotas stay neutral and stale measurements are identified. The rail shares the Providers query cache
+  and refreshes usage once per minute; clicking opens Providers.
+- Context breakdown follows the actual provider/model recorded on the request
+  trace, including older turns whose usage ledger recorded the configured default.
+  It still selects only the latest successful primary call, excluding side calls
+  and delegated work.
+- The Context panel reports prompt caching as cache-read tokens divided by all
+  input tokens across the latest turn, independently of context-window occupancy.
+  Missing or inconsistent usage is unavailable, not a zero-percent cache hit.
+  When collapsed, Context shows a compact occupancy bar in its header using the
+  same latest-call measurement and window limit as the expanded panel; missing
+  measurements remain unavailable rather than appearing empty. Missing allocation
+  or provenance details do not add diagnostic notices to the Context panel.
+- Chat trace icons and labels describe the recorded tool and explicit action,
+  including historical tools. Creation, updates and deletion remain distinct;
+  failed or cancelled calls never receive success labels, even in grouped rows.
+  Unknown actions stay neutral. Shell commands retain their terminal identity
+  and command detail; connector calls use a connection icon, not a teammate.
+  Live steps remain above the first answer even when it is persisted before the
+  run finishes; they never trail the answer during that handoff.
+  The inline divider belongs to the Working/Worked header and stays above the
+  steps in both expanded and collapsed states.
+  Successful answer-only turns omit the inline work summary and its divider.
+  Tool calls and delegation retain their steps; active, failed and cancelled
+  runs remain visible. The diagnostic trace still exposes model calls.
+  A subtle divider separates inline steps from the answer in both expanded
+  and collapsed states.
+- Chat motion follows actual state changes: persistent accordion chevrons and
+  panel tracks explain expansion, meters interpolate through transforms, and
+  changed status labels and send/stop icons settle in place. Transitions last
+  160–200 ms and respect reduced motion. Transcript streaming and scroll anchoring
+  remain owned by MessageScroller; polling does not replay whole panels.
+- Sending a chat message moves the draft into the transcript immediately.
+  The outgoing bubble remains until the conversation contains its persisted
+  counterpart, not merely until Run admission succeeds. Failed sends retain
+  their retry affordance; polling must not duplicate the outgoing bubble.
+- The skill picker treats the composer textarea as its input: moving focus or
+  clicking back into it keeps suggestions open. Escape and interactions outside
+  the input and popup dismiss suggestions. The suggestion menu uses compact
+  Popover spacing with embedded Command content to avoid stacked container padding.
+- The chat model picker keeps provider browsing separate from model search.
+  It inherits the shared Popover dimensions and spacing and Command list height;
+  the chat screen does not define a separate picker size. Embedded Command
+  content uses the parent surface inset instead of stacking horizontal padding.
+  Provider choices reuse the same brand artwork as Settings, with the standard
+  16 px control icon size and the comfortable Select group density.
+  Model labels stay outside the scroll viewport; the scrollbar occupies the
+  surface edge while model rows retain the content inset.
+  Only choosing a model persists a selection. Provider management and loading
+  recovery stay outside the scrollable model results so filtering cannot hide them.
+  For a model with verified effort capabilities, the fixed footer offers Default
+  and its supported effort levels through the shared Select. Explicit effort applies to subsequent
+  sends in the current composer session; choosing a model or reloading restores
+  Default, which inherits the server configuration. Automatic model routing owns
+  effort as well and displays that explanation instead of an ineffective control.
+  The catalog's explicit effort list gates the control; a reasoning flag alone
+  does not establish which levels the transport accepts.
 
 Why: a headless server has no Bun, and the loopback-only Bun gateway left
 servers reached over SSH or Tailscale without a UI. An SSH tunnel was rejected

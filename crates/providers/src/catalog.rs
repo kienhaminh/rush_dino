@@ -3,7 +3,27 @@ use rushdino_common::config::{AuthMethod, Provider};
 
 fn openai_api_key_models() -> Vec<ModelInfo> {
     vec![
-        // --- GPT-6 family (current flagship) ---
+        ModelInfo {
+            id: "gpt-6.1-sol".into(),
+            name: Some("GPT-6.1 Sol".into()),
+            description: Some("Near-Astra performance for complex work".into()),
+            context_window: Some(1_050_000),
+            is_reasoning: Some(true),
+            openrouter: None,
+            is_free: None,
+            released_at: None,
+        },
+        ModelInfo {
+            id: "gpt-6.1-terra".into(),
+            name: Some("GPT-6.1 Terra".into()),
+            description: Some("Visual reasoning, computer use, and writing".into()),
+            context_window: Some(1_050_000),
+            is_reasoning: Some(true),
+            openrouter: None,
+            is_free: None,
+            released_at: None,
+        },
+        // --- GPT-6 family ---
         ModelInfo {
             id: "gpt-6-astra".into(),
             name: Some("GPT-6 Astra".into()),
@@ -409,7 +429,27 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
 
 fn anthropic_models() -> Vec<ModelInfo> {
     vec![
-        // --- Current lineup (Sep 2026) ---
+        ModelInfo {
+            id: "claude-sonnet-5-5".into(),
+            name: Some("Claude Sonnet 5.5".into()),
+            description: Some("Balanced speed and intelligence".into()),
+            context_window: Some(1_000_000),
+            is_reasoning: Some(true),
+            openrouter: None,
+            is_free: None,
+            released_at: None,
+        },
+        ModelInfo {
+            id: "claude-haiku-5-5".into(),
+            name: Some("Claude Haiku 5.5".into()),
+            description: Some("High-volume, latency-sensitive tasks".into()),
+            context_window: Some(1_000_000),
+            is_reasoning: Some(true),
+            openrouter: None,
+            is_free: None,
+            released_at: None,
+        },
+        // --- Current and previous models ---
         ModelInfo {
             id: "claude-fable-5-1".into(),
             name: Some("Claude Fable 5.1".into()),
@@ -609,3 +649,61 @@ pub fn get_static_models(kind: Provider) -> Vec<ModelInfo> {
 #[cfg(test)]
 #[path = "catalog_tests.rs"]
 mod tests;
+
+/// Explicit effort levels implemented by RushDino for a known model/transport.
+/// A reasoning flag alone does not establish configurable effort support.
+pub fn reasoning_efforts(kind: &Provider, model: &str) -> Vec<crate::types::ThinkingLevel> {
+    use crate::types::ThinkingLevel::{High, Low, Max, Medium, Minimal, Xhigh};
+    match kind {
+        Provider::OpenAI => match model {
+            "gpt-6.1-sol" | "gpt-6.1-terra" | "gpt-6-astra" | "gpt-6-sol" | "gpt-6-luna"
+            | "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna" | "gpt-5.6-cyber" => {
+                vec![Low, Medium, High, Xhigh, Max]
+            }
+            "gpt-5-pro" | "o3-pro" => vec![High],
+            "gpt-5.5-pro" | "gpt-5.4-pro" | "gpt-5.2-pro" => vec![Medium, High, Xhigh],
+            "gpt-5.5" | "gpt-5.4" | "gpt-5.4-mini" | "gpt-5.4-nano" | "gpt-5.2"
+            | "gpt-5.3-codex" | "gpt-5.2-codex" | "gpt-5.1-codex-max" => {
+                vec![Low, Medium, High, Xhigh]
+            }
+            "gpt-5" | "gpt-5-mini" | "gpt-5-nano" => vec![Minimal, Low, Medium, High],
+            "gpt-5.1" | "gpt-5.1-codex" | "gpt-5.1-codex-mini" | "gpt-5-codex" | "o1" | "o3"
+            | "o3-mini" | "o4-mini" => vec![Low, Medium, High],
+            _ => vec![],
+        },
+        Provider::Anthropic if is_adaptive_anthropic_model(model) => {
+            if model.starts_with("claude-opus-4-6") || model.starts_with("claude-sonnet-4-6") {
+                vec![Low, Medium, High, Max]
+            } else {
+                vec![Low, Medium, High, Xhigh, Max]
+            }
+        }
+        Provider::Anthropic
+            if anthropic_models()
+                .iter()
+                .any(|m| m.id == model && m.is_reasoning == Some(true)) =>
+        {
+            vec![Low, Medium, High]
+        }
+        _ => vec![],
+    }
+}
+
+pub fn is_adaptive_anthropic_model(model: &str) -> bool {
+    [
+        "claude-fable-5-1",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "claude-sonnet-5",
+        "claude-opus-4-6",
+        "claude-sonnet-4-6",
+    ]
+    .iter()
+    .any(|id| {
+        model == *id
+            || model
+                .strip_prefix(id)
+                .is_some_and(|suffix| suffix.starts_with('-'))
+    })
+}

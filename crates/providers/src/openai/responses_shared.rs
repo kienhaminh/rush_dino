@@ -7,7 +7,7 @@
 //!
 //! Used by both `responses.rs` (direct OpenAI) and `codex_responses.rs` (Codex).
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Instant};
 
 use futures::StreamExt;
 use reqwest::Response;
@@ -216,7 +216,12 @@ pub fn convert_responses_tools(tools: &[ToolDefinition], strict: Option<bool>) -
 /// to `tx`. Mirrors `processResponsesStream` in the TypeScript source.
 ///
 /// Each line of the stream is expected to be `data: <json>` (SSE format).
-pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatChunk>) {
+pub async fn process_responses_stream(
+    response: Response,
+    tx: mpsc::Sender<ChatChunk>,
+    call_start: Instant,
+) {
+    let mut ttft_ms = None;
     let mut stream = response.bytes_stream();
     let mut buffer = String::new();
 
@@ -247,7 +252,13 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                 }
                 let data = line.trim_start_matches("data:").trim();
                 if data == "[DONE]" {
-                    let _ = tx.send(ChatChunk::end()).await;
+                    let _ = tx
+                        .send(ChatChunk {
+                            ttft_ms,
+                            total_ms: Some(call_start.elapsed().as_millis() as i64),
+                            ..ChatChunk::end()
+                        })
+                        .await;
                     return;
                 }
 
@@ -303,6 +314,7 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                             .unwrap_or_default()
                             .to_owned();
                         if !delta.is_empty() {
+                            ttft_ms.get_or_insert_with(|| call_start.elapsed().as_millis() as i64);
                             let _ = tx.send(ChatChunk::text(delta)).await;
                         }
                     }
@@ -315,6 +327,7 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                             .unwrap_or_default()
                             .to_owned();
                         if !delta.is_empty() {
+                            ttft_ms.get_or_insert_with(|| call_start.elapsed().as_millis() as i64);
                             let _ = tx.send(ChatChunk::text(delta)).await;
                         }
                     }
@@ -424,6 +437,8 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                         let _ = tx
                             .send(ChatChunk {
                                 usage,
+                                ttft_ms,
+                                total_ms: Some(call_start.elapsed().as_millis() as i64),
                                 ..ChatChunk::end()
                             })
                             .await;
@@ -508,7 +523,7 @@ mod tests {
         let response = reqwest::Client::new().get(&url).send().await.unwrap();
         let (tx, mut rx) = mpsc::channel(8);
 
-        process_responses_stream(response, tx).await;
+        process_responses_stream(response, tx, Instant::now()).await;
 
         let mut tool_calls = Vec::new();
         while let Some(chunk) = rx.recv().await {
@@ -529,3 +544,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "responses_timing_tests.rs"]
+mod timing_tests;

@@ -35,26 +35,22 @@ export function FreeModels({
   const label = `${free.length} free ${free.length === 1 ? "model" : "models"}`;
   return (
     <>
-      <Badge
-        variant={free.length ? "positive" : "secondary"}
-        className="cursor-pointer"
-        render={
-          <button
-            ref={trigger}
-            type="button"
-            aria-haspopup="dialog"
-            aria-label={`Free models for ${profile.name}`}
-            disabled={models.isPending && !models.data}
-            onClick={() => setOpen(true)}
-          />
-        }
+      <Button
+        variant="ghost"
+        size="inline"
+        ref={trigger}
+        type="button"
+        aria-haspopup="dialog"
+        aria-label={`Free models for ${profile.name}`}
+        disabled={models.isPending && !models.data}
+        onClick={() => setOpen(true)}
       >
         {models.isPending
           ? "Loading…"
           : models.isError && !models.data
             ? "Unavailable"
             : label}
-      </Badge>
+      </Button>
       {open && (
         <Modal
           title="Free models"

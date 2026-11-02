@@ -9,7 +9,7 @@ use rushdino_common::{AppError, Result};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 
-use crate::{state::AppState, usage_pricing::compute_usage_costs};
+use crate::state::AppState;
 
 const TOP_TOOLS: usize = 10;
 
@@ -315,46 +315,31 @@ async fn collect_usage(
     buckets: &mut BTreeMap<String, MetricsBucket>,
     totals: &mut MetricsTotals,
 ) -> Result<Vec<ModelMetrics>> {
-    let rows = sqlx::query(
-        "SELECT strftime(?1, created_at, ?2) AS bucket, provider, model, \
-                COALESCE(auth_method, '') = 'oauth' AS oauth, COUNT(*) AS calls, \
-                SUM(prompt_tokens) AS prompt, SUM(completion_tokens) AS completion, \
-                COALESCE(SUM(cache_read_tokens), 0) AS cache_read, \
-                COALESCE(SUM(ttft_ms), 0) AS ttft_sum, COUNT(ttft_ms) AS ttft_count, \
-                COALESCE(SUM(total_ms), 0) AS total_sum, COUNT(total_ms) AS total_count \
-         FROM usage_metrics \
-         WHERE julianday(created_at) >= julianday(?3) \
-         GROUP BY bucket, provider, model, oauth",
+    let rows = rushdino_agent::tracing::usage::buckets(
+        pool,
+        &window.since,
+        window.format,
+        &window.modifier,
     )
-    .bind(window.format)
-    .bind(&window.modifier)
-    .bind(&window.since)
-    .fetch_all(pool)
     .await?;
 
     let mut models: BTreeMap<(String, String), ModelMetrics> = BTreeMap::new();
     let mut overall = Averages::default();
     for row in rows {
-        let key: String = row.get("bucket");
-        let provider: String = row.get("provider");
-        let model: String = row.get("model");
-        let oauth: bool = row.get("oauth");
-        let calls: i64 = row.get("calls");
-        let prompt: i64 = row.get("prompt");
-        let completion: i64 = row.get("completion");
-        let cache_read: i64 = row.get("cache_read");
+        let key = row.bucket;
+        let provider = row.provider;
+        let model = row.model;
+        let calls = row.calls;
+        let prompt = row.prompt;
+        let completion = row.completion;
+        let cache_read = row.cache_read;
         let latency = Averages {
-            ttft_sum: row.get("ttft_sum"),
-            ttft_count: row.get("ttft_count"),
-            total_sum: row.get("total_sum"),
-            total_count: row.get("total_count"),
+            total_sum: row.duration_sum,
+            total_count: row.duration_count,
+            ttft_sum: row.ttft_sum,
+            ttft_count: row.ttft_count,
         };
-        let cost = if oauth {
-            0.0
-        } else {
-            let (input, output) = compute_usage_costs(&provider, &model, prompt, completion);
-            input + output
-        };
+        let cost = row.cost_micro_usd as f64 / 1_000_000.0;
 
         totals.llm_calls += calls;
         totals.prompt_tokens += prompt;

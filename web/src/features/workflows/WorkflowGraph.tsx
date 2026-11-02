@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Maximize2, Minus, Plus } from "lucide-react";
+import {
+  CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  LoaderCircle,
+  Maximize2,
+  Minus,
+  Plus,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { WorkflowGraph as WorkflowGraphData, WorkflowNode } from "./api";
 import {
@@ -85,36 +94,15 @@ function layout(graph: WorkflowGraphData, statuses: Map<string, NodeStatus>) {
 }
 
 export function NodeStatusIcon({ status }: { status: NodeStatus }) {
+  const Icon = {
+    succeeded: CircleCheck,
+    running: LoaderCircle,
+    waiting: CircleAlert,
+    failed: CircleX,
+    pending: CircleDashed,
+  }[status];
   return (
-    <svg
-      className={`workflow-status-icon ${status}`}
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-    >
-      {status === "succeeded" ? (
-        <>
-          <circle cx="8" cy="8" r="6.25" />
-          <path d="m5.3 8.2 1.9 1.9 3.6-3.9" />
-        </>
-      ) : status === "running" ? (
-        <>
-          <circle className="track" cx="8" cy="8" r="6.25" />
-          <path d="M8 1.75a6.25 6.25 0 0 1 6.25 6.25" />
-        </>
-      ) : status === "waiting" ? (
-        <>
-          <circle cx="8" cy="8" r="6.25" />
-          <path d="M8 4.8v3.6M8 10.7v.1" />
-        </>
-      ) : status === "failed" ? (
-        <>
-          <circle cx="8" cy="8" r="6.25" />
-          <path d="m5.7 5.7 4.6 4.6M10.3 5.7l-4.6 4.6" />
-        </>
-      ) : (
-        <circle cx="8" cy="8" r="6.25" strokeDasharray="2.3 2.7" />
-      )}
-    </svg>
+    <Icon className={`workflow-status-icon ${status}`} aria-hidden="true" />
   );
 }
 

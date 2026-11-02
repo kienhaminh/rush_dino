@@ -16,7 +16,10 @@ use uuid::Uuid;
 use crate::{
     caller::{self, Caller, Turn},
     conversation_completion::{TranscriptPolicy, TurnCompletion},
-    engine::{AgentConfig, AssistantRunJob, AssistantRunOverrides, WsStreamEvent},
+    engine::{
+        persist_usage_metric_from_execution, AgentConfig, AssistantRunJob, AssistantRunOverrides,
+        WsStreamEvent,
+    },
     engine_bootstrap::{title_from, user_message},
     react_loop::{run_react_loop, run_react_loop_streaming, StreamingEvent},
     runtime::{
@@ -655,10 +658,15 @@ impl crate::engine::AgentEngine {
         ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     ) -> Result<(ChatResponse, Option<String>)> {
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
-        let auth_method_db = match provider.kind_and_auth().1 {
-            rushdino_common::config::AuthMethod::ApiKey => "apikey",
-            rushdino_common::config::AuthMethod::OAuth => "oauth",
-            rushdino_common::config::AuthMethod::None => "none",
+        let identity = crate::tracing::ModelIdentity {
+            provider: provider_name.to_owned(),
+            model: model.to_owned(),
+            auth_method: match provider.kind_and_auth().1 {
+                rushdino_common::config::AuthMethod::ApiKey => "apikey",
+                rushdino_common::config::AuthMethod::OAuth => "oauth",
+                rushdino_common::config::AuthMethod::None => "none",
+            }
+            .to_owned(),
         };
         let turn_trace_id = self
             .runtime
@@ -671,9 +679,9 @@ impl crate::engine::AgentEngine {
             self.tracer.clone(),
             turn_trace_id,
             Some(conversation_id.to_owned()),
-            provider_name,
-            model,
-            auth_method_db,
+            identity.provider.clone(),
+            identity.model.clone(),
+            identity.auth_method.clone(),
             Some(user_input),
         );
         let prepared = crate::tracing::scope::within(Some(&trace), async {
@@ -886,7 +894,13 @@ impl crate::engine::AgentEngine {
                 .link_message(&trace.trace_id, &message.id, &conversation_id)
                 .await;
         }
-        self.persist_usage_metric(&conversation_id, &response).await;
+        persist_usage_metric_from_execution(
+            &self.usage_metrics,
+            &conversation_id,
+            &response,
+            &identity,
+        )
+        .await;
         if let Some(project_run) = synthesis {
             let _ = self.project_requests.broadcast.send(serde_json::json!({
                 "type": "assistant_message", "message_id": format!("project-result-{project_run}"),

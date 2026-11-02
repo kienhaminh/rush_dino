@@ -32,9 +32,9 @@ pub struct Usage {
 
 /// Unified thinking/reasoning level across all providers.
 ///
-/// - OpenAI: maps to `reasoning_effort` ("minimal"…"xhigh") or disabled.
+/// - OpenAI: maps to `reasoning_effort` ("minimal"…"max") or an omitted override.
 /// - Anthropic: maps to `thinking.budget_tokens` (token-based) or effort level (adaptive models).
-/// - "xhigh" is only supported by select OpenAI models (gpt-5.*-codex-max, gpt-5.2+).
+/// - Supported effort levels depend on the model and transport; see the catalog.
 /// - "adaptive" lets the model choose its own reasoning depth.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -46,6 +46,7 @@ pub enum ThinkingLevel {
     Medium,
     High,
     Xhigh,
+    Max,
     Adaptive,
 }
 
@@ -57,11 +58,14 @@ impl ThinkingLevel {
             ThinkingLevel::Minimal => Some(1024),
             ThinkingLevel::Low => Some(2048),
             ThinkingLevel::Medium => Some(8192),
-            ThinkingLevel::High | ThinkingLevel::Xhigh | ThinkingLevel::Adaptive => Some(16384),
+            ThinkingLevel::High
+            | ThinkingLevel::Xhigh
+            | ThinkingLevel::Max
+            | ThinkingLevel::Adaptive => Some(16384),
         }
     }
 
-    /// Effort level for Anthropic adaptive thinking models (Opus 4.6, Sonnet 4.6).
+    /// Native effort level for Anthropic adaptive thinking models.
     /// Returns `None` for `Off`.
     pub fn anthropic_effort(&self) -> Option<&'static str> {
         match self {
@@ -69,7 +73,8 @@ impl ThinkingLevel {
             ThinkingLevel::Minimal | ThinkingLevel::Low => Some("low"),
             ThinkingLevel::Medium | ThinkingLevel::Adaptive => Some("medium"),
             ThinkingLevel::High => Some("high"),
-            ThinkingLevel::Xhigh => Some("high"),
+            ThinkingLevel::Xhigh => Some("xhigh"),
+            ThinkingLevel::Max => Some("max"),
         }
     }
 
@@ -82,6 +87,7 @@ impl ThinkingLevel {
             ThinkingLevel::Medium | ThinkingLevel::Adaptive => Some("medium"),
             ThinkingLevel::High => Some("high"),
             ThinkingLevel::Xhigh => Some("xhigh"),
+            ThinkingLevel::Max => Some("max"),
         }
     }
 
@@ -93,6 +99,7 @@ impl ThinkingLevel {
             ThinkingLevel::Medium => "medium",
             ThinkingLevel::High => "high",
             ThinkingLevel::Xhigh => "xhigh",
+            ThinkingLevel::Max => "max",
             ThinkingLevel::Adaptive => "adaptive",
         }
     }
@@ -105,6 +112,7 @@ impl ThinkingLevel {
             "medium" => Some(ThinkingLevel::Medium),
             "high" => Some(ThinkingLevel::High),
             "xhigh" => Some(ThinkingLevel::Xhigh),
+            "max" => Some(ThinkingLevel::Max),
             "adaptive" => Some(ThinkingLevel::Adaptive),
             _ => None,
         }

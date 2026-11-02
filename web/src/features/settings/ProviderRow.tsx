@@ -1,7 +1,17 @@
+import { ProviderLogo } from "@/components/ProviderLogo";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { AlertCircle, MoreHorizontal } from "lucide-react";
+import {
+  AlertCircle,
+  MoreHorizontal,
+  List,
+  Pencil,
+  LogIn,
+  Trash2,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { ConnectionIndicator } from "@/components/ui/connection-indicator";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -27,30 +37,6 @@ const RESTORED_FAILURE =
   "The last connection test failed. Test again to see why.";
 const TRANSPORT_FAILURE =
   "Couldn't reach RushDino. Check that the server is running, then test again.";
-
-// Lobe Icons marks; neutral ones are black and invert in dark appearance.
-const providerLogos: Record<string, { src: string; neutral?: boolean }> = {
-  anthropic: { src: "/providers/claude-color.svg" },
-  ollama: { src: "/providers/ollama.svg", neutral: true },
-  openai: { src: "/providers/openai.svg", neutral: true },
-  opencode: { src: "/providers/opencode.svg", neutral: true },
-  openrouter: { src: "/providers/openrouter.svg", neutral: true },
-  vercel: { src: "/providers/vercel.svg", neutral: true },
-};
-
-export function ProviderLogo({ kind }: { kind: string }) {
-  const logo = providerLogos[kind];
-  return logo ? (
-    <img
-      className="settings-provider-logo"
-      src={logo.src}
-      data-neutral={logo.neutral || undefined}
-      width={20}
-      height={20}
-      alt=""
-    />
-  ) : null;
-}
 
 const isVerified = (check: ProviderVerification) =>
   check.ok && check.remoteVerified && check.verification === "verified";
@@ -149,35 +135,57 @@ export function ProviderRow({
   return (
     <div className="settings-provider" role="group" aria-label={profile.name}>
       <div className="settings-row">
-        <ProviderLogo kind={profile.provider_kind} />
+        <ProviderLogo kind={profile.provider_kind} size={20} />
         <div className="settings-row-content">
           <div className="flex flex-wrap items-center gap-2">
             <strong className="settings-row-name">{profile.name}</strong>
-            {nameSuffix}
-          </div>
-          <p className="settings-provider-detail">
-            {catalog.data && `${catalog.data.length} models · `}
-            <span
-              className="settings-provider-status"
-              data-state={state}
-              role="status"
-              title={
-                verification.isPending
-                  ? "Testing the saved provider connection."
-                  : check
+            {(state === "checking" || state === "connected") && (
+              <ConnectionIndicator
+                key={verification.submittedAt}
+                checking={verification.isPending}
+                fresh={verification.isSuccess && connected}
+                title={
+                  check
                     ? `Last checked ${new Date(check.checkedAt).toLocaleString()}. Test again to refresh.`
-                    : "Run Test to verify this provider."
-              }
-            >
-              {status}
-            </span>
-          </p>
+                    : undefined
+                }
+              />
+            )}
+          </div>
+          <div className="settings-provider-detail">
+            {(state === "failed" || state === "unchecked") && (
+              <span role="status">
+                {state === "failed" ? (
+                  <Badge variant="destructive">{status}</Badge>
+                ) : (
+                  status
+                )}
+              </span>
+            )}
+            {catalog.data && (
+              <span>
+                {(state === "failed" || state === "unchecked") && (
+                  <span aria-hidden="true">· </span>
+                )}
+                {catalog.data.length} models
+              </span>
+            )}
+            {nameSuffix && (
+              <span className="inline-flex items-center gap-2">
+                {(catalog.data ||
+                  state === "failed" ||
+                  state === "unchecked") && <span aria-hidden="true">·</span>}
+                {nameSuffix}
+              </span>
+            )}
+          </div>
         </div>
         <div className="settings-provider-actions">
           <Button
             size="sm"
             type="button"
-            variant="secondary"
+            variant="outline"
+            aria-label={`Test connection for ${profile.name}`}
             disabled={verification.isPending}
             onClick={() => verification.mutate(profile)}
           >
@@ -196,8 +204,9 @@ export function ProviderRow({
             >
               <MoreHorizontal />
             </DropdownMenuTrigger>
-            <DropdownMenuContent>
+            <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={() => setViewModels(true)}>
+                <List size={16} strokeWidth={1.5} aria-hidden="true" />
                 View models
               </DropdownMenuItem>
               <DropdownMenuItem
@@ -207,6 +216,7 @@ export function ProviderRow({
                   onEdit();
                 }}
               >
+                <Pencil size={16} strokeWidth={1.5} aria-hidden="true" />
                 Edit…
               </DropdownMenuItem>
               {canSignIn(profile) ? (
@@ -214,6 +224,7 @@ export function ProviderRow({
                   disabled={verification.isPending}
                   onClick={() => setSigningIn(true)}
                 >
+                  <LogIn size={16} strokeWidth={1.5} aria-hidden="true" />
                   Sign in again…
                 </DropdownMenuItem>
               ) : null}
@@ -225,6 +236,7 @@ export function ProviderRow({
                     variant="destructive"
                     onClick={() => setRemoving(true)}
                   >
+                    <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
                     Remove…
                   </DropdownMenuItem>
                 </>

@@ -91,6 +91,12 @@ pub struct ModelIdentity {
     pub auth_method: String,
 }
 
+/// Timing of one provider call; missing TTFT is not a zero-duration measurement.
+pub struct LlmTiming {
+    pub duration_ms: i64,
+    pub ttft_ms: Option<i64>,
+}
+
 /// Handle to one open span; children and LLM/tool calls attach under it.
 pub struct TraceContext {
     pub trace_id: String,
@@ -341,7 +347,7 @@ impl TraceContext {
         call: &LlmCall,
         response_excerpt: &str,
         usage: &Usage,
-        duration_ms: i64,
+        timing: LlmTiming,
         status: SpanStatus,
         reported: Option<&Usage>,
     ) {
@@ -355,6 +361,9 @@ impl TraceContext {
         let mut attributes = self.prefix_attributes(&span, call);
         if let Some(object) = attributes.as_object_mut() {
             object.extend(call.analytics(reported));
+            if let Some(ttft_ms) = timing.ttft_ms.filter(|ms| *ms >= 0) {
+                object.insert("ttftMs".into(), ttft_ms.into());
+            }
         }
         span.attributes_json = Some(attributes.to_string());
         span.provider = Some(self.provider.clone());
@@ -365,7 +374,7 @@ impl TraceContext {
         span.cache_read_tokens = usage.cache_read_tokens.map(i64::from);
         span.cache_write_tokens = usage.cache_write_tokens.map(i64::from);
         span.cost_micro_usd = Some(estimate_cost_micro_usd(&self.provider, &self.model, usage));
-        span.duration_ms = Some(duration_ms);
+        span.duration_ms = Some(timing.duration_ms);
         span.input_excerpt = Some(call.excerpt.clone());
         span.output_excerpt = Some(response_excerpt.to_owned());
         self.emit(span);

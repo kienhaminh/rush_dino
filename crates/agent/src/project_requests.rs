@@ -93,6 +93,7 @@ fn thinking_level_key(level: &rushdino_providers::types::ThinkingLevel) -> &'sta
         ThinkingLevel::Medium => "medium",
         ThinkingLevel::High => "high",
         ThinkingLevel::Xhigh => "xhigh",
+        ThinkingLevel::Max => "max",
         ThinkingLevel::Adaptive => "adaptive",
     }
 }

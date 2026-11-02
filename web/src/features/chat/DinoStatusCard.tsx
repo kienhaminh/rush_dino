@@ -50,8 +50,10 @@ export function DinoStatusCard({
           <h2>Dino</h2>
           <p role="status" data-tone={status.tone}>
             <span className="dino-card-dot" aria-hidden="true" />
-            {status.label}
-            {status.tone === "working" && "…"}
+            <span key={status.label} className="chat-state-label">
+              {status.label}
+              {status.tone === "working" && "…"}
+            </span>
           </p>
         </div>
       </div>

@@ -133,11 +133,30 @@ export function SkillPicker({
   }, [open, active]);
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen, details) => {
+        const textarea = textareaRef.current;
+        // The composer is the input for this popup, so returning to it stays inside.
+        if (
+          !nextOpen &&
+          textarea &&
+          ((details.reason === "focus-out" &&
+            (details.event as FocusEvent).relatedTarget === textarea) ||
+            (details.reason === "outside-press" &&
+              details.event.target === textarea))
+        ) {
+          details.cancel();
+          return;
+        }
+        onOpenChange(nextOpen);
+      }}
+    >
       <PopoverTrigger
         render={
           <InputGroupButton
             size="icon-sm"
+            className="-ml-2 translate-y-1"
             disabled={disabled}
             aria-label="Choose skills"
             aria-expanded={open}
@@ -148,6 +167,7 @@ export function SkillPicker({
         <QuietIcon name="plus" />
       </PopoverTrigger>
       <PopoverContent
+        density="compact"
         anchor={composerRef}
         side="top"
         align="start"
@@ -158,6 +178,7 @@ export function SkillPicker({
       >
         <PopoverTitle className="sr-only">Choose skills</PopoverTitle>
         <Command
+          variant="embedded"
           shouldFilter={false}
           value={active?.name ?? ""}
           onValueChange={setActiveName}

@@ -7,6 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ChartVisibility } from "@/components/ui/chart";
 import { Button } from "@/components/ui/button";
 import { QuietIcon } from "@/components/QuietIcon";
+import { PageHeading } from "@/components/PageHeading";
 import { metricsApi } from "./api";
 import type { MetricsRange } from "./api";
 import { MetricsSkeleton } from "./MetricsSkeleton";
@@ -65,6 +66,12 @@ export function MetricsPage() {
     void client.invalidateQueries({ queryKey: ["metrics"] });
   return (
     <div className="metrics-page flex min-h-0 flex-1 flex-col">
+      <div className="metrics-heading">
+        <PageHeading
+          title="Metrics"
+          subtitle="Usage, costs, and performance for the selected time range."
+        />
+      </div>
       <Tabs
         value={tab}
         onValueChange={(v) => setFilter("tab", String(v))}
@@ -113,7 +120,8 @@ export function MetricsPage() {
             >
               <QuietIcon
                 name="refresh"
-                className={fetching ? "animate-spin" : undefined}
+                size={16}
+                className={fetching ? "motion-safe:animate-spin" : undefined}
               />
             </Button>
           </div>

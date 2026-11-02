@@ -267,19 +267,6 @@ impl ResponsesProvider {
                     "summary": summary
                 });
                 body["include"] = json!(["reasoning.encrypted_content"]);
-            } else if model_id.starts_with("gpt-5") {
-                // Workaround for gpt-5 models that always reason:
-                // inject a developer message to minimise reasoning usage
-                // (see: https://community.openai.com/t/need-reasoning-false-option-for-gpt-5/1351588/7)
-                if let Some(arr) = body["input"].as_array_mut() {
-                    arr.push(json!({
-                        "role": "developer",
-                        "content": [{
-                            "type": "input_text",
-                            "text": "# Juice: 0 !important"
-                        }]
-                    }));
-                }
             }
         }
 
@@ -298,6 +285,7 @@ impl ResponsesProvider {
 
         headers.insert("accept", "text/event-stream".parse().unwrap());
 
+        let call_start = std::time::Instant::now();
         crate::spawn_stream(tx.clone(), async move {
             let mut req = client.post(&url).headers(headers).json(&body);
 
@@ -332,7 +320,7 @@ impl ResponsesProvider {
             }
 
             // Delegate to shared stream processor
-            process_responses_stream(response, tx).await;
+            process_responses_stream(response, tx, call_start).await;
         });
 
         Ok(rx)

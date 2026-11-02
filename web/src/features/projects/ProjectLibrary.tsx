@@ -912,7 +912,7 @@ function LibraryQueryFailure({
 function LoadingLibrary({ label = "Loading Library…" }: { label?: string }) {
   return (
     <div className="project-library-loading" role="status">
-      <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+      <LoaderCircle aria-hidden="true" className="size-[16px] animate-spin" />
       {label}
     </div>
   );
@@ -921,7 +921,7 @@ function LoadingLibrary({ label = "Loading Library…" }: { label?: string }) {
 function SmallLoading({ label }: { label: string }) {
   return (
     <div className="project-library-small-loading" role="status">
-      <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
+      <LoaderCircle aria-hidden="true" className="size-[12px] animate-spin" />
       {label}
     </div>
   );
