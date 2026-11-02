@@ -37,7 +37,7 @@ pub enum ProjectsAction {
         #[arg(long)]
         json: bool,
     },
-    /// Change a project's name, description or folder
+    /// Change a project's name, description, folder or isolation
     Update {
         id: String,
         #[arg(long)]
@@ -46,10 +46,19 @@ pub enum ProjectsAction {
         description: Option<String>,
         #[arg(long)]
         path: Option<String>,
+        /// Prevent this Project’s Dream from raising findings globally (true or false)
+        #[arg(long, value_parser = clap::value_parser!(bool))]
+        isolated: Option<bool>,
         #[arg(long)]
         json: bool,
     },
-    /// List and read a project's specs
+    /// Manage Workflows linked to a Project
+    Workflow(WorkflowArgs),
+    /// List Project conversations
+    Conversation(ConversationArgs),
+    /// Browse and manage Project Library documents
+    Library(super::project_library::ProjectLibraryArgs),
+    /// Manage a project's Specs and revision decisions
     Spec(super::specs::SpecsArgs),
     /// List the format, type, lint and test commands that verify code in a folder
     ///
@@ -72,6 +81,52 @@ pub enum ProjectsAction {
     },
 }
 
+#[derive(clap::Args, Debug)]
+pub struct WorkflowArgs {
+    #[command(subcommand)]
+    action: WorkflowAction,
+}
+
+#[derive(Subcommand, Debug)]
+enum WorkflowAction {
+    /// List linked Workflows
+    List {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Link an existing Workflow
+    Link {
+        id: String,
+        workflow_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Unlink a Workflow without deleting it
+    Unlink {
+        id: String,
+        workflow_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(clap::Args, Debug)]
+pub struct ConversationArgs {
+    #[command(subcommand)]
+    action: ConversationAction,
+}
+
+#[derive(Subcommand, Debug)]
+enum ConversationAction {
+    /// List conversations belonging to a Project
+    List {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 pub async fn run(args: ProjectsArgs) -> Result<()> {
     if let ProjectsAction::Checks { dir, json } = &args.action {
         return checks(dir.as_deref(), *json);
@@ -79,6 +134,9 @@ pub async fn run(args: ProjectsArgs) -> Result<()> {
     let client = client()?;
     match args.action {
         ProjectsAction::Spec(specs) => return super::specs::run(specs).await,
+        ProjectsAction::Library(args) => return super::project_library::run(args).await,
+        ProjectsAction::Workflow(args) => return workflows(&client, args).await,
+        ProjectsAction::Conversation(args) => return conversations(&client, args).await,
         ProjectsAction::Checks { .. } => unreachable!("answered without the server"),
         ProjectsAction::List { json } => {
             let data = client.get("/api/projects").await?;
@@ -132,15 +190,17 @@ pub async fn run(args: ProjectsArgs) -> Result<()> {
             name,
             description,
             path,
+            isolated,
             json,
         } => {
             let mut body = Value::Object(Map::new());
             set(&mut body, "name", name);
             set(&mut body, "description", description);
             set(&mut body, "path", path);
+            set(&mut body, "isolated", isolated);
             if body.as_object().is_some_and(Map::is_empty) {
                 return Err(AppError::Validation(
-                    "nothing to update; pass --name, --description or --path".into(),
+                    "nothing to update; pass --name, --description, --path or --isolated".into(),
                 ));
             }
             let data = client.patch(&format!("/api/projects/{id}"), body).await?;
@@ -155,6 +215,87 @@ pub async fn run(args: ProjectsArgs) -> Result<()> {
                 return print_json(&data);
             }
             println!("{} deleted project {}", "✔".green(), id.bold());
+        }
+    }
+    Ok(())
+}
+
+async fn workflows(client: &crate::api_client::ApiClient, args: WorkflowArgs) -> Result<()> {
+    match args.action {
+        WorkflowAction::List { id, json } => {
+            let data = client.get(&format!("/api/projects/{id}/workflows")).await?;
+            if json {
+                return print_json(&data);
+            }
+            let items = data["items"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
+                println!("No linked Workflows.");
+            }
+            for item in items {
+                println!(
+                    "  {}  {}  {}",
+                    item["workflowId"].as_str().unwrap_or("-"),
+                    item["state"].as_str().unwrap_or("-"),
+                    item["objective"].as_str().unwrap_or("-")
+                );
+            }
+        }
+        WorkflowAction::Link {
+            id,
+            workflow_id,
+            json,
+        } => {
+            let data = client
+                .post(
+                    &format!("/api/projects/{id}/workflows"),
+                    json!({"workflowId": workflow_id}),
+                )
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            println!("Linked Workflow {workflow_id} to Project {id}.");
+        }
+        WorkflowAction::Unlink {
+            id,
+            workflow_id,
+            json,
+        } => {
+            let data = client
+                .delete(&format!("/api/projects/{id}/workflows/{workflow_id}"))
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            println!("Unlinked Workflow {workflow_id} from Project {id}.");
+        }
+    }
+    Ok(())
+}
+
+async fn conversations(
+    client: &crate::api_client::ApiClient,
+    args: ConversationArgs,
+) -> Result<()> {
+    match args.action {
+        ConversationAction::List { id, json } => {
+            let data = client
+                .get(&format!("/api/projects/{id}/conversations"))
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            let items = data["items"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
+                println!("No Project conversations.");
+            }
+            for item in items {
+                println!(
+                    "  {}  {}",
+                    item["id"].as_str().unwrap_or("-"),
+                    item["title"].as_str().unwrap_or("-")
+                );
+            }
         }
     }
     Ok(())

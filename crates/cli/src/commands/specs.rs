@@ -12,7 +12,7 @@ pub struct SpecsArgs {
 }
 
 /// A project's living Specs (`rushdino project spec`). Drafts are Markdown files in the project's managed library; revisions
-/// are approved by the operator in the app.
+/// are decided by the operator.
 #[derive(Subcommand, Debug)]
 pub enum SpecsAction {
     /// List a project's Specs
@@ -46,6 +46,36 @@ pub enum SpecsAction {
     },
     /// Send a Spec's draft for the operator's approval
     Submit {
+        #[arg(long)]
+        project: String,
+        slug: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Decide a submitted revision as the operator
+    Decision {
+        #[arg(long)]
+        project: String,
+        slug: String,
+        revision: String,
+        /// approve, request_changes, or reject
+        decision: String,
+        /// Required when requesting changes or rejecting
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Retire a Spec as the operator
+    Retire {
+        #[arg(long)]
+        project: String,
+        slug: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Reinstate a retired Spec as the operator
+    Reinstate {
         #[arg(long)]
         project: String,
         slug: String,
@@ -121,6 +151,54 @@ pub async fn run(args: SpecsArgs) -> Result<()> {
                 )
                 .await?;
             print_revision(&data, json)?;
+        }
+        SpecsAction::Decision {
+            project,
+            slug,
+            revision,
+            decision,
+            note,
+            json,
+        } => {
+            let data = client
+                .post(
+                    &format!("/api/projects/{project}/specs/{slug}/revisions/{revision}/decision"),
+                    serde_json::json!({"decision": decision, "note": note}),
+                )
+                .await?;
+            print_revision(&data, json)?;
+        }
+        SpecsAction::Retire {
+            project,
+            slug,
+            json,
+        } => {
+            let data = client
+                .post(
+                    &format!("/api/projects/{project}/specs/{slug}/retire"),
+                    serde_json::json!({}),
+                )
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            println!("{} Spec {} retired", "✓".green(), slug);
+        }
+        SpecsAction::Reinstate {
+            project,
+            slug,
+            json,
+        } => {
+            let data = client
+                .post(
+                    &format!("/api/projects/{project}/specs/{slug}/reinstate"),
+                    serde_json::json!({}),
+                )
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            println!("{} Spec {} reinstated", "✓".green(), slug);
         }
     }
     Ok(())

@@ -64,7 +64,7 @@ enum Command {
     /// Chat sessions: list, get, history and search past conversations
     #[command(alias = "sessions")]
     Session(commands::sessions::SessionsArgs),
-    /// Projects and their specs; `list`, `get` and `folder` come from the command catalog
+    /// Manage Projects, folders, Library documents, Workflows, conversations and Specs
     #[command(alias = "projects")]
     Project(commands::projects::ProjectsArgs),
     /// The Workflow catalog and durable Workflow runs
