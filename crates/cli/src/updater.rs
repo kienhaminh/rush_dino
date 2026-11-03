@@ -604,7 +604,7 @@ fn replace_from(source: &Path, target: &Path) -> Result<()> {
     let tmp = target.with_extension(format!("update-{:032x}", rand::random::<u128>()));
     let result = (|| {
         std::fs::copy(source, &tmp)?;
-        std::fs::File::open(&tmp)?.sync_all()?;
+        sync_existing_file(&tmp)?;
         std::fs::rename(&tmp, target)?;
         Ok::<(), std::io::Error>(())
     })();
@@ -612,6 +612,14 @@ fn replace_from(source: &Path, target: &Path) -> Result<()> {
         let _ = std::fs::remove_file(&tmp);
     }
     result.map_err(Into::into)
+}
+
+fn sync_existing_file(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    let file = std::fs::File::open(path)?;
+    #[cfg(windows)]
+    let file = std::fs::OpenOptions::new().write(true).open(path)?;
+    file.sync_all()
 }
 
 fn restore_install(backup: &InstallBackup) -> Result<()> {
@@ -639,8 +647,10 @@ fn restore_install(backup: &InstallBackup) -> Result<()> {
 fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<()> {
     let temporary = path.with_extension(format!("{:032x}.tmp", rand::random::<u128>()));
     let bytes = serde_json::to_vec(value).map_err(|e| AppError::Agent(e.to_string()))?;
-    std::fs::write(&temporary, bytes)?;
-    std::fs::File::open(&temporary)?.sync_all()?;
+    let mut file = std::fs::File::create(&temporary)?;
+    std::io::Write::write_all(&mut file, &bytes)?;
+    file.sync_all()?;
+    drop(file);
     std::fs::rename(&temporary, path)?;
     Ok(())
 }

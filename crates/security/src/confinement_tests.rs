@@ -20,6 +20,8 @@ fn run(profile: &str, script: &str) -> std::process::Output {
         .expect("sandbox-exec")
 }
 
+// Seatbelt policy literals use Unix absolute paths; Windows has no Seatbelt backend.
+#[cfg(unix)]
 #[test]
 fn service_profile_denies_its_control_name_after_the_writes() {
     let root = PathBuf::from("/private/tmp/rushdino-service");

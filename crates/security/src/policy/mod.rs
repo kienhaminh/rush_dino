@@ -74,17 +74,19 @@ impl SandboxPolicy {
 
 /// Expand `~` at the start of a path string to the user's home directory.
 ///
-/// Returns an error if `HOME` is not set and the path starts with `~`.
+/// Returns an error if the platform cannot locate the user home directory.
 fn expand_tilde(path: &Path) -> Result<PathBuf, PolicyError> {
     let s = path.to_string_lossy();
     if s.starts_with('~') {
-        let home = std::env::var("HOME").map_err(|_| {
+        let home = dirs::home_dir().ok_or_else(|| {
             PolicyError::Policy(
-                "HOME environment variable not set; cannot expand '~' in policy paths".to_string(),
+                "user home directory unavailable; cannot expand '~' in policy paths".to_string(),
             )
         })?;
         let without_tilde = s.trim_start_matches('~');
-        Ok(PathBuf::from(format!("{home}{without_tilde}")))
+        let mut expanded = home.into_os_string();
+        expanded.push(without_tilde);
+        Ok(PathBuf::from(expanded))
     } else {
         Ok(path.to_owned())
     }
@@ -199,12 +201,14 @@ providers:
 
     #[test]
     fn tilde_is_expanded_in_filesystem_paths() {
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/home/test".to_string());
+        let home = dirs::home_dir()
+            .expect("test account home")
+            .to_string_lossy()
+            .into_owned();
 
         let mut policy: SandboxPolicy = serde_yaml::from_str(FULL_YAML).expect("YAML should parse");
 
-        expand_tilde_in_policy(&mut policy)
-            .expect("tilde expansion should succeed when HOME is set");
+        expand_tilde_in_policy(&mut policy).expect("tilde expansion should use the platform home");
 
         let allow_path = policy.sandbox.filesystem.allow[0].path.to_string_lossy();
         assert!(

@@ -17,6 +17,11 @@ fn names_and_stale_writes_are_enforced() {
     let path = root.relative("notes.txt").unwrap();
     let absolute = dir.path().join("notes.txt");
     assert_eq!(root.relative(absolute.to_str().unwrap()).unwrap(), path);
+    assert!(root
+        .relative(&absolute.to_string_lossy().to_ascii_uppercase())
+        .is_ok());
+    let outside = dir.path().with_extension("outside").join("notes.txt");
+    assert!(root.relative(outside.to_str().unwrap()).is_err());
     root.replace(&path, Condition::CreateOnly, b"first", |_| Ok(()))
         .unwrap();
     assert!(matches!(
@@ -141,4 +146,31 @@ fn restored_timestamp_does_not_hide_external_changes() {
         assert!(failed);
         assert_eq!(std::fs::read(&file).unwrap(), b"changed!");
     }
+}
+
+#[test]
+fn concurrent_creation_preserves_destination_and_cleans_temp() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = WorkspaceRoot::open(dir.path(), &[]).unwrap();
+    let path = root.relative("file.txt").unwrap();
+    let result = root.replace(&path, Condition::CreateOnly, b"ours", |_| {
+        std::fs::write(dir.path().join("file.txt"), b"theirs").unwrap();
+        Ok(())
+    });
+    assert!(matches!(result, Err(FsError::Conflict { .. })));
+    assert_eq!(root.read(&path).unwrap().bytes, b"theirs");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn callback_failure_cleans_pinned_temporary_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = WorkspaceRoot::open(dir.path(), &[]).unwrap();
+    let path = root.relative("file.txt").unwrap();
+    assert!(root
+        .replace(&path, Condition::CreateOnly, b"ours", |_| {
+            Err(FsError::Denied("cancelled".into()))
+        })
+        .is_err());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }

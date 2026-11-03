@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     io::{Read, Write},
     os::windows::{
-        ffi::{OsStrExt, OsStringExt},
+        ffi::OsStringExt,
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
@@ -14,9 +14,9 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    GetFileInformationByHandle, GetFinalPathNameByHandleW, MoveFileExW, BY_HANDLE_FILE_INFORMATION,
+    GetFileInformationByHandle, GetFinalPathNameByHandleW, BY_HANDLE_FILE_INFORMATION, DELETE,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, MOVEFILE_REPLACE_EXISTING,
+    FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 
 pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -206,8 +206,33 @@ fn pin_path(path: &Path) -> FsResult<Vec<std::fs::File>> {
     Ok(handles)
 }
 
+fn plain_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else {
+        PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text))
+    }
+}
+
+fn strip_root<'a>(input: &'a Path, root: &Path) -> Option<&'a Path> {
+    let mut input = input.components();
+    for component in root.components() {
+        if !input
+            .next()?
+            .as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&component.as_os_str().to_string_lossy())
+        {
+            return None;
+        }
+    }
+    Some(input.as_path())
+}
+
 pub struct WorkspaceRoot {
     path: PathBuf,
+    input_path: PathBuf,
     _pins: Vec<std::fs::File>,
     identity: Identity,
     protected: Vec<Identity>,
@@ -298,6 +323,7 @@ impl WorkspaceRoot {
         }
         Ok(Self {
             path,
+            input_path: absolute,
             _pins: pins,
             identity: root_identity,
             protected,
@@ -329,6 +355,7 @@ impl WorkspaceRoot {
             root.identity = id;
             root._pins.push(pin);
             root.path = next;
+            root.input_path.push(part);
         }
         Ok(Some(root))
     }
@@ -336,23 +363,17 @@ impl WorkspaceRoot {
         if input.is_empty() || input.contains('\0') {
             return Err(FsError::Invalid("path must be a non-empty string".into()));
         }
-        let input_path = Path::new(input);
-        let root_path = self.path.to_string_lossy();
-        let plain_root = if let Some(unc) = root_path.strip_prefix(r"\\?\UNC\") {
-            format!(r"\\{unc}")
-        } else {
-            root_path
-                .strip_prefix(r"\\?\")
-                .unwrap_or(&root_path)
-                .to_owned()
-        };
+        let input_path = plain_path(Path::new(input));
+        let canonical_root = plain_path(&self.path);
+        let original_root = plain_path(&self.input_path);
         let relative = if input_path.is_absolute() {
-            input_path
-                .strip_prefix(&self.path)
-                .or_else(|_| input_path.strip_prefix(Path::new(&plain_root)))
-                .map_err(|_| FsError::Denied("the absolute path is outside the workspace".into()))?
+            strip_root(&input_path, &canonical_root)
+                .or_else(|| strip_root(&input_path, &original_root))
+                .ok_or_else(|| {
+                    FsError::Denied("the absolute path is outside the workspace".into())
+                })?
         } else {
-            input_path
+            input_path.as_path()
         };
         let mut parts = Vec::new();
         for component in relative.components() {
@@ -546,12 +567,13 @@ impl WorkspaceRoot {
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
+                .access_mode(windows_sys::Win32::Foundation::GENERIC_WRITE | DELETE)
+                .share_mode(FILE_SHARE_READ)
                 .open(&temp)
                 .map_err(io)?;
             temp_created = true;
             file.write_all(bytes).map_err(io)?;
             file.sync_all().map_err(io)?;
-            drop(file);
             before_apply(&outcome)?;
             if let Some((old_digest, metadata, id)) = &old {
                 let (current, now, now_id) =
@@ -569,15 +591,7 @@ impl WorkspaceRoot {
                 }
                 drop(current);
             }
-            let from: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
-            let to: Vec<u16> = dest.as_os_str().encode_wide().chain(Some(0)).collect();
-            let flags = if old.is_some() {
-                MOVEFILE_REPLACE_EXISTING
-            } else {
-                0
-            };
-            if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } == 0 {
-                let error = std::io::Error::last_os_error();
+            if let Err(error) = rename_leaf(&file, name, old.is_some()) {
                 if old.is_none() && error.kind() == std::io::ErrorKind::AlreadyExists {
                     return Err(FsError::Conflict {
                         message: "the file was created concurrently".into(),
@@ -713,3 +727,41 @@ fn file_lock(key: LockKey) -> Arc<Mutex<()>> {
 #[cfg(test)]
 #[path = "workspace_fs_windows_tests.rs"]
 mod tests;
+
+// A leaf-only native rename uses the source parent without reopening it for write.
+// The retained source handle and directory pins prevent replacement of either.
+fn rename_leaf(file: &std::fs::File, name: &str, replace: bool) -> std::io::Result<()> {
+    use windows_sys::{
+        Wdk::Storage::FileSystem::{
+            FileRenameInformation, NtSetInformationFile, FILE_RENAME_INFORMATION,
+        },
+        Win32::{Foundation::RtlNtStatusToDosError, System::IO::IO_STATUS_BLOCK},
+    };
+    let name: Vec<u16> = name.encode_utf16().collect();
+    let offset = std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName);
+    let length = offset + name.len() * std::mem::size_of::<u16>();
+    let allocated = length.max(std::mem::size_of::<FILE_RENAME_INFORMATION>());
+    let mut buffer = vec![0usize; allocated.div_ceil(std::mem::size_of::<usize>())];
+    let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
+    let mut status_block = IO_STATUS_BLOCK::default();
+    // The buffer is aligned and includes the complete variable-length UTF-16 name.
+    let status = unsafe {
+        (*info).Anonymous.ReplaceIfExists = replace;
+        (*info).RootDirectory = std::ptr::null_mut();
+        (*info).FileNameLength = (name.len() * std::mem::size_of::<u16>()) as u32;
+        std::ptr::copy_nonoverlapping(name.as_ptr(), (*info).FileName.as_mut_ptr(), name.len());
+        NtSetInformationFile(
+            file.as_raw_handle() as _,
+            &mut status_block,
+            info.cast(),
+            length as u32,
+            FileRenameInformation,
+        )
+    };
+    if status < 0 {
+        return Err(std::io::Error::from_raw_os_error(
+            unsafe { RtlNtStatusToDosError(status) } as i32,
+        ));
+    }
+    Ok(())
+}

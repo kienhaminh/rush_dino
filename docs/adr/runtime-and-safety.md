@@ -274,8 +274,9 @@ before atomically replacing the executable in the user's local application data.
 Source builds use Rust MSVC and Bun. Installation does not start services.
 
 The native filesystem adapter pins directory handles against writes and renames,
-rejects reparse points and Windows path aliases, and preserves file identity and
-stale-write checks. Runtime home and credential files receive a protected DACL
+rejects reparse points and unsafe path aliases, and preserves file identity and
+stale-write checks. Absolute paths may use the grant's original spelling or its
+canonical spelling; publication retains the pinned parent and source file handles. Runtime home and credential files receive a protected DACL
 for the current user; credential permissions are applied before writing secrets.
 
 Service control uses a per-home Scheduled Task under the current interactive user,
