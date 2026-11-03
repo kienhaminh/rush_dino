@@ -89,7 +89,7 @@ async fn a_killed_cron_run_is_blocked_before_conversation_provider_or_model_rout
     });
     let provider = OwnedServer::start(
         Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
+            .merge(crate::support::responses_mock::routes(post(mock_completions)))
             .with_state(mock.clone()),
     )
     .await;

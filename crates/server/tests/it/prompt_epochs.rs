@@ -213,7 +213,7 @@ impl Harness {
         let mock = Mock::default();
         let mock_base = serve(
             Router::new()
-                .route("/v1/chat/completions", post(mock_completions))
+                .merge(crate::support::responses_mock::routes(post(mock_completions)))
                 .with_state(mock.clone()),
         )
         .await;

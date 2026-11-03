@@ -275,7 +275,7 @@ async fn mcp_tool_changes_cross_an_epoch_boundary() {
     let provider = ProviderMock::default();
     let provider_base = serve(
         Router::new()
-            .route("/v1/chat/completions", post(completions))
+            .merge(crate::support::responses_mock::routes(post(completions)))
             .with_state(provider.clone()),
     )
     .await;

@@ -46,9 +46,7 @@ impl Harness {
     /// RushDino's agent for `agent.run` answers through `turn`: a tool call
     /// `{"tool", "args"}` or a final `{"text"}`.
     async fn start_with_agent(turn: fn(&Value) -> Value) -> Self {
-        let llm = OwnedServer::start(axum::Router::new().route(
-            "/v1/chat/completions",
-            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+        let llm = OwnedServer::start(crate::support::responses_mock::routes(axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
                 // Requests without tools, such as Dino's report, are not the agent's turns.
                 let reply = if body["tools"]
                     .as_array()
@@ -75,9 +73,7 @@ impl Harness {
     async fn start_with_planner_replies(replies: Vec<String>) -> Self {
         let planned = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = planned.clone();
-        let planner = OwnedServer::start(axum::Router::new().route(
-            "/v1/chat/completions",
-            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+        let planner = OwnedServer::start(crate::support::responses_mock::routes(axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
                 let mut seen = seen.lock().unwrap();
                 // Dino's report of a finished Workflow is not a planner call.
                 if planner_user_text(&body).starts_with("You are Dino, the user's assistant.") {

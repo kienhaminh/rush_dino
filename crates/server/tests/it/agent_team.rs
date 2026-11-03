@@ -749,20 +749,20 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     let (status, body) = send(TOKEN, token.secret().to_owned()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("cli-receiver"), "{body}");
-    let unsupported = crate::support::caller_token(
+    let full_access = crate::support::caller_token(
         &state,
         rushdino_agent::caller::Caller {
             permission_policy: rushdino_agent::caller::PermissionPolicy::FullAccess,
             ..caller.clone()
         },
     );
-    let (status, _) = send(TOKEN, unsupported.secret().to_owned()).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = send(TOKEN, full_access.secret().to_owned()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("cli-receiver"), "{body}");
     for (method, path) in [
-        (Method::POST, "/api/cron"),
-        (Method::PATCH, "/api/cron/unknown"),
-        (Method::POST, "/api/cron/unknown/resume"),
-        (Method::POST, "/api/cron/unknown/run"),
+        (Method::POST, "/api/processes"),
+        (Method::POST, "/api/chat"),
+        (Method::PATCH, "/api/config"),
     ] {
         let response = app
             .clone()
@@ -771,7 +771,7 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
                     .method(method)
                     .uri(path)
                     .header("content-type", "application/json")
-                    .header(TOKEN, unsupported.secret())
+                    .header(TOKEN, full_access.secret())
                     .body(Body::from("{}"))
                     .unwrap(),
             )
@@ -858,7 +858,7 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows.len(), 3, "{rows:?}");
     assert_eq!(
         rows[0],
         (
@@ -869,6 +869,14 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     );
     assert_eq!(
         rows[1],
+        (
+            "cli-sender".into(),
+            "cli-receiver@desktop".into(),
+            "full_access".into()
+        )
+    );
+    assert_eq!(
+        rows[2],
         (
             "main".into(),
             "cli-receiver@desktop".into(),

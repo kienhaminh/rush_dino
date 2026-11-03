@@ -7,6 +7,7 @@ pub mod dreaming;
 pub mod fake_cli;
 pub mod legacy_pm;
 pub mod mock_provider;
+pub mod responses_mock;
 pub mod project_evidence;
 pub mod server;
 pub mod shell_run;

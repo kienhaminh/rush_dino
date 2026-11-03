@@ -139,7 +139,7 @@ async fn an_idea_is_prepared_with_the_operator_before_phase_one() {
     let mock = Mock::default();
     let mut llm_server = OwnedServer::start(
         Router::new()
-            .route("/v1/chat/completions", post(completions))
+            .merge(crate::support::responses_mock::routes(post(completions)))
             .with_state(mock.clone()),
     )
     .await;

@@ -25,17 +25,18 @@ const ATLAS: &str = "When committing Atlas code, run cargo fmt first.";
 const OTHER: &str = "When touching the Borealis map, keep tiles square.";
 
 /// Stores an active Guidance item of `claim_scope` written by the dream of `scope`.
-async fn guide(h: &ToolHarness, scope: &str, claim_scope: &str, text: &str) {
+async fn guide(h: &ToolHarness, scope: &str, claim_scope: &str, target: &str, text: &str) {
     sqlx::query(
         "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,\
          target,text,status,version,created_at,updated_at) VALUES (?,?,'guidance','team',?,?,\
-         'positive','main',?,'active',1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),\
+         'positive',?,?,'active',1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),\
          strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
     )
     .bind(uuid::Uuid::new_v4().to_string())
     .bind(scope)
     .bind(text)
     .bind(claim_scope)
+    .bind(target)
     .bind(text)
     .execute(h.state.pool().as_ref())
     .await
@@ -93,9 +94,9 @@ async fn guidance_reaches_the_pm_by_scope() {
         .expect("Atlas id")
         .to_owned();
     let (borealis, _) = h.create_project("Borealis").await;
-    guide(&h, "global", "global", GLOBAL).await;
-    guide(&h, &atlas, &format!("project:{atlas}"), ATLAS).await;
-    guide(&h, &borealis, &format!("project:{borealis}"), OTHER).await;
+    guide(&h, "global", "global", "main", GLOBAL).await;
+    guide(&h, &atlas, &format!("project:{atlas}"), "project", ATLAS).await;
+    guide(&h, &borealis, &format!("project:{borealis}"), "project", OTHER).await;
 
     // The PM: its Project's Guidance only, in the system prompt.
     let (_, _, run, message) = seed_legacy_request(&h, &atlas, "atlas").await;

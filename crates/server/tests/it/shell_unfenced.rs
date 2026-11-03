@@ -94,10 +94,6 @@ async fn an_unsandboxed_server_asks_before_each_command_that_can_write() {
     for command in [
         format!("cat {}/cred* > {}", home.path().display(), leaked.display()),
         format!(
-            "head $RUSHDINO_HOME/credentials.toml > {}",
-            leaked.display()
-        ),
-        format!(
             "grep -r api_secret {} > {}",
             home.path().display(),
             leaked.display()
@@ -110,6 +106,13 @@ async fn an_unsandboxed_server_asks_before_each_command_that_can_write() {
             json!({"command": command, "user_asked": true, "decision": "deny", "ran": false}),
         );
     }
+
+    // An explicit credential path is refused before the risk approval stage.
+    let command = format!("head $RUSHDINO_HOME/credentials.toml > {}", leaked.display());
+    let cards = run_bash(&server.api, &command, &[]).await;
+    assert!(cards.is_empty());
+    assert!(!leaked.exists(), "the credential read ran");
+    outcomes.push(json!({"command": command, "user_asked": false, "ran": false}));
 
     let cards = run_bash(&server.api, "ls", &[]).await;
     assert!(cards.is_empty(), "a read-only command asked: {cards:?}");

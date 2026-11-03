@@ -97,7 +97,7 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
 async fn start_app(home: &std::path::Path) -> String {
     start_app_with(
         home,
-        Router::new().route("/v1/chat/completions", post(mock_completions)),
+        Router::new().merge(crate::support::responses_mock::routes(post(mock_completions))),
     )
     .await
 }

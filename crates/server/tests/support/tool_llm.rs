@@ -287,7 +287,7 @@ pub async fn serve_llm() -> (Llm, OwnedServer) {
     let llm = Llm::default();
     let server = OwnedServer::start(
         Router::new()
-            .route("/v1/chat/completions", post(recorded_llm))
+            .merge(crate::support::responses_mock::routes(post(recorded_llm)))
             .with_state(llm.clone()),
     )
     .await;

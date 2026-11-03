@@ -109,7 +109,7 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     let mock = Mock::default();
     let mock_base = serve(
         Router::new()
-            .route("/v1/chat/completions", post(completions))
+            .merge(crate::support::responses_mock::routes(post(completions)))
             .with_state(mock.clone()),
     )
     .await;

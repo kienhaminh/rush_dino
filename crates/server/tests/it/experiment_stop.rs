@@ -80,7 +80,7 @@ async fn stop_ends_running_and_queued_trials() {
     git(project, &["add", "-A"]);
     git(project, &["commit", "-qm", "base"]);
 
-    let base = serve(Router::new().route("/v1/chat/completions", post(completions))).await;
+    let base = serve(Router::new().merge(crate::support::responses_mock::routes(post(completions)))).await;
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("default config");

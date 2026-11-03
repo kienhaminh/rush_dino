@@ -93,7 +93,7 @@ impl Harness {
         let mock = Mock::default();
         let llm_server = OwnedServer::start(
             Router::new()
-                .route("/v1/chat/completions", post(completions))
+                .merge(crate::support::responses_mock::routes(post(completions)))
                 .with_state(mock.clone()),
         )
         .await;

@@ -281,7 +281,7 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
     let provider = ProviderMock::default();
     let provider_base = serve(
         Router::new()
-            .route("/v1/chat/completions", post(completions))
+            .merge(crate::support::responses_mock::routes(post(completions)))
             .with_state(provider.clone()),
     )
     .await;

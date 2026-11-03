@@ -267,7 +267,7 @@ fn mock_config(home: &Path, kind: Provider, base_url: String) -> (AppConfig, Cre
 async fn mock_provider(mock: Arc<Mock>) -> String {
     let base = serve(
         Router::new()
-            .route("/v1/chat/completions", post(completions))
+            .merge(crate::support::responses_mock::routes(post(completions)))
             .with_state(mock),
     )
     .await;

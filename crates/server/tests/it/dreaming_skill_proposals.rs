@@ -340,13 +340,14 @@ async fn proposal_provider_failure_leaves_other_dream_stages_and_retry_available
 }
 
 #[tokio::test]
-async fn malformed_candidate_retries_and_missing_skill_does_not_keep_dreaming() {
+async fn malformed_candidate_retries_and_invalid_skill_does_not_keep_dreaming() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let home = tempfile::tempdir().unwrap();
     let env = DreamEnv::start(home.path(), |_| {}).await;
     let path = home.path().join("skills/handoff/SKILL.md");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let _ = std::fs::remove_file(&path);
+    // Startup sync preserves an invalid user-edited skill, but can reinstall a missing one.
+    std::fs::write(&path, "invalid fixture").unwrap();
     let store = ObservationStore::new(Arc::new(open_db(home.path()).await));
     for n in 0..2 {
         store

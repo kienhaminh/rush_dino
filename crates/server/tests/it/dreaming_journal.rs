@@ -740,7 +740,7 @@ async fn the_operator_decides_merges_splits_rephrases_and_retirements() {
         (
             "merge",
             "When replying from Lisbon, use British English.",
-            "Memory",
+            "same target",
         ),
         (
             "merge",
