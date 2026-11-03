@@ -1,7 +1,7 @@
 # Windows
 
 The native x64 CLI includes the Rust server and web workspace. It does not require
-WSL. Stable releases from v0.1.2 include `rushdino-windows-x86_64.exe` and its
+WSL. Stable releases from v0.1.3 include `rushdino-windows-x86_64.exe` and its
 SHA-256 checksum. Windows CI validates filesystem, CLI and foreground server
 start/stop/restart contracts.
 
@@ -10,7 +10,7 @@ start/stop/restart contracts.
 In PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/kienhaminh/rush_dino/v0.1.2/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/kienhaminh/rush_dino/v0.1.3/scripts/install.ps1 | iex
 rushdino init
 rushdino start
 rushdino open
