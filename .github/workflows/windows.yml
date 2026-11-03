@@ -12,6 +12,7 @@ jobs:
   powershell-parser:
     runs-on: windows-latest
     strategy:
+      fail-fast: false
       matrix:
         shell: [powershell, pwsh]
     defaults:
@@ -39,9 +40,10 @@ jobs:
           $directory = Join-Path $env:RUNNER_TEMP 'RushDino published install/bin'
           & ./scripts/install.ps1 -InstallDirectory $directory -NoPath
           $binary = Join-Path $directory 'rushdino.exe'
-          $version = & $binary --version
-          if ($LASTEXITCODE -ne 0 -or $version -notmatch [regex]::Escape($release.tag_name.TrimStart('v'))) {
-            throw 'Installed binary does not match the published release'
+          $expected = ($release.assets | Where-Object { $_.name -ceq 'rushdino-windows-x86_64.exe' }).digest
+          $actual = 'sha256:' + (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -notmatch '^sha256:[a-f0-9]{64}$' -or $actual -cne $expected) {
+            throw 'Installed binary does not match the published release digest'
           }
           & ./scripts/install.ps1 -InstallDirectory $directory -NoPath
           & $binary --help
