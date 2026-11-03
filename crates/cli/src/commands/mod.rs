@@ -48,3 +48,5 @@ pub(crate) fn print_json(value: &Value) -> rushdino_common::Result<()> {
     Ok(())
 }
 pub mod worktrees;
+
+pub mod updates;

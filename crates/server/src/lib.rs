@@ -39,6 +39,7 @@ pub mod suite_schedules;
 mod system_broker;
 mod telegram;
 mod trace_retention;
+mod update_maintenance;
 mod usage_pricing;
 mod vercel_catalog;
 pub mod web_host;

@@ -230,3 +230,38 @@ Why: with HMAC off by default any local process, an agent's shell that dropped i
 - **Destructive commands still ask.** The bash danger detector flags `project delete`, `agent delete`, `skill remove`, `env rm` and `config set security.*` before they run (ADR 0017).
 
 Why: ADR 0063's default-deny took from Main the CLI commands ADR 0045 gave it to drive RushDino. Main acts for the user in their own chat, so it gets workspace management back; agents working for someone else (teammates, delegates, Workflow sessions, inbox turns) do not, and nothing on the list lets Main widen what bounds it: the fence, the risk rating, who may talk to it, where keys go, or the credentials themselves. An allowlist of config keys, not a denylist, keeps a new key the operator's until reviewed. Rejected: opening these routes to every agent (any teammate could delete Projects or rewrite skills); letting an agent start a turn in "its own" conversation (for a delegate or a Project agent that is the operator's chat) or hand work to its own Project (the result lands in the operator's chat, and teammates already reach each other through the inbox and delegation); and treating Main in a Project as a Project agent (it is the same identity; the Project binding narrows it instead). "Actor `main` at depth 0" also matched background sessions and scheduled turns, which read untrusted content or run words any agent wrote, so Main became a kind of turn set where the turn starts, defaulting to an agent's; detecting it from conversation names or sources was rejected as one more thing a new entry point could get wrong in the open direction. Sessions and runs are the operator's working state (whole transcripts with tool calls and results, live runs, `wait`): an agent working for someone else needs none of it outside its Project, and what it should know of past talk it recalls. Recall stays shared because it is the deliberate knowledge path (ADR 0047): bounded, labelled excerpts framed as evidence, narrowed by scope and audience (ADR 0049, 0050); its cost is recorded in tech debt. Main in a Project keeps general sessions, as its recall does (ADR 0049). Accepted costs: a scheduled turn cannot manage the workspace even when the operator wrote it, and a background session cannot hand anything on; prompt injection that reaches Main's own turn can manage the workspace, bounded by the danger detector on destructive commands and by everything that stays the operator's; Main can install a skill other agents load.
+
+## Installed services own automatic release updates (ADR 0077)
+
+The macOS launchd and Linux systemd service runs a managed launcher, which owns
+one backend child. The launcher can replace that child and the macOS process
+Supervisor without killing the process that owns the update. Foreground,
+development, native app bundle and package-manager binaries do not self-install.
+A newly installed managed release defaults to automatic stable updates; operators
+can select download-only or off. Explicitly pinned/beta updates remain manual.
+
+Downloads resolve exact platform asset names from the project's GitHub Releases,
+check SHA-256 against GitHub metadata or its exact checksum asset, and stage
+before touching the installation. This trusts GitHub release publishing and TLS;
+it does not claim an independent publisher signature. CLI and managed-service
+update control remain operator-only.
+
+Update maintenance closes normal in-memory admissions and establishes a short
+SQLite lease enforced at durable work admission. It refuses to proceed while
+agent runs, Tasks, Workflows, processes, cron or dreams are active. The lease
+expires if the updater disappears; it does not engage the kill switch or cancel
+existing work. A new start cannot race the idle check through a different adapter.
+
+A candidate first migrates a disposable database snapshot. After the idle child
+exits, the launcher backs up the current database and binaries, replaces the
+executables, and starts a health-only validation process with no workers. A
+validation failure restores both database and binaries. Activation then starts
+the normal backend and confirms its version through health. After activation,
+automatic database rollback is forbidden because newly admitted work may already
+have external effects. Failed versions do not retry continuously. An interrupted
+install with a journal pauses the managed service for repair instead of guessing
+whether rollback is safe.
+
+Why: background downloads should not stop an agent turn, and executable rollback
+alone does not undo a database migration. Native service ownership must survive
+the backend's termination on both supported operating systems.

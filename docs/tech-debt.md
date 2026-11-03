@@ -323,3 +323,10 @@ Decisions in `docs/adr/` that the code does not yet follow.
 
 - **Context inspection is text-only and bounded.** Per-call snapshots omit media and keep at most 256 KiB of redacted text; truncated sections are labelled. Historical traces without snapshots retain only their short input excerpt. Provider-specific wire formatting is outside this view.
 - **The Knowledge extraction queue has no size limit.** A prolonged provider outage can accumulate pending messages. After eight failed attempts items remain quarantined in the queue and need manual repair; no interface currently surfaces or requeues them.
+
+## Automatic release updates
+
+- **Release downloads have no independent publisher signature.** HTTPS GitHub metadata/checksum files and SHA-256 provide integrity under the GitHub publishing trust boundary; pinned-key signing and key rotation remain to be provisioned.
+- **Interrupted installation journals require operator repair.** The managed launcher pauses rather than restoring an ambiguously activated database. After activation, automatic rollback is deliberately refused to preserve new work and external effects.
+- **Update checks do not persist conditional HTTP cache validators.** Six-hour polling, jitter and retry backoff limit requests; ETag/Last-Modified caching remains unimplemented.
+- **Native macOS app bundles and package-manager installs use their own update channels.** The managed CLI service updater does not replace these layouts. Cross-platform release execution still needs validation on each release runner.

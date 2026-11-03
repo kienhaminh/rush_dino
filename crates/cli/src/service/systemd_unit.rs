@@ -17,10 +17,11 @@ Wants=network-online.target\n\
 \n\
 [Service]\n\
 Type=simple\n\
-ExecStart={binary} start --foreground\n\
+ExecStart={binary} start --managed\n\
 {environment}\
 Restart=on-failure\n\
 RestartSec=5\n\
+TimeoutStopSec=60\n\
 StandardOutput=append:{log}\n\
 StandardError=append:{log}\n\
 WorkingDirectory={working_dir}\n\

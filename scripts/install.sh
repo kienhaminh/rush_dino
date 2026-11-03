@@ -48,19 +48,12 @@ REPO_OWNER="kienhaminh"
 REPO_NAME="rush_dino"
 API_BASE="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}"
 
-# Resolve the latest release tag (includes prereleases; stable takes priority if present)
+# Resolve the latest stable, published release tag.
 RELEASE_TAG=""
 if command -v curl >/dev/null 2>&1; then
-  # Try stable latest first; fall back to the most recent release of any kind
   RELEASE_TAG="$(curl -fsSL "${API_BASE}/releases/latest" 2>/dev/null | grep '"tag_name"' | head -1 | cut -d'"' -f4 || true)"
-  if [[ -z "$RELEASE_TAG" ]]; then
-    RELEASE_TAG="$(curl -fsSL "${API_BASE}/releases" 2>/dev/null | grep '"tag_name"' | head -1 | cut -d'"' -f4 || true)"
-  fi
 elif command -v wget >/dev/null 2>&1; then
   RELEASE_TAG="$(wget -qO- "${API_BASE}/releases/latest" 2>/dev/null | grep '"tag_name"' | head -1 | cut -d'"' -f4 || true)"
-  if [[ -z "$RELEASE_TAG" ]]; then
-    RELEASE_TAG="$(wget -qO- "${API_BASE}/releases" 2>/dev/null | grep '"tag_name"' | head -1 | cut -d'"' -f4 || true)"
-  fi
 fi
 [[ -n "$RELEASE_TAG" ]] || error "Could not determine the latest release tag from GitHub. Check your internet connection."
 info "  Resolved release: ${RELEASE_TAG}"
@@ -81,11 +74,6 @@ case "$arch" in
   aarch64 | arm64) arch_name="aarch64" ;;
   *) error "Unsupported architecture: $arch. Only x86_64 and aarch64 are supported." ;;
 esac
-
-# Releases publish only rushdino-linux-x86_64; elsewhere build from a source checkout.
-if [[ "${os_name}-${arch_name}" != "linux-x86_64" ]] && [[ ! -f "$(dirname "${BASH_SOURCE[0]:-.}")/../Cargo.toml" ]]; then
-  error "No pre-built binary for ${os_name}-${arch_name}. Clone the repository and run ./scripts/install.sh to build from source."
-fi
 
 success "Detected OS: ${os} (${arch})"
 
@@ -138,6 +126,31 @@ download() {
   else
     error "Neither 'curl' nor 'wget' is available. Please install one and retry."
   fi
+}
+
+verify_checksum() {
+  local binary="$1" checksum_file="$2" expected_name="$3"
+  local expected filename extra actual
+  IFS=' ' read -r expected filename extra < "$checksum_file" \
+    || error "Checksum file is empty or malformed: ${checksum_file}"
+  filename="${filename#\*}"
+  [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] \
+    || error "Checksum file does not contain a SHA-256 digest."
+  [[ "$filename" == "$expected_name" && -z "${extra:-}" ]] \
+    || error "Checksum filename does not match the exact release asset ${expected_name}."
+
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "$binary" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 "$binary" | awk '{print $1}')"
+  else
+    error "No SHA-256 tool found (sha256sum / shasum); refusing to install an unverified binary."
+  fi
+  expected="$(printf '%s' "$expected" | awk '{print tolower($1)}')"
+  actual="$(printf '%s' "$actual" | awk '{print tolower($1)}')"
+  [[ "$actual" == "$expected" ]] \
+    || error "Checksum mismatch! The downloaded binary may be corrupted."
+  success "Checksum verified successfully!"
 }
 
 # ---------------------------------------------------------------------------
@@ -365,16 +378,27 @@ if [[ "$build_from_source" == "true" ]]; then
   # Evaluate memory-aware flags before invoking cargo
   # shellcheck disable=SC2046
   extra_flags="$(cargo_build_flags)"
-  info "  Running cargo build --release -p rushdino-cli ${extra_flags}..."
+  build_packages=(-p rushdino-cli)
+  if [[ "$os_name" == "macos" ]]; then
+    build_packages+=(-p rushdino-supervisor)
+  fi
+  info "  Running cargo build --release ${build_packages[*]} ${extra_flags}..."
   # Word-split extra_flags intentionally so each --config flag is a separate arg
   # shellcheck disable=SC2086
-  ( cd "${REPO_ROOT}" && cargo build --release -p rushdino-cli $extra_flags )
+  ( cd "${REPO_ROOT}" && cargo build --release "${build_packages[@]}" $extra_flags )
   success "Rust binary built successfully."
 
   binary_src="${REPO_ROOT}/target/release/rushdino"
   [[ -f "$binary_src" ]] \
     || error "Expected binary not found at ${binary_src}. The build may have failed."
   cp "$binary_src" "$workdir/rushdino"
+  if [[ "$os_name" == "macos" ]]; then
+    supervisor_src="${REPO_ROOT}/target/release/rushdino-supervisor"
+    [[ -f "$supervisor_src" ]] || error "Expected supervisor not found at ${supervisor_src}. The build may have failed."
+    cp "$supervisor_src" "$workdir/rushdino-supervisor"
+    codesign --force --sign - --timestamp=none "$workdir/rushdino-supervisor" \
+      || error "Could not ad-hoc sign the macOS supervisor helper."
+  fi
 
 else
   # --- 4: Download pre-built binary ---
@@ -389,26 +413,17 @@ else
   download "$sha_url" "$workdir/${artifact}.sha256" "true"
 
   # --- Verify checksum ---
-  # The .sha256 file from the release workflow may contain a path prefix (e.g.
-  # "dist/rushdino-linux-x86_64") because sha256sum was run from the repo root.
-  # Normalise it to just the bare filename so sha256sum -c works from $workdir.
   step "Step 4b: Verifying Checksum..."
-  sed -i "s|.*/||" "$workdir/${artifact}.sha256" 2>/dev/null \
-    || sed -i '' "s|.*/||" "$workdir/${artifact}.sha256" 2>/dev/null || true
-  if command -v sha256sum >/dev/null 2>&1; then
-    ( cd "$workdir" && sha256sum -c "${artifact}.sha256" > /dev/null 2>&1 ) \
-      || error "Checksum mismatch! The downloaded binary may be corrupted."
-  elif command -v shasum >/dev/null 2>&1; then
-    expected="$(awk '{print $1}' "$workdir/${artifact}.sha256")"
-    actual="$(shasum -a 256 "$workdir/${artifact}" | awk '{print $1}')"
-    [[ "$expected" == "$actual" ]] \
-      || error "Checksum mismatch! The downloaded binary may be corrupted."
-  else
-    warn "No checksum tool found (sha256sum / shasum). Skipping verification."
-  fi
-  success "Checksum verified successfully!"
+  verify_checksum "$workdir/${artifact}" "$workdir/${artifact}.sha256" "$artifact"
 
   cp "$workdir/${artifact}" "$workdir/rushdino"
+  if [[ "$os_name" == "macos" ]]; then
+    supervisor_artifact="rushdino-supervisor-${os_name}-${arch_name}"
+    download "${BASE_URL}/${supervisor_artifact}" "$workdir/${supervisor_artifact}"
+    download "${BASE_URL}/${supervisor_artifact}.sha256" "$workdir/${supervisor_artifact}.sha256" "true"
+    verify_checksum "$workdir/${supervisor_artifact}" "$workdir/${supervisor_artifact}.sha256" "$supervisor_artifact"
+    cp "$workdir/${supervisor_artifact}" "$workdir/rushdino-supervisor"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -424,9 +439,6 @@ use_sudo=false
 if [[ -z "$install_dir" ]]; then
   if [[ -w "/usr/local/bin" ]]; then
     install_dir="/usr/local/bin"
-  elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-    install_dir="/usr/local/bin"
-    use_sudo=true
   else
     install_dir="${HOME}/.local/bin"
   fi
@@ -437,10 +449,27 @@ if [[ ! -d "$install_dir" ]]; then
     || { use_sudo=true; sudo mkdir -p "$install_dir"; }
 fi
 
-if [[ "$use_sudo" == "true" ]]; then
-  sudo cp "$workdir/rushdino" "$install_dir/rushdino"
-else
-  cp "$workdir/rushdino" "$install_dir/rushdino"
+if [[ "${RUSHDINO_INSTALL_DIR:-}" != "" ]] && [[ ! -w "$install_dir" ]] && command -v sudo >/dev/null 2>&1; then
+  use_sudo=true
+fi
+
+install_file_atomic() {
+  local source="$1" destination="$2" temporary
+  temporary="${destination}.tmp.$$"
+  if [[ "$use_sudo" == "true" ]]; then
+    sudo cp "$source" "$temporary"
+    sudo chmod +x "$temporary"
+    sudo mv -f "$temporary" "$destination"
+  else
+    cp "$source" "$temporary"
+    chmod +x "$temporary"
+    mv -f "$temporary" "$destination"
+  fi
+}
+
+install_file_atomic "$workdir/rushdino" "$install_dir/rushdino"
+if [[ -f "$workdir/rushdino-supervisor" ]]; then
+  install_file_atomic "$workdir/rushdino-supervisor" "$install_dir/rushdino-supervisor"
 fi
 
 # ---------------------------------------------------------------------------

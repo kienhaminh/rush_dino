@@ -23,6 +23,7 @@ pub mod starter_team;
 pub mod templates;
 pub mod text;
 pub mod time;
+pub mod updates;
 
 pub use config::{
     AppConfig, CredentialsConfig, ExecutionConfig, McpServerConfig, Provider,

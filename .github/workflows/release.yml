@@ -10,20 +10,39 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     strategy:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
             artifact: rushdino-linux-x86_64
+            runner: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            artifact: rushdino-linux-aarch64
+            runner: ubuntu-22.04-arm
+          - target: x86_64-apple-darwin
+            artifact: rushdino-macos-x86_64
+            runner: macos-15-intel
+          - target: aarch64-apple-darwin
+            artifact: rushdino-macos-aarch64
+            runner: macos-15
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: web/package.json
+      - name: Check release tag matches binary version
+        run: |
+          cargo metadata --no-deps --format-version 1 | python3 -c 'import json,os,sys; p=next(p for p in json.load(sys.stdin)["packages"] if p["name"]=="rushdino-cli"); assert "v"+p["version"]==os.environ["GITHUB_REF_NAME"], "release tag must match Cargo version"'
       - name: Build browser workspace
         working-directory: web
         run: |
@@ -32,12 +51,26 @@ jobs:
       - name: Build backend
         run: |
           test -f web/dist/index.html
-          cargo build --release --target ${{ matrix.target }} -p rushdino-cli
+          cargo build --locked --release --target ${{ matrix.target }} -p rushdino-cli
+          if [[ "${{ matrix.target }}" == *apple* ]]; then
+            cargo build --locked --release --target ${{ matrix.target }} -p rushdino-supervisor
+          fi
+          suffix=""
+          if [[ "${{ matrix.target }}" == *windows* ]]; then suffix=".exe"; fi
+          target/${{ matrix.target }}/release/rushdino${suffix} --help > /dev/null
       - name: Prepare artifact
         run: |
           mkdir -p dist
-          cp target/${{ matrix.target }}/release/rushdino dist/${{ matrix.artifact }}
-          cd dist && sha256sum ${{ matrix.artifact }} > ${{ matrix.artifact }}.sha256
+          suffix=""
+          if [[ "${{ matrix.target }}" == *windows* ]]; then suffix=".exe"; fi
+          cp target/${{ matrix.target }}/release/rushdino${suffix} dist/${{ matrix.artifact }}
+          if [[ "${{ matrix.target }}" == *apple* ]]; then
+            cp target/${{ matrix.target }}/release/rushdino-supervisor dist/rushdino-supervisor-${{ matrix.target == 'aarch64-apple-darwin' && 'macos-aarch64' || 'macos-x86_64' }}
+            codesign --force --sign - dist/${{ matrix.artifact }}
+            codesign --force --sign - dist/rushdino-supervisor-*
+          fi
+          cd dist
+          python3 -c 'import hashlib,pathlib; files=list(pathlib.Path(".").glob("rushdino-*")); [(p.with_name(p.name+".sha256").write_text(hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name+"\n",encoding="ascii")) for p in files]'
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.artifact }}
@@ -61,8 +94,8 @@ jobs:
           echo "message<<EOF" >> "$GITHUB_OUTPUT"
           echo "$TAG_MSG" >> "$GITHUB_OUTPUT"
           echo "EOF" >> "$GITHUB_OUTPUT"
-      - name: Publish beta release
-        if: contains(github.ref_name, '-beta.')
+      - name: Publish prerelease
+        if: contains(github.ref_name, '-')
         uses: softprops/action-gh-release@v2
         with:
           files: release-dist/**
@@ -70,7 +103,7 @@ jobs:
           make_latest: false
           body: ${{ steps.tag_message.outputs.message }}
       - name: Publish stable release
-        if: ${{ !contains(github.ref_name, '-beta.') }}
+        if: ${{ !contains(github.ref_name, '-') }}
         uses: softprops/action-gh-release@v2
         with:
           files: release-dist/**

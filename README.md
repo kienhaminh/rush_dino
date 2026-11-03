@@ -69,6 +69,41 @@ rushdino open               # open the web workspace with a one-time launch link
 
 `rushdino configure` with no arguments asks for a provider and the model selection on a terminal; `--provider ollama --model <name>` needs no key. Runs that name no model use the model picked in Main chat; `auto` lets Jev pick instead and needs a TypeSafe key ([ADR 0032](docs/adr/models.md)). `--web` serves the browser workspace on `127.0.0.1:28848` and publishes it to your tailnet as `https://<machine>.<tailnet>.ts.net/` through `tailscale serve`. It requires [Tailscale](https://tailscale.com/download) installed and connected (`tailscale up`), with MagicDNS and HTTPS certificates enabled for the tailnet; without Tailscale, init refuses to turn the web UI on. A browser gets in only through a one-time launch link: `rushdino open` opens one on this machine, and `rushdino open --tailnet --print` prints one to open on another device. The session lasts 30 days. Restrict who reaches the machine with Tailscale ACLs; Funnel requests are refused ([ADR 0031](docs/adr/surfaces.md), [ADR 0063](docs/adr/runtime-and-safety.md)). On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
 
+## Automatic updates on macOS and Linux
+
+Installed CLI services started with `rushdino start` use a managed launcher and
+check stable GitHub releases after startup, then roughly every six hours. They
+stage the matching executable, verify its SHA-256, and apply it when no work is
+active. Releases cover Intel/Apple Silicon macOS and x86_64/ARM64 Linux. macOS
+updates the sibling `rushdino-supervisor` helper with the server.
+
+```sh
+rushdino restart                 # refresh an existing service definition once
+rushdino updates status
+rushdino updates mode download   # fetch automatically, apply on request
+rushdino updates mode auto       # fetch and apply when idle (managed default)
+rushdino updates mode off
+rushdino updates check           # fetch a newer stable release now
+rushdino updates apply           # request installation through the managed server
+rushdino updates retry           # retry a recorded failure after correcting it
+```
+
+The launcher respects `RUSHDINO_HOME`; settings and receipts live under its
+`updates/` directory. Automatic installation supports `/usr/local/bin/rushdino` and
+`~/.local/bin/rushdino`; keep that directory writable by the service user.
+Source checkouts, debug binaries, Homebrew Cellar/Caskroom installs and `.app`
+bundles do not auto-install. This updates the CLI/server service, not the native
+macOS app bundle. Existing foreground services must be restarted once with the
+new CLI to adopt the managed launcher.
+
+Validation runs without agent workers and can restore the prior executables and
+database if it fails. A failure after normal work is enabled retains backups and
+reports an error rather than overwriting new work. If the process or machine dies
+during installation, the retained install journal pauses startup for repair;
+inspect `rushdino updates status` and the `updates/` backups before restarting.
+Downloads trust the project's GitHub release and TLS plus SHA-256 integrity;
+publisher signing and notarization are not configured by this mechanism.
+
 ## CLI
 
 Run `rushdino --help` for commands. Service control (`init`, `start`, `stop`, `status`, `open`, `health`, `doctor`, `upgrade`) sits beside one command per object: `session`, `project`, `workflow`, `task`, `agent`, `memory`, `knowledge`, `skill`, `run`, `cron`, `env`, `config` and `kill-switch`, each with actions such as `list`, `get`, `create` and `search`.

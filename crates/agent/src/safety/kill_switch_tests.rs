@@ -55,3 +55,47 @@ async fn engagement_in_progress_blocks_process_spawn_and_its_side_effects() {
     assert!(processes.list(None).is_empty());
     assert!(!marker.exists());
 }
+
+#[tokio::test]
+async fn maintenance_closes_admission_without_signaling_cancellation() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    let switch = KillSwitch::load(pool).await.unwrap();
+    let engagements = switch.subscribe_engagements();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let active = tokio::spawn(async move {
+        let _ = started_tx.send(());
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        42
+    });
+    started_rx.await.unwrap();
+
+    switch.set_maintenance(true).await;
+    assert!(switch.maintenance());
+    assert!(switch.admit(|| Ok(())).await.is_err());
+    assert!(switch.serialize_start(|| Ok(())).await.is_err());
+    assert_eq!(*engagements.borrow(), None);
+    assert_eq!(active.await.unwrap(), 42);
+
+    switch.set_maintenance(false).await;
+    assert!(!switch.maintenance());
+    assert!(switch.admit(|| Ok(())).await.is_ok());
+}
+
+#[tokio::test]
+async fn an_expired_maintenance_lease_cannot_release_a_newer_lease() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    let switch = KillSwitch::load(pool).await.unwrap();
+
+    let old = switch.begin_maintenance().await;
+    let current = switch.begin_maintenance().await;
+    assert!(!switch.release_maintenance(old).await);
+    assert!(switch.maintenance());
+    assert!(switch.release_maintenance(current).await);
+    assert!(!switch.maintenance());
+}

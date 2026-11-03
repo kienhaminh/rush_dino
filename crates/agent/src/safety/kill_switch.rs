@@ -1,10 +1,14 @@
-use std::{future::Future, time::Instant};
+use std::{
+    future::Future,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    time::Instant,
+};
 
 use chrono::Utc;
 use rushdino_common::Result;
 use serde::Serialize;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{Mutex, watch};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +24,8 @@ pub struct KillSwitch {
     engaged: watch::Sender<bool>,
     engagements: watch::Sender<Option<Instant>>,
     admission: Mutex<()>,
+    maintenance: AtomicBool,
+    maintenance_generation: AtomicU64,
 }
 
 impl KillSwitch {
@@ -30,6 +36,8 @@ impl KillSwitch {
             engaged: watch::Sender::new(state.engaged),
             engagements: watch::Sender::new(state.engaged.then(Instant::now)),
             admission: Mutex::new(()),
+            maintenance: AtomicBool::new(false),
+            maintenance_generation: AtomicU64::new(0),
         })
     }
 
@@ -114,13 +122,53 @@ impl KillSwitch {
         if self.engaged() {
             return Err(super::halted());
         }
+        if self.maintenance() {
+            return Err(rushdino_common::AppError::Conflict(
+                "server is preparing for an update".to_owned(),
+            ));
+        }
         start()
     }
 
     /// Orders an operator start with switch changes without restricting the operator.
     pub async fn serialize_start<T>(&self, start: impl FnOnce() -> Result<T>) -> Result<T> {
         let _admission = self.admission.lock().await;
+        if self.maintenance() {
+            return Err(rushdino_common::AppError::Conflict(
+                "server is preparing for an update".to_owned(),
+            ));
+        }
         start()
+    }
+
+    /// Closes admission without signaling cancellation to work already running.
+    pub async fn set_maintenance(&self, maintenance: bool) {
+        let _admission = self.admission.lock().await;
+        self.maintenance_generation.fetch_add(1, Ordering::AcqRel);
+        self.maintenance.store(maintenance, Ordering::Release);
+    }
+
+    /// Starts a maintenance lease and returns its generation for conditional release.
+    pub async fn begin_maintenance(&self) -> u64 {
+        let _admission = self.admission.lock().await;
+        let generation = self.maintenance_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        self.maintenance.store(true, Ordering::Release);
+        generation
+    }
+
+    /// Releases a lease only if no newer maintenance request has replaced it.
+    pub async fn release_maintenance(&self, generation: u64) -> bool {
+        let _admission = self.admission.lock().await;
+        if self.maintenance_generation.load(Ordering::Acquire) != generation {
+            return false;
+        }
+        self.maintenance_generation.fetch_add(1, Ordering::AcqRel);
+        self.maintenance.store(false, Ordering::Release);
+        true
+    }
+
+    pub fn maintenance(&self) -> bool {
+        self.maintenance.load(Ordering::Acquire)
     }
 
     pub async fn state(&self) -> Result<KillSwitchState> {

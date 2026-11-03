@@ -6,6 +6,7 @@ mod support;
 
 mod agent_cli_skill;
 mod artifacts;
+mod automatic_updates;
 mod background_processes;
 mod cli_routes;
 mod command_discovery;

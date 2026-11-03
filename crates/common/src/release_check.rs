@@ -171,11 +171,8 @@ fn check_for_update_inner(skipped_versions: &[String]) -> Result<VersionCheckRes
 pub fn resolve_latest_stable(releases: &[Release]) -> Result<ResolvedRelease> {
     let release = releases
         .iter()
-        .filter(|r| !is_beta_tag(&tag_for_release(r)))
-        .filter(|r| {
-            r.asset_for(&platform_target(), Some(&platform_asset_identifier()))
-                .is_some()
-        })
+        .filter(|r| parse_release_version(&tag_for_release(r)).is_ok_and(|v| v.pre.is_empty()))
+        .filter(|r| has_exact_platform_asset(r))
         .max_by(|l, r| compare_releases(l, r))
         .cloned()
         .ok_or_else(|| {
@@ -195,10 +192,7 @@ pub fn resolve_latest_beta(releases: &[Release]) -> Result<ResolvedRelease> {
     let release = releases
         .iter()
         .filter(|r| is_beta_tag(&tag_for_release(r)))
-        .filter(|r| {
-            r.asset_for(&platform_target(), Some(&platform_asset_identifier()))
-                .is_some()
-        })
+        .filter(|r| has_exact_platform_asset(r))
         .max_by(|l, r| compare_releases(l, r))
         .cloned()
         .ok_or_else(|| AppError::NotFound("no beta release found for this platform".to_string()))?;
@@ -282,10 +276,7 @@ pub fn ensure_version_direction(
 /// Verify `release` carries an asset for the current platform, or return an
 /// [`AppError::NotFound`].
 pub fn ensure_platform_asset(release: &Release, tag: &str) -> Result<()> {
-    if release
-        .asset_for(&platform_target(), Some(&platform_asset_identifier()))
-        .is_none()
-    {
+    if !has_exact_platform_asset(release) {
         return Err(AppError::NotFound(format!(
             "release {tag} has no asset for {}",
             platform_asset_identifier()
@@ -356,7 +347,11 @@ pub fn platform_target() -> String {
 
 /// E.g. `"rushdino-linux-x86_64"`.
 pub fn platform_asset_identifier() -> String {
-    format!("{BIN_NAME}-{}", platform_target())
+    format!(
+        "{BIN_NAME}-{}{}",
+        platform_target(),
+        std::env::consts::EXE_SUFFIX
+    )
 }
 
 pub fn repo_owner() -> &'static str {
@@ -368,7 +363,11 @@ pub fn repo_name() -> &'static str {
 }
 
 pub fn bin_name() -> &'static str {
-    BIN_NAME
+    if cfg!(windows) {
+        "rushdino.exe"
+    } else {
+        BIN_NAME
+    }
 }
 
 pub fn release_channel_label(channel: ReleaseChannel) -> &'static str {
@@ -411,9 +410,20 @@ fn tag_for_release(release: &Release) -> String {
 fn compare_releases(left: &Release, right: &Release) -> Ordering {
     let left_tag = tag_for_release(left);
     let right_tag = tag_for_release(right);
-    let left_version = parse_release_version(&left_tag).expect("release tag should parse");
-    let right_version = parse_release_version(&right_tag).expect("release tag should parse");
-    left_version.cmp(&right_version)
+    match (
+        parse_release_version(&left_tag),
+        parse_release_version(&right_tag),
+    ) {
+        (Ok(left), Ok(right)) => left.cmp(&right),
+        (Ok(_), Err(_)) => Ordering::Greater,
+        (Err(_), Ok(_)) => Ordering::Less,
+        (Err(_), Err(_)) => Ordering::Equal,
+    }
+}
+
+fn has_exact_platform_asset(release: &Release) -> bool {
+    let expected = platform_asset_identifier();
+    release.assets.iter().any(|asset| asset.name == expected)
 }
 
 // ---------------------------------------------------------------------------

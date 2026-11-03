@@ -8,6 +8,10 @@ pub async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
     let runtime = state.runtime_status();
     Json(json!({
         "status": "ok",
+        "automatic_updates_supported": std::env::var("RUSHDINO_UPDATES_INSTALLABLE").is_ok_and(|v| v=="1"),
+        "managed_service": std::env::var("RUSHDINO_MANAGED_SERVICE").is_ok_and(|v| v=="1"),
+        "version": env!("CARGO_PKG_VERSION"),
+        "maintenance": crate::update_maintenance::maintenance(&state),
         "chat_ready": runtime.chat_ready,
         "connection_required": !runtime.chat_ready,
         "uptime_secs": state.start_time.elapsed().as_secs(),

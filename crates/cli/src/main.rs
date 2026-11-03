@@ -3,6 +3,7 @@ mod commands;
 mod journal;
 mod service;
 mod tailscale;
+mod updater;
 
 use clap::{Parser, Subcommand};
 
@@ -24,6 +25,9 @@ enum Command {
         /// Run in this terminal instead of as a service
         #[arg(short, long)]
         foreground: bool,
+        /// Supervise the backend and installed-release updates
+        #[arg(long, hide = true, conflicts_with = "foreground")]
+        managed: bool,
     },
     /// Stop the server
     Stop,
@@ -42,6 +46,8 @@ enum Command {
         #[arg(long)]
         version: Option<String>,
     },
+    /// Manage automatic release updates
+    Updates(commands::updates::UpdatesArgs),
     /// Install an older release
     Downgrade {
         /// Release version to install
@@ -130,7 +136,16 @@ async fn run() -> Result<()> {
 
     match cli.command {
         Command::Init(args) => commands::init::run(args).await,
-        Command::Start { foreground } => commands::start::run(foreground).await,
+        Command::Start {
+            foreground,
+            managed,
+        } => {
+            if managed {
+                updater::run_managed().await
+            } else {
+                commands::start::run(foreground).await
+            }
+        }
         Command::Stop => commands::stop::run().await,
         Command::Restart => {
             commands::stop::run().await?;
@@ -138,6 +153,7 @@ async fn run() -> Result<()> {
         }
         Command::Status => commands::status::run().await,
         Command::Open(args) => commands::open::run(args).await,
+        Command::Updates(args) => commands::updates::run(args).await,
         Command::Upgrade { beta, version } => commands::upgrade::run(beta, version).await,
         Command::Downgrade { version } => commands::downgrade::run(version).await,
         Command::Configure(args) => commands::configure::run(args).await,
