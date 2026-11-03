@@ -33,8 +33,9 @@ class WindowsEntrypointTests(unittest.TestCase):
         self.env = dict(os.environ, OS="Windows_NT", HOME=str(self.home),
                         LOCALAPPDATA=str(self.root / "local"), PROCESSOR_ARCHITECTURE="AMD64", PROCESSOR_ARCHITEW6432="",
                         PATH=f"{self.tools}:{os.environ['PATH']}",
-                        TEST_RESULT=str(self.root / "result"),
+                        GH_TOKEN="", GITHUB_TOKEN="", TEST_GH_TOKEN="", TEST_RESULT=str(self.root / "result"),
                         TEST_WSL_LOG=str(self.root / "wsl.json"))
+        self.tool("gh", '#!/bin/sh\n[ "$1 $2" = "auth token" ] || exit 1\n[ -n "$TEST_GH_TOKEN" ] || exit 1\nprintf "%s\n" "$TEST_GH_TOKEN"\n')
         self.tool("id", '#!/bin/sh\necho "${TEST_UID:-1000}"\n')
         self.tool("cargo", "#!/bin/sh\nexit 0\n")
         self.tool("bun", '#!/bin/sh\nexit "${TEST_BUN_EXIT:-0}"\n')
@@ -137,17 +138,46 @@ path.write_text('printf "%s\\n%s" "$RUSHDINO_BINARY_INSTALL" "$RUSHDINO_INSTALL_
         candidate.write_text('#!/bin/sh\nexit "${TEST_NATIVE_EXIT:-0}"\n')
         candidate.chmod(0o755)
         harness.write_text('''
+class MockRedirectException : System.Exception {
+    [object]$Response
+    MockRedirectException([string]$location) : base('redirect') {
+        $this.Response = @{ StatusCode = 302; Headers = @{ Location = $location } }
+    }
+}
 function Invoke-RestMethod {
-    param([string]$Uri, [int]$TimeoutSec)
+    param([string]$Uri, [int]$TimeoutSec, [hashtable]$Headers, [int]$MaximumRedirection)
+    if ($env:TEST_REST_FAIL) { throw "fake failure containing $env:TEST_EXPECT_TOKEN" }
+    if ($env:TEST_EXPECT_TOKEN -and $MaximumRedirection -ne 0) { throw 'metadata must not follow redirects' }
     if ($Uri -ne 'https://api.github.com/repos/kienhaminh/rush_dino/releases/latest') { throw 'unexpected metadata' }
-    $assets = @(@{name='rushdino-windows-x86_64.exe'}, @{name='rushdino-windows-x86_64.exe.sha256'})
+    if ($env:TEST_EXPECT_TOKEN) {
+        if ($Headers.Authorization -cne "Bearer $env:TEST_EXPECT_TOKEN") { throw 'wrong metadata authentication' }
+    } elseif ($Headers.Authorization) { throw 'unexpected metadata authentication' }
+    $assets = @(@{name='rushdino-windows-x86_64.exe'; id=123; browser_download_url='https://untrusted.invalid/asset'}, @{name='rushdino-windows-x86_64.exe.sha256'; id=456; browser_download_url='https://untrusted.invalid/checksum'})
+    if ($env:TEST_BAD_ASSET_ID) { $assets[0].id = '123/unsafe' }
     if ($env:TEST_MISSING_ASSET) { $assets = @() }
     return @{tag_name='v9.8.7'; assets=$assets; draft=$false; prerelease=$false}
 }
 function Invoke-WebRequest {
-    param([switch]$UseBasicParsing, [string]$Uri, [string]$OutFile, [int]$TimeoutSec)
-    if (-not $Uri.StartsWith('https://github.com/kienhaminh/rush_dino/releases/download/v9.8.7/')) { throw 'unexpected download' }
-    if ($Uri.EndsWith('.sha256')) {
+    param([switch]$UseBasicParsing, [string]$Uri, [string]$OutFile, [int]$TimeoutSec, [hashtable]$Headers, [int]$MaximumRedirection)
+    if ($env:TEST_EXPECT_TOKEN -and $Uri.StartsWith('https://api.github.com/')) {
+        if ($Headers.Authorization -cne "Bearer $env:TEST_EXPECT_TOKEN" -or $Headers.Accept -ne 'application/octet-stream') { throw 'wrong asset authentication' }
+        if ($Uri -notin @('https://api.github.com/repos/kienhaminh/rush_dino/releases/assets/123', 'https://api.github.com/repos/kienhaminh/rush_dino/releases/assets/456')) { throw 'unexpected private asset URL' }
+        if ($MaximumRedirection -ne 0) { throw 'authenticated request must not follow redirects' }
+        $isChecksum = $Uri.EndsWith('/456')
+        if ($env:TEST_REDIRECT) {
+            $hostName = if ($env:TEST_REDIRECT -eq 'untrusted') { 'evil.invalid' } else { 'release-assets.githubusercontent.com' }
+            throw [MockRedirectException]::new("https://$hostName/asset/$(if ($isChecksum) { '456' } else { '123' })?signed=temporary")
+        }
+    } elseif ($env:TEST_EXPECT_TOKEN) {
+        if ($Headers.Authorization) { throw 'token leaked to redirect' }
+        if (-not $Uri.StartsWith('https://release-assets.githubusercontent.com/asset/')) { throw 'unexpected asset redirect' }
+        $isChecksum = $Uri.Contains('/456?')
+    } else {
+        if ($Headers.Authorization) { throw 'unexpected download authentication' }
+        if (-not $Uri.StartsWith('https://github.com/kienhaminh/rush_dino/releases/download/v9.8.7/')) { throw 'unexpected public download' }
+        $isChecksum = $Uri.EndsWith('.sha256')
+    }
+    if ($isChecksum) {
         $hash = (Get-FileHash $env:TEST_CANDIDATE -Algorithm SHA256).Hash
         $name = 'rushdino-windows-x86_64.exe'
         if ($env:TEST_BAD_CHECKSUM -eq 'hash') { $hash = '0' * 64 }
@@ -175,6 +205,52 @@ try {
         self.assertIn("HOST_SURVIVED_SUCCESS", result.stdout)
         self.assertEqual((self.root / "windows-bin/rushdino.exe").read_bytes(), (self.root / "release.exe").read_bytes())
         self.assertFalse((self.root / "wsl.json").exists())
+
+    def test_private_release_uses_fixed_authenticated_asset_api_without_leaking_token(self):
+        for variables, expected in [
+            ({"GH_TOKEN": "first-secret", "GITHUB_TOKEN": "second-secret", "TEST_GH_TOKEN": "cli-secret"}, "first-secret"),
+            ({"GITHUB_TOKEN": "second-secret", "TEST_GH_TOKEN": "cli-secret"}, "second-secret"),
+            ({"TEST_GH_TOKEN": "cli-secret"}, "cli-secret"),
+        ]:
+            with self.subTest(source=expected):
+                (self.root / "windows-bin/rushdino.exe").unlink(missing_ok=True)
+                result = self.run_bootstrap(TEST_EXPECT_TOKEN=expected, **variables)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                for secret in ["first-secret", "second-secret", "cli-secret"]:
+                    self.assertNotIn(secret, result.stdout + result.stderr)
+                self.assertEqual((self.root / "windows-bin/rushdino.exe").read_bytes(), (self.root / "release.exe").read_bytes())
+
+    def test_private_redirect_never_receives_auth_and_rejects_untrusted_host(self):
+        result = self.run_bootstrap(GH_TOKEN="redirect-secret", TEST_EXPECT_TOKEN="redirect-secret", TEST_REDIRECT="trusted")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("redirect-secret", result.stdout + result.stderr)
+        target = self.root / "windows-bin/rushdino.exe"
+        self.assertTrue(target.exists())
+        result = self.run_bootstrap(GH_TOKEN="redirect-secret", TEST_EXPECT_TOKEN="redirect-secret", TEST_REDIRECT="untrusted")
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        self.assertIn("untrusted release asset redirect", result.stdout + result.stderr)
+        self.assertNotIn("redirect-secret", result.stdout + result.stderr)
+        self.assertEqual(target.read_bytes(), (self.root / "release.exe").read_bytes())
+
+    def test_verified_reinstall_replaces_existing_executable(self):
+        target = self.root / "windows-bin/rushdino.exe"
+        target.parent.mkdir()
+        target.write_bytes(b"previous executable")
+        result = self.run_bootstrap()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(target.read_bytes(), (self.root / "release.exe").read_bytes())
+
+    def test_authentication_failures_do_not_disclose_token(self):
+        result = self.run_bootstrap(GH_TOKEN="sensitive-secret", TEST_EXPECT_TOKEN="sensitive-secret", TEST_REST_FAIL="1")
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        self.assertIn("Could not fetch the latest GitHub release", result.stdout + result.stderr)
+        self.assertNotIn("sensitive-secret", result.stdout + result.stderr)
+
+    def test_private_release_rejects_invalid_asset_id_before_download(self):
+        result = self.run_bootstrap(GH_TOKEN="do-not-leak", TEST_EXPECT_TOKEN="do-not-leak", TEST_BAD_ASSET_ID="1")
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        self.assertNotIn("do-not-leak", result.stdout + result.stderr)
+        self.assertFalse((self.root / "windows-bin/rushdino.exe").exists())
 
     def test_downloaded_install_rejects_tampering_and_preserves_existing_binary(self):
         target = self.root / "windows-bin/rushdino.exe"

@@ -326,6 +326,8 @@ Decisions in `docs/adr/` that the code does not yet follow.
 
 ## Automatic release updates
 
+- **Private releases need authenticated Unix installation and updater support.** The Windows installer uses GitHub authentication, but the managed CLI updater and Unix installer still use anonymous release requests. Private repository releases require manual authenticated downloads there.
+
 - **Release downloads have no independent publisher signature.** HTTPS GitHub metadata/checksum files and SHA-256 provide integrity under the GitHub publishing trust boundary; pinned-key signing and key rotation remain to be provisioned.
 - **Interrupted installation journals require operator repair.** The managed launcher pauses rather than restoring an ambiguously activated database. After activation, automatic rollback is deliberately refused to preserve new work and external effects.
 - **Update checks do not persist conditional HTTP cache validators.** Six-hour polling, jitter and retry backoff limit requests; ETag/Last-Modified caching remains unimplemented.

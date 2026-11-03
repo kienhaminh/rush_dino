@@ -272,6 +272,9 @@ Windows x64 uses the shared Rust CLI/server and embedded web workspace. The
 PowerShell installer verifies the exact release asset checksum and CLI startup
 before atomically replacing the executable in the user's local application data.
 Source builds use Rust MSVC and Bun. Installation does not start services.
+Private release installation uses a process-local GitHub token or the current
+GitHub CLI login. Authenticated metadata and asset requests stay on the fixed
+repository API; the installer never stores or prints that token.
 
 The native filesystem adapter pins directory handles against writes and renames,
 rejects reparse points and unsafe path aliases, and preserves file identity and

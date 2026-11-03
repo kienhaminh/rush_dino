@@ -149,11 +149,13 @@ jobs:
         shell: powershell
         env:
           RELEASE_TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $url = "https://raw.githubusercontent.com/kienhaminh/rush_dino/$env:RELEASE_TAG/scripts/install.ps1"
+          $url = "https://api.github.com/repos/kienhaminh/rush_dino/contents/scripts/install.ps1?ref=$env:RELEASE_TAG"
           $script = Join-Path $env:RUNNER_TEMP 'install.ps1'
-          Invoke-WebRequest -UseBasicParsing $url -OutFile $script
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github.raw+json' }
+          Invoke-WebRequest -UseBasicParsing -Headers $headers $url -OutFile $script
           $directory = Join-Path $env:RUNNER_TEMP 'RushDino install/bin'
           & $script -InstallDirectory $directory -NoPath
           $binary = Join-Path $directory 'rushdino.exe'

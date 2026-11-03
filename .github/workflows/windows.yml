@@ -28,6 +28,25 @@ jobs:
             if ($errors.Count) { $errors | Out-String | Write-Error; exit 1 }
           }
 
+
+      - name: Install and replace the published release with repository authentication
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $release = Invoke-RestMethod -Headers $headers 'https://api.github.com/repos/kienhaminh/rush_dino/releases/latest'
+          $directory = Join-Path $env:RUNNER_TEMP 'RushDino published install/bin'
+          & ./scripts/install.ps1 -InstallDirectory $directory -NoPath
+          $binary = Join-Path $directory 'rushdino.exe'
+          $version = & $binary --version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch [regex]::Escape($release.tag_name.TrimStart('v'))) {
+            throw 'Installed binary does not match the published release'
+          }
+          & ./scripts/install.ps1 -InstallDirectory $directory -NoPath
+          & $binary --help
+          if ($LASTEXITCODE -ne 0) { throw 'Reinstalled binary failed startup' }
+
   dispatch-contract:
     runs-on: ubuntu-latest
     steps:

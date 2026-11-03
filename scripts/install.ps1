@@ -15,6 +15,18 @@ function Install-RushDino {
     if ($architecture -ne 'AMD64') {
         throw "The native release currently supports x64 Windows. Detected: $architecture."
     }
+    $token = $env:GH_TOKEN
+    if ([string]::IsNullOrWhiteSpace($token)) { $token = $env:GITHUB_TOKEN }
+    if ([string]::IsNullOrWhiteSpace($token) -and (Get-Command gh -ErrorAction SilentlyContinue)) {
+        try {
+            $candidateToken = & gh auth token 2>$null
+            if ($LASTEXITCODE -eq 0 -and $candidateToken.Count -eq 1) { $token = [string]$candidateToken }
+        } catch { $token = $null }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($token)) { $token = $token.Trim() }
+    else { $token = $null }
+    $metadataHeaders = @{ Accept = 'application/vnd.github+json' }
+    if ($token) { $metadataHeaders.Authorization = "Bearer $token" }
     $destination = [IO.Path]::GetFullPath($InstallDirectory)
     if ($destination.Contains(';')) { throw 'InstallDirectory cannot contain a PATH separator (;).' }
     $temporary = Join-Path ([IO.Path]::GetTempPath()) ('rushdino-install-' + [guid]::NewGuid().ToString('N'))
@@ -22,17 +34,48 @@ function Install-RushDino {
     $staged = $null
     try {
         Write-Host 'Installing native RushDino for Windows x64...'
-        $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/kienhaminh/rush_dino/releases/latest' -TimeoutSec 30
+        try {
+            $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/kienhaminh/rush_dino/releases/latest' -Headers $metadataHeaders -TimeoutSec 30 -MaximumRedirection 0
+        } catch {
+            throw 'Could not fetch the latest GitHub release. Check repository access and GitHub authentication.'
+        }
         if ($release.draft -or $release.prerelease -or $release.tag_name -notmatch '^v?\d+\.\d+\.\d+$') {
             throw 'GitHub did not return a stable release.'
         }
         $asset = 'rushdino-windows-x86_64.exe'
         foreach ($name in @($asset, "$asset.sha256")) {
-            if (-not @($release.assets | Where-Object { $_.name -ceq $name }).Count) {
-                throw "Release $($release.tag_name) has no $name asset. Native Windows releases have not been published yet, or this release is incomplete."
+            $assets = @($release.assets | Where-Object { $_.name -ceq $name })
+            if ($assets.Count -ne 1) {
+                throw "Release $($release.tag_name) must have exactly one $name asset."
             }
-            $url = "https://github.com/kienhaminh/rush_dino/releases/download/$($release.tag_name)/$name"
-            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile (Join-Path $temporary $name) -TimeoutSec 180
+            $output = Join-Path $temporary $name
+            if ($token) {
+                $assetId = [string]$assets[0].id
+                if ($assetId -notmatch '^[1-9][0-9]*$') { throw "Release $($release.tag_name) has an invalid asset ID." }
+                $url = "https://api.github.com/repos/kienhaminh/rush_dino/releases/assets/$assetId"
+                $assetHeaders = @{ Authorization = "Bearer $token"; Accept = 'application/octet-stream' }
+                try {
+                    Invoke-WebRequest -UseBasicParsing -Uri $url -Headers $assetHeaders -OutFile $output -TimeoutSec 180 -MaximumRedirection 0 -ErrorAction Stop
+                } catch {
+                    $response = $_.Exception.Response
+                    if (-not $response -or [int]$response.StatusCode -notin @(301, 302, 303, 307, 308)) {
+                        throw "Could not download release asset $name. Check GitHub authentication and repository access."
+                    }
+                    $location = [string]$response.Headers.Location
+                    if (-not $location) { $location = [string]$response.Headers['Location'] }
+                    $redirect = $null
+                    if (-not [Uri]::TryCreate($location, [UriKind]::Absolute, [ref]$redirect) -or $redirect.Scheme -ne 'https' -or
+                        ($redirect.Host -ne 'github.com' -and $redirect.Host -notlike '*.githubusercontent.com' -and $redirect.Host -notlike 'github-production-release-asset-*.s3.amazonaws.com')) {
+                        throw 'GitHub returned an untrusted release asset redirect.'
+                    }
+                    try {
+                        Invoke-WebRequest -UseBasicParsing -Uri $redirect.AbsoluteUri -OutFile $output -TimeoutSec 180
+                    } catch { throw "Could not download release asset $name." }
+                }
+            } else {
+                $url = "https://github.com/kienhaminh/rush_dino/releases/download/$($release.tag_name)/$name"
+                Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $output -TimeoutSec 180
+            }
         }
         $checksum = [IO.File]::ReadAllText((Join-Path $temporary "$asset.sha256")).Trim()
         if ($checksum -notmatch ('^([a-fA-F0-9]{64})[ \t]+\*?' + [regex]::Escape($asset) + '$')) {
@@ -50,7 +93,7 @@ function Install-RushDino {
         $staged = Join-Path $destination ('.rushdino-install-' + [guid]::NewGuid().ToString('N') + '.exe')
         Copy-Item -LiteralPath $candidate -Destination $staged
         try {
-            if ([IO.File]::Exists($binary)) { [IO.File]::Replace($staged, $binary, $null) }
+            if ([IO.File]::Exists($binary)) { [IO.File]::Replace($staged, $binary, [System.Management.Automation.Language.NullString]::Value) }
             else { [IO.File]::Move($staged, $binary) }
         } catch {
             throw "Cannot replace rushdino.exe. Run 'rushdino stop' and close other RushDino processes, then retry. Existing installation was retained. $_"

@@ -7,16 +7,19 @@ start/stop/restart contracts.
 
 ## Install a published release
 
-In PowerShell:
+The repository is private. Install GitHub CLI if needed (`winget install --id GitHub.cli -e`),
+then run `gh auth login` once with an account that can read this repository. In PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/kienhaminh/rush_dino/v0.1.3/scripts/install.ps1 | iex
+gh api "repos/kienhaminh/rush_dino/contents/scripts/install.ps1?ref=dev" -H "Accept: application/vnd.github.raw+json" | iex
 rushdino init
 rushdino start
 rushdino open
 ```
 
-The installer downloads the latest release, checks its SHA-256 sidecar and startup,
+The installer uses `GH_TOKEN`, `GITHUB_TOKEN`, or the active `gh` login for private
+release downloads. It does not persist the token. Anonymous downloads remain supported
+for public repositories. The installer downloads the latest release, checks its SHA-256 sidecar and startup,
 and installs `rushdino.exe` into `%LOCALAPPDATA%\RushDino\bin`. It adds that directory
 to the current and user PATH. A missing Windows asset fails without installing a
 Linux binary. For a custom directory or no PATH changes, download the script and
