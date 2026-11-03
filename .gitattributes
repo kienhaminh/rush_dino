@@ -1,0 +1,3 @@
+# Embedded migration checksums and Markdown examples must match on every host.
+*.sql text eol=lf
+*.md text eol=lf

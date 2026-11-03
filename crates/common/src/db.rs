@@ -10,6 +10,9 @@ use sqlx::{
 
 use crate::error::Result;
 
+#[path = "db_cleanup.rs"]
+mod cleanup;
+
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 /// Opens a SQLite connection pool with the application's connection settings.
@@ -110,11 +113,7 @@ pub async fn open_and_migrate(db_path: &Path) -> Result<SqlitePool> {
         for suffix in ["", "-wal", "-shm"] {
             let mut path = db_path.as_os_str().to_os_string();
             path.push(suffix);
-            match std::fs::remove_file(PathBuf::from(path)) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
+            cleanup::remove_database_file(&PathBuf::from(path)).await?;
         }
         tracing::warn!(
             backup = %backup.display(),

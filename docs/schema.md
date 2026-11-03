@@ -10,6 +10,8 @@ timestamp order through [`db::open_and_migrate`](../crates/common/src/db.rs).
   stays byte-for-byte as it is.
 - Start the file with a comment stating what it adds or drops and the contract it
   enforces; link the ADR when one made the decision.
+- SQL sources must retain LF line endings on every platform; `.gitattributes`
+  keeps checkout conversion from changing embedded migration checksums.
 - SQLite owns durable run, policy, approval and delivery state. FTS indexes,
   rollups and other projections are derived and must stay rebuildable.
 - A transaction that may write after it reads opens with `BEGIN IMMEDIATE`, in

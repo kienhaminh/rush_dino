@@ -43,6 +43,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: web/package.json
@@ -50,21 +52,24 @@ jobs:
         shell: powershell
         run: ./scripts/windows.ps1 -Action build
       - name: Check native target
+        id: native_check
         run: |
           cargo check --workspace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo clippy -p rushdino-cli --bin rushdino -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Exercise filesystem confinement and native startup
-        run: |
-          cargo test -p rushdino-common --lib
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test -p rushdino-security --lib
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test -p rushdino-cli --bin rushdino
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test -p rushdino-cli --test windows_native
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test native common contracts
+        if: ${{ !cancelled() && steps.native_check.outcome == 'success' }}
+        run: cargo test -p rushdino-common --lib
+      - name: Test native filesystem confinement
+        if: ${{ !cancelled() && steps.native_check.outcome == 'success' }}
+        run: cargo test -p rushdino-security --lib
+      - name: Test native CLI contracts
+        if: ${{ !cancelled() && steps.native_check.outcome == 'success' }}
+        run: cargo test -p rushdino-cli --bin rushdino
+      - name: Test native server lifecycle
+        if: ${{ !cancelled() && steps.native_check.outcome == 'success' }}
+        run: cargo test -p rushdino-cli --test windows_native
       - uses: actions/upload-artifact@v6
         if: always()
         with:
