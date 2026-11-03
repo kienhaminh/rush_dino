@@ -223,13 +223,19 @@ async fn send_message(
         .telegram
         .send_attempts
         .fetch_add(1, Ordering::SeqCst);
-    let fail = fixture
-        .telegram
-        .fail_sends_left
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
-            (left > 0).then(|| left - 1)
-        })
-        .is_ok();
+    let fail = {
+        let counter = &fixture.telegram.fail_sends_left;
+        let mut left = counter.load(Ordering::SeqCst);
+        loop {
+            let Some(next) = left.checked_sub(1) else {
+                break false;
+            };
+            match counter.compare_exchange_weak(left, next, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => break true,
+                Err(current) => left = current,
+            }
+        }
+    };
     if fail {
         return (
             StatusCode::TOO_MANY_REQUESTS,

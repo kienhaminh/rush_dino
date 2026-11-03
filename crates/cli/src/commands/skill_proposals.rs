@@ -39,10 +39,12 @@ pub async fn run(args: SkillProposalArgs) -> Result<()> {
     let client = client()?;
     match args.action {
         Action::List { scope, json } => {
-            let mut url = reqwest::Url::parse("http://localhost/api/dreams/skill-proposals")
-                .expect("valid URL");
+            let mut url = reqwest::Url::parse("http://localhost/").expect("valid URL");
             url.query_pairs_mut().append_pair("scope", &scope);
-            let path = format!("{}?{}", url.path(), url.query().unwrap_or_default());
+            let path = format!(
+                "/api/dreams/skill-proposals?{}",
+                url.query().unwrap_or_default()
+            );
             let data = client.get(&path).await?;
             if json {
                 return print_json(&data);
@@ -72,15 +74,14 @@ async fn decide(
     decision: &str,
     json: bool,
 ) -> Result<()> {
-    let mut url =
-        reqwest::Url::parse("http://localhost/api/dreams/skill-proposals/").expect("valid URL");
-    url.path_segments_mut()
-        .expect("base URL")
-        .pop_if_empty()
-        .push(id)
-        .push("decision");
+    let mut url = reqwest::Url::parse("http://localhost/").expect("valid URL");
+    url.path_segments_mut().expect("base URL").push(id);
+    let id = url.path().trim_start_matches('/');
     let data = client
-        .post(url.path(), json!({"decision": decision}))
+        .post(
+            &format!("/api/dreams/skill-proposals/{id}/decision"),
+            json!({"decision": decision}),
+        )
         .await?;
     if json {
         return print_json(&data);

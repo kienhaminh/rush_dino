@@ -189,12 +189,19 @@ async fn telegram_get_updates_json(
 
 async fn telegram_updates_response(api: &TelegramApi, offset: Option<i64>) -> impl IntoResponse {
     api.poll_attempts.fetch_add(1, Ordering::SeqCst);
-    let should_fail = api
-        .fail_polls_left
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
-            left.checked_sub(1)
-        })
-        .is_ok();
+    let should_fail = {
+        let counter = &api.fail_polls_left;
+        let mut left = counter.load(Ordering::SeqCst);
+        loop {
+            let Some(next) = left.checked_sub(1) else {
+                break false;
+            };
+            match counter.compare_exchange_weak(left, next, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => break true,
+                Err(current) => left = current,
+            }
+        }
+    };
     if should_fail {
         api.failed_polls.fetch_add(1, Ordering::SeqCst);
         return (
@@ -230,12 +237,19 @@ async fn telegram_send_message(
         api.release_send.notified().await;
     }
     let forced_failure = api.hold_all_sends.load(Ordering::SeqCst);
-    let rate_limit = api
-        .failed_sends_left
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
-            (left > 0).then(|| left - 1)
-        })
-        .is_ok();
+    let rate_limit = {
+        let counter = &api.failed_sends_left;
+        let mut left = counter.load(Ordering::SeqCst);
+        loop {
+            let Some(next) = left.checked_sub(1) else {
+                break false;
+            };
+            match counter.compare_exchange_weak(left, next, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => break true,
+                Err(current) => left = current,
+            }
+        }
+    };
     if forced_failure || rate_limit {
         api.failed_sends.fetch_add(1, Ordering::SeqCst);
         return (

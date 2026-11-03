@@ -207,16 +207,18 @@ impl RunStore {
 
     pub async fn get_run(&self, run_id: &str) -> Result<RunSnapshot> {
         #[cfg(test)]
-        if self
-            .failing_reads
-            .fetch_update(
-                std::sync::atomic::Ordering::SeqCst,
-                std::sync::atomic::Ordering::SeqCst,
-                |left| left.checked_sub(1),
-            )
-            .is_ok()
         {
-            return Err(sqlx::Error::PoolTimedOut.into());
+            use std::sync::atomic::Ordering::SeqCst;
+            let mut left = self.failing_reads.load(SeqCst);
+            while let Some(next) = left.checked_sub(1) {
+                match self
+                    .failing_reads
+                    .compare_exchange_weak(left, next, SeqCst, SeqCst)
+                {
+                    Ok(_) => return Err(sqlx::Error::PoolTimedOut.into()),
+                    Err(current) => left = current,
+                }
+            }
         }
         let row = sqlx::query(
             r#"

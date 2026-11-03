@@ -71,7 +71,12 @@ pub async fn run(args: ProjectLibraryArgs) -> Result<()> {
     let client = client()?;
     match args.action {
         ProjectLibraryAction::Documents { project, json } => {
-            let data = client.get(&endpoint(&project, "documents")).await?;
+            let data = client
+                .get(&format!(
+                    "/api/projects/{}/library/documents",
+                    encode_segment(&project)
+                ))
+                .await?;
             if json {
                 return print_json(&data);
             }
@@ -101,15 +106,20 @@ pub async fn run(args: ProjectLibraryArgs) -> Result<()> {
                 .append_pair("root", &root)
                 .append_pair("path", &path);
             let request = format!(
-                "{}?{}",
-                endpoint(&project, "documents/text"),
+                "/api/projects/{}/library/documents/text?{}",
+                encode_segment(&project),
                 url.query().unwrap_or_default()
             );
             let data = client.get(&request).await?;
             print_text(&data, json)?;
         }
         ProjectLibraryAction::Marks { project, json } => {
-            let data = client.get(&endpoint(&project, "marks")).await?;
+            let data = client
+                .get(&format!(
+                    "/api/projects/{}/library/marks",
+                    encode_segment(&project)
+                ))
+                .await?;
             if json {
                 return print_json(&data);
             }
@@ -131,7 +141,12 @@ pub async fn run(args: ProjectLibraryArgs) -> Result<()> {
             }
         }
         ProjectLibraryAction::Uploads { project, json } => {
-            let data = client.get(&endpoint(&project, "uploads")).await?;
+            let data = client
+                .get(&format!(
+                    "/api/projects/{}/library/uploads",
+                    encode_segment(&project)
+                ))
+                .await?;
             if json {
                 return print_json(&data);
             }
@@ -152,8 +167,8 @@ pub async fn run(args: ProjectLibraryArgs) -> Result<()> {
             json,
         } => {
             let path = format!(
-                "{}/{}/text",
-                endpoint(&project, "uploads"),
+                "/api/projects/{}/library/uploads/{}/text",
+                encode_segment(&project),
                 encode_segment(&name)
             );
             let data = client.get(&path).await?;
@@ -168,7 +183,7 @@ pub async fn run(args: ProjectLibraryArgs) -> Result<()> {
             let text = std::fs::read_to_string(text_file)?;
             let data = client
                 .post(
-                    &endpoint(&project, "uploads"),
+                    &format!("/api/projects/{}/library/uploads", encode_segment(&project)),
                     json!({"path": path, "text": text}),
                 )
                 .await?;
@@ -183,10 +198,6 @@ pub async fn run(args: ProjectLibraryArgs) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn endpoint(project: &str, suffix: &str) -> String {
-    format!("/api/projects/{}/library/{suffix}", encode_segment(project))
 }
 
 fn encode_segment(value: &str) -> String {
