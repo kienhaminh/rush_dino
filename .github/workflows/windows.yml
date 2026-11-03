@@ -14,10 +14,12 @@ jobs:
     strategy:
       matrix:
         shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v5
       - name: Parse Windows entrypoint
-        shell: ${{ matrix.shell }}
         run: |
           foreach ($file in @('scripts/windows.ps1', 'scripts/windows-wsl.ps1', 'scripts/install.ps1')) {
             $tokens = $null
