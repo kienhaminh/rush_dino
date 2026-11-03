@@ -53,16 +53,44 @@ function Install-RushDino {
                 $assetId = [string]$assets[0].id
                 if ($assetId -notmatch '^[1-9][0-9]*$') { throw "Release $($release.tag_name) has an invalid asset ID." }
                 $url = "https://api.github.com/repos/kienhaminh/rush_dino/releases/assets/$assetId"
-                $assetHeaders = @{ Authorization = "Bearer $token"; Accept = 'application/octet-stream' }
+                $handler = $null
+                $client = $null
+                $response = $null
+                $stream = $null
+                $file = $null
+                $location = $null
                 try {
-                    Invoke-WebRequest -UseBasicParsing -Uri $url -Headers $assetHeaders -OutFile $output -TimeoutSec 180 -MaximumRedirection 0 -ErrorAction Stop
-                } catch {
-                    $response = $_.Exception.Response
-                    if (-not $response -or [int]$response.StatusCode -notin @(301, 302, 303, 307, 308)) {
-                        throw "Could not download release asset $name. Check GitHub authentication and repository access."
+                    Add-Type -AssemblyName System.Net.Http
+                    $handler = New-Object System.Net.Http.HttpClientHandler
+                    $handler.AllowAutoRedirect = $false
+                    $client = New-Object System.Net.Http.HttpClient -ArgumentList $handler
+                    $client.Timeout = [TimeSpan]::FromSeconds(180)
+                    if (-not $client.DefaultRequestHeaders.TryAddWithoutValidation('Authorization', "Bearer $token") -or
+                        -not $client.DefaultRequestHeaders.TryAddWithoutValidation('Accept', 'application/octet-stream') -or
+                        -not $client.DefaultRequestHeaders.TryAddWithoutValidation('User-Agent', 'RushDino-Installer')) {
+                        throw 'Cannot prepare GitHub request headers.'
                     }
-                    $location = [string]$response.Headers.Location
-                    if (-not $location) { $location = [string]$response.Headers['Location'] }
+                    $response = $client.GetAsync($url).GetAwaiter().GetResult()
+                    $status = [int]$response.StatusCode
+                    if ($status -eq 200) {
+                        $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+                        $file = [IO.File]::Create($output)
+                        $stream.CopyTo($file)
+                    } elseif ($status -in @(301, 302, 303, 307, 308)) {
+                        $location = [string]$response.Headers.Location
+                    } else {
+                        throw 'GitHub did not return the release asset.'
+                    }
+                } catch {
+                    throw "Could not download release asset $name. Check GitHub authentication and repository access."
+                } finally {
+                    if ($file) { $file.Dispose() }
+                    if ($stream) { $stream.Dispose() }
+                    if ($response) { $response.Dispose() }
+                    if ($client) { $client.Dispose() }
+                    elseif ($handler) { $handler.Dispose() }
+                }
+                if ($status -ne 200) {
                     $redirect = $null
                     if (-not [Uri]::TryCreate($location, [UriKind]::Absolute, [ref]$redirect) -or $redirect.Scheme -ne 'https' -or
                         ($redirect.Host -ne 'github.com' -and $redirect.Host -notlike '*.githubusercontent.com' -and $redirect.Host -notlike 'github-production-release-asset-*.s3.amazonaws.com')) {

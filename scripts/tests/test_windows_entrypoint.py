@@ -138,11 +138,86 @@ path.write_text('printf "%s\\n%s" "$RUSHDINO_BINARY_INSTALL" "$RUSHDINO_INSTALL_
         candidate.write_text('#!/bin/sh\nexit "${TEST_NATIVE_EXIT:-0}"\n')
         candidate.chmod(0o755)
         harness.write_text('''
-class MockRedirectException : System.Exception {
-    [object]$Response
-    MockRedirectException([string]$location) : base('redirect') {
-        $this.Response = @{ StatusCode = 302; Headers = @{ Location = $location } }
+class MockAwaiter {
+    [object]$Value
+    MockAwaiter([object]$value) { $this.Value = $value }
+    [MockAwaiter]GetAwaiter() { return $this }
+    [object]GetResult() { return $this.Value }
+}
+class MockHandler {
+    [bool]$AllowAutoRedirect = $true
+    [void]Dispose() {}
+}
+class MockHeaders {
+    [string]$Authorization
+    [string]$Accept
+    [string]$UserAgent
+    [bool]TryAddWithoutValidation([string]$name, [string]$value) {
+        if ($name -eq 'Authorization') { $this.Authorization = $value }
+        if ($name -eq 'Accept') { $this.Accept = $value }
+        if ($name -eq 'User-Agent') { $this.UserAgent = $value }
+        return $true
     }
+}
+class MockContent {
+    [bool]$Checksum
+    MockContent([bool]$checksum) { $this.Checksum = $checksum }
+    [MockAwaiter]ReadAsStreamAsync() {
+        if ($this.Checksum) {
+            $hash = (Get-FileHash $env:TEST_CANDIDATE -Algorithm SHA256).Hash
+            $name = 'rushdino-windows-x86_64.exe'
+            if ($env:TEST_BAD_CHECKSUM -eq 'hash') { $hash = '0' * 64 }
+            if ($env:TEST_BAD_CHECKSUM -eq 'name') { $name = 'other.exe' }
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes("$hash  $name")
+        } else { $bytes = [IO.File]::ReadAllBytes($env:TEST_CANDIDATE) }
+        return [MockAwaiter]::new([IO.MemoryStream]::new($bytes))
+    }
+}
+class MockResponse {
+    [int]$StatusCode
+    [object]$Headers
+    [object]$Content
+    MockResponse([bool]$checksum) {
+        if ($env:TEST_REDIRECT) {
+            $hostName = if ($env:TEST_REDIRECT -eq 'untrusted') { 'evil.invalid' } else { 'release-assets.githubusercontent.com' }
+            $this.StatusCode = 302
+            $this.Headers = @{ Location = "https://$hostName/asset/$(if ($checksum) { '456' } else { '123' })?signed=temporary" }
+        } else {
+            $this.StatusCode = 200
+            $this.Content = [MockContent]::new($checksum)
+        }
+    }
+    [void]Dispose() {}
+}
+class MockHttpClient {
+    [MockHandler]$Handler
+    [MockHeaders]$DefaultRequestHeaders
+    [TimeSpan]$Timeout
+    MockHttpClient([MockHandler]$handler) {
+        $this.Handler = $handler
+        $this.DefaultRequestHeaders = [MockHeaders]::new()
+    }
+    [MockAwaiter]GetAsync([string]$url) {
+        if ($this.Handler.AllowAutoRedirect) { throw 'authenticated request must not follow redirects' }
+        if ($this.Timeout.TotalSeconds -ne 180) { throw 'asset request must retain its timeout' }
+        if ($env:TEST_ASSET_FAIL) { throw "fake asset failure containing $env:TEST_EXPECT_TOKEN" }
+        if ($this.DefaultRequestHeaders.Authorization -cne "Bearer $env:TEST_EXPECT_TOKEN" -or $this.DefaultRequestHeaders.Accept -ne 'application/octet-stream' -or $this.DefaultRequestHeaders.UserAgent -ne 'RushDino-Installer') { throw 'wrong asset authentication' }
+        if ($url -notin @('https://api.github.com/repos/kienhaminh/rush_dino/releases/assets/123', 'https://api.github.com/repos/kienhaminh/rush_dino/releases/assets/456')) { throw 'unexpected private asset URL' }
+        return [MockAwaiter]::new([MockResponse]::new($url.EndsWith('/456')))
+    }
+    [void]Dispose() {}
+}
+function New-Object {
+    param([Parameter(Position=0)][string]$TypeName, [object[]]$ArgumentList)
+    if ($TypeName -eq 'System.Net.Http.HttpClientHandler') { return [MockHandler]::new() }
+    if ($TypeName -eq 'System.Net.Http.HttpClient') { return [MockHttpClient]::new($ArgumentList[0]) }
+    throw 'unexpected New-Object call'
+}
+function Get-FileHash {
+    param([Parameter(Position=0)][string]$LiteralPath, [string]$Algorithm)
+    # The fixture executable is a shell script; Windows does not require this mode bit.
+    if ($LiteralPath -ne $env:TEST_CANDIDATE -and $LiteralPath.EndsWith('.exe')) { & chmod +x $LiteralPath }
+    Microsoft.PowerShell.Utility\\Get-FileHash -LiteralPath $LiteralPath -Algorithm $Algorithm
 }
 function Invoke-RestMethod {
     param([string]$Uri, [int]$TimeoutSec, [hashtable]$Headers, [int]$MaximumRedirection)
@@ -159,16 +234,7 @@ function Invoke-RestMethod {
 }
 function Invoke-WebRequest {
     param([switch]$UseBasicParsing, [string]$Uri, [string]$OutFile, [int]$TimeoutSec, [hashtable]$Headers, [int]$MaximumRedirection)
-    if ($env:TEST_EXPECT_TOKEN -and $Uri.StartsWith('https://api.github.com/')) {
-        if ($Headers.Authorization -cne "Bearer $env:TEST_EXPECT_TOKEN" -or $Headers.Accept -ne 'application/octet-stream') { throw 'wrong asset authentication' }
-        if ($Uri -notin @('https://api.github.com/repos/kienhaminh/rush_dino/releases/assets/123', 'https://api.github.com/repos/kienhaminh/rush_dino/releases/assets/456')) { throw 'unexpected private asset URL' }
-        if ($MaximumRedirection -ne 0) { throw 'authenticated request must not follow redirects' }
-        $isChecksum = $Uri.EndsWith('/456')
-        if ($env:TEST_REDIRECT) {
-            $hostName = if ($env:TEST_REDIRECT -eq 'untrusted') { 'evil.invalid' } else { 'release-assets.githubusercontent.com' }
-            throw [MockRedirectException]::new("https://$hostName/asset/$(if ($isChecksum) { '456' } else { '123' })?signed=temporary")
-        }
-    } elseif ($env:TEST_EXPECT_TOKEN) {
+    if ($env:TEST_EXPECT_TOKEN) {
         if ($Headers.Authorization) { throw 'token leaked to redirect' }
         if (-not $Uri.StartsWith('https://release-assets.githubusercontent.com/asset/')) { throw 'unexpected asset redirect' }
         $isChecksum = $Uri.Contains('/456?')
@@ -245,6 +311,16 @@ try {
         self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
         self.assertIn("Could not fetch the latest GitHub release", result.stdout + result.stderr)
         self.assertNotIn("sensitive-secret", result.stdout + result.stderr)
+
+    def test_asset_request_failure_is_redacted_and_preserves_binary(self):
+        target = self.root / "windows-bin/rushdino.exe"
+        target.parent.mkdir()
+        target.write_bytes(b"previous executable")
+        result = self.run_bootstrap(GH_TOKEN="asset-secret", TEST_EXPECT_TOKEN="asset-secret", TEST_ASSET_FAIL="1")
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        self.assertIn("Could not download release asset", result.stdout + result.stderr)
+        self.assertNotIn("asset-secret", result.stdout + result.stderr)
+        self.assertEqual(target.read_bytes(), b"previous executable")
 
     def test_private_release_rejects_invalid_asset_id_before_download(self):
         result = self.run_bootstrap(GH_TOKEN="do-not-leak", TEST_EXPECT_TOKEN="do-not-leak", TEST_BAD_ASSET_ID="1")
