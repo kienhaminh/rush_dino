@@ -225,7 +225,15 @@ async fn model_switch_compaction_uses_only_the_new_models_effective_history() {
         .first()
         .cloned()
         .expect("summary call");
-    let summary_prompt = support::text_of(&request["input"][0]);
+    let summary_prompt = request
+        .get("input")
+        .or_else(|| request.get("messages"))
+        .and_then(serde_json::Value::as_array)
+        .expect("summary messages")
+        .iter()
+        .map(support::text_of)
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(summary_prompt.contains("question 2: details worth preserving"));
     assert!(!summary_prompt.contains("question 0: details worth preserving"));
     assert!(!summary_prompt.contains("question 1: details worth preserving"));
