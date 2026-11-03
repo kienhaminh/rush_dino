@@ -60,13 +60,26 @@ impl Eval {
 
     /// Sends `action` to a Workflow at its current version.
     pub async fn workflow_command(&self, id: &str, action: &str) -> Value {
-        let version = self.workflow(id).await["workflowVersion"].clone();
-        self.call(
-            Method::POST,
-            &format!("/api/workflows/{id}/commands"),
-            Some(json!({"commandId": command_id(), "expectedVersion": version, "action": action})),
-        )
-        .await
+        let path = format!("/api/workflows/{id}/commands");
+        for attempt in 0..20 {
+            let version = self.workflow(id).await["workflowVersion"].clone();
+            let (status, value) = self.server.api.call(
+                Method::POST,
+                &path,
+                Some(json!({"commandId": command_id(), "expectedVersion": version, "action": action})),
+            ).await;
+            // A running node can advance the version between the read and command.
+            if status == reqwest::StatusCode::CONFLICT
+                && value["error"] == "version_conflict"
+                && attempt < 19
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+            assert!(status.is_success(), "{path} ({action}): {status} {value}");
+            return value;
+        }
+        unreachable!("the final attempt returns or fails")
     }
 
     /// The Workflow once its state is one of `states`, or its last state after `timeout`.
