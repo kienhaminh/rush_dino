@@ -11,7 +11,7 @@ The repository is private. Install GitHub CLI if needed (`winget install --id Gi
 then run `gh auth login` once with an account that can read this repository. In PowerShell:
 
 ```powershell
-gh api "repos/kienhaminh/rush_dino/contents/scripts/install.ps1?ref=dev" -H "Accept: application/vnd.github.raw+json" | iex
+gh release download v0.1.3 -R kienhaminh/rush_dino -p install.ps1 -O - | iex
 rushdino init
 rushdino start
 rushdino open

@@ -117,6 +117,10 @@ jobs:
         with:
           path: release-dist
           merge-multiple: true
+      - name: Include the Windows installer
+        run: |
+          cp scripts/install.ps1 release-dist/install.ps1
+          python3 -c 'import hashlib,pathlib; p=pathlib.Path("release-dist/install.ps1"); p.with_name("install.ps1.sha256").write_text(hashlib.sha256(p.read_bytes()).hexdigest()+"  install.ps1\n",encoding="ascii")'
       - name: Extract tag message
         id: tag_message
         run: |
