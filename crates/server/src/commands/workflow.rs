@@ -6,11 +6,12 @@ use std::{
 };
 
 use async_trait::async_trait;
+#[cfg(unix)]
+use rushdino_common::orchestration::WorkflowGraph;
 use rushdino_common::{
     commands::{CommandError, CommandStatus, ErrorCode, PROTOCOL_VERSION},
     digest::sha256_hex,
     models::DESKTOP_CONVERSATION_ID,
-    orchestration::WorkflowGraph,
     AppError, Result,
 };
 use serde_json::{json, Value};
@@ -58,6 +59,7 @@ const SCRIPT_OUTPUT_MAX: u64 = 32 * 1024;
 const SCRIPT_CALLS_MAX: u64 = 64;
 const FAILURE_DETAIL_CHARS: usize = 600;
 const TASK_ADMISSIONS: i64 = 65;
+#[cfg(unix)]
 const WORKFLOW_OUTCOME_LIMIT: usize = 32 * 1024;
 
 pub(crate) struct AgentRun;
@@ -344,6 +346,7 @@ impl CommandService {
 
     /// Context is assembled from the persisted binding; it cannot be chosen
     /// by workflow-authored source or input.
+    #[cfg(unix)]
     pub(crate) async fn workflow_script_context(
         &self,
         task_id: &str,
@@ -1209,6 +1212,7 @@ fn status_outcome(
 /// Adds only immutable, validated script outputs. Outputs remain their stored
 /// JSON text so callers see the same representation used by Workflow edges and
 /// validator evidence.
+#[cfg(unix)]
 fn insert_validated_outputs(
     rows: Vec<sqlx::sqlite::SqliteRow>,
     batch_ordinal_column: Option<&str>,

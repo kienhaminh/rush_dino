@@ -265,9 +265,9 @@ pub(crate) fn well_known_bin_dirs() -> Vec<PathBuf> {
 }
 
 fn executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.metadata()
-        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    path.metadata().is_ok_and(|meta| {
+        meta.is_file() && (cfg!(windows) || rushdino_common::platform_fs::mode(&meta) & 0o111 != 0)
+    })
 }
 
 /// `createdb -T <template> <database>`.

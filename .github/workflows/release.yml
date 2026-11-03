@@ -29,6 +29,9 @@ jobs:
           - target: aarch64-apple-darwin
             artifact: rushdino-macos-aarch64
             runner: macos-15
+          - target: x86_64-pc-windows-msvc
+            artifact: rushdino-windows-x86_64.exe
+            runner: windows-2022
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v5

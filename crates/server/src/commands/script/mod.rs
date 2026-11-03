@@ -5,17 +5,24 @@
 //! these records, not from what the script chose to return.
 pub(super) mod commands;
 
+#[cfg(unix)]
 use std::sync::Arc;
 
-use rushdino_common::commands::{CommandError, CommandResult, ErrorCode, PROTOCOL_VERSION};
+#[cfg(unix)]
+use rushdino_common::commands::ErrorCode;
+#[cfg(unix)]
+use rushdino_common::commands::PROTOCOL_VERSION;
+use rushdino_common::commands::{CommandError, CommandResult};
+#[cfg(unix)]
 use rushdino_supervisor::channel::REQUEST_MAX;
 use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
+use super::{errors, task::now};
+
+#[cfg(unix)]
 use super::{
     channel::{read_frame, write_frame, Origin},
-    errors,
-    task::now,
     CommandService,
 };
 
@@ -30,10 +37,11 @@ fn store_error(error: sqlx::Error) -> CommandError {
 }
 
 /// Serves one worker until it reports completion or its connection ends.
+#[cfg(unix)]
 pub(crate) async fn host(
     service: Arc<CommandService>,
     origin: Origin,
-    stream: tokio::net::UnixStream,
+    stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 ) -> std::io::Result<()> {
     let pool = service.tasks.shared_pool();
     let claimed = sqlx::query(
@@ -61,7 +69,7 @@ pub(crate) async fn host(
             return Ok(());
         }
     };
-    let (mut reader, mut writer) = stream.into_split();
+    let (mut reader, mut writer) = tokio::io::split(stream);
     let (replies, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<Value>();
     tokio::spawn(async move {
         while let Some(frame) = outgoing.recv().await {
@@ -116,6 +124,7 @@ pub(crate) async fn host(
     Ok(())
 }
 
+#[cfg(unix)]
 async fn start_frame(
     service: &CommandService,
     origin: &Origin,
@@ -153,6 +162,7 @@ async fn start_frame(
 
 /// Records the child, then admits it and settles the record with its
 /// receipt; the reply reaches the worker only after both.
+#[cfg(unix)]
 async fn call(
     service: &Arc<CommandService>,
     pool: &Arc<SqlitePool>,
@@ -293,6 +303,7 @@ pub(crate) async fn reconcile_calls(
     Ok(())
 }
 
+#[cfg(unix)]
 async fn complete(
     pool: &SqlitePool,
     execution_id: &str,

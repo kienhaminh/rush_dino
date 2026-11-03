@@ -9,7 +9,9 @@ use rushdino_common::commands::{
 };
 use serde_json::{json, Map, Value};
 
-use rushdino_supervisor::channel::{CHANNEL_ENV, REPLY_MAX, REQUEST_MAX};
+use rushdino_supervisor::channel::CHANNEL_ENV;
+#[cfg(unix)]
+use rushdino_supervisor::channel::{REPLY_MAX, REQUEST_MAX};
 
 use crate::{
     api_client::ApiClient,
@@ -231,11 +233,20 @@ fn local_failure(contract: Option<&CommandContract>, error: CommandError) -> Com
 
 /// Task mode: one request over the inherited task channel, which is bound
 /// to the domain's task; no credential or operator secret is read.
+#[cfg(unix)]
 fn send_in_domain(channel: i32, request: &Value) -> std::io::Result<Option<CommandResult>> {
     let mut stream = rushdino_supervisor::channel::dial(channel)?;
     rushdino_supervisor::channel::write_frame(&mut stream, request, REQUEST_MAX)?;
     let reply = rushdino_supervisor::channel::read_frame(&mut stream, REPLY_MAX)?;
     Ok(reply.and_then(|reply| serde_json::from_value(reply).ok()))
+}
+
+#[cfg(windows)]
+fn send_in_domain(_channel: i32, _request: &Value) -> std::io::Result<Option<CommandResult>> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "task IPC is unavailable on Windows",
+    ))
 }
 
 async fn send(

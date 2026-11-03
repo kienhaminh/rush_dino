@@ -12,6 +12,7 @@ pub mod jev;
 pub mod models;
 pub mod orchestration;
 pub mod panel;
+pub mod platform_fs;
 pub mod pricing;
 pub mod provider_failure;
 pub mod release_check;
@@ -24,6 +25,8 @@ pub mod templates;
 pub mod text;
 pub mod time;
 pub mod updates;
+#[cfg(windows)]
+pub(crate) mod windows_permissions;
 
 pub use config::{
     AppConfig, CredentialsConfig, ExecutionConfig, McpServerConfig, Provider,

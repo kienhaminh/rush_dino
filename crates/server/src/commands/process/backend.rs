@@ -2,7 +2,6 @@
 //! Supervisor per task, and its authenticated control channel.
 use std::{
     collections::HashMap,
-    os::fd::{AsRawFd, OwnedFd},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -10,8 +9,14 @@ use std::{
 
 use rushdino_common::config::ProcessConfig;
 use rushdino_common::digest::sha256_hex;
-use rushdino_supervisor::protocol::{self, PROTOCOL};
+#[cfg(unix)]
+use rushdino_supervisor::protocol;
+use rushdino_supervisor::protocol::PROTOCOL;
 use serde_json::{json, Value};
+#[cfg(unix)]
+use std::os::fd::{AsRawFd, OwnedFd};
+#[cfg(windows)]
+use std::os::windows::io::OwnedHandle as OwnedFd;
 
 const READY: Duration = Duration::from_secs(5);
 const CALL: Duration = Duration::from_secs(15);
@@ -322,8 +327,19 @@ impl Backend {
         let socket = supervisor.home.join("c");
         let key = supervisor.key.clone();
         tokio::task::spawn_blocking(move || {
-            let raw = fd.as_ref().map(AsRawFd::as_raw_fd);
-            protocol::request(&socket, &key, body, timeout, raw)
+            #[cfg(unix)]
+            {
+                let raw = fd.as_ref().map(AsRawFd::as_raw_fd);
+                protocol::request(&socket, &key, body, timeout, raw)
+            }
+            #[cfg(windows)]
+            {
+                let _ = (socket, key, body, timeout, fd);
+                Err::<Value, _>(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "confined process backend unavailable on Windows",
+                ))
+            }
         })
         .await
         .map_err(|e| e.to_string())?
@@ -333,12 +349,13 @@ impl Backend {
 
 /// Creates the private Supervisor home and its task key once.
 fn prepare_home(home: &Path) -> Result<Vec<u8>, String> {
+    #[cfg(unix)]
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(home)
-        .map_err(|e| e.to_string())?;
+    let mut directory = std::fs::DirBuilder::new();
+    directory.recursive(true);
+    #[cfg(unix)]
+    directory.mode(0o700);
+    directory.create(home).map_err(|e| e.to_string())?;
     let path = home.join("supervisor.key");
     if let Ok(key) = std::fs::read(&path) {
         if key.len() == 32 {
@@ -349,13 +366,11 @@ fn prepare_home(home: &Path) -> Result<Vec<u8>, String> {
         .iter()
         .flat_map(|id| *id.as_bytes())
         .collect();
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|e| e.to_string())?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(&path).map_err(|e| e.to_string())?;
     std::io::Write::write_all(&mut file, &key).map_err(|e| e.to_string())?;
     Ok(key)
 }

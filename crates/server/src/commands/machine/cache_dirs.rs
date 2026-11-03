@@ -1,11 +1,9 @@
 //! The allowlisted cache folders `machine.*` measures and empties. Walks and
 //! removals never follow symbolic links.
-use std::{
-    io,
-    os::unix::fs::MetadataExt,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{path::Path, time::Duration};
+
+#[cfg(unix)]
+use std::{io, os::unix::fs::MetadataExt, time::Instant};
 
 use rushdino_common::commands::{CommandError, ErrorCode};
 use serde_json::{json, Value};
@@ -13,10 +11,12 @@ use serde_json::{json, Value};
 pub(super) struct Target {
     pub id: &'static str,
     label: &'static str,
+    #[cfg(unix)]
     relative: &'static str,
     description: &'static str,
 }
 
+#[cfg(unix)]
 pub(super) const TARGETS: [Target; 7] = [
     Target {
         id: "user-caches",
@@ -62,15 +62,27 @@ pub(super) const TARGETS: [Target; 7] = [
     },
 ];
 
+// Cleanup targets are not yet allowlisted on Windows.
+#[cfg(windows)]
+pub(super) const TARGETS: [Target; 1] = [Target {
+    id: "npm-cache",
+    label: "Cache cleanup unavailable",
+    description: "Cache cleanup targets have not been configured for Windows.",
+}];
+
+#[cfg(unix)]
 const LARGEST: usize = 5;
+#[cfg(unix)]
 const MAX_ERRORS: usize = 5;
 pub(super) const STATUS_WALK: Duration = Duration::from_secs(10);
+#[cfg(unix)]
 const CLEANUP_WALK: Duration = Duration::from_secs(120);
 
 pub(super) fn find(id: &str) -> Option<&'static Target> {
     TARGETS.iter().find(|target| target.id == id)
 }
 
+#[cfg(unix)]
 struct Measured {
     state: &'static str,
     reason: Option<String>,
@@ -79,6 +91,7 @@ struct Measured {
     largest: Vec<(String, u64)>,
 }
 
+#[cfg(unix)]
 impl Measured {
     fn empty(state: &'static str, reason: Option<String>) -> Self {
         Self {
@@ -92,6 +105,7 @@ impl Measured {
 }
 
 /// Size and largest entries of `target` under `home`, bounded by `budget`.
+#[cfg(unix)]
 pub(super) fn status(home: &Path, target: &Target, budget: Duration) -> Value {
     let root = home.join(target.relative);
     let measured = measure(&root, Instant::now() + budget);
@@ -108,6 +122,7 @@ pub(super) fn status(home: &Path, target: &Target, budget: Duration) -> Value {
     })
 }
 
+#[cfg(unix)]
 fn measure(root: &Path, deadline: Instant) -> Measured {
     if let Err(refused) = check_root(root) {
         return refused;
@@ -135,6 +150,7 @@ fn measure(root: &Path, deadline: Instant) -> Measured {
     }
 }
 
+#[cfg(unix)]
 fn check_root(root: &Path) -> Result<(), Measured> {
     match std::fs::symlink_metadata(root) {
         Ok(meta) if meta.file_type().is_symlink() => Err(Measured::empty(
@@ -154,6 +170,7 @@ fn check_root(root: &Path) -> Result<(), Measured> {
 }
 
 /// Allocated bytes of `path` and everything below it, links counted as links.
+#[cfg(unix)]
 fn tree_size(path: &Path, deadline: Instant, timed_out: &mut bool) -> u64 {
     let mut total = 0;
     let mut pending = vec![path.to_path_buf()];
@@ -175,6 +192,7 @@ fn tree_size(path: &Path, deadline: Instant, timed_out: &mut bool) -> u64 {
     total
 }
 
+#[cfg(unix)]
 fn describe(error: &io::Error) -> String {
     if error.kind() == io::ErrorKind::PermissionDenied {
         "access denied; grant RushDino Full Disk Access in System Settings > Privacy & Security"
@@ -185,6 +203,7 @@ fn describe(error: &io::Error) -> String {
 }
 
 /// Deletes every entry inside `target`'s folder; the folder itself stays.
+#[cfg(unix)]
 pub(super) fn empty(home: &Path, target: &Target) -> Result<Value, CommandError> {
     let root = home.join(target.relative);
     let before = measure(&root, Instant::now() + CLEANUP_WALK);
@@ -228,6 +247,7 @@ pub(super) fn empty(home: &Path, target: &Target) -> Result<Value, CommandError>
     ))
 }
 
+#[cfg(unix)]
 fn emptied(
     target: &Target,
     root: &Path,
@@ -247,4 +267,41 @@ fn emptied(
             .map(|(name, error)| json!({"name": name, "message": describe(error)}))
             .collect::<Vec<_>>(),
     })
+}
+
+#[cfg(windows)]
+pub(super) fn status(_home: &Path, target: &Target, _budget: Duration) -> Value {
+    json!({"id": target.id, "label": target.label, "path": "",
+        "description": target.description, "state": "unreadable",
+        "reason": "cache cleanup is not supported on Windows", "sizeBytes": 0,
+        "entries": 0, "largest": []})
+}
+
+#[cfg(windows)]
+pub(super) fn empty(_home: &Path, _target: &Target) -> Result<Value, CommandError> {
+    Err(CommandError::new(
+        ErrorCode::ExecutionFailed,
+        "cache cleanup is not supported on Windows",
+    ))
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_reports_unavailable_without_touching_files() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("keep.txt");
+        std::fs::write(&file, b"keep").unwrap();
+        let target = &TARGETS[0];
+        let status = status(home.path(), target, Duration::from_secs(1));
+        assert_eq!(status["state"], "unreadable");
+        assert_eq!(
+            status["reason"],
+            "cache cleanup is not supported on Windows"
+        );
+        assert!(empty(home.path(), target).is_err());
+        assert_eq!(std::fs::read(file).unwrap(), b"keep");
+    }
 }

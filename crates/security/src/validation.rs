@@ -292,7 +292,16 @@ mod tests {
         std::fs::create_dir(&real).unwrap();
         std::fs::write(real.join("notes.txt"), "x").unwrap();
         let link = dir.path().join("link");
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&real, &link).unwrap();
+        #[cfg(windows)]
+        if let Err(error) = std::os::windows::fs::symlink_dir(&real, &link) {
+            if error.raw_os_error() == Some(1314) {
+                eprintln!("skipping symlink validation: Windows symlink privilege unavailable");
+                return;
+            }
+            panic!("cannot create test symlink: {error}");
+        }
 
         let allowed = validate_path(&link.join("notes.txt"), std::slice::from_ref(&link));
         assert_eq!(

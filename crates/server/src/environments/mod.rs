@@ -518,8 +518,9 @@ impl EnvironmentService {
             let log = process::log_path(&self.dir(&id), "setup");
             let hook = worktree.join(git::SETUP_HOOK);
             if hook.exists() {
-                use std::os::unix::fs::PermissionsExt;
-                if hook.metadata()?.permissions().mode() & 0o111 == 0 {
+                if !cfg!(windows)
+                    && rushdino_common::platform_fs::mode(&hook.metadata()?) & 0o111 == 0
+                {
                     return Err(AppError::Validation(format!(
                         "{} is not executable",
                         git::SETUP_HOOK

@@ -32,6 +32,10 @@ Web screens compose the shadcn design-system components in `web/src/components/u
 Those components own appearance and variants; screens own layout. The web lint
 gate enforces this boundary and semantic theme colors (ADR 0031).
 
+Windows shares the Rust runtime and web workspace, with native filesystem and
+Task Scheduler adapters. Confined process execution remains unavailable on Windows;
+WSL2 is an optional Linux runtime path (ADR 0078).
+
 ```text
 web app / macOS app / Telegram / rushdino CLI
                 |

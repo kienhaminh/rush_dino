@@ -1,6 +1,5 @@
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Component, Path, PathBuf},
 };
 
@@ -99,8 +98,8 @@ fn write(path: &Path, change: &Change, blobs: &Path) -> Result<()> {
     fs::create_dir_all(parent)?;
     let staged = parent.join(format!(".rushdino-apply-{}", uuid::Uuid::new_v4().simple()));
     match result.kind {
-        EntryKind::Symlink => std::os::unix::fs::symlink(
-            <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes),
+        EntryKind::Symlink => rushdino_common::platform_fs::symlink(
+            rushdino_common::platform_fs::path_from_bytes(&bytes)?,
             &staged,
         )?,
         EntryKind::File | EntryKind::Executable => {
@@ -108,13 +107,15 @@ fn write(path: &Path, change: &Change, blobs: &Path) -> Result<()> {
             let current = fs::symlink_metadata(path)
                 .ok()
                 .filter(|meta| meta.is_file())
-                .map_or(0o644, |meta| meta.permissions().mode() & 0o777);
+                .map_or(0o644, |meta| {
+                    rushdino_common::platform_fs::mode(&meta) & 0o777
+                });
             let mode = if result.kind == EntryKind::Executable {
                 current | 0o111
             } else {
                 current & !0o111
             };
-            fs::set_permissions(&staged, fs::Permissions::from_mode(mode))?;
+            rushdino_common::platform_fs::set_mode(&staged, mode)?;
         }
     }
     fs::rename(&staged, path).inspect_err(|_| {

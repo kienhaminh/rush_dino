@@ -58,6 +58,8 @@ fn has_teammates(agents: &Path) -> Result<bool> {
 
 pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
     fs::create_dir_all(home)?;
+    #[cfg(windows)]
+    crate::windows_permissions::secure_directory(home)?;
     for dir in [
         "documents",
         "plugins",
@@ -80,11 +82,14 @@ pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
         &home.join("config.toml"),
         default_config_template(home).as_bytes(),
     )?;
-    write_if_missing(
-        &home.join("credentials.toml"),
-        default_credentials_template().as_bytes(),
-    )?;
-    secure_if_unix(&home.join("credentials.toml"))?;
+    let credentials_path = home.join("credentials.toml");
+    #[cfg(unix)]
+    {
+        write_if_missing(&credentials_path, default_credentials_template().as_bytes())?;
+        secure_if_unix(&credentials_path)?;
+    }
+    #[cfg(windows)]
+    write_private_credentials_if_missing(&credentials_path)?;
 
     // Default workspace identity files.
 
@@ -138,6 +143,27 @@ pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn write_private_credentials_if_missing(path: &Path) -> Result<()> {
+    use std::io::Write;
+
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    crate::windows_permissions::credential_file_options(&mut options);
+    match options.open(path) {
+        Ok(mut file) => {
+            crate::windows_permissions::secure_file(&file)?;
+            file.write_all(default_credentials_template().as_bytes())?;
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            crate::windows_permissions::secure_existing_file(path)?;
+            Ok(())
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn write_if_missing(path: &Path, content: &[u8]) -> Result<()> {
     if !path.exists() {
         fs::write(path, content)?;
@@ -155,8 +181,14 @@ fn ensure_memory_file(home: &Path) -> Result<()> {
 
 fn default_config_template(home: &Path) -> String {
     templates::CONFIG_TOML
-        .replace("{home_path}", &home.display().to_string())
-        .replace("{db_path}", &home.join("data.db").display().to_string())
+        .replace(
+            "\"{home_path}\"",
+            &toml::Value::String(home.display().to_string()).to_string(),
+        )
+        .replace(
+            "\"{db_path}\"",
+            &toml::Value::String(home.join("data.db").display().to_string()).to_string(),
+        )
 }
 
 fn default_credentials_template() -> &'static str {
@@ -170,3 +202,7 @@ fn secure_if_unix(path: &Path) -> Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "init_tests.rs"]
+mod tests;

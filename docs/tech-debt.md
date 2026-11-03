@@ -330,3 +330,7 @@ Decisions in `docs/adr/` that the code does not yet follow.
 - **Interrupted installation journals require operator repair.** The managed launcher pauses rather than restoring an ambiguously activated database. After activation, automatic rollback is deliberately refused to preserve new work and external effects.
 - **Update checks do not persist conditional HTTP cache validators.** Six-hour polling, jitter and retry backoff limit requests; ETag/Last-Modified caching remains unimplemented.
 - **Native macOS app bundles and package-manager installs use their own update channels.** The managed CLI service updater does not replace these layouts. Cross-platform release execution still needs validation on each release runner.
+
+## Windows
+
+- **Native Windows runtime validation and execution parity.** Native x64 CLI/server, filesystem adapter, installer and user-login Scheduled Task are implemented. Windows CI covers filesystem/ACL contracts and foreground start/stop/restart; actual Windows execution has not been verified from the macOS development host. Scheduled Task lifecycle and installer replacement under a running executable still need Windows-host validation. Confined process/script execution, Seatbelt-dependent providers, whole-disk scanning, cache cleanup and automatic native updates remain unavailable. WSL2 retains Linux execution limitations.

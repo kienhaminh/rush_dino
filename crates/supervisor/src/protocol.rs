@@ -1,12 +1,10 @@
 //! Framed, task-keyed control messages. A frame is `{"b": <body text>,
 //! "mac": <hex>}`; the MAC covers the exact body bytes, so no JSON
 //! canonicalization is involved. Times are integers.
-use std::{
-    io::{Read, Write},
-    os::unix::net::UnixStream,
-    path::Path,
-    time::Duration,
-};
+use std::io::{Read, Write};
+
+#[cfg(unix)]
+use std::{os::unix::net::UnixStream, path::Path, time::Duration};
 
 use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
@@ -98,6 +96,7 @@ pub fn send(stream: &mut impl Write, frame: &Value) -> std::io::Result<()> {
 
 /// One sealed request and its verified reply. `fd`, if any, follows the
 /// frame on the same connection.
+#[cfg(unix)]
 pub fn request(
     socket: &Path,
     key: &[u8],

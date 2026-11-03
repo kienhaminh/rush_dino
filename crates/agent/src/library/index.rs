@@ -1,6 +1,5 @@
 use std::{
     collections::{HashMap, HashSet},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -83,7 +82,7 @@ fn list(root: &Path, uploads: Option<&Path>) -> Vec<Stamp> {
         files.push(Stamp {
             path: path.to_path_buf(),
             size: meta.len() as i64,
-            mtime_ns: meta.mtime() * 1_000_000_000 + meta.mtime_nsec(),
+            mtime_ns: rushdino_common::platform_fs::modified_ns(&meta),
         });
     }
     files
@@ -106,7 +105,7 @@ fn list_markdown(root: &Root, max_documents: usize, max_bytes: u64) -> Vec<Stamp
             Some(Stamp {
                 path,
                 size: meta.len() as i64,
-                mtime_ns: meta.mtime() * 1_000_000_000 + meta.mtime_nsec(),
+                mtime_ns: rushdino_common::platform_fs::modified_ns(&meta),
             })
         })
         .collect()

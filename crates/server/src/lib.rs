@@ -207,6 +207,11 @@ pub async fn run_server(api_secret: Option<String>) -> Result<()> {
         }
         None => api.await,
     };
+    #[cfg(windows)]
+    if std::env::var_os("RUSHDINO_NATIVE_SERVICE").is_some() {
+        let marker = init::default_home_dir().join("service/stop-request");
+        let _ = tokio::fs::remove_file(marker).await;
+    }
     state.environments.stop_all().await;
     state.runtime.background_processes().shutdown().await;
     served.map_err(|e| AppError::Agent(format!("server error: {e}")))
@@ -239,7 +244,20 @@ async fn shutdown_signal() {
         }
     };
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    let terminate = async {
+        if std::env::var_os("RUSHDINO_NATIVE_SERVICE").is_none() {
+            return std::future::pending::<()>().await;
+        }
+        let marker = rushdino_common::init::default_home_dir().join("service/stop-request");
+        loop {
+            if marker.is_file() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    };
+    #[cfg(not(any(unix, windows)))]
     let terminate = std::future::pending::<()>();
 
     tokio::select! {

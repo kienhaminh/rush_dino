@@ -3,27 +3,40 @@
 //! same admission as HTTP and the agent tool, re-binding the task on each
 //! call so revocation and grant changes apply. A script worker's first
 //! connection instead becomes its host bridge.
-use std::{
-    os::{fd::OwnedFd, unix::net::UnixStream},
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc, Weak,
-    },
+use std::sync::Weak;
+#[cfg(unix)]
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
 };
 
+#[cfg(windows)]
+use std::os::windows::io::OwnedHandle as OwnedFd;
+#[cfg(unix)]
+use std::os::{fd::OwnedFd, unix::net::UnixStream};
+
+#[cfg(unix)]
 use rushdino_common::commands::{CommandError, CommandResult, ErrorCode};
+#[cfg(unix)]
 use rushdino_supervisor::channel::{self, REPLY_MAX, REQUEST_MAX};
+#[cfg(unix)]
 use serde_json::{json, Value};
+#[cfg(unix)]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::{Caller, CommandService};
+#[cfg(unix)]
+use super::Caller;
+use super::CommandService;
 
 /// Commands a domain can never start: executions nest only through the
 /// reasoning agent in version 1.
+#[cfg(unix)]
 const NESTED: [&str; 3] = ["exec.script", "exec.task", "execution.verify"];
 /// Connections one domain may hold open; further dials are closed at once.
+#[cfg(unix)]
 const CONNECTIONS_MAX: usize = 8;
 /// How long a new connection may take to send its request.
+#[cfg(unix)]
 const FIRST_FRAME: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Clone)]
@@ -35,6 +48,7 @@ pub(crate) struct Origin {
 
 /// Opens a channel for one domain and serves it until every holder of the
 /// returned domain end has closed it.
+#[cfg(unix)]
 pub(crate) fn open(host: Option<Weak<CommandService>>, origin: Origin) -> std::io::Result<OwnedFd> {
     let (server_end, domain_end) = UnixStream::pair()?;
     let runtime = tokio::runtime::Handle::current();
@@ -59,6 +73,7 @@ pub(crate) fn open(host: Option<Weak<CommandService>>, origin: Origin) -> std::i
     Ok(OwnedFd::from(domain_end))
 }
 
+#[cfg(unix)]
 async fn serve(
     host: Option<Weak<CommandService>>,
     origin: Origin,
@@ -93,6 +108,7 @@ async fn serve(
     .await
 }
 
+#[cfg(unix)]
 fn unavailable(request: &Value) -> Value {
     serde_json::to_value(CommandResult::failed(
         request["commandId"].as_str().map(str::to_owned),
@@ -106,6 +122,19 @@ fn unavailable(request: &Value) -> Value {
     .unwrap_or_default()
 }
 
+#[cfg(windows)]
+pub(crate) fn open(
+    _host: Option<Weak<CommandService>>,
+    _origin: Origin,
+) -> std::io::Result<OwnedFd> {
+    let _ = (_origin.task_id, _origin.execution_id, _origin.script);
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "confined task IPC is unavailable on Windows",
+    ))
+}
+
+#[cfg(unix)]
 impl CommandService {
     /// Admits one request from inside a domain of `task_id`.
     pub(crate) async fn invoke_in_domain(&self, task_id: &str, request: Value) -> CommandResult {
@@ -136,6 +165,7 @@ impl CommandService {
     }
 }
 
+#[cfg(unix)]
 pub(crate) async fn read_frame(
     stream: &mut (impl AsyncReadExt + Unpin),
     max: usize,
@@ -159,6 +189,7 @@ pub(crate) async fn read_frame(
         .ok_or_else(|| std::io::Error::other("malformed frame"))
 }
 
+#[cfg(unix)]
 pub(crate) async fn write_frame(
     stream: &mut (impl AsyncWriteExt + Unpin),
     frame: &Value,

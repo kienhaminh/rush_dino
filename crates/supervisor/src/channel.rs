@@ -2,24 +2,25 @@
 //! credential: the server end is bound to the domain's task. A client
 //! dials by writing one byte and receives a private connection descriptor;
 //! each connection carries length-prefixed JSON frames.
-use std::{
-    io::{self, Read, Write},
-    os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
-        unix::net::UnixStream,
-    },
-};
+use std::io::{self, Read, Write};
 
 use serde_json::Value;
+#[cfg(unix)]
+use std::os::{
+    fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+    unix::net::UnixStream,
+};
 
-pub const CHANNEL_FD: RawFd = 3;
+pub const CHANNEL_FD: i32 = 3;
 /// Set in process domains so the task-mode CLI knows its channel.
 pub const CHANNEL_ENV: &str = "RUSHDINO_TASK_CHANNEL";
 pub const REQUEST_MAX: usize = 256 * 1024;
 pub const REPLY_MAX: usize = 8 * 1024 * 1024;
+#[cfg(unix)]
 const DIAL: u8 = b'd';
 
 /// Sends `fd` with one data byte.
+#[cfg(unix)]
 pub fn send_fd(socket: &impl AsRawFd, fd: RawFd) -> io::Result<()> {
     let mut byte = [DIAL];
     let mut iov = libc::iovec {
@@ -56,6 +57,7 @@ pub fn send_fd(socket: &impl AsRawFd, fd: RawFd) -> io::Result<()> {
 
 /// Receives one byte and the descriptor sent with it; `None` at EOF. The
 /// descriptor is close-on-exec.
+#[cfg(unix)]
 pub fn recv_fd(socket: &impl AsRawFd) -> io::Result<Option<OwnedFd>> {
     let mut byte = [0u8];
     let mut iov = libc::iovec {
@@ -98,6 +100,7 @@ pub fn recv_fd(socket: &impl AsRawFd) -> io::Result<Option<OwnedFd>> {
 }
 
 /// A private connection over the inherited channel.
+#[cfg(unix)]
 pub fn dial(channel: RawFd) -> io::Result<UnixStream> {
     // SAFETY: borrows the inherited descriptor without taking ownership.
     let socket = std::mem::ManuallyDrop::new(unsafe { UnixStream::from_raw_fd(channel) });
@@ -109,6 +112,7 @@ pub fn dial(channel: RawFd) -> io::Result<UnixStream> {
 /// Answers one dial on the server end with a fresh connection; `None` once
 /// every holder of the domain end has closed it. Returns our end and the
 /// sent end, which the caller keeps until the dialer has used its copy.
+#[cfg(unix)]
 pub fn accept(server_end: &UnixStream) -> io::Result<Option<(UnixStream, UnixStream)>> {
     let mut byte = [0u8];
     loop {

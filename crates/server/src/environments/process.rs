@@ -12,6 +12,7 @@ use tokio::{process::Child, process::Command};
 use rushdino_agent::seatbelt;
 use rushdino_common::{init, AppError, Result};
 
+#[cfg(unix)]
 const STOP_GRACE: Duration = Duration::from_secs(2);
 
 #[cfg(test)]
@@ -26,6 +27,11 @@ pub(crate) struct Launch<'a> {
 }
 
 fn command(launch: &Launch<'_>) -> Result<Command> {
+    if cfg!(windows) {
+        return Err(AppError::Validation(
+            "environment setup needs a confined process backend, unavailable on Windows".into(),
+        ));
+    }
     let shell = Path::new("/bin/sh");
     let mut command = if seatbelt::available() {
         let fence =
@@ -50,8 +56,9 @@ fn command(launch: &Launch<'_>) -> Result<Command> {
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log))
-        .process_group(0)
         .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
     Ok(command)
 }
 
@@ -85,6 +92,7 @@ pub(crate) async fn run_to_end(launch: Launch<'_>, timeout: Duration) -> Result<
 }
 
 /// SIGTERM to the group, then SIGKILL after a grace period.
+#[cfg(unix)]
 async fn stop_group(pgid: u32, child: &mut Child) {
     let Ok(group) = i32::try_from(pgid) else {
         return;
@@ -103,6 +111,12 @@ async fn stop_group(pgid: u32, child: &mut Child) {
         // SAFETY: as above.
         unsafe { libc::killpg(group, libc::SIGKILL) };
     }
+}
+
+#[cfg(windows)]
+async fn stop_group(_pgid: u32, child: &mut Child) {
+    let _ = child.kill().await;
+    let _ = child.wait().await;
 }
 
 /// A free loopback port; another process may still take it before the service binds.

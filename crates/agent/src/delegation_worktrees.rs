@@ -7,11 +7,6 @@ use std::{
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{symlink, PermissionsExt},
-        io::AsRawFd,
-    },
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
@@ -113,17 +108,13 @@ impl Lock {
             .create(true)
             .truncate(false)
             .open(common.join("rushdino-delegation.lock"))?;
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        file.lock()?;
         Ok(Self(file))
     }
 }
 impl Drop for Lock {
     fn drop(&mut self) {
-        unsafe {
-            libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
-        }
+        let _ = self.0.unlock();
     }
 }
 fn exclude_worktrees(common: &Path) -> Result<()> {
@@ -160,14 +151,13 @@ fn assignment_lease(common: &Path, name: &str) -> Result<Arc<File>> {
         .create(true)
         .truncate(false)
         .open(dir.join(name))?;
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        let e = std::io::Error::last_os_error();
-        if e.kind() == std::io::ErrorKind::WouldBlock {
-            return Err(AppError::Conflict(
-                "worktree is held by an active assignment".into(),
-            ));
-        }
-        return Err(e.into());
+    if let Err(error) = file.try_lock() {
+        return Err(match error {
+            std::fs::TryLockError::WouldBlock => {
+                AppError::Conflict("worktree is held by an active assignment".into())
+            }
+            std::fs::TryLockError::Error(error) => error.into(),
+        });
     }
     Ok(Arc::new(file))
 }
@@ -176,8 +166,8 @@ fn worktrees(repo: &Path) -> Result<Vec<PathBuf>> {
     Ok(data
         .split(|b| *b == 0)
         .filter_map(|field| field.strip_prefix(b"worktree "))
-        .map(|p| PathBuf::from(OsStr::from_bytes(p)))
-        .collect())
+        .map(rushdino_common::platform_fs::path_from_bytes)
+        .collect::<std::io::Result<Vec<_>>>()?)
 }
 fn files(repo: &Path, exclude_ignored: bool) -> Result<Vec<PathBuf>> {
     let mut args = vec!["ls-files", "--cached", "--others", "-z"];
@@ -188,8 +178,8 @@ fn files(repo: &Path, exclude_ignored: bool) -> Result<Vec<PathBuf>> {
     Ok(output
         .split(|b| *b == 0)
         .filter(|p| !p.is_empty())
-        .map(|p| PathBuf::from(OsStr::from_bytes(p)))
-        .collect())
+        .map(rushdino_common::platform_fs::path_from_bytes)
+        .collect::<std::io::Result<Vec<_>>>()?)
 }
 fn safe_path(root: &Path, path: &Path) -> Result<()> {
     let mut parent = root.to_path_buf();
@@ -237,11 +227,11 @@ fn manifest(root: &Path) -> Result<BTreeMap<PathBuf, String>> {
         if meta.file_type().is_symlink() {
             kind = "link";
             hash.update(b"link");
-            hash.update(fs::read_link(full)?.as_os_str().as_bytes());
+            hash.update(fs::read_link(full)?.as_os_str().as_encoded_bytes());
         } else if meta.is_file() {
             kind = "file";
             hash.update(b"file");
-            hash.update((meta.permissions().mode() & 0o111).to_le_bytes());
+            hash.update((rushdino_common::platform_fs::mode(&meta) & 0o111).to_le_bytes());
             let mut file = File::open(full)?;
             let mut buffer = [0u8; 65536];
             loop {
@@ -289,7 +279,8 @@ pub fn eligible(repo: &Path) -> Result<bool> {
         Ok(root) => root,
         Err(_) => return Ok(false),
     };
-    let root = PathBuf::from(OsStr::from_bytes(root.strip_suffix(b"\n").unwrap_or(&root)));
+    let root =
+        rushdino_common::platform_fs::path_from_bytes(root.strip_suffix(b"\n").unwrap_or(&root))?;
     Ok(fs::canonicalize(root)? == canonical)
 }
 
@@ -398,7 +389,9 @@ pub fn create(
         .chain(staged.split(|b| *b == 0))
         .chain(untracked.split(|b| *b == 0))
         .filter(|p| !p.is_empty())
-        .map(|p| PathBuf::from(OsStr::from_bytes(p)))
+        .map(rushdino_common::platform_fs::path_from_bytes)
+        .collect::<std::io::Result<Vec<_>>>()?
+        .into_iter()
         .filter(|p| !p.starts_with(".rushdino/worktrees"))
         .collect();
     let mut record = Record {
@@ -451,7 +444,8 @@ pub fn create(
             }
         }
         for bytes in untracked.split(|b| *b == 0).filter(|p| !p.is_empty()) {
-            let relative = Path::new(OsStr::from_bytes(bytes));
+            let relative_path = rushdino_common::platform_fs::path_from_bytes(bytes)?;
+            let relative = relative_path.as_path();
             if relative.starts_with(".rushdino/worktrees") {
                 continue;
             }
@@ -470,7 +464,7 @@ pub fn create(
             }
             let meta = fs::symlink_metadata(&src)?;
             if meta.file_type().is_symlink() {
-                symlink(fs::read_link(src)?, dst)?;
+                rushdino_common::platform_fs::symlink(fs::read_link(src)?, dst)?;
             } else if meta.is_file() {
                 fs::copy(src, dst)?;
             } else {

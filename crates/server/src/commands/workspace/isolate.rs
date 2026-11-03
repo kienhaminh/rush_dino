@@ -3,7 +3,6 @@
 //! carries no Git metadata; the source checkout is only read.
 use std::{
     io::Write,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
@@ -12,6 +11,8 @@ use rushdino_common::commands::{CommandError, ErrorCode};
 use rushdino_security::workspace_fs::{digest, WorkspaceRoot};
 use serde::Deserialize;
 use serde_json::{json, Value};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
 use super::{
     commands::selections,
@@ -174,23 +175,25 @@ fn io_error(error: std::io::Error) -> CommandError {
     )
 }
 
+fn create_directory(path: &Path, recursive: bool, _mode: u32) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(recursive);
+    #[cfg(unix)]
+    builder.mode(_mode);
+    builder.create(path)
+}
+
 fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<(), CommandError> {
     if let Some(parent) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o755)
-            .create(parent)
-            .map_err(io_error)?;
+        create_directory(parent, true, 0o755).map_err(io_error)?;
     }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(path)
-        .map_err(io_error)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(mode);
+    let mut file = options.open(path).map_err(io_error)?;
     file.write_all(bytes).map_err(io_error)?;
-    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode))
-        .map_err(io_error)
+    rushdino_common::platform_fs::set_mode(path, mode).map_err(io_error)
 }
 
 /// Copies every planned entry, verifying worktree bytes against the scan.
@@ -335,23 +338,13 @@ impl CommandHandler for Isolate {
                     tracing::error!(%error, "isolation intent was not recorded");
                     CommandError::new(ErrorCode::ExecutionFailed, "the isolation was not recorded")
                 })?;
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(&workspaces_dir)
-                .map_err(io_error)?;
-            std::fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&build_dir)
-                .map_err(io_error)?;
+            create_directory(&workspaces_dir, true, 0o700).map_err(io_error)?;
+            create_directory(&build_dir, false, 0o700).map_err(io_error)?;
             let cleanup = Cleanup(Some(build_dir.clone()));
             let tree = build_dir.join("tree");
             let store = build_dir.join("base");
             for dir in [&tree, &store] {
-                std::fs::DirBuilder::new()
-                    .mode(0o755)
-                    .create(dir)
-                    .map_err(io_error)?;
+                create_directory(dir, false, 0o755).map_err(io_error)?;
             }
             let manifest = materialize(&open, &repo, &plan, &tree, &store)?;
             let tree = tree.canonicalize().map_err(io_error)?;

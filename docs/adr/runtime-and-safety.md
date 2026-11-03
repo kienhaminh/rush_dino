@@ -265,3 +265,35 @@ whether rollback is safe.
 Why: background downloads should not stop an agent turn, and executable rollback
 alone does not undo a database migration. Native service ownership must survive
 the backend's termination on both supported operating systems.
+
+## Native Windows runtime with explicit execution limits (ADR 0078)
+
+Windows x64 uses the shared Rust CLI/server and embedded web workspace. The
+PowerShell installer verifies the exact release asset checksum and CLI startup
+before atomically replacing the executable in the user's local application data.
+Source builds use Rust MSVC and Bun. Installation does not start services.
+
+The native filesystem adapter pins directory handles against writes and renames,
+rejects reparse points and Windows path aliases, and preserves file identity and
+stale-write checks. Runtime home and credential files receive a protected DACL
+for the current user; credential permissions are applied before writing secrets.
+
+Service control uses a per-home Scheduled Task under the current interactive user,
+started at login. Stop requests use a private-home marker and wait for graceful
+server shutdown. This is not a machine service that starts before login. Native
+Windows updates are manual; the macOS/Linux automatic installation protocol is
+not enabled on Windows.
+
+Confined process/script execution, descriptor transport, and Seatbelt-dependent
+provider backends remain unavailable on Windows. They fail explicitly rather than
+launching without confinement. Whole-disk scanning and cache cleanup also remain
+unavailable; native host metrics use Windows system information.
+
+WSL2 remains available through `scripts/windows-wsl.ps1`, with Linux owning its
+binaries, data, services and execution limitations. It requires an existing WSL2
+distribution and Linux checkout and does not alter Windows features.
+
+Why: native installation and the shared workspace can ship independently of a
+Windows process confinement backend, while retaining the filesystem and execution
+contracts. Windows CI validates the native filesystem and startup lifecycle;
+cross-compilation alone does not establish runtime support.

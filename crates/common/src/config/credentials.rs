@@ -124,6 +124,10 @@ impl CredentialsConfig {
     /// Writes a fresh random API secret to the credentials file at `path` unless it already holds
     /// one, and returns the file's secret. The file stays owner-only; the secret is never logged.
     pub fn ensure_api_secret_at(path: &Path) -> Result<String> {
+        #[cfg(windows)]
+        if path.exists() {
+            crate::windows_permissions::secure_existing_file(path)?;
+        }
         let mut credentials = Self::load_from_path(path)?;
         if let Some(secret) = credentials.api_secret() {
             return Ok(secret.to_owned());
@@ -138,6 +142,15 @@ impl CredentialsConfig {
     pub fn save_to_path(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
+            #[cfg(windows)]
+            crate::windows_permissions::secure_directory(parent)?;
+        }
+
+        #[cfg(windows)]
+        match fs::symlink_metadata(path) {
+            Ok(_) => crate::windows_permissions::secure_existing_file(path)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
         }
 
         let serialized = toml::to_string(self).map_err(|e| {
@@ -148,7 +161,11 @@ impl CredentialsConfig {
         // replacement must be owner-only from creation or secrets become
         // readable by other local users.
         let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
+        options.write(true).create(true);
+        #[cfg(unix)]
+        options.truncate(true);
+        #[cfg(windows)]
+        crate::windows_permissions::credential_file_options(&mut options);
         #[cfg(unix)]
         {
             use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -158,8 +175,17 @@ impl CredentialsConfig {
                 fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))?;
             }
         }
-        std::io::Write::write_all(&mut options.open(&tmp_path)?, serialized.as_bytes())?;
+        let mut file = options.open(&tmp_path)?;
+        #[cfg(windows)]
+        {
+            crate::windows_permissions::secure_file(&file)?;
+            file.set_len(0)?;
+        }
+        std::io::Write::write_all(&mut file, serialized.as_bytes())?;
+        drop(file);
         fs::rename(tmp_path, path)?;
+        #[cfg(windows)]
+        crate::windows_permissions::secure_existing_file(path)?;
         Ok(())
     }
 }

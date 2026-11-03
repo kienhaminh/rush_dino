@@ -47,6 +47,14 @@ Native modes remain available through `--macos`, for example
 `./scripts/build-and-run.sh --macos smoke`. The native implementation lives in
 `scripts/build-macos.sh`. Or open `macos/RushDino.xcodeproj` in Xcode.
 
+## Windows
+
+Native Windows x64 builds use `rushdino.exe` with an embedded web workspace.
+See the [Windows guide](docs/windows/README.md) for installation, source builds,
+Task Scheduler startup, and current feature limits. `scripts/install.ps1` installs
+the native release; `scripts/windows.ps1 -Action build` builds it from source.
+WSL2 remains optional through `scripts/windows-wsl.ps1`.
+
 ## Run the server headless
 
 Pre-built CLI: Linux x86_64 with glibc 2.39+ (for example, Ubuntu 24.04+). Linux ARM64, including Raspberry Pi, is not yet validated. Native supervised process/script execution currently requires the macOS confinement backend; Linux does not have full execution parity.

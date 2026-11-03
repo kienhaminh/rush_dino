@@ -1,6 +1,8 @@
 //! Host figures for `machine.status`: load, memory, disk and top processes.
 //! Every probe degrades to `null` or an empty list instead of failing.
-use std::{path::Path, process::Command};
+use std::path::Path;
+#[cfg(unix)]
+use std::process::Command;
 
 use serde_json::{json, Value};
 
@@ -15,11 +17,17 @@ pub(super) fn host() -> Value {
     })
 }
 
+#[cfg(unix)]
 fn load_average() -> Option<[f64; 3]> {
     let mut load = [0.0f64; 3];
     // SAFETY: `load` has room for the three samples requested.
     let filled = unsafe { libc::getloadavg(load.as_mut_ptr(), 3) };
     (filled == 3).then_some(load)
+}
+
+#[cfg(windows)]
+fn load_average() -> Option<[f64; 3]> {
+    None
 }
 
 pub(super) fn disk(path: &Path) -> Value {
@@ -66,6 +74,7 @@ impl Process {
     }
 }
 
+#[cfg(unix)]
 fn list_processes() -> Vec<Process> {
     let Some(out) = run("ps", &["-A", "-o", "pid=,pcpu=,rss=,comm="]) else {
         return Vec::new();
@@ -73,6 +82,7 @@ fn list_processes() -> Vec<Process> {
     out.lines().filter_map(parse_process).collect()
 }
 
+#[cfg(unix)]
 fn parse_process(line: &str) -> Option<Process> {
     let mut fields = line.split_whitespace();
     let pid = fields.next()?.parse().ok()?;
@@ -88,12 +98,60 @@ fn parse_process(line: &str) -> Option<Process> {
     })
 }
 
+#[cfg(unix)]
 fn run(program: &str, args: &[&str]) -> Option<String> {
     let output = Command::new(program).args(args).output().ok()?;
     output
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[cfg(windows)]
+fn list_processes() -> Vec<Process> {
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    system
+        .processes()
+        .iter()
+        .map(|(pid, process)| Process {
+            pid: u64::from(pid.as_u32()),
+            name: process.name().to_string_lossy().into_owned(),
+            cpu: f64::from(process.cpu_usage()),
+            memory: process.memory(),
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+pub(super) fn disk_bytes(path: &Path) -> Option<(u64, u64)> {
+    let path = path
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    disks
+        .list()
+        .iter()
+        .filter_map(|disk| {
+            let mount = disk
+                .mount_point()
+                .to_string_lossy()
+                .replace('/', "\\")
+                .to_ascii_lowercase();
+            let mount = mount.strip_prefix(r"\\?\").unwrap_or(&mount);
+            let prefix = mount.trim_end_matches('\\');
+            (path == prefix
+                || path
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('\\')))
+            .then_some((prefix.len(), disk.total_space(), disk.available_space()))
+        })
+        .max_by_key(|entry| entry.0)
+        .map(|(_, total, available)| (total, available))
 }
 
 #[cfg(target_os = "macos")]
@@ -108,7 +166,7 @@ pub(super) fn disk_bytes(path: &Path) -> Option<(u64, u64)> {
     Some((stat.f_blocks * block, stat.f_bavail * block))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[allow(clippy::unnecessary_cast)]
 pub(super) fn disk_bytes(path: &Path) -> Option<(u64, u64)> {
     let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
@@ -164,7 +222,7 @@ fn memory_bytes() -> Option<(u64, u64)> {
     Some((total, used * page))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn memory_bytes() -> Option<(u64, u64)> {
     let info = std::fs::read_to_string("/proc/meminfo").ok()?;
     let kib = |label: &str| -> Option<u64> {
@@ -190,9 +248,22 @@ fn uptime_secs() -> Option<u64> {
     now.checked_sub(u64::try_from(boot.tv_sec).ok()?)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn uptime_secs() -> Option<u64> {
     let uptime = std::fs::read_to_string("/proc/uptime").ok()?;
     let secs: f64 = uptime.split_whitespace().next()?.parse().ok()?;
     Some(secs as u64)
+}
+
+#[cfg(windows)]
+fn memory_bytes() -> Option<(u64, u64)> {
+    let mut system = sysinfo::System::new();
+    system.refresh_memory();
+    let total = system.total_memory();
+    (total != 0).then_some((total, system.used_memory()))
+}
+
+#[cfg(windows)]
+fn uptime_secs() -> Option<u64> {
+    Some(sysinfo::System::uptime())
 }

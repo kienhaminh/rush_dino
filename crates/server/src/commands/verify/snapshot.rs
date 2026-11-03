@@ -102,7 +102,6 @@ fn materialize(
     outputs: &[String],
     copy: &Path,
 ) -> Result<(), CommandError> {
-    use std::os::unix::fs::PermissionsExt;
     let io = |error: std::io::Error| {
         CommandError::new(
             ErrorCode::ExecutionFailed,
@@ -127,7 +126,7 @@ fn materialize(
         }
         std::fs::write(&target, &read.bytes).map_err(io)?;
         let mode = if entry["mode"] == "755" { 0o755 } else { 0o644 };
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode)).map_err(io)?;
+        rushdino_common::platform_fs::set_mode(&target, mode).map_err(io)?;
     }
     for output in outputs {
         std::fs::create_dir_all(copy.join(output)).map_err(io)?;

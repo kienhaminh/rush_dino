@@ -172,4 +172,5 @@ impl From<AppError> for PilotApiError {
     }
 }
 
+#[cfg(unix)]
 pub(crate) use workflow_store::graph::validator_passed;

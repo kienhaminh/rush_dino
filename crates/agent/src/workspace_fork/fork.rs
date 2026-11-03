@@ -157,7 +157,7 @@ fn git_worktree(source: &Path, copy: &Path) -> Result<()> {
                 fs::remove_file(&to)?;
             }
             if fs::symlink_metadata(&from)?.file_type().is_symlink() {
-                std::os::unix::fs::symlink(fs::read_link(&from)?, &to)?;
+                rushdino_common::platform_fs::symlink(fs::read_link(&from)?, &to)?;
             } else {
                 fs::copy(&from, &to)?;
             }

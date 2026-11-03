@@ -49,7 +49,7 @@ oxc_parser = "=0.126.0"
 oxc_semantic = "=0.126.0"
 oxc_span = "=0.126.0"
 sqlx.workspace = true
-sysinfo = { version = "0.38.2", default-features = false, features = ["system"] }
+sysinfo = { version = "0.38.2", default-features = false, features = ["system", "disk"] }
 tokio.workspace = true
 tower-http.workspace = true
 hyper-util.workspace = true

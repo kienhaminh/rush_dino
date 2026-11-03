@@ -2,7 +2,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::Read,
-    os::unix::fs::{MetadataExt, PermissionsExt},
     path::Path,
     process::Command,
 };
@@ -159,7 +158,13 @@ pub(super) fn relative(root: &Path, path: &Path) -> Result<String> {
         AppError::Agent(format!("{} is outside {}", path.display(), root.display()))
     })?;
     rel.to_str()
-        .map(str::to_owned)
+        .map(|path| {
+            if cfg!(windows) {
+                path.replace('\\', "/")
+            } else {
+                path.to_owned()
+            }
+        })
         .ok_or_else(|| unsupported(format!("{} is not valid UTF-8", rel.display())))
 }
 
@@ -256,7 +261,7 @@ pub(super) fn entry(path: &Path) -> Result<Option<Entry>> {
         hasher.update(&buffer[..read]);
     }
     Ok(Some(Entry {
-        kind: if meta.permissions().mode() & 0o111 != 0 {
+        kind: if rushdino_common::platform_fs::mode(&meta) & 0o111 != 0 {
             EntryKind::Executable
         } else {
             EntryKind::File
@@ -270,8 +275,8 @@ pub(super) fn stamp(path: &Path) -> Result<Option<Stamp>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => Ok(Some(Stamp {
             size: meta.len(),
-            mtime: meta.mtime(),
-            mtime_nsec: meta.mtime_nsec(),
+            mtime: rushdino_common::platform_fs::modified_ns(&meta) / 1_000_000_000,
+            mtime_nsec: rushdino_common::platform_fs::modified_ns(&meta) % 1_000_000_000,
         })),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),

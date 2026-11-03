@@ -701,12 +701,15 @@ fn scratch_root() -> PathBuf {
 
 /// Per-domain HOME and TMPDIR, outside the runtime home and the workspace.
 fn scratch_dir(domain: &str) -> Result<PathBuf, String> {
+    #[cfg(unix)]
     use std::os::unix::fs::DirBuilderExt;
     let dir = scratch_root().join(domain);
     for sub in ["home", "tmp"] {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        builder.mode(0o700);
+        builder
             .create(dir.join(sub))
             .map_err(|e| format!("scratch: {e}"))?;
     }

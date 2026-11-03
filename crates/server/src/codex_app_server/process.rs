@@ -1,6 +1,5 @@
 use std::{
     fs,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -10,6 +9,8 @@ use rushdino_common::{AppError, Result};
 use rushdino_security::confinement::{
     compile_with, sandbox_command, Allowances, DomainGrant, Network, SANDBOX_EXEC,
 };
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use tokio::{
     io::AsyncReadExt,
     process::{Child, ChildStdin, ChildStdout, Command},
@@ -37,6 +38,9 @@ pub(crate) struct AppServer {
 /// Starts `binary app-server --stdio` under Seatbelt with an isolated home and config.
 pub(crate) async fn launch(binary: &Path, launch: &Launch) -> Result<AppServer> {
     let unavailable = launch.unavailable;
+    if cfg!(windows) {
+        return Err(unavailable());
+    }
     if !Path::new(SANDBOX_EXEC).is_file() {
         return Err(unavailable());
     }
@@ -59,10 +63,11 @@ pub(crate) async fn launch(binary: &Path, launch: &Launch) -> Result<AppServer> 
     for path in [&home, &codex_home, &tmp] {
         fs::create_dir(path).map_err(|_| unavailable())?;
     }
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    options
         .open(codex_home.join("config.toml"))
         .and_then(|mut file| {
             std::io::Write::write_all(&mut file, isolated_config(launch.features).as_bytes())
@@ -119,10 +124,11 @@ pub(crate) async fn launch(binary: &Path, launch: &Launch) -> Result<AppServer> 
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0);
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = command.spawn().map_err(|_| unavailable())?;
-    let group = ProcessGroup(child.id().map(|pid| pid as libc::pid_t));
+    let group = ProcessGroup(child.id());
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
@@ -182,13 +188,14 @@ impl Process {
     }
 }
 
-struct ProcessGroup(Option<libc::pid_t>);
+struct ProcessGroup(Option<u32>);
 
 impl ProcessGroup {
     fn kill(&self) {
+        #[cfg(unix)]
         if let Some(pid) = self.0 {
             // SAFETY: the process was started as the leader of this group.
-            unsafe { libc::killpg(pid, libc::SIGKILL) };
+            unsafe { libc::killpg(pid as i32, libc::SIGKILL) };
         }
     }
 }

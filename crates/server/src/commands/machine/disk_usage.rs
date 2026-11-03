@@ -4,22 +4,27 @@
 //! it and never touch the filesystem.
 use std::{
     fs,
-    os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicU64, Ordering},
         Arc, Mutex, PoisonError,
     },
 };
+
+#[cfg(unix)]
+use std::{os::unix::fs::MetadataExt, sync::atomic::AtomicUsize};
 
 use rushdino_common::commands::{CommandError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// Entries smaller than this are grouped instead of listed.
+#[cfg(unix)]
 const MIN_LISTED: u64 = 1 << 20;
+#[cfg(unix)]
 const MAX_LISTED: usize = 50;
 /// Folders at this depth or shallower are split into parallel jobs.
+#[cfg(unix)]
 const SPLIT_DEPTH: usize = 3;
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -39,6 +44,7 @@ struct Node {
 }
 
 impl Node {
+    #[cfg(unix)]
     fn leaf(name: String, kind: Kind, size: u64) -> Self {
         Self {
             name,
@@ -50,6 +56,7 @@ impl Node {
     }
 
     /// Adds up `children`, keeps the largest and groups the rest.
+    #[cfg(unix)]
     fn dir(name: String, own: u64, mut children: Vec<Node>) -> Self {
         let size = own + children.iter().map(|c| c.size).sum::<u64>();
         let items = 1 + children.iter().map(|c| c.items).sum::<u64>();
@@ -132,9 +139,12 @@ pub(crate) struct DiskScanner {
 impl DiskScanner {
     pub(crate) fn new(root: PathBuf, snapshot_path: Option<PathBuf>) -> Arc<Self> {
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        #[cfg(unix)]
         let initial_last = snapshot_path
             .as_deref()
             .and_then(|path| Self::load_snapshot(&root, path));
+        #[cfg(windows)]
+        let initial_last: Option<Finished> = None;
         Arc::new(Self {
             root,
             snapshot_path,
@@ -142,11 +152,12 @@ impl DiskScanner {
             state: Mutex::new(State {
                 running: None,
                 last: initial_last.map(Arc::new),
-                failure: None,
+                failure: cfg!(windows).then(|| "disk scanning is not supported on Windows".into()),
             }),
         })
     }
 
+    #[cfg(unix)]
     fn load_snapshot(root: &Path, path: &Path) -> Option<Finished> {
         let content = fs::read_to_string(path).ok()?;
         let finished: Finished = serde_json::from_str(&content)
@@ -361,6 +372,7 @@ impl DiskScanner {
 }
 
 /// A folder above the split depth, or a job index for a deeper one.
+#[cfg(unix)]
 enum Draft {
     Leaf(Node),
     Job(usize),
@@ -371,6 +383,7 @@ enum Draft {
     },
 }
 
+#[cfg(unix)]
 fn scan(root: &Path, workers: usize, progress: &Progress) -> Result<Node, String> {
     let meta = fs::symlink_metadata(root).map_err(|e| format!("{}: {e}", root.display()))?;
     if !meta.is_dir() {
@@ -402,6 +415,7 @@ fn scan(root: &Path, workers: usize, progress: &Progress) -> Result<Node, String
     Ok(finish(draft, &mut results))
 }
 
+#[cfg(unix)]
 fn plan(
     path: &Path,
     name: String,
@@ -451,6 +465,7 @@ fn plan(
     }
 }
 
+#[cfg(unix)]
 fn finish(draft: Draft, results: &mut [Option<Node>]) -> Node {
     match draft {
         Draft::Leaf(node) => node,
@@ -469,6 +484,7 @@ fn finish(draft: Draft, results: &mut [Option<Node>]) -> Node {
     }
 }
 
+#[cfg(unix)]
 fn walk(path: &Path, name: String, own: u64, device: u64, progress: &Progress) -> Node {
     let Ok(entries) = fs::read_dir(path) else {
         progress.unreadable.fetch_add(1, Ordering::Relaxed);
@@ -491,6 +507,7 @@ fn walk(path: &Path, name: String, own: u64, device: u64, progress: &Progress) -
     Node::dir(name, own, children)
 }
 
+#[cfg(unix)]
 fn counted(meta: &fs::Metadata, progress: &Progress) -> u64 {
     let size = meta.blocks() * 512;
     progress.entries.fetch_add(1, Ordering::Relaxed);
@@ -498,7 +515,27 @@ fn counted(meta: &fs::Metadata, progress: &Progress) -> u64 {
     size
 }
 
-#[cfg(test)]
+#[cfg(windows)]
+fn scan(_root: &Path, _workers: usize, _progress: &Progress) -> Result<Node, String> {
+    Err("disk scanning is not supported on Windows".into())
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_scan_reports_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let scanner = DiskScanner::new(root.path().to_path_buf(), None);
+        scanner.run("2026-01-01T00:00:00Z".into(), Arc::new(Progress::default()));
+        let status = scanner.status(&scanner.state());
+        assert_eq!(status["state"], "failed");
+        assert_eq!(status["error"], "disk scanning is not supported on Windows");
+    }
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
