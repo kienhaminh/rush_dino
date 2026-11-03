@@ -9,12 +9,29 @@ permissions:
   contents: write
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check workspace
+        run: cargo check --workspace
+      - name: Lint workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test workspace before publication
+        run: cargo test --workspace
+
   build:
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
         shell: bash
     strategy:
+      fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
@@ -40,6 +57,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+          cache-on-failure: true
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: web/package.json
@@ -81,7 +102,7 @@ jobs:
 
   publish:
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, verify]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -112,3 +133,28 @@ jobs:
           files: release-dist/**
           make_latest: true
           body: ${{ steps.tag_message.outputs.message }}
+
+  verify-windows-install:
+    runs-on: windows-2022
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') }}
+    steps:
+      - name: Install the published Windows release
+        shell: powershell
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = "https://raw.githubusercontent.com/kienhaminh/rush_dino/$env:RELEASE_TAG/scripts/install.ps1"
+          $script = Join-Path $env:RUNNER_TEMP 'install.ps1'
+          Invoke-WebRequest -UseBasicParsing $url -OutFile $script
+          $directory = Join-Path $env:RUNNER_TEMP 'RushDino install/bin'
+          & $script -InstallDirectory $directory -NoPath
+          $binary = Join-Path $directory 'rushdino.exe'
+          $version = & $binary --version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch [regex]::Escape($env:RELEASE_TAG.TrimStart('v'))) {
+            throw "Installed version does not match $env:RELEASE_TAG"
+          }
+          & $script -InstallDirectory $directory -NoPath
+          & $binary --help
+          if ($LASTEXITCODE -ne 0) { throw 'Installed binary failed startup' }

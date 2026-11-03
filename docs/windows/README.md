@@ -1,17 +1,16 @@
 # Windows
 
 The native x64 CLI includes the Rust server and web workspace. It does not require
-WSL. The native release workflow produces `rushdino-windows-x86_64.exe`; until a
-release containing that asset is published, build from source. Cross-compilation
-has been checked on macOS; native runtime tests are configured in Windows CI and
-must pass on Windows before claiming runtime validation.
+WSL. Stable releases from v0.1.2 include `rushdino-windows-x86_64.exe` and its
+SHA-256 checksum. Windows CI validates filesystem, CLI and foreground server
+start/stop/restart contracts.
 
 ## Install a published release
 
 In PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/kienhaminh/rush_dino/v0.1.2/scripts/install.ps1 | iex
 rushdino init
 rushdino start
 rushdino open

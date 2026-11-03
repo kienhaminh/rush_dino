@@ -2682,7 +2682,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-agent"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -2715,7 +2715,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-auth"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "hex",
@@ -2733,7 +2733,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "base64",
@@ -2770,7 +2770,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-common"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "chrono",
@@ -2798,7 +2798,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-knowledge-graph"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "rushdino-common",
@@ -2814,7 +2814,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-providers"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "chrono",
@@ -2831,7 +2831,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-security"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "dashmap 6.1.0",
@@ -2859,7 +2859,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-server"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -2916,7 +2916,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-supervisor"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "hex",
  "hmac",
