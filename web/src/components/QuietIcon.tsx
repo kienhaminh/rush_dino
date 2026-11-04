@@ -1,5 +1,6 @@
 import type { SVGProps } from "react";
 import {
+  Activity,
   ArrowLeft,
   ArrowUp,
   BarChart3,
@@ -55,6 +56,7 @@ import {
 } from "lucide-react";
 
 const icons = {
+  activity: Activity,
   workflows: GitFork,
   schedule: CalendarDays,
   scheduleAdd: CalendarPlus,

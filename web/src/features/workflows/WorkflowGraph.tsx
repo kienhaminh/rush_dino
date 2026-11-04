@@ -122,7 +122,14 @@ function nodeStatusText(
   node: PositionedNode,
   statuses: Map<string, NodeStatus>,
   durations: Map<string, string>,
+  preview: boolean,
 ) {
+  if (preview) {
+    const after = node.node.dependsOn.length;
+    return after
+      ? `After ${after} ${after === 1 ? "step" : "steps"}`
+      : "Starts first";
+  }
   const duration = durations.get(node.id);
   if (node.status === "succeeded")
     return duration ? `Done · ${duration}` : "Done";
@@ -145,6 +152,7 @@ export function WorkflowGraph({
   selectedNodeId,
   onSelectNode,
   summary,
+  preview = false,
 }: {
   graph: WorkflowGraphData;
   statuses: Map<string, NodeStatus>;
@@ -152,6 +160,8 @@ export function WorkflowGraph({
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string) => void;
   summary?: ReactNode;
+  /** Draws a saved plan: no run state, only order and dependencies. */
+  preview?: boolean;
 }) {
   const canvasRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{
@@ -383,7 +393,7 @@ export function WorkflowGraph({
               <button
                 key={node.id}
                 type="button"
-                className={`workflow-node workflow-node-${node.status}${selectedNodeId === node.id ? " selected" : ""}`}
+                className={`workflow-node${preview ? "" : ` workflow-node-${node.status}`}${selectedNodeId === node.id ? " selected" : ""}`}
                 title={node.title}
                 style={{
                   left: node.x,
@@ -392,12 +402,12 @@ export function WorkflowGraph({
                   height: nodeSize.height,
                 }}
                 aria-pressed={selectedNodeId === node.id}
-                aria-label={`${node.title}, ${nodeKindLabel(node.node)}, ${statusLabel(node.status)}. Select to inspect details.`}
+                aria-label={`${node.title}, ${nodeKindLabel(node.node)}${preview ? "" : `, ${statusLabel(node.status)}`}. Select to inspect details.`}
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={() => onSelectNode(node.id)}
               >
                 <span className="workflow-node-title-row">
-                  <NodeStatusIcon status={node.status} />
+                  {preview ? null : <NodeStatusIcon status={node.status} />}
                   <span className="workflow-node-title">{node.title}</span>
                 </span>
                 <span className="workflow-node-kind">
@@ -405,7 +415,7 @@ export function WorkflowGraph({
                   <span>{nodeKindLabel(node.node)}</span>
                 </span>
                 <span className="workflow-node-state">
-                  {nodeStatusText(node, statuses, durations)}
+                  {nodeStatusText(node, statuses, durations, preview)}
                 </span>
               </button>
             ))}
@@ -423,7 +433,7 @@ export function WorkflowGraph({
         <div className="workflow-graph-bar-row">
           <div className="workflow-graph-legend workflow-status-legend">
             {statusCountLabels
-              .filter(([status]) => counts.get(status))
+              .filter(([status]) => !preview && counts.get(status))
               .map(([status, label]) => (
                 <span key={status}>
                   <i className={`workflow-status-dot ${status}`} />

@@ -128,10 +128,7 @@ export function AutomationEditor({ onClose }: { onClose: () => void }) {
     .filter((project) => project.path)
     .map((project) => ({ value: project.id, label: project.name }));
   const workflowOptions = (processes.data?.items ?? [])
-    .filter(
-      (process) =>
-        process.enabled && process.mode && process.reviewState === "approved",
-    )
+    .filter((process) => process.enabled && process.reviewState === "approved")
     .map((process) => ({ value: process.id, label: process.name }));
   const criteriaItems = criteria
     .split("\n")

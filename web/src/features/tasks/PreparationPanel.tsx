@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { Circle, CircleCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -22,6 +21,8 @@ import {
   type TaskProposal,
 } from "./api";
 import { approvedText, phaseOneText } from "./preparation-model";
+import { RailPhase, RailStep, StatusTag } from "./TaskRail";
+import { duration, type RailStatus } from "./rail-status";
 
 type CommandBody =
   | { action: "answer"; questionId: string; answer?: string; skip?: boolean }
@@ -61,6 +62,13 @@ function answeredText(questions: PreparationQuestion[]) {
 
 type StepState = "done" | "active" | "waiting" | "pending";
 
+const stepStatus: Record<StepState, RailStatus> = {
+  done: "done",
+  active: "run",
+  waiting: "wait",
+  pending: "queued",
+};
+
 function Step({
   state,
   title,
@@ -73,34 +81,31 @@ function Step({
   children?: React.ReactNode;
 }) {
   return (
-    <li className="relative space-y-2 border-l pb-4 pl-5 last:border-transparent last:pb-0">
-      <span
-        aria-hidden="true"
-        className={`absolute -left-[5px] top-1.5 size-2.5 rounded-full border-2 ${
-          state === "done"
-            ? "border-primary bg-primary"
-            : state === "waiting"
-              ? "border-destructive bg-destructive"
-              : state === "active"
-                ? "border-primary bg-background"
-                : "border-muted-foreground/40 bg-background"
-        }`}
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <h4 className="text-sm font-medium">{title}</h4>
-        {state === "waiting" ? (
-          <Badge variant="destructive">Needs you</Badge>
+    <RailStep
+      status={stepStatus[state]}
+      title={title}
+      tag={
+        state === "waiting" ? (
+          <StatusTag status="wait">Needs you</StatusTag>
         ) : state === "active" ? (
-          <Spinner className="size-3" />
-        ) : null}
-      </div>
-      {note ? <p className="text-sm text-muted-foreground">{note}</p> : null}
+          <StatusTag status="run">Running</StatusTag>
+        ) : null
+      }
+      note={note}
+      open={children ? true : undefined}
+    >
       {children}
-    </li>
+    </RailStep>
   );
 }
 
-export function PreparationPanel({ task }: { task: TaskDetail }) {
+export function PreparationPanel({
+  task,
+  now,
+}: {
+  task: TaskDetail;
+  now: number;
+}) {
   const preparation = task.preparation;
   const processes = useQuery({
     queryKey: processKeys.all,
@@ -114,64 +119,68 @@ export function PreparationPanel({ task }: { task: TaskDetail }) {
     task.state === "needs_attention" &&
     ["asking", "proposed"].includes(preparation.state);
   return (
-    <section className="space-y-4 rounded-lg border bg-card p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="font-semibold">Preparation</h2>
-          <p className="text-sm text-muted-foreground">
-            Before the Workflow starts
-            {sessions
-              ? ` · ${sessions} ${sessions === 1 ? "session" : "sessions"}`
-              : ""}
-          </p>
-        </div>
-        {waiting ? (
-          <Badge variant="destructive">Needs you</Badge>
-        ) : settled ? (
-          <Badge variant="secondary">Approved</Badge>
-        ) : preparation.state === "cancelled" ? (
-          <Badge variant="outline">Cancelled</Badge>
+    <RailPhase
+      label="Preparation"
+      status={
+        waiting
+          ? "wait"
+          : settled
+            ? "done"
+            : preparation.state === "cancelled"
+              ? "cancelled"
+              : "run"
+      }
+      title="Preparation"
+      tag={
+        waiting ? (
+          <StatusTag status="wait">Needs you</StatusTag>
+        ) : settled ? null : preparation.state === "cancelled" ? (
+          <StatusTag status="cancelled">Cancelled</StatusTag>
         ) : (
-          <Badge>Preparing</Badge>
-        )}
-      </div>
-      {settled ? (
-        <p className="text-sm text-muted-foreground">
-          {approvedText(preparation.approved, processes.data?.items)}
-        </p>
-      ) : (
-        <p className="rounded-md bg-muted/60 p-3 text-sm">
-          Rex is preparing this task. Nothing runs until you approve what to do.
-        </p>
+          <StatusTag status="run">Preparing</StatusTag>
+        )
+      }
+      time={duration(
+        preparation.createdAt,
+        settled || preparation.state === "cancelled"
+          ? Date.parse(preparation.approvedAt ?? preparation.updatedAt)
+          : now,
       )}
-      <details open={!settled} className="group">
-        <summary className="cursor-pointer text-sm font-medium text-muted-foreground group-open:mb-3">
-          Steps
-        </summary>
-        <ol>
-          <Step
-            state={
-              preparation.state !== "reading"
-                ? "done"
-                : task.state === "planning"
-                  ? "active"
-                  : "pending"
-            }
-            title={
-              preparation.context.length
-                ? `Read ${preparation.context.map((ref) => ref.path).join(", ")}`
-                : "Read the idea"
-            }
-          />
-          <ClarifyStep task={task} preparation={preparation} />
-          <ProposeStep
-            task={task}
-            preparation={preparation}
-            processes={processes.data?.items ?? []}
-          />
-        </ol>
-      </details>
-    </section>
+      meta={`Before Phase 1${
+        sessions
+          ? ` · ${sessions} ${sessions === 1 ? "session" : "sessions"}`
+          : ""
+      }`}
+      note={
+        settled
+          ? `Done when approved. ${approvedText(preparation.approved, processes.data?.items)}`
+          : "Rex is preparing this task. Nothing runs until you approve what to do."
+      }
+      defaultOpen={!settled}
+    >
+      <ul className="td-run">
+        <Step
+          state={
+            preparation.state !== "reading"
+              ? "done"
+              : task.state === "planning"
+                ? "active"
+                : "pending"
+          }
+          title={
+            preparation.context.length
+              ? `Read ${preparation.context.map((ref) => ref.path).join(", ")}`
+              : "Read the idea"
+          }
+        />
+        <ClarifyStep task={task} preparation={preparation} />
+        <ProposeStep
+          task={task}
+          preparation={preparation}
+          processes={processes.data?.items ?? []}
+        />
+      </ul>
+    </RailPhase>
   );
 }
 
@@ -484,14 +493,14 @@ export function DoneWhen({
   criteria: string[];
   checked?: boolean;
 }) {
+  const Icon = checked ? CircleCheck : Circle;
   return (
-    <ul className="mt-1 space-y-1">
+    <ul className="td-dw" data-met={checked || undefined}>
       {criteria.map((criterion, index) => (
-        <li key={`${index}-${criterion}`} className="flex items-start gap-2">
-          <Check
+        <li key={`${index}-${criterion}`}>
+          <Icon
             aria-label={checked ? "Met" : undefined}
             aria-hidden={checked ? undefined : true}
-            className={`mt-0.5 size-3.5 shrink-0 ${checked ? "text-primary" : "text-muted-foreground/40"}`}
           />
           <span>{criterion}</span>
         </li>

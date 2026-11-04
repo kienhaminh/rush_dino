@@ -94,7 +94,7 @@ export function WorkspaceControls({
       {showBackground && (
         <HeaderIconButton
           label="Background work"
-          icon="list"
+          icon="activity"
           onClick={() => setBackgroundOpen(true)}
         />
       )}

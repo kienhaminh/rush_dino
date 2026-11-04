@@ -33,6 +33,11 @@ const ProcessesPage = lazy(() =>
     default: module.ProcessesPage,
   })),
 );
+const WorkflowDefinitionPage = lazy(() =>
+  import("../features/processes/WorkflowDefinitionPage").then((module) => ({
+    default: module.WorkflowDefinitionPage,
+  })),
+);
 const WorkflowsPage = lazy(() =>
   import("../features/workflows/WorkflowsPage").then((module) => ({
     default: module.WorkflowsPage,
@@ -108,6 +113,10 @@ export function App() {
         <Route
           path="executions"
           element={<Navigate to="/workflows" replace />}
+        />
+        <Route
+          path="workflows/library/:id"
+          element={<WorkflowDefinitionPage />}
         />
         <Route path="workflows/:id" element={<WorkflowsPage />} />
         <Route

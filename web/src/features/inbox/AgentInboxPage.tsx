@@ -8,11 +8,12 @@ import {
   useState,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   CircleAlertIcon,
   CircleIcon,
   Layers2Icon,
+  ListFilterIcon,
   LoaderCircleIcon,
   CircleCheck,
   PlusIcon,
@@ -21,6 +22,8 @@ import {
   SparklesIcon,
   TriangleIcon,
 } from "lucide-react";
+import { duration, taskStrip, taskTag } from "../tasks/rail-status";
+import { TaskDetailView } from "../tasks/TaskDetailPage";
 import { BoardListSwitch, type BoardListView } from "../../app/BoardListSwitch";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -91,17 +94,6 @@ function statusOf(state: TaskState): Status {
   return "running";
 }
 
-function duration(from: string, to: number) {
-  const seconds = Math.max(0, Math.floor((to - Date.parse(from)) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60)
-    return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
-  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
-}
-
 function ago(from: string, now: number) {
   const seconds = Math.max(0, Math.floor((now - Date.parse(from)) / 1000));
   if (seconds < 30) return "now";
@@ -161,6 +153,7 @@ function useGlide(root: React.RefObject<HTMLElement | null>, key: string) {
 export function AgentInboxPage() {
   const client = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const [projectId, setProjectId] = useState("");
   const [search, setSearch] = useState("");
   const [view, setView] = useState<View>(readView);
@@ -292,6 +285,29 @@ export function AgentInboxPage() {
       // Storage can be unavailable; the choice still applies to this page.
     }
   };
+  const requestedTaskId = searchParams.get("task");
+  const ordered = laneTasks.flatMap((lane) => lane.tasks);
+  const selectedId =
+    ordered.find((task) => task.id === requestedTaskId)?.id ??
+    ordered[0]?.id ??
+    null;
+  const selectTask = (id: string) => {
+    // Phones show the list alone, so a row opens the Task page.
+    if (window.matchMedia("(max-width: 767px)").matches) {
+      navigate(`/tasks/${encodeURIComponent(id)}`);
+      return;
+    }
+    const next = new URLSearchParams(searchParams);
+    next.set("task", id);
+    setSearchParams(next, { replace: true });
+  };
+  const projectOptions = [
+    { value: "", label: "All projects" },
+    ...(projects.data?.items ?? []).map((p) => ({
+      value: p.id,
+      label: p.name,
+    })),
+  ];
   const retryAll = () => {
     void tasks.refetch();
     void projects.refetch();
@@ -306,76 +322,78 @@ export function AgentInboxPage() {
     <section className="inbox-page" aria-label="Tasks">
       <div className="aic" data-view={view}>
         <BoardListSwitch value={view} onChange={chooseView} />
-        <div className="aic__tools">
-          <InputGroup className="w-50 max-md:w-auto max-md:flex-1">
-            <InputGroupAddon>
-              <SearchIcon aria-hidden="true" />
-            </InputGroupAddon>
-            <InputGroupInput
-              type="search"
-              aria-label="Search inbox"
-              placeholder="Search tasks…"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </InputGroup>
-          <Select
-            items={[
-              { value: "", label: "All projects" },
-              ...(projects.data?.items ?? []).map((p) => ({
-                value: p.id,
-                label: p.name,
-              })),
-            ]}
-            value={projectId}
-            onValueChange={(value) => setProjectId(value ?? "")}
-          >
-            <SelectTrigger
-              size="sm"
-              aria-label="Filter Project"
-              className="max-w-[180px]"
+        {view === "board" ? (
+          <div className="aic__tools">
+            <InputGroup className="w-50 max-md:w-auto max-md:flex-1">
+              <InputGroupAddon>
+                <SearchIcon aria-hidden="true" />
+              </InputGroupAddon>
+              <InputGroupInput
+                type="search"
+                aria-label="Search inbox"
+                placeholder="Search tasks…"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </InputGroup>
+            <Select
+              items={[
+                { value: "", label: "All projects" },
+                ...(projects.data?.items ?? []).map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                })),
+              ]}
+              value={projectId}
+              onValueChange={(value) => setProjectId(value ?? "")}
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="start" alignItemWithTrigger={false}>
-              <SelectGroup>
-                {[
-                  { value: "", label: "All projects" },
-                  ...(projects.data?.items ?? []).map((p) => ({
-                    value: p.id,
-                    label: p.name,
-                  })),
-                ].map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Refresh inbox"
-            title="Refresh inbox"
-            disabled={tasks.isFetching}
-            onClick={retryAll}
-          >
-            {tasks.isFetching ? <Spinner /> : <RotateCwIcon />}
-          </Button>
-          <span className="aic__tools-end">
+              <SelectTrigger
+                size="sm"
+                aria-label="Filter Project"
+                className="max-w-[180px]"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start" alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {[
+                    { value: "", label: "All projects" },
+                    ...(projects.data?.items ?? []).map((p) => ({
+                      value: p.id,
+                      label: p.name,
+                    })),
+                  ].map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
             <Button
-              variant="outline"
-              nativeButton={false}
-              render={<Link to="/workflows" />}
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Refresh inbox"
+              title="Refresh inbox"
+              disabled={tasks.isFetching}
+              onClick={retryAll}
             >
-              Workflows
+              {tasks.isFetching ? <Spinner /> : <RotateCwIcon />}
             </Button>
-            <Button disabled={!canCreate} onClick={() => setEditing("new")}>
-              <PlusIcon data-icon="inline-start" /> New task
-            </Button>
-          </span>
-        </div>
+            <span className="aic__tools-end">
+              <Button
+                variant="outline"
+                nativeButton={false}
+                render={<Link to="/workflows" />}
+              >
+                Workflows
+              </Button>
+              <Button disabled={!canCreate} onClick={() => setEditing("new")}>
+                <PlusIcon data-icon="inline-start" /> New task
+              </Button>
+            </span>
+          </div>
+        ) : null}
         {loadingError || commandError ? (
           <Alert variant="destructive" className="mx-6 mb-3 w-auto shrink-0">
             <CircleAlertIcon />
@@ -398,6 +416,97 @@ export function AgentInboxPage() {
         {tasks.isPending || (!assignmentsReady && !loadingError) ? (
           <div className="aic__loading" role="status">
             <Spinner /> Loading inbox…
+          </div>
+        ) : view === "list" ? (
+          <div className="aic-md">
+            <nav className="aic-ls" aria-label="Tasks">
+              <div className="aic-ls-tools" role="search">
+                <InputGroup className="h-[28px] min-w-0 flex-1">
+                  <InputGroupAddon>
+                    <SearchIcon aria-hidden="true" />
+                  </InputGroupAddon>
+                  <InputGroupInput
+                    type="search"
+                    aria-label="Search inbox"
+                    placeholder="Search tasks…"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                </InputGroup>
+                <Select
+                  items={projectOptions}
+                  value={projectId}
+                  onValueChange={(value) => setProjectId(value ?? "")}
+                >
+                  <SelectTrigger
+                    variant="icon"
+                    aria-label="Filter Project"
+                    title={`Filter by project · ${projectOptions.find((option) => option.value === projectId)?.label ?? "All projects"}`}
+                    data-active={Boolean(projectId) || undefined}
+                  >
+                    <ListFilterIcon aria-hidden="true" />
+                  </SelectTrigger>
+                  <SelectContent align="end" alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {projectOptions.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="New task"
+                  title="New task"
+                  disabled={!canCreate}
+                  onClick={() => setEditing("new")}
+                >
+                  <PlusIcon />
+                </Button>
+              </div>
+              {matching.length === 0 && !tasks.error ? (
+                <div className="aic-ls-empty">
+                  <p>
+                    {filtered ? "No matching tasks" : "Your inbox is empty"}
+                  </p>
+                  {filtered ? (
+                    <Button variant="outline" size="sm" onClick={clearFilters}>
+                      Clear filters
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+              {laneTasks.map((lane) =>
+                lane.tasks.length ? (
+                  <section key={lane.key} aria-label={lane.label}>
+                    <h2>
+                      {lane.label}
+                      <em>{lane.tasks.length}</em>
+                    </h2>
+                    <ul>
+                      {lane.tasks.map((task) => (
+                        <li key={task.id}>
+                          <TaskRow
+                            task={task}
+                            now={now}
+                            current={task.id === selectedId}
+                            onSelect={() => selectTask(task.id)}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : null,
+              )}
+            </nav>
+            <div className="aic-dt">
+              {selectedId ? (
+                <TaskDetailView key={selectedId} id={selectedId} embedded />
+              ) : null}
+            </div>
           </div>
         ) : !tasks.error && matching.length === 0 ? (
           <Empty className="min-h-0">
@@ -528,6 +637,44 @@ export function AgentInboxPage() {
   );
 }
 
+/** A compact List row: title, age and a mark per phase. */
+function TaskRow({
+  task,
+  now,
+  current,
+  onSelect,
+}: {
+  task: TaskSummary;
+  now: number;
+  current: boolean;
+  onSelect: () => void;
+}) {
+  const tag = taskTag(task);
+  const live = isActiveTask(task.state) || task.state === "needs_attention";
+  return (
+    <button
+      type="button"
+      className="aic-row outline-none focus-visible:ring-2 focus-visible:ring-ring/65"
+      data-st={statusOf(task.state)}
+      aria-current={current}
+      onClick={onSelect}
+    >
+      <b title={task.title}>{task.title}</b>
+      <time>
+        {live
+          ? duration(task.startedAt ?? task.createdAt, now)
+          : ago(task.updatedAt, now)}
+      </time>
+      <span className="aic-strip" aria-label={tag.label}>
+        {taskStrip(task).map((mark, index) => (
+          <i key={index} data-st={mark} />
+        ))}
+        <span>{tag.label}</span>
+      </span>
+    </button>
+  );
+}
+
 // Confirms a new Task and offers the one follow-up it allows: undo a started
 // Task, or start a saved draft.
 function TaskNotice({
@@ -626,7 +773,7 @@ function InboxCard({
     >
       <button
         type="button"
-        className="aic__card-main"
+        className="aic__card-main outline-none focus-visible:ring-2 focus-visible:ring-ring/65"
         aria-expanded={open}
         aria-controls={foldId}
         onClick={onToggle}

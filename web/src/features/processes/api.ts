@@ -11,7 +11,7 @@ export type ProcessDefinition = {
   purpose: string;
   instructions: string;
   completionCriteria: string[];
-  mode?: ProcessMode | null;
+  mode: ProcessMode;
   graph?: WorkflowGraph | null;
   validator?: WorkflowValidator | null;
   reviewState?: ProcessReviewState;
@@ -26,7 +26,7 @@ export type ProcessInput = {
   purpose: string;
   instructions: string;
   completionCriteria: string[];
-  mode?: ProcessMode | null;
+  mode: ProcessMode;
   graph?: WorkflowGraph | null;
   validator?: WorkflowValidator | null;
   enabled: boolean;

@@ -1,0 +1,76 @@
+/* A card per Workflow: what it is, how it runs, and the action it needs. */
+.process-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+/* The title link covers the card; its own buttons stay above it. */
+.process-grid [data-slot="card"] {
+  position: relative;
+}
+.process-card-link::after {
+  position: absolute;
+  content: "";
+  inset: 0;
+}
+.process-card-link:focus-visible {
+  outline: none;
+}
+.process-grid [data-slot="card"]:has(.process-card-link:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.process-grid [data-slot="card"]:hover {
+  border-color: var(--ring);
+}
+.process-grid [data-slot="card"] :is(button, a[data-slot="button"]) {
+  position: relative;
+  z-index: 1;
+}
+
+/* Two lines kept even when short, so facts line up across a row. */
+.process-purpose {
+  display: -webkit-box;
+  min-height: calc(2 * 1lh);
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.process-facts {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.process-facts > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.process-facts dt {
+  color: var(--text-subtle);
+  font-size: var(--type-micro);
+}
+.process-facts dd {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.process-grid [data-slot="card-footer"] {
+  gap: 8px;
+  margin-top: auto;
+}
+.process-grid [data-slot="card-footer"] .process-meta {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.process-meta {
+  color: var(--text-subtle);
+  font-size: var(--type-micro);
+}

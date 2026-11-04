@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ExternalLink, RefreshCw } from "lucide-react";
@@ -12,47 +12,27 @@ import {
   workflowsApi,
   type NodeValidationReport,
   type WorkflowAttempt,
-  type WorkflowGraph,
   type WorkflowNode,
 } from "../workflows/api";
 import { MarkdownContent } from "../chat/MarkdownContent";
 import { processKeys, processesApi } from "../processes/api";
+import { workflowPath } from "../processes/workflow-definition";
 import {
   newTaskCommandId,
   taskKeys,
   tasksApi,
   type TaskDetail,
   type TaskPhase,
-  type TaskState,
   type TaskWorkflowBatch,
 } from "./api";
 import { TaskEditor } from "./TaskEditor";
 import { DoneWhen, PreparationPanel } from "./PreparationPanel";
-import { coordinatorLine, howItRuns } from "./taskState";
+import { coordinatorLine, isActiveTask } from "./taskState";
+import { nodeTitle } from "../workflows/workflow-node-model";
+import { RailPhase, StatusTag, RailStep } from "./TaskRail";
+import { duration, railStatus, taskTag } from "./rail-status";
 import { TaskPrototypes } from "../environments/PrototypeCard";
 import { readableError } from "../../lib/http";
-
-function taskStateLabel(state: TaskState) {
-  const labels: Record<TaskState, string> = {
-    draft: "Draft",
-    planning: "Planning",
-    running: "Running",
-    needs_attention: "Needs attention",
-    completed: "Completed",
-    cancelling: "Cancelling",
-    cancelled: "Cancelled",
-  };
-  return labels[state];
-}
-
-function taskStateVariant(
-  state: TaskState,
-): "default" | "secondary" | "outline" | "destructive" {
-  if (state === "completed") return "secondary";
-  if (state === "needs_attention") return "destructive";
-  if (state === "planning" || state === "running") return "default";
-  return "outline";
-}
 
 function displayTime(value?: string | null) {
   if (!value) return "—";
@@ -120,6 +100,17 @@ function TaskValue({ value }: { value: unknown }) {
 
 export function TaskDetailPage() {
   const { id = "" } = useParams<{ id: string }>();
+  return <TaskDetailView id={id} />;
+}
+
+/** One Task's header and rail; the Inbox List shows it beside the list. */
+export function TaskDetailView({
+  id,
+  embedded = false,
+}: {
+  id: string;
+  embedded?: boolean;
+}) {
   const client = useQueryClient();
   const [commandError, setCommandError] = useState("");
   const [editing, setEditing] = useState(false);
@@ -197,263 +188,229 @@ export function TaskDetailPage() {
     detail && !["cancelling", "completed", "cancelled"].includes(detail.state),
   );
 
+  const now = useNow(Boolean(detail && isActiveTask(detail.state)));
+  const phaseLabel = detail ? taskTag(detail) : null;
+
   return (
-    <section
-      className="flex min-h-0 min-w-0 flex-1 flex-col"
-      aria-label="Task details"
-    >
-      <div className="feature-page-header">
-        <Link
-          className="inline-flex h-8 items-center gap-1 rounded-lg border bg-background px-3 text-sm font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-          to="/inbox"
-        >
-          <ArrowLeft className="size-[16px]" aria-hidden="true" />
-          Tasks
-        </Link>
-        {detail ? (
-          <>
-            <h1
-              className="min-w-0 flex-1 truncate text-lg font-semibold"
-              title={detail.title}
-            >
-              {detail.title}
-            </h1>
-            <Badge variant={taskStateVariant(detail.state)}>
-              {taskStateLabel(detail.state)}
-            </Badge>
-            {detail.state === "draft" ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setEditing(true)}
-              >
-                Edit draft
-              </Button>
-            ) : null}
-            {action ? (
-              <Button
-                size="sm"
-                variant="default"
-                disabled={command.isPending}
-                onClick={() => command.mutate({ detail, action })}
-              >
-                {command.isPending && command.variables?.action === action ? (
-                  <Spinner data-icon="inline-start" />
-                ) : null}
-                {command.isPending && command.variables?.action === action
-                  ? action === "start"
-                    ? "Starting…"
-                    : "Resuming…"
-                  : actionLabel}
-              </Button>
-            ) : null}
-            {canCancel ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={command.isPending}
-                onClick={() => command.mutate({ detail, action: "cancel" })}
-              >
-                {command.isPending && command.variables?.action === "cancel" ? (
-                  <Spinner data-icon="inline-start" />
-                ) : null}
-                {command.isPending && command.variables?.action === "cancel"
-                  ? "Cancelling…"
-                  : "Cancel task"}
-              </Button>
-            ) : null}
-          </>
-        ) : null}
-      </div>
+    <section className="td" data-embedded={embedded} aria-label="Task details">
+      {embedded ? null : (
+        <div className="feature-page-header">
+          <Link
+            className="inline-flex h-8 items-center gap-1 rounded-lg border bg-background px-3 text-sm font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+            to="/inbox"
+          >
+            <ArrowLeft className="size-[16px]" aria-hidden="true" />
+            Tasks
+          </Link>
+        </div>
+      )}
       <ScrollArea
         className="min-h-0 flex-1"
         viewportProps={{ tabIndex: 0, "aria-label": "Task details content" }}
       >
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-4 md:p-6">
-          {task.isPending ? (
-            <div
-              role="status"
-              className="flex items-center gap-2 py-8 text-sm text-muted-foreground"
-            >
-              <Spinner /> Loading task…
-            </div>
-          ) : null}
-          {task.error ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
-            >
-              <span>Unable to load this task.</span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void task.refetch()}
+        <div className="td-in">
+          <div className="td-alerts">
+            {task.isPending ? (
+              <div
+                role="status"
+                className="flex items-center gap-2 py-8 text-sm text-muted-foreground"
               >
-                <RefreshCw data-icon="inline-start" /> Retry
-              </Button>
-            </div>
-          ) : null}
-          {commandError ? (
-            <div
-              role="alert"
-              className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
-            >
-              {commandError}
-            </div>
-          ) : null}
-          {projects.error ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm"
-            >
-              <span>Project details could not be loaded.</span>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void projects.refetch()}
+                <Spinner /> Loading task…
+              </div>
+            ) : null}
+            {task.error ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
               >
-                Retry
-              </Button>
-            </div>
-          ) : null}
-          {detail ? (
+                <span>Unable to load this task.</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void task.refetch()}
+                >
+                  <RefreshCw data-icon="inline-start" /> Retry
+                </Button>
+              </div>
+            ) : null}
+            {commandError ? (
+              <div
+                role="alert"
+                className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
+              >
+                {commandError}
+              </div>
+            ) : null}
+            {projects.error ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm"
+              >
+                <span>Project details could not be loaded.</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void projects.refetch()}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : null}
+          </div>
+          {detail && phaseLabel ? (
             <>
-              <PreparationPanel task={detail} />
-              {preparing ? (
-                <section className="space-y-2 rounded-lg border bg-card p-4">
-                  <h2 className="font-semibold">Idea</h2>
-                  <p className="text-sm text-muted-foreground">
-                    {projectName ?? "Project"} · Updated{" "}
-                    {displayTime(detail.updatedAt)}
-                  </p>
-                  <p className="whitespace-pre-wrap text-sm">
-                    {detail.preparation?.idea}
-                  </p>
-                  {detail.reason && !awaitsOperator ? (
-                    <p className="rounded-md bg-muted/60 p-3 text-sm">
-                      <span className="font-medium">Task status: </span>
-                      {detail.reason}
-                    </p>
-                  ) : null}
-                </section>
-              ) : (
-                <section className="space-y-4 rounded-lg border bg-card p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h2 className="font-semibold">Request</h2>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {projectName ?? "Project"} · Updated{" "}
-                        {displayTime(detail.updatedAt)}
-                      </p>
-                    </div>
-                    {detail.currentProcessName ? (
-                      <Badge variant="outline">
-                        Current Workflow · {detail.currentProcessName}
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <p className="whitespace-pre-wrap text-sm">
-                    {detail.request}
-                  </p>
-                  <p className="text-sm text-muted-foreground">
-                    {coordinatorLine(detail)}
-                  </p>
-                  <div className="space-y-2">
-                    <h3 className="text-xs font-semibold text-muted-foreground">
-                      Done when
-                    </h3>
+              <header className="td-h">
+                <div className="td-meta">
+                  <span className="td-project">
+                    <span className="td-proj" aria-hidden="true">
+                      {(projectName ?? "P").slice(0, 1).toUpperCase()}
+                    </span>
+                    {projectName ?? "Project"}
+                  </span>
+                  <StatusTag status={phaseLabel.status}>
+                    {phaseLabel.label}
+                  </StatusTag>
+                  <time
+                    className="td-time"
+                    title={`Updated ${displayTime(detail.updatedAt)}`}
+                  >
+                    {duration(
+                      detail.startedAt ?? detail.createdAt,
+                      isActiveTask(detail.state)
+                        ? now
+                        : Date.parse(detail.updatedAt),
+                    )}
+                  </time>
+                </div>
+                <h1 title={detail.title}>{detail.title}</h1>
+                <p className="td-request">
+                  {preparing ? detail.preparation?.idea : detail.request}
+                </p>
+                <p className="td-line">
+                  <CoordinatorLine detail={detail} />
+                </p>
+                {!preparing && detail.criteria.length ? (
+                  <>
+                    <div className="td-dwh">Done when</div>
                     <DoneWhen
                       criteria={detail.criteria}
                       checked={detail.state === "completed"}
                     />
-                  </div>
-                  <div className="space-y-1">
-                    <h3 className="text-xs font-semibold text-muted-foreground">
-                      How it runs
-                    </h3>
-                    <p className="text-sm">{howItRuns(detail)}</p>
-                  </div>
-                  {detail.result ? (
-                    <section className="space-y-2 border-t pt-4">
-                      <h3 className="font-medium">Task result</h3>
-                      <div className="rounded-lg bg-muted/40 p-3">
-                        <TaskValue value={parseOutput(detail.result)} />
-                      </div>
-                    </section>
-                  ) : null}
-                </section>
-              )}
-              <TaskPrototypes taskId={detail.id} />
-              <section className="space-y-3">
-                <div className="flex flex-wrap items-end justify-between gap-2">
-                  <div>
-                    <h2 className="text-lg font-semibold">Workflow history</h2>
-                    <p className="text-sm text-muted-foreground">
-                      Review saved Workflow snapshots and their steps.
-                    </p>
-                  </div>
-                  <span className="text-sm text-muted-foreground">
-                    {detail.phases.length}{" "}
-                    {detail.phases.length === 1 ? "phase" : "phases"}
-                  </span>
-                </div>
-                {detail.phases.length ? (
-                  <div className="space-y-4">
-                    {detail.phases.map((phase) => (
-                      <TaskPhaseCard key={phase.id} phase={phase} />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground">
-                    {detail.state === "draft"
-                      ? "The Workflow has not started yet."
-                      : preparing
-                        ? "The Workflow starts when you approve the proposal."
-                        : "The Workflow will appear here when planning begins."}
-                  </div>
-                )}
-                {detail.state === "needs_attention" && !preparing ? (
-                  <p className="text-sm text-muted-foreground">
-                    Review any interrupted child execution in its audit page and
-                    reconcile its result before resuming.
-                  </p>
+                  </>
                 ) : null}
-                {editing && (!projects.data || !processes.data) ? (
-                  <div
-                    role={
-                      projects.error || processes.error ? "alert" : "status"
-                    }
-                    className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm"
-                  >
-                    <span>
-                      {projects.error || processes.error
-                        ? "Unable to load projects or Workflows for the draft editor."
-                        : "Loading projects and Workflows…"}
-                    </span>
-                    {projects.error || processes.error ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          void projects.refetch();
-                          void processes.refetch();
-                        }}
-                      >
-                        Retry
-                      </Button>
-                    ) : (
-                      <Spinner />
-                    )}
+                <div className="td-acts">
+                  {detail.state === "draft" ? (
                     <Button
                       size="sm"
-                      variant="ghost"
-                      onClick={() => setEditing(false)}
+                      variant="outline"
+                      onClick={() => setEditing(true)}
                     >
-                      Close
+                      Edit draft
                     </Button>
-                  </div>
+                  ) : null}
+                  {canCancel ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={command.isPending}
+                      onClick={() =>
+                        command.mutate({ detail, action: "cancel" })
+                      }
+                    >
+                      {command.isPending &&
+                      command.variables?.action === "cancel" ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : null}
+                      {command.isPending &&
+                      command.variables?.action === "cancel"
+                        ? "Cancelling…"
+                        : "Cancel"}
+                    </Button>
+                  ) : null}
+                  {action ? (
+                    <Button
+                      size="sm"
+                      variant="default"
+                      disabled={command.isPending}
+                      onClick={() => command.mutate({ detail, action })}
+                    >
+                      {command.isPending &&
+                      command.variables?.action === action ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : null}
+                      {command.isPending && command.variables?.action === action
+                        ? action === "start"
+                          ? "Starting…"
+                          : "Resuming…"
+                        : actionLabel}
+                    </Button>
+                  ) : null}
+                </div>
+                {detail.result ? (
+                  <section className="td-result" aria-label="Task result">
+                    <h2>Result</h2>
+                    <TaskValue value={parseOutput(detail.result)} />
+                  </section>
                 ) : null}
-              </section>
+              </header>
+              <TaskPrototypes taskId={detail.id} />
+              <div className="td-rail" aria-label="Task progress">
+                <PreparationPanel task={detail} now={now} />
+                {detail.phases.map((phase, index) => (
+                  <TaskPhaseEntry
+                    key={phase.id}
+                    phase={phase}
+                    now={now}
+                    latest={index === detail.phases.length - 1}
+                  />
+                ))}
+                {!detail.phases.length && !detail.preparation ? (
+                  <p className="td-empty">
+                    {detail.state === "draft"
+                      ? "Phase 1 starts when you start the task."
+                      : "Phase 1 appears here when planning begins."}
+                  </p>
+                ) : null}
+              </div>
+              {detail.state === "needs_attention" && !preparing ? (
+                <p className="td-empty">
+                  Review any interrupted step in its execution audit and
+                  reconcile its result before resuming.
+                </p>
+              ) : null}
+              {editing && (!projects.data || !processes.data) ? (
+                <div
+                  role={projects.error || processes.error ? "alert" : "status"}
+                  className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm"
+                >
+                  <span>
+                    {projects.error || processes.error
+                      ? "Unable to load projects or Workflows for the draft editor."
+                      : "Loading projects and Workflows…"}
+                  </span>
+                  {projects.error || processes.error ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        void projects.refetch();
+                        void processes.refetch();
+                      }}
+                    >
+                      Retry
+                    </Button>
+                  ) : (
+                    <Spinner />
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setEditing(false)}
+                  >
+                    Close
+                  </Button>
+                </div>
+              ) : null}
             </>
           ) : null}
         </div>
@@ -477,7 +434,50 @@ export function TaskDetailPage() {
   );
 }
 
-function TaskPhaseCard({ phase }: { phase: TaskPhase }) {
+function useNow(ticking: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!ticking) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [ticking]);
+  return now;
+}
+
+/** The header tag: the phase that is running, or the Task's state once it settles. */
+/** Who holds the Task, naming the saved Workflow it runs as a link. */
+function CoordinatorLine({ detail }: { detail: TaskDetail }) {
+  const line = coordinatorLine(detail);
+  const name = detail.currentProcessName;
+  const at = name && detail.currentProcessId ? line.indexOf(name) : -1;
+  if (at < 0 || !name || !detail.currentProcessId) return line;
+  return (
+    <>
+      {line.slice(0, at)}
+      <Link
+        className="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/65"
+        to={workflowPath({ id: detail.currentProcessId })}
+      >
+        {name}
+      </Link>
+      {line.slice(at + name.length)}
+    </>
+  );
+}
+
+function stepCount(count: number) {
+  return `${count} ${count === 1 ? "step" : "steps"}`;
+}
+
+function TaskPhaseEntry({
+  phase,
+  now,
+  latest,
+}: {
+  phase: TaskPhase;
+  now: number;
+  latest: boolean;
+}) {
   const planning = !phase.process && phase.state === "planning";
   const batches: TaskWorkflowBatch[] = phase.batches?.length
     ? phase.batches
@@ -491,116 +491,79 @@ function TaskPhaseCard({ phase }: { phase: TaskPhase }) {
           },
         ]
       : [];
-
+  const process = phase.process;
+  const adaptive = process?.mode === "adaptive";
+  const status = planning ? "run" : railStatus(phase.state);
+  const steps = process?.graph?.nodes.filter(
+    (node) => !node.id.startsWith("__"),
+  ).length;
+  const title = process ? (
+    process.mode === "fixed" ? (
+      <Link
+        className="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/65"
+        to={workflowPath(process)}
+      >
+        {process.name}
+      </Link>
+    ) : (
+      process.name
+    )
+  ) : planning ? (
+    "Selecting Workflow"
+  ) : (
+    "No Workflow selected"
+  );
   return (
-    <article className="min-w-0 space-y-4 rounded-lg border bg-card p-4 [overflow-wrap:anywhere]">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Phase {phase.ordinal + 1}
-          </p>
-          <h3 className="mt-1 text-base font-semibold">
-            {phase.process?.name ??
-              (planning ? "Selecting Workflow" : "No Workflow selected")}
-          </h3>
-          {phase.process?.purpose ? (
-            <p className="mt-1 text-sm text-muted-foreground">
-              {phase.process.purpose}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {phase.process?.mode ? (
-            <Badge variant="outline">
-              {phase.process.mode === "fixed"
-                ? "Fixed scripts"
-                : "Adaptive scripts"}
-            </Badge>
-          ) : null}
-          <Badge
-            variant={
-              planning
-                ? "default"
-                : phase.state === "completed"
-                  ? "secondary"
-                  : phase.state === "failed"
-                    ? "destructive"
-                    : "outline"
-            }
-          >
+    <RailPhase
+      label={`Phase ${phase.ordinal + 1}`}
+      status={status}
+      title={title}
+      kind={process?.mode ? (adaptive ? "Adaptive" : "Fixed") : undefined}
+      tag={
+        status === "done" ? null : (
+          <StatusTag status={status}>
             {planning ? "Planning" : humanize(phase.state)}
-          </Badge>
-        </div>
-      </div>
-      {phase.process ? (
-        <section className="space-y-2 border-t pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-sm font-medium">
-              Workflow snapshot · Version {phase.process.version}
-            </h4>
-            <span className="text-xs text-muted-foreground">
-              Saved {displayTime(phase.process.updatedAt)}
-            </span>
-          </div>
-          <p className="whitespace-pre-wrap text-sm">
-            {phase.process.instructions}
-          </p>
-          {phase.process.graph?.nodes.length ? (
-            <WorkflowPlanSummary graph={phase.process.graph} />
-          ) : null}
-          {phase.process.completionCriteria.length ? (
-            <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-              {phase.process.completionCriteria.map((criterion, index) => (
-                <li key={`${index}-${criterion}`}>{criterion}</li>
-              ))}
-            </ul>
-          ) : null}
-        </section>
+          </StatusTag>
+        )
+      }
+      time={duration(
+        phase.createdAt,
+        status === "run" || status === "wait"
+          ? now
+          : Date.parse(phase.updatedAt),
+      )}
+      meta={[
+        `Phase ${phase.ordinal + 1}`,
+        adaptive
+          ? `${batches.length} ${batches.length === 1 ? "batch" : "batches"}`
+          : steps
+            ? stepCount(steps)
+            : null,
+        process ? `Version ${process.version}` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+      note={phase.summary ?? process?.purpose}
+      defaultOpen={latest || status === "run" || status === "wait"}
+    >
+      {batches.length ? (
+        batches.map((batch, index) => (
+          <TaskBatchSteps
+            key={`${batch.ordinal}-${batch.workflowId}`}
+            batch={batch}
+            number={index + 1}
+            showHeader={adaptive || batches.length > 1}
+            now={now}
+          />
+        ))
       ) : (
-        <p
-          role="status"
-          className="border-t pt-3 text-sm text-muted-foreground"
-        >
+        <p className="td-empty">
           {planning
-            ? "The planner is choosing the Workflow for this phase."
-            : "No Workflow was selected for this phase."}
+            ? "The coordinator is choosing the Workflow for this phase."
+            : "Steps appear here when the first batch is admitted."}
         </p>
       )}
-      {phase.summary ? (
-        <p className="rounded-md bg-muted/40 p-3 text-sm">{phase.summary}</p>
-      ) : null}
-      {batches.length ? (
-        <section className="space-y-3 border-t pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h4 className="text-sm font-medium">
-                {phase.process?.mode === "adaptive"
-                  ? "Script batches"
-                  : "Workflow steps"}
-              </h4>
-              {phase.process?.mode === "adaptive" ? (
-                <p className="text-xs text-muted-foreground">
-                  Batches are added as the planner follows new evidence.
-                </p>
-              ) : null}
-            </div>
-            <span className="text-xs text-muted-foreground">
-              {batches.length} {batches.length === 1 ? "batch" : "batches"}
-            </span>
-          </div>
-          {batches.map((batch) => (
-            <TaskWorkflowBatchCard
-              key={`${batch.ordinal}-${batch.workflowId}`}
-              batch={batch}
-            />
-          ))}
-        </section>
-      ) : phase.process || planning ? (
-        <p className="text-sm text-muted-foreground">
-          Workflow steps will appear here when the first batch is admitted.
-        </p>
-      ) : null}
-    </article>
+    </RailPhase>
   );
 }
 
@@ -613,64 +576,17 @@ function schemaFieldNames(schema: unknown) {
     : [];
 }
 
-function WorkflowPlanSummary({ graph }: { graph: WorkflowGraph }) {
-  return (
-    <section className="space-y-2 rounded-lg border bg-muted/10 p-3">
-      <h5 className="text-sm font-medium">Script plan</h5>
-      <ol className="space-y-2">
-        {graph.nodes.map((node, index) => (
-          <li key={node.id} className="rounded-md bg-background p-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-muted-foreground">
-                {index + 1}.
-              </span>
-              <span className="text-sm font-medium">
-                {node.id.replaceAll("_", " ")}
-              </span>
-              <Badge variant="outline">
-                {node.capability === "script"
-                  ? "Script"
-                  : humanize(node.capability)}
-              </Badge>
-            </div>
-            <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">
-              {node.instructions}
-            </p>
-            <p className="mt-2 text-xs text-muted-foreground">
-              Depends on{" "}
-              {node.dependsOn.length
-                ? node.dependsOn.map((id) => id.replaceAll("_", " ")).join(", ")
-                : "Task context"}
-              {" · "}Inputs:{" "}
-              {schemaFieldNames(node.inputSchema).join(", ") || "none"}
-              {" · "}Outputs:{" "}
-              {schemaFieldNames(node.outputSchema).join(", ") || "none"}
-            </p>
-            {node.validator?.criteria.length ? (
-              <ul className="mt-1 list-disc pl-5 text-xs text-muted-foreground">
-                {node.validator.criteria.map((criterion) => (
-                  <li key={criterion}>{criterion}</li>
-                ))}
-              </ul>
-            ) : null}
-          </li>
-        ))}
-      </ol>
-      {graph.validator?.criteria.length ? (
-        <section className="border-t pt-2">
-          <h6 className="text-xs font-medium">Workflow validation</h6>
-          <ul className="mt-1 list-disc pl-5 text-xs text-muted-foreground">
-            {graph.validator.criteria.map((criterion) => (
-              <li key={criterion}>{criterion}</li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-    </section>
-  );
-}
-
-function TaskWorkflowBatchCard({ batch }: { batch: TaskWorkflowBatch }) {
+function TaskBatchSteps({
+  batch,
+  number,
+  showHeader,
+  now,
+}: {
+  batch: TaskWorkflowBatch;
+  number: number;
+  showHeader: boolean;
+  now: number;
+}) {
   const child = useQuery({
     queryKey: workflowKeys.detail(batch.workflowId),
     queryFn: ({ signal }) => workflowsApi.get(batch.workflowId, signal),
@@ -684,187 +600,151 @@ function TaskWorkflowBatchCard({ batch }: { batch: TaskWorkflowBatch }) {
   const workflow = child.data;
   const graph = batch.graph ?? workflow?.graph;
   const attempts = batch.attempts ?? workflow?.attempts ?? [];
-  const attemptsByNode = graph
-    ? graph.nodes.map((node) => {
-        const nodeAttempts = attempts
-          .filter((attempt) => attempt.nodeId === node.id)
-          .filter(
-            (attempt) =>
-              Boolean(batch.attempts) ||
-              !workflow ||
-              attempt.revisionId === workflow.revisionId,
-          )
-          .sort((left, right) => left.ordinal - right.ordinal);
-        return { node, attempt: nodeAttempts.at(-1) };
-      })
-    : [];
-
-  const steps = attemptsByNode.filter(({ node }) => !node.id.startsWith("__"));
-  const succeeded = steps.filter(
-    ({ attempt }) => attempt?.status === "succeeded",
-  ).length;
-  const progress = !steps.length
-    ? null
-    : succeeded === steps.length
-      ? `${steps.length} ${steps.length === 1 ? "step" : "steps"}`
-      : `step ${succeeded + 1} of ${steps.length}`;
+  const steps = (graph?.nodes ?? [])
+    .filter((node) => !node.id.startsWith("__"))
+    .map((node) => {
+      const nodeAttempts = attempts
+        .filter((attempt) => attempt.nodeId === node.id)
+        .filter(
+          (attempt) =>
+            Boolean(batch.attempts) ||
+            !workflow ||
+            attempt.revisionId === workflow.revisionId,
+        )
+        .sort((left, right) => left.ordinal - right.ordinal);
+      return { node, attempt: nodeAttempts.at(-1), tries: nodeAttempts.length };
+    });
+  const audit = `/workflows/${encodeURIComponent(batch.workflowId)}`;
 
   return (
-    <section className="space-y-3 rounded-lg border p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Batch {batch.ordinal}
-            {progress ? ` · ${progress}` : ""}
-          </p>
-          <p className="text-sm font-medium">
-            {batch.summary || graph?.objective || "Script execution"}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Badge
-            variant={
-              batch.state === "completed"
-                ? "secondary"
-                : batch.state === "failed"
-                  ? "destructive"
-                  : "outline"
-            }
-          >
-            {humanize(batch.state || workflow?.state || "queued")}
-          </Badge>
+    <ul className="td-run" aria-label={`Batch ${number}`}>
+      {showHeader ? (
+        <li className="td-runh">
+          <span>
+            {[
+              `Batch ${number}`,
+              batch.summary,
+              batch.reason ? humanize(batch.reason) : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
           <Link
-            className="inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline"
-            to={`/workflows/${encodeURIComponent(batch.workflowId)}`}
+            className="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/65"
+            to={audit}
           >
-            Open execution audit{" "}
-            <ExternalLink className="size-[12px]" aria-hidden="true" />
+            Execution audit <ExternalLink aria-hidden="true" />
           </Link>
-        </div>
-      </div>
-      {batch.reason ? (
-        <p className="text-sm text-muted-foreground">{batch.reason}</p>
+        </li>
+      ) : batch.reason ? (
+        <li className="td-empty">{humanize(batch.reason)}</li>
       ) : null}
       {child.isPending && !batch.graph ? (
-        <p
-          className="flex items-center gap-2 text-sm text-muted-foreground"
-          role="status"
-        >
-          <Spinner /> Loading script progress…
-        </p>
+        <li className="td-empty" role="status">
+          Loading steps…
+        </li>
       ) : null}
       {child.error && !batch.graph ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 p-3 text-sm"
-        >
-          <span>Script progress could not be loaded.</span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void child.refetch()}
-          >
+        <li role="alert" className="td-empty">
+          Steps could not be loaded.{" "}
+          <Button variant="link" size="sm" onClick={() => void child.refetch()}>
             Retry
           </Button>
-        </div>
+        </li>
       ) : null}
-      {attemptsByNode.length ? (
-        <div className="space-y-3">
-          {attemptsByNode.map(({ node, attempt }, index) => (
-            <GeneratedStep
-              key={node.id}
-              index={index + 1}
-              node={node}
-              attempt={attempt}
-            />
-          ))}
-        </div>
-      ) : graph ? (
-        <p className="text-sm text-muted-foreground">
-          No script attempts are available yet.
-        </p>
-      ) : null}
-    </section>
+      {steps.map(({ node, attempt, tries }) => (
+        <TaskStep
+          key={node.id}
+          node={node}
+          attempt={attempt}
+          tries={tries}
+          now={now}
+          audit={showHeader ? null : audit}
+        />
+      ))}
+    </ul>
   );
 }
 
-function GeneratedStep({
-  index,
+function TaskStep({
   node,
   attempt,
+  tries,
+  now,
+  audit,
 }: {
-  index: number;
   node: WorkflowNode;
   attempt?: WorkflowAttempt;
+  tries: number;
+  now: number;
+  audit: string | null;
 }) {
-  const status = attempt?.status ?? "pending";
-  const badgeVariant =
-    status === "succeeded"
-      ? "secondary"
-      : status === "failed"
-        ? "destructive"
-        : "outline";
-  const readableTitle = node.id.replaceAll("_", " ").trim() || `Step ${index}`;
+  const status = railStatus(attempt?.status ?? "queued");
   const output = parseOutput(attempt?.output);
+  const kind =
+    node.capability === "script" ? "Script" : humanize(node.capability);
+  const note = [
+    kind,
+    tries > 1 ? `${tries} attempts` : null,
+    attempt?.error ? "failed" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <article className="space-y-2 rounded-lg border p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h5 className="min-w-0 font-medium">{readableTitle}</h5>
-        <Badge variant="outline">
-          {node.capability === "script" ? "Script" : humanize(node.capability)}
-        </Badge>
-        <Badge variant={badgeVariant}>{humanize(status)}</Badge>
-      </div>
+    <RailStep
+      status={status}
+      title={nodeTitle(node)}
+      tag={
+        status === "run" || status === "failed" || status === "wait" ? (
+          <StatusTag status={status}>
+            {humanize(attempt?.status ?? "")}
+          </StatusTag>
+        ) : null
+      }
+      time={
+        attempt
+          ? duration(
+              attempt.startedAt,
+              attempt.completedAt ? Date.parse(attempt.completedAt) : now,
+            )
+          : "–"
+      }
+      note={note}
+      open={status === "failed" ? true : undefined}
+    >
       {node.instructions ? (
-        <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+        <p className="whitespace-pre-wrap text-muted-foreground">
           {node.instructions}
         </p>
       ) : null}
       <p className="text-xs text-muted-foreground">
-        Depends on{" "}
-        {node.dependsOn.length
-          ? node.dependsOn.map((id) => id.replaceAll("_", " ")).join(", ")
-          : "Task context"}
-        {" · "}Inputs: {schemaFieldNames(node.inputSchema).join(", ") || "none"}
+        Inputs: {schemaFieldNames(node.inputSchema).join(", ") || "none"}
         {" · "}Outputs:{" "}
         {schemaFieldNames(node.outputSchema).join(", ") || "none"}
       </p>
       {attempt?.error ? (
-        <p className="rounded-md border border-destructive/40 bg-destructive/5 p-2 text-sm text-destructive">
-          {readableError(attempt.error)}
-        </p>
+        <div className="td-err">{readableError(attempt.error)}</div>
       ) : null}
       {output !== null ? (
-        <section className="space-y-1 border-t pt-2">
-          <h6 className="text-xs font-medium text-muted-foreground">
-            Latest output
-          </h6>
-          <div className="min-w-0">
-            <TaskValue value={output} />
-          </div>
+        <section>
+          <h3>Output</h3>
+          <TaskValue value={output} />
         </section>
-      ) : status === "succeeded" ? (
-        <p className="text-sm text-muted-foreground">
-          This step completed without a saved output.
-        </p>
       ) : null}
       {node.validator?.criteria.length ? (
-        <section className="space-y-1 border-t pt-2">
-          <h6 className="text-xs font-medium text-muted-foreground">
-            Step criteria
-          </h6>
-          <ul className="list-disc pl-5 text-xs text-muted-foreground">
-            {node.validator.criteria.map((criterion) => (
-              <li key={criterion}>{criterion}</li>
-            ))}
-          </ul>
+        <section>
+          <h3>Step criteria</h3>
+          <DoneWhen
+            criteria={node.validator.criteria}
+            checked={attempt?.nodeValidation?.passed}
+          />
         </section>
       ) : null}
       {attempt?.nodeValidation ? (
         <NodeValidation report={attempt.nodeValidation} />
       ) : null}
       {attempt?.scriptExecutions?.length || attempt?.scriptExecutionId ? (
-        <details className="border-t pt-2">
+        <details>
           <summary className="cursor-pointer text-xs font-medium">
             Script executions ({attempt.scriptExecutions?.length ?? 1})
           </summary>
@@ -876,7 +756,7 @@ function GeneratedStep({
                     stage: "script",
                     executionId: attempt.scriptExecutionId ?? "",
                     commandTaskId: undefined,
-                    state: status,
+                    state: attempt.status,
                   },
                 ]
             ).map((execution) => (
@@ -902,7 +782,16 @@ function GeneratedStep({
           </ul>
         </details>
       ) : null}
-    </article>
+      {audit ? (
+        <Link
+          className="inline-flex items-center gap-1 rounded-sm text-xs text-primary underline-offset-4 hover:underline outline-none focus-visible:ring-2 focus-visible:ring-ring/65"
+          to={audit}
+        >
+          Open execution audit{" "}
+          <ExternalLink className="size-3" aria-hidden="true" />
+        </Link>
+      ) : null}
+    </RailStep>
   );
 }
 

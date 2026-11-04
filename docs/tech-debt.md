@@ -83,6 +83,17 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **Studio action polls without `host` share one legacy host.**
 - **Studio store cleanups: string `status`, duplicated `content_type` and test helpers.**
 
+## Task page parity with the macOS mock
+
+- **Task steps show no agent, transcript or messages.** The mock puts the agent's avatar, an Open transcript button and the agents' messages on each step; the attempt API carries none of them.
+- **No Discussion phases.** The macOS mock runs a phase as a Discussion (agents propose and challenge over rounds, then the coordinator decides); the server has no such phase kind, so the web shows only Workflow phases.
+- **List rows show no agent avatars.** The Task summary carries no agents.
+
+## Fixed-only Workflows (ADR 0084)
+
+- **A Workflow run URL is `/workflows/:id` while the definition is `/workflows/library/:id`.** Runs now belong to Tasks, so the run URL names the wrong thing.
+- **A Workflow's Tasks tab sees only each Task's latest phase.** The Task summary carries `currentProcessId` from the newest phase, so a Task whose earlier phase ran this Workflow drops off once a later phase runs another one; the list is also filtered client-side from the full Task list.
+
 ## Agent tools (audit, 2026-10-23)
 
 - **A Workflow step cannot create a directory.**

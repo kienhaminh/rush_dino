@@ -16,7 +16,6 @@ import {
   RefreshCw,
   RotateCcw,
   Square,
-  Trash2,
   Workflow as WorkflowIcon,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -1022,7 +1021,7 @@ export function WorkflowsPage() {
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [reviseOpen, setReviseOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<
-    "cancel" | "reconcile" | "delete" | null
+    "cancel" | "reconcile" | null
   >(null);
   const [revisionObjective, setRevisionObjective] = useState("");
   const [revisionCriteria, setRevisionCriteria] = useState("");
@@ -1091,41 +1090,6 @@ export function WorkflowsPage() {
           ? client.invalidateQueries({ queryKey: workflowKeys.detail(id) })
           : Promise.resolve(),
       ]);
-    },
-  });
-  const removal = useMutation({
-    mutationFn: ({
-      workflowId,
-      version,
-    }: {
-      workflowId: string;
-      version: number;
-    }) => workflowsApi.remove(workflowId, version),
-    onMutate: () => setCommandError(null),
-    onSuccess: async (_result, { workflowId }) => {
-      await client.cancelQueries({ queryKey: workflowKeys.detail(workflowId) });
-      client.removeQueries({ queryKey: workflowKeys.detail(workflowId) });
-      setConfirmAction(null);
-      client.setQueryData<{ items: WorkflowSummary[] }>(
-        workflowKeys.all,
-        (current) =>
-          current && {
-            items: current.items.filter(
-              (item) => item.workflowId !== workflowId,
-            ),
-          },
-      );
-      if (id === workflowId) navigate("/workflows", { replace: true });
-      await Promise.all([
-        client.invalidateQueries({ queryKey: workflowKeys.all }),
-        client.invalidateQueries({ queryKey: ["projects"] }),
-      ]);
-    },
-    onError: async (error, { workflowId }) => {
-      setCommandError(messageOf(error));
-      await client.invalidateQueries({
-        queryKey: workflowKeys.detail(workflowId),
-      });
     },
   });
   const statuses = useMemo(
@@ -1318,9 +1282,7 @@ export function WorkflowsPage() {
                       key={action}
                       size="sm"
                       variant="ghost"
-                      disabled={
-                        command.isPending || removal.isPending || !detail.data
-                      }
+                      disabled={command.isPending || !detail.data}
                       onClick={() => {
                         if (action === "cancel" || action === "reconcile")
                           setConfirmAction(action);
@@ -1361,21 +1323,6 @@ export function WorkflowsPage() {
                   >
                     <PenLine data-icon="inline-start" />
                     Revise
-                  </Button>
-                ) : null}
-                {detail.data.availableActions.includes("delete") ? (
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label="Delete Workflow"
-                    title="Delete Workflow"
-                    disabled={command.isPending || removal.isPending}
-                    onClick={() => {
-                      setCommandError(null);
-                      setConfirmAction("delete");
-                    }}
-                  >
-                    <Trash2 />
                   </Button>
                 ) : null}
               </div>
@@ -1440,24 +1387,20 @@ export function WorkflowsPage() {
           <Dialog
             open={Boolean(confirmAction)}
             onOpenChange={(open) => {
-              if (!open && !removal.isPending) setConfirmAction(null);
+              if (!open && !command.isPending) setConfirmAction(null);
             }}
           >
             <DialogContent>
               <DialogHeader>
                 <DialogTitle>
-                  {confirmAction === "delete"
-                    ? "Delete this Workflow?"
-                    : confirmAction === "reconcile"
-                      ? "Discard unavailable results?"
-                      : "Cancel this Workflow?"}
+                  {confirmAction === "reconcile"
+                    ? "Discard unavailable results?"
+                    : "Cancel this Workflow?"}
                 </DialogTitle>
                 <DialogDescription>
-                  {confirmAction === "delete"
-                    ? "This removes the Workflow from the workspace. Files created by its steps and chat messages are retained. This cannot be undone."
-                    : confirmAction === "reconcile"
-                      ? "Confirm that you have checked the effects of interrupted attempts. Their unavailable output will be discarded; unknown usage remains reserved."
-                      : "This stops further steps. Effects of steps already executed are retained."}
+                  {confirmAction === "reconcile"
+                    ? "Confirm that you have checked the effects of interrupted attempts. Their unavailable output will be discarded; unknown usage remains reserved."
+                    : "This stops further steps. Effects of steps already executed are retained."}
                 </DialogDescription>
               </DialogHeader>
               {commandError ? (
@@ -1468,35 +1411,25 @@ export function WorkflowsPage() {
               <DialogFooter>
                 <Button
                   variant="outline"
-                  disabled={removal.isPending}
+                  disabled={command.isPending}
                   onClick={() => setConfirmAction(null)}
                 >
                   Keep Workflow
                 </Button>
                 <Button
                   variant="destructive"
-                  disabled={command.isPending || removal.isPending}
+                  disabled={command.isPending}
                   onClick={() => {
-                    if (confirmAction === "delete" && id && detail.data)
-                      removal.mutate({
-                        workflowId: id,
-                        version: detail.data.workflowVersion,
-                      });
-                    else if (confirmAction && confirmAction !== "delete")
+                    if (confirmAction)
                       command.mutate(
                         { action: confirmAction },
                         { onSuccess: () => setConfirmAction(null) },
                       );
                   }}
                 >
-                  {removal.isPending ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : null}
-                  {confirmAction === "delete"
-                    ? "Delete Workflow"
-                    : confirmAction === "reconcile"
-                      ? "Discard lost result"
-                      : "Cancel Workflow"}
+                  {confirmAction === "reconcile"
+                    ? "Discard lost result"
+                    : "Cancel Workflow"}
                 </Button>
               </DialogFooter>
             </DialogContent>

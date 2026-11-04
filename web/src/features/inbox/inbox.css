@@ -18,7 +18,6 @@
   --aic-amber: var(--attention-fill);
   --aic-green: var(--success-fill);
   --aic-red: var(--destructive);
-  --aic-focus: var(--ring);
   --aic-count: var(--muted);
   --aic-ease: cubic-bezier(0.32, 0.72, 0.24, 1);
   display: flex;
@@ -32,11 +31,6 @@
   font-size: var(--type-secondary);
   line-height: 20px;
   -webkit-font-smoothing: antialiased;
-}
-.aic button:focus-visible,
-.aic a:focus-visible {
-  outline: 2px solid var(--aic-focus);
-  outline-offset: 2px;
 }
 .aic ul,
 .aic ol {
@@ -498,4 +492,153 @@
   height: 16px;
   flex: none;
   color: var(--success);
+}
+
+/* List view: Tasks beside the selected Task, as in the macOS Task pane. */
+.aic-md {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: minmax(272px, 320px) minmax(0, 1fr);
+  border-top: 1px solid var(--aic-line);
+}
+.aic-ls {
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 12px 16px;
+  border-right: 1px solid var(--aic-line);
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+  scrollbar-width: thin;
+}
+.aic-ls h2 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 20px 12px 4px;
+  color: var(--aic-muted);
+  font-size: var(--type-micro);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 16px;
+  text-transform: uppercase;
+}
+.aic-ls h2 em {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--corner-md);
+  background: var(--muted);
+  color: var(--aic-text);
+  font-size: 0.9em;
+  font-style: normal;
+  letter-spacing: 0;
+  text-align: center;
+}
+.aic-ls ul {
+  display: grid;
+  gap: 2px;
+}
+.aic-row {
+  display: grid;
+  width: 100%;
+  align-items: center;
+  gap: 8px 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 8px 12px;
+  border-radius: var(--corner-sm);
+  text-align: left;
+  transition: background-color var(--motion-press) ease;
+}
+.aic-row:hover {
+  background: var(--muted);
+}
+.aic-row[aria-current="true"] {
+  background: var(--accent);
+}
+.aic-row b {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--aic-ink);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aic-row:is([data-st="draft"], [data-st="cancelled"]) b {
+  color: var(--aic-text);
+}
+.aic-row time {
+  color: var(--aic-muted);
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: var(--type-micro);
+  font-variant-numeric: tabular-nums;
+}
+.aic-strip {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  grid-column: 1 / -1;
+}
+.aic-strip i {
+  width: 16px;
+  height: 4px;
+  border-radius: var(--corner-xs);
+  background: color-mix(in srgb, var(--aic-muted) 35%, transparent);
+}
+.aic-strip i[data-st="done"] {
+  background: var(--aic-green);
+}
+.aic-strip i[data-st="run"] {
+  background: var(--aic-blue);
+}
+.aic-strip i[data-st="wait"] {
+  background: var(--aic-amber);
+}
+.aic-strip i[data-st="next"] {
+  border: 1px solid color-mix(in srgb, var(--aic-muted) 45%, transparent);
+  background: none;
+}
+.aic-strip span {
+  margin-left: 4px;
+  color: var(--aic-muted);
+  font-size: var(--type-micro);
+  line-height: 16px;
+}
+.aic-row[data-st="waiting"] .aic-strip span {
+  color: var(--attention);
+}
+.aic-dt {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+@media (max-width: 767px) {
+  .aic-md {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .aic-md .aic-dt {
+    display: none;
+  }
+  .aic-ls {
+    border-right: 0;
+    background: none;
+  }
+}
+.aic-ls-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 0 4px;
+}
+.aic-ls-tools [data-slot="input-group"] {
+  background: var(--background);
+}
+.aic-ls-tools + section h2 {
+  margin-top: 12px;
+}
+.aic-ls-empty {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 16px 12px;
 }

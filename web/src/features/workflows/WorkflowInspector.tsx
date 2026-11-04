@@ -13,6 +13,8 @@ type WorkflowInspectorProps = {
   onTabChange: (tab: HubTab) => void;
   onToggle: () => void;
   runCount: number;
+  /** Names the first tab; a saved Workflow lists the Tasks that use it. */
+  runsLabel?: string;
   criteriaCount: string;
   summary: { title: string; meta: string; status: ReactNode; timer?: string };
   workflows: ReactNode;
@@ -26,6 +28,7 @@ export function WorkflowInspector({
   onTabChange,
   onToggle,
   runCount,
+  runsLabel = "Runs",
   criteriaCount,
   summary,
   workflows,
@@ -48,7 +51,7 @@ export function WorkflowInspector({
             <div className="workflow-hub-tabs">
               <TabsList activateOnFocus aria-label="Workflow detail views">
                 <TabsTrigger value="workflows">
-                  Runs <b>{runCount}</b>
+                  {runsLabel} <b>{runCount}</b>
                 </TabsTrigger>
                 <TabsTrigger value="node">Node</TabsTrigger>
                 <TabsTrigger value="criteria">

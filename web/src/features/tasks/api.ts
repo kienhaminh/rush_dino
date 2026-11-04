@@ -26,6 +26,8 @@ export type TaskSummary = {
   reason: string | null;
   result: string | null;
   currentProcessName: string | null;
+  /** The saved Workflow the latest phase runs; null for Task-local adaptive work. */
+  currentProcessId: string | null;
   phaseCount: number;
   startedAt: string | null;
   createdAt: string;

@@ -6,7 +6,7 @@ import {
   CircleDashed,
   CircleHelp,
   Clock3,
-  ListTodo,
+  Activity,
   LoaderCircle,
   OctagonX,
   RefreshCw,
@@ -120,7 +120,7 @@ export function BackgroundWorkDialog({ onClose }: { onClose: () => void }) {
           <DialogHeader>
             <div className="flex min-w-0 flex-col gap-1">
               <div className="flex min-w-0 items-start gap-3">
-                <ListTodo
+                <Activity
                   aria-hidden="true"
                   className="mt-0.5 size-[20px] shrink-0 text-primary"
                 />
@@ -233,7 +233,7 @@ export function BackgroundWorkDialog({ onClose }: { onClose: () => void }) {
                 <Empty className="min-h-64" variant="plain">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
-                      <ListTodo aria-hidden="true" />
+                      <Activity aria-hidden="true" />
                     </EmptyMedia>
                     <EmptyTitle>No background work yet</EmptyTitle>
                     <EmptyDescription>
@@ -247,7 +247,7 @@ export function BackgroundWorkDialog({ onClose }: { onClose: () => void }) {
                     <Empty className="min-h-64" variant="plain">
                       <EmptyHeader>
                         <EmptyMedia variant="icon">
-                          <ListTodo aria-hidden="true" />
+                          <Activity aria-hidden="true" />
                         </EmptyMedia>
                         <EmptyTitle>No matching background work</EmptyTitle>
                         <EmptyDescription>

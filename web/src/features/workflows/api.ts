@@ -140,11 +140,6 @@ export const workflowsApi = {
     request<WorkflowDetail>(`/api/workflows/${segment(id)}`, { signal }).then(
       normalizeWorkflow,
     ),
-  remove: (id: string, expectedVersion: number) =>
-    request<void>(`/api/workflows/${segment(id)}`, {
-      method: "DELETE",
-      body: { expectedVersion },
-    }),
   command: (
     id: string,
     body: {

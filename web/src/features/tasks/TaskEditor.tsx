@@ -93,8 +93,7 @@ export function TaskEditor({
   const identity = useRef({ payload: "", commandId: newTaskCommandId() });
   const criterionRefs = useRef<(HTMLInputElement | null)[]>([]);
   const availableProcesses = processes.filter(
-    (process) =>
-      process.enabled && process.mode && process.reviewState === "approved",
+    (process) => process.enabled && process.reviewState === "approved",
   );
   const projectOptions: SelectOption[] = projects.map((project) => ({
     value: project.id,
