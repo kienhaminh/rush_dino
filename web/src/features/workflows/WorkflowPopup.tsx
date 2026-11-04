@@ -3,10 +3,9 @@ import type { ReactNode } from "react";
 type WorkflowPopupProps = {
   open: boolean;
   children: ReactNode;
-  header: ReactNode;
 };
 
-export function WorkflowPopup({ open, children, header }: WorkflowPopupProps) {
+export function WorkflowPopup({ open, children }: WorkflowPopupProps) {
   return (
     <section
       className={`workflow-hub${open ? "" : " collapsed"}`}
@@ -21,7 +20,6 @@ export function WorkflowPopup({ open, children, header }: WorkflowPopupProps) {
       onWheel={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}
     >
-      <div className="workflow-hub-header">{header}</div>
       {children}
     </section>
   );

@@ -247,6 +247,7 @@ Adapters that still hold rules; move each into the named domain function.
 - **Legacy scheduled Workflow jobs need manual conversion.** Their graph ID and input do not identify a complete Task request, Project and approved Workflow. Already admitted runs can still recover; a new trigger requires a Task automation instead.
 
 - **Web Workflow revision does not author graph topology or contracts.**
+- **The web Workflow inspector omits the mock's phase lanes, live progress line, findings, Needs-you question and session activity;** the Workflow API does not expose them yet.
 - **JSON contracts use a bounded subset of JSON Schema.**
 - **Retired graph capabilities have no script replacement yet (ADR 0036).**
 - **Spec criteria are not verified for script Workflows (ADR 0036).**

@@ -1,11 +1,14 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   Bot,
-  Check,
-  Clock3,
+  Circle,
+  CircleCheck,
+  CircleX,
   GitBranch,
   Pause,
   PenLine,
@@ -34,17 +37,15 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { messageOf, readableError } from "../../lib/http";
 import type {
-  WorkflowAttempt,
   WorkflowDetail,
   WorkflowGraph as WorkflowGraphData,
   WorkflowNode,
   WorkflowSummary,
-  NodeValidationReport,
 } from "./api";
 import { workflowKeys, workflowsApi } from "./api";
 import type { NodeStatus } from "./WorkflowGraph";
-import { NodeKindMark, NodeStatusIcon, WorkflowGraph } from "./WorkflowGraph";
-import { nodeTitle, statusLabel } from "./workflow-node-model";
+import { WorkflowGraph } from "./WorkflowGraph";
+import { nodeKindLabel, nodeTitle, statusLabel } from "./workflow-node-model";
 import { WorkflowInspector, type HubTab } from "./WorkflowInspector";
 import { formatUsd } from "../../lib/usd";
 import "./workflows.css";
@@ -76,21 +77,83 @@ function formatDuration(milliseconds: number) {
   const seconds = Math.max(0, Math.round(milliseconds / 1000));
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  if (minutes < 60)
+    return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
+function formatLimit(seconds: number) {
+  if (seconds >= 3600 && seconds % 3600 === 0) return `${seconds / 3600}h`;
+  if (seconds % 60 === 0) return `${seconds / 60}m`;
+  return `${seconds}s`;
+}
+
+function elapsed(start: string, end?: string | null) {
+  const started = Date.parse(start);
+  const finished = end ? Date.parse(end) : Date.now();
+  return Number.isNaN(started) || Number.isNaN(finished)
+    ? undefined
+    : formatDuration(finished - started);
+}
+
+function pastLimit(start: string, seconds: number) {
+  return Date.now() - Date.parse(start) > seconds * 1000;
+}
+
+const LIVE_STATES = new Set([
+  "queued",
+  "executing",
+  "cancelling",
+  "waiting_for_input",
+]);
+
+function runElapsed(item: WorkflowSummary) {
+  return elapsed(
+    item.createdAt,
+    LIVE_STATES.has(item.state) ? null : item.updatedAt,
+  );
+}
+
+type StatusTone = "run" | "need" | "done" | "fail" | "queue" | "off";
+
+function StatusTag({
+  tone,
+  children,
+}: {
+  tone: StatusTone;
+  children: ReactNode;
+}) {
+  return (
+    <span className={`wd-st ${tone}`}>
+      <i aria-hidden="true" />
+      {children}
+    </span>
+  );
+}
+
+function nodeTone(status: NodeStatus): StatusTone {
+  if (status === "succeeded") return "done";
+  if (status === "running") return "run";
+  if (status === "waiting") return "need";
+  if (status === "failed") return "fail";
+  return "queue";
+}
+
+function workflowTone(state: string): StatusTone {
+  if (state === "executing" || state === "cancelling") return "run";
+  if (state === "waiting_for_input") return "need";
+  if (state === "failed" || state === "unknown") return "fail";
+  if (state === "completed") return "done";
+  if (state === "cancelled") return "off";
+  return "queue";
 }
 
 function nodeDurations(detail: WorkflowDetail) {
   const durations = new Map<string, string>();
   for (const node of detail.graph.nodes) {
     const attempt = latestAttempt(detail, node.id);
-    if (!attempt) continue;
-    const started = Date.parse(attempt.startedAt);
-    const finished = attempt.completedAt
-      ? Date.parse(attempt.completedAt)
-      : Date.now();
-    if (!Number.isNaN(started) && !Number.isNaN(finished))
-      durations.set(node.id, formatDuration(finished - started));
+    const duration = attempt && elapsed(attempt.startedAt, attempt.completedAt);
+    if (duration) durations.set(node.id, duration);
   }
   return durations;
 }
@@ -160,19 +223,6 @@ function displayTime(value?: string | null) {
   if (!value) return "—";
   const date = new Date(value);
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
-}
-
-function shortTime(value?: string | null) {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.valueOf())) return value;
-  const time = date.toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  return date.toDateString() === new Date().toDateString()
-    ? time
-    : `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
 }
 
 function parseOutput(value: string | null) {
@@ -298,7 +348,6 @@ function WorkflowsList({
   pending,
   error,
   onRetry,
-  progress,
 }: {
   items: WorkflowSummary[];
   selectedId?: string;
@@ -306,12 +355,11 @@ function WorkflowsList({
   pending: boolean;
   error: unknown;
   onRetry: () => void;
-  progress?: string;
 }) {
   if (pending) {
     return (
       <div className="workflow-list-state" role="status">
-        <Spinner /> Loading workflows…
+        <Spinner /> Loading runs…
       </div>
     );
   }
@@ -320,7 +368,7 @@ function WorkflowsList({
       <div className="workflow-list-state workflow-list-error">
         <Alert variant="destructive">
           <AlertCircle />
-          <AlertTitle>Unable to load workflows</AlertTitle>
+          <AlertTitle>Unable to load runs</AlertTitle>
           <AlertDescription>{messageOf(error)}</AlertDescription>
         </Alert>
         <Button variant="outline" size="sm" onClick={onRetry}>
@@ -330,29 +378,48 @@ function WorkflowsList({
     );
   }
   return (
-    <div className="workflow-list compact" aria-label="Workflows">
+    <ul className="wd-runs" aria-label="Workflow runs">
       {items.map((item) => {
         const current = selectedId === item.workflowId;
+        const agents = item.agentIds ?? [];
+        const steps = item.nodeCount ?? 0;
         return (
-          <button
-            type="button"
-            className={`workflow-list-item${current ? " current" : ""}`}
-            key={item.workflowId}
-            aria-current={current || undefined}
-            onClick={() => onSelect(item.workflowId)}
-          >
-            <i className={`workflow-state-dot ${stateTone(item.state)}`} />
-            <span className="workflow-list-copy">
-              <span className="workflow-list-title">{item.objective}</span>
-              <span className="workflow-list-meta">
-                {prettyStatus(item.state)}
-                {current && progress ? ` · ${progress}` : ""}
+          <li key={item.workflowId}>
+            <button
+              type="button"
+              className={current ? "cur" : undefined}
+              aria-current={current || undefined}
+              onClick={() => onSelect(item.workflowId)}
+            >
+              <span className="wd-rt">
+                <b title={item.objective}>{item.objective}</b>
+                <span className="wd-tm">{runElapsed(item)}</span>
               </span>
-            </span>
-          </button>
+              <span className="wd-rm">
+                <StatusTag tone={workflowTone(item.state)}>
+                  {prettyStatus(item.state)}
+                </StatusTag>
+                <span className="wd-mut">
+                  {steps} {steps === 1 ? "step" : "steps"}
+                </span>
+                {agents.length ? (
+                  <span
+                    className="wd-avs"
+                    aria-label={`Agents: ${agents.map(humanizeKey).join(", ")}`}
+                  >
+                    {agents.slice(0, 4).map((agent) => (
+                      <span className="wd-av" key={agent} aria-hidden="true">
+                        {humanizeKey(agent).slice(0, 1)}
+                      </span>
+                    ))}
+                  </span>
+                ) : null}
+              </span>
+            </button>
+          </li>
         );
       })}
-    </div>
+    </ul>
   );
 }
 
@@ -362,33 +429,97 @@ function attemptStatusLabel(status: string) {
   return prettyStatus(status);
 }
 
-function NodeChip({
+function attemptTone(status: string): StatusTone {
+  if (status === "succeeded") return "done";
+  if (status === "failed") return "fail";
+  if (status === "running") return "run";
+  if (status === "unknown") return "need";
+  return "queue";
+}
+
+function NodeAvatar({ node }: { node: WorkflowNode }) {
+  if (node.capability === "script")
+    return (
+      <span className="wd-av g" aria-hidden="true">
+        JS
+      </span>
+    );
+  if (node.capability === "function")
+    return (
+      <span className="wd-av g" aria-hidden="true">
+        ƒ
+      </span>
+    );
+  return (
+    <span className="wd-av" aria-hidden="true">
+      {nodeKindLabel(node).slice(0, 1)}
+    </span>
+  );
+}
+
+function NodeLink({
   detail,
   nodeId,
-  statuses,
   onSelectNode,
 }: {
   detail: WorkflowDetail;
   nodeId: string;
-  statuses: Map<string, NodeStatus>;
   onSelectNode: (nodeId: string) => void;
 }) {
-  const known = detail.graph.nodes.some((node) => node.id === nodeId);
-  if (!known)
-    return <span className="workflow-chip">{humanizeKey(nodeId)}</span>;
+  if (!detail.graph.nodes.some((node) => node.id === nodeId))
+    return <span>{humanizeKey(nodeId)}</span>;
   return (
     <button
       type="button"
-      className="workflow-chip"
-      title={nodeTitle({ id: nodeId })}
+      className="wd-link"
       onClick={() => onSelectNode(nodeId)}
     >
-      <i
-        className={`workflow-status-dot ${statuses.get(nodeId) ?? "pending"}`}
-      />
-      <span>{nodeTitle({ id: nodeId })}</span>
+      {nodeTitle({ id: nodeId })}
     </button>
   );
+}
+
+function NodeLinks({
+  detail,
+  nodeIds,
+  onSelectNode,
+}: {
+  detail: WorkflowDetail;
+  nodeIds: string[];
+  onSelectNode: (nodeId: string) => void;
+}) {
+  return nodeIds.map((nodeId, index) => (
+    <Fragment key={nodeId}>
+      {index === 0 ? "" : index === nodeIds.length - 1 ? " and " : ", "}
+      <NodeLink detail={detail} nodeId={nodeId} onSelectNode={onSelectNode} />
+    </Fragment>
+  ));
+}
+
+type Check = { text: string; state: "ok" | "no" | "wait"; note?: ReactNode };
+
+function CheckList({ items }: { items: Check[] }) {
+  return (
+    <ul className="wd-checks">
+      {items.map((item, index) => (
+        <li className={item.state} key={`${index}-${item.text}`}>
+          {item.state === "ok" ? (
+            <CircleCheck className="wd-ic" aria-label="Met" />
+          ) : item.state === "no" ? (
+            <CircleX className="wd-ic" aria-label="Not met" />
+          ) : (
+            <Circle className="wd-ic" aria-label="Not verified" />
+          )}
+          <span>{item.text}</span>
+          {item.note ? <em>{item.note}</em> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function checkState(result?: { passed: boolean }): Check["state"] {
+  return result ? (result.passed ? "ok" : "no") : "wait";
 }
 
 function NodePanel({
@@ -397,276 +528,304 @@ function NodePanel({
   status,
   statuses,
   durations,
-  attempt,
+  report,
   onSelectNode,
+  onRetry,
 }: {
   detail: WorkflowDetail;
   node: WorkflowNode;
   status: NodeStatus;
   statuses: Map<string, NodeStatus>;
   durations: Map<string, string>;
-  attempt?: WorkflowAttempt;
+  report: VerificationReport | null;
   onSelectNode: (nodeId: string) => void;
+  onRetry?: () => void;
 }) {
   const history = detail.attempts
     .filter(
       (item) =>
         item.nodeId === node.id && item.revisionId === detail.revisionId,
     )
-    .sort((left, right) => right.ordinal - left.ordinal);
+    .sort((left, right) => left.ordinal - right.ordinal);
+  const latest = history.at(-1);
   const downstream = detail.graph.nodes.filter((item) =>
     item.dependsOn.includes(node.id),
   );
+  const blockers = node.dependsOn.filter(
+    (dependency) => statuses.get(dependency) !== "succeeded",
+  );
+  const output =
+    status === "succeeded"
+      ? history.filter((item) => item.status === "succeeded").at(-1)?.output
+      : null;
+  const who =
+    node.capability === "script"
+      ? "Script"
+      : node.capability === "function"
+        ? "Function"
+        : node.agentId
+          ? humanizeKey(node.agentId)
+          : "Agent";
+  const limit = formatLimit(node.timeoutSeconds);
   const duration = durations.get(node.id);
-  const timeLimit =
-    node.timeoutSeconds >= 3600
-      ? `${Math.round(node.timeoutSeconds / 3600)} hr`
-      : node.timeoutSeconds % 60 === 0
-        ? `${node.timeoutSeconds / 60} min`
-        : `${node.timeoutSeconds} sec`;
+  const stepChecks = node.validator?.criteria ?? [];
+  const stepResults = stepChecks.map((criterion) =>
+    latest?.nodeValidation?.criteria.find(
+      (item) => item.criterion === criterion,
+    ),
+  );
   return (
-    <div className="workflow-node-panel">
-      <div className="workflow-node-panel-heading">
-        <NodeStatusIcon status={status} />
-        <h3 title={node.id}>{nodeTitle(node)}</h3>
-        <span className={`workflow-pill ${status}`}>{statusLabel(status)}</span>
-      </div>
-      <dl className="workflow-node-metadata">
-        <div>
-          <dt>Attempt</dt>
-          <dd>
-            {attempt?.ordinal ?? 0} of {node.maxAttempts}
-          </dd>
+    <div className="wd-panel">
+      <div className="wd-node">
+        <NodeAvatar node={node} />
+        <div className="wd-nm">
+          <h3 title={node.id}>{nodeTitle(node)}</h3>
+          <p>
+            {node.capability === "function" ? (
+              <>
+                Function · <code>{node.function || "function"}</code>
+              </>
+            ) : node.capability === "script" ? (
+              "Script · runs the pinned script"
+            ) : (
+              `${who} · ${node.capability === "agent_session" ? "Agent session" : "Agent task"}`
+            )}
+          </p>
         </div>
-        <div>
-          <dt>Time limit</dt>
-          <dd>{timeLimit}</dd>
-        </div>
-        {duration ? (
-          <div>
-            <dt>Duration</dt>
-            <dd>{duration}</dd>
-          </div>
-        ) : null}
-      </dl>
-      <div className="workflow-node-assignment">
-        <NodeKindMark node={node} />
-        <div>
-          <b>
-            {node.capability === "function"
-              ? "Function"
-              : node.capability === "script"
-                ? "Script"
-                : node.agentId
-                  ? `${node.capability === "agent_session" ? "Agent session" : "Agent task"} · ${humanizeKey(node.agentId)}`
-                  : node.capability === "agent_session"
-                    ? "Agent session"
-                    : "Agent task"}
-          </b>
-          <span>
-            {node.capability === "function"
-              ? `Runs locally, no agent · ${node.function || "function"}`
-              : node.capability === "script"
-                ? "Runs the pinned script"
-                : "Assigned to this step"}
-          </span>
+        <div className="wd-right">
+          <StatusTag tone={nodeTone(status)}>{statusLabel(status)}</StatusTag>
+          {duration ? <span className="wd-tm">{duration}</span> : null}
         </div>
       </div>
+      {status === "pending" && blockers.length ? (
+        <p className="wd-waits">
+          Waits for{" "}
+          <NodeLinks
+            detail={detail}
+            nodeIds={blockers}
+            onSelectNode={onSelectNode}
+          />
+        </p>
+      ) : null}
       {status === "waiting" ? (
-        <div className="workflow-askbox" role="status">
-          <Clock3 aria-hidden="true" />
-          <span>
-            This attempt ended without confirming its result. Check the result
+        <div className="wd-ask" role="status">
+          <h5>Result not confirmed</h5>
+          <p>
+            This try ended without confirming its result. Check the result
             before retrying.
-          </span>
+          </p>
         </div>
       ) : null}
       {node.instructions ? (
-        <section className="workflow-node-instruction-section">
-          <h4>Instructions</h4>
-          <NodeInstructions key={node.id} text={node.instructions} />
-        </section>
+        <NodeInstructions
+          key={`${node.id}:instructions`}
+          text={node.instructions}
+        />
       ) : null}
-      {node.covers.length ? (
-        <div className="workflow-chip-row">
-          <span className="workflow-chip-label">Covers</span>
-          {node.covers.map((cover) => (
-            <span className="workflow-chip" key={cover} title={cover}>
-              <span>{cover}</span>
-            </span>
-          ))}
-        </div>
+      {output != null ? (
+        <LatestOutput key={`${node.id}:output`} output={output} />
       ) : null}
-      <section className="workflow-node-io">
-        <h4>Takes in</h4>
-        {node.inputs.length ? (
-          node.inputs.map((input) => {
-            const source = node.dependsOn.find((dependency) =>
-              detail.graph.nodes
-                .find((item) => item.id === dependency)
-                ?.outputs.includes(input),
-            );
-            return (
-              <div className="workflow-io-row" key={input}>
-                <span className="workflow-io-arrow">←</span>
-                <span className="workflow-io-name">{humanizeKey(input)}</span>
-                {source ? (
-                  <>
-                    <span className="workflow-io-from">from</span>
-                    <NodeChip
-                      detail={detail}
-                      nodeId={source}
-                      statuses={statuses}
-                      onSelectNode={onSelectNode}
-                    />
-                  </>
-                ) : null}
-              </div>
-            );
-          })
-        ) : node.dependsOn.length ? (
-          <div className="workflow-io-row">
-            <span className="workflow-io-arrow">←</span>
-            <span className="workflow-io-from">after</span>
-            {node.dependsOn.map((dependency) => (
-              <NodeChip
-                key={dependency}
-                detail={detail}
-                nodeId={dependency}
-                statuses={statuses}
-                onSelectNode={onSelectNode}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="workflow-io-row workflow-muted">
-            Nothing · this step starts the Workflow
-          </div>
-        )}
-        <h4>Produces</h4>
-        {node.outputs.length ? (
-          node.outputs.map((value) => {
-            const consumers = downstream.filter((item) =>
-              item.inputs.includes(value),
-            );
-            return (
-              <div className="workflow-io-row" key={value}>
-                <span className="workflow-io-arrow">→</span>
-                <span className="workflow-io-name">{humanizeKey(value)}</span>
-                {consumers.length ? (
-                  <>
-                    <span className="workflow-io-from">for</span>
-                    {consumers.map((consumer) => (
-                      <NodeChip
-                        key={consumer.id}
-                        detail={detail}
-                        nodeId={consumer.id}
-                        statuses={statuses}
-                        onSelectNode={onSelectNode}
-                      />
-                    ))}
-                  </>
-                ) : (
-                  <span className="workflow-io-from">· final result</span>
-                )}
-              </div>
-            );
-          })
-        ) : (
-          <div className="workflow-io-row workflow-muted">
-            No named outputs.
-          </div>
-        )}
-      </section>
-      <section className="workflow-node-attempts" aria-label="Attempts">
-        <h4>Attempts</h4>
-        {history.length ? (
-          history.map((item, index) => {
-            const executions = item.scriptExecutions?.length
-              ? item.scriptExecutions
-              : item.scriptExecutionId
-                ? [
-                    {
-                      stage: "script",
-                      executionId: item.scriptExecutionId,
-                      state: item.status,
-                    },
-                  ]
-                : [];
-            return (
-              <article className="workflow-attempt-card" key={item.attemptId}>
-                <div className="workflow-attempt-card-heading">
-                  <span className={`workflow-pill ${attemptTone(item.status)}`}>
-                    {attemptStatusLabel(item.status)}
+      {history.length ? (
+        <section className="wd-sec" aria-label="Tries">
+          <h4>Tries</h4>
+          <ul className="wd-tries">
+            {history.map((item) => {
+              const over =
+                item.status === "running" &&
+                pastLimit(item.startedAt, node.timeoutSeconds);
+              return (
+                <li key={item.attemptId}>
+                  <span className="wd-try">
+                    Try {item.ordinal}/{node.maxAttempts}
                   </span>
-                  <b>Attempt {item.ordinal}</b>
+                  <StatusTag tone={attemptTone(item.status)}>
+                    {attemptStatusLabel(item.status)}
+                  </StatusTag>
                   <span
-                    className="workflow-attempt-time"
+                    className="wd-why"
+                    title={item.error ? readableError(item.error) : undefined}
+                  >
+                    {who}
+                    {item.error ? (
+                      ` · ${readableError(item.error)}`
+                    ) : over ? (
+                      <>
+                        {" · "}
+                        <span className="wd-warn">over the {limit} limit</span>
+                      </>
+                    ) : null}
+                  </span>
+                  <span
+                    className="wd-tm"
                     title={`Started ${displayTime(item.startedAt)}${
                       item.completedAt
                         ? ` · finished ${displayTime(item.completedAt)}`
                         : ""
                     }`}
                   >
-                    {shortTime(item.startedAt)}
+                    {elapsed(item.startedAt, item.completedAt)}
                   </span>
-                </div>
-                {item.error ? (
-                  <p className="workflow-attempt-card-error">
-                    <AlertCircle aria-hidden="true" />
-                    <span>{readableError(item.error)}</span>
-                  </p>
-                ) : null}
-                <details>
-                  <summary>Input</summary>
-                  <StructuredValue value={item.input} />
-                </details>
-                {item.output !== null ? (
-                  <details open={index === 0}>
-                    <summary>Result</summary>
-                    <StructuredValue value={parseOutput(item.output)} />
-                  </details>
-                ) : null}
-                {item.nodeValidation ? (
-                  <NodeValidationReportPanel report={item.nodeValidation} />
-                ) : null}
-                {executions.length ? (
-                  <details>
-                    <summary>Script executions ({executions.length})</summary>
-                    {executions.map((execution) => (
-                      <p
-                        key={`${execution.stage}-${execution.executionId}`}
-                        className="workflow-muted"
-                      >
-                        {humanizeKey(execution.stage)} ·{" "}
-                        {prettyStatus(execution.state ?? "unknown")} ·{" "}
-                        <code>{execution.executionId}</code>
-                      </p>
-                    ))}
-                  </details>
-                ) : null}
-              </article>
-            );
-          })
-        ) : (
-          <p className="workflow-muted">No attempts yet.</p>
-        )}
-      </section>
-      {node.validator?.criteria.length ? (
-        <details className="workflow-node-more">
-          <summary>Step checks ({node.validator.criteria.length})</summary>
-          <ul>
-            {node.validator.criteria.map((criterion) => (
-              <li key={criterion}>{criterion}</li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
-        </details>
+        </section>
       ) : null}
-      {node.capability === "script" && node.script?.source ? (
-        <details className="workflow-node-more">
-          <summary>Script source</summary>
-          <pre>{node.script.source}</pre>
-        </details>
+      {status === "failed" && latest?.error ? (
+        <div className="wd-err">
+          <pre>{readableError(latest.error)}</pre>
+          {onRetry ? (
+            <div className="wd-actions">
+              <Button type="button" size="xs" onClick={onRetry}>
+                <RotateCcw data-icon="inline-start" />
+                Retry
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {stepChecks.length ? (
+        <section className="wd-sec">
+          <h4>
+            Step criteria{" "}
+            <b>
+              {stepResults.filter((item) => item?.passed).length}/
+              {stepChecks.length}
+            </b>
+          </h4>
+          <CheckList
+            items={stepChecks.map((criterion, index) => ({
+              text: criterion,
+              state: checkState(stepResults[index]),
+            }))}
+          />
+        </section>
+      ) : null}
+      <section className="wd-sec">
+        <h4>Data</h4>
+        <ul className="wd-io">
+          {node.inputs.length ? (
+            node.inputs.map((input) => {
+              const source = node.dependsOn.find((dependency) =>
+                detail.graph.nodes
+                  .find((item) => item.id === dependency)
+                  ?.outputs.includes(input),
+              );
+              return (
+                <li key={`in-${input}`}>
+                  <ArrowLeft className="wd-ic" aria-label="Takes in" />
+                  <span className="wd-art">{humanizeKey(input)}</span>
+                  {source ? (
+                    <span className="wd-mut">
+                      from{" "}
+                      <NodeLink
+                        detail={detail}
+                        nodeId={source}
+                        onSelectNode={onSelectNode}
+                      />
+                    </span>
+                  ) : null}
+                </li>
+              );
+            })
+          ) : node.dependsOn.length ? (
+            <li>
+              <ArrowLeft className="wd-ic" aria-label="Takes in" />
+              <span className="wd-mut">
+                After{" "}
+                <NodeLinks
+                  detail={detail}
+                  nodeIds={node.dependsOn}
+                  onSelectNode={onSelectNode}
+                />
+              </span>
+            </li>
+          ) : (
+            <li className="wd-mut">
+              <ArrowLeft className="wd-ic" aria-label="Takes in" />
+              Workflow input
+            </li>
+          )}
+          {node.outputs.map((value) => {
+            const consumers = downstream
+              .filter((item) => item.inputs.includes(value))
+              .map((item) => item.id);
+            return (
+              <li key={`out-${value}`}>
+                <ArrowRight className="wd-ic" aria-label="Produces" />
+                <span className="wd-art">{humanizeKey(value)}</span>
+                <span className="wd-mut">
+                  {consumers.length ? (
+                    <>
+                      to{" "}
+                      <NodeLinks
+                        detail={detail}
+                        nodeIds={consumers}
+                        onSelectNode={onSelectNode}
+                      />
+                    </>
+                  ) : (
+                    "final result"
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+      {node.covers.length ? (
+        <section className="wd-sec">
+          <h4>
+            Covers <b>{node.covers.length}</b>
+          </h4>
+          <CheckList
+            items={node.covers.map((cover) => ({
+              text: cover,
+              state: checkState(
+                report?.criteria.find((item) => item.criterion === cover),
+              ),
+            }))}
+          />
+        </section>
+      ) : null}
+      {latest || (node.capability === "script" && node.script?.source) ? (
+        <section className="wd-sec wd-more">
+          {latest ? (
+            <details>
+              <summary>Latest try input</summary>
+              <StructuredValue value={latest.input} />
+            </details>
+          ) : null}
+          {node.capability === "script" && node.script?.source ? (
+            <details>
+              <summary>Script source</summary>
+              <pre>{node.script.source}</pre>
+            </details>
+          ) : null}
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function LatestOutput({ output }: { output: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const long = output.length > 240;
+  return (
+    <div className="wd-result">
+      <h4>Latest output</h4>
+      <div data-clamped={long && !expanded ? "" : undefined}>
+        <StructuredValue value={parseOutput(output)} />
+      </div>
+      {long ? (
+        <button
+          type="button"
+          className="wd-link"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? "Show less" : "Show full output"}
+        </button>
       ) : null}
     </div>
   );
@@ -674,14 +833,14 @@ function NodePanel({
 
 function NodeInstructions({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false);
-  const long = text.length > 280 || text.split("\n").length > 4;
+  const long = text.length > 160 || text.split("\n").length > 2;
   return (
-    <div className="workflow-node-instructions">
-      <p data-clamped={long && !expanded ? "" : undefined}>{text}</p>
+    <div className="wd-instructions">
+      <p className={`wd-text${long && !expanded ? " clamp" : ""}`}>{text}</p>
       {long ? (
         <button
           type="button"
-          className="workflow-text-toggle"
+          className="wd-link"
           aria-expanded={expanded}
           onClick={() => setExpanded((value) => !value)}
         >
@@ -690,14 +849,6 @@ function NodeInstructions({ text }: { text: string }) {
       ) : null}
     </div>
   );
-}
-
-function attemptTone(status: string) {
-  if (status === "succeeded") return "succeeded";
-  if (status === "failed") return "failed";
-  if (status === "running") return "running";
-  if (status === "unknown") return "waiting";
-  return "pending";
 }
 
 type VerificationReport = {
@@ -741,174 +892,108 @@ function readVerificationReport(
   }
 }
 
-function NodeValidationReportPanel({
-  report,
-}: {
-  report: NodeValidationReport;
-}) {
+function workflowReport(detail: WorkflowDetail) {
+  const verification = latestAttempt(detail, "__verify");
   return (
-    <section
-      className="workflow-panel-section"
-      aria-label="Node validation report"
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <h4>Validation report</h4>
-        <Badge variant={report.passed ? "secondary" : "destructive"}>
-          {report.passed ? "Passed" : "Failed"}
-        </Badge>
-      </div>
-      <p>{report.summary}</p>
-      {report.criteria.length ? (
-        <ul className="mt-2 space-y-2">
-          {report.criteria.map((item, index) => (
-            <li
-              key={`${index}-${item.criterion}`}
-              className="rounded-md bg-muted/30 p-2"
-            >
-              <p className="text-sm">
-                {item.passed ? "✓" : "×"} {item.criterion}
-              </p>
-              {item.evidence.length ? (
-                <ul className="mt-1 space-y-1 pl-4 text-xs text-muted-foreground">
-                  {item.evidence.map((evidence, evidenceIndex) => (
-                    <li key={`${evidence.nodeId}-${evidenceIndex}`}>
-                      {humanizeKey(evidence.nodeId)}: <q>{evidence.quote}</q>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </section>
+    readVerificationReport(verification?.output) ??
+    verification?.nodeValidation ??
+    null
   );
+}
+
+function criteriaResults(
+  detail: WorkflowDetail,
+  report: VerificationReport | null,
+) {
+  return detail.graph.criteria.map((criterion) => {
+    const matches =
+      report?.criteria.filter((item) => item.criterion === criterion) ?? [];
+    return matches.length === 1 ? matches[0] : undefined;
+  });
 }
 
 function CriteriaPanel({
   detail,
+  report,
   onSelectNode,
 }: {
   detail: WorkflowDetail;
+  report: VerificationReport | null;
   onSelectNode: (nodeId: string) => void;
 }) {
   const verification = latestAttempt(detail, "__verify");
-  const report =
-    readVerificationReport(verification?.output) ??
-    verification?.nodeValidation ??
-    null;
-  const verificationFailed = verification?.status === "failed";
+  const criteria = detail.graph.criteria;
+  const results = criteriaResults(detail, report);
+  const met = results.filter((result) => result?.passed).length;
   return (
-    <div className="workflow-criteria-panel">
-      {verificationFailed ? (
-        <Alert variant="destructive" className="mb-2">
-          <AlertCircle />
-          <AlertTitle>Completion verification failed</AlertTitle>
-          <AlertDescription>
+    <div className="wd-panel">
+      {verification?.status === "failed" ? (
+        <div className="wd-err" role="status">
+          <h4>Completion verification failed</h4>
+          <p>
             {verification.error || "The Workflow criteria were not verified."}
-          </AlertDescription>
-        </Alert>
-      ) : detail.state === "completed" ? (
-        <Alert className="mb-2">
-          <Check />
-          <AlertTitle>Workflow completed</AlertTitle>
-          <AlertDescription>
-            All steps and completion verification succeeded.
-          </AlertDescription>
-        </Alert>
+          </p>
+        </div>
       ) : null}
+      {criteria.length ? (
+        <div className="wd-criteria">
+          <div
+            className="wd-prog"
+            role="progressbar"
+            aria-label="Criteria verified"
+            aria-valuemin={0}
+            aria-valuemax={criteria.length}
+            aria-valuenow={met}
+          >
+            <span style={{ width: `${(met / criteria.length) * 100}%` }} />
+          </div>
+          <p className="wd-mut wd-small">
+            {met} of {criteria.length} verified ·{" "}
+            {detail.graph.validator
+              ? "checked by the pinned script"
+              : "from node output quotes"}
+          </p>
+          <CheckList
+            items={criteria.map((criterion, index) => {
+              const result = results[index];
+              const source =
+                result?.evidence[0]?.nodeId ??
+                detail.graph.nodes.find((node) =>
+                  node.covers.includes(criterion),
+                )?.id;
+              return {
+                text: criterion,
+                state: checkState(result),
+                note: source ? (
+                  <NodeLink
+                    detail={detail}
+                    nodeId={source}
+                    onSelectNode={onSelectNode}
+                  />
+                ) : undefined,
+              };
+            })}
+          />
+        </div>
+      ) : (
+        <p className="wd-mut">
+          No acceptance criteria were attached to this revision.
+        </p>
+      )}
       {report ? (
-        <section
-          className="workflow-verification-summary"
-          aria-label="Verification summary"
-        >
+        <div className="wd-result">
           <h4>Verification summary</h4>
           <p>{report.summary}</p>
-        </section>
+        </div>
       ) : (
-        <p className="workflow-muted">
+        <p className="wd-mut wd-small">
           {verification?.output
             ? "The completion check could not be read, so its criteria remain unverified."
             : "No verification report is available yet."}
         </p>
       )}
-      {detail.graph.criteria.length ? (
-        detail.graph.criteria.map((criterion, index) => {
-          const matches =
-            report?.criteria.filter((item) => item.criterion === criterion) ??
-            [];
-          const result = matches.length === 1 ? matches[0] : undefined;
-          return (
-            <article
-              className="workflow-criterion"
-              key={`${index}-${criterion}`}
-            >
-              <NodeStatusIcon
-                status={
-                  result ? (result.passed ? "succeeded" : "failed") : "pending"
-                }
-              />
-              <div className="workflow-criterion-copy">
-                <p className="workflow-criterion-title">{criterion}</p>
-                <p
-                  className={`workflow-criterion-result${result ? (result.passed ? " met" : " unmet") : ""}`}
-                >
-                  {result
-                    ? result.passed
-                      ? "Met"
-                      : "Not met"
-                    : "Not verified"}
-                </p>
-                {result?.evidence.map((source, sourceIndex) => (
-                  <div
-                    className="workflow-criterion-evidence"
-                    key={sourceIndex}
-                  >
-                    <blockquote>{source.quote}</blockquote>
-                    {detail.graph.nodes.some(
-                      (node) => node.id === source.nodeId,
-                    ) ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        aria-label={`Open node ${source.nodeId}`}
-                        onClick={() => onSelectNode(source.nodeId)}
-                      >
-                        Open {humanizeKey(source.nodeId)}
-                      </Button>
-                    ) : (
-                      <span className="workflow-muted">
-                        Source step unavailable
-                      </span>
-                    )}
-                  </div>
-                ))}
-                {result && !result.evidence.length ? (
-                  <p className="workflow-muted">No evidence was supplied.</p>
-                ) : null}
-              </div>
-            </article>
-          );
-        })
-      ) : (
-        <p className="workflow-muted">
-          No acceptance criteria were attached to this revision.
-        </p>
-      )}
-      {verification ? (
-        <section className="workflow-verification-attempt">
-          <p className="workflow-muted">
-            Verification attempt {verification.ordinal} ·{" "}
-            {prettyStatus(verification.status)}
-            {verification.completedAt
-              ? ` · ${displayTime(verification.completedAt)}`
-              : ""}
-          </p>
-        </section>
-      ) : null}
       {detail.graph.specs?.length ? (
-        <section className="workflow-spec-links">
+        <section className="wd-sec">
           <h4>Linked Specs</h4>
           {detail.graph.specs.map((spec) => (
             <div
@@ -922,11 +1007,6 @@ function CriteriaPanel({
           ))}
         </section>
       ) : null}
-      <p className="workflow-verification-note">
-        {detail.graph.validator
-          ? "Completion verification: the pinned script checks every Workflow criterion against accepted outputs. Open a source node to inspect its evidence."
-          : "Completion verification: model assessment with source quotes. Open the source node to inspect its full output."}
-      </p>
     </div>
   );
 }
@@ -1085,15 +1165,21 @@ export function WorkflowsPage() {
   const doneCount = graphNodes.filter(
     (node) => statuses.get(node.id) === "succeeded",
   ).length;
+  const report = detail.data ? workflowReport(detail.data) : null;
+  const criteriaTotal = detail.data?.graph.criteria.length ?? 0;
+  const criteriaMet = detail.data
+    ? criteriaResults(detail.data, report).filter((result) => result?.passed)
+        .length
+    : 0;
+  const retry =
+    detail.data?.availableActions.includes("retry") && !command.isPending
+      ? () => command.mutate({ action: "retry" })
+      : undefined;
   const selectNode = (nodeId: string) => {
     setSelectedNodeId(nodeId);
     setActiveTab("node");
     setHubOpen(true);
   };
-  const attempt =
-    effectiveNode && detail.data
-      ? latestAttempt(detail.data, effectiveNode.id)
-      : undefined;
   const selectWorkflow = (workflowId: string) => {
     setSelectedNodeId(null);
     setCommandError(null);
@@ -1299,13 +1385,24 @@ export function WorkflowsPage() {
               activeTab={activeTab}
               onTabChange={setActiveTab}
               onToggle={() => setHubOpen((open) => !open)}
-              executionCount={list.data?.items.length ?? 0}
-              criteriaCount={detail.data.graph.criteria.length}
+              runCount={list.data?.items.length ?? 0}
+              criteriaCount={
+                report ? `${criteriaMet}/${criteriaTotal}` : `${criteriaTotal}`
+              }
+              summary={{
+                title: detail.data.objective,
+                meta: `${doneCount} of ${graphNodes.length} done`,
+                status: (
+                  <StatusTag tone={workflowTone(detail.data.state)}>
+                    {prettyStatus(detail.data.state)}
+                  </StatusTag>
+                ),
+                timer: runElapsed(detail.data),
+              }}
               workflows={
                 <WorkflowsList
                   items={list.data?.items ?? []}
                   selectedId={id}
-                  progress={`${doneCount} of ${detail.data.graph.nodes.length} done`}
                   onSelect={selectWorkflow}
                   pending={list.isPending}
                   error={list.error}
@@ -1320,8 +1417,9 @@ export function WorkflowsPage() {
                     status={statuses.get(effectiveNode.id) ?? "pending"}
                     statuses={statuses}
                     durations={durations}
-                    attempt={attempt}
+                    report={report}
                     onSelectNode={selectNode}
+                    onRetry={retry}
                   />
                 ) : (
                   <p className="workflow-muted">This revision has no steps.</p>
@@ -1330,6 +1428,7 @@ export function WorkflowsPage() {
               criteria={
                 <CriteriaPanel
                   detail={detail.data}
+                  report={report}
                   onSelectNode={(nodeId) => {
                     setSelectedNodeId(nodeId);
                     setActiveTab("node");
