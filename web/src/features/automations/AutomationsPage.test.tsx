@@ -10,6 +10,7 @@ afterAll(() => {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
 const { QueryClient, QueryClientProvider } =
   await import("@tanstack/react-query");
 const { AutomationsPage } = await import("./AutomationsPage");
@@ -55,6 +56,25 @@ const jobs = [
     consecutiveFailures: 0,
     pausedReason: null,
   },
+  {
+    ...base,
+    id: "cron_task",
+    name: "Weekly review",
+    schedule: { kind: "cron", expr: "0 10 * * 1" },
+    target: {
+      kind: "task",
+      project_id: "project_1",
+      workflow_id: "wf_1",
+      title: "Review report",
+      request: "Review the report",
+      criteria: ["Find errors"],
+    },
+    enabled: true,
+    state: "active",
+    nextRunAt: "2999-01-01T00:00:00Z",
+    consecutiveFailures: 0,
+    pausedReason: null,
+  },
 ];
 
 type Call = { method: string; path: string };
@@ -74,6 +94,8 @@ async function render() {
             status,
           })),
         };
+      if (path.startsWith("/api/cron/cron_task/runs"))
+        return { items: [{ id: "run_task", status: "ok", taskId: "task 42" }] };
       if (path.includes("/runs")) return { items: [] };
       if (path === "/api/workflows")
         return { items: [{ workflowId: "wf_1", objective: "Release notes" }] };
@@ -90,7 +112,9 @@ async function render() {
   await act(async () =>
     createRoot(host).render(
       <QueryClientProvider client={client}>
-        <AutomationsPage />
+        <MemoryRouter>
+          <AutomationsPage />
+        </MemoryRouter>
       </QueryClientProvider>,
     ),
   );
@@ -112,12 +136,21 @@ test("lists automations with their schedule, target and status", async () => {
       "Auto-paused",
     ],
     ["Morning digest", "WorkflowRelease notes", "Every 4 hours", rows[1]![3]!],
+    [
+      "Weekly review",
+      "TaskReview report",
+      "Every Monday at 10:00",
+      rows[2]![3]!,
+    ],
   ]);
   expect(rows[1]![3]).toStartWith("in ");
   const tabs = [...host.querySelectorAll('[role="tab"]')].map(
     (tab) => tab.textContent,
   );
-  expect(tabs).toEqual(["All2", "Active1", "Paused1"]);
+  expect(tabs).toEqual(["All3", "Active2", "Paused1"]);
+  const taskLink = host.querySelectorAll("tbody tr")[2]!.querySelector("a");
+  expect(taskLink?.textContent).toBe("View task");
+  expect(taskLink?.getAttribute("href")).toBe("/tasks/task%2042");
   const dots = host.querySelector('tbody tr [role="img"]');
   expect(dots?.getAttribute("aria-label")).toBe(
     "Last 7 runs: Failed, Failed, Failed, No run, No run, No run, No run",

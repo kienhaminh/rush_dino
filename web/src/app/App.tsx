@@ -100,8 +100,11 @@ export function App() {
         <Route path="inbox" element={<AgentInboxPage />} />
         <Route path="tasks" element={<Navigate to="/inbox" replace />} />
         <Route path="tasks/:id" element={<TaskDetailPage />} />
-        <Route path="processes" element={<ProcessesPage />} />
-        <Route path="workflows" element={<WorkflowsPage />} />
+        <Route
+          path="processes"
+          element={<Navigate to="/workflows" replace />}
+        />
+        <Route path="workflows" element={<ProcessesPage />} />
         <Route
           path="executions"
           element={<Navigate to="/workflows" replace />}

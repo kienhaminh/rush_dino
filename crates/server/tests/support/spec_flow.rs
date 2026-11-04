@@ -112,45 +112,6 @@ pub async fn approve(h: &ToolHarness, project: &str, _conversation: &str, conten
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
-/// Creates the Spec-bound Workflow from a Project Main `conversation`, naming
-/// that Project.
-pub async fn create_workflow(h: &ToolHarness, conversation: &str, specs: Value) -> String {
-    let project = conversation
-        .strip_prefix("project-main-")
-        .expect("a Project Main conversation");
-    let (status, created) = h
-        .api
-        .call(
-            Method::POST,
-            "/api/workflows",
-            Some(json!({
-                "commandId": format!("create-{project}-{}", uuid::Uuid::new_v4()),
-                "expectedVersion": 0,
-                "projectId": project,
-                "graph": graph(specs),
-            })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{created}");
-    created["workflowId"]
-        .as_str()
-        .expect("workflow id")
-        .to_owned()
-}
-
-pub async fn start(h: &ToolHarness, id: &str) {
-    let workflow = h.api.get(&format!("/api/workflows/{id}")).await;
-    let (status, body) = h
-        .api
-        .call(
-            Method::POST,
-            &format!("/api/workflows/{id}/commands"),
-            Some(json!({"action": "start", "commandId": format!("start-{id}"), "expectedVersion": workflow["workflowVersion"]})),
-        )
-        .await;
-    assert!(status.is_success(), "{body}");
-}
-
 pub async fn wait_terminal(h: &ToolHarness, id: &str) -> Value {
     for _ in 0..400 {
         let workflow = h.api.get(&format!("/api/workflows/{id}")).await;

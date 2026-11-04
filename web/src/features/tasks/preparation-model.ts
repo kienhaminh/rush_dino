@@ -8,7 +8,7 @@ function processSteps(process?: ProcessDefinition) {
     .map((id) => id.replaceAll("_", " "));
 }
 
-/** How Phase 1 runs under a proposal: its pinned Workflow, or the planner's choice. */
+/** The Workflow under a proposal: its pinned Workflow, or the planner's choice. */
 export function phaseOneText(
   proposal: TaskProposal,
   processes: ProcessDefinition[] = [],
@@ -36,6 +36,6 @@ export function approvedText(
   if (!approved) return "Approved.";
   const process = processes.find((item) => item.id === approved.processId);
   return process
-    ? `Approved. Phase 1 runs on ${process.name}.`
-    : "Approved. The planner chooses how Phase 1 runs.";
+    ? `Approved. The Task uses ${process.name}.`
+    : "Approved. The planner chooses a Workflow.";
 }

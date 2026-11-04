@@ -307,7 +307,10 @@ impl CommandContract {
         let usage = self.cli_words().join(" ");
         let _ = writeln!(out, "{} (contract v{})", self.id, self.contract_version);
         let _ = writeln!(out, "{}\n", self.purpose);
-        let _ = writeln!(out, "Usage: rushdino {usage} [flags] [--args-file <path>] [--request-id <id>] [--task-id <id>] [--json]\n");
+        let _ = writeln!(
+            out,
+            "Usage: rushdino {usage} [flags] [--args-file <path>] [--request-id <id>] [--task-id <id>] [--json]\n"
+        );
         let flags = self.typed_flags();
         if !flags.is_empty() {
             let _ = writeln!(out, "Flags:");
@@ -322,7 +325,10 @@ impl CommandContract {
             let _ = writeln!(out, "  # {}", example.description);
             let _ = writeln!(out, "  {}", example.cli);
         }
-        let _ = writeln!(out, "\nExit codes: 0 succeeded, 2 invalid invocation, 3 authority refusal, 4 state or request conflict, 5 execution failure, 6 pending after bounded wait, 7 unavailable transport/backend or unknown outcome.");
+        let _ = writeln!(
+            out,
+            "\nExit codes: 0 succeeded, 2 invalid invocation, 3 authority refusal, 4 state or request conflict, 5 execution failure, 6 pending after bounded wait, 7 unavailable transport/backend or unknown outcome."
+        );
         out
     }
 

@@ -113,6 +113,34 @@ impl SystemBroker for LocalSystemBroker {
             .await
     }
 
+    async fn validate_scheduled_task(&self, target: &serde_json::Value) -> Result<()> {
+        self.work
+            .as_ref()
+            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
+            .validate_scheduled_task(target)
+            .await
+    }
+
+    async fn start_scheduled_task(
+        &self,
+        target: &serde_json::Value,
+        cron_run_id: &str,
+    ) -> Result<serde_json::Value> {
+        self.work
+            .as_ref()
+            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
+            .start_scheduled_task(target, cron_run_id)
+            .await
+    }
+
+    async fn inspect_scheduled_task(&self, task_id: &str) -> Result<serde_json::Value> {
+        self.work
+            .as_ref()
+            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
+            .inspect_scheduled_task(task_id)
+            .await
+    }
+
     async fn start_scheduled_workflow(
         &self,
         workflow_id: &str,

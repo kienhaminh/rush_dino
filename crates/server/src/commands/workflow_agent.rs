@@ -32,6 +32,7 @@ pub(crate) struct AgentRunArgs {
     timeout_secs: Option<u64>,
     /// A teammate definition whose system prompt the session uses.
     agent: Option<String>,
+    model_tier: Option<rushdino_providers::ModelTier>,
 }
 
 /// One admitted `agent.run` call, bound to its Workflow attempt.
@@ -40,6 +41,7 @@ pub(crate) struct WorkflowAgentCall {
     pub attempt_id: String,
     pub call_id: String,
     pub agent: Option<String>,
+    pub model_tier: Option<rushdino_providers::ModelTier>,
     pub prompt: String,
     pub workspace: PathBuf,
     pub project_id: String,
@@ -149,6 +151,7 @@ pub(crate) async fn run(
         attempt_id: binding.get("attempt_id"),
         call_id: call.invocation_id.unwrap_or(call.request_id).to_owned(),
         agent: args.agent,
+        model_tier: args.model_tier,
         prompt: args.prompt,
         workspace,
         project_id: task.project_id.clone(),

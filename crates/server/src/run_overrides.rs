@@ -29,6 +29,16 @@ pub(crate) async fn resolve_run_overrides(
             rushdino_common::config::ModelSelection::Auto
         });
     }
+    if requested_profile.is_none() && model.is_none() {
+        let resolved = state.runtime.background_choices().resolve().await?;
+        let provider = ProviderService::from_config(&resolved.provider_config)?;
+        overrides.model_selection = Some(rushdino_common::config::ModelSelection::Manual);
+        overrides.model = Some(provider.model().to_owned());
+        overrides.provider = Some(std::sync::Arc::new(provider));
+        overrides.provider_name = Some(provider_kind_label(&resolved.provider_kind).to_owned());
+        overrides.profile_id = Some(resolved.profile_id);
+        return Ok(overrides);
+    }
     let profile_id = match &requested_profile {
         Some(profile_id) => profile_id.clone(),
         None => {
@@ -40,7 +50,6 @@ pub(crate) async fn resolve_run_overrides(
                 .profile_id
         }
     };
-    // A run that names no model takes Main chat's picked model for that profile.
     let model = model.or_else(|| config.chat_model_for(&profile_id).map(str::to_owned));
     let profile_overrides = resolve_profile_override(
         config.as_ref(),

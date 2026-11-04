@@ -105,28 +105,6 @@ export const settingsApi = {
   config: (signal?: AbortSignal) => request<Config>("/api/config", { signal }),
   saveConfig: (body: Pick<Config, "log_level" | "limits">) =>
     request<Config>("/api/config", { method: "PATCH", body }),
-  saveChatModelChoice: async (
-    choice: NonNullable<Config["chat_model_choice"]>,
-  ) => {
-    const saved = await request<Config>("/api/config", {
-      method: "PATCH",
-      body: { chat_model_choice: choice, agent: { model_selection: "manual" } },
-    });
-    if (
-      saved.chat_model_choice?.profile_id !== choice.profile_id ||
-      saved.chat_model_choice?.model !== choice.model
-    ) {
-      throw new Error(
-        "The server did not save the model choice. Restart the updated runtime and try again.",
-      );
-    }
-    return saved;
-  },
-  saveModelSelection: (selection: ModelSelection) =>
-    request<Config>("/api/config", {
-      method: "PATCH",
-      body: { agent: { model_selection: selection } },
-    }),
   saveTypeSafeKey: (key: string) =>
     request("/api/credentials", {
       method: "PATCH",

@@ -227,7 +227,7 @@ impl OrchestrationService {
                     .await?;
             if count >= 100 {
                 return Err(AppError::Validation(
-                    "The Workflow catalog supports up to 100 processes.".into(),
+                    "Up to 100 reusable Workflows are supported.".into(),
                 ));
             }
             (format!("process_{}", uuid::Uuid::new_v4()), 1, now.clone())

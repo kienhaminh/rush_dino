@@ -6,11 +6,13 @@ use crate::support::{
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
+use std::{sync::Arc, time::Duration};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
     let mut evidence = Evidence::new("dynamic_discovery", "project_discovery::");
     let home = tempfile::tempdir().expect("disposable home");
+    let workspace = tempfile::tempdir().expect("Project workspace");
     let h = ToolHarness::start(home.path(), enable_scripts).await;
 
     let (status, created_specialist) = h
@@ -49,7 +51,8 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
             "/api/projects",
             Some(json!({
                 "name": "Quito Launch",
-                "description": "Migrate Cobalt billing to staged checkout"
+                "description": "Migrate Cobalt billing to staged checkout",
+                "path": workspace.path()
             })),
         )
         .await;
@@ -189,23 +192,52 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
             60,
         )],
     );
-    let (status, workflow) = h
+    *h.llm.responder.lock().unwrap() = Some(Arc::new(move |request: &Value| {
+        request["messages"].as_array().and_then(|messages| {
+            messages.iter().any(|message| {
+                message["content"].as_str().is_some_and(|content| content.contains("SCRIPT_WORKFLOW_PLANNER"))
+            }).then(|| json!({"processId": null, "graph": graph, "reason": "Complete the Project task."}).to_string())
+        })
+    }));
+    let task = h
         .api
-        .call(
-            Method::POST,
-            "/api/workflows",
-            Some(json!({
-                "commandId": "create-quito-specialist-workflow",
+        .post(
+            "/api/tasks",
+            json!({
+                "commandId": "quito-specialist-task",
                 "expectedVersion": 0,
                 "projectId": alpha_id,
-                "graph": graph,
-            })),
+                "title": "Review billing migration",
+                "request": "Review the staged billing migration.",
+                "criteria": ["The Project specialist completes the assigned step"],
+                "workflowSelection": "adaptive"
+            }),
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "{workflow}");
-    let workflow_id = nonempty_string(&workflow, "workflowId");
-    crate::support::spec_flow::start(&h, &workflow_id).await;
-    let workflow_run = crate::support::spec_flow::wait_terminal(&h, &workflow_id).await;
+    let task_id = nonempty_string(&task, "id");
+    h.api.post(&format!("/api/tasks/{task_id}/commands"), json!({
+        "action": "start", "commandId": "start-quito-task", "expectedVersion": task["version"]
+    })).await;
+    let finished = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let task = h.api.get(&format!("/api/tasks/{task_id}")).await;
+            if matches!(
+                task["state"].as_str(),
+                Some("completed" | "needs_attention" | "failed" | "cancelled")
+            ) {
+                break task;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("Task settled");
+    assert_eq!(finished["state"], "completed", "{finished}");
+    let workflow_id = finished["phases"][0]["workflowId"]
+        .as_str()
+        .expect("Task workflow")
+        .to_owned();
+    let workflow_run = h.api.get(&format!("/api/workflows/{workflow_id}")).await;
     evidence.record("project.workflow.completed", workflow_run.clone());
     assert_eq!(workflow_run["state"], "completed", "{workflow_run}");
     let workflow_epoch: String =

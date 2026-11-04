@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -43,6 +44,7 @@ import type {
   WorkflowNode,
   WorkflowValidator,
 } from "../workflows/api";
+import { WorkflowRuns } from "./WorkflowRuns";
 
 function parseLines(value: string) {
   return value
@@ -55,12 +57,9 @@ function byteLength(value: string) {
   return new TextEncoder().encode(value).length;
 }
 
-type WorkflowModeForm = ProcessMode | "guided";
-
-const workflowModeOptions: { value: WorkflowModeForm; label: string }[] = [
+const workflowModeOptions: { value: ProcessMode; label: string }[] = [
   { value: "fixed", label: "Fixed script workflow" },
   { value: "adaptive", label: "Adaptive script workflow" },
-  { value: "guided", label: "Guided workflow (legacy)" },
 ];
 
 type ScriptStepForm = {
@@ -326,6 +325,26 @@ function sameLines(left: string[], right: string[]) {
   );
 }
 
+function preservesNodeEdges(step: ScriptStepForm, steps: ScriptStepForm[]) {
+  const stored = step.originalNode;
+  return (
+    !!stored &&
+    nodeId(step.name) === stored.id &&
+    sameLines(
+      step.dependsOn.map((dependency) => nodeId(steps[dependency]?.name ?? "")),
+      stored.dependsOn,
+    ) &&
+    step.inputs === step.originalInputFields &&
+    step.dependsOn.every((dependency) => {
+      const producer = steps[dependency];
+      return (
+        !!producer?.originalNode &&
+        producer.outputs === producer.originalOutputFields
+      );
+    })
+  );
+}
+
 /**
  * Applies form edits to the stored graph. Settings the form does not show
  * (concurrency, limits, input, arguments, edge mappings) stay as stored
@@ -343,16 +362,7 @@ function patchScriptGraph(
     const step = steps[index];
     const stored = step?.originalNode;
     if (!step || !stored || node.id !== stored.id) return node;
-    const unchanged =
-      sameLines(node.dependsOn, stored.dependsOn) &&
-      step.inputs === step.originalInputFields &&
-      step.dependsOn.every((dependency) => {
-        const producer = steps[dependency];
-        return (
-          !!producer?.originalNode &&
-          producer.outputs === producer.originalOutputFields
-        );
-      });
+    const unchanged = preservesNodeEdges(step, steps);
     if (unchanged) keptNodes.add(node.id);
     const validatorCriteria = parseLines(step.validatorCriteria);
     return {
@@ -437,17 +447,17 @@ export function ProcessesPage() {
   return (
     <section
       className="flex min-h-0 min-w-0 flex-1 flex-col"
-      aria-label="Phase guide catalog"
+      aria-label="Workflows"
     >
       <ScrollArea
         className="min-h-0 flex-1"
-        viewportProps={{ tabIndex: 0, "aria-label": "Phase guide catalog" }}
+        viewportProps={{ tabIndex: 0, "aria-label": "Workflows" }}
       >
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:p-6">
           <div className="flex items-center gap-3">
             <span aria-live="polite" className="text-xs text-muted-foreground">
               {processes.data
-                ? `${processes.data.items.length} phase ${processes.data.items.length === 1 ? "guide" : "guides"}`
+                ? `${processes.data.items.length} ${processes.data.items.length === 1 ? "Workflow" : "Workflows"}`
                 : ""}
             </span>
             <Button className="ml-auto" onClick={() => setEditing("new")}>
@@ -459,7 +469,7 @@ export function ProcessesPage() {
               className="flex items-center gap-2 py-6 text-sm text-muted-foreground"
               role="status"
             >
-              <Spinner /> Loading phase guides…
+              <Spinner /> Loading Workflows…
             </div>
           ) : null}
           {processes.error ? (
@@ -467,7 +477,7 @@ export function ProcessesPage() {
               role="alert"
               className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
             >
-              <span>Unable to load phase guides.</span>
+              <span>Unable to load Workflows.</span>
               <Button
                 variant="outline"
                 size="sm"
@@ -485,9 +495,9 @@ export function ProcessesPage() {
           !processes.error &&
           processes.data?.items.length === 0 ? (
             <div className="rounded-lg border border-dashed p-6 text-center">
-              <h2 className="font-medium">No phase guides yet</h2>
+              <h2 className="font-medium">No Workflows yet</h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Create a reusable guide that agents can follow for one phase.
+                Create a reusable Workflow for a Task.
               </p>
               <Button className="mt-4" onClick={() => setEditing("new")}>
                 Create a Workflow
@@ -536,6 +546,22 @@ export function ProcessesPage() {
                           : "Approve version"}
                       </Button>
                     ) : null}
+                    {process.enabled &&
+                    process.mode &&
+                    process.reviewState === "approved" ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        nativeButton={false}
+                        render={
+                          <Link
+                            to={`/inbox?workflow=${encodeURIComponent(process.id)}`}
+                          />
+                        }
+                      >
+                        Use in task
+                      </Button>
+                    ) : null}
                     <Button
                       size="sm"
                       variant="outline"
@@ -554,7 +580,7 @@ export function ProcessesPage() {
                 </section>
                 {process.graph?.nodes.length ? (
                   <section className="space-y-2 border-t pt-3">
-                    <h3 className="text-sm font-medium">Script steps</h3>
+                    <h3 className="text-sm font-medium">Workflow steps</h3>
                     <ol className="space-y-2">
                       {process.graph.nodes.map((node, index) => (
                         <li
@@ -568,7 +594,13 @@ export function ProcessesPage() {
                             <h4 className="font-medium">
                               {node.id.replaceAll("_", " ")}
                             </h4>
-                            <Badge variant="outline">Script</Badge>
+                            <Badge variant="outline">
+                              {node.capability
+                                .replaceAll("_", " ")
+                                .replace(/^./, (letter) =>
+                                  letter.toUpperCase(),
+                                )}
+                            </Badge>
                           </div>
                           <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">
                             {node.instructions}
@@ -636,8 +668,8 @@ export function ProcessesPage() {
                   )}
                 </section>
                 <p className="text-xs text-muted-foreground">
-                  Up to {process.maxNodes} generated{" "}
-                  {process.maxNodes === 1 ? "step" : "steps"} per phase ·
+                  Up to {process.maxNodes}{" "}
+                  {process.maxNodes === 1 ? "step" : "steps"} per batch ·
                   Version {process.version}
                 </p>
               </article>
@@ -648,6 +680,7 @@ export function ProcessesPage() {
               {approvalError}
             </p>
           ) : null}
+          <WorkflowRuns />
         </div>
       </ScrollArea>
       {editing ? (
@@ -676,8 +709,8 @@ function ProcessEditor({
   const [name, setName] = useState(process?.name ?? "");
   const [purpose, setPurpose] = useState(process?.purpose ?? "");
   const [instructions, setInstructions] = useState(process?.instructions ?? "");
-  const [mode, setMode] = useState<WorkflowModeForm>(
-    process ? (process.mode ?? "guided") : "fixed",
+  const [mode, setMode] = useState<ProcessMode | null>(
+    process ? (process.mode ?? null) : "fixed",
   );
   const [criteria, setCriteria] = useState(
     process?.completionCriteria.join("\n") ?? "",
@@ -685,7 +718,7 @@ function ProcessEditor({
   const [validatorSource, setValidatorSource] = useState(
     process?.graph?.validator?.source ??
       process?.validator?.source ??
-      defaultWorkflowValidator,
+      (process && !process.mode ? "" : defaultWorkflowValidator),
   );
   const [steps, setSteps] = useState<ScriptStepForm[]>(() => {
     const graphNodes = process?.graph?.nodes ?? [];
@@ -730,10 +763,22 @@ function ProcessEditor({
           : criteriaBytes > 32768
             ? "Workflow criteria are too long; shorten or remove some."
             : "One observable completion condition per line, up to 32.";
-  const scriptMode = mode !== "guided";
+  const legacyGraph = process && !process.mode ? process.graph : null;
+  const legacyGraphEditable =
+    !legacyGraph ||
+    (legacyGraph.schemaVersion === 4 && legacyGraph.nodes.length > 0);
+  const scriptMode = mode !== null;
   const hasInitialScripts = mode === "fixed" || includeInitialScripts;
   const visibleSteps = hasInitialScripts ? steps : [];
   const stepIds = visibleSteps.map((step) => nodeId(step.name));
+  const incompatibleSteps = legacyGraph
+    ? visibleSteps.filter((step) => {
+        const stored = step.originalNode;
+        return (
+          stored && (stored.maxAttempts > 2 || stored.timeoutSeconds > 3600)
+        );
+      })
+    : [];
   const stepsValid =
     visibleSteps.length >= 1 &&
     visibleSteps.length <= parsedMaxNodes &&
@@ -747,14 +792,15 @@ function ProcessEditor({
           parseTypedFields(visibleSteps[dependency]?.outputs ?? "").fields,
       );
       const canMapInputs =
-        inputFields.fields.length === 0
+        (legacyGraph && preservesNodeEdges(step, visibleSteps)) ||
+        (inputFields.fields.length === 0
           ? true
           : step.dependsOn.length > 0 &&
             inputFields.fields.every(
               (field) =>
                 dependencyOutputs.filter((output) => output.name === field.name)
                   .length === 1,
-            );
+            ));
       return (
         step.name.trim().length > 0 &&
         stepId !== "step_" &&
@@ -784,7 +830,10 @@ function ProcessEditor({
     instructionsValid &&
     criteriaValid &&
     validMaxNodes &&
-    (!scriptMode || scriptValid);
+    legacyGraphEditable &&
+    incompatibleSteps.length === 0 &&
+    scriptMode &&
+    scriptValid;
 
   function updateStep(index: number, update: Partial<ScriptStepForm>) {
     setSteps((current) =>
@@ -795,7 +844,7 @@ function ProcessEditor({
   }
 
   async function save() {
-    if (!formValid) return;
+    if (!formValid || !mode) return;
     setBusy(true);
     setError("");
     try {
@@ -824,11 +873,9 @@ function ProcessEditor({
         completionCriteria: parsedCriteria,
         enabled,
         maxNodes: parsedMaxNodes,
-        mode: mode === "guided" ? null : mode,
+        mode,
         graph,
-        validator: scriptMode
-          ? { source: validatorSource.trim(), criteria: parsedCriteria }
-          : null,
+        validator: { source: validatorSource.trim(), criteria: parsedCriteria },
         expectedVersion: process?.version ?? 0,
       };
       if (process) await processesApi.update(process.id, body);
@@ -870,16 +917,16 @@ function ProcessEditor({
           >
             <div className="flex flex-col gap-4 p-1">
               <p className="text-sm text-muted-foreground">
-                A Workflow controls one phase. Fixed runs follow the saved
-                script plan; adaptive workflows can add script batches as
-                evidence changes. Draft versions need approval before use.
+                A Task uses one Workflow. Fixed runs follow the saved script
+                plan; adaptive workflows can add script batches as evidence
+                changes. Draft versions need approval before use.
               </p>
               <FieldGroup spacing="comfortable">
                 <Field>
                   <FieldLabel htmlFor="workflow-mode">Workflow mode</FieldLabel>
                   <Select
                     items={workflowModeOptions}
-                    value={mode}
+                    value={mode ?? ""}
                     onValueChange={(value) => {
                       const next = workflowModeOptions.find(
                         (option) => option.value === value,
@@ -898,7 +945,7 @@ function ProcessEditor({
                       className="w-full max-w-full"
                       aria-describedby="workflow-mode-help"
                     >
-                      <SelectValue />
+                      <SelectValue placeholder="Choose a workflow mode" />
                     </SelectTrigger>
                     <SelectContent align="start" alignItemWithTrigger={false}>
                       <SelectGroup>
@@ -911,10 +958,26 @@ function ProcessEditor({
                     </SelectContent>
                   </Select>
                   <FieldDescription size="sm" id="workflow-mode-help">
-                    Fixed keeps this exact plan. Adaptive can add validated
-                    batches. Guided keeps the earlier agent planning behavior.
+                    {process && !process.mode
+                      ? "This legacy Guided Workflow must be converted before it can be saved. Choose a mode and provide a validator; its existing details are retained."
+                      : "Fixed keeps this exact plan. Adaptive can add validated batches."}
                   </FieldDescription>
                 </Field>
+                {legacyGraph && !legacyGraphEditable ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    This legacy graph cannot be converted in this editor without
+                    losing its contents. Its saved definition remains unchanged.
+                  </p>
+                ) : null}
+                {incompatibleSteps.length > 0 ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    Cannot convert{" "}
+                    {incompatibleSteps.map((step) => step.name).join(", ")}:
+                    Task execution allows at most 2 attempts and a 3600 second
+                    timeout per step. Update these limits outside this editor
+                    before conversion.
+                  </p>
+                ) : null}
                 <Field
                   data-invalid={
                     (!nameValid && Boolean(name.trim())) || undefined
@@ -997,7 +1060,7 @@ function ProcessEditor({
                   />
                   {instructionsValid || !instructions.trim() ? (
                     <FieldDescription size="sm" id="workflow-instructions-help">
-                      Describe the guidance for one phase.
+                      Describe the guidance for the Task.
                     </FieldDescription>
                   ) : (
                     <FieldError id="workflow-instructions-help">
@@ -1034,7 +1097,7 @@ function ProcessEditor({
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="workflow-max-steps">
-                    Maximum steps per phase
+                    Maximum steps per batch
                   </FieldLabel>
                   <Input
                     id="workflow-max-steps"
@@ -1048,7 +1111,8 @@ function ProcessEditor({
                     disabled={busy}
                   />
                   <FieldDescription size="sm" id="workflow-max-steps-help">
-                    Choose from 1 to 8 steps or script nodes for each phase.
+                    Choose from 1 to 8 script steps per batch. Adaptive
+                    Workflows may run multiple batches.
                   </FieldDescription>
                 </Field>
               </FieldGroup>
@@ -1058,7 +1122,7 @@ function ProcessEditor({
                     <h3 className="font-medium">Workflow validator</h3>
                     <p className="mt-1 text-xs text-muted-foreground">
                       It receives the required criteria and the accepted outputs
-                      from this Workflow. Its report decides whether the phase
+                      from this Workflow. Its report decides whether the Task
                       meets the criteria.
                     </p>
                   </div>
@@ -1091,22 +1155,25 @@ function ProcessEditor({
                     {mode === "adaptive" ? (
                       <Field
                         orientation="horizontal"
-                        data-disabled={busy || undefined}
+                        data-disabled={
+                          busy || Boolean(legacyGraph) || undefined
+                        }
                       >
                         <Checkbox
                           id="workflow-initial-scripts"
                           className="mt-0.5"
                           checked={includeInitialScripts}
                           onCheckedChange={setIncludeInitialScripts}
-                          disabled={busy}
+                          disabled={busy || Boolean(legacyGraph)}
                         />
                         <FieldContent>
                           <FieldLabel htmlFor="workflow-initial-scripts">
                             Provide a starting script batch
                           </FieldLabel>
                           <FieldDescription size="sm">
-                            Leave this off to let the Task planner propose the
-                            first batch.
+                            {legacyGraph
+                              ? "The existing graph is retained during conversion."
+                              : "Leave this off to let the Task planner propose the first batch."}
                           </FieldDescription>
                         </FieldContent>
                       </Field>
@@ -1436,8 +1503,7 @@ function ProcessEditor({
                       Enabled for new tasks
                     </FieldLabel>
                     <FieldDescription size="sm">
-                      Disabled Workflows remain available in saved phase
-                      history.
+                      Disabled Workflows remain available in saved Task history.
                     </FieldDescription>
                   </FieldContent>
                 </Field>

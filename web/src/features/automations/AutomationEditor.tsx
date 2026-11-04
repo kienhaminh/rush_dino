@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -20,6 +20,8 @@ import {
 import { Modal } from "../../components/Modal";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { cronApi, cronKeys } from "./api";
+import { projectKeys, projectsApi } from "../projects/api";
+import { processKeys, processesApi } from "../processes/api";
 import {
   WEEKDAYS,
   describeSchedule,
@@ -28,6 +30,11 @@ import {
 } from "./automation-model";
 
 type Option = { value: string; label: string };
+
+const targetOptions: Option[] = [
+  { value: "agent_turn", label: "Agent prompt" },
+  { value: "task", label: "Task" },
+];
 
 const repeatOptions: Option[] = [
   { value: "every", label: "On an interval" },
@@ -52,12 +59,14 @@ function OptionSelect({
   options,
   value,
   onChange,
+  placeholder,
 }: {
   id: string;
   label: string;
   options: Option[];
   value: string;
   onChange: (value: string) => void;
+  placeholder?: string;
 }) {
   return (
     <Select
@@ -68,7 +77,7 @@ function OptionSelect({
       }}
     >
       <SelectTrigger id={id} className="w-full max-w-full" aria-label={label}>
-        <SelectValue />
+        <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent align="start" alignItemWithTrigger={false}>
         <SelectGroup>
@@ -87,16 +96,63 @@ function localTimeZone(): string | undefined {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
 }
 
-/** Creates a Job: one prompt to Main on a schedule. */
 export function AutomationEditor({ onClose }: { onClose: () => void }) {
   const client = useQueryClient();
   const [name, setName] = useState("");
   const [message, setMessage] = useState("");
+  const [targetKind, setTargetKind] = useState<"agent_turn" | "task">(
+    "agent_turn",
+  );
+  const [projectId, setProjectId] = useState("");
+  const [workflowId, setWorkflowId] = useState("");
+  const [title, setTitle] = useState("");
+  const [request, setRequest] = useState("");
+  const [criteria, setCriteria] = useState("");
   const [repeat, setRepeat] = useState<ScheduleForm["repeat"]>("daily");
   const [every, setEvery] = useState("1");
   const [unit, setUnit] = useState<"minutes" | "hours" | "days">("hours");
   const [time, setTime] = useState("09:00");
   const [weekday, setWeekday] = useState("1");
+
+  const projects = useQuery({
+    queryKey: projectKeys.all,
+    queryFn: ({ signal }) => projectsApi.list(signal),
+    enabled: targetKind === "task",
+  });
+  const processes = useQuery({
+    queryKey: processKeys.all,
+    queryFn: ({ signal }) => processesApi.list(signal),
+    enabled: targetKind === "task",
+  });
+  const projectOptions = (projects.data?.items ?? [])
+    .filter((project) => project.path)
+    .map((project) => ({ value: project.id, label: project.name }));
+  const workflowOptions = (processes.data?.items ?? [])
+    .filter(
+      (process) =>
+        process.enabled && process.mode && process.reviewState === "approved",
+    )
+    .map((process) => ({ value: process.id, label: process.name }));
+  const criteriaItems = criteria
+    .split("\n")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const bytes = (value: string) => new TextEncoder().encode(value).length;
+  const titleTooLong = bytes(title.trim()) > 128;
+  const requestTooLong = bytes(request.trim()) > 8192;
+  const criteriaTooLong =
+    criteriaItems.length > 32 ||
+    criteriaItems.some((item) => bytes(item) > 4096);
+  const taskReady =
+    !projects.isError &&
+    !processes.isError &&
+    projectOptions.some((option) => option.value === projectId) &&
+    workflowOptions.some((option) => option.value === workflowId) &&
+    Boolean(title.trim() && request.trim()) &&
+    !titleTooLong &&
+    !requestTooLong &&
+    criteriaItems.length > 0 &&
+    !criteriaTooLong;
 
   const form: ScheduleForm =
     repeat === "every"
@@ -105,14 +161,28 @@ export function AutomationEditor({ onClose }: { onClose: () => void }) {
         ? { repeat, time, weekday }
         : { repeat, time };
   const schedule = scheduleFromForm(form);
-  const ready = Boolean(name.trim() && message.trim() && schedule);
+  const ready = Boolean(
+    name.trim() &&
+    schedule &&
+    (targetKind === "task" ? taskReady : message.trim()),
+  );
 
   const create = useMutation({
     mutationFn: () =>
       cronApi.create({
         name: name.trim(),
         schedule: schedule!,
-        target: { kind: "agent_turn", message: message.trim() },
+        target:
+          targetKind === "task"
+            ? {
+                kind: "task",
+                project_id: projectId,
+                title: title.trim(),
+                request: request.trim(),
+                criteria: criteriaItems,
+                workflow_id: workflowId,
+              }
+            : { kind: "agent_turn", message: message.trim() },
         timezone: localTimeZone(),
       }),
     onSuccess: async () => {
@@ -166,17 +236,146 @@ export function AutomationEditor({ onClose }: { onClose: () => void }) {
             />
           </Field>
           <Field>
-            <FieldLabel htmlFor="automation-message">Prompt</FieldLabel>
-            <Textarea
-              id="automation-message"
-              value={message}
-              onChange={(event) => setMessage(event.target.value)}
-              placeholder="Summarise yesterday's merged changes."
+            <FieldLabel htmlFor="automation-target">Action</FieldLabel>
+            <OptionSelect
+              id="automation-target"
+              label="Action"
+              options={targetOptions}
+              value={targetKind}
+              onChange={(value) => setTargetKind(value as typeof targetKind)}
             />
-            <FieldDescription>
-              Dino runs this prompt in Main on each run and reports the result.
-            </FieldDescription>
           </Field>
+          {targetKind === "agent_turn" ? (
+            <Field>
+              <FieldLabel htmlFor="automation-message">Prompt</FieldLabel>
+              <Textarea
+                id="automation-message"
+                value={message}
+                onChange={(event) => setMessage(event.target.value)}
+                placeholder="Summarise yesterday's merged changes."
+              />
+              <FieldDescription>
+                Dino runs this prompt in Main on each run and reports the
+                result.
+              </FieldDescription>
+            </Field>
+          ) : (
+            <>
+              <Field>
+                <FieldLabel htmlFor="automation-project">Project</FieldLabel>
+                {projects.isLoading ? (
+                  <FieldDescription role="status">
+                    Loading projects…
+                  </FieldDescription>
+                ) : projects.isError ? (
+                  <>
+                    <ErrorNotice error={projects.error} />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void projects.refetch()}
+                    >
+                      Retry projects
+                    </Button>
+                  </>
+                ) : projectOptions.length === 0 ? (
+                  <FieldDescription>
+                    No projects with a workspace. Add a workspace to a project
+                    first.
+                  </FieldDescription>
+                ) : (
+                  <OptionSelect
+                    id="automation-project"
+                    label="Project"
+                    options={projectOptions}
+                    value={projectId}
+                    onChange={setProjectId}
+                    placeholder="Select a project"
+                  />
+                )}
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="automation-workflow">Workflow</FieldLabel>
+                {processes.isLoading ? (
+                  <FieldDescription role="status">
+                    Loading workflows…
+                  </FieldDescription>
+                ) : processes.isError ? (
+                  <>
+                    <ErrorNotice error={processes.error} />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void processes.refetch()}
+                    >
+                      Retry workflows
+                    </Button>
+                  </>
+                ) : workflowOptions.length === 0 ? (
+                  <FieldDescription>
+                    No enabled, approved workflows are available.
+                  </FieldDescription>
+                ) : (
+                  <OptionSelect
+                    id="automation-workflow"
+                    label="Workflow"
+                    options={workflowOptions}
+                    value={workflowId}
+                    onChange={setWorkflowId}
+                    placeholder="Select a workflow"
+                  />
+                )}
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="automation-task-title">
+                  Task title
+                </FieldLabel>
+                <Input
+                  id="automation-task-title"
+                  aria-invalid={titleTooLong}
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                />
+                <FieldDescription>
+                  {titleTooLong
+                    ? "Task title exceeds 128 bytes."
+                    : "Required; up to 128 bytes."}
+                </FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="automation-task-request">
+                  Request
+                </FieldLabel>
+                <Textarea
+                  id="automation-task-request"
+                  aria-invalid={requestTooLong}
+                  value={request}
+                  onChange={(event) => setRequest(event.target.value)}
+                />
+                <FieldDescription>
+                  {requestTooLong
+                    ? "Request exceeds 8,192 bytes."
+                    : "Required; up to 8,192 bytes."}
+                </FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="automation-task-criteria">
+                  Completion criteria
+                </FieldLabel>
+                <Textarea
+                  id="automation-task-criteria"
+                  aria-invalid={criteriaTooLong}
+                  value={criteria}
+                  onChange={(event) => setCriteria(event.target.value)}
+                />
+                <FieldDescription>
+                  {criteriaTooLong
+                    ? "Use at most 32 criteria, each up to 4,096 bytes."
+                    : "Required; enter one criterion per line, up to 32. Each can be up to 4,096 bytes."}
+                </FieldDescription>
+              </Field>
+            </>
+          )}
           <Field>
             <FieldLabel htmlFor="automation-repeat">Repeat</FieldLabel>
             <OptionSelect

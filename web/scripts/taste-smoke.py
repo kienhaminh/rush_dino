@@ -150,13 +150,15 @@ def main():
                     expect(page.get_by_role("heading", name=re.compile(r"^Tasks\b"))).to_be_visible()
                     expect(page.get_by_role("button", name="New task", exact=True)).to_be_enabled()
                 elif path == "/workflows":
-                    expect(page.get_by_text(re.compile(r"^No workflows yet\.?$", re.I))).to_be_visible()
+                    expect(page.get_by_role("region", name="Workflows", exact=True)).to_be_visible()
+                    expect(page.get_by_role("heading", name="Recent tasks", exact=True)).to_be_visible()
                 elif path == "/agents":
                     expect(page.get_by_label("Search agents", exact=True)).to_be_visible()
                 elif path == "/team-activity":
                     expect(page.get_by_role("heading", name="Team Activity", exact=True)).to_be_visible()
                 elif path == "/processes":
-                    expect(page.get_by_role("heading", name="Phase guides", exact=True)).to_be_visible()
+                    expect(page).to_have_url(base + "/workflows")
+                    expect(page.get_by_role("region", name="Workflows", exact=True)).to_be_visible()
                 elif path == "/settings":
                     expect(page.get_by_role("button", name="Light", exact=True)).to_be_visible()
 

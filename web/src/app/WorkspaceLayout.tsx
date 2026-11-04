@@ -195,7 +195,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
             to: "/inbox",
             label: "Tasks",
             icon: "list",
-            active: ["inbox", "tasks", "processes"].includes(page),
+            active: ["inbox", "tasks"].includes(page),
           },
           {
             to: "/workflows",
@@ -333,7 +333,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                     "/inbox",
                     "Tasks",
                     <QuietIcon name="list" />,
-                    ["inbox", "tasks", "processes"].includes(page),
+                    ["inbox", "tasks"].includes(page),
                   )}
                   {nav(
                     "/workflows",
@@ -484,17 +484,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
             className="md:hidden"
             size="icon"
           />
-          {page === "processes" ? (
-            <>
-              <Link
-                to="/inbox"
-                className="shrink-0 text-sm text-muted-foreground hover:text-foreground"
-              >
-                Tasks
-              </Link>
-              <span className="shrink-0 text-muted-foreground">/</span>
-            </>
-          ) : isChat || isSettings ? null : pageIcon[page] ? (
+          {isChat || isSettings ? null : pageIcon[page] ? (
             <QuietIcon
               name={pageIcon[page]}
               className="size-[16px] text-muted-foreground"
@@ -511,7 +501,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                       workflows: "Workflows",
                       inbox: "Tasks",
                       tasks: "Tasks",
-                      processes: "Phase guides",
+                      processes: "Workflows",
                       agents: "Agents",
                       studios: "Studios",
                       experiments: "Experiments",

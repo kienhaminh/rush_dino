@@ -17,10 +17,10 @@ Run every command from the `bash` tool; it runs as you. Discover before you act:
 Your shell's `rushdino` runs as you, never as the operator. Who may run what:
 
 - **Every agent:** the commands below and the catalog's.
-- **Main only** (in its own chat, not delegated): `project create|update|delete`, `agent create|delete|assign|handoff`, `skill list|catalog|get|install|remove`, `session history`, `run start`, `run abort`, `env`, `workflow catalog|create|update` (phase guides) and `config get|set`. Config reads show secrets as `***`; `config set` takes only model, thinking, iteration, `dreaming`, `knowledge_graph`, `prompt`, `bootstrap`, `experiments` and `compaction` keys. Main in a Project acts only on that Project. Teammates, delegates, Project agents, Workflow sessions and scheduled turns get 403 `operator_only` from these (`turn_forbidden` from `run start`): ask Main or the user.
+- **Main only** (in its own chat, not delegated): `project create|update|delete`, `agent create|delete|assign|handoff`, `skill list|catalog|get|install|remove`, `session history`, `run start`, `run abort`, `env`, `workflow list|get|create|update` (Workflow definitions) and `config get|set`. Config reads show secrets as `***`; `config set` takes only model, thinking, iteration, `dreaming`, `knowledge_graph`, `prompt`, `bootstrap`, `experiments` and `compaction` keys. Main in a Project acts only on that Project. Teammates, delegates, Project agents, Workflow sessions and scheduled turns get 403 `operator_only` from these (`turn_forbidden` from `run start`): ask Main or the user.
 - **Sessions and runs:** `session list|get` and `run list|get|wait` show the user's general sessions and their runs only to Main; any other agent sees only its own Project's (none outside a Project, the rest not found). Recall past talk with `session search` instead.
 - **Background sessions** (UI actions) only read: anything that changes something gets 403 `read_only`.
-- **The operator only:** credentials and provider keys, `security.*` and other settings that bound agents (fence, Jev, Telegram users, providers, MCP servers), approving drafts, Specs and phase guides, Environment handoff and releasing the kill switch. Everyone gets 403 `operator_only`: ask the user to do them in the app.
+- **The operator only:** credentials and provider keys, `security.*` and other settings that bound agents (fence, Jev, Telegram users, providers, MCP servers), approving drafts, Specs and Workflows, Environment handoff and releasing the kill switch. Everyone gets 403 `operator_only`: ask the user to do them in the app.
 
 `rushdino <scope> --help` lists a scope's commands. Report a change as done only when the result has `"status":"succeeded"` and its completion signal holds. If no listed command fits, say so; never claim a change you did not make.
 
@@ -32,14 +32,15 @@ Run these through the `bash` tool with `--json` for machine-readable output.
 
 | Need | How |
 |---|---|
-| Hand work to a teammate | `rushdino agent message <to> --message <text>`; Main only: `rushdino agent assign <id> --message <text> --json` |
+| Hand work to a teammate | `rushdino agent message <to> --message <text>`; Main only: `rushdino agent assign <id> --message <text> [--model-tier fast\|balanced\|deep] --json` |
 | Start a turn in a session (Main only) | `rushdino run start --conversation <id> --message <text> --json`; anyone else: `rushdino agent message main --message <text>` |
-| Schedule recurring work | `rushdino cron create --schedule <expr> --prompt <text> --json` |
+| Schedule recurring work | `rushdino cron create --schedule <expr> --prompt <text> --json`; for a Workflow Task add `--project <id> --workflow <id> --criterion <text>` |
 | Pause / resume a cron job | `rushdino cron pause <id>` / `rushdino cron resume <id>` |
 | Trigger a cron job now | `rushdino cron trigger <id> --json` |
 | List cron jobs | `rushdino cron list --json` |
-| Inspect workflows | `rushdino workflow list --json` / `rushdino workflow get <id> --json` |
-| Recover a workflow | `rushdino workflow pause|resume|cancel|retry <id> --json` |
+| List Workflow runs | `rushdino workflow run list --json` |
+| Inspect a Workflow definition / run | `rushdino workflow get <id> --json` / `rushdino workflow run get <run-id> --json` |
+| Recover a workflow | `rushdino workflow run pause|resume|cancel|retry <id> --json` |
 | List agents | `rushdino agent list --json` |
 | Find the checks that verify code in a folder | `rushdino project checks [--dir <path>] --json` |
 | Outline a code folder, find a symbol, see git state | `rushdino repo map [--query <words>] --json` / `rushdino repo symbol <name> --refs --json` / `rushdino repo status --json` |
@@ -74,6 +75,7 @@ Saves one PNG under the runtime home's `documents/images` and returns its `path`
 rushdino cron list [--json]
 rushdino cron get <id> [--json]
 rushdino cron create --schedule <cron-expr> --prompt <text> [--agent <id>] [--json]
+rushdino cron create --schedule <cron-expr> --project <id> --workflow <id> --prompt <text> --criterion <text> [--criterion <text>...] [--title <text>] [--json]
 rushdino cron delete <id>
 rushdino cron pause <id>
 rushdino cron resume <id>
@@ -88,15 +90,19 @@ Cron expression examples: `0 9 * * 1-5` (weekdays 9am), `*/30 * * * *` (every 30
 ```
 rushdino workflow list [--json]
 rushdino workflow get <id> [--json]
-rushdino workflow pause <id> [--json]
-rushdino workflow resume <id> [--json]
-rushdino workflow cancel <id> [--json]
-rushdino workflow retry <id> [--json]
+rushdino workflow run list [--json]
+rushdino workflow run get <run-id> [--json]
+rushdino workflow run pause <run-id> [--json]
+rushdino workflow run resume <run-id> [--json]
+rushdino workflow run cancel <run-id> [--json]
+rushdino workflow run retry <run-id> [--json]
 ```
 
-Main drafts a Workflow with `rushdino workflow create --file <json>` (the operator approves it in the app); any agent runs durable work as a Task (`rushdino task create`, then `rushdino task command <id> start`); load the workflow-orchestration skill first.
+Main drafts a Workflow definition with `rushdino workflow create --file <json>` for operator approval. Select it when creating a Task, then start the Task. `workflow get` takes a definition ID; `workflow run get` and recovery commands take a Workflow run ID. Load the workflow-orchestration skill first.
 
 ### Agents
+
+For `agent assign`, Main selects `--model-tier` for the task: `fast` for routine work (the default), `balanced` for substantial work, or `deep` for unusually difficult reasoning or complex work.
 
 ```
 rushdino agent list [--json]
@@ -154,7 +160,7 @@ rushdino process stop <id|name> [--json]
 ```
 rushdino run list [--state <state>] [--limit N] [--json]
 rushdino run get <id> [--json]
-rushdino run start --message <text> [--project <id> | --conversation <id>] [--session <id>] [--profile <id>] [--model <name>] [--json]
+rushdino run start --message <text> [--project <id> | --conversation <id>] [--session <id>] [--json]
 rushdino run wait <id> [--timeout-ms N] [--finished] [--json]
 ```
 

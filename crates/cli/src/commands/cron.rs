@@ -31,8 +31,16 @@ pub enum CronAction {
         schedule: String,
         #[arg(long)]
         prompt: String,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "workflow")]
         agent: Option<String>,
+        #[arg(long, requires_all = ["project", "criterion"])]
+        workflow: Option<String>,
+        #[arg(long, requires = "workflow")]
+        project: Option<String>,
+        #[arg(long, requires = "workflow")]
+        title: Option<String>,
+        #[arg(long, requires = "workflow")]
+        criterion: Vec<String>,
         #[arg(long)]
         json: bool,
     },
@@ -107,12 +115,26 @@ pub async fn run(args: CronArgs) -> Result<()> {
                     .or_else(|| job["schedule"]["run_at"].as_str())
                     .unwrap_or("-");
                 let state = job["state"].as_str().unwrap_or("-");
-                let message = job["target"]["message"].as_str().unwrap_or("-");
+                let target = &job["target"];
+                let message = target["message"]
+                    .as_str()
+                    .or_else(|| target["request"].as_str())
+                    .unwrap_or("-");
                 println!("{} {}", "⏰".bold(), "Cron Job".blue().bold());
                 println!("{}", "========================================".dimmed());
                 println!("  Schedule: {}", expr.bold());
                 println!("  State:    {}", format!("[{state}]").yellow());
                 println!("  Message:  {}", message.dimmed());
+                if target["kind"] == "task" {
+                    println!(
+                        "  Task:     {}",
+                        target["title"].as_str().unwrap_or("-").bold()
+                    );
+                    println!(
+                        "  Workflow: {}",
+                        target["workflow_id"].as_str().unwrap_or("-").dimmed()
+                    );
+                }
                 let runs = data["runs"].as_array().cloned().unwrap_or_default();
                 if !runs.is_empty() {
                     println!("\n  Recent runs:");
@@ -120,9 +142,13 @@ pub async fn run(args: CronArgs) -> Result<()> {
                         let run_id = run["id"].as_str().unwrap_or("-");
                         let run_status = run["status"].as_str().unwrap_or("-");
                         println!(
-                            "    {} {}",
+                            "    {} {}{}",
                             run_id.dimmed(),
-                            format!("[{run_status}]").yellow()
+                            format!("[{run_status}]").yellow(),
+                            run["taskId"]
+                                .as_str()
+                                .map(|id| format!(" Task: {id}"))
+                                .unwrap_or_default()
                         );
                     }
                 }
@@ -132,16 +158,23 @@ pub async fn run(args: CronArgs) -> Result<()> {
             schedule,
             prompt,
             agent,
+            workflow,
+            project,
+            title,
+            criterion,
             json,
         } => {
-            let name = prompt.chars().take(60).collect::<String>();
-            let mut target = serde_json::json!({
-                "kind": "agent_turn",
-                "message": prompt,
-            });
-            if let Some(agent_id) = agent {
-                target["agent_id"] = serde_json::Value::String(agent_id);
-            }
+            let name = title.unwrap_or_else(|| prompt.chars().take(60).collect::<String>());
+            let target = if let Some(workflow_id) = workflow {
+                json!({ "kind": "task", "project_id": project, "title": name,
+                    "request": prompt, "criteria": criterion, "workflow_id": workflow_id })
+            } else {
+                let mut target = json!({ "kind": "agent_turn", "message": prompt });
+                if let Some(agent_id) = agent {
+                    target["agent_id"] = serde_json::Value::String(agent_id);
+                }
+                target
+            };
             let body = serde_json::json!({
                 "name": name,
                 "schedule": { "kind": "cron", "expr": schedule },
@@ -178,12 +211,19 @@ pub async fn run(args: CronArgs) -> Result<()> {
             if json {
                 println!("{}", serde_json::to_string(&data).unwrap_or_default());
             } else {
-                let session_id = data["sessionId"].as_str().unwrap_or("-");
+                let (kind, result_id) = if let Some(task_id) = data["taskId"].as_str() {
+                    ("Task", task_id)
+                } else if let Some(workflow_id) = data["workflowId"].as_str() {
+                    ("Workflow", workflow_id)
+                } else {
+                    ("Session", data["sessionId"].as_str().unwrap_or("-"))
+                };
                 println!(
-                    "{} Cron job {} triggered. Session: {}",
+                    "{} Cron job {} triggered. {}: {}",
                     "✔".green(),
                     id.bold(),
-                    session_id.dimmed()
+                    kind,
+                    result_id.dimmed()
                 );
             }
         }
@@ -205,10 +245,14 @@ pub async fn run(args: CronArgs) -> Result<()> {
                         let status = item["status"].as_str().unwrap_or("-");
                         let started = item["startedAt"].as_str().unwrap_or("-");
                         println!(
-                            "  {} {} {}",
+                            "  {} {} {}{}",
                             run_id.dimmed(),
                             format!("[{status}]").yellow(),
-                            started.dimmed()
+                            started.dimmed(),
+                            item["taskId"]
+                                .as_str()
+                                .map(|id| format!(" Task: {id}"))
+                                .unwrap_or_default()
                         );
                     }
                     println!("\n{} {} runs", "✔".green(), items.len());

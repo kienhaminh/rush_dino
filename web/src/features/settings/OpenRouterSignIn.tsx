@@ -73,7 +73,7 @@ export function OpenRouterSignIn({ onClose }: { onClose: () => void }) {
       <div className="flex flex-col items-start gap-4">
         <p className="text-sm text-muted-foreground">
           {connected
-            ? "OpenRouter profile added. You can now choose a model."
+            ? "OpenRouter profile added."
             : "Authorize RushDino in OpenRouter, then return here. Your profile is added automatically."}
         </p>
         {!session ? (

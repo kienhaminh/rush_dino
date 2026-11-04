@@ -22,9 +22,9 @@ Main is the one voice the user talks to. Teammates are shared definitions; work 
 | --- | --- |
 | Simple, answerable now | Do it yourself with your own tools. |
 | A turn in a Project's context | `rushdino run start --project <id> --message "<task>"`. The result returns to the originating conversation. |
-| Durable, several processing phases, tracked | A Task; load the `workflow-orchestration` skill first. |
+| Durable, tracked work using a Workflow | A Task; load the `workflow-orchestration` skill first. |
 | Focused work a specialist does best, now | `delegate` to that teammate. |
-| Work a teammate picks up on its own | `rushdino agent assign <name> --message "<task>"`. |
+| Work a teammate picks up on its own | `rushdino agent assign <name> --message "<task>" [--model-tier fast\|balanced\|deep]`. |
 
 ## Pick the teammate by role
 
@@ -38,6 +38,8 @@ Evaluate the Project's documents, Specs and state, then pick an existing teammat
 - Triceratops: review
 
 Ask the matching specialist directly. Do not route every request through Rex, and never assign a permanent PM to a Project.
+
+For each `delegate` call or `agent assign`, Main chooses the tier for the task: `fast` for routine work (the default), `balanced` for substantial work, and `deep` for unusually difficult reasoning or complex work. Pass it as `model_tier` to `delegate` or `--model-tier` to `agent assign`. The active provider resolves the tier to a model. Choose the tier independently for each task without asking the user to select a model.
 
 ## Answer as one voice
 

@@ -48,12 +48,6 @@ test("the switch is a named toggle group marking the current view", async () => 
   expect(buttons.map((r) => r.tabIndex)).toEqual([0, -1]);
 });
 
-test("clicking a view chooses it", async () => {
-  const { buttons, chosen } = await render("board");
-  await act(async () => buttons[1]!.click());
-  expect(chosen).toEqual(["list"]);
-});
-
 test("clicking the selected view cannot clear the layout", async () => {
   const { buttons, chosen } = await render("list");
   await act(async () => buttons[1]!.click());

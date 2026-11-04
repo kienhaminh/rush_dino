@@ -215,8 +215,7 @@ impl OrchestrationService {
             .await?)
     }
 
-    /// Creates a Workflow in a Project; the same command identity replays its receipt. A Workflow
-    /// an agent creates is attributed to it.
+    /// Replays an existing creation receipt; new executions must belong to a Task.
     pub(crate) async fn workflow_create(
         &self,
         owner: &str,
@@ -246,6 +245,23 @@ impl OrchestrationService {
             )
         })?;
         let work = format!("work_{}", &digest[..32]);
+        let has_receipt: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM work_command_receipts r \
+             JOIN works w ON w.owner_id=r.owner_id AND w.work_id=r.work_id \
+             WHERE r.owner_id=? AND r.work_id=? AND r.command_id=? AND w.reason <> 'deleted')",
+        )
+        .bind(owner)
+        .bind(&work)
+        .bind(&request.command_id)
+        .fetch_one(self.store.pool())
+        .await?;
+        if !has_receipt {
+            return Err(refused(
+                Refusal::Invalid,
+                "task_required",
+                "Create or start a Task and select a Workflow.",
+            ));
+        }
         let conversation = self.desktop_conversation().await?;
         let command = GraphCommand {
             action: GraphAction::Create,
@@ -305,7 +321,7 @@ impl OrchestrationService {
             return Err(refused(
                 Refusal::Invalid,
                 "create_through_chat",
-                "Create a Workflow with POST /api/workflows.",
+                "Create or start a Task and select a Workflow.",
             ));
         }
         if command.reason.is_some() {
@@ -324,6 +340,29 @@ impl OrchestrationService {
         }
         self.ensure_sees_workflow(owner, caller, work).await?;
         self.ensure_dispatcher()?;
+        if command.action == GraphAction::Start {
+            let standalone_without_receipt: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM works w WHERE w.owner_id=? AND w.work_id=? \
+                 AND w.reason <> 'deleted' \
+                 AND NOT EXISTS(SELECT 1 FROM task_phases p LEFT JOIN task_script_batches b \
+                     ON b.phase_id=p.phase_id WHERE p.owner_id=w.owner_id \
+                     AND (p.workflow_id=w.work_id OR b.workflow_id=w.work_id)) \
+                 AND NOT EXISTS(SELECT 1 FROM work_command_receipts r WHERE r.owner_id=w.owner_id \
+                     AND r.work_id=w.work_id AND r.command_id=?))",
+            )
+            .bind(owner)
+            .bind(work)
+            .bind(&command.command_id)
+            .fetch_one(self.store.pool())
+            .await?;
+            if standalone_without_receipt {
+                return Err(refused(
+                    Refusal::Invalid,
+                    "task_required",
+                    "Create or start a Task and select a Workflow.",
+                ));
+            }
+        }
         if command.action == GraphAction::Revise {
             if let Some(graph) = command.graph.as_ref() {
                 self.admit_revision(owner, work, graph).await?;

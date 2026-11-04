@@ -72,24 +72,6 @@
   flex: 1;
 }
 
-.workflow-empty-page {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-  padding: 24px;
-}
-
-.workflow-empty-page > .page-heading {
-  width: 100%;
-  flex: none;
-}
-
-.workflow-empty-page .workflow-list-state {
-  flex: 1;
-}
-
 .workflow-detail-page {
   --wf-ok: var(--success-fill);
   --wf-ok-soft: color-mix(in srgb, var(--success-fill) 12%, transparent);
@@ -967,12 +949,6 @@ button.workflow-chip:hover {
   gap: 8px;
   color: var(--muted-foreground);
 }
-.workflow-save-template h3 {
-  margin: 0;
-  color: var(--muted-foreground);
-  font-size: var(--type-secondary);
-  font-weight: 600;
-}
 .workflow-dialog-section-title {
   margin: 0 0 -8px;
   color: var(--muted-foreground);
@@ -991,15 +967,6 @@ button.workflow-chip:hover {
   padding: 8px 12px;
   border-radius: var(--corner-md);
 }
-.workflow-template-row:hover {
-  background: var(--muted);
-}
-.workflow-template-row[data-selected="true"] {
-  background: color-mix(in srgb, var(--muted) 70%, var(--border));
-}
-.workflow-template-row [data-slot="button"] {
-  flex-shrink: 0;
-}
 .workflow-template-row > div {
   display: flex;
   min-width: 0;
@@ -1017,21 +984,6 @@ button.workflow-chip:hover {
   color: var(--muted-foreground);
   font-size: var(--type-secondary);
   line-height: 1.5;
-}
-.workflow-template-selected {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-block: 8px;
-}
-.workflow-template-selected h3 {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: var(--type-body);
-  font-weight: 600;
-  line-height: 1.4;
 }
 .workflow-template-array-row {
   min-width: 0;
@@ -1093,27 +1045,6 @@ button.workflow-chip:hover {
   font-size: var(--type-micro);
   line-height: 1.45;
 }
-.workflow-save-template {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-.workflow-save-template > label {
-  font-size: var(--type-secondary);
-  font-weight: 500;
-}
-.workflow-save-template-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.workflow-save-template-row [data-slot="input"] {
-  min-width: 0;
-  flex: 1;
-}
-
 @media (max-width: 900px) {
   .workflow-detail-page {
     --wf-hub-height: calc(50% - 12px);
@@ -1151,12 +1082,6 @@ button.workflow-chip:hover {
   }
   .workflow-list-item [data-slot="badge"] {
     flex: none;
-  }
-}
-
-@media (max-width: 767px) {
-  .workflow-empty-page {
-    padding: 20px 16px;
   }
 }
 

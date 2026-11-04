@@ -12,7 +12,7 @@ Use the `bash` tool to invoke these commands. Add `--json` for machine-readable 
 
 If the server is not running, commands exit non-zero with a clear error on stderr.
 
-From an agent's shell the CLI runs as that agent. Rows marked **Main** run only from Main's own shell (in its own chat, not delegated; Main in a Project acts only on that Project); a teammate, delegate, Project agent, Workflow session, scheduled turn or background session gets 403 `operator_only` from them, so ask Main or the user. A background session (a UI action) only reads: a command that changes anything gets 403 `read_only`. Credentials and provider keys, `security.*` and the other settings that bound agents, approving drafts, Specs and phase guides, Environment handoff and releasing the kill switch are the operator's alone: everyone gets `operator_only`, so ask the user to do them in the app.
+From an agent's shell the CLI runs as that agent. Rows marked **Main** run only from Main's own shell (in its own chat, not delegated; Main in a Project acts only on that Project); a teammate, delegate, Project agent, Workflow session, scheduled turn or background session gets 403 `operator_only` from them, so ask Main or the user. A background session (a UI action) only reads: a command that changes anything gets 403 `read_only`. Credentials and provider keys, `security.*` and the other settings that bound agents, approving drafts, Specs and Workflows, Environment handoff and releasing the kill switch are the operator's alone: everyone gets `operator_only`, so ask the user to do them in the app.
 
 ---
 
@@ -55,14 +55,16 @@ It waits minutes: give the `bash` call a `timeoutSeconds` of 200.
 
 | Command | Purpose | Example |
 |---------|---------|---------|
-| `rushdino workflow list [--json]` | List durable Workflows | `rushdino workflow list --json` |
-| `rushdino workflow get <id> [--json]` | Inspect a Workflow and its attempts | `rushdino workflow get workflow-id --json` |
-| `rushdino workflow pause <id> [--json]` | Pause a running Workflow | `rushdino workflow pause workflow-id --json` |
-| `rushdino workflow resume <id> [--json]` | Resume a paused Workflow | `rushdino workflow resume workflow-id --json` |
-| `rushdino workflow cancel <id> [--json]` | Cancel a Workflow | `rushdino workflow cancel workflow-id --json` |
-| `rushdino workflow retry <id> [--json]` | Retry a failed Workflow within saved limits | `rushdino workflow retry workflow-id --json` |
+| `rushdino workflow list [--json]` | List Workflow definitions | `rushdino workflow list --json` |
+| `rushdino workflow get <id> [--json]` | Inspect a Workflow definition | `rushdino workflow get workflow-id --json` |
+| `rushdino workflow run list [--json]` | List Workflow runs | `rushdino workflow run list --json` |
+| `rushdino workflow run get <id> [--json]` | Inspect a Workflow run and its attempts | `rushdino workflow run get run-id --json` |
+| `rushdino workflow run pause <id> [--json]` | Pause a running Workflow run | `rushdino workflow run pause run-id --json` |
+| `rushdino workflow run resume <id> [--json]` | Resume a paused Workflow run | `rushdino workflow run resume run-id --json` |
+| `rushdino workflow run cancel <id> [--json]` | Cancel a Workflow run | `rushdino workflow run cancel run-id --json` |
+| `rushdino workflow run retry <id> [--json]` | Retry a failed Workflow run within saved limits | `rushdino workflow run retry run-id --json` |
 
-Main drafts a Workflow with `rushdino workflow create`; any agent runs durable work as a Task (below); these commands inspect and recover runs.
+Main drafts Workflow definitions for operator approval. Select a definition when creating a Task; `workflow run get` and recovery commands use a Workflow run ID.
 
 ---
 
@@ -93,8 +95,8 @@ Main drafts a Workflow with `rushdino workflow create`; any agent runs durable w
 | `rushdino task list [--project <id>] [--json]` | Tasks, optionally for one project | `rushdino task list --project p1 --json` |
 | `rushdino task get <id> [--json]` | A task with its phases and batches | `rushdino task get t1 --json` |
 | `rushdino task create --project <id> --title <t> --request <r> --criterion <c> [...]` | Draft a task; repeat `--criterion`; `--selection auto\|pinned\|adaptive`, `--process <id>` | `rushdino task create --project p1 --title "Price page" --request "..." --criterion "Lists three plans" --json` |
-| `rushdino task command <id> start\|pause\|resume\|cancel` | Drive a task | `rushdino task command t1 start` |
-| `rushdino workflow catalog [--json]` | **Main.** The Workflow catalog (phase guides) | `rushdino workflow catalog --json` |
+| `rushdino task command <id> start\|resume\|cancel` | Drive a task | `rushdino task command t1 start` |
+| `rushdino workflow list [--json]` | **Main.** List Workflow definitions | `rushdino workflow list --json` |
 | `rushdino workflow create\|update [<id>] --file <json>` | **Main.** Draft a Workflow; the operator approves it in the app | `rushdino workflow create --file review.json --json` |
 | `rushdino project spec list\|get --project <id> [<slug>]` | A project's Specs | `rushdino project spec list --project p1 --json` |
 | `rushdino project spec draft --project <id> <slug> [--title <t>] --file <md>` | Open or replace a Spec's draft | `rushdino project spec draft --project p1 login --title Login --file login.md --json` |

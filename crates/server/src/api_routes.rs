@@ -381,14 +381,14 @@ api_routes! {
         POST orchestration::workflows_api::template_command => "Run a workflow template command",
     }
     "/api/processes" {
-        GET orchestration::process::list => Main "List phase guides",
-        POST orchestration::process::create => Main "Create a phase guide",
+        GET orchestration::process::list => Main "List reusable workflows",
+        POST orchestration::process::create => Main "Create a reusable workflow",
     }
     "/api/processes/:id/approve" {
-        POST orchestration::process::approve => "Approve a phase guide",
+        POST orchestration::process::approve => "Approve a reusable workflow",
     }
     "/api/processes/:id" {
-        PUT orchestration::process::update => Main "Update a phase guide",
+        PUT orchestration::process::update => Main "Update a reusable workflow",
     }
     "/api/tasks" {
         GET orchestration::task::list => Agent "List tasks",

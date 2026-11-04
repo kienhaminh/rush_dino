@@ -1180,7 +1180,7 @@
         },
         {
           "resource": "agent session",
-          "selector": "the prompt and optional teammate named by this call, on the Workflow's model"
+          "selector": "the prompt and optional teammate named by this call, on the Workflow's provider and chosen tier or pinned model"
         }
       ],
       "preconditions": [
@@ -1239,6 +1239,11 @@
               "null"
             ],
             "description": "A teammate whose prompt the session uses; ankylo, the coder, by default."
+          },
+          "modelTier": {
+            "type": "string",
+            "enum": ["fast", "balanced", "deep"],
+            "description": "Capability needed for this work. Omit to retain the Workflow's pinned model."
           }
         },
         "required": [

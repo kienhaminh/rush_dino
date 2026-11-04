@@ -84,3 +84,60 @@ fn an_assigned_temperament_never_changes_and_bad_lines_are_rejected() {
 // Ways a model tier can go wrong: an unknown tier is stored; an update that names none drops it;
 // a refused change still writes; a new agent gets a tier nobody chose, which would silently move it
 // off the chat model.
+
+#[tokio::test]
+async fn assignments_persist_selected_tier_and_reject_invalid_tiers() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = AgentManager::new(dir.path().to_owned());
+    persist_teammate(&manager, persist_input("scout", "Finds sources")).unwrap();
+    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let messages = AgentMessageStore::new(pool.clone());
+    let conversations = ConversationManager::new(pool);
+    for (requested, expected) in [
+        (None, "fast"),
+        (Some("balanced"), "balanced"),
+        (Some("deep"), "deep"),
+    ] {
+        let record = assign_work(
+            &manager,
+            &messages,
+            &conversations,
+            AssignWorkInput {
+                agent_id: "scout".into(),
+                message: "task".into(),
+                model_tier: requested.map(str::to_owned),
+            },
+            "test-profile",
+            "test-model",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            messages
+                .get(&record.assignment_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .assignment_tier
+                .as_deref(),
+            Some(expected)
+        );
+    }
+    let before = messages.list_all(100).await.unwrap().len();
+    assert!(assign_work(
+        &manager,
+        &messages,
+        &conversations,
+        AssignWorkInput {
+            agent_id: "scout".into(),
+            message: "task".into(),
+            model_tier: Some("unknown".into()),
+        },
+        "test-profile",
+        "test-model",
+    )
+    .await
+    .is_err());
+    assert_eq!(messages.list_all(100).await.unwrap().len(), before);
+}

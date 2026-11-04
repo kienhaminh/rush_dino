@@ -2,12 +2,9 @@
 //! so dispatch tasks and restarts reattach to the same tree.
 use std::sync::Arc;
 
-use rushdino_agent::{
-    tracing::{
-        control, hooks, Attribution, FailureClass, LlmCall, ModelIdentity, Purpose, SpanFinish,
-        SpanKind, SpanStart, SpanStatus, TraceContext, TraceStore,
-    },
-    AgentEngine,
+use rushdino_agent::tracing::{
+    control, Attribution, FailureClass, ModelIdentity, SpanFinish, SpanKind, SpanStart, SpanStatus,
+    TraceContext, TraceStore,
 };
 use serde_json::json;
 use sqlx::{Row, SqlitePool};
@@ -49,15 +46,6 @@ pub(super) async fn record_pause_tx(
         },
     )
     .await
-}
-
-pub(super) async fn open_attempt(
-    pool: &SqlitePool,
-    engine: &AgentEngine,
-    launch: &GraphLaunch,
-    identity: ModelIdentity,
-) -> Arc<TraceContext> {
-    open_attempt_with_store(pool, engine.trace_store().clone(), launch, identity).await
 }
 
 pub(super) async fn open_attempt_with_store(
@@ -118,7 +106,19 @@ async fn cron_source(pool: &SqlitePool, workflow_id: &str) -> Option<CronSource>
     let row = sqlx::query(
         "SELECT r.id AS run_id, j.id AS job_id, j.name AS job_name FROM works w \
          JOIN cron_job_runs r ON r.id = json_extract(w.admission_json, '$.sourceRunId') \
-         JOIN cron_jobs j ON j.id = r.job_id WHERE w.work_id = ?",
+           OR EXISTS (SELECT 1 FROM tasks t \
+                      WHERE t.owner_id = w.owner_id \
+                        AND (t.task_id = r.task_id OR (r.task_id IS NULL \
+                             AND t.create_command_id = 'cron-' || r.id || '-create')) \
+                        AND (EXISTS (SELECT 1 FROM task_phases p \
+                                     WHERE p.owner_id = t.owner_id AND p.task_id = t.task_id \
+                                       AND p.workflow_id = w.work_id) \
+                          OR EXISTS (SELECT 1 FROM task_script_batches b \
+                                     WHERE b.owner_id = t.owner_id AND b.task_id = t.task_id \
+                                       AND b.workflow_id = w.work_id))) \
+         JOIN cron_jobs j ON j.id = r.job_id WHERE w.work_id = ? \
+         ORDER BY CASE WHEN r.id = json_extract(w.admission_json, '$.sourceRunId') \
+                       THEN 0 ELSE 1 END, r.started_at DESC, r.id DESC LIMIT 1",
     )
     .bind(workflow_id)
     .fetch_optional(pool)
@@ -136,20 +136,11 @@ async fn cron_source(pool: &SqlitePool, workflow_id: &str) -> Option<CronSource>
     }
 }
 
-pub(super) fn purpose(launch: &GraphLaunch) -> Purpose {
-    if launch.node.id == "__verify" {
-        Purpose::Verifier
-    } else {
-        Purpose::WorkflowNode
-    }
-}
-
 pub(super) enum AttemptEnd<'a> {
     NoLaunch(&'a str),
     Killed,
     Returned,
     ProviderFailed(&'a str),
-    TimedOut(&'a str, LlmCall),
 }
 
 /// Closes the attempt span from the committed attempt row; the dispatcher's
@@ -172,17 +163,7 @@ pub(super) async fn close_attempt(
         }
     };
     match end {
-        AttemptEnd::TimedOut(message, call) => {
-            hooks::note_llm_err(Some(attempt), &call, message);
-            attempt.finish_error(Some(message));
-        }
         AttemptEnd::ProviderFailed(message) => attempt.finish_error(Some(message)),
-        AttemptEnd::NoLaunch(reason) if reason == "pinned_provider_unavailable" => attempt.finish(
-            SpanStatus::Error,
-            Some(FailureClass::ProviderError),
-            None,
-            Some(reason),
-        ),
         AttemptEnd::NoLaunch(reason) => attempt.finish_error(Some(reason)),
         AttemptEnd::Killed => attempt.finish(
             SpanStatus::Error,

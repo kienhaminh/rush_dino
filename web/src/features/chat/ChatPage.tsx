@@ -248,7 +248,7 @@ export function ChatPage() {
                                   content: outgoing.body.message,
                                   created_at: outgoing.createdAt,
                                 }}
-                                sending={awaitingMessage}
+                                sending={awaitingMessage && !activeRun}
                                 error={sendError ?? undefined}
                                 onRetry={() =>
                                   composerRef.current?.send(

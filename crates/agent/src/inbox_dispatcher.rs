@@ -359,9 +359,38 @@ impl InboxDispatcher {
         let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
         let scoped_ctx = Arc::new(session_ctx.for_teammate(&refs));
 
-        let (provider, child_config) = self
-            .background_turn(&template, &message.content, &self.turn.config)
-            .await;
+        let (provider, child_config, identity) = if let Some(raw) =
+            message.assignment_tier.as_deref()
+        {
+            let tier = rushdino_providers::ModelTier::parse(raw)
+                .ok_or_else(|| AppError::Validation("invalid persisted assignment tier".into()))?;
+            let profile_id = message.assignment_profile_id.as_deref().ok_or_else(|| {
+                AppError::Validation("assignment is missing its provider profile".into())
+            })?;
+            let background = self.background.as_ref().ok_or_else(|| {
+                AppError::Provider("assignment provider profile resolution unavailable".into())
+            })?;
+            let model = message.assignment_model.as_deref().ok_or_else(|| {
+                AppError::Validation("assignment is missing its originating model".into())
+            })?;
+            let profile = background.assignment_pinned(profile_id, model).await?;
+            let selected = crate::model_choice::resolve_delegation_model(&profile.provider, tier);
+            let choice = background
+                .assignment_pinned(profile_id, &selected.model)
+                .await?;
+            let identity = Some(choice.trace_identity());
+            let provider = choice.provider;
+            let config = AgentConfig {
+                model_override: Some(selected.model),
+                ..self.turn.config.clone()
+            };
+            (provider, config, identity)
+        } else {
+            let (provider, config) = self
+                .background_turn(&template, &message.content, &self.turn.config)
+                .await;
+            (provider, config, None)
+        };
 
         let agent_workspace = self
             .home_dir
@@ -459,23 +488,30 @@ impl InboxDispatcher {
         };
 
         let span_name = format!("inbox: {agent_name}");
-        let trace = self
-            .turn
-            .spans
-            .with_model(template.model.as_deref())
-            .root(SpanStart {
-                input_excerpt: Some(&message.content),
-                attributes: Some(serde_json::json!({
-                    "messageId": message.id,
-                    "fromAgent": message.from_agent,
-                })),
-                attribution: Attribution {
-                    conversation_id: Some(conv_id.clone()),
-                    agent_id: Some(agent_name.to_owned()),
-                    ..Default::default()
-                },
-                ..SpanStart::new(SpanKind::Request, &span_name)
-            });
+        let opener = match identity {
+            Some(identity) => self.turn.spans.with_identity(identity),
+            None => self
+                .turn
+                .spans
+                .with_model(if message.assignment_tier.is_some() {
+                    child_config.model_override.as_deref()
+                } else {
+                    template.model.as_deref()
+                }),
+        };
+        let trace = opener.root(SpanStart {
+            input_excerpt: Some(&message.content),
+            attributes: Some(serde_json::json!({
+                "messageId": message.id,
+                "fromAgent": message.from_agent,
+            })),
+            attribution: Attribution {
+                conversation_id: Some(conv_id.clone()),
+                agent_id: Some(agent_name.to_owned()),
+                ..Default::default()
+            },
+            ..SpanStart::new(SpanKind::Request, &span_name)
+        });
         trace.bind_epoch(&epoch.id);
         let run = crate::model_choice::with_provider(
             Some(provider.clone()),

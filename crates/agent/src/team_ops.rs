@@ -152,6 +152,7 @@ pub struct PersistTeammateInput {
 pub struct AssignWorkInput {
     pub agent_id: String,
     pub message: String,
+    pub model_tier: Option<String>,
 }
 
 /// One agent handing work to another. `from` may be [`OPERATOR_ID`].
@@ -315,6 +316,8 @@ pub async fn assign_work(
     messages: &AgentMessageStore,
     conversations: &ConversationManager,
     input: AssignWorkInput,
+    profile_id: &str,
+    model: &str,
 ) -> Result<AssignmentRecord> {
     let agent_id = normalize_agent_name(&input.agent_id);
     let message = input.message.trim();
@@ -324,11 +327,30 @@ pub async fn assign_work(
         ));
     }
 
+    if profile_id.trim().is_empty() || model.trim().is_empty() {
+        return Err(AppError::Validation(
+            "assignment provider profile and model are required".into(),
+        ));
+    }
+    let tier = validate_model_tier(input.model_tier.as_deref().unwrap_or("fast"))?;
     let teammate = manager
         .get(&agent_id)
         .ok_or_else(|| AppError::Validation(format!("unknown agent: {agent_id}")))?;
 
-    let delivered = deliver_message(manager, messages, OPERATOR_ID, &agent_id, message).await?;
+    let state = if teammate.inbox_enabled {
+        AgentMessageState::Pending
+    } else {
+        AgentMessageState::Processed
+    };
+    let delivered = messages
+        .send_assignment(
+            OPERATOR_ID,
+            &agent_id,
+            message,
+            state,
+            (&tier, profile_id, model),
+        )
+        .await?;
 
     let conversation_id = agent_id.clone();
     let title = format!("{agent_id}: {}", title_from(message));

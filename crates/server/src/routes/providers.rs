@@ -529,7 +529,7 @@ pub async fn verify_provider_connection(
         } else {
             "The local model catalog is available. No provider request or credential validation was performed; catalog entries do not establish remote availability, account entitlement, or inference readiness."
         }.to_owned(),
-        model_count: models.len(),
+        model_count: models.iter().filter(|model| visible_model(&model.id)).count(),
     }))
 }
 
@@ -804,6 +804,29 @@ struct CatalogModel {
     reasoning_efforts: Vec<rushdino_providers::types::ThinkingLevel>,
 }
 
+fn visible_model(id: &str) -> bool {
+    let name = id.rsplit('/').next().unwrap_or(id);
+    let Some(prefix) = name.get(..4) else {
+        return true;
+    };
+    if !prefix.eq_ignore_ascii_case("gpt-") {
+        return true;
+    }
+    let version = &name[4..];
+    let major_end = version.bytes().take_while(u8::is_ascii_digit).count();
+    let Ok(major) = version[..major_end].parse::<u64>() else {
+        return true;
+    };
+    if major != 5 {
+        return major > 5;
+    }
+    let Some(minor) = version[major_end..].strip_prefix('.') else {
+        return false;
+    };
+    let minor_end = minor.bytes().take_while(u8::is_ascii_digit).count();
+    minor[..minor_end].parse::<u64>().map_or(true, |n| n >= 6)
+}
+
 fn catalog_response(
     models: Vec<ModelInfo>,
     source: &'static str,
@@ -811,6 +834,7 @@ fn catalog_response(
 ) -> Response {
     let models: Vec<_> = models
         .into_iter()
+        .filter(|model| visible_model(&model.id))
         .map(|model| {
             let efforts = if model.is_reasoning == Some(true) {
                 rushdino_providers::catalog::reasoning_efforts(&profile.provider_kind, &model.id)

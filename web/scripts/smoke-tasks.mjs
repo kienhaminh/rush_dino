@@ -162,6 +162,39 @@ try {
     );
   };
   const select = createSelectHelpers({ send, evaluate, wait });
+  const chooseWorkflow = async (name) => {
+    const clickCenter = async (expression) => {
+      const point = await evaluate(
+        `(()=>{const node=${expression};if(!node)return null;node.scrollIntoView({block:'nearest'});const r=node.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`,
+      );
+      assert.ok(point, `Workflow control exists: ${name}`);
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+      await send("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        button: "left",
+        clickCount: 1,
+        ...point,
+      });
+      await send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        button: "left",
+        clickCount: 1,
+        ...point,
+      });
+    };
+    const trigger = `document.querySelector('[aria-label="Workflow"]')`;
+    const option = `(()=>{const list=document.getElementById(${trigger}?.getAttribute('aria-controls'));return [...(list?.querySelectorAll('[role="option"]')??[])].find(node=>node.textContent.trim().startsWith(${JSON.stringify(name)}))})()`;
+    await clickCenter(trigger);
+    await wait(
+      `${trigger}?.getAttribute('aria-expanded')==='true'&&!!${option}`,
+      "Workflow option appears",
+    );
+    await clickCenter(option);
+    await wait(
+      `document.querySelector('[aria-label="Workflow"]')?.textContent.includes(${JSON.stringify(name)})`,
+      "approved Workflow is selected",
+    );
+  };
   const screenshot = async (name) => {
     const result = await send("Page.captureScreenshot", {
       format: "png",
@@ -204,10 +237,35 @@ try {
     mobile: false,
   });
 
-  await send("Page.navigate", { url: `${base}/processes` });
+  await send("Page.navigate", { url: `${base}/workflows` });
   await wait(
-    `document.body.innerText.includes('Analysis')&&!!document.querySelector('[aria-label="Phase guide catalog"]')`,
-    "seeded phase guide catalog",
+    `!!document.querySelector('[aria-label="Workflows"]')`,
+    "Workflows catalog",
+  );
+  const criteria = ["Analysis is complete."];
+  const analysis = await api("/api/processes", {
+    method: "POST",
+    body: {
+      expectedVersion: 0,
+      name: "Analysis",
+      purpose: "Analyze the request.",
+      instructions: "Analyze the request.",
+      completionCriteria: criteria,
+      enabled: true,
+      maxNodes: 4,
+      mode: "adaptive",
+      validator: {
+        source: `const [nodeId, output] = Object.entries(input.inputs.outputs ?? {})[0] ?? [];
+const passed = typeof output === "string" && output.includes("web-smoke-task-generated-node-output");
+return {passed, summary: passed ? "Analysis is complete." : "Analysis is incomplete.", criteria: input.criteria.map(criterion => ({criterion, passed, evidence: passed ? [{nodeId, quote: "web-smoke-task-generated-node-output"}] : []}))};`,
+        criteria,
+      },
+    },
+  });
+  await send("Page.reload");
+  await wait(
+    `document.body.innerText.includes('Analysis')&&document.body.innerText.includes('Version 1')`,
+    "created Analysis Workflow",
   );
   const project = await api("/api/projects", {
     method: "POST",
@@ -220,9 +278,7 @@ try {
     registeredAgentIds.length > 0,
     "Runtime has registered Agents to plan with",
   );
-  const processes = await api("/api/processes");
-  const analysis = processes.items.find((process) => process.id === "analysis");
-  assert.ok(analysis, "Seeded Analysis Workflow is available");
+  assert.ok(analysis.id, "Analysis Workflow is created");
   assert.equal(analysis.version, 1);
   const editedInstructions = `${analysis.instructions}\nweb-smoke-process-version-two`;
   assert.ok(
@@ -231,7 +287,7 @@ try {
     ),
     "Analysis Workflow has an edit control",
   );
-  await input('[aria-label="Workflow instructions"]', editedInstructions);
+  await input("#workflow-instructions", editedInstructions);
   await click("Save Workflow");
   await wait(
     `!document.querySelector('[role="dialog"]')&&document.body.innerText.includes('Version 2')&&document.body.innerText.includes('web-smoke-process-version-two')`,
@@ -242,6 +298,10 @@ try {
   );
   assert.equal(revisedProcess.version, 2);
   assert.equal(revisedProcess.instructions, editedInstructions);
+  await api(`/api/processes/${encodeURIComponent(analysis.id)}/approve`, {
+    method: "POST",
+    body: { expectedVersion: revisedProcess.version },
+  });
   await screenshot("tasks-process-catalog-revision");
 
   await send("Page.navigate", { url: `${base}/inbox` });
@@ -271,29 +331,23 @@ try {
     false,
     "Task editor does not require choosing a fixed Agent",
   );
-  await input('[aria-label="Task title"]', "Browser task draft");
   await select.chooseOption('[aria-label="Task Project"]', project.name);
   await input(
     '[aria-label="Task request"]',
-    "Create a result that demonstrates dynamic Task planning.",
+    "Browser task draft. Create a result that demonstrates dynamic Task planning.",
   );
-  await input('[aria-label="Acceptance criteria"]', "The Task draft is saved.");
+  await input('[aria-label="Criterion 1"]', "The Task draft is saved.");
+  await click("Use a workflow");
   const preferredWorkflowChoices = await select.optionLabels(
-    '[aria-label="Preferred Workflow"]',
+    '[aria-label="Workflow"]',
   );
   const analysisChoice = preferredWorkflowChoices.find((choice) =>
     choice.startsWith(analysis.name),
   );
   assert.ok(analysisChoice, "Analysis Workflow is available as a preference");
-  await select.chooseOption(
-    '[aria-label="Preferred Workflow"]',
-    analysisChoice,
-  );
-  await select.chooseOption(
-    '[aria-label="Preferred Workflow"]',
-    "No preference",
-  );
-  await click("Save draft");
+  await chooseWorkflow(analysis.name);
+  await click("Coordinator decides");
+  await click("Save as draft");
   await wait(
     `!document.querySelector('[role="dialog"]')&&document.body.innerText.includes('Browser task draft')`,
     "created Task draft appears in the Agent inbox",
@@ -305,7 +359,7 @@ try {
   assert.equal(created.state, "draft");
   assert.equal(
     created.request,
-    "Create a result that demonstrates dynamic Task planning.",
+    "Browser task draft. Create a result that demonstrates dynamic Task planning.",
   );
   assert.deepEqual(created.criteria, ["The Task draft is saved."]);
   assert.equal(created.projectId, project.id);
@@ -319,7 +373,7 @@ try {
   );
   await openTask("Browser task draft");
   await wait(
-    `(location.pathname + location.search).includes(${JSON.stringify(`/tasks/${created.id}`)})&&!document.querySelector('.aic')&&document.body.innerText.includes('Phase history')&&document.body.innerText.includes('Create a result that demonstrates dynamic Task planning.')`,
+    `(location.pathname + location.search).includes(${JSON.stringify(`/tasks/${created.id}`)})&&!document.querySelector('.aic')&&document.body.innerText.includes('Workflow history')&&document.body.innerText.includes('Browser task draft. Create a result that demonstrates dynamic Task planning.')`,
     "Task detail shows the saved request",
   );
   await click("Edit draft");
@@ -334,6 +388,13 @@ try {
     deviceScaleFactor: 1,
     mobile: false,
   });
+  for (let i = 2; i <= 5; i++) {
+    await click("Add criterion");
+    await wait(
+      `!!document.querySelector('[aria-label="Criterion ${i}"]')`,
+      `criterion ${i} appears`,
+    );
+  }
   const form = '[aria-label="Task form"]';
   await wait(
     `(()=>{const e=document.querySelector('${form}');return !!e&&e.scrollHeight>e.clientHeight})()`,
@@ -379,20 +440,24 @@ try {
   );
   await mobileNoOverflow("Task editor at 390x600");
   await screenshot("tasks-mobile-editor");
+  for (let i = 5; i >= 2; i--) {
+    await click(`Remove criterion ${i}`);
+    await wait(
+      `!document.querySelector('[aria-label="Criterion ${i}"]')`,
+      `criterion ${i} is removed`,
+    );
+  }
 
-  await input('[aria-label="Task title"]', "Browser task dynamic phase");
   await input(
     '[aria-label="Task request"]',
-    "web-smoke-task-success: create and verify the requested result.",
+    "Browser task dynamic phase. web-smoke-task-success: create and verify the requested result.",
   );
   await input(
-    '[aria-label="Acceptance criteria"]',
+    '[aria-label="Criterion 1"]',
     "The completed Task result includes generated evidence.",
   );
-  await select.chooseOption(
-    '[aria-label="Preferred Workflow"]',
-    analysisChoice,
-  );
+  await click("Use a workflow");
+  await chooseWorkflow(analysis.name);
   assert.equal(
     await evaluate(`!!document.querySelector('[aria-label="Task Agent"]')`),
     false,
@@ -408,13 +473,13 @@ try {
   assert.equal(edited.title, "Browser task dynamic phase");
   assert.equal(
     edited.request,
-    "web-smoke-task-success: create and verify the requested result.",
+    "Browser task dynamic phase. web-smoke-task-success: create and verify the requested result.",
   );
   assert.deepEqual(edited.criteria, [
     "The completed Task result includes generated evidence.",
   ]);
   assert.equal(edited.preferredProcessId, analysis.id);
-  assert.equal(edited.workflowSelection, "auto");
+  assert.equal(edited.workflowSelection, "pinned");
 
   await send("Emulation.setDeviceMetricsOverride", {
     width: 1280,
@@ -424,7 +489,7 @@ try {
   });
   await send("Page.reload");
   await wait(
-    `document.body.innerText.includes('Browser task dynamic phase')&&document.body.innerText.includes('web-smoke-task-success: create and verify the requested result.')`,
+    `document.body.innerText.includes('Browser task dynamic phase')&&document.body.innerText.includes('Browser task dynamic phase. web-smoke-task-success: create and verify the requested result.')`,
     "edited request survives reload",
   );
   await click("Start task");
@@ -437,26 +502,23 @@ try {
     completed.phases[0].workflowId,
     "Planner created a child execution",
   );
-  assert.equal(completed.result, "web-smoke-task-completed-result");
+  assert.equal(completed.result, "Analysis is complete.");
   const child = await api(
     `/api/workflows/${encodeURIComponent(completed.phases[0].workflowId)}`,
   );
   assert.equal(child.state, "completed");
   assert.ok(
-    child.graph.nodes.some((node) => node.id === "generated_result"),
+    child.graph.nodes.some((node) => node.id === "adaptive_result"),
     "Real child execution contains the planner-generated node",
   );
   const generatedNode = child.graph.nodes.find(
-    (node) => node.id === "generated_result",
+    (node) => node.id === "adaptive_result",
   );
-  assert.ok(
-    registeredAgentIds.includes(generatedNode.agentId),
-    "Planner routes the generated step to a registered Agent",
-  );
+  assert.equal(generatedNode.capability, "script");
   assert.ok(
     child.attempts.some(
       (attempt) =>
-        attempt.nodeId === "generated_result" &&
+        attempt.nodeId === "adaptive_result" &&
         attempt.status === "succeeded" &&
         attempt.output.includes("web-smoke-task-generated-node-output"),
     ),
@@ -464,7 +526,7 @@ try {
   );
   await send("Page.reload");
   await wait(
-    `document.body.innerText.includes('Phase history')&&document.body.innerText.includes('Workflow steps')&&document.body.innerText.includes('web-smoke-task-generated-node-output')&&document.body.innerText.includes('web-smoke-task-completed-result')`,
+    `document.body.innerText.includes('Workflow history')&&document.body.innerText.includes('Script batches')&&document.body.innerText.includes('web-smoke-task-generated-node-output')&&document.body.innerText.includes('Analysis is complete.')`,
     "detail renders phase history, generated output and completed result",
     20000,
   );
@@ -472,11 +534,11 @@ try {
     await evaluate(
       `([...document.querySelectorAll('a')].some(node=>node.href.includes(${JSON.stringify(`/workflows/${completed.phases[0].workflowId}`)})&&node.innerText.includes('Open execution audit')))`,
     ),
-    "Task history links to the legacy execution audit",
+    "Task history links to the execution audit",
   );
   await screenshot("tasks-desktop-completed");
 
-  await click("Agent inbox");
+  await click("Tasks");
   await wait(
     `(location.pathname + location.search).endsWith('/inbox')&&document.body.innerText.includes('Browser task dynamic phase')`,
     "return to Agent inbox",
@@ -486,21 +548,18 @@ try {
     `!!document.querySelector('[aria-label="Task form"]')`,
     "cancellation Task editor",
   );
-  await input('[aria-label="Task title"]', "Browser task cancellation");
   await select.chooseOption('[aria-label="Task Project"]', project.name);
   await input(
     '[aria-label="Task request"]',
-    "Cancel while the provider is holding the planning request.",
+    "Browser task cancellation. Cancel while the provider is holding the planning request.",
   );
   await input(
-    '[aria-label="Acceptance criteria"]',
+    '[aria-label="Criterion 1"]',
     "No child execution starts after cancellation.",
   );
-  await select.chooseOption(
-    '[aria-label="Preferred Workflow"]',
-    analysisChoice,
-  );
-  await click("Save draft");
+  await click("Use a workflow");
+  await chooseWorkflow(analysis.name);
+  await click("Save as draft");
   await wait(
     `!document.querySelector('[role="dialog"]')&&document.body.innerText.includes('Browser task cancellation')`,
     "cancellation Task draft appears",
@@ -521,9 +580,9 @@ try {
   assert.equal(
     cancellation.preferredProcessId,
     analysis.id,
-    "Cancellation regression explicitly uses the legacy Analysis Workflow",
+    "Cancellation regression uses the approved Analysis Workflow",
   );
-  assert.equal(cancellation.workflowSelection, "auto");
+  assert.equal(cancellation.workflowSelection, "pinned");
   await openTask("Browser task cancellation");
   await wait(
     `(location.pathname + location.search).includes(${JSON.stringify(`/tasks/${cancellation.id}`)})`,
@@ -559,8 +618,21 @@ try {
   } finally {
     await releasePlanner();
   }
+  const settledDeadline = Date.now() + 20000;
+  while (Date.now() < settledDeadline) {
+    if ((await providerControl("/__test/task-planner-settled")).settled) break;
+    await pause(50);
+  }
+  assert.equal(
+    (await providerControl("/__test/task-planner-settled")).settled,
+    true,
+    "Held planner response settles after cancellation",
+  );
+  const afterPlanner = await taskDetail(cancellation.id);
+  assert.equal(afterPlanner.state, "cancelled");
+  assert.equal(afterPlanner.phases[0].workflowId, null);
 
-  await click("Agent inbox");
+  await click("Tasks");
   await wait(
     `(location.pathname + location.search).endsWith('/inbox')&&document.querySelectorAll('.aic__card').length>=2`,
     "Agent inbox lists every Task",
@@ -593,8 +665,8 @@ try {
     mobile: true,
   });
   await wait(
-    `${laneColumns}===1&&!document.querySelector('.aic__views').checkVisibility()`,
-    "narrow inbox forces a single list column",
+    `${laneColumns}===1&&document.querySelector('[aria-label="Layout"]')?.checkVisibility()`,
+    "narrow inbox shows a single column and accessible layout switch",
   );
   await mobileNoOverflow("Agent inbox at 390x800");
   await pause(500);
@@ -626,7 +698,7 @@ try {
           phase: completed.phases[0],
           result: completed.result,
           childWorkflowId: child.id,
-          agentId: generatedNode.agentId,
+          capability: generatedNode.capability,
         },
         cancellation: {
           id: cancellation.id,

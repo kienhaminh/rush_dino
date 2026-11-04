@@ -19,9 +19,9 @@
 //!   twice and its failure counts twice.
 use crate::support::{
     server::{open_db, wait_until},
-    spec_flow::{approve, create_workflow, Evidence, LOGIN},
+    spec_flow::{approve, graph, Evidence, LOGIN},
     tool_llm::ToolHarness,
-    two_part_workflow::enable_scripts,
+    two_part_workflow::{enable_scripts, script_graph, script_node},
 };
 
 use serde_json::{json, Value};
@@ -44,12 +44,35 @@ impl Scheduler {
         let db = open_db(home.path()).await;
         let (project, conversation) = h.create_project("Alpha").await;
         approve(&h, &project, &conversation, LOGIN).await;
-        let template = create_workflow(
-            &h,
-            &conversation,
+        let template = format!("work_{}", uuid::Uuid::new_v4());
+        let revision = format!("revision_{}", uuid::Uuid::new_v4());
+        let owner: String =
+            sqlx::query_scalar("SELECT operator_id FROM operator WHERE singleton=1")
+                .fetch_one(&db)
+                .await
+                .expect("operator");
+        let now = chrono::Utc::now().to_rfc3339();
+        let graph: rushdino_common::orchestration::WorkflowGraph = serde_json::from_value(graph(
             json!([{"slug": "login", "revision": 1, "outOfScope": ["AC-3"]}]),
-        )
-        .await;
+        ))
+        .expect("historical Workflow graph");
+        let digest = rushdino_common::orchestration::workflow_graph_digest(&graph)
+            .expect("historical Workflow digest");
+        sqlx::query("INSERT INTO works (work_id,owner_id,command_id,request,objective,criteria_json,conversation_id,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) VALUES (?,?,?,'Ship the login change','Ship the login change','[\"The login change ships\"]',?,'{}','{}','2099-01-01T00:00:00Z','queued','draft',1,1,?,?,?)")
+            .bind(&template).bind(&owner).bind(format!("create-{template}"))
+            .bind(&conversation).bind(&revision).bind(&now).bind(&now)
+            .execute(&db).await.expect("historical Workflow");
+        sqlx::query("INSERT INTO workflow_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES (?,?,?,1,?,?,?)")
+            .bind(&revision).bind(&owner).bind(&template)
+            .bind(serde_json::to_string(&graph).expect("serialize historical Workflow graph"))
+            .bind(&digest)
+            .bind(&now).execute(&db).await.expect("historical Workflow graph");
+        sqlx::query("INSERT INTO work_project_context (work_id,project_id) VALUES (?,?)")
+            .bind(&template)
+            .bind(&project)
+            .execute(&db)
+            .await
+            .expect("historical Workflow Project");
         let template_context: Option<(String, Option<String>)> = sqlx::query_as(
             "SELECT project_id, agent_id FROM work_project_context WHERE work_id = ?",
         )
@@ -84,12 +107,15 @@ impl Scheduler {
     }
 
     async fn template_job(&self, name: &str) -> String {
-        self.job(
-            name,
-            json!({"kind": "workflow_run", "workflow_id": self.template}),
-            json!({"kind": "at", "run_at": "2099-01-01T00:00:00Z"}),
-        )
-        .await
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+        sqlx::query("INSERT INTO cron_jobs (id,name,description,schedule_kind,schedule_payload,target_kind,target_payload,work_id,enabled,reentrant,state,next_run_at,created_at,updated_at) VALUES (?,?,'','at',?,'workflow_run',?,?,1,0,'active',?,?,?)")
+            .bind(&id).bind(name)
+            .bind(json!({"kind": "at", "run_at": "2099-01-01T00:00:00Z"}).to_string())
+            .bind(json!({"kind": "workflow_run", "workflow_id": self.template}).to_string())
+            .bind(&self.template).bind("2099-01-01T00:00:00Z").bind(&now).bind(&now)
+            .execute(&self.db).await.expect("historical cron job");
+        id
     }
 
     /// Leaves the receipt `begin_run` writes before the Workflow is copied.
@@ -343,16 +369,60 @@ async fn unreadable_cron_rows_do_not_stall_the_scheduler() {
 async fn a_tick_during_a_manual_run_leaves_its_receipt_to_the_run() {
     let mut evidence = Evidence(Vec::new());
     let s = Scheduler::start().await;
-    approve(
-        &s.h,
-        &s.project,
-        &s.conversation,
-        &format!("{LOGIN}- AC-4: unlocks are audited.\n"),
-    )
-    .await;
+    let criteria = "The scheduled check returns evidence";
+    let graph = script_graph(
+        "Run the scheduled check",
+        &[criteria],
+        vec![script_node("check", &[], "Evidence", 60)],
+    );
+    let process = s
+        .h
+        .api
+        .post(
+            "/api/processes",
+            json!({
+                "expectedVersion": 0, "name": "Scheduled check", "purpose": "Run the check",
+                "instructions": "Run the check", "completionCriteria": [criteria], "enabled": true,
+                "maxNodes": 4, "mode": "fixed", "validator": graph["validator"], "graph": graph
+            }),
+        )
+        .await;
+    let process_id = process["id"].as_str().expect("process id");
+    let approved =
+        s.h.api
+            .post(
+                &format!("/api/processes/{process_id}/approve"),
+                json!({"expectedVersion": 1}),
+            )
+            .await;
+    assert_eq!(approved["reviewState"], "approved", "{approved}");
+    let project =
+        s.h.api
+            .post(
+                "/api/projects",
+                json!({"name":"Scheduled Task", "path":s._home.path()}),
+            )
+            .await;
+    let project_id = project["id"].as_str().expect("scheduled Task Project");
 
     for attempt in 0..20 {
-        let job = s.template_job(&format!("login check {attempt}")).await;
+        let target = json!({"kind":"task", "project_id":project_id, "title":"Scheduled check",
+            "request":"Run the check", "criteria":[criteria], "workflow_id":process_id});
+        let job = s
+            .job(
+                &format!("check {attempt}"),
+                target.clone(),
+                json!({"kind":"at", "run_at":"2099-01-01T00:00:00Z"}),
+            )
+            .await;
+        let mut invalid = target;
+        invalid["project_id"] = json!("project_missing");
+        sqlx::query("UPDATE cron_jobs SET target_payload=? WHERE id=?")
+            .bind(invalid.to_string())
+            .bind(&job)
+            .execute(&s.db)
+            .await
+            .expect("remove target Project");
         let done = AtomicBool::new(false);
         let run = async {
             let ran =
@@ -384,7 +454,7 @@ async fn a_tick_during_a_manual_run_leaves_its_receipt_to_the_run() {
         assert!(
             runs[0]["error"]
                 .as_str()
-                .is_some_and(|e| e.contains("AC-4")),
+                .is_some_and(|e| e.contains("Project")),
             "{runs:?}"
         );
         assert_eq!(detail["job"]["consecutiveFailures"], 1, "{detail}");

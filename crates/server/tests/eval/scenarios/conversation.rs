@@ -2,7 +2,104 @@
 
 use serde_json::json;
 
-use crate::harness::{is_vietnamese, Eval, Outcome, Turn};
+use crate::harness::{is_vietnamese, token, Eval, Outcome, Turn};
+
+/// Main delivers the result of tool work once, without a progress message.
+pub async fn delivers_only_final_answer_after_read(eval: &Eval, tag: &str) -> Outcome {
+    let marker = token();
+    let content = format!("The launch code is {marker}.\n");
+    let path = eval
+        .folder(tag, &[("launch.txt", &content)])
+        .join("launch.txt");
+    let baseline: i64 = match sqlx::query_scalar(
+        "SELECT COALESCE(MAX(rowid), 0) FROM messages WHERE conversation_id='desktop'",
+    )
+    .fetch_one(&eval.pool)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            return Outcome::harness_failure(format!("could not read transcript: {error}"))
+        }
+    };
+    let turn = eval
+        .desktop_turn(&format!(
+            "Read {} and tell me the launch code in the file.",
+            path.display()
+        ))
+        .await;
+    let tools = turn.tools();
+    let read_end = turn.frames.iter().rposition(|frame| {
+        frame["type"] == "tool_end" && frame["tool_name"] == "read" && frame["is_error"] == false
+    });
+    let last_tool_end = turn
+        .frames
+        .iter()
+        .rposition(|frame| frame["type"] == "tool_end");
+    let interim = last_tool_end.is_some_and(|end| {
+        turn.frames[..end].iter().any(|frame| {
+            frame["type"] == "assistant_message"
+                || (frame["type"] == "chat_chunk"
+                    && frame["delta"]
+                        .as_str()
+                        .is_some_and(|delta| !delta.is_empty()))
+        })
+    });
+    let reply = turn.reply();
+    let final_id = turn
+        .frames
+        .iter()
+        .rev()
+        .find(|frame| frame["type"] == "assistant_message")
+        .and_then(|frame| frame["message_id"].as_str())
+        .unwrap_or_default();
+    let rows: Vec<(String, Option<String>)> = match sqlx::query_as(
+        "SELECT content, tool_calls FROM messages WHERE conversation_id='desktop' AND role='assistant' \
+         AND rowid > ? AND rowid <= COALESCE((SELECT rowid FROM messages WHERE id=?), 0) ORDER BY rowid",
+    ).bind(baseline).bind(final_id).fetch_all(&eval.pool).await {
+        Ok(rows) => rows,
+        Err(error) => return Outcome::harness_failure(format!("could not read transcript: {error}")),
+    };
+    let visible: Vec<&str> = rows
+        .iter()
+        .filter_map(|(text, calls)| {
+            (calls.is_none() && !text.trim().is_empty()).then_some(text.as_str())
+        })
+        .collect();
+    let message_call = tools.contains(&"message")
+        || rows.iter().any(|(_, calls)| {
+            calls
+                .as_deref()
+                .and_then(|calls| serde_json::from_str::<serde_json::Value>(calls).ok())
+                .and_then(|calls| calls.as_array().cloned())
+                .is_some_and(|calls| {
+                    calls.iter().any(|call| {
+                        call["function"]["name"] == "message" || call["name"] == "message"
+                    })
+                })
+        });
+    let run: Option<(String, Option<String>)> =
+        match sqlx::query_as("SELECT state, output_text FROM runtime_runs WHERE id=?")
+            .bind(turn.run.as_deref().unwrap_or_default())
+            .fetch_optional(&eval.pool)
+            .await
+        {
+            Ok(run) => run,
+            Err(error) => return Outcome::harness_failure(format!("could not read run: {error}")),
+        };
+    let completed = run.as_ref().is_some_and(|(state, output)| {
+        state == "completed" && output.as_deref() == Some(reply.as_str())
+    });
+    let delivered = reply.contains(&marker) && visible == [reply.as_str()];
+    let passed = turn.end == "reply"
+        && read_end.is_some()
+        && !interim
+        && !message_call
+        && completed
+        && delivered;
+    let detail = format!("tools {tools:?}; read completed={}; interim={interim}; message call={message_call}; persisted replies={}; completed={completed}; delivered={delivered}", read_end.is_some(), visible.len());
+    turn.outcome(passed, detail)
+}
 
 async fn title(eval: &Eval, turn: &Turn) -> String {
     let Some(run) = turn.run.as_deref() else {

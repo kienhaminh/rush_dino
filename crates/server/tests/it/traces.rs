@@ -15,7 +15,7 @@ use std::{
 
 use axum::{extract::State, routing::post, Json, Router};
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
@@ -23,15 +23,12 @@ use serde_json::{json, Value};
 type Counter = Arc<Mutex<usize>>;
 
 fn sse_tool_call() -> String {
-    let args = json!({
-        "fallbackText": "hello from tool",
-        "blocks": [{"type": "formatted_text", "text": "hello from tool", "format": "plain_text"}],
-    });
+    let args = json!({"pattern": "trace-*.md"});
     let call = json!({
         "index": 0,
         "id": "call_1",
         "type": "function",
-        "function": {"name": "message", "arguments": args.to_string()},
+        "function": {"name": "glob", "arguments": args.to_string()},
     });
     let chunk = json!({"choices": [{"index": 0, "delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]});
     let usage = json!({
@@ -84,10 +81,42 @@ fn profile(mock: &str) -> ProviderProfile {
     }
 }
 
+fn config(mock: &str) -> AppConfig {
+    AppConfig {
+        profiles: vec![
+            profile(mock),
+            ProviderProfile {
+                id: "default-openai".to_owned(),
+                name: "default-openai".to_owned(),
+                provider_kind: Provider::OpenAI,
+                auth_method: AuthMethod::ApiKey,
+                base_url: None,
+            },
+        ],
+        chat_model_choice: Some(support::chat_on("trace-mock", "gpt-5.4")),
+        ..Default::default()
+    }
+}
+
+fn credentials(secret: &str) -> CredentialsConfig {
+    let mut credentials = CredentialsConfig {
+        openai_api_key: Some(secret.to_owned()),
+        ..Default::default()
+    };
+    credentials.profiles.insert(
+        "default-openai".to_owned(),
+        ProfileSecrets {
+            api_key: Some(secret.to_owned()),
+            ..Default::default()
+        },
+    );
+    credentials
+}
+
 async fn post_chat(base: &str, message: &str) -> Value {
     let response = reqwest::Client::new()
         .post(format!("{base}/api/chat"))
-        .json(&json!({"message": message}))
+        .json(&json!({"message": message, "profile_id": "trace-mock", "model": "gpt-5.4"}))
         .timeout(Duration::from_secs(60))
         .send()
         .await
@@ -146,7 +175,8 @@ async fn chat_turn_records_parent_child_tree_with_tokens_and_cost() {
             .with_state(Arc::new(Mutex::new(0usize))),
     )
     .await;
-    let app = support::create_test_app(home.path(), vec![profile(&mock)], "gpt-5.4").await;
+    let app =
+        support::build_test_app(home.path(), config(&mock), credentials("fixture-only-key")).await;
     let base = serve(app).await;
 
     let chat = post_chat(&base, "please greet me").await;
@@ -196,13 +226,13 @@ async fn chat_turn_records_parent_child_tree_with_tokens_and_cost() {
     assert_eq!(llm_first["cacheReadTokens"], 1024, "{llm_first}");
     assert_eq!(llm_first["costMicroUsd"], 1146, "{llm_first}");
     let tool = &children[1]["span"];
-    assert_eq!(tool["name"], "message", "{tool}");
+    assert_eq!(tool["name"], "glob", "{tool}");
     assert_eq!(tool["status"], "ok", "{tool}");
     assert!(
         tool["inputExcerpt"]
             .as_str()
             .unwrap_or_default()
-            .contains("fallbackText"),
+            .contains("trace-*.md"),
         "{tool}",
     );
     let llm_second = &children[2]["span"];
@@ -253,19 +283,7 @@ async fn credential_values_never_appear_in_excerpts() {
     let secret = "sk-test-trace-secret-ABCDEF1234567890";
     let home = tempfile::tempdir().expect("temp home");
     let mock = serve(Router::new().route("/v1/chat/completions", post(mock_text_only))).await;
-    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
-    let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).expect("config");
-    config.profiles = vec![profile(&mock)];
-    config.chat_model_choice = Some(support::chat_on("trace-mock", "gpt-5.4"));
-    let app = support::build_test_app(
-        home.path(),
-        config,
-        CredentialsConfig {
-            openai_api_key: Some(secret.to_owned()),
-            ..Default::default()
-        },
-    )
-    .await;
+    let app = support::build_test_app(home.path(), config(&mock), credentials(secret)).await;
     let base = serve(app).await;
 
     let chat = post_chat(&base, &format!("my key is {secret} please proceed")).await;
@@ -298,12 +316,9 @@ async fn saturated_span_buffer_never_fails_the_turn() {
             .with_state(Arc::new(Mutex::new(0usize))),
     )
     .await;
-    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
-    let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).expect("config");
-    config.profiles = vec![profile(&mock)];
-    config.chat_model_choice = Some(support::chat_on("trace-mock", "gpt-5.4"));
+    let mut config = config(&mock);
     config.tracing.channel_capacity = 1;
-    let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;
+    let app = support::build_test_app(home.path(), config, credentials("fixture-only-key")).await;
     let base = serve(app).await;
 
     let chat = post_chat(&base, "hello under backpressure").await;

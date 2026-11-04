@@ -46,21 +46,11 @@ Write a one-sentence description of the member's useful capability. Write a focu
 - Expected output and the evidence or checks it should report.
 - How it reports blockers and returns results to Main.
 
-Run `rushdino agent list --json` to inspect current members and `rushdino agent get <name> --json` to read one, with its tools, skills, temperament and the model it resolves to. `rushdino agent create --name <name> ...` without `--new` saves an edited definition; pass every field you mean to keep. `rushdino agent delete <name>` removes a member and its entire local workspace. The operator clears an auto-pause in the app. Only Main may create or change shared definitions, for an explicit user team-management request; PMs may list and inspect shared agents.
+Run `rushdino agent list --json` to inspect current members and `rushdino agent get <name> --json` to read one, with its tools, skills and temperament. `rushdino agent create --name <name> ...` without `--new` saves an edited definition; pass every field you mean to keep. `rushdino agent delete <name>` removes a member and its entire local workspace. The operator clears an auto-pause in the app. Only Main may create or change shared definitions, for an explicit user team-management request; PMs may list and inspect shared agents.
 
 Assign only the basic tools the work needs: `read`, `write`, `edit`, `glob`, `grep`, `bash`, `web_search`, `web_fetch`, comma-separated. Every member gets `bash`, `read` and the skill tools anyway, and reaches RushDino (its inbox, Main, memory, history, Knowledge, coding sessions, images) through the `rushdino` CLI in `bash`; other tool names are dropped. A code-inspection member might use `read, glob, grep, bash`; a member asked to edit local files may also need `write, edit`. Do not invent tool names.
 
 Attach only installed skills that match the specialty. Read their SKILL.md files to confirm fit. If a new skill is necessary, use the installed skill-creator workflow first, then attach its actual installed name. Leave skills out when none is needed. Do not change provider configuration.
-
-## Choose a model tier
-
-Set `model_tier` for every member from the work it owns, not from its temperament. The tier is resolved to a concrete model of the provider profile that is active when the member runs, so it stays right when the model or the provider changes. After saving, `rushdino agent get <name> --json` shows the model the tier resolved to (`resolvedModel`).
-
-- `balanced`: the usual choice for ordinary work such as summaries, edits, searches and coordination.
-- `fast`: simple or high-volume work where speed and cost matter more than depth, such as classification, formatting or polling.
-- `deep`: deep reasoning or complex coding, long chains of dependent decisions, or hard debugging. It is the costliest tier, so use it only when the work needs it.
-
-When the user names an exact model, the operator pins it in the app's teammate settings; it is checked against the active provider and wins over the tier. Tell the user which model the tier resolved to and how it is billed: per token on an API key, against the plan's quota on a sign-in. Never quote a dollar figure for a sign-in profile. The tier can change later by saving the member again with `--model-tier`. To justify a change, run an Experiment that compares the models and let the user decide; do not escalate a tier on your own.
 
 ## Create and verify
 
@@ -70,11 +60,11 @@ Run `rushdino agent create --new` once per member. It persists a member and make
 rushdino agent create --new --name pocket-rex \
   --description "Inspects local code changes and reports concrete defects" \
   --prompt "You are Pocket Rex, a precise dinosaur teammate. Inspect the assigned code changes. Own only the requested review scope. Report demonstrable defects with file locations, impact and supporting evidence. State checks performed and unresolved limits. Return findings to Main; ask Main for missing context that blocks the review." \
-  --icon 🦖 --temperament "khó tính, chăm chỉ" --model-tier balanced \
+  --icon 🦖 --temperament "khó tính, chăm chỉ" \
   --tools "read, glob, grep, bash" --json
 ```
 
-Use the canonical member name returned in the result (`id`). Check the returned description, instructions, temperament, model tier, tools, skills and inbox setting. A duplicate name is an error: reuse the existing member when suitable, otherwise choose a different name. Never overwrite an existing member or write agent identity files directly to bypass creation checks.
+Use the canonical member name returned in the result (`id`). Check the returned description, instructions, temperament, tools, skills and inbox setting. A duplicate name is an error: reuse the existing member when suitable, otherwise choose a different name. Never overwrite an existing member or write agent identity files directly to bypass creation checks.
 
 When the user requested creation only, report the member's name and capability. When work is also requested, call `delegate` with the saved name and a bounded task including relevant context, ownership, expected output and completion checks. Keep Main responsible for integrating and checking the result. Do not claim a member has performed work merely because it was created.
 

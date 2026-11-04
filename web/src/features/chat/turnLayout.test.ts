@@ -61,7 +61,7 @@ test("each turn gets its own header and the run in flight gets none", () => {
   expect([...layout.headers]).toEqual([[1, "t1"]]);
 });
 
-test("what Dino says before a tool call moves into the steps", () => {
+test("tool-call prose is hidden while the trace remains attached to the answer", () => {
   const layout = turnLayout([
     {
       id: "u",
@@ -88,9 +88,7 @@ test("what Dino says before a tool call moves into the steps", () => {
   ]);
   expect([...layout.hidden]).toEqual([1]);
   expect([...layout.headers]).toEqual([[2, "t1"]]);
-  expect(layout.notes.get(2)).toEqual([
-    { id: "n", text: "Let me count them.", at: at(1) },
-  ]);
+  expect(layout.notes.get(2)).toBeUndefined();
 });
 
 test("a turn that ends on its tool call keeps that line as the answer", () => {
@@ -109,7 +107,7 @@ test("a turn that ends on its tool call keeps that line as the answer", () => {
   expect([...layout.headers]).toEqual([[1, "t1"]]);
 });
 
-test("the run in flight keeps its lines for the live steps", () => {
+test("the run in flight hides tool-call prose without adding live notes", () => {
   const layout = turnLayout(
     [
       {
@@ -132,9 +130,7 @@ test("the run in flight keeps its lines for the live steps", () => {
   );
   expect([...layout.hidden]).toEqual([1]);
   expect(layout.activeHeaderIndex).toBeNull();
-  expect(layout.activeNotes).toEqual([
-    { id: "n", text: "Checking.", at: at(1) },
-  ]);
+  expect(layout.activeNotes).toEqual([]);
 });
 
 test("live steps precede the first persisted answer while the run is still active", () => {

@@ -17,7 +17,7 @@ reconstruct historical model input from the current conversation or workspace.
 | Boundary | Owns |
 | --- | --- |
 | Web app (`web/`) | Primary operator surface; the server's web listener or the loopback dev gateway admits same-origin requests that carry a browser session, started by a one-time launch link, as the operator without exposing credentials to browser code |
-| macOS app (`macos/`) | Optional native client; launches its own server, manages Telegram and dictation |
+| macOS app (`macos/`) | Optional native client; launches its own server and manages Telegram |
 | Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch, Telegram gateway, runnable environments |
 | Agent runtime | Turns, conversation completion, queues, cron, Epochs, kill switch, tools, Library, Specs, Trials, Dreaming |
 | Providers | LLM transports, model catalog/tiers and subscription quotas |
@@ -35,6 +35,11 @@ gate enforces this boundary and semantic theme colors (ADR 0031).
 Windows shares the Rust runtime and web workspace, with native filesystem and
 Task Scheduler adapters. Confined process execution remains unavailable on Windows;
 WSL2 is an optional Linux runtime path (ADR 0078).
+
+The Workflow page manages definitions used by Tasks. A Task owns its execution
+history and retains its admitted Workflow policy. Reusable definitions and execution
+graphs have distinct lifecycles and records; ad-hoc adaptive execution uses a
+Task-local policy.
 
 ```text
 web app / macOS app / Telegram / rushdino CLI

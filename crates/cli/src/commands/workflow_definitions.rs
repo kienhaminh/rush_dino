@@ -12,23 +12,30 @@ pub struct ProcessesArgs {
     pub action: ProcessesAction,
 }
 
-/// Workflows a Task phase can run. Drafts need the operator's approval in the app before they run.
+/// Workflow definitions. Drafts need the operator's approval before use.
 #[derive(Subcommand, Debug)]
 pub enum ProcessesAction {
-    /// List the Workflow catalog
+    /// List Workflow definitions
     List {
         #[arg(long)]
         json: bool,
     },
-    /// Create a draft Workflow from a JSON file (name, purpose, instructions, completionCriteria,
-    /// enabled, maxNodes, and for script Workflows mode, graph and validator)
+    /// Inspect a Workflow definition
+    Get {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a draft Workflow from a JSON file. mode is required: fixed or adaptive.
+    /// Both require a validator; fixed also requires a graph.
     Create {
         #[arg(long)]
         file: String,
         #[arg(long)]
         json: bool,
     },
-    /// Replace a Workflow draft from a JSON file; expectedVersion defaults to the current version
+    /// Replace a Workflow draft from a JSON file. mode is required: fixed or adaptive.
+    /// Both require a validator; fixed also requires a graph. expectedVersion defaults to the current version.
     Update {
         id: String,
         #[arg(long)]
@@ -48,11 +55,24 @@ pub async fn run(args: ProcessesArgs) -> Result<()> {
             }
             let items = data["items"].as_array().cloned().unwrap_or_default();
             if items.is_empty() {
-                println!("{} No Workflows.", "i".yellow());
+                println!("{} No Workflow definitions.", "i".yellow());
             }
             for item in &items {
                 print_process(item);
             }
+        }
+        ProcessesAction::Get { id, json } => {
+            let data = client.get("/api/processes").await?;
+            let item = data["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|item| item["id"] == id.as_str())
+                .ok_or_else(|| AppError::NotFound(format!("Workflow {id} not found")))?;
+            if json {
+                return print_json(item);
+            }
+            print_process(item);
         }
         ProcessesAction::Create { file, json } => {
             let mut body = read_body(&file)?;
@@ -103,7 +123,7 @@ fn read_body(file: &str) -> Result<Value> {
 fn print_process(process: &Value) {
     println!(
         "  {} v{} {} {}",
-        process["mode"].as_str().unwrap_or("guide").cyan(),
+        process["mode"].as_str().unwrap_or("legacy").cyan(),
         process["version"],
         process["name"].as_str().unwrap_or("-").bold(),
         process["id"].as_str().unwrap_or("-").dimmed()

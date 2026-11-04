@@ -30,8 +30,9 @@ pub async fn tick(engine: &Arc<AgentEngine>) {
             for job in jobs {
                 let engine = engine.clone();
                 tokio::spawn(async move {
-                    if let Err(err) = engine.run_cron_job(&job.id, "schedule").await {
-                        tracing::warn!(job_id = %job.id, error = %err, "scheduled cron job failed");
+                    let job_id = job.id.clone();
+                    if let Err(err) = engine.run_claimed_cron_job(job).await {
+                        tracing::warn!(%job_id, error = %err, "scheduled cron job failed");
                     }
                 });
             }

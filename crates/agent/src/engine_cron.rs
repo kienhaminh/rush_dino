@@ -7,6 +7,10 @@ use crate::cron_manager::{
 use crate::cron_runs::CronRuns;
 
 impl crate::engine::AgentEngine {
+    pub async fn lock_cron_authorization(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.cron_manager.lock_authorization().await
+    }
+
     pub async fn list_cron_jobs(&self) -> Result<Vec<CronJobRecord>> {
         self.cron_manager.list_jobs().await
     }
@@ -32,6 +36,11 @@ impl crate::engine::AgentEngine {
     }
 
     async fn validate_cron_target(&self, target: &CronTargetInput) -> Result<()> {
+        if matches!(target, CronTargetInput::Task { .. }) {
+            let value = serde_json::to_value(target)
+                .map_err(|e| rushdino_common::AppError::Agent(e.to_string()))?;
+            return self.workflow_broker.validate_scheduled_task(&value).await;
+        }
         crate::cron_runs::validate_target(&self.conversation, target, |workflow_id| async move {
             self.workflow_broker.inspect_workflow(&workflow_id).await
         })
@@ -54,6 +63,10 @@ impl crate::engine::AgentEngine {
         self.cron_manager.list_runs(id, limit).await
     }
 
+    pub async fn recover_cron_claims(&self) -> Result<()> {
+        self.cron_manager.recover_claims().await
+    }
+
     pub async fn claim_due_cron_jobs(&self, limit: i64) -> Result<Vec<CronJobRecord>> {
         self.cron_runs().reconcile_workflow_runs().await?;
         self.cron_manager.claim_due_jobs(limit, Utc::now()).await
@@ -72,16 +85,91 @@ impl crate::engine::AgentEngine {
         &self,
         job_id: &str,
         trigger_kind: &str,
-    ) -> Result<(CronJobRecord, Option<String>, Option<String>)> {
-        let job = self.cron_manager.get_job(job_id).await?;
+    ) -> Result<(
+        CronJobRecord,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> {
+        self.run_cron_job_checked(job_id, trigger_kind, None).await
+    }
+
+    pub async fn run_cron_job_expected(
+        &self,
+        job_id: &str,
+        trigger_kind: &str,
+        expected: &CronTargetInput,
+    ) -> Result<(
+        CronJobRecord,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> {
+        self.run_cron_job_checked(job_id, trigger_kind, Some(expected))
+            .await
+    }
+
+    async fn run_cron_job_checked(
+        &self,
+        job_id: &str,
+        trigger_kind: &str,
+        expected: Option<&CronTargetInput>,
+    ) -> Result<(
+        CronJobRecord,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> {
+        let mut job = self.cron_manager.get_job(job_id).await?;
+        job.claim_token = None;
+        if expected.is_some_and(|expected| expected != &job.target) {
+            return Err(rushdino_common::AppError::Validation(
+                "cron target changed during admission; retry".into(),
+            ));
+        }
+        self.run_cron_job_record(job, trigger_kind).await
+    }
+
+    pub async fn run_claimed_cron_job(
+        &self,
+        job: CronJobRecord,
+    ) -> Result<(
+        CronJobRecord,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> {
+        let token = job.claim_token.clone().ok_or_else(|| {
+            rushdino_common::AppError::Validation("cron job has no scheduler claim".into())
+        })?;
+        let job_id = job.id.clone();
+        let result = self.run_cron_job_record(job, "schedule").await;
+        if result.is_err() {
+            if let Err(error) = self.cron_manager.release_claim(&job_id, &token).await {
+                tracing::warn!(%job_id, %error, "failed to release cron claim");
+            }
+        }
+        result
+    }
+
+    async fn run_cron_job_record(
+        &self,
+        job: CronJobRecord,
+        trigger_kind: &str,
+    ) -> Result<(
+        CronJobRecord,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> {
         let selected = match &job.target {
-            CronTargetInput::AgentTurn { message, .. } => Some(
+            CronTargetInput::AgentTurn { .. } => Some(
                 self.safety
                     .kill_switch
-                    .guard(async { Ok(self.background.choose(message, None).await) })
+                    .guard(async { Ok(self.background.runtime().await) })
                     .await,
             ),
-            CronTargetInput::WorkflowRun { .. } => None,
+            CronTargetInput::WorkflowRun { .. } | CronTargetInput::Task { .. } => None,
         };
         let identity = selected
             .as_ref()
@@ -113,8 +201,13 @@ impl crate::engine::AgentEngine {
             )
             .await?;
         match outcome.dispatch {
-            Ok(dispatch) => Ok((outcome.job, dispatch.session_id, dispatch.workflow_id)),
-            Err(error) if crate::safety::is_halted(&error) => Ok((outcome.job, None, None)),
+            Ok(dispatch) => Ok((
+                outcome.job,
+                dispatch.session_id,
+                dispatch.workflow_id,
+                dispatch.task_id,
+            )),
+            Err(error) if crate::safety::is_halted(&error) => Ok((outcome.job, None, None, None)),
             Err(error) => Err(error),
         }
     }

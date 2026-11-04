@@ -135,3 +135,46 @@ async fn queued_policy_survives_reopening_and_legacy_messages_default_to_standar
     assert!(!object.contains_key("permission_policy"));
     assert!(!object.contains_key("permission_task"));
 }
+
+#[tokio::test]
+async fn assignment_tier_survives_queue_and_ordinary_messages_remain_unrouted() {
+    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let store = super::AgentMessageStore::new(pool);
+    store
+        .send_assignment(
+            "main",
+            "ankylo",
+            "task",
+            super::AgentMessageState::Pending,
+            ("deep", "test-profile", "test-model"),
+        )
+        .await
+        .unwrap();
+    let assignment = store.claim_next_pending("ankylo").await.unwrap().unwrap();
+    assert_eq!(assignment.assignment_tier.as_deref(), Some("deep"));
+    assert_eq!(
+        assignment.assignment_profile_id.as_deref(),
+        Some("test-profile")
+    );
+    assert_eq!(assignment.assignment_model.as_deref(), Some("test-model"));
+    let ordinary = store
+        .send(
+            "main",
+            "stego",
+            "hello",
+            super::AgentMessageState::Pending,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .get(&ordinary.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .assignment_tier,
+        None
+    );
+}

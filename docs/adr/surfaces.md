@@ -3,10 +3,26 @@
 The operator reaches RushDino through one browser workspace that the server
 itself hosts, reachable remotely only over Tailscale. Inside a conversation,
 agents present replies with inline components written in the reply itself;
-authoritative snapshots of live Projects, Tasks and Workflows stay in
+historical snapshots of live Projects, Tasks and Workflows stay in
 server-owned OpenUI panels. Neither may run model-written code. Work that needs
 real code gets a Studio: a sandboxed app that agents build and the operator
 permits, behind its own origin, CSP and bridge.
+
+## Main chat returns one final answer (ADR 0082)
+
+Main chat offers no `message` presentation tool. It shows the final answer once,
+while tool activity remains available in the trace. Intermediate model prose and
+generated acknowledgements are not shown. Existing rich messages remain readable;
+new Main-chat replies cannot create OpenUI panels through the old tool. Other
+conversation surfaces retain their own tool and delivery policies.
+
+Why: the operator wants one final response instead of multiple progress messages.
+
+## GPT model choices (ADR 0080; superseded by ADR 0081)
+
+Chat and Settings no longer offer model selection. Provider connections remain
+available in Settings. Historical model metadata and pinned execution records
+remain intact; Experiments retain their explicit model comparisons.
 
 ## Learning review and comparison (ADR 0070)
 
@@ -15,6 +31,27 @@ permits, behind its own origin, CSP and bridge.
 - Experiment results distinguish mixed Epochs and expose each cohort separately. Trial completion describes execution, not output quality.
 
 Why: operators need to inspect proposed changes in context without mistaking review for application or pooled trials for comparable results.
+
+## Browser dictation (ADR 0072)
+
+- The web chat composer uses the server's dictation service through the authenticated browser session. It retains the draft and inserts transcription at the selection; stopping finalizes the current phrase before the message can be sent.
+- The development gateway forwards only the dictation WebSocket after the same browser origin and session checks as the API. The service remains available when its macOS, Codex CLI and connected OpenAI requirements are met.
+
+Why: an operator can dictate into the same draft they review and send, without exposing backend credentials to browser code.
+
+## Workflow commands (ADR 0073)
+
+- `rushdino workflow create|update` manages Workflow definitions, and `workflow list` lists them. Operator approval remains required before a Task can use a version. The former `workflow reusable` and `workflow catalog` aliases are removed.
+- `workflow get` reads a definition; `workflow run` inspects and controls execution records by run ID. Earlier run-control commands remain compatible.
+
+Why: creating and listing a Workflow must address the definition a Task can use; a run is the history of carrying out work, not another kind of Workflow.
+
+## One Workflow workspace (ADR 0074)
+
+- The web Workflow page manages definitions and links to recent Tasks. An enabled, approved Workflow can be selected directly for a new Task. Previous execution records remain discoverable for inspection and recovery; their existing links work, and the former definitions page redirects to this workspace.
+- A definition's approval and a run's execution history keep their separate identities and lifecycles; bringing them together does not approve a version or alter existing runs.
+
+Why: operators need one place to find Workflows and their execution history without losing approval or recovery guarantees.
 
 ## The server hosts the browser workspace (ADR 0031)
 
@@ -149,23 +186,7 @@ Why: operators need to inspect proposed changes in context without mistaking rev
   clicking back into it keeps suggestions open. Escape and interactions outside
   the input and popup dismiss suggestions. The suggestion menu uses compact
   Popover spacing with embedded Command content to avoid stacked container padding.
-- The chat model picker keeps provider browsing separate from model search.
-  It inherits the shared Popover dimensions and spacing and Command list height;
-  the chat screen does not define a separate picker size. Embedded Command
-  content uses the parent surface inset instead of stacking horizontal padding.
-  Provider choices reuse the same brand artwork as Settings, with the standard
-  16 px control icon size and the comfortable Select group density.
-  Model labels stay outside the scroll viewport; the scrollbar occupies the
-  surface edge while model rows retain the content inset.
-  Only choosing a model persists a selection. Provider management and loading
-  recovery stay outside the scrollable model results so filtering cannot hide them.
-  For a model with verified effort capabilities, the fixed footer offers Default
-  and its supported effort levels through the shared Select. Explicit effort applies to subsequent
-  sends in the current composer session; choosing a model or reloading restores
-  Default, which inherits the server configuration. Automatic model routing owns
-  effort as well and displays that explanation instead of an ineffective control.
-  The catalog's explicit effort list gates the control; a reasoning flag alone
-  does not establish which levels the transport accepts.
+
 
 Why: a headless server has no Bun, and the loopback-only Bun gateway left
 servers reached over SSH or Tailscale without a UI. An SSH tunnel was rejected
@@ -212,12 +233,12 @@ ports right.
 Why: the compiled block is data, not code, so it renders in the page with the
 app's own components instead of an iframe, and nothing the model wrote runs.
 
-## OpenUI panels show live entities with server-owned data and controls (ADR 0034)
+## OpenUI panels show live entities with server-owned data and controls (ADR 0034; Main creation superseded by ADR 0082)
 
 - Panels are no longer the default reply presentation (ADR 0038) but remain the
   only way to show authoritative Project, Task and Workflow snapshots with
   admitted actions.
-- Only Local Main attaches a panel, at most one per completed message, through the message tool, giving layout source and named entity references. The server resolves
+- Historically only Local Main attached a panel, at most one per completed message, through the message tool, giving layout source and named entity references. The server resolves
   bounded snapshots inside the conversation's Project scope; the model cannot
   supply authoritative rows, identifiers, hashes or actions. What is recorded is
   the tool's admitted result, not its arguments.

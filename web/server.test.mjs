@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer, request as httpRequest } from "node:http";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { connect, createServer as createTcpServer } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { createHash, createHmac } from "node:crypto";
@@ -1400,4 +1401,163 @@ test("browser sessions survive restart but reject tampering, expiry and secret r
     401,
     "secret rotation revokes previous sessions",
   );
+});
+
+test("proxies only authenticated dictation upgrades with signed credentials and both upgrade heads", async (t) => {
+  let seen;
+  let resolveReceived;
+  const received = new Promise((resolve) => {
+    resolveReceived = resolve;
+  });
+  const upstream = await listen(
+    createTcpServer((peer) => {
+      let pending = Buffer.alloc(0);
+      let upgraded = false;
+      let awaitingHead = true;
+      peer.on("data", (chunk) => {
+        if (!upgraded) {
+          pending = Buffer.concat([pending, chunk]);
+          const boundary = pending.indexOf("\r\n\r\n");
+          if (boundary < 0) return;
+          const [requestLine, ...headerLines] = pending
+            .subarray(0, boundary)
+            .toString()
+            .split("\r\n");
+          const headers = Object.fromEntries(
+            headerLines.map((line) => {
+              const colon = line.indexOf(":");
+              return [
+                line.slice(0, colon).toLowerCase(),
+                line.slice(colon + 1).trim(),
+              ];
+            }),
+          );
+          seen = { url: requestLine.split(" ")[1], headers };
+          pending = pending.subarray(boundary + 4);
+          upgraded = true;
+          peer.write(
+            "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nserver-head",
+          );
+          if (!pending.length) return;
+          chunk = pending;
+        }
+        if (awaitingHead) {
+          awaitingHead = false;
+          resolveReceived(chunk.toString());
+        } else {
+          peer.write(`echo:${chunk}`);
+        }
+      });
+    }),
+  );
+  const gateway = await startGateway({
+    env: {
+      RUSHDINO_API_SECRET: DEFAULT_SECRET,
+      RUSHDINO_SERVER_URL: baseUrl(upstream),
+      RUSHDINO_WEB_PORT: "0",
+    },
+  });
+  liveServers.add(gateway);
+  const url = baseUrl(gateway);
+  const sessionKey = createHmac("sha256", DEFAULT_SECRET)
+    .update("rushdino browser session v1")
+    .digest();
+  const sessionBody = `rdbs1.${Math.floor(Date.now() / 1000) + 60}.00000000000000000000000000000000`;
+  const signature = createHmac("sha256", sessionKey)
+    .update(sessionBody)
+    .digest("hex");
+  const cookie = `rushdino_session_${gateway.address().port}=${sessionBody}.${signature}`;
+  t.after(async () => {
+    await Promise.all([closeServer(gateway), closeServer(upstream)]);
+  });
+  const socket = connect(gateway.address().port, "127.0.0.1");
+  t.after(() => socket.destroy());
+  const response = new Promise((resolve, reject) => {
+    let data = "";
+    socket.on("data", (chunk) => {
+      data += chunk.toString();
+      if (data.includes("server-head")) resolve(data);
+    });
+    socket.once("error", reject);
+  });
+  socket.write(
+    `GET /api/ws/dictation?mode=test HTTP/1.1\r\nHost: 127.0.0.1:${gateway.address().port}\r\nOrigin: ${url}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nCookie: ${cookie}\r\nAuthorization: client-secret\r\nX-Rushdino-Task-Token: client-task\r\n\r\nclient-head`,
+  );
+  const handshake = await response;
+  assert.match(handshake, /^HTTP\/1\.1 101 /);
+  assert.match(handshake, /server-head$/);
+  assert.equal(await received, "client-head");
+  assert.equal(seen.url, "/api/ws/dictation?mode=test");
+  assert.equal(seen.headers.cookie, undefined);
+  assert.equal(seen.headers["x-rushdino-task-token"], undefined);
+  const auth = /^HMAC-SHA256 (\d+)\.([a-f\d]{32})\.([A-Za-z\d_-]+)$/.exec(
+    seen.headers.authorization,
+  );
+  assert.ok(auth);
+  assert.equal(
+    auth[3],
+    expectedSignature(
+      DEFAULT_SECRET,
+      "GET",
+      "/api/ws/dictation",
+      Buffer.alloc(0),
+      auth[1],
+      auth[2],
+    ),
+  );
+  const echo = new Promise((resolve) =>
+    socket.once("data", (data) => resolve(data.toString())),
+  );
+  socket.write("later");
+  assert.equal(await echo, "echo:later");
+  socket.destroy();
+});
+
+test("rejects untrusted dictation upgrades before reaching the backend", async (t) => {
+  const { upstream, gateway, url } = await fixture(t);
+  let upgrades = 0;
+  upstream.on("upgrade", (_request, socket) => {
+    upgrades++;
+    socket.destroy();
+  });
+  const port = gateway.address().port;
+  const cookie = sessionCookies.get(url);
+  const cases = [
+    ["/api/ws/dictation", `Host: evil.test:${port}\r\nCookie: ${cookie}`, 421],
+    [
+      "/api/ws/dictation",
+      `Host: 127.0.0.1:${port}\r\nOrigin: http://evil.test\r\nCookie: ${cookie}`,
+      403,
+    ],
+    [
+      "/api/ws/dictation",
+      `Host: 127.0.0.1:${port}\r\nSec-Fetch-Site: cross-site\r\nCookie: ${cookie}`,
+      403,
+    ],
+    ["/api/ws/dictation", `Host: 127.0.0.1:${port}`, 401],
+    [
+      "/api/ws/dictation",
+      `Host: 127.0.0.1:${port}\r\nCookie: ${cookie}\r\nX-Rushdino-Caller-Token: agent`,
+      401,
+    ],
+    ["/api/ws/other", `Host: 127.0.0.1:${port}\r\nCookie: ${cookie}`, 404],
+    [
+      "/api/ws/%64ictation",
+      `Host: 127.0.0.1:${port}\r\nCookie: ${cookie}`,
+      400,
+    ],
+  ];
+  for (const [path, headers, status] of cases) {
+    const socket = connect(port, "127.0.0.1");
+    const response = new Promise((resolve, reject) => {
+      socket.once("data", (data) => resolve(data.toString()));
+      socket.once("error", reject);
+    });
+    socket.write(
+      `GET ${path} HTTP/1.1\r\n${headers}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`,
+    );
+    assert.match(await response, new RegExp(`^HTTP/1\\.1 ${status} `));
+    socket.destroy();
+  }
+  assert.equal(upgrades, 0);
 });

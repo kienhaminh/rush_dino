@@ -1,29 +1,17 @@
-//! `environment.*` Workflow functions and the environment an agent session works in. A
-//! Workflow node creates an environment for its Project, owned by its Workflow and Task phase;
-//! later nodes of that Workflow, or of the same Task, probe, release or work in it.
-use std::{path::PathBuf, time::Duration};
+//! Environment operations for a Workflow or Task and its Project.
+use std::time::Duration;
 
 use rushdino_common::{AppError, Result};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 use crate::environments::{
-    CreateRequest, EnvironmentRecord, EnvironmentService, EnvironmentState, Owner, ProxyRequest,
+    CreateRequest, EnvironmentRecord, EnvironmentService, Owner, ProxyRequest,
 };
-
-pub(super) const FUNCTIONS: [&str; 3] = [
-    "environment.create",
-    "environment.probe",
-    "environment.release",
-];
 
 /// How long a released environment is kept when the node does not say.
 const DEFAULT_TTL_HOURS: u64 = 72;
 const MAX_TTL_HOURS: u64 = 24 * 30;
-
-pub(super) fn is_environment_function(function: &str) -> bool {
-    FUNCTIONS.contains(&function)
-}
 
 /// The Workflow node a function runs for.
 pub(crate) struct Caller<'a> {
@@ -105,30 +93,6 @@ pub(crate) async fn execute(
         }
         _ => Err(AppError::Validation("function_unknown".into())),
     }
-}
-
-/// The worktree an agent session works in when its input names an environment
-/// (`environment.id`): one of its Workflow or Task, ready, in the bound Project.
-pub(super) async fn session_workspace(
-    environments: Option<&EnvironmentService>,
-    pool: &SqlitePool,
-    caller: &Caller<'_>,
-    input: &Value,
-) -> Result<Option<PathBuf>> {
-    if input.get("environment").is_none() {
-        return Ok(None);
-    }
-    let environments =
-        environments.ok_or_else(|| AppError::Validation("environments are unavailable".into()))?;
-    let record = owned(environments, pool, caller, input).await?;
-    if record.state != EnvironmentState::Ready {
-        return Err(AppError::Validation(format!(
-            "environment {} is {}; a session works only in a ready environment",
-            record.id,
-            record.state.as_str()
-        )));
-    }
-    Ok(Some(record.worktree))
 }
 
 /// The compact output of `environment.create`, which later nodes take through edges.

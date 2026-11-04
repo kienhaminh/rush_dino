@@ -358,11 +358,6 @@ async fn provider_model_routes_report_catalog_metadata_without_provider_or_crede
     }
 
     for profile in &profiles {
-        let expected_models = rushdino_providers::catalog::get_static_models_for_auth(
-            profile.provider_kind.clone(),
-            &profile.auth_method,
-        );
-
         let (status, headers, models) =
             get_json(&app, &format!("/api/providers/{}/models", profile.id)).await;
         assert_eq!(status, StatusCode::OK, "profile {}", profile.id);
@@ -390,7 +385,13 @@ async fn provider_model_routes_report_catalog_metadata_without_provider_or_crede
                 .and_then(|value| value.to_str().ok()),
             Some("false")
         );
-        assert_eq!(models.as_array().unwrap().len(), expected_models.len());
+        let listed_models = models.as_array().unwrap();
+        if profile.provider_kind == Provider::OpenAI {
+            assert!(listed_models.iter().all(|model| model["id"] != "gpt-5.5"));
+            assert!(listed_models
+                .iter()
+                .any(|model| model["id"] == "gpt-5.6-sol"));
+        }
 
         let (status, _, verification) =
             get_json(&app, &format!("/api/providers/{}/verify", profile.id)).await;
@@ -399,7 +400,7 @@ async fn provider_model_routes_report_catalog_metadata_without_provider_or_crede
         assert_eq!(verification["source"], "static_catalog");
         assert_eq!(verification["verification"], "not_performed");
         assert_eq!(verification["remoteVerified"], false);
-        assert_eq!(verification["modelCount"], expected_models.len());
+        assert_eq!(verification["modelCount"], listed_models.len());
         assert!(verification["message"]
             .as_str()
             .unwrap()

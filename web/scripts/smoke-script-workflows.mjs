@@ -175,6 +175,39 @@ try {
     );
   };
   const select = createSelectHelpers({ send, evaluate, wait });
+  const chooseWorkflow = async (name) => {
+    const clickCenter = async (expression) => {
+      const point = await evaluate(
+        `(()=>{const node=${expression};if(!node)return null;node.scrollIntoView({block:'nearest'});const r=node.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`,
+      );
+      assert.ok(point, `Workflow control exists: ${name}`);
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+      await send("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        button: "left",
+        clickCount: 1,
+        ...point,
+      });
+      await send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        button: "left",
+        clickCount: 1,
+        ...point,
+      });
+    };
+    const trigger = `document.querySelector('[aria-label="Workflow"]')`;
+    const option = `(()=>{const list=document.getElementById(${trigger}?.getAttribute('aria-controls'));return [...(list?.querySelectorAll('[role="option"]')??[])].find(node=>node.textContent.trim().startsWith(${JSON.stringify(name)}))})()`;
+    await clickCenter(trigger);
+    await wait(
+      `${trigger}?.getAttribute('aria-expanded')==='true'&&!!${option}`,
+      "Workflow option appears",
+    );
+    await clickCenter(option);
+    await wait(
+      `document.querySelector('[aria-label="Workflow"]')?.textContent.includes(${JSON.stringify(name)})`,
+      "approved Workflow is selected",
+    );
+  };
   const screenshot = async (name) => {
     const result = await send("Page.captureScreenshot", {
       format: "png",
@@ -253,10 +286,10 @@ try {
     mobile: false,
   });
 
-  await send("Page.navigate", { url: `${base}/processes` });
+  await send("Page.navigate", { url: `${base}/workflows` });
   await wait(
-    `!!document.querySelector('[aria-label="Phase guide catalog"]')&&[...document.querySelectorAll('button')].some(button=>button.textContent.includes('New Workflow'))`,
-    "phase guide catalog and create action",
+    `!!document.querySelector('[aria-label="Workflows"]')&&[...document.querySelectorAll('button')].some(button=>button.textContent.includes('New Workflow'))`,
+    "Workflows and create action",
   );
   const project = await api("/api/projects", {
     method: "POST",
@@ -267,7 +300,7 @@ try {
   const beforeProjectReload = await evaluate("performance.timeOrigin");
   await send("Page.reload");
   await wait(
-    `performance.timeOrigin!==${beforeProjectReload}&&document.readyState==='complete'&&!!document.querySelector('[aria-label="Phase guide catalog"]')`,
+    `performance.timeOrigin!==${beforeProjectReload}&&document.readyState==='complete'&&!!document.querySelector('[aria-label="Workflows"]')`,
     "reload the catalog with the created Project",
   );
   const criteria = "The accepted result equals fixed-script-output.";
@@ -276,29 +309,29 @@ try {
     `!!document.querySelector('[aria-label="Workflow form"]')`,
     "script Workflow editor",
   );
-  await input('[aria-label="Workflow name"]', "Browser fixed script workflow");
+  await input("#workflow-name", "Browser fixed script workflow");
   await input(
-    '[aria-label="Workflow purpose"]',
+    "#workflow-purpose",
     "Return a deterministic result and verify it.",
   );
   await input(
-    '[aria-label="Workflow instructions"]',
+    "#workflow-instructions",
     "Run the approved script and validate its result.",
   );
-  await input('[aria-label="Workflow completion criteria"]', criteria);
-  await input('[aria-label="Maximum generated steps"]', "1");
-  await input('[aria-label="Step 1 name"]', "produce_result");
+  await input("#workflow-criteria", criteria);
+  await input("#workflow-max-steps", "1");
+  await input("#workflow-step-0-name", "produce_result");
   await input(
-    '[aria-label="Step 1 instructions"]',
+    "#workflow-step-0-instructions",
     "Return the expected fixed result.",
   );
-  await input('[aria-label="Step 1 output fields"]', "result:string");
+  await input("#workflow-step-0-outputs", "result:string");
   await input(
-    '[aria-label="Step 1 script source"]',
+    "#workflow-step-0-source",
     'return { result: "fixed-script-output" };',
   );
   await input(
-    '[aria-label="Step 1 validation criteria"]',
+    "#workflow-step-0-validator-criteria",
     "The script output equals fixed-script-output.",
   );
   const validator = `const [nodeId, output] = Object.entries(input.inputs.outputs ?? {})[0] ?? [];
@@ -314,7 +347,7 @@ return {
     evidence: passed ? [{ nodeId, quote: output }] : [],
   })),
 };`;
-  await input('[aria-label="Step 1 validator script"]', validator);
+  await input("#workflow-step-0-validator-source", validator);
   const workflowValidator = `const [nodeId, output] = Object.entries(input.inputs.outputs ?? {})[0] ?? [];
 let candidate;
 try { candidate = JSON.parse(output); } catch {}
@@ -328,7 +361,7 @@ return {
     evidence: passed ? [{ nodeId, quote: output }] : [],
   })),
 };`;
-  await input('[aria-label="Workflow validator script"]', workflowValidator);
+  await input("#workflow-validator-source", workflowValidator);
   await click("Save Workflow");
   await wait(
     `!document.querySelector('[role="dialog"]')&&document.body.innerText.includes('Browser fixed script workflow')&&document.body.innerText.includes('Approve version')`,
@@ -461,7 +494,7 @@ return {
     `!!document.querySelector('[aria-label="Workflow form"]')`,
     "tuned Workflow editor",
   );
-  await input('[aria-label="Workflow name"]', "Browser tuned workflow renamed");
+  await input("#workflow-name", "Browser tuned workflow renamed");
   await click("Save Workflow");
   await wait(
     `!document.querySelector('[role="dialog"]')&&document.body.innerText.includes('Browser tuned workflow renamed')`,
@@ -485,7 +518,7 @@ return {
 
   await send("Page.navigate", { url: `${base}/inbox` });
   await wait(
-    `!!document.querySelector('[aria-label="Agent inbox"]')`,
+    `!!document.querySelector('[aria-label="Tasks"]')`,
     "Agent inbox page",
   );
   await click("New task");
@@ -493,29 +526,20 @@ return {
     `!!document.querySelector('[aria-label="Task form"]')`,
     "pinned Task editor",
   );
-  await input('[aria-label="Task title"]', "Browser fixed script task");
   await select.chooseOption('[aria-label="Task Project"]', project.name);
   await input(
     '[aria-label="Task request"]',
-    "Produce the fixed-script-output value.",
+    "Browser fixed script task. Produce the fixed-script-output value.",
   );
-  await input('[aria-label="Acceptance criteria"]', criteria);
-  await select.chooseOption(
-    '[aria-label="Workflow selection"]',
-    "Pin a Workflow",
-  );
-  const approvedChoices = await select.optionLabels(
-    '[aria-label="Preferred Workflow"]',
-  );
+  await input('[aria-label="Criterion 1"]', criteria);
+  await click("Use a workflow");
+  const approvedChoices = await select.optionLabels('[aria-label="Workflow"]');
   const approvedChoice = approvedChoices.find((choice) =>
     choice.startsWith(approved.name),
   );
   assert.ok(approvedChoice, "Approved Workflow is available to pin");
-  await select.chooseOption(
-    '[aria-label="Preferred Workflow"]',
-    approvedChoice,
-  );
-  await click("Save draft");
+  await chooseWorkflow(approved.name);
+  await click("Save as draft");
   await wait(
     `!document.querySelector('[role="dialog"]')&&document.body.innerText.includes('Browser fixed script task')`,
     "pinned script Task draft is saved",
@@ -531,7 +555,7 @@ return {
   assert.equal(task.preferredProcessId, approved.id);
   await openTask("Browser fixed script task");
   await wait(
-    `(location.pathname + location.search).includes(${JSON.stringify(`/tasks/${task.id}`)})&&document.body.innerText.includes('Produce the fixed-script-output value.')`,
+    `(location.pathname + location.search).includes(${JSON.stringify(`/tasks/${task.id}`)})&&document.body.innerText.includes('Browser fixed script task. Produce the fixed-script-output value.')`,
     "Task detail opens with the saved request",
   );
   await click("Start task");
@@ -614,8 +638,12 @@ return {
   );
   await send("Page.reload");
   await wait(
-    `document.body.innerText.includes('Phase history')&&document.body.innerText.includes('Task result')&&document.body.innerText.includes('The accepted Workflow result matches the request.')&&document.body.innerText.includes('Validation report')&&document.body.innerText.includes('fixed-script-output')`,
+    `document.body.innerText.includes('Workflow history')&&document.body.innerText.includes('Task result')&&document.body.innerText.includes('The accepted Workflow result matches the request.')&&document.body.innerText.includes('Validation report')&&document.body.innerText.includes('fixed-script-output')`,
     "Task detail shows the public final result, script output, and validation report",
+  );
+  await wait(
+    `[...document.querySelectorAll('a')].some(link=>link.textContent.trim()==='Open execution audit'&&link.getAttribute('href')===${JSON.stringify(`/workflows/${encodeURIComponent(completed.phases[0].workflowId)}`)})`,
+    "Task detail links to the Workflow execution audit",
   );
   await wait(
     `[...document.querySelectorAll('a')].some(link=>link.textContent.trim()==='Inspect execution'&&link.getAttribute('href')===${JSON.stringify(inspectExecutionPath)}&&link.target==='_blank'&&link.rel==='noopener')`,
@@ -641,7 +669,7 @@ return {
 
   await send("Page.navigate", { url: `${base}/inbox` });
   await wait(
-    `(location.pathname + location.search)==='/inbox'&&!!document.querySelector('[aria-label="Agent inbox"]')&&document.body.innerText.includes('Browser fixed script task')`,
+    `(location.pathname + location.search)==='/inbox'&&!!document.querySelector('[aria-label="Tasks"]')&&document.body.innerText.includes('Browser fixed script task')`,
     "return to Agent inbox",
   );
   await click("New task");
@@ -655,28 +683,20 @@ return {
   ];
   const adaptiveResultSummary =
     "Adaptive PM script batch passed every Task criterion.";
-  await input('[aria-label="Task title"]', "Browser adaptive PM script task");
   await select.chooseOption('[aria-label="Task Project"]', project.name);
   await input(
     '[aria-label="Task request"]',
-    "Create a deterministic result and validate every acceptance criterion.",
+    "Browser adaptive PM script task. Create a deterministic result and validate every acceptance criterion.",
   );
-  await input(
-    '[aria-label="Acceptance criteria"]',
-    adaptiveCriteria.join("\n"),
-  );
-  await select.chooseOption(
-    '[aria-label="Workflow selection"]',
-    "Adaptive planning",
-  );
+  await input('[aria-label="Criterion 1"]', adaptiveCriteria[0]);
+  await click("Add criterion");
+  await input('[aria-label="Criterion 2"]', adaptiveCriteria[1]);
   assert.equal(
-    await evaluate(
-      `!!document.querySelector('[aria-label="Preferred Workflow"]')`,
-    ),
+    await evaluate(`!!document.querySelector('[aria-label="Workflow"]')`),
     false,
-    "Adaptive planning does not expose a fixed Workflow picker",
+    "Coordinator choice does not expose a fixed Workflow picker",
   );
-  await click("Save draft");
+  await click("Save as draft");
   await wait(
     `!document.querySelector('[role="dialog"]')&&document.body.innerText.includes('Browser adaptive PM script task')`,
     "adaptive Task draft is saved",
@@ -688,7 +708,20 @@ return {
     (item) => item.title === "Browser adaptive PM script task",
   );
   assert.ok(adaptiveTask, "Adaptive Task is persisted");
-  assert.equal(adaptiveTask.workflowSelection, "adaptive");
+  assert.equal(adaptiveTask.workflowSelection, "auto");
+  await api(`/api/tasks/${encodeURIComponent(adaptiveTask.id)}`, {
+    method: "PUT",
+    body: {
+      commandId: `smoke-adaptive-${adaptiveTask.id}`,
+      expectedVersion: adaptiveTask.version,
+      title: adaptiveTask.title,
+      request: adaptiveTask.request,
+      criteria: adaptiveTask.criteria,
+      projectId: adaptiveTask.projectId,
+      preferredProcessId: null,
+      workflowSelection: "adaptive",
+    },
+  });
   assert.equal(adaptiveTask.preferredProcessId, null);
   assert.deepEqual(adaptiveTask.criteria, adaptiveCriteria);
   const approvedScriptCatalog = (await api("/api/processes")).items.filter(
@@ -710,8 +743,10 @@ return {
   await screenshot("script-task-adaptive-draft");
 
   await openTask("Browser adaptive PM script task");
+  const beforeAdaptiveReload = await evaluate("performance.timeOrigin");
+  await send("Page.reload");
   await wait(
-    `(location.pathname + location.search).includes(${JSON.stringify(`/tasks/${adaptiveTask.id}`)})&&document.body.innerText.includes('Create a deterministic result and validate every acceptance criterion.')`,
+    `performance.timeOrigin!==${beforeAdaptiveReload}&&(location.pathname + location.search).includes(${JSON.stringify(`/tasks/${adaptiveTask.id}`)})&&document.body.innerText.includes('Browser adaptive PM script task. Create a deterministic result and validate every acceptance criterion.')`,
     "adaptive Task detail opens",
   );
   await click("Start task");

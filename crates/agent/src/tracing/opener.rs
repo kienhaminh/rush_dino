@@ -28,6 +28,13 @@ impl SpanOpener {
         opener
     }
 
+    pub fn with_identity(&self, identity: ModelIdentity) -> Self {
+        Self {
+            store: self.store.clone(),
+            identity,
+        }
+    }
+
     pub fn root(&self, start: SpanStart<'_>) -> Arc<TraceContext> {
         TraceContext::root(
             self.store.clone(),

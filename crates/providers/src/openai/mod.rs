@@ -78,6 +78,15 @@ impl OpenAIHybridProvider {
         matches!(self.backend, OpenAIBackend::Codex(_))
     }
 
+    pub(crate) fn uses_official_endpoint(&self) -> bool {
+        match &self.backend {
+            OpenAIBackend::Codex(_) => true,
+            OpenAIBackend::ApiKey { completions, .. } => {
+                crate::is_official_openai_base_url(Some(&completions.base_url))
+            }
+        }
+    }
+
     fn use_responses_for_model(model: &str) -> bool {
         let model = model.trim();
         model.starts_with("gpt-5")

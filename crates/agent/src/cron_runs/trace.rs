@@ -17,7 +17,7 @@ pub(super) fn open(
 ) -> Arc<TraceContext> {
     let input = match &job.target {
         CronTargetInput::AgentTurn { message, .. } => Some(message.as_str()),
-        CronTargetInput::WorkflowRun { .. } => None,
+        CronTargetInput::WorkflowRun { .. } | CronTargetInput::Task { .. } => None,
     };
     let name = format!("cron: {}", job.name);
     let span = SpanStart {

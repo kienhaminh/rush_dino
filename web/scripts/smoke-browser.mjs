@@ -197,7 +197,7 @@ try {
       "Measured context usage is visible",
     );
     const facts = await evaluate(
-      `(async()=>{const data=await (await fetch('/api/conversations/desktop')).json();const meter=document.querySelector('[role="meter"][aria-label="Context window used"]');return {label:document.querySelector('.context-total').getAttribute('aria-label'),used:meter?Number(meter.getAttribute('aria-valuenow')):null,limit:meter?Number(meter.getAttribute('aria-valuemax')):null,reported:data.latestMetrics.contextTokens??data.latestMetrics.promptTokens,reportedLimit:data.latestMetrics.limitTokens}})()`,
+      `(async()=>{const data=await (await fetch('/api/conversations/desktop')).json();const meter=document.querySelector('.context-meter[role="meter"]');return {label:document.querySelector('.context-total').getAttribute('aria-label'),used:meter?Number(meter.getAttribute('aria-valuenow')):null,limit:meter?Number(meter.getAttribute('aria-valuemax')):null,reported:data.latestMetrics.contextTokens??data.latestMetrics.promptTokens,reportedLimit:data.latestMetrics.limitTokens}})()`,
     );
     assert.equal(
       facts.label,
@@ -219,8 +219,8 @@ try {
         "Meter respects reported usage and model window",
       );
     await wait(
-      `document.querySelector('.context-window').textContent.includes('Estimated allocation') || document.querySelector('.context-window').textContent.includes('Detailed allocation unavailable')`,
-      "Trace allocation resolves or reports unavailable honestly",
+      `!!document.querySelector('.context-part')`,
+      "Context allocation is displayed",
     );
     await screenshot("chat-runtime-measured");
     await send("Input.dispatchKeyEvent", {
@@ -258,7 +258,9 @@ try {
   };
   const select = createSelectHelpers({ send, evaluate, wait });
   const route = async (path, selector) => {
-    await evaluate(`history.pushState(null, "", ${JSON.stringify(path)}); window.dispatchEvent(new PopStateEvent("popstate"))`);
+    await evaluate(
+      `history.pushState(null, "", ${JSON.stringify(path)}); window.dispatchEvent(new PopStateEvent("popstate"))`,
+    );
     await wait(`!!document.querySelector(${JSON.stringify(selector)})`, path);
   };
   const waitForInlineReader = async (selector, label) => {
@@ -1385,7 +1387,7 @@ try {
     );
   } else if (process.argv.includes("--scroll")) {
     await send("Page.navigate", { url: base + "/chat" });
-    await wait("!!document.querySelector('.chat-model')", "chat ready");
+    await wait(`!!document.querySelector('textarea[aria-label="Message RushDino"]')`, "chat ready");
     const post = async (message) => {
       const run = await evaluate(
         `(async()=>{const r=await fetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conversationId:'desktop',message:${JSON.stringify(message)}})});if(!r.ok)throw new Error(await r.text());return r.json()})()`,
@@ -1530,71 +1532,44 @@ try {
   } else if (process.argv.includes("--model-choice")) {
     await send("Page.navigate", { url: base + "/chat" });
     await wait(
-      "!!document.querySelector('[aria-label=\"Model: benchmark\"]') && document.querySelector('.chat-model')?.disabled === false",
-      "server model ready",
-    );
-    await click("Model: benchmark");
-    await wait(
-      "document.querySelector('#chat-model option[value=\"gpt-5.2\"]') !== null",
-      "server catalog loaded",
-    );
-    await input("#chat-model", "gpt-5.2");
-    await wait(
-      "(async()=> (await (await fetch('/api/config')).json()).chat_model_choice?.model === 'gpt-5.2')()",
-      "choice saved automatically while picker is open",
+      `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
+      "chat ready",
     );
     assert.equal(
-      await evaluate(
-        "(async()=> (await (await fetch('/api/config')).json()).chat_model_choice.model)()",
-      ),
-      "gpt-5.2",
+      await evaluate(`!!document.querySelector('button[aria-label^="Model: "]')`),
+      false,
+      "chat does not require a model choice",
     );
-    await evaluate("localStorage.clear()");
-    await send("Page.reload");
-    await wait(
-      "!!document.querySelector('[aria-label=\"Model: gpt-5.2\"]') && document.querySelector('.chat-model')?.disabled === false",
-      "server restores choice without browser storage",
-    );
-    await route("/settings", ".settings-page");
-    await route("/chat", 'textarea[aria-label="Message RushDino"]');
-    await wait(
-      "!!document.querySelector('[aria-label=\"Model: gpt-5.2\"]')",
-      "choice survives navigation",
-    );
-    await click("Model: gpt-5.2");
-    await click("Use profile default");
-    await wait(
-      "(async()=> (await (await fetch('/api/config')).json()).chat_model_choice?.model === null)()",
-      "profile default saved automatically",
-    );
-    assert.equal(
-      await evaluate(
-        "(async()=> (await (await fetch('/api/config')).json()).chat_model_choice.model)()",
-      ),
-      null,
-    );
-    await send("Input.dispatchKeyEvent", {
-      type: "keyDown",
-      key: "Escape",
-      code: "Escape",
-    });
     await input('textarea[aria-label="Message RushDino"]', "web-smoke-chat");
+    await wait(
+      `document.querySelector('[aria-label="Send message"]')?.disabled === false`,
+      "chat ready to send",
+    );
     await click("Send message");
     await wait(
-      "document.body.textContent.includes('Local web smoke reply.')",
-      "default model manual turn",
+      `!!document.querySelector('[aria-label="Main conversation"]')?.textContent.includes('Local web smoke reply.')`,
+      "automatic model reply",
     );
     assert.equal(
       await evaluate(
         "(async()=> (await (await fetch('/api/runs?conversationId=desktop&kind=assistant&limit=1')).json()).items[0].model)()",
       ),
-      "benchmark",
+      "gpt-6.1-terra",
+      "Main uses its default model with the OpenAI profile",
     );
-    await screenshot("chat-server-model-choice");
+    await send("Page.reload");
+    await wait(
+      `!!document.querySelector('[aria-label="Main conversation"]')?.textContent.includes('web-smoke-chat') && !!document.querySelector('[aria-label="Main conversation"]')?.textContent.includes('Local web smoke reply.')`,
+      "automatic model transcript survives reload",
+    );
+    assert.equal(
+      await evaluate(`!!document.querySelector('button[aria-label^="Model: "]')`),
+      false,
+      "model picker remains absent after reload",
+    );
+    await screenshot("chat-automatic-model");
     await verifyContext();
-    pass(
-      "Server saves model choice, restores it without localStorage, and profile default routes a concrete manual model",
-    );
+    pass("Chat sends with Main's default model and restores its transcript");
   } else {
     await send("Page.navigate", { url: base });
     await wait(
@@ -1617,30 +1592,22 @@ try {
       await evaluate("!!document.querySelector('vite-error-overlay')"),
       false,
     );
-    await click("Toggle sidebar");
+    await route("/projects", 'button[aria-label="Hide sidebar"]');
+    const expandedSidebarWidth = await evaluate(
+      `document.querySelector('[data-slot="sidebar-gap"]').getBoundingClientRect().width`,
+    );
+    assert.ok(expandedSidebarWidth > 0, "Projects sidebar occupies space");
+    await click("Hide sidebar");
     await wait(
-      `(()=>{const sidebar=document.querySelector('[data-slot="sidebar"][data-side="left"]');const rect=sidebar?.querySelector('[data-slot="sidebar-container"]')?.getBoundingClientRect();return sidebar?.getAttribute('data-state')==='collapsed'&&!!rect&&rect.right<=0})()`,
-      "desktop sidebar collapsed",
+      `document.querySelector('button[aria-label="Show sidebar"]')?.getAttribute('aria-expanded') === 'false' && document.querySelector('[data-slot="sidebar-gap"]')?.getBoundingClientRect().width < 1`,
+      "projects sidebar collapsed",
     );
-    assert.equal(
-      await evaluate(
-        `getComputedStyle(document.querySelector('[data-slot="sidebar-inset"]')).borderLeftWidth`,
-      ),
-      "0px",
-      "Collapsed panel has no divider beside the outer frame",
-    );
-    await click("Toggle sidebar");
+    await click("Show sidebar");
     await wait(
-      `(()=>{const sidebar=document.querySelector('[data-slot="sidebar"][data-side="left"]');const rect=sidebar?.querySelector('[data-slot="sidebar-container"]')?.getBoundingClientRect();return sidebar?.getAttribute('data-state')==='expanded'&&!!rect&&rect.left>=0&&rect.right<=innerWidth})()`,
-      "desktop sidebar restored",
+      `document.querySelector('button[aria-label="Hide sidebar"]')?.getAttribute('aria-expanded') === 'true' && document.querySelector('[data-slot="sidebar-gap"]')?.getBoundingClientRect().width >= ${expandedSidebarWidth - 1}`,
+      "projects sidebar restored",
     );
-    assert.deepEqual(
-      await evaluate(
-        `(()=>{const s=getComputedStyle(document.querySelector('[data-slot="sidebar-inset"]'));return [s.borderTopWidth,s.borderRightWidth,s.borderBottomWidth,s.borderLeftWidth]})()`,
-      ),
-      ["0px", "0px", "0px", "1px"],
-      "Expanded panel keeps only the left divider",
-    );
+    await route("/chat", 'textarea[aria-label="Message RushDino"]');
     await click("Search workspace");
     await input('input[aria-label="Search pages and projects"]', "Providers");
     await evaluate(
@@ -1651,6 +1618,10 @@ try {
       "search navigates to providers",
     );
     await route("/chat", 'textarea[aria-label="Message RushDino"]');
+    await wait(
+      `document.querySelector('button[aria-label="Master switch"]')?.disabled === false`,
+      "master switch ready",
+    );
     await click("Master switch");
     await wait(
       `document.body.textContent.includes('Autonomous work is off.')`,
@@ -1658,7 +1629,7 @@ try {
     );
     await send("Page.reload");
     await wait(
-      `document.body.textContent.includes('Autonomous work is off.')`,
+      `performance.getEntriesByType('navigation')[0]?.type === 'reload' && [...document.querySelectorAll('button')].some(button=>button.textContent.trim() === 'Turn on' && button.checkVisibility() && !button.disabled)`,
       "autonomy state persisted",
     );
     await click("Turn on");
@@ -1673,6 +1644,10 @@ try {
       false,
       "Chat has no duplicate background-work header button",
     );
+    await wait(
+      `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
+      "composer restored after reload",
+    );
     await input(
       'textarea[aria-label="Message RushDino"]',
       "runtime-stack draft",
@@ -1683,7 +1658,7 @@ try {
       "desktop runtime stacks close",
     );
     const closedLayout = await evaluate(
-      `(()=>{const r=document.querySelector('.chat-toolbar-actions').getBoundingClientRect(),c=document.querySelector('.chat-composer [data-slot="input-group"]').getBoundingClientRect(),t=document.querySelector('.chat-toolbar').parentElement.getBoundingClientRect();return {right:r.right,top:r.top,width:c.width,left:c.left,transcriptLeft:t.left,transcriptWidth:t.width}})()`,
+      `(()=>{const r=document.querySelector('button[aria-controls="chat-runtime-status"]').getBoundingClientRect(),c=document.querySelector('.chat-composer [data-slot="input-group"]').getBoundingClientRect(),t=document.querySelector('.chat-workspace > div').getBoundingClientRect();return {right:r.right,top:r.top,width:c.width,left:c.left,transcriptLeft:t.left,transcriptWidth:t.width}})()`,
     );
     await click("Show runtime status");
     await wait(
@@ -1691,7 +1666,7 @@ try {
       "desktop runtime stacks open",
     );
     const openedLayout = await evaluate(
-      `(()=>{const r=document.querySelector('.chat-toolbar-actions').getBoundingClientRect(),c=document.querySelector('.chat-composer [data-slot="input-group"]').getBoundingClientRect(),t=document.querySelector('.chat-toolbar').parentElement.getBoundingClientRect();return {right:r.right,top:r.top,width:c.width,left:c.left,transcriptLeft:t.left,transcriptWidth:t.width}})()`,
+      `(()=>{const r=document.querySelector('button[aria-controls="chat-runtime-status"]').getBoundingClientRect(),c=document.querySelector('.chat-composer [data-slot="input-group"]').getBoundingClientRect(),t=document.querySelector('.chat-workspace > div').getBoundingClientRect(),p=document.querySelector('aside[aria-label="Runtime status"]').getBoundingClientRect();return {right:r.right,top:r.top,width:c.width,left:c.left,transcriptLeft:t.left,transcriptWidth:t.width,panelLeft:p.left}})()`,
     );
     assert.ok(
       Math.abs(openedLayout.right - closedLayout.right) < 1 &&
@@ -1699,9 +1674,9 @@ try {
       "Header actions stay anchored when stacks open",
     );
     assert.ok(
-      closedLayout.transcriptWidth >= openedLayout.transcriptWidth + 280 &&
-        Math.abs(closedLayout.transcriptLeft - openedLayout.transcriptLeft) < 1,
-      "Closing runtime status returns its column width to the conversation",
+      Math.abs(openedLayout.left + openedLayout.width / 2 - (openedLayout.transcriptLeft + openedLayout.panelLeft) / 2) <= 1 &&
+        openedLayout.left + openedLayout.width <= openedLayout.panelLeft,
+      "Composer stays centered in the space beside runtime status",
     );
     assert.ok(
       closedLayout.width > 0 &&
@@ -1791,9 +1766,10 @@ try {
       `!document.querySelector('[role="dialog"]')`,
       "identity editor saved",
     );
+    await evaluate("window.__smokeBeforeReload = true");
     await send("Page.reload");
     await wait(
-      "!!document.querySelector('button[aria-label=\"Edit Soul\"]') && !document.querySelector('button[aria-label=\"Edit Soul\"]').disabled",
+      "!window.__smokeBeforeReload && !!document.querySelector('button[aria-label=\"Edit Soul\"]') && !document.querySelector('button[aria-label=\"Edit Soul\"]').disabled",
       "inspector reload",
     );
     await click("Edit Soul");
@@ -1808,11 +1784,11 @@ try {
     await route("/chat", 'textarea[aria-label="Message RushDino"]');
     await input('textarea[aria-label="Message RushDino"]', "");
     const starterPrompts = await evaluate(
-      `[...document.querySelectorAll('.chat-empty button')].filter(node=>node.textContent.trim()!=='More ideas').map(node=>node.textContent.trim())`,
+      `[...document.querySelectorAll('[aria-label="Conversation start"] button')].filter(node=>node.textContent.trim()!=='More ideas').map(node=>node.textContent.trim())`,
     );
     await click("More ideas");
     const shuffledPrompts = await evaluate(
-      `[...document.querySelectorAll('.chat-empty button')].filter(node=>node.textContent.trim()!=='More ideas').map(node=>node.textContent.trim())`,
+      `[...document.querySelectorAll('[aria-label="Conversation start"] button')].filter(node=>node.textContent.trim()!=='More ideas').map(node=>node.textContent.trim())`,
     );
     assert.equal(shuffledPrompts.length, 3, "More ideas keeps three prompts");
     assert.ok(
@@ -1820,63 +1796,13 @@ try {
       "More ideas replaces the current prompt suggestions",
     );
 
-    const invalidModelChoice = await evaluate(
-      `(async()=>{const config=await (await fetch('/api/config')).json();const profiles=await (await fetch('/api/profiles')).json();const profileId=config.chat_model_choice?.profile_id??profiles[0]?.id;if(!profileId)throw new Error('No provider profile available for invalid-model fixture');const r=await fetch('/api/config',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_model_choice:{profile_id:profileId,model:'smoke-custom-model'}})});return {status:r.status,body:await r.json()}})()`,
-    );
     assert.equal(
-      invalidModelChoice.status,
-      200,
-      JSON.stringify(invalidModelChoice.body),
-    );
-    assert.equal(
-      invalidModelChoice.body.chat_model_choice.model,
-      "smoke-custom-model",
-    );
-    await send("Page.reload");
-    await wait(
-      "!!document.querySelector('[aria-label=\"Model: smoke-custom-model\"]')",
-      "server restores an invalid model preference",
-    );
-    await route("/settings", ".settings-page");
-    await route("/chat", 'textarea[aria-label="Message RushDino"]');
-    await wait(
-      "!!document.querySelector('[aria-label=\"Model: smoke-custom-model\"]')",
-      "chat model survives navigation",
-    );
-    await send("Page.reload");
-    await wait(
-      "!!document.querySelector('[aria-label=\"Model: smoke-custom-model\"]')",
-      "chat model survives reload",
+      await evaluate(`!!document.querySelector('button[aria-label^="Model: "]')`),
+      false,
+      "chat does not show a model picker",
     );
     await input('textarea[aria-label="Message RushDino"]', "web-smoke-chat");
     await click("Send message");
-    await wait(
-      "document.body.textContent.includes('is unavailable for this provider')",
-      "invalid model error",
-    );
-    assert.equal(
-      await evaluate("document.querySelector('textarea').value"),
-      "web-smoke-chat",
-    );
-    await click("Model: smoke-custom-model");
-    await click("Use profile default");
-    await send("Input.dispatchKeyEvent", {
-      type: "keyDown",
-      key: "Escape",
-      code: "Escape",
-    });
-    await send("Page.reload");
-    await wait(
-      "!!document.querySelector('[aria-label=\"Model: benchmark\"]') && document.querySelector('textarea')?.value === 'web-smoke-chat'",
-      "profile default and draft survive reload",
-    );
-    pass(
-      "Chat model choice survives navigation and reload, including default reset",
-    );
-    await click("Send message");
-    pass(
-      "Invalid model retains the draft and profile default recovers admission",
-    );
 
     await wait(
       `!!document.querySelector('[aria-label="Main conversation"]')?.textContent.includes('Local web smoke reply.')`,
@@ -1886,7 +1812,7 @@ try {
       await evaluate(
         "(async () => (await (await fetch('/api/runs?conversationId=desktop&kind=assistant&limit=1')).json()).items[0].model)()",
       ),
-      "benchmark",
+      "gpt-6.1-terra",
     );
     await send("Page.reload");
     await wait(
@@ -2158,7 +2084,11 @@ try {
       '[role="dialog"] textarea[name="systemPrompt"]',
       "Answer local test requests briefly.",
     );
-    await select.chooseOption("#agent-model-tier", "Deep");
+    assert.equal(
+      await evaluate(`document.querySelector('[role="dialog"]')?.textContent.includes('Model tier')`),
+      false,
+      "Agent creation does not require a manual model tier",
+    );
     await click("Create agent");
     await wait(
       `document.body.textContent.includes('Browser verification agent') && [...document.querySelectorAll('button')].some(node => node.textContent.includes('SOUL.md'))`,
@@ -2167,11 +2097,7 @@ try {
     const createdAgent = await evaluate(
       `(async()=>{const response=await fetch('/api/agents');if(!response.ok)throw new Error(await response.text());return (await response.json()).items.find(agent=>agent.id==='web-smoke-agent')})()`,
     );
-    assert.equal(
-      createdAgent?.modelTier,
-      "deep",
-      "Selected Agent model tier is submitted and persisted",
-    );
+    assert.ok(createdAgent, "Agent is created without choosing a model tier");
     await evaluate(
       `(()=>{const button=[...document.querySelectorAll('button')].find(node=>node.textContent.includes('SOUL.md'));if(!button)throw new Error('SOUL.md accordion not found');button.click()})()`,
     );
@@ -2209,10 +2135,6 @@ try {
       Object.hasOwn(logLevelLabels, initialConfig.log_level),
       `Smoke config has a supported log level: ${initialConfig.log_level}`,
     );
-    await wait(
-      `!!document.querySelector('#settings-model-selection')`,
-      "model selection control",
-    );
     assert.equal(
       initialConfig.agent?.typesafe_key_set,
       false,
@@ -2222,16 +2144,10 @@ try {
       await evaluate(`!!document.querySelector('#settings-typesafe-key')`),
       "Missing TypeSafe key keeps the credential field available",
     );
-    const modelSelectionOptions = await select.optionDetails(
-      "#settings-model-selection",
-    );
-    assert.deepEqual(
-      modelSelectionOptions,
-      [
-        { label: "Manual", disabled: false },
-        { label: "Auto (Jev)", disabled: true },
-      ],
-      "Auto stays disabled when no TypeSafe key is configured",
+    assert.equal(
+      await evaluate(`!!document.querySelector('#settings-model-selection')`),
+      false,
+      "Settings does not offer manual model selection",
     );
 
     await input('input[name="failureLimit"]', "4");
@@ -2516,21 +2432,19 @@ try {
     );
     await click("Free models for Web smoke OpenRouter");
     await wait(
-      `document.querySelector('[aria-label="New free models · Web smoke OpenRouter"]')?.textContent.includes('Smoke Free')`,
+      `document.querySelector('[aria-label="Free models · Web smoke OpenRouter"]')?.textContent.includes('Smoke Free')`,
       "live OpenRouter discovery metadata",
     );
     assert.ok(
       await evaluate(
-        `(()=>{const text=document.querySelector('[aria-label="New free models · Web smoke OpenRouter"]').textContent;return text.includes('Stealth')&&!text.includes('Smoke Paid')})()`,
+        `(()=>{const text=document.querySelector('[aria-label="Free models · Web smoke OpenRouter"]').textContent;return text.includes('Stealth')&&!text.includes('Smoke Paid')})()`,
       ),
-      "Only recent free models are promoted, with runtime metadata labels",
+      "Free models include runtime metadata and exclude paid models",
     );
-    await evaluate(
-      `document.querySelector('[aria-label="New free models · Web smoke OpenRouter"] button').click()`,
-    );
-    await wait(
-      `document.querySelector('[aria-label="New free models · Web smoke OpenRouter"] button')?.textContent === 'Selected'`,
-      "free model selected for chat",
+    assert.equal(
+      await evaluate(`!!document.querySelector('[aria-label="Free models · Web smoke OpenRouter"] button')`),
+      false,
+      "Free models are browsable without choosing a chat model",
     );
     await send("Page.reload");
     await wait(
@@ -2539,34 +2453,25 @@ try {
     );
     await click("Free models for Web smoke OpenRouter");
     await wait(
-      `document.querySelector('[aria-label="New free models · Web smoke OpenRouter"] button')?.textContent === 'Selected'`,
-      "OpenRouter chat selection survives reload",
+      `document.querySelector('[aria-label="Free models · Web smoke OpenRouter"]')?.textContent.includes('Smoke Free')`,
+      "OpenRouter catalog survives reload",
     );
     await click("Close dialog");
     const routerAction = (label) => menuAction("Web smoke OpenRouter", label);
-    await routerAction("View models");
-    await click("Use default");
-    await wait(
-      `![...document.querySelectorAll('[role="dialog"] button')].some(button=>button.textContent.trim()==='Use default')`,
-      "profile default choice saved",
-    );
-    await click("Close dialog");
     await routerAction("Edit…");
     await input(
       '[role="dialog"] input[name="default_model"]',
       "vendor/smoke-paid",
     );
     await click("Save provider");
-    await click("Free models for Web smoke OpenRouter");
     await wait(
-      `document.querySelector('[role="dialog"]')?.textContent.includes('Chat: vendor/smoke-paid')`,
-      "Use default follows later profile default changes",
+      `document.querySelector('[role="group"][aria-label="Web smoke OpenRouter"]')?.textContent.includes('vendor/smoke-paid')`,
+      "provider default model update persists",
     );
-    await click("Close dialog");
     await routerAction("Sync catalog");
     await click("Free models for Web smoke OpenRouter");
     await wait(
-      `document.querySelector('[role="dialog"]')?.textContent.includes('2 models')`,
+      `document.querySelector('[aria-label="Free models · Web smoke OpenRouter"]')?.textContent.includes('Smoke Free')`,
       "OpenRouter catalog sync remains separate from connection testing",
     );
     assert.equal(
@@ -2596,7 +2501,7 @@ try {
       "OpenRouter sign-in cancelled",
     );
     pass(
-      "OpenRouter discovery, profile creation, free-model selection, catalog sync and sign-in preparation use real runtime endpoints",
+      "OpenRouter discovery, profile creation, catalog browsing, sync and sign-in preparation use real runtime endpoints",
     );
 
     await send("Emulation.setDeviceMetricsOverride", {
@@ -2605,7 +2510,9 @@ try {
       deviceScaleFactor: 1,
       mobile: true,
     });
-    await evaluate(`history.pushState(null, "", '/chat'); window.dispatchEvent(new PopStateEvent("popstate"))`);
+    await evaluate(
+      `history.pushState(null, "", '/chat'); window.dispatchEvent(new PopStateEvent("popstate"))`,
+    );
     await wait(
       `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
       "mobile chat",

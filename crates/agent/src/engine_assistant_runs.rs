@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, Mutex};
 
 use rushdino_common::{
-    models::{Message, Role, LOCAL_CONVERSATION_OWNER_ID},
+    models::{Message, Role, DESKTOP_CONVERSATION_ID, LOCAL_CONVERSATION_OWNER_ID},
     Result,
 };
 use rushdino_providers::{types::ChatResponse, Provider};
@@ -131,14 +131,14 @@ struct PreparedTurn {
 
 impl crate::engine::AgentEngine {
     /// The provider, model and effort for an unattended run on `input`.
-    pub async fn background_overrides(&self, input: &str) -> AssistantRunOverrides {
-        let choice = self.background.choose(input, None).await;
+    pub async fn background_overrides(&self, _input: &str) -> AssistantRunOverrides {
+        let choice = self.background.runtime().await;
         AssistantRunOverrides {
             model_selection: Some(rushdino_common::config::ModelSelection::Manual),
             provider: Some(choice.provider),
             provider_name: Some(choice.provider_name),
             model: Some(choice.model),
-            profile_id: None,
+            profile_id: choice.profile_id,
             thinking_level: choice.effort,
             selected_skills: Vec::new(),
             permission_policy: Default::default(),
@@ -329,18 +329,8 @@ impl crate::engine::AgentEngine {
             .model
             .clone()
             .unwrap_or_else(|| provider.model().to_owned());
-        let (model, thinking_level_override) = if overrides
-            .model_selection
-            .unwrap_or(self.config.model_selection)
-            == rushdino_common::config::ModelSelection::Auto
-        {
-            self.route_model_effort_with_jev(user_input, provider)
-                .await
-                .map(|(model, effort)| (model, Some(effort)))
-                .unwrap_or((selected_model, overrides.thinking_level))
-        } else {
-            (selected_model, overrides.thinking_level)
-        };
+        let model = selected_model;
+        let thinking_level_override = overrides.thinking_level;
         let run_id = Uuid::new_v4().to_string();
         let source: Option<String> = background.then(|| "ui_action".into());
         self.runtime
@@ -791,24 +781,33 @@ impl crate::engine::AgentEngine {
                 self.tool_registry.clone(),
                 Arc::new(self.background_tooling(kind)),
             )
+        } else if conversation_id == DESKTOP_CONVERSATION_ID {
+            (
+                self.tool_registry.clone(),
+                Arc::new(self.session_ctx.for_main_chat()),
+            )
         } else {
             (self.tool_registry.clone(), self.main_tooling())
         };
-        let ack = (synthesis.is_none() && !is_telegram_group && background.is_none()).then(|| {
-            let writer =
-                effective_config
-                    .acknowledge_tool_work
-                    .then(|| crate::turn_ack::AckWriter {
-                        provider: provider.clone(),
-                        model: Some(model.to_owned()),
-                        trace: Some(trace.clone()),
-                    });
-            Arc::new(crate::turn_ack::TurnAck::new(
-                self.conversation.clone(),
-                conversation_id.clone(),
-                writer,
-            ))
-        });
+        let ack = (synthesis.is_none()
+            && !is_telegram_group
+            && background.is_none()
+            && conversation_id != DESKTOP_CONVERSATION_ID)
+            .then(|| {
+                let writer =
+                    effective_config
+                        .acknowledge_tool_work
+                        .then(|| crate::turn_ack::AckWriter {
+                            provider: provider.clone(),
+                            model: Some(model.to_owned()),
+                            trace: Some(trace.clone()),
+                        });
+                Arc::new(crate::turn_ack::TurnAck::new(
+                    self.conversation.clone(),
+                    conversation_id.clone(),
+                    writer,
+                ))
+            });
         let model_call = crate::model_choice::with_provider(
             Some(provider.clone()),
             crate::model_choice::with_thinking_level(

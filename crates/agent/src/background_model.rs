@@ -24,20 +24,17 @@ pub struct BackgroundProvider {
 pub trait BackgroundProviderSource: Send + Sync {
     async fn resolve(&self) -> Result<BackgroundProvider>;
 
-    async fn resolve_pinned(&self, _profile_id: &str, model: &str) -> Result<BackgroundChoice> {
-        let resolved = self.resolve().await?;
-        Ok(BackgroundChoice {
-            provider: resolved.provider,
-            provider_name: resolved.provider_name,
-            model: model.to_owned(),
-            effort: None,
-        })
+    async fn resolve_pinned(&self, _profile_id: &str, _model: &str) -> Result<BackgroundChoice> {
+        Err(rushdino_common::AppError::Provider(
+            "pinned profile resolution unavailable".into(),
+        ))
     }
 }
 
 pub struct BackgroundChoice {
     pub provider: Arc<Provider>,
     pub provider_name: String,
+    pub profile_id: Option<String>,
     pub model: String,
     pub effort: Option<ThinkingLevel>,
 }
@@ -97,25 +94,54 @@ impl BackgroundModels {
         }
     }
 
-    async fn provider(&self) -> (Arc<Provider>, String) {
+    async fn provider(&self) -> (Arc<Provider>, String, Option<String>) {
         if let Some(source) = &self.source {
             match source.resolve().await {
-                Ok(resolved) => return (resolved.provider, resolved.provider_name),
+                Ok(resolved) => {
+                    return (
+                        resolved.provider,
+                        resolved.provider_name,
+                        Some(resolved.profile_id),
+                    )
+                }
                 Err(error) => {
                     tracing::warn!(%error, "background provider unavailable; using the engine's")
                 }
             }
         }
-        (self.fallback.clone(), self.fallback_name.clone())
+        (self.fallback.clone(), self.fallback_name.clone(), None)
+    }
+
+    pub(crate) async fn selected_profile(&self) -> Result<BackgroundProvider> {
+        match &self.source {
+            Some(source) => source.resolve().await,
+            None => Err(rushdino_common::AppError::Provider(
+                "provider profile resolution unavailable".into(),
+            )),
+        }
+    }
+
+    pub(crate) async fn assignment_pinned(
+        &self,
+        profile_id: &str,
+        model: &str,
+    ) -> Result<BackgroundChoice> {
+        match &self.source {
+            Some(source) => source.resolve_pinned(profile_id, model).await,
+            None => Err(rushdino_common::AppError::Provider(
+                "pinned profile resolution unavailable".into(),
+            )),
+        }
     }
 
     /// The background provider's own model, without Jev routing.
     pub(crate) async fn runtime(&self) -> BackgroundChoice {
-        let (provider, provider_name) = self.provider().await;
+        let (provider, provider_name, profile_id) = self.provider().await;
         BackgroundChoice {
             model: provider.model().to_owned(),
             provider,
             provider_name,
+            profile_id,
             effort: None,
         }
     }
@@ -125,7 +151,7 @@ impl BackgroundModels {
         input: &str,
         template: Option<&AgentTemplate>,
     ) -> BackgroundChoice {
-        let (provider, provider_name) = self.provider().await;
+        let (provider, provider_name, profile_id) = self.provider().await;
         if let Some(chosen) = template
             .map(|template| crate::model_choice::resolve_agent_model(template, &provider))
             .filter(|chosen| chosen.source != "default")
@@ -133,6 +159,7 @@ impl BackgroundModels {
             return BackgroundChoice {
                 provider,
                 provider_name,
+                profile_id,
                 model: chosen.model,
                 effort: None,
             };
@@ -152,6 +179,7 @@ impl BackgroundModels {
         BackgroundChoice {
             provider,
             provider_name,
+            profile_id,
             model,
             effort,
         }
@@ -195,6 +223,7 @@ impl BackgroundModels {
         Ok(BackgroundChoice {
             provider: self.fallback.clone(),
             provider_name: self.fallback_name.clone(),
+            profile_id: None,
             model: model.to_owned(),
             effort: None,
         })

@@ -59,6 +59,9 @@ pub enum AgentsAction {
         id: String,
         #[arg(long)]
         message: String,
+        /// Model tier for this assignment (default: fast)
+        #[arg(long)]
+        model_tier: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -183,11 +186,16 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 println!("{} persisted teammate {}", "✔".green(), id.bold());
             }
         }
-        AgentsAction::Assign { id, message, json } => {
+        AgentsAction::Assign {
+            id,
+            message,
+            model_tier,
+            json,
+        } => {
             let data = client
                 .post(
                     &format!("/api/agents/{id}/assign"),
-                    json!({ "message": message }),
+                    json!({ "message": message, "modelTier": model_tier }),
                 )
                 .await?;
             if json {

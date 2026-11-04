@@ -67,19 +67,36 @@ async fn create(
     project: &str,
 ) -> OperationResult<String> {
     let owner = service.graph_owner().unwrap().to_owned();
+    let digest =
+        rushdino_common::orchestration::command_digest("operator_workflow", &(&owner, command))
+            .unwrap();
+    let work = format!("work_{}", &digest[..32]);
     let created = service
-        .workflow_create(
-            &owner,
-            caller,
-            NewWorkflow {
-                command_id: command.into(),
+        .create_project_graph(
+            &work,
+            &GraphCommand {
+                action: GraphAction::Create,
+                command_id: command.to_owned(),
                 expected_version: 0,
-                project_id: project.into(),
-                graph: graph(),
+                graph: Some(graph()),
+                reason: None,
             },
+            "desktop",
+            caller.and_then(|caller| caller.run.as_deref()),
+            project,
+            caller.map(|caller| caller.actor.as_str()),
         )
         .await?;
     Ok(created["workflowId"].as_str().unwrap().to_owned())
+}
+
+fn request(command: &str, project: &str) -> NewWorkflow {
+    NewWorkflow {
+        command_id: command.into(),
+        expected_version: 0,
+        project_id: project.into(),
+        graph: graph(),
+    }
 }
 
 fn not_found(error: OperationError) -> bool {
@@ -96,8 +113,9 @@ async fn an_agent_in_a_project_reaches_only_its_projects_workflows() {
         .await
         .unwrap();
 
-    // It cannot create in another Project, and its own Workflow is attributed to it.
-    assert!(create(&service, Some(&inside), "elsewhere", "p-b")
+    // It cannot create in another Project, and can replay its own attributed Workflow.
+    assert!(service
+        .workflow_create(&owner, Some(&inside), request("elsewhere", "p-b"))
         .await
         .is_err());
     let attributed: Option<String> =
@@ -107,6 +125,12 @@ async fn an_agent_in_a_project_reaches_only_its_projects_workflows() {
             .await
             .unwrap();
     assert_eq!(attributed.as_deref(), Some("bronto"));
+    let replay = service
+        .workflow_create(&owner, Some(&inside), request("ours", "p-a"))
+        .await
+        .unwrap();
+    assert_eq!(replay["workflowId"], ours);
+    assert_eq!(replay["replayed"], true);
 
     let listed = service
         .workflow_list(&owner, Some(&inside), None, None)
@@ -172,7 +196,9 @@ async fn delegated_agents_cannot_control_workflows_and_only_the_operator_reconci
     let work = create(&service, None, "draft", "p-a").await.unwrap();
     let delegated = agent(None, 1);
     assert!(matches!(
-        create(&service, Some(&delegated), "delegated", "p-a").await,
+        service
+            .workflow_create(&owner, Some(&delegated), request("delegated", "p-a"))
+            .await,
         Err(OperationError::App(AppError::Validation(_)))
     ));
     let pause = |action: GraphAction, reason: Option<&str>| GraphCommand {
@@ -237,11 +263,18 @@ async fn deleting_needs_the_current_version_and_a_command_id_replays() {
     let owner = service.graph_owner().unwrap().to_owned();
     let work = create(&service, None, "replayed", "p-a").await.unwrap();
     assert_eq!(
-        create(&service, None, "replayed", "p-a").await.unwrap(),
+        service
+            .workflow_create(&owner, None, request("replayed", "p-a"))
+            .await
+            .unwrap()["workflowId"]
+            .as_str()
+            .unwrap(),
         work
     );
     assert!(matches!(
-        create(&service, None, " ", "p-a").await,
+        service
+            .workflow_create(&owner, None, request(" ", "p-a"))
+            .await,
         Err(OperationError::Refused {
             code: "invalid_command_id",
             ..

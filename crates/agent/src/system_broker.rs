@@ -270,6 +270,21 @@ pub trait SystemBroker: Send + Sync {
             "scheduled work is unavailable through this broker".to_owned(),
         ))
     }
+    async fn validate_scheduled_task(&self, _target: &Value) -> Result<()> {
+        Err(rushdino_common::AppError::Agent(
+            "scheduled Tasks are unavailable through this broker".into(),
+        ))
+    }
+    async fn start_scheduled_task(&self, _target: &Value, _cron_run_id: &str) -> Result<Value> {
+        Err(rushdino_common::AppError::Agent(
+            "scheduled Tasks are unavailable through this broker".into(),
+        ))
+    }
+    async fn inspect_scheduled_task(&self, _task_id: &str) -> Result<Value> {
+        Err(rushdino_common::AppError::Agent(
+            "scheduled Tasks are unavailable through this broker".into(),
+        ))
+    }
     /// Whether `run_id` executes under a command task, whose file access
     /// goes through the `files` commands only.
     async fn runs_command_task(&self, _run_id: &str) -> Result<bool> {

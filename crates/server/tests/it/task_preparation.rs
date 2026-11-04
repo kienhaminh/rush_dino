@@ -24,6 +24,7 @@ const SECRET: &str = "task-preparation-test-secret";
 #[derive(Clone, Default)]
 struct Mock {
     requests: Arc<Mutex<Vec<Value>>>,
+    provider_requests: Arc<Mutex<Vec<Value>>>,
 }
 
 fn sse(content: &str) -> String {
@@ -51,6 +52,7 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
     if !contents.iter().any(|c| c.contains("TASK_PREPARATION")) {
         return sse("not a preparation");
     }
+    mock.provider_requests.lock().unwrap().push(body.clone());
     let request = contents
         .iter()
         .rev()
@@ -71,6 +73,16 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
     sse(&reply.to_string())
 }
 
+async fn responses(State(mock): State<Mock>, Json(body): Json<Value>) -> String {
+    mock.provider_requests.lock().unwrap().push(body);
+    let reply = json!({"decision":"ask","title":"Prepare the release","questions":[
+        {"prompt":"Who is the audience?","options":["Users","Contributors"]}
+    ]});
+    let delta = json!({"type":"response.output_text.delta","delta":reply.to_string()});
+    let completed = json!({"type":"response.completed"});
+    format!("data: {delta}\n\ndata: {completed}\n\n")
+}
+
 fn fixture_config(home: &Path, llm_base: &str) -> (AppConfig, CredentialsConfig) {
     let mut config =
         AppConfig::load_from_path(&home.join("config.toml")).expect("load temporary config");
@@ -83,7 +95,7 @@ fn fixture_config(home: &Path, llm_base: &str) -> (AppConfig, CredentialsConfig)
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "task-preparation-mock".to_owned(),
-        model: "gpt-6-astra".to_owned(),
+        model: "gpt-4.1".to_owned(),
     });
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
@@ -130,6 +142,66 @@ async fn command(
         Some(payload),
     )
     .await
+}
+
+#[tokio::test]
+async fn preparation_uses_responses_without_temperature_for_gpt_6() {
+    let home = tempfile::tempdir().expect("temporary runtime home");
+    init::ensure_rushdino_dir_at(home.path()).expect("initialize temporary runtime home");
+    let mock = Mock::default();
+    let mut llm_server = OwnedServer::start(
+        Router::new()
+            .route("/v1/responses", post(responses))
+            .with_state(mock.clone()),
+    )
+    .await;
+    let (mut config, credentials) = fixture_config(home.path(), &llm_server.base);
+    config.chat_model_choice.as_mut().unwrap().model = "gpt-6.1-terra".into();
+    let (app, state) =
+        crate::support::build_test_app_with_state(home.path(), config, credentials).await;
+    let mut app_server = OwnedServer::start(app).await;
+    let api = Signed::new(app_server.base.clone(), SECRET);
+    let workspace = home.path().join("project");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let project = api
+        .post(
+            "/api/projects",
+            json!({"name":"Release","path":workspace.to_string_lossy()}),
+        )
+        .await;
+    let task = api
+        .post(
+            "/api/tasks/ideas",
+            json!({"commandId":"idea","expectedVersion":0,"projectId":project["id"],"idea":"Prepare release notes"}),
+        )
+        .await;
+    let asking = wait_for(&api, task["id"].as_str().unwrap(), |task| {
+        task["preparation"]["state"] == "asking"
+    })
+    .await;
+    assert_eq!(asking["title"], "Prepare the release");
+    {
+        let requests = mock.provider_requests.lock().unwrap();
+        let request = requests
+            .iter()
+            .find(|request| {
+                request["input"].as_array().is_some_and(|input| {
+                    input.iter().any(|item| {
+                        item["content"]
+                            .as_str()
+                            .is_some_and(|text| text.contains("TASK_PREPARATION"))
+                    })
+                })
+            })
+            .expect("preparation Responses request");
+        assert_eq!(request["model"], "gpt-6.1-terra");
+        assert!(request.get("temperature").is_none(), "{request}");
+    }
+    if let Some(engine) = state.engine_opt() {
+        engine.stop_background_work().await;
+    }
+    app_server.stop().await;
+    llm_server.stop().await;
 }
 
 #[tokio::test]
@@ -314,6 +386,9 @@ async fn an_idea_is_prepared_with_the_operator_before_phase_one() {
     evidence.record("phase_one_dispatched", json!({"task": phase_one}));
 
     assert_eq!(mock.requests.lock().unwrap().len(), 2, "one call per stage");
+    for request in mock.provider_requests.lock().unwrap().iter() {
+        assert!(request.get("temperature").is_none(), "{request}");
+    }
     evidence.snapshot(state.pool().as_ref()).await;
     if let Some(engine) = state.engine_opt() {
         engine.stop_background_work().await;

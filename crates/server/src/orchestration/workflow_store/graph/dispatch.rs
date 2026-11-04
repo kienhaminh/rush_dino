@@ -65,22 +65,6 @@ impl WorkflowStore {
         &self,
         preparing: &HashSet<String>,
     ) -> Result<Option<GraphCandidate>, StoreError> {
-        self.graph_ready_filtered(preparing, None).await
-    }
-
-    /// Select only version 4 script work for the no-engine script dispatcher.
-    pub(crate) async fn graph_ready_scripts(
-        &self,
-        preparing: &HashSet<String>,
-    ) -> Result<Option<GraphCandidate>, StoreError> {
-        self.graph_ready_filtered(preparing, Some(4)).await
-    }
-
-    async fn graph_ready_filtered(
-        &self,
-        preparing: &HashSet<String>,
-        schema_version: Option<u32>,
-    ) -> Result<Option<GraphCandidate>, StoreError> {
         let executing: bool =
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE state='executing')")
                 .fetch_one(&self.pool)
@@ -116,9 +100,6 @@ impl WorkflowStore {
                 }
                 Err(error) => return Err(error),
             };
-            if schema_version.is_some_and(|expected| graph.schema_version != expected) {
-                continue;
-            }
             let attempts=sqlx::query("SELECT node_id,status,output,output_digest,node_validation_json,ordinal,error FROM workflow_attempts WHERE revision_id=? ORDER BY ordinal").bind(&revision).fetch_all(&mut *tx).await?;
             let active = attempts
                 .iter()
@@ -148,7 +129,7 @@ impl WorkflowStore {
                         {
                             return Err(StoreError::Corrupt("graph output digest"));
                         }
-                        if graph.schema_version == 4 && node != "__verify" {
+                        if node != "__verify" {
                             let contract = graph
                                 .nodes
                                 .iter()
@@ -191,33 +172,29 @@ impl WorkflowStore {
                 && !unavailable.contains("__verify")
                 && !successes.contains_key("__verify")
             {
-                if graph.schema_version == 4 {
-                    let validator = graph
-                        .validator
-                        .as_ref()
-                        .ok_or(StoreError::Corrupt("workflow validator"))?;
-                    rushdino_common::orchestration::WorkflowNode {
-                        id: "__verify".into(),
-                        capability: rushdino_common::orchestration::WorkflowGraphCapability::Script,
-                        agent_id: None,
-                        instructions: String::new(),
-                        depends_on: Vec::new(),
-                        inputs: Vec::new(),
-                        outputs: Vec::new(),
-                        timeout_seconds: 120,
-                        max_attempts: 2,
-                        covers: Vec::new(),
-                        function: None,
-                        script: Some(rushdino_common::orchestration::WorkflowScript {
-                            source: validator.source.clone(),
-                        }),
-                        validator: None,
-                        input_schema: Some(json!({"type":"object"})),
-                        output_schema: Some(json!({"type":"object"})),
-                        arguments: json!({}),
-                    }
-                } else {
-                    serde_json::from_value(json!({"id":"__verify","capability":"agent","instructions":"Evaluate every success criterion using only the supplied node outputs. Do not assert external actions occurred without evidence. Mark a criterion passed:false when no output shows it; never quote the criterion text itself. Judge only the listed criteria, not the wider Task; the top-level passed is true exactly when every listed criterion passed. For each evidence quote copy a short contiguous substring from the source output text exactly, without adding wrapping quotation marks, ellipses or punctuation. The server validates every quote as an exact substring; one supporting quote per criterion is sufficient. Return ONLY JSON: {\"passed\":true|false,\"criteria\":[{\"criterion\":\"exact criterion text\",\"passed\":true|false,\"evidence\":[{\"nodeId\":\"source node ID\",\"quote\":\"exact nonempty excerpt of that node output\"}]}],\"summary\":\"result or missing evidence\"}.","dependsOn":[],"inputs":[],"outputs":[],"timeoutSeconds":120,"maxAttempts":2})).map_err(|_|StoreError::Corrupt("verification node"))?
+                let validator = graph
+                    .validator
+                    .as_ref()
+                    .ok_or(StoreError::Corrupt("workflow validator"))?;
+                rushdino_common::orchestration::WorkflowNode {
+                    id: "__verify".into(),
+                    capability: rushdino_common::orchestration::WorkflowGraphCapability::Script,
+                    agent_id: None,
+                    instructions: String::new(),
+                    depends_on: Vec::new(),
+                    inputs: Vec::new(),
+                    outputs: Vec::new(),
+                    timeout_seconds: 120,
+                    max_attempts: 2,
+                    covers: Vec::new(),
+                    function: None,
+                    script: Some(rushdino_common::orchestration::WorkflowScript {
+                        source: validator.source.clone(),
+                    }),
+                    validator: None,
+                    input_schema: Some(json!({"type":"object"})),
+                    output_schema: Some(json!({"type":"object"})),
+                    arguments: json!({}),
                 }
             } else {
                 continue;
@@ -228,17 +205,13 @@ impl WorkflowStore {
                 continue;
             }
             let inputs = if node.id == "__verify" {
-                if graph.schema_version == 4 {
-                    let mut outputs = prior_task_batch_outputs(&mut tx, &id).await?;
-                    for (node_id, output) in &successes {
-                        if node_id != "__verify" {
-                            outputs.insert(node_id.clone(), output.clone());
-                        }
+                let mut outputs = prior_task_batch_outputs(&mut tx, &id).await?;
+                for (node_id, output) in &successes {
+                    if node_id != "__verify" {
+                        outputs.insert(node_id.clone(), output.clone());
                     }
-                    json!({"outputs":outputs})
-                } else {
-                    json!({"outputs":successes})
                 }
+                json!({"outputs":outputs})
             } else {
                 match rushdino_common::orchestration::build_workflow_node_inputs(
                     &graph, &node, &successes,
@@ -266,24 +239,22 @@ impl WorkflowStore {
             let attempt = uuid::Uuid::new_v4().to_string();
             let policy: Value = serde_json::from_str(&work.get::<String, _>("admission_json"))
                 .map_err(|_| StoreError::Corrupt("graph policy"))?;
-            let model = policy["model"]
+            policy["model"]
                 .as_str()
-                .ok_or(StoreError::Corrupt("model"))?
-                .to_owned();
-            let criteria = if node.id == "__verify" && graph.schema_version == 4 {
+                .ok_or(StoreError::Corrupt("model"))?;
+            let criteria = if node.id == "__verify" {
                 graph
                     .validator
                     .as_ref()
                     .ok_or(StoreError::Corrupt("workflow validator"))?
                     .criteria
                     .clone()
-            } else if node.id == "__verify" {
-                crate::orchestration::workflow_specs::verifier_criteria(&mut tx, &id, &graph)
-                    .await
-                    .map_err(|_| StoreError::Corrupt("workflow spec criteria"))?
             } else {
                 graph.criteria.clone()
             };
+            policy["providerProfileId"]
+                .as_str()
+                .ok_or(StoreError::Corrupt("profile"))?;
             let launch = GraphLaunch {
                 owner,
                 workflow_id: id,
@@ -293,11 +264,6 @@ impl WorkflowStore {
                 objective: graph.objective,
                 criteria,
                 inputs,
-                provider_profile_id: policy["providerProfileId"]
-                    .as_str()
-                    .ok_or(StoreError::Corrupt("profile"))?
-                    .into(),
-                model,
             };
             let candidate = GraphCandidate {
                 launch,
@@ -309,6 +275,14 @@ impl WorkflowStore {
         }
         tx.commit().await?;
         Ok(None)
+    }
+
+    /// Select version 4 work for the no-engine script dispatcher.
+    pub(crate) async fn graph_ready_scripts(
+        &self,
+        preparing: &HashSet<String>,
+    ) -> Result<Option<GraphCandidate>, StoreError> {
+        self.graph_ready(preparing).await
     }
 
     /// Launch intent commits after selection and the attempt limit are revalidated.
@@ -867,7 +841,7 @@ fn criterion_verified(items: &[Value], criterion: &str, inputs: &Value) -> bool 
 
 /// Whether `quote` appears in a node output, ignoring case and whitespace runs. A JSON output
 /// is also searched through its decoded string values, so quotes need not repeat its escapes.
-pub(crate) fn quote_found(output: &str, quote: &str) -> bool {
+fn quote_found(output: &str, quote: &str) -> bool {
     fn normalize(text: &str) -> String {
         text.split_whitespace()
             .collect::<Vec<_>>()

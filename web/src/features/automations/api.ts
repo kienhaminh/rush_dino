@@ -14,7 +14,15 @@ export type CronTarget =
       title?: string | null;
       agent_id?: string | null;
     }
-  | { kind: "workflow_run"; workflow_id: string; input?: string | null };
+  | { kind: "workflow_run"; workflow_id: string; input?: string | null }
+  | {
+      kind: "task";
+      project_id: string;
+      title: string;
+      request: string;
+      criteria: string[];
+      workflow_id: string;
+    };
 
 export type CronJobState = "active" | "paused" | "running" | "error";
 
@@ -50,6 +58,7 @@ export type CronRun = {
   error: string | null;
   sessionId: string | null;
   workflowId: string | null;
+  taskId: string | null;
   startedAt: string;
   completedAt: string | null;
   createdAt: string;
@@ -92,6 +101,7 @@ export const cronApi = {
       job: CronJob;
       sessionId: string | null;
       workflowId: string | null;
+      taskId: string | null;
     }>(`/api/cron/${segment(id)}/run`, { method: "POST" }),
   runs: (id: string, limit: number, signal?: AbortSignal) =>
     request<{ items: CronRun[] }>(

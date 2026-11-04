@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, MoreHorizontal } from "lucide-react";
 import { PageActions } from "@/components/PageActions";
@@ -71,15 +72,26 @@ function RunHistory({ job }: { job: CronJob }) {
   if (runs.isPending) return <span className="text-muted-foreground">…</span>;
   if (runs.error) return <span className="text-muted-foreground">—</span>;
   const dots = runDots(runs.data.items);
+  const latestTask = runs.data.items.find((run) => run.taskId)?.taskId;
   return (
-    <span
-      className="automation-dots"
-      role="img"
-      aria-label={`Last 7 runs: ${dots.map((dot) => dotLabel[dot]).join(", ")}`}
-    >
-      {dots.map((dot, index) => (
-        <i key={index} data-status={dot} title={dotLabel[dot]} />
-      ))}
+    <span className="flex items-center gap-2">
+      <span
+        className="automation-dots"
+        role="img"
+        aria-label={`Last 7 runs: ${dots.map((dot) => dotLabel[dot]).join(", ")}`}
+      >
+        {dots.map((dot, index) => (
+          <i key={index} data-status={dot} title={dotLabel[dot]} />
+        ))}
+      </span>
+      {latestTask ? (
+        <Link
+          className="text-primary underline"
+          to={`/tasks/${encodeURIComponent(latestTask)}`}
+        >
+          View task
+        </Link>
+      ) : null}
     </span>
   );
 }
@@ -95,7 +107,9 @@ function RunsCell({
   const [kind, detail] =
     target.kind === "workflow_run"
       ? ["Workflow", workflowNames.get(target.workflow_id) ?? ""]
-      : ["Agent turn", target.title || target.message];
+      : target.kind === "task"
+        ? ["Task", target.title]
+        : ["Agent turn", target.title || target.message];
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <Badge variant="outline">{kind}</Badge>

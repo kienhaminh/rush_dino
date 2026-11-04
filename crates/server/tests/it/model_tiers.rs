@@ -1,15 +1,5 @@
-//! An agent's model tier decides which model its delegated and inbox turns run on. A mock
-//! OpenAI-compatible provider records the `model` of every request, on a profile whose default
-//! model is `gpt-6-sol`. Evidence goes to `$CARGO_TARGET_TMPDIR/model_tiers.json`.
-//!
-//! Failure modes this guards:
-//! - a tier is stored but the turn still runs on the chat model;
-//! - the pinned model loses to the tier, or the tier loses to the default;
-//! - only one of the two paths (delegation, inbox) honours it;
-//! - an agent with no tier stops inheriting the profile's default;
-//! - the API reports a model other than the one a turn used;
-//! - a tier or a pinned name runs a costlier model than the caller's (`deep` or `gpt-6-astra` under
-//!   a `gpt-6-sol` default).
+//! Custom endpoints run Main's delegated and assigned work on its originating model.
+//! Ordinary inbox turns continue to honor a teammate's configured tier. Evidence goes to model_tiers.json.
 use crate::support;
 use crate::support::text_of;
 
@@ -29,7 +19,7 @@ use support::signed::{serve, Signed};
 
 const SECRET: &str = "model-tiers-secret";
 const INBOX_INTRO: &str = "You received an inter-agent inbox message.";
-const DEFAULT_MODEL: &str = "gpt-6-sol";
+const DEFAULT_MODEL: &str = "gpt-6.1-terra";
 
 #[derive(Clone, Default)]
 struct Mock {
@@ -152,10 +142,10 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
 
     let mut evidence = serde_json::Map::new();
     for (agent, expected) in [
-        ("scout", "gpt-6-luna"),
+        ("scout", DEFAULT_MODEL),
         ("thinker", DEFAULT_MODEL),
         ("plain", DEFAULT_MODEL),
-        ("pinned", "gpt-4.1"),
+        ("pinned", DEFAULT_MODEL),
         ("greedy", DEFAULT_MODEL),
         ("typo", DEFAULT_MODEL),
     ] {
@@ -197,7 +187,7 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     .await;
     let inbox = mock.wait_for("inbox", before + 1).await[before].clone();
     assert_eq!(
-        inbox["model"], "gpt-6-luna",
+        inbox["model"], DEFAULT_MODEL,
         "the inbox path honours the tier as well"
     );
     evidence.insert("inbox:mailer".into(), inbox["model"].clone());
@@ -213,9 +203,9 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
             .unwrap_or_else(|| panic!("{id} listed"))
     };
     for (agent, tier, resolved, source) in [
-        ("scout", json!("fast"), "gpt-6-luna", "tier"),
+        ("scout", json!("fast"), DEFAULT_MODEL, "tier"),
         ("thinker", json!("deep"), DEFAULT_MODEL, "tier"),
-        ("greedy", Value::Null, DEFAULT_MODEL, "tier"),
+        ("greedy", Value::Null, "gpt-6-astra", "pinned"),
         ("plain", Value::Null, DEFAULT_MODEL, "default"),
         ("pinned", json!("fast"), "gpt-4.1", "pinned"),
     ] {
@@ -230,4 +220,131 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
         serde_json::to_string_pretty(&Value::Object(evidence)).unwrap(),
     )
     .unwrap();
+}
+
+#[tokio::test]
+async fn queued_assignment_uses_the_originating_main_profile() {
+    let home = tempfile::tempdir().expect("disposable home");
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("create home");
+    std::fs::write(home.path().join("IDENTITY.md"), "Name: Probe").unwrap();
+    std::fs::remove_file(home.path().join("BOOTSTRAP.md")).unwrap();
+    write_agent(home.path(), "profile-worker", "", true);
+
+    let (origin, origin_server) = support::tool_llm::serve_llm().await;
+    let barrier = origin.pause_request_containing("originating Main turn");
+    let origin_base = origin_server.base.clone();
+    let default = Mock::default();
+    let default_base = serve(
+        Router::new()
+            .merge(crate::support::responses_mock::routes(post(completions)))
+            .with_state(default.clone()),
+    )
+    .await;
+    let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
+    config.profiles = [("default", &default_base), ("origin", &origin_base)]
+        .into_iter()
+        .map(|(id, base)| ProviderProfile {
+            id: id.into(),
+            name: id.into(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: Some(format!("{base}/v1")),
+        })
+        .collect();
+    config.profiles.insert(
+        0,
+        ProviderProfile {
+            id: "official".into(),
+            name: "official".into(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: None,
+        },
+    );
+    config.chat_model_choice = None;
+    config.knowledge_graph.enabled = false;
+    config.dreaming.scheduled = false;
+    let mut credentials = CredentialsConfig {
+        api_secret: Some(SECRET.into()),
+        ..Default::default()
+    };
+    for id in ["official", "default", "origin"] {
+        credentials.profiles.insert(
+            id.into(),
+            ProfileSecrets {
+                api_key: Some("test-key".into()),
+                ..Default::default()
+            },
+        );
+    }
+    let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
+    let api = Signed::new(serve(app).await, SECRET);
+    let (status, run) = api.call(reqwest::Method::POST, "/api/runs", Some(json!({
+        "message": "originating Main turn", "conversationId": "desktop", "profileId": "origin", "model": "gpt-6-astra"
+    }))).await;
+    assert!(status.is_success(), "{run}");
+    let run_id = run["id"].as_str().expect("Main run id").to_owned();
+    tokio::time::timeout(Duration::from_secs(30), barrier.wait_for_request())
+        .await
+        .expect("Main reaches provider");
+    let token = support::caller_token(
+        &state,
+        rushdino_agent::caller::Caller {
+            actor: "main".into(),
+            conversation: Some("desktop".into()),
+            run: Some(run_id),
+            turn: rushdino_agent::caller::Turn::Main,
+            ..Default::default()
+        },
+    );
+    let marker = "origin profile assignment";
+    let (status, assigned) = api
+        .call_as(
+            token.secret(),
+            reqwest::Method::POST,
+            "/api/agents/profile-worker/assign",
+            json!({"message": marker, "modelTier": "balanced"}),
+        )
+        .await;
+    assert!(status.is_success(), "{assigned}");
+    barrier.release();
+    let inbox = support::eventually(
+        || async {
+            origin
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|request| {
+                    request["messages"].as_array().is_some_and(|messages| {
+                        messages.iter().any(|item| text_of(item).contains(marker))
+                    })
+                })
+                .cloned()
+        },
+        Option::is_some,
+    )
+    .await
+    .expect("origin provider receives assignment");
+    assert_eq!(inbox["model"], "gpt-6-astra");
+    assert!(
+        default.bodies("inbox").is_empty(),
+        "assignment used default profile"
+    );
+    let trace = support::eventually(|| async {
+        sqlx::query_as::<_, (Option<String>, Option<String>)>("SELECT provider, model FROM trace_spans WHERE name='inbox: profile-worker' AND input_excerpt=? AND status='ok'")
+            .bind(marker).fetch_optional(state.pool().as_ref()).await.unwrap()
+    }, Option::is_some).await.expect("completed assignment trace");
+    assert_eq!(trace.1.as_deref(), Some("gpt-6-astra"));
+    let profile: Option<String> =
+        sqlx::query_scalar("SELECT assignment_profile_id FROM agent_messages WHERE id=?")
+            .bind(assigned["assignmentId"].as_str().unwrap())
+            .fetch_one(state.pool().as_ref())
+            .await
+            .unwrap();
+    assert_eq!(profile.as_deref(), Some("origin"));
+    support::server::write_artifact(
+        "assignment_profile_routing.json",
+        &json!({"model": inbox["model"], "trace": trace, "profile": profile}),
+    );
 }

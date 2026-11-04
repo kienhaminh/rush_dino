@@ -3,7 +3,6 @@ mod commands;
 mod delivery;
 pub(crate) use delivery::{ReportRequest, WorkflowReport};
 mod dispatch;
-pub(crate) use dispatch::quote_found;
 mod kill_switch;
 mod queries;
 
@@ -82,8 +81,6 @@ pub(crate) struct GraphLaunch {
     pub objective: String,
     pub criteria: Vec<String>,
     pub inputs: Value,
-    pub provider_profile_id: String,
-    pub model: String,
 }
 
 pub(crate) struct GraphCandidate {

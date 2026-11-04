@@ -57,7 +57,6 @@ use support::{
     },
 };
 
-const MODEL: &str = "gpt-6-astra";
 const SECRET: &str = "kill-switch-operator-secret";
 
 #[derive(Default)]
@@ -140,28 +139,77 @@ impl Signed {
         self.get(&format!("/api/workflows/{id}")).await
     }
 
-    async fn project(&self) -> String {
+    async fn project(&self, home: &Path) -> String {
+        let workspace = home.join("project-workspace");
+        std::fs::create_dir_all(&workspace).expect("project workspace");
         let project = self
-            .post("/api/projects", json!({"name": "Kill switch"}))
+            .post(
+                "/api/projects",
+                json!({"name": "Kill switch", "path": workspace}),
+            )
             .await;
         project["id"].as_str().expect("project id").to_owned()
     }
 
-    /// Creates a Workflow in `project` and starts it.
+    /// Starts an approved fixed Workflow through its Task.
     async fn start_new_workflow(&self, project: &str, graph: Value) -> String {
-        let created = self
+        let key = uuid::Uuid::new_v4().simple().to_string();
+        let criteria = graph["criteria"].clone();
+        let process = self.post("/api/processes", json!({
+            "expectedVersion": 0, "name": format!("Kill switch {key}"),
+            "purpose": "Exercise kill switch lifecycle", "instructions": "Run the approved graph",
+            "completionCriteria": criteria, "enabled": true, "maxNodes": 4,
+            "mode": "fixed", "validator": graph["validator"], "graph": graph
+        })).await;
+        let process_id = process["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("process: {process}"));
+        let approved = self
             .post(
-                "/api/workflows",
-                json!({"commandId": format!("create-{}", uuid::Uuid::new_v4()), "expectedVersion": 0, "projectId": project, "graph": graph}),
+                &format!("/api/processes/{process_id}/approve"),
+                json!({"expectedVersion": 1}),
             )
             .await;
-        let workflow = created["workflowId"]
+        assert_eq!(approved["reviewState"], "approved", "{approved}");
+        let task = self
+            .post(
+                "/api/tasks",
+                json!({
+                    "commandId": format!("create-{key}"), "expectedVersion": 0,
+                    "title": "Exercise kill switch lifecycle", "request": "Run the approved graph",
+                    "criteria": criteria, "projectId": project, "workflowSelection": "pinned",
+                    "preferredProcessId": process_id
+                }),
+            )
+            .await;
+        let task_id = task["id"]
             .as_str()
-            .unwrap_or_else(|| panic!("workflow id: {created}"))
-            .to_owned();
-        let (status, started) = self.command(&workflow, "start").await;
-        assert_eq!(status, StatusCode::OK, "{started}");
-        workflow
+            .unwrap_or_else(|| panic!("task: {task}"));
+        let started = self
+            .post(
+                &format!("/api/tasks/{task_id}/commands"),
+                json!({
+                    "action": "start", "commandId": format!("start-{key}"), "expectedVersion": 0
+                }),
+            )
+            .await;
+        assert!(started.get("error").is_none(), "start: {started}");
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let task = self.get(&format!("/api/tasks/{task_id}")).await;
+                if let Some(id) = task["phases"][0]["workflowId"].as_str() {
+                    let (status, workflow) = self
+                        .call(reqwest::Method::GET, &format!("/api/workflows/{id}"), None)
+                        .await;
+                    if status.is_success() && workflow["state"] != "queued" {
+                        return id.to_owned();
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("Task Workflow to start")
     }
 
     /// Starts the blockers and waits until they hold every dispatcher slot.
@@ -233,6 +281,12 @@ fn assert_killed_blocker(blocker: &Value, reason: &str) {
 fn mock_config(home: &Path, kind: Provider, base_url: String) -> (AppConfig, CredentialsConfig) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
+    // The OpenAI mock implements chat completions, not the Responses API.
+    let model = if matches!(kind, Provider::OpenAI) {
+        "gpt-4o"
+    } else {
+        "gpt-6-astra"
+    };
     config.profiles = vec![ProviderProfile {
         id: "mock".to_owned(),
         name: "mock".to_owned(),
@@ -242,7 +296,7 @@ fn mock_config(home: &Path, kind: Provider, base_url: String) -> (AppConfig, Cre
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "mock".to_owned(),
-        model: MODEL.to_owned(),
+        model: model.to_owned(),
     });
     config.knowledge_graph.enabled = false;
     config.data_dir = home.to_path_buf();
@@ -293,7 +347,7 @@ async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only
     let app = support::build_test_app(home.path(), config, credentials).await;
     let api = Api::new(serve(app).await, SECRET);
     let db = open_db(home.path()).await;
-    let project = api.project().await;
+    let project = api.project(home.path()).await;
 
     let cron = api
         .post(
@@ -497,7 +551,7 @@ async fn kill_switch_stays_engaged_across_a_server_restart() {
     .expect("seed agent");
 
     let first = start_server(home.path(), port, SECRET).await;
-    let project = first.api.project().await;
+    let project = first.api.project(home.path()).await;
     let blocker = first.api.fill_slots(&project).await;
     let workflow = first
         .api

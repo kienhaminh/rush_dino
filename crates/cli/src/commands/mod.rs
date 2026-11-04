@@ -31,7 +31,7 @@ pub mod trial_cli;
 pub mod uninstall;
 pub mod upgrade;
 pub mod workflow;
-pub mod workflow_catalog;
+pub mod workflow_definitions;
 
 use colored::Colorize;
 use serde_json::Value;

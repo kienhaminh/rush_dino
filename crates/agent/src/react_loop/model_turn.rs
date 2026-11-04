@@ -102,13 +102,17 @@ impl ModelTurns<'_> {
     }
 }
 
-/// Text that arrives before a tool call is retracted from the live stream with
-/// `AssistantReset` and kept on the tool step, where the chat shows it.
 async fn stream_reply(
     provider: &Provider,
     request: ChatRequest,
     events: &mpsc::Sender<StreamingEvent>,
 ) -> Result<ChatResponse> {
+    let buffer_text = crate::tools::bash::current_tool_execution_context().is_some_and(|context| {
+        context.actor_id == "main"
+            && context.delegation_depth == 0
+            && context.turn == crate::caller::Turn::Main
+            && context.conversation_id.as_deref() == Some("desktop")
+    });
     let mut stream = crate::safety::guarded::stream_chat(provider, request).await?;
     let mut response = ChatResponse {
         content: String::new(),
@@ -139,11 +143,13 @@ async fn stream_reply(
                 .await;
         }
         if !chunk.delta.is_empty() && response.tool_calls.is_empty() {
-            emitted_text = true;
             response.content.push_str(&chunk.delta);
-            let _ = events
-                .send(StreamingEvent::ChatChunk(ChatChunk::text(chunk.delta)))
-                .await;
+            if !buffer_text {
+                emitted_text = true;
+                let _ = events
+                    .send(StreamingEvent::ChatChunk(ChatChunk::text(chunk.delta)))
+                    .await;
+            }
         }
         if chunk.done {
             response.usage = chunk.usage;
@@ -154,6 +160,16 @@ async fn stream_reply(
     }
     if !response.tool_calls.is_empty() {
         response.finish_reason = "tool_calls".to_owned();
+    } else if buffer_text && !response.content.is_empty() {
+        let _ = events
+            .send(StreamingEvent::ChatChunk(ChatChunk::text(
+                response.content.clone(),
+            )))
+            .await;
     }
     Ok(response)
 }
+
+#[cfg(test)]
+#[path = "model_turn_tests.rs"]
+mod tests;

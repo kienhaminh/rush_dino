@@ -21,7 +21,7 @@ const OVERRUN_SLACK_SECONDS: i64 = 120;
 /// Consecutive batches whose nodes failed before the phase stops for attention.
 const MAX_FAILED_BATCHES: i64 = 3;
 const NODE_ERROR_CHARS: usize = 400;
-const PLANNER: &str = r#"SCRIPT_WORKFLOW_PLANNER. You are the Project Manager. Return only JSON {"processId":string|null,"graph":<schemaVersion 4 WorkflowGraph>,"reason":string}. Select an available fixed workflow without modifying its graph, or create an adaptive script batch from the task, prior validated outputs, and validator feedback. When selection is adaptive never select fixed. A v4 graph has objective,criteria,maxConcurrency,nodes,edges,validator:{source,criteria}; each node has id,capability:"script",instructions,dependsOn,arguments,inputSchema,outputSchema,script:{source},validator:{source,criteria},timeoutSeconds,maxAttempts. Every node validator and the final validator need both source and criteria. edges is required: [{from,to,mappings:[{fromPointer,toPointer}]}] with JSON Pointers; every dependsOn entry needs one edge from that node (mappings may be []), and no edge may exist without its dependsOn entry. A script's input is its node arguments overlaid by its edge mappings, and must match inputSchema. Use typed object schemas; every properties entry is itself a schema with a type, such as {"type":"string"}, never a bare type name or {}. JavaScript source has input, rd.call(command,args), rd.emit and return JSON. Command arguments: files.read {workspaceId,path}; files.write {workspaceId,path,content,createOnly?}; agent.run {prompt,workspaceId|environmentId,cwd?,timeoutSecs?<=1800,agent?} runs RushDino's own agent on the prompt with the basic tools, writing only inside that workspace or environment, and returns data {agent,status,result,changedFiles}; agent optionally names a teammate such as ankylo (the default, for code) or triceratops (review) whose prompt it uses; exec.process {workspaceId,argv:[program,...args],cwd?,timeoutMs?,mode:"oneshot"} starts a process and answers status "accepted" with executionId on the result itself; execution.wait {executionId,cursor?,timeoutMs?<=30000} returns data {state,cursor,exit,output:{stdout,stderr}} at the next change, so loop passing back data.cursor until data.state is succeeded, failed, expired, cancelled or unknown. Every rd.call returns {status,data,error}; check status before reading data. Do plain file edits, such as documents, configuration or data, in the script itself with files.read and files.write; reserve agent.run for code changes and other work that needs an agent to read, edit and run checks. environment.create makes a runnable environment of the Project (worktree, branch, services, URL), agent.run takes its environmentId to build there, environment.probe checks its URL and environment.release stops it after handoff. workspaceId is an id from request.workspaces; cwd is a relative path inside that workspace, omitted for its root. Teammates are not commands; a script reaches one only through agent.run with its name. Scripts may return continuation:{graph:<v4>,reason:string}. Validators return {passed,summary,criteria:[{criterion,passed,evidence:[{nodeId,quote}]}]} matching every supplied criterion and quoting literal nonempty substrings of inputs.outputs[nodeId] (serialized JSON strings). Node validator receives {criteria,inputs:{outputs:{nodeId:serializedCandidate}},value,input}; workflow validator receives {criteria,inputs:{outputs}}. Prior batches are namespaced batch0_nodeId. All scripts must join required children. Do not weaken the final validator. For a new adaptive workflow provide a final validator for ALL Task criteria; it runs after each batch and may reject partial progress. Failed or unvalidated executionOutcomes may guide repairs but cannot prove completion. Respect project scope and bounded execution. The final validator, not the planner, decides completion."#;
+const PLANNER: &str = r#"SCRIPT_WORKFLOW_PLANNER. You are the Project Manager. Return only JSON {"processId":string|null,"graph":<schemaVersion 4 WorkflowGraph>,"reason":string}. Select an available fixed workflow without modifying its graph, or create an adaptive script batch from the task, prior validated outputs, and validator feedback. When selection is adaptive never select fixed. A v4 graph has objective,criteria,maxConcurrency,nodes,edges,validator:{source,criteria}; each node has id,capability:"script",instructions,dependsOn,arguments,inputSchema,outputSchema,script:{source},validator:{source,criteria},timeoutSeconds,maxAttempts. Every node validator and the final validator need both source and criteria. edges is required: [{from,to,mappings:[{fromPointer,toPointer}]}] with JSON Pointers; every dependsOn entry needs one edge from that node (mappings may be []), and no edge may exist without its dependsOn entry. A script's input is its node arguments overlaid by its edge mappings, and must match inputSchema. Use typed object schemas; every properties entry is itself a schema with a type, such as {"type":"string"}, never a bare type name or {}. JavaScript source has input, rd.call(command,args), rd.emit and return JSON. Command arguments: files.read {workspaceId,path}; files.write {workspaceId,path,content,createOnly?}; agent.run {prompt,workspaceId|environmentId,cwd?,timeoutSecs?<=1800,agent?,modelTier?} runs RushDino's own agent on the prompt with the basic tools, writing only inside that workspace or environment, and returns data {agent,status,result,changedFiles}; agent optionally names a teammate such as ankylo (the default, for code) or triceratops (review) whose prompt it uses; for each new agent.run set modelTier to fast by default, balanced for ordinary work needing more capability, or deep for complex reasoning and coding; the tier uses the Workflow provider, and omitting it keeps the Workflow pinned model; exec.process {workspaceId,argv:[program,...args],cwd?,timeoutMs?,mode:"oneshot"} starts a process and answers status "accepted" with executionId on the result itself; execution.wait {executionId,cursor?,timeoutMs?<=30000} returns data {state,cursor,exit,output:{stdout,stderr}} at the next change, so loop passing back data.cursor until data.state is succeeded, failed, expired, cancelled or unknown. Every rd.call returns {status,data,error}; check status before reading data. Do plain file edits, such as documents, configuration or data, in the script itself with files.read and files.write; reserve agent.run for code changes and other work that needs an agent to read, edit and run checks. environment.create makes a runnable environment of the Project (worktree, branch, services, URL), agent.run takes its environmentId to build there, environment.probe checks its URL and environment.release stops it after handoff. workspaceId is an id from request.workspaces; cwd is a relative path inside that workspace, omitted for its root. Teammates are not commands; a script reaches one only through agent.run with its name. Scripts may return continuation:{graph:<v4>,reason:string}. Validators return {passed,summary,criteria:[{criterion,passed,evidence:[{nodeId,quote}]}]} matching every supplied criterion and quoting literal nonempty substrings of inputs.outputs[nodeId] (serialized JSON strings). Node validator receives {criteria,inputs:{outputs:{nodeId:serializedCandidate}},value,input}; workflow validator receives {criteria,inputs:{outputs}}. Prior batches are namespaced batch0_nodeId. All scripts must join required children. Do not weaken the final validator. For a new adaptive workflow provide a final validator for ALL Task criteria; it runs after each batch and may reject partial progress. Failed or unvalidated executionOutcomes may guide repairs but cannot prove completion. Respect project scope and bounded execution. The final validator, not the planner, decides completion."#;
 
 const LEGACY_PROCESS_RETIRED: &str = "This phase uses a Workflow process without a fixed or adaptive mode, which only the retired legacy planner could run. Cancel the Task and start a new one.";
 const LEGACY_PLAN_RETIRED: &str = "This Task was planned by the retired legacy planner and cannot continue. Cancel the Task and start a new one.";
@@ -32,7 +32,7 @@ impl OrchestrationService {
         owner: &str,
         task: &Value,
         phase: &sqlx::sqlite::SqliteRow,
-    ) -> Result<bool> {
+    ) -> Result<()> {
         let phase_id: String = phase.get("phase_id");
         let snapshot = phase.get::<Option<String>, _>("process_snapshot_json");
         let mut process: Option<ProcessDefinition> = snapshot
@@ -92,7 +92,7 @@ impl OrchestrationService {
                         "Script node {node} is still running past its timeout. Review the batch Workflow and resume the Task once it settles."
                     )));
                 }
-                return Ok(true);
+                return Ok(());
             }
             match child["state"].as_str() {
                 Some("completed") => {
@@ -112,7 +112,7 @@ impl OrchestrationService {
                         sqlx::query("UPDATE task_phases SET state='completed',summary=?,reason=NULL,updated_at=? WHERE phase_id=?").bind(summary).bind(now).bind(&phase_id).execute(&mut *tx).await?;
                     }
                     tx.commit().await?;
-                    return Ok(true);
+                    return Ok(());
                 }
                 Some("failed") => {
                     // A script that never received an execution failed at
@@ -156,14 +156,14 @@ impl OrchestrationService {
                         )));
                     }
                 }
-                Some("executing" | "queued") => return Ok(true),
+                Some("executing" | "queued") => return Ok(()),
                 // A paused child holds the Task where it is until it resumes.
                 Some("waiting_for_input")
                     if child["reason"]
                         .as_str()
                         .is_some_and(super::workflow_store::graph::is_paused_reason) =>
                 {
-                    return Ok(true)
+                    return Ok(())
                 }
                 _ => {
                     return Err(AppError::Conflict(
@@ -228,7 +228,7 @@ impl OrchestrationService {
             };
             self.admit_script_batch(owner, task, &phase_id, ordinal + 1, policy, graph)
                 .await?;
-            return Ok(true);
+            return Ok(());
         }
         let graph = if let Some(policy) = &process {
             match &policy.graph {
@@ -257,7 +257,7 @@ impl OrchestrationService {
             graph,
         )
         .await?;
-        Ok(true)
+        Ok(())
     }
 
     async fn admit_script_batch(

@@ -19,13 +19,6 @@ export function useChat() {
     queryFn: ({ signal }) => settingsApi.config(signal),
     refetchInterval: 3000,
   });
-  const saveModelChoice = useMutation({
-    mutationFn: settingsApi.saveChatModelChoice,
-    onSuccess: async (saved) => {
-      await client.cancelQueries({ queryKey: settingsKeys.config });
-      client.setQueryData(settingsKeys.config, saved);
-    },
-  });
   const runs = useQuery({
     queryKey: chatKeys.runs,
     queryFn: ({ signal }) => chatApi.runs(signal),
@@ -46,7 +39,6 @@ export function useChat() {
     conversation,
     profiles,
     config,
-    saveModelChoice,
     runs,
     submit,
     abort,

@@ -4,7 +4,7 @@
 //! Writes `cron_killed_run.json` to `$CARGO_TARGET_TMPDIR`.
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
-    Arc,
+    Arc, Mutex,
 };
 
 use axum::{
@@ -28,6 +28,7 @@ const TARGET: &str = "cron target that fails until healed";
 struct Mock {
     target_calls: AtomicUsize,
     healed: AtomicBool,
+    target_models: Mutex<Vec<String>>,
 }
 
 async fn mock_completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>) -> Response {
@@ -40,6 +41,10 @@ async fn mock_completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>
         .unwrap_or_default();
     if last_user.contains(TARGET) {
         mock.target_calls.fetch_add(1, Ordering::Relaxed);
+        mock.target_models
+            .lock()
+            .unwrap()
+            .push(body["model"].as_str().unwrap_or_default().to_owned());
         if mock.healed.load(Ordering::Relaxed) {
             return text("cron done");
         }
@@ -54,7 +59,7 @@ async fn mock_completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>
 
 /// Engages the kill switch, then runs one cron job over HTTP. The run must be blocked before it
 /// allocates a conversation, calls the provider, or asks Jev to route a model; after release the
-/// same job runs and routes normally.
+/// same job runs on Main's default model without asking Jev.
 #[tokio::test]
 async fn a_killed_cron_run_is_blocked_before_conversation_provider_or_model_routing() {
     let home = tempfile::tempdir().expect("temp home");
@@ -89,7 +94,9 @@ async fn a_killed_cron_run_is_blocked_before_conversation_provider_or_model_rout
     });
     let provider = OwnedServer::start(
         Router::new()
-            .merge(crate::support::responses_mock::routes(post(mock_completions)))
+            .merge(crate::support::responses_mock::routes(post(
+                mock_completions,
+            )))
             .with_state(mock.clone()),
     )
     .await;
@@ -226,10 +233,11 @@ async fn a_killed_cron_run_is_blocked_before_conversation_provider_or_model_rout
 
     assert_eq!(
         routing.load(Ordering::Relaxed),
-        1,
-        "released cron routes its model"
+        0,
+        "released Main cron must not ask Jev to choose its model"
     );
     assert_eq!(mock.target_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(*mock.target_models.lock().unwrap(), ["gpt-6.1-terra"]);
     let runs = receipts["items"].as_array().expect("cron receipts");
     assert_eq!(runs.len(), 2, "{receipts}");
     assert_eq!(

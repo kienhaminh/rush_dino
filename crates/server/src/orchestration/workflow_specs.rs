@@ -152,37 +152,6 @@ async fn admit_with_project(
     }
 }
 
-/// The Verifier's criteria: the Workflow's own plus every bound Spec criterion
-/// kept in scope, read from the revision the Workflow was admitted against.
-pub(crate) async fn verifier_criteria(
-    tx: &mut Transaction<'_, Sqlite>,
-    work: &str,
-    graph: &WorkflowGraph,
-) -> Result<Vec<String>> {
-    let mut out = graph.criteria.clone();
-    for spec in &graph.specs {
-        let content: Option<String> = sqlx::query_scalar(
-            "SELECT r.content FROM spec_revisions r JOIN specs s ON s.id = r.spec_id \
-             JOIN work_project_context pw ON pw.project_id = s.project_id \
-             WHERE pw.work_id = ? AND s.slug = ? AND r.number = ?",
-        )
-        .bind(work)
-        .bind(&spec.slug)
-        .bind(i64::from(spec.revision))
-        .fetch_optional(&mut **tx)
-        .await?;
-        let content = content.ok_or_else(|| {
-            AppError::Conflict(format!("spec {} r{} is gone", spec.slug, spec.revision))
-        })?;
-        for (id, text) in format::criteria_text(&content) {
-            if !spec.out_of_scope.contains(&id) {
-                out.push(format!("Spec {} r{}: {text}", spec.slug, spec.revision));
-            }
-        }
-    }
-    Ok(out)
-}
-
 /// The `<slug>#AC-<n>` a Verifier criterion stands for, if it is a Spec's.
 pub(crate) fn criterion_key(criterion: &str) -> Option<String> {
     let rest = criterion.strip_prefix("Spec ")?;

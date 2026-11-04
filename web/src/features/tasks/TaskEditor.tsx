@@ -60,12 +60,14 @@ type SelectOption = { value: string; label: string; disabled?: boolean };
 
 export function TaskEditor({
   detail,
+  initialWorkflowId,
   projects,
   processes,
   onClose,
   onSaved,
 }: {
   detail?: TaskSummary;
+  initialWorkflowId?: string;
   projects: Project[];
   processes: ProcessDefinition[];
   onClose: () => void;
@@ -79,10 +81,10 @@ export function TaskEditor({
     detail?.projectId ?? projects.find((project) => project.path)?.id ?? "",
   );
   const [preferredProcessId, setPreferredProcessId] = useState(
-    detail?.preferredProcessId ?? "",
+    detail?.preferredProcessId ?? initialWorkflowId ?? "",
   );
   const [workflowSelection, setWorkflowSelection] = useState<WorkflowSelection>(
-    detail?.workflowSelection ?? "auto",
+    detail?.workflowSelection ?? (initialWorkflowId ? "pinned" : "auto"),
   );
   const [mode, setMode] = useState<"write" | "idea">("write");
   const [busy, setBusy] = useState<"draft" | "start" | null>(null);
@@ -92,7 +94,7 @@ export function TaskEditor({
   const criterionRefs = useRef<(HTMLInputElement | null)[]>([]);
   const availableProcesses = processes.filter(
     (process) =>
-      process.enabled && (!process.mode || process.reviewState === "approved"),
+      process.enabled && process.mode && process.reviewState === "approved",
   );
   const projectOptions: SelectOption[] = projects.map((project) => ({
     value: project.id,
@@ -191,7 +193,7 @@ export function TaskEditor({
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent className="flex! max-h-[min(720px,90dvh)] min-h-0 flex-col overflow-hidden sm:max-w-xl">
+      <DialogContent className="flex! h-[min(720px,90dvh)] min-h-0 flex-col overflow-hidden sm:max-w-xl">
         <DialogHeader className="shrink-0">
           <DialogTitle>{detail ? "Edit task draft" : "New task"}</DialogTitle>
           <DialogDescription>
@@ -454,15 +456,17 @@ export function TaskEditor({
                         </SelectContent>
                       </Select>
                       <p className="text-xs text-muted-foreground">
-                        {availableProcesses.length
-                          ? "Steps stay fixed for this run. The coordinator fills its inputs and asks you in Needs you if something changes the goal."
-                          : "No enabled, approved Workflow is available yet."}
+                        {initialWorkflowId && !selectedWorkflowId
+                          ? "The requested Workflow is no longer available. Select another Workflow."
+                          : availableProcesses.length
+                            ? "The coordinator uses the selected Workflow and asks you in Needs you if something changes the goal."
+                            : "No enabled, approved Workflow is available yet."}
                       </p>
                     </>
                   ) : (
                     <p className="text-xs text-muted-foreground">
-                      The coordinator plans each phase from the last result,
-                      reusing a Workflow when one fits or coordinating the team.
+                      The coordinator chooses a Workflow and plans its steps for
+                      this Task.
                     </p>
                   )}
                 </div>

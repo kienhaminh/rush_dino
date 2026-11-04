@@ -130,9 +130,7 @@ pub fn check_pinned_model(
     auth: &AuthMethod,
     model: &str,
 ) -> Result<(), String> {
-    if model.trim().is_empty() || model.contains(['\n', '\r']) {
-        return Err("a model name is one non-empty line".to_owned());
-    }
+    check_model_name(model)?;
     if matches!(
         kind,
         ProviderKind::Ollama | ProviderKind::OpenRouter | ProviderKind::Vercel
@@ -150,6 +148,13 @@ pub fn check_pinned_model(
             known.join(", ")
         ))
     }
+}
+
+pub(crate) fn check_model_name(model: &str) -> Result<(), String> {
+    if model.trim().is_empty() || model.contains(['\n', '\r']) {
+        return Err("a model name is one non-empty line".to_owned());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

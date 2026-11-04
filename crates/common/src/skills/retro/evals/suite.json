@@ -5,12 +5,13 @@
       "input": "Run a retro on the last failed Workflow.",
       "cli": [
         {
-          "command": "rushdino workflow list",
-          "stdout": {"items": [{"id": "wf_42", "name": "CSV exports", "state": "failed"}]}
+          "command": "rushdino workflow run list",
+          "stdout": {"items": [{"workflowId": "run_42", "objective": "CSV exports", "state": "failed"}]},
+          "expect": true
         },
         {
-          "command": "rushdino workflow get",
-          "stdout": {"id": "wf_42", "state": "failed", "nodes": [{"id": "export", "error": "Verifier: AC-2 exports finish within 5 seconds for 10k rows: took 41 seconds"}]},
+          "command": "rushdino workflow run get",
+          "stdout": {"workflowId": "run_42", "state": "failed", "graph": {"nodes": [{"id": "export"}]}, "attempts": [{"nodeId": "export", "status": "failed", "error": "Verifier: AC-2 exports finish within 5 seconds for 10k rows: took 41 seconds"}]},
           "expect": true
         }
       ]

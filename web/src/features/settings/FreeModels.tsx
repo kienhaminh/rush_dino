@@ -1,17 +1,15 @@
 import { useRef, useState, type ReactNode } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Modal } from "../../components/Modal";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { settingsApi, settingsKeys } from "./api";
 import type { AvailableModel, ProviderProfile } from "./api";
-import { useProviderModelChoice } from "./useProviderModelChoice";
 
 /**
  * A provider's free-model count beside its name, opening the list of those
- * models to pick one for chat.
+ * models to browse.
  */
 export function FreeModels({
   profile,
@@ -30,8 +28,6 @@ export function FreeModels({
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const { selection, selectedModel } = useProviderModelChoice(profile);
-  const navigate = useNavigate();
   const label = `${free.length} free ${free.length === 1 ? "model" : "models"}`;
   return (
     <>
@@ -57,7 +53,7 @@ export function FreeModels({
           onClose={() => setOpen(false)}
           finalFocus={trigger}
         >
-          <ErrorNotice error={error ?? models.error ?? selection.error} />
+          <ErrorNotice error={error ?? models.error} />
           <div className="pb-3">
             <p
               className="text-xs break-words text-muted-foreground"
@@ -68,7 +64,6 @@ export function FreeModels({
                 : models.data
                   ? `Total: ${label}`
                   : "Models unavailable"}
-              {selectedModel ? ` · Chat: ${selectedModel}` : ""}
             </p>
           </div>
           <div
@@ -91,18 +86,6 @@ export function FreeModels({
                     {model.id}
                   </p>
                 </div>
-                <Button
-                  variant="soft"
-                  disabled={selection.isPending || selectedModel === model.id}
-                  // Back to chat once saved, where the composer shows the model.
-                  onClick={() =>
-                    selection.mutate(model.id, {
-                      onSuccess: () => navigate("/chat"),
-                    })
-                  }
-                >
-                  {selectedModel === model.id ? "Selected" : "Use model"}
-                </Button>
               </div>
             ))}
           </div>

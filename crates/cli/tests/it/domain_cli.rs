@@ -80,6 +80,18 @@ fn run_as(home: &Path, args: &[String], stdin: Option<String>, token: Option<&st
 }
 
 #[tokio::test]
+async fn task_pause_is_rejected_by_cli() {
+    let home = tempfile::tempdir().expect("temp home");
+    let result = rushdino(home.path(), &["task", "command", "task-id", "pause"], None).await;
+    assert_eq!(result.code, 2, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("invalid value 'pause'"),
+        "{}",
+        result.stderr
+    );
+}
+
+#[tokio::test]
 async fn domain_commands_drive_projects_skills_config_and_runs() {
     let home = tempfile::tempdir().expect("temp home");
     let home = home.path();
@@ -324,14 +336,199 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
     let process_file = process_file.to_str().expect("utf-8 path");
     let process = call!(&["workflow", "create", "--file", process_file, "--json"]).json();
     let process_id = process["id"].as_str().expect("process id").to_owned();
-    call!(&["workflow", "update", &process_id, "--file", process_file]);
-    let processes = call!(&["workflow", "catalog", "--json"]).json();
+    assert_eq!(process["name"], "Review", "{process}");
+    let validator = json!({"source": "return {passed:true, summary:'ok', criteria:input.criteria.map(criterion => ({criterion, passed:true, evidence:[]}))};", "criteria": ["Review complete"]});
+    let graph = json!({
+        "schemaVersion": 4, "objective": "Review the report", "criteria": ["Review complete"],
+        "maxConcurrency": 1, "edges": [], "validator": validator,
+        "nodes": [{"id":"review", "capability":"script", "instructions":"Review the report",
+            "dependsOn":[], "inputs":[], "outputs":[], "timeoutSeconds":60, "maxAttempts":1,
+            "script":{"source":"return {text:'reviewed'};"}, "validator":validator,
+            "inputSchema":{"type":"object", "properties":{}, "required":[], "additionalProperties":false},
+            "outputSchema":{"type":"object", "properties":{"text":{"type":"string"}}, "required":["text"], "additionalProperties":false}}]
+    });
+    // A persisted historical run gives the CLI a stable ID to expose in both formats.
+    let pool = state.pool();
+    let owner: String = sqlx::query_scalar("SELECT operator_id FROM operator WHERE singleton=1")
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO works (work_id,owner_id,command_id,request,objective,criteria_json,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) VALUES ('cli-run',?,'cli-run-command','Review the report','Review the report','[]','{}','{}','2099-01-01T00:00:00Z','completed','completed',1,1,'cli-revision','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')")
+        .bind(&owner).execute(pool.as_ref()).await.unwrap();
+    let typed_graph = serde_json::from_value(graph.clone()).unwrap();
+    let digest = rushdino_common::orchestration::workflow_graph_digest(&typed_graph).unwrap();
+    sqlx::query("INSERT INTO workflow_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES ('cli-revision',?,'cli-run',1,?,?,'2026-01-01T00:00:00Z')")
+        .bind(&owner).bind(graph.to_string()).bind(digest).execute(pool.as_ref()).await.unwrap();
+    let runs = call!(&["workflow", "run", "list", "--json"]).json();
+    assert!(
+        runs["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|run| run["workflowId"] == "cli-run"
+                && run["objective"] == "Review the report"
+                && run["state"] == "completed"),
+        "{runs}"
+    );
+    let runs_text = call!(&["workflow", "run", "list"]);
+    assert!(runs_text.stdout.contains("cli-run"), "{}", runs_text.stdout);
+    assert!(
+        runs_text.stdout.contains("Review the report"),
+        "{}",
+        runs_text.stdout
+    );
+    assert!(
+        runs_text.stdout.contains("completed"),
+        "{}",
+        runs_text.stdout
+    );
+
+    let scheduled_process_file = home.join("scheduled-process.json");
+    std::fs::write(&scheduled_process_file, json!({
+        "name":"Scheduled review", "purpose":"Review the report", "instructions":"Review the report",
+        "completionCriteria":["Review complete"], "enabled":true, "maxNodes":4,
+        "mode":"fixed", "validator":validator, "graph":graph
+    }).to_string()).expect("scheduled workflow file");
+    let scheduled_process = call!(&[
+        "workflow",
+        "create",
+        "--file",
+        scheduled_process_file.to_str().unwrap(),
+        "--json"
+    ])
+    .json();
+    let scheduled_process_id = scheduled_process["id"]
+        .as_str()
+        .expect("scheduled workflow id");
+    let path = format!("/api/processes/{scheduled_process_id}/approve");
+    let body = serde_json::to_vec(&json!({"expectedVersion":1})).unwrap();
+    let now = rushdino_common::time::unix_secs();
+    let nonce = "domain-cli-approve-workflow";
+    let signature = rushdino_security::auth_hmac::compute_hmac(
+        SECRET.as_bytes(),
+        &rushdino_security::auth_hmac::canonical_message(now, nonce, "POST", &path, &body),
+    );
+    let response = reqwest::Client::new()
+        .post(format!("{base}{path}"))
+        .header(
+            reqwest::header::AUTHORIZATION,
+            format!("HMAC-SHA256 {now}.{nonce}.{signature}"),
+        )
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .send()
+        .await
+        .expect("approve workflow");
+    let status = response.status();
+    let approved: Value = response.json().await.expect("approval JSON");
+    assert!(status.is_success(), "{status}: {approved}");
+    assert_eq!(approved["reviewState"], "approved", "{approved}");
+    let scheduled = call!(&[
+        "cron",
+        "create",
+        "--schedule",
+        "0 10 * * 1",
+        "--prompt",
+        "Review the report",
+        "--workflow",
+        scheduled_process_id,
+        "--project",
+        &runs_id,
+        "--title",
+        "Weekly review",
+        "--criterion",
+        "Find errors",
+        "--criterion",
+        "Summarize changes",
+        "--json",
+    ])
+    .json();
+    let scheduled_id = scheduled["id"].as_str().expect("cron id");
+    let persisted = call!(&["cron", "get", scheduled_id, "--json"]).json();
+    assert_eq!(
+        persisted["job"]["schedule"],
+        json!({"kind": "cron", "expr": "0 10 * * 1"})
+    );
+    assert_eq!(
+        persisted["job"]["target"],
+        json!({
+            "kind": "task", "project_id": runs_id, "title": "Weekly review",
+            "request": "Review the report", "criteria": ["Find errors", "Summarize changes"],
+            "workflow_id": scheduled_process_id,
+        })
+    );
+    for args in [
+        vec![
+            "cron",
+            "create",
+            "--schedule",
+            "0 10 * * 1",
+            "--prompt",
+            "Review",
+            "--workflow",
+            &process_id,
+            "--criterion",
+            "Done",
+        ],
+        vec![
+            "cron",
+            "create",
+            "--schedule",
+            "0 10 * * 1",
+            "--prompt",
+            "Review",
+            "--workflow",
+            &process_id,
+            "--project",
+            &runs_id,
+        ],
+    ] {
+        let rejected = rushdino(home, &args, None).await;
+        transcript.push(rejected.record(&args));
+        assert_eq!(rejected.code, 2, "{} {}", rejected.stdout, rejected.stderr);
+        assert!(rejected.stderr.contains("required"), "{}", rejected.stderr);
+    }
+    let mut revised: Value =
+        serde_json::from_str(&std::fs::read_to_string(process_file).unwrap()).unwrap();
+    revised["name"] = json!("Revised review");
+    std::fs::write(process_file, revised.to_string()).expect("revised process file");
+    let updated = call!(&[
+        "workflow",
+        "update",
+        &process_id,
+        "--file",
+        process_file,
+        "--json"
+    ])
+    .json();
+    assert_eq!(updated["name"], "Revised review", "{updated}");
+    assert_eq!(updated["version"], 2, "{updated}");
+    let processes = call!(&["workflow", "list", "--json"]).json();
     assert!(
         processes["items"].as_array().is_some_and(|items| items
             .iter()
-            .any(|p| p["id"] == process_id.as_str() && p["version"] == 2)),
+            .any(|p| p["id"] == process_id.as_str()
+                && p["name"] == "Revised review"
+                && p["version"] == 2)),
         "{processes}"
     );
+
+    let detail = call!(&["workflow", "get", &process_id, "--json"]).json();
+    assert_eq!(detail["id"], process_id, "{detail}");
+    assert_eq!(detail["name"], "Revised review", "{detail}");
+    assert_eq!(detail["version"], 2, "{detail}");
+
+    for removed in ["reusable", "catalog"] {
+        let args = ["workflow", removed, "--json"];
+        let rejected = rushdino(home, &args, None).await;
+        transcript.push(rejected.record(&args));
+        assert_eq!(rejected.code, 2, "{} {}", rejected.stdout, rejected.stderr);
+        assert!(
+            rejected.stderr.contains("unrecognized subcommand"),
+            "{}",
+            rejected.stderr
+        );
+    }
 
     let specs = call!(&["project", "spec", "list", "--project", &runs_id, "--json"]).json();
     assert!(specs["items"].is_array(), "{specs}");

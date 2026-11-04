@@ -47,21 +47,6 @@ impl WorkflowStore {
             .map(|(_, workflow, _)| workflow)
             .collect())
     }
-
-    /// Closes an attempt the kill switch aborted; the Workflow state is unchanged.
-    pub(crate) async fn graph_killed(&self, launch: &GraphLaunch) -> Result<(), StoreError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        close_killed_tx(
-            &mut tx,
-            &launch.owner,
-            &launch.workflow_id,
-            &launch.attempt_id,
-            &launch.node.id,
-        )
-        .await?;
-        tx.commit().await?;
-        Ok(())
-    }
 }
 
 pub(super) async fn close_killed_tx(

@@ -151,7 +151,7 @@ fn fixture_config(home: &Path, llm_base: &str) -> (AppConfig, CredentialsConfig)
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "task-process-mock".to_owned(),
-        model: "gpt-6-astra".to_owned(),
+        model: "gpt-4.1".to_owned(),
     });
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
@@ -342,6 +342,164 @@ async fn process_without_a_mode_is_refused_at_create() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn legacy_process_can_be_converted_and_started_without_losing_history() {
+    let home = tempfile::tempdir().expect("temporary runtime home");
+    let harness = Harness::start_with_scripts(home.path()).await;
+    let mut evidence = Evidence::new(
+        "task_processes_legacy_conversion",
+        "task_processes::legacy_process_can_be_converted_and_started_without_losing_history",
+    );
+    let pool = harness.state.pool();
+    let owner: String = sqlx::query_scalar("SELECT operator_id FROM operator WHERE singleton = 1")
+        .fetch_one(pool.as_ref())
+        .await
+        .expect("operator ID");
+    let timestamp = "2026-01-01T00:00:00Z";
+    let legacy = json!({
+        "id": "legacy-guided", "version": 1,
+        "name": "Legacy research", "purpose": "Investigate the original question.",
+        "instructions": "Keep the user's detailed guidance.",
+        "completionCriteria": ["Document the findings.", "Cite the evidence."],
+        "enabled": true, "maxNodes": 4,
+        "createdAt": timestamp, "updatedAt": timestamp
+    });
+    let legacy_json = legacy.to_string();
+    sqlx::query("INSERT INTO process_definitions(owner_id,id,version,created_at,updated_at) VALUES(?,?,1,?,?)")
+        .bind(&owner).bind("legacy-guided").bind(timestamp).bind(timestamp)
+        .execute(pool.as_ref()).await.expect("seed legacy process");
+    sqlx::query("INSERT INTO process_revisions(owner_id,process_id,version,definition_json,created_at) VALUES(?,?,1,?,?)")
+        .bind(&owner).bind("legacy-guided").bind(&legacy_json).bind(timestamp)
+        .execute(pool.as_ref()).await.expect("seed legacy revision");
+
+    let listed = harness.api.get("/api/processes").await;
+    let original = &listed["items"][0];
+    for field in [
+        "id",
+        "name",
+        "purpose",
+        "instructions",
+        "completionCriteria",
+        "createdAt",
+    ] {
+        assert_eq!(original[field], legacy[field], "legacy {field}: {listed}");
+    }
+    assert!(original.get("mode").is_none(), "{listed}");
+    let validator = json!({
+        "source": "return {passed: false, summary: 'Pending evidence', criteria: input.criteria.map(criterion => ({criterion, passed: false, evidence: []}))};",
+        "criteria": legacy["completionCriteria"]
+    });
+    let (status, draft) = harness.api.call(
+        reqwest::Method::PUT,
+        "/api/processes/legacy-guided",
+        Some(json!({
+            "expectedVersion": 1, "name": original["name"], "purpose": original["purpose"],
+            "instructions": original["instructions"], "completionCriteria": original["completionCriteria"],
+            "enabled": original["enabled"], "maxNodes": original["maxNodes"],
+            "mode": "adaptive", "validator": validator
+        })),
+    ).await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{draft}");
+    for field in [
+        "id",
+        "name",
+        "purpose",
+        "instructions",
+        "completionCriteria",
+        "createdAt",
+    ] {
+        assert_eq!(draft[field], legacy[field], "converted {field}: {draft}");
+    }
+    assert_eq!(draft["version"], 2);
+    assert_eq!(draft["mode"], "adaptive");
+    assert_eq!(draft["reviewState"], "draft");
+    assert_eq!(draft["validator"], validator);
+    let revisions: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT version,definition_json FROM process_revisions WHERE owner_id=? AND process_id=? ORDER BY version",
+    ).bind(&owner).bind("legacy-guided").fetch_all(pool.as_ref()).await.expect("process history");
+    assert_eq!(revisions.len(), 2);
+    assert_eq!(revisions[0], (1, legacy_json));
+    assert_eq!(revisions[1].0, 2);
+
+    let project_id = harness
+        .project(home.path(), "Converted process Project")
+        .await;
+    let task = harness
+        .api
+        .post(
+            "/api/tasks",
+            json!({
+                "commandId": "legacy-conversion-create", "expectedVersion": 0,
+                "title": "Run converted process", "request": "Investigate the original question.",
+                "criteria": ["Document the findings."], "projectId": project_id,
+                "workflowSelection": "pinned", "preferredProcessId": "legacy-guided"
+            }),
+        )
+        .await;
+    let task_id = task["id"].as_str().expect("Task ID");
+    let commands = format!("/api/tasks/{task_id}/commands");
+    let (status, refused) = harness
+        .api
+        .call(
+            reqwest::Method::POST,
+            &commands,
+            Some(json!({
+                "commandId": "legacy-draft-start", "expectedVersion": 0, "action": "start"
+            })),
+        )
+        .await;
+    assert!(!status.is_success(), "draft must not start: {refused}");
+    let approved = harness
+        .api
+        .post(
+            "/api/processes/legacy-guided/approve",
+            json!({"expectedVersion": 2}),
+        )
+        .await;
+    assert_eq!(approved["reviewState"], "approved", "{approved}");
+    assert_eq!(approved["version"], 2);
+    let (status, started) = harness
+        .api
+        .call(
+            reqwest::Method::POST,
+            &commands,
+            Some(json!({
+                "commandId": "legacy-approved-start", "expectedVersion": 0, "action": "start"
+            })),
+        )
+        .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{started}");
+    {
+        let planner = tokio::time::timeout(
+            Duration::from_secs(15),
+            harness.mock.planner_started.acquire(),
+        )
+        .await;
+        if let Ok(permit) = planner {
+            permit.expect("planner semaphore").forget();
+        } else {
+            let current = harness.api.get(&format!("/api/tasks/{task_id}")).await;
+            panic!("converted process did not reach planner: {current}");
+        }
+    }
+    let running = harness.api.get(&format!("/api/tasks/{task_id}")).await;
+    assert_eq!(
+        running["phases"][0]["process"]["id"], "legacy-guided",
+        "{running}"
+    );
+    assert_eq!(running["phases"][0]["process"]["version"], 2, "{running}");
+    assert_eq!(
+        running["phases"][0]["process"]["reviewState"], "approved",
+        "{running}"
+    );
+    evidence.record(
+        "legacy_conversion",
+        json!({"original": original, "draft": draft, "approved": approved, "task": running}),
+    );
+    evidence.snapshot(pool.as_ref()).await;
+    harness.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn project_deletion_requires_terminal_tasks_and_keeps_task_history() {
     let home = tempfile::tempdir().expect("temporary runtime home");
     let harness = Harness::start_with_scripts(home.path()).await;
@@ -372,16 +530,19 @@ async fn project_deletion_requires_terminal_tasks_and_keeps_task_history() {
             json!({"commandId":"delete-task-start","expectedVersion":0,"action":"start"}),
         )
         .await;
-    tokio::time::timeout(
-        Duration::from_secs(15),
-        harness.mock.planner_started.acquire(),
-    )
-    .await
-    .unwrap_or_else(|_| {
-        panic!("the script planner was never called");
-    })
-    .expect("planner reached provider")
-    .forget();
+    {
+        let planner = tokio::time::timeout(
+            Duration::from_secs(15),
+            harness.mock.planner_started.acquire(),
+        )
+        .await;
+        if let Ok(permit) = planner {
+            permit.expect("planner reached provider").forget();
+        } else {
+            let current = harness.api.get(&format!("/api/tasks/{task_id}")).await;
+            panic!("the script planner was never called: {current}");
+        }
+    }
 
     let (active_status, active_delete) = harness
         .api

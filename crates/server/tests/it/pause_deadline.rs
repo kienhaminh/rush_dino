@@ -34,30 +34,92 @@ struct Harness {
 
 async fn start(home: &Path) -> Harness {
     let h = ToolHarness::start(home, enable_scripts).await;
-    let (project, _) = h.create_project("Deadlines").await;
+    let workspace = home.join("project-workspace");
+    std::fs::create_dir_all(&workspace).expect("project workspace");
+    let project = h
+        .api
+        .post(
+            "/api/projects",
+            json!({"name": "Deadlines", "path": workspace}),
+        )
+        .await;
+    let project = project["id"].as_str().expect("project id").to_owned();
     Harness { h, project }
 }
 
 impl Harness {
-    async fn create(&self, graph: Value) -> String {
-        let created = self
+    /// Starts an approved fixed Workflow through its Task.
+    async fn start_new_workflow(&self, graph: Value) -> String {
+        let key = uuid::Uuid::new_v4().simple().to_string();
+        let criteria = graph["criteria"].clone();
+        let process = self.h.api.post("/api/processes", json!({
+            "expectedVersion": 0, "name": format!("Deadline {key}"),
+            "purpose": "Exercise deadline lifecycle", "instructions": "Run the approved graph",
+            "completionCriteria": criteria, "enabled": true, "maxNodes": 4,
+            "mode": "fixed", "validator": graph["validator"], "graph": graph
+        })).await;
+        let process_id = process["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("process: {process}"));
+        let approved = self
             .h
             .api
             .post(
-                "/api/workflows",
-                json!({"commandId": format!("create-{}", uuid::Uuid::new_v4()), "expectedVersion": 0, "projectId": self.project, "graph": graph}),
+                &format!("/api/processes/{process_id}/approve"),
+                json!({"expectedVersion": 1}),
             )
             .await;
-        created["workflowId"]
+        assert_eq!(approved["reviewState"], "approved", "{approved}");
+        let task = self
+            .h
+            .api
+            .post(
+                "/api/tasks",
+                json!({
+                    "commandId": format!("create-{key}"), "expectedVersion": 0,
+                    "title": "Exercise deadline lifecycle", "request": "Run the approved graph",
+                    "criteria": criteria, "projectId": self.project, "workflowSelection": "pinned",
+                    "preferredProcessId": process_id
+                }),
+            )
+            .await;
+        let task_id = task["id"]
             .as_str()
-            .unwrap_or_else(|| panic!("workflow id: {created}"))
-            .to_owned()
+            .unwrap_or_else(|| panic!("task: {task}"));
+        let started = self
+            .h
+            .api
+            .post(
+                &format!("/api/tasks/{task_id}/commands"),
+                json!({
+                    "action": "start", "commandId": format!("start-{key}"), "expectedVersion": 0
+                }),
+            )
+            .await;
+        assert!(started.get("error").is_none(), "start: {started}");
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let task = self.h.api.get(&format!("/api/tasks/{task_id}")).await;
+                if let Some(id) = task["phases"][0]["workflowId"].as_str() {
+                    let (status, workflow) = self
+                        .h
+                        .api
+                        .call(reqwest::Method::GET, &format!("/api/workflows/{id}"), None)
+                        .await;
+                    if status.is_success() && workflow["state"] != "queued" {
+                        return id.to_owned();
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("Task Workflow to start")
     }
 
     /// Starts the blockers and waits until they hold every dispatcher slot.
     async fn fill_slots(&self) -> String {
-        let blocker = self.create(slot_blocker_graph()).await;
-        self.command(&blocker, "start").await;
+        let blocker = self.start_new_workflow(slot_blocker_graph()).await;
         wait_until("the blockers to hold every slot", || async {
             let detail = self.workflow(&blocker).await;
             let running = detail["attempts"].as_array().map_or(0, |attempts| {
@@ -76,16 +138,35 @@ impl Harness {
         self.h.api.get(&format!("/api/workflows/{workflow}")).await
     }
 
-    async fn command(&self, workflow: &str, action: &str) -> Value {
-        let version = self.workflow(workflow).await["workflowVersion"].clone();
-        self.h
-            .api
-            .send(
-                reqwest::Method::POST,
-                &format!("/api/workflows/{workflow}/commands"),
-                json!({"action": action, "commandId": format!("{action}-{workflow}-{version}"), "expectedVersion": version}),
-            )
+    /// A draft retained from before standalone creation was removed. Copy the
+    /// admission and graph of a real Task Workflow, but leave it unowned by a Task.
+    async fn historical_draft(&self, source: &str) -> String {
+        let work = uuid::Uuid::new_v4().to_string();
+        let revision = uuid::Uuid::new_v4().to_string();
+        let mut tx = self
+            .h
+            .state
+            .pool()
+            .begin()
             .await
+            .expect("begin history fixture");
+        let inserted = sqlx::query("INSERT INTO works (work_id,owner_id,command_id,request,objective,criteria_json,conversation_id,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) SELECT ?,owner_id,?,request,objective,criteria_json,conversation_id,admission_json,budget_limits_json,deadline_at,'queued','draft',1,1,?,created_at,updated_at FROM works WHERE work_id=?")
+            .bind(&work).bind(format!("historical-{work}")).bind(&revision).bind(source)
+            .execute(&mut *tx).await.expect("seed historical workflow");
+        assert_eq!(inserted.rows_affected(), 1);
+        let inserted = sqlx::query("INSERT INTO workflow_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) SELECT ?,owner_id,?,1,graph_json,graph_digest,created_at FROM workflow_revisions WHERE work_id=? AND ordinal=1")
+            .bind(&revision).bind(&work).bind(source).execute(&mut *tx).await.expect("seed historical revision");
+        assert_eq!(inserted.rows_affected(), 1);
+        sqlx::query("INSERT INTO work_project_context (work_id,project_id,agent_id) SELECT ?,project_id,agent_id FROM work_project_context WHERE work_id=?")
+            .bind(&work).bind(source).execute(&mut *tx).await.expect("seed historical project");
+        sqlx::query("INSERT INTO work_events (owner_id,work_id,cursor,event_type,payload_json,created_at) SELECT owner_id,?,1,'workflow_created',?,created_at FROM works WHERE work_id=?")
+            .bind(&work).bind(json!({"revisionId": revision, "state": "queued", "reason": "draft"}).to_string()).bind(&work)
+            .execute(&mut *tx).await.expect("seed historical event");
+        tx.commit().await.expect("commit history fixture");
+        let detail = self.workflow(&work).await;
+        assert_eq!(detail["state"], "queued", "{detail}");
+        assert_eq!(detail["reason"], "draft", "{detail}");
+        work
     }
 
     async fn wait(&self, workflow: &str, what: &str, done: impl Fn(&Value) -> bool) -> Value {
@@ -164,10 +245,9 @@ async fn kill_switch_paused_plan_keeps_its_wall_time_until_release() {
     let home = tempfile::tempdir().expect("temp home");
     let h = start(home.path()).await;
 
-    let control = h.create(workflow_graph()).await;
-    let workflow = h.create(workflow_graph()).await;
     let blocker = h.fill_slots().await;
-    h.command(&workflow, "start").await;
+    let workflow = h.start_new_workflow(workflow_graph()).await;
+    let control = h.historical_draft(&workflow).await;
     let queued = h.workflow(&workflow).await;
     assert_eq!(queued["state"], "executing", "{queued}");
     assert_eq!(queued["attempts"], json!([]), "{queued}");

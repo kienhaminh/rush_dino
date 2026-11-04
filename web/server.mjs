@@ -106,6 +106,16 @@ export async function startGateway({
     });
   });
 
+  server.on("upgrade", (request, socket, head) => {
+    proxyUpgrade(request, socket, head, {
+      server,
+      serverUrl,
+      secret,
+      developmentOrigins,
+      sessionKey,
+    });
+  });
+
   await new Promise((resolveListen, rejectListen) => {
     const onError = (error) => {
       server.off("listening", onListening);
@@ -213,6 +223,78 @@ async function handleRequest(request, response, context) {
     return sendText(response, 405, "Method Not Allowed");
   }
   return serveAsset(request, response, pathname, context.assetsRoot);
+}
+
+function proxyUpgrade(request, socket, head, context) {
+  const reject = (status, message) => {
+    if (!socket.destroyed) {
+      socket.end(
+        `HTTP/1.1 ${status} ${message}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+      );
+    }
+  };
+  socket.on("error", () => socket.destroy());
+  const target = request.url;
+  if (!isSafeRequestTarget(target)) return reject(400, "Bad Request");
+  const { pathname } = splitTarget(target);
+  const port = context.server.address().port;
+  const origin = validateBrowserRequest(
+    request,
+    port,
+    context.developmentOrigins,
+    pathname,
+  );
+  if (!origin.ok) return reject(origin.status, origin.message);
+  if (pathname !== "/api/ws/dictation") return reject(404, "Not Found");
+  if (request.method !== "GET") return reject(405, "Method Not Allowed");
+  if (request.headers.upgrade?.toLowerCase() !== "websocket")
+    return reject(400, "Bad Request");
+  if (
+    request.headers[CALLER_TOKEN_HEADER] !== undefined ||
+    !hasSession(request, context)
+  )
+    return reject(401, "Unauthorized");
+
+  const headers = forwardedRequestHeaders(request.headers);
+  headers.connection = "Upgrade";
+  headers.upgrade = "websocket";
+  headers.authorization = createAuthorizationHeader(
+    context.secret,
+    "GET",
+    pathname,
+    Buffer.alloc(0),
+  );
+  const upstream = httpRequest(new URL(target, context.serverUrl), {
+    method: "GET",
+    headers,
+  });
+  let upstreamSocket;
+  const closeUpstream = () => {
+    upstream.destroy();
+    upstreamSocket?.destroy();
+  };
+  socket.once("end", closeUpstream);
+  socket.once("close", closeUpstream);
+  upstream.once("upgrade", (response, peer, upstreamHead) => {
+    upstreamSocket = peer;
+    peer.on("error", () => peer.destroy());
+    peer.once("close", () => socket.destroy());
+    if (socket.destroyed) return peer.destroy();
+    let handshake = `HTTP/1.1 ${response.statusCode} ${response.statusMessage}\r\n`;
+    for (let i = 0; i < response.rawHeaders.length; i += 2)
+      handshake += `${response.rawHeaders[i]}: ${response.rawHeaders[i + 1]}\r\n`;
+    socket.write(`${handshake}\r\n`);
+    if (upstreamHead.length) socket.write(upstreamHead);
+    if (head.length) peer.write(head);
+    socket.pipe(peer);
+    peer.pipe(socket);
+  });
+  upstream.once("response", (response) => {
+    response.resume();
+    reject(response.statusCode ?? 502, response.statusMessage ?? "Bad Gateway");
+  });
+  upstream.once("error", () => reject(502, "Bad Gateway"));
+  upstream.end();
 }
 
 function cookieName(context) {

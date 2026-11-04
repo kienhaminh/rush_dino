@@ -247,25 +247,86 @@ pub async fn refresh_runtime_from_disk(
     Ok(())
 }
 
-pub async fn resolve_first_provider(
+const DEFAULT_MAIN_MODEL: &str = "gpt-6.1-terra";
+
+pub(crate) async fn resolve_default_provider(
     config: &AppConfig,
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
 ) -> Result<ResolvedRuntimeProvider> {
-    let mut first_error = None;
-    for profile in &config.profiles {
-        match resolve_profile_provider(config, credentials, credentials_path, &profile.id).await {
-            Ok(resolved) => return Ok(resolved),
-            Err(err) => first_error = first_error.or(Some(err)),
+    let saved_profile = config
+        .chat_model_choice
+        .as_ref()
+        .map(|choice| choice.profile_id.as_str());
+    if let Some(profile) = config.profiles.iter().find(|profile| {
+        Some(profile.id.as_str()) == saved_profile
+            && profile.provider_kind == Provider::OpenAI
+            && !rushdino_providers::is_official_openai_base_url(profile.base_url.as_deref())
+    }) {
+        if profile.auth_method != AuthMethod::ApiKey {
+            return Err(AppError::Provider(format!(
+                "Custom OpenAI provider '{}' requires API-key authentication for the default model",
+                profile.name
+            )));
+        }
+        let provider_config = provider_config_from_profile(
+            config,
+            credentials,
+            credentials_path,
+            profile,
+            DEFAULT_MAIN_MODEL,
+        )
+        .await?;
+        return Ok(ResolvedRuntimeProvider {
+            profile_id: profile.id.clone(),
+            provider_kind: Provider::OpenAI,
+            provider_config,
+        });
+    }
+    let profiles = config
+        .profiles
+        .iter()
+        .filter(|profile| Some(profile.id.as_str()) == saved_profile)
+        .chain(
+            config
+                .profiles
+                .iter()
+                .filter(|profile| Some(profile.id.as_str()) != saved_profile),
+        );
+    for profile in profiles {
+        if profile.provider_kind != Provider::OpenAI
+            || !rushdino_providers::is_official_openai_base_url(profile.base_url.as_deref())
+        {
+            continue;
+        }
+        match provider_config_from_profile(
+            config,
+            credentials,
+            credentials_path,
+            profile,
+            DEFAULT_MAIN_MODEL,
+        )
+        .await
+        {
+            Ok(provider_config) => {
+                return Ok(ResolvedRuntimeProvider {
+                    profile_id: profile.id.clone(),
+                    provider_kind: Provider::OpenAI,
+                    provider_config,
+                })
+            }
+            Err(error) => {
+                tracing::info!(profile_id = %profile.id, %error, "OpenAI profile unavailable; trying the next")
+            }
         }
     }
-    if let Some(resolved) = try_resolve_openai(config, credentials, credentials_path).await? {
+    if let Some(mut resolved) = try_resolve_openai(config, credentials, credentials_path).await? {
+        set_model(&mut resolved.provider_config, DEFAULT_MAIN_MODEL);
         return Ok(resolved);
     }
-    if let Some(resolved) = try_resolve_anthropic(config, credentials, credentials_path).await? {
-        return Ok(resolved);
-    }
-    Err(first_error.unwrap_or_else(|| AppError::Provider("Connect a provider to start".to_owned())))
+    Err(AppError::Provider(
+        "Connect an OpenAI provider to use the default model".to_owned(),
+    ))
 }
 
 pub async fn resolve_selected_provider(

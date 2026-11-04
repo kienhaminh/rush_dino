@@ -10,8 +10,8 @@ allowed-tools: bash read write
 # Task processing and Workflow orchestration
 
 A Task owns the user's request, Project, completion criteria and durable progress.
-A Workflow is a script process Main runs for a Project. Choose `fixed` for an approved,
-reusable graph or `adaptive` for discovery that extends batches in the same phase.
+A Workflow is a definition selected for a Task. Choose `fixed` for an approved
+graph or `adaptive` for discovery that extends batches in the same phase.
 Each node runs JavaScript and must pass its validator. The whole Workflow's
 validator must also pass all Workflow and Task criteria before completion.
 
@@ -21,7 +21,7 @@ Everything here runs through the `rushdino` CLI in `bash`; add `--json` and read
 
 1. Resolve the existing Project with `rushdino project list --json`. Preserve the request
    and observable completion criteria.
-2. List the Workflow catalog with `rushdino workflow catalog --json`. To create or revise a
+2. List Workflow definitions with `rushdino workflow list --json`. To create or revise a
    definition, write it as JSON (name, purpose, mode, instructions, completionCriteria,
    enabled, maxNodes, validator and, for fixed, a schemaVersion 4 script graph) and run
    `rushdino workflow create --file <path>` or `rushdino workflow update <id> --file <path>`.
@@ -32,10 +32,13 @@ Everything here runs through the `rushdino` CLI in `bash`; add `--json` and read
    `--process <id>` when pinned: `auto` lets Main choose the process and `adaptive`
    excludes fixed processes. Start it with `rushdino task command <taskId> start`.
 4. Scripts use `input`, `rd.call(command, arguments)`, `rd.emit` and `return` JSON.
-   `agent.run {prompt, workspaceId | environmentId, cwd?, timeoutSecs?, agent?}`
+   `agent.run {prompt, workspaceId | environmentId, cwd?, timeoutSecs?, agent?, modelTier?}`
    hands one task to RushDino's own agent, which reads, edits and runs checks
    with the basic tools and writes only inside that folder; `agent` names a
-   teammate whose prompt it uses (Ankylo, the coder, by default). `exec.process`
+   teammate whose prompt it uses (Ankylo, the coder, by default). Select `modelTier`
+   per task: use `fast` by default, `balanced` for ordinary work needing more
+   capability, and `deep` for complex reasoning or coding. The tier resolves on the Workflow provider;
+   omitting it retains the Workflow's pinned model. `exec.process`
    executes programs in the bound Project. `environment.create` makes a runnable
    environment of the Project (a worktree and branch running the services of its
    `.rushdino/environment.toml`, with its own database copy when it declares
@@ -54,7 +57,7 @@ Everything here runs through the `rushdino` CLI in `bash`; add `--json` and read
    batches as `batch0_nodeId` and current outputs by node ID. The approved final
    validator remains authoritative when adaptive batches change.
 6. Inspect `rushdino task get <id> --json` (phases and batches) and
-   `rushdino workflow get <workflowId> --json` (execution audits). A failed
+   `rushdino workflow run get <workflowId> --json` (execution audits). A failed
    fixed workflow requires review and explicit child retry or a new definition;
    adaptive failures can guide another batch. Unknown effects require operator
    reconciliation before resume. Report completion only from the persisted
@@ -62,9 +65,8 @@ Everything here runs through the `rushdino` CLI in `bash`; add `--json` and read
 
 ## Execution graphs
 
-`rushdino workflow` inspects and recovers individual schemaVersion 4 script graphs. New
-work, including a Workflow the user asks to create and run, is a process plus a Task
-(steps 2 and 3 above). Graph schema versions
+Workflow definitions are selected when creating Tasks; `workflow get` addresses a definition; `workflow run`
+commands address execution runs. Graph schema versions
 2 and 3 (`agent`, `function` and `agent_session` nodes) are retired and refused
 with `graph_schema_retired`; do not author them.
 
@@ -78,9 +80,9 @@ with `graph_schema_retired`; do not author them.
 
 ## Name the workflow
 
-`graph.objective` is also the Workflow's displayed name. Use a short action and its object in the user's language: aim for 3–8 words and at most 60 characters. Examples: `Tiếp nhận và xử lý bug`, `Chuẩn hóa tài liệu dự án`, `Review patch and test evidence`.
+`name` is the Workflow definition's displayed name; `graph.objective` describes the graph. Use a short action and its object in the user's language: aim for 3–8 words and at most 60 characters. Examples: `Tiếp nhận và xử lý bug`, `Chuẩn hóa tài liệu dự án`, `Review patch and test evidence`.
 
-Before creating or revising, check that the name communicates the outcome in one short line. Add the Project name only when needed to distinguish otherwise identical Workflows. Put detailed scope, source material, stage sequences and constraints in graph input or the relevant nodes' instructions; put observable completion conditions in `criteria`. Ensure every node receives the context and constraints it needs.
+Before creating or revising, check that the name communicates the outcome in one short line. Name definitions for their reusable outcome. Put detailed scope, source material, stage sequences and constraints in graph input or the relevant nodes' instructions; put observable completion conditions in `criteria`. Ensure every node receives the context and constraints it needs.
 
 ## Workflows that implement a Spec
 
@@ -160,6 +162,6 @@ and validate the evidence they return; do not hand-write results.
 ## Run and track
 
 - After `rushdino task command <id> start` succeeds, tell the user the work has started, using its short name, and finish the turn. Do not poll; lifecycle updates reach the source conversation.
-- For status, run `rushdino task get <id> --json` or `rushdino workflow get <id> --json`. A `blocked` or `failed` state is not completion: read the reported node, error and outputs and explain what is missing. Once terminal, check each completion criterion against the outputs and summarize the result with unresolved limits.
-- `rushdino workflow pause|resume|cancel|retry <id>` controls a running graph. Retry only after identifying a transient failure; cancel only when the user asks to stop. `rushdino task command <id> pause|resume|cancel` does the same for a Task.
+- For status, run `rushdino task get <id> --json` or `rushdino workflow run get <run-id> --json`; find runs with `rushdino workflow run list --json`. A `blocked` or `failed` state is not completion: read the reported node, error and outputs and explain what is missing. Once terminal, check each completion criterion against the outputs and summarize the result with unresolved limits.
+- `rushdino workflow run pause|resume|cancel|retry <id>` controls a Workflow run when its state permits the action. Retry only after identifying a transient failure; cancel only when the user asks to stop. `rushdino task command <id> resume|cancel` recovers a Task needing attention or cancels it.
 - Deleting a Workflow and approving drafts are done by the operator in the app; say so when asked.

@@ -33,7 +33,7 @@ export function isActiveTask(state: TaskState) {
 
 type TaskLine = Pick<
   TaskSummary,
-  "state" | "reason" | "workflowSelection" | "currentProcessName" | "phaseCount"
+  "state" | "reason" | "workflowSelection" | "currentProcessName"
 >;
 
 // One sentence on who holds the Task and what happens next.
@@ -42,13 +42,11 @@ export function coordinatorLine(task: TaskLine) {
     case "draft":
       return "Not started. The coordinator picks it up when you start it.";
     case "planning":
-      return task.phaseCount
-        ? "The coordinator is planning the next phase from the last result."
-        : "The coordinator picked this up and is planning the first phase.";
+      return "The coordinator is planning the Workflow.";
     case "running":
       return task.workflowSelection === "pinned" && task.currentProcessName
-        ? `Runs Phase ${task.phaseCount || 1} on ${task.currentProcessName}. Its steps stay fixed for this run.`
-        : "The coordinator runs it flexibly, planning each phase from the last result.";
+        ? `Runs on ${task.currentProcessName}.`
+        : "The coordinator runs the Workflow and plans steps as needed.";
     case "needs_attention":
       return reasonText(task.reason) ?? "Waiting for you before it continues.";
     case "completed":
@@ -62,6 +60,6 @@ export function coordinatorLine(task: TaskLine) {
 
 export function howItRuns(task: TaskLine) {
   return task.workflowSelection === "pinned"
-    ? `Uses ${task.currentProcessName ?? "the chosen Workflow"}; its steps stay fixed.`
-    : "The coordinator decides: a Workflow or the team, adapted to this Task.";
+    ? `Uses ${task.currentProcessName ?? "the chosen Workflow"}.`
+    : "The coordinator chooses a Workflow for this Task.";
 }

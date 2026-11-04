@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   AlertCircle,
   Bot,
@@ -20,14 +20,6 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -47,17 +39,9 @@ import type {
   WorkflowGraph as WorkflowGraphData,
   WorkflowNode,
   WorkflowSummary,
-  WorkflowTemplateDetail,
   NodeValidationReport,
 } from "./api";
 import { workflowKeys, workflowsApi } from "./api";
-import { TemplateInputFields } from "./TemplateInputForm";
-import {
-  collectTemplateInput,
-  initialTemplateInput,
-  setTemplateInputValue,
-  templateInputForm,
-} from "./template-input-model";
 import type { NodeStatus } from "./WorkflowGraph";
 import { NodeKindMark, NodeStatusIcon, WorkflowGraph } from "./WorkflowGraph";
 import { nodeTitle, statusLabel } from "./workflow-node-model";
@@ -369,14 +353,6 @@ function WorkflowsList({
         );
       })}
     </div>
-  );
-}
-
-function latestWorkflow(items: WorkflowSummary[]) {
-  return items.reduce<WorkflowSummary | undefined>(
-    (latest, item) =>
-      !latest || item.updatedAt > latest.updatedAt ? item : latest,
-    undefined,
   );
 }
 
@@ -964,16 +940,6 @@ export function WorkflowsPage() {
   const [hubOpen, setHubOpen] = useState(true);
   const [commandError, setCommandError] = useState<string | null>(null);
   const [templatesOpen, setTemplatesOpen] = useState(false);
-  const [templateName, setTemplateName] = useState("");
-  const [templateDetail, setTemplateDetail] =
-    useState<WorkflowTemplateDetail | null>(null);
-  const [templateInput, setTemplateInput] = useState<Record<string, unknown>>(
-    {},
-  );
-  const [templateError, setTemplateError] = useState<string | null>(null);
-  const [templateInvalidControlId, setTemplateInvalidControlId] = useState<
-    string | null
-  >(null);
   const [reviseOpen, setReviseOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<
     "cancel" | "reconcile" | "delete" | null
@@ -1082,63 +1048,6 @@ export function WorkflowsPage() {
       });
     },
   });
-  const templateCommand = useMutation({
-    mutationFn: (body: Record<string, unknown>) =>
-      workflowsApi.templateCommand({
-        ...body,
-        commandId:
-          globalThis.crypto?.randomUUID?.() ??
-          `template-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        ...(detail.data?.projectId ? { projectId: detail.data.projectId } : {}),
-      }),
-    onMutate: () => setTemplateError(null),
-    onError: (error) => setTemplateError(messageOf(error)),
-    onSuccess: async (result, variables) => {
-      if (variables.action === "template_save") {
-        setTemplateName("");
-        await client.invalidateQueries({ queryKey: ["workflow-templates"] });
-      }
-      if (
-        variables.action === "template_run" &&
-        typeof result.workflowId === "string"
-      ) {
-        setTemplatesOpen(false);
-        setTemplateDetail(null);
-        navigate(`/workflows/${encodeURIComponent(result.workflowId)}`);
-      }
-    },
-  });
-  const templateGet = useMutation({
-    mutationFn: ({
-      templateId,
-      version,
-    }: {
-      templateId: string;
-      version: number;
-    }) =>
-      workflowsApi.templateCommand({
-        action: "template_get",
-        templateId,
-        version,
-        commandId:
-          globalThis.crypto?.randomUUID?.() ??
-          `template-get-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        ...(detail.data?.projectId ? { projectId: detail.data.projectId } : {}),
-      }),
-    onSuccess: (result) => {
-      const value = result as unknown as WorkflowTemplateDetail;
-      setTemplateDetail(value);
-      setTemplateInput(
-        initialTemplateInput(
-          value.graph.input,
-          templateInputForm(value.inputSchema),
-        ),
-      );
-      setTemplateError(null);
-      setTemplateInvalidControlId(null);
-    },
-    onError: (error) => setTemplateError(messageOf(error)),
-  });
   const statuses = useMemo(
     () =>
       detail.data ? nodeStatuses(detail.data) : new Map<string, NodeStatus>(),
@@ -1185,92 +1094,11 @@ export function WorkflowsPage() {
     effectiveNode && detail.data
       ? latestAttempt(detail.data, effectiveNode.id)
       : undefined;
-  const templateForm = templateDetail
-    ? templateInputForm(templateDetail.inputSchema)
-    : null;
-  const runTemplate = () => {
-    if (!templateDetail || !templateForm) return;
-    const collected = collectTemplateInput(templateForm, templateInput);
-    if (collected.error) {
-      setTemplateError(collected.error);
-      setTemplateInvalidControlId(collected.focusId ?? null);
-      if (collected.focusId) {
-        window.requestAnimationFrame(() => {
-          document.getElementById(collected.focusId!)?.focus();
-        });
-      }
-      return;
-    }
-    setTemplateInvalidControlId(null);
-    templateCommand.mutate({
-      action: "template_run",
-      templateId: templateDetail.templateId,
-      version: templateDetail.version,
-      input: collected.input ?? {},
-    });
-  };
-
   const selectWorkflow = (workflowId: string) => {
     setSelectedNodeId(null);
     setCommandError(null);
     navigate(`/workflows/${encodeURIComponent(workflowId)}`);
   };
-
-  if (!id) {
-    const latest = latestWorkflow(list.data?.items ?? []);
-    if (latest) {
-      return (
-        <Navigate
-          to={`/workflows/${encodeURIComponent(latest.workflowId)}`}
-          replace
-        />
-      );
-    }
-    return (
-      <section className="workflow-empty-page" aria-label="Workflows">
-        {list.isPending ? (
-          <div className="workflow-list-state" role="status">
-            <Spinner /> Loading Workflow…
-          </div>
-        ) : list.error ? (
-          <div className="workflow-list-state workflow-list-error">
-            <Alert variant="destructive">
-              <AlertCircle />
-              <AlertTitle>Unable to load workflows</AlertTitle>
-              <AlertDescription>{messageOf(list.error)}</AlertDescription>
-            </Alert>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void list.refetch()}
-            >
-              Try again
-            </Button>
-          </div>
-        ) : (
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <WorkflowIcon />
-              </EmptyMedia>
-              <EmptyTitle>
-                <h2>No workflows yet</h2>
-              </EmptyTitle>
-              <EmptyDescription>
-                Ask Dino to plan work for a project. The execution graph will
-                appear here.
-              </EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button nativeButton={false} render={<Link to="/chat" />}>
-                Talk to Dino
-              </Button>
-            </EmptyContent>
-          </Empty>
-        )}
-      </section>
-    );
-  }
 
   return (
     <section
@@ -1388,8 +1216,6 @@ export function WorkflowsPage() {
                     aria-label="Graph templates"
                     onClick={() => {
                       setTemplatesOpen(true);
-                      setTemplateDetail(null);
-                      setTemplateError(null);
                     }}
                   >
                     <WorkflowIcon data-icon="inline-start" />
@@ -1695,17 +1521,7 @@ export function WorkflowsPage() {
               </DialogFooter>
             </DialogContent>
           </Dialog>
-          <Dialog
-            open={templatesOpen}
-            onOpenChange={(open) => {
-              setTemplatesOpen(open);
-              if (!open) {
-                setTemplateDetail(null);
-                setTemplateError(null);
-                setTemplateInvalidControlId(null);
-              }
-            }}
-          >
+          <Dialog open={templatesOpen} onOpenChange={setTemplatesOpen}>
             <DialogContent className="flex max-h-[min(86dvh,820px)] flex-col overflow-hidden sm:max-w-[min(660px,calc(100vw-28px))]">
               <DialogHeader>
                 <DialogTitle>Workflow templates</DialogTitle>
@@ -1713,7 +1529,7 @@ export function WorkflowsPage() {
                   {detail.data.projectId
                     ? "Saved in this Project."
                     : "Saved for the operator."}{" "}
-                  Choose a template, review its inputs, then start a new run.
+                  Browse previously saved templates.
                 </DialogDescription>
               </DialogHeader>
               <ScrollArea
@@ -1744,9 +1560,6 @@ export function WorkflowsPage() {
                         <div
                           className="workflow-template-row"
                           key={template.templateId}
-                          data-selected={
-                            templateDetail?.templateId === template.templateId
-                          }
                         >
                           <div className="min-w-0">
                             <b>{template.name}</b>
@@ -1755,31 +1568,6 @@ export function WorkflowsPage() {
                               {displayTime(template.updatedAt)}
                             </span>
                           </div>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            aria-pressed={
-                              templateDetail?.templateId === template.templateId
-                            }
-                            disabled={
-                              templateGet.isPending || templateCommand.isPending
-                            }
-                            onClick={() =>
-                              templateGet.mutate({
-                                templateId: template.templateId,
-                                version: template.version,
-                              })
-                            }
-                          >
-                            {templateDetail?.templateId ===
-                            template.templateId ? (
-                              <Check
-                                data-icon="inline-start"
-                                aria-hidden="true"
-                              />
-                            ) : null}
-                            Select
-                          </Button>
                         </div>
                       ))}
                     </div>
@@ -1788,125 +1576,10 @@ export function WorkflowsPage() {
                       No templates saved in this scope yet.
                     </p>
                   )}
-                  {templateDetail ? (
-                    <FieldGroup>
-                      <div className="workflow-template-selected">
-                        <h3>Run {templateDetail.name}</h3>
-                        <Badge variant="secondary">
-                          Version {templateDetail.version}
-                        </Badge>
-                      </div>
-                      {templateForm?.unsupported ? (
-                        <p
-                          className="workflow-template-unsupported"
-                          role="alert"
-                        >
-                          This template needs a structured input that this form
-                          cannot collect. Choose another template or update its
-                          input definition.
-                        </p>
-                      ) : null}
-                      {templateForm &&
-                      (templateForm.fields.length > 0 ||
-                        !templateForm.unsupported) ? (
-                        <TemplateInputFields
-                          form={templateForm}
-                          values={templateInput}
-                          invalidControlId={templateInvalidControlId}
-                          onChange={(path, value) => {
-                            setTemplateError(null);
-                            setTemplateInvalidControlId(null);
-                            setTemplateInput((current) =>
-                              setTemplateInputValue(current, path, value),
-                            );
-                          }}
-                        />
-                      ) : null}
-                    </FieldGroup>
-                  ) : null}
-                  {detail.data.graph.schemaVersion === 3 ? (
-                    <div className="workflow-save-template">
-                      <h3>Save current graph as a template</h3>
-                      <label htmlFor="workflow-save-template-name">
-                        Template name
-                      </label>
-                      <div className="workflow-save-template-row">
-                        <Input
-                          id="workflow-save-template-name"
-                          aria-label="Template name"
-                          placeholder="Template name"
-                          value={templateName}
-                          onChange={(event) =>
-                            setTemplateName(event.currentTarget.value)
-                          }
-                        />
-                        <Button
-                          variant="outline"
-                          disabled={
-                            !templateName.trim() || templateCommand.isPending
-                          }
-                          onClick={() => {
-                            const graph = structuredClone(
-                              detail.data!.sourceGraph ?? detail.data!.graph,
-                            );
-                            const inputSchema =
-                              graph.inputSchema &&
-                              typeof graph.inputSchema === "object"
-                                ? graph.inputSchema
-                                : { type: "object" };
-                            graph.inputSchema = inputSchema;
-                            templateCommand.mutate({
-                              action: "template_save",
-                              name: templateName.trim(),
-                              expectedVersion: 0,
-                              graph,
-                              inputSchema,
-                            });
-                          }}
-                        >
-                          {templateCommand.isPending &&
-                          templateCommand.variables?.action ===
-                            "template_save" ? (
-                            <Spinner data-icon="inline-start" />
-                          ) : null}
-                          Save template
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="workflow-muted">
-                      Templates require graph schema version 3.
-                    </p>
-                  )}
                 </div>
               </ScrollArea>
               <DialogFooter className="items-stretch flex-col sm:items-center sm:flex-row">
-                {templateError ? (
-                  <p
-                    id="workflow-template-input-error"
-                    className="workflow-dialog-error"
-                    role="alert"
-                  >
-                    {templateError}
-                  </p>
-                ) : null}
                 <div className="workflow-template-footer-actions">
-                  {templateDetail ? (
-                    <Button
-                      disabled={
-                        templateCommand.isPending ||
-                        Boolean(templateForm?.unsupported)
-                      }
-                      onClick={runTemplate}
-                    >
-                      {templateCommand.isPending ? (
-                        <Spinner data-icon="inline-start" />
-                      ) : (
-                        <Play data-icon="inline-start" />
-                      )}
-                      Run template
-                    </Button>
-                  ) : null}
                   <Button
                     variant="outline"
                     onClick={() => setTemplatesOpen(false)}

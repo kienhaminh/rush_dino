@@ -1,8 +1,8 @@
 //! Project management through the signed CLI and a production server.
 use crate::support::{
-    cli, free_port, head_commit, start_server, write_evidence, write_home, Evidence, Http,
+    Evidence, Http, cli, free_port, head_commit, start_server, write_evidence, write_home,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const SECRET: &str = "project-management-test-secret";
 
@@ -75,9 +75,83 @@ async fn project_management_commands_preserve_scope_and_persist_changes() {
         "nodes":[{"id":"note", "capability":"script", "instructions":"Write a note", "dependsOn":[], "inputs":[], "outputs":[], "timeoutSeconds":60, "maxAttempts":1,
             "script":{"source":"return {};"}, "validator":validator, "inputSchema":schema, "outputSchema":schema}],
         "edges":[], "validator":validator});
-    let (status, workflow) = http.post("/api/workflows", &json!({"commandId":"create-note", "expectedVersion":0, "projectId":first, "graph":graph})).await;
-    assert_eq!(status, 200, "{workflow}");
-    let workflow_id = workflow["workflowId"].as_str().expect("workflow id");
+    let graph_file = home.join("graph.json");
+    std::fs::write(&graph_file, graph.to_string()).expect("write graph");
+    let graph_file = graph_file.to_str().expect("utf-8 graph path");
+    let (status, runs_before) = http.send("GET", "/api/workflows", None).await;
+    assert_eq!(status, 200, "{runs_before}");
+    let (status, definitions_before) = http.send("GET", "/api/processes", None).await;
+    assert_eq!(status, 200, "{definitions_before}");
+    let invalid_args = [
+        "workflow",
+        "create",
+        "--project",
+        &first,
+        "--file",
+        graph_file,
+        "--json",
+    ];
+    let invalid = cli(home, &invalid_args).await;
+    evidence.cli(
+        "reject_project_scoped_workflow_create",
+        &invalid_args,
+        &invalid,
+    );
+    assert_ne!(invalid.code, 0, "project-scoped creation accepted");
+    assert!(invalid.stderr.contains("--project"), "{}", invalid.stderr);
+    let (status, runs_after) = http.send("GET", "/api/workflows", None).await;
+    assert_eq!(status, 200, "{runs_after}");
+    assert_eq!(
+        runs_after, runs_before,
+        "rejected command created a workflow run"
+    );
+    let (status, definitions_after) = http.send("GET", "/api/processes", None).await;
+    assert_eq!(status, 200, "{definitions_after}");
+    assert_eq!(
+        definitions_after, definitions_before,
+        "rejected command created a definition"
+    );
+
+    // A previously persisted Workflow remains linkable after standalone creation is retired.
+    let pool = server.state.pool();
+    let owner: String = sqlx::query_scalar("SELECT operator_id FROM operator WHERE singleton=1")
+        .fetch_one(pool.as_ref())
+        .await
+        .expect("operator");
+    let workflow_id = "legacy-workflow";
+    sqlx::query("INSERT INTO works (work_id,owner_id,command_id,request,objective,criteria_json,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) VALUES ('legacy-workflow',?,'legacy-command','Write a note','Write a note','[]','{}','{}','2099-01-01T00:00:00Z','completed','completed',1,1,'legacy-revision','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')")
+        .bind(&owner).execute(pool.as_ref()).await.expect("seed historical work");
+    let parsed_graph: rushdino_common::orchestration::WorkflowGraph =
+        serde_json::from_value(graph.clone()).expect("parse historical graph");
+    let digest = rushdino_common::orchestration::workflow_graph_digest(&parsed_graph)
+        .expect("digest historical graph");
+    sqlx::query("INSERT INTO workflow_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES ('legacy-revision',?,'legacy-workflow',1,?,?,'2026-01-01T00:00:00Z')")
+        .bind(&owner).bind(graph.to_string()).bind(digest).execute(pool.as_ref()).await.expect("seed historical graph");
+    let run = call(
+        home,
+        &mut evidence,
+        "get_historical_workflow_run",
+        &["workflow", "run", "get", workflow_id, "--json"],
+    )
+    .await;
+    assert_eq!(run["workflowId"], workflow_id, "{run}");
+    assert_eq!(run["objective"], "Write a note", "{run}");
+    assert_eq!(run["state"], "completed", "{run}");
+    let linked = call(
+        home,
+        &mut evidence,
+        "link_initial_workflow",
+        &[
+            "projects",
+            "workflow",
+            "link",
+            &first,
+            workflow_id,
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(linked["ok"], true, "{linked}");
     let listing = call(
         home,
         &mut evidence,

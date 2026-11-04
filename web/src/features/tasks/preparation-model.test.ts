@@ -20,14 +20,14 @@ const process = {
 describe("approvedText", () => {
   test("names the planner when no Workflow is pinned", () => {
     expect(approvedText(proposal)).toBe(
-      "Approved. The planner chooses how Phase 1 runs.",
+      "Approved. The planner chooses a Workflow.",
     );
   });
 
   test("names the pinned Workflow", () => {
     expect(
       approvedText({ ...proposal, processId: "proc_notes" }, [process]),
-    ).toBe("Approved. Phase 1 runs on Release notes.");
+    ).toBe("Approved. The Task uses Release notes.");
   });
 
   test("falls back when nothing was approved", () => {

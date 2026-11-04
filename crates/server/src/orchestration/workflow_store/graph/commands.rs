@@ -50,8 +50,6 @@ pub(super) async fn command_tx(
         if let Some(graph) = &command.graph {
             validate_workflow_graph(graph)
                 .map_err(|_| StoreError::invalid("invalid_workflow_graph"))?;
-            crate::orchestration::workflow_functions::validate(graph)
-                .map_err(|_| StoreError::invalid("function_unknown"))?;
         }
         let digest = if admission.as_ref().is_some_and(|a| a.project_id.is_some()) {
             command_digest(

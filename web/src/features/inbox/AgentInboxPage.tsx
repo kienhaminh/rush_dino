@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   CircleAlertIcon,
   CircleIcon,
@@ -160,6 +160,7 @@ function useGlide(root: React.RefObject<HTMLElement | null>, key: string) {
 
 export function AgentInboxPage() {
   const client = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [projectId, setProjectId] = useState("");
   const [search, setSearch] = useState("");
   const [view, setView] = useState<View>(readView);
@@ -264,6 +265,18 @@ export function AgentInboxPage() {
   const assignmentsReady = Boolean(projects.data && processes.data);
   const loadingError = tasks.error || projects.error || processes.error;
   const canCreate = assignmentsReady && !loadingError;
+  const requestedWorkflowId = searchParams.get("workflow");
+  const creatingFromWorkflow = Boolean(
+    requestedWorkflowId && canCreate && !editing,
+  );
+  const closeEditor = () => {
+    setEditing(null);
+    if (requestedWorkflowId) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("workflow");
+      setSearchParams(next, { replace: true });
+    }
+  };
   const filtered = Boolean(needle || projectId);
   const needCount = matching.filter(
     (task) => task.state === "needs_attention",
@@ -354,9 +367,9 @@ export function AgentInboxPage() {
             <Button
               variant="outline"
               nativeButton={false}
-              render={<Link to="/processes" />}
+              render={<Link to="/workflows" />}
             >
-              Phase guides
+              Workflows
             </Button>
             <Button disabled={!canCreate} onClick={() => setEditing("new")}>
               <PlusIcon data-icon="inline-start" /> New task
@@ -472,14 +485,19 @@ export function AgentInboxPage() {
             : ""}
         </span>
       </div>
-      {editing ? (
+      {editing || creatingFromWorkflow ? (
         <TaskEditor
-          detail={editing === "new" ? undefined : editing}
+          detail={editing && editing !== "new" ? editing : undefined}
+          initialWorkflowId={
+            creatingFromWorkflow
+              ? (requestedWorkflowId ?? undefined)
+              : undefined
+          }
           projects={projects.data?.items ?? []}
           processes={processes.data?.items ?? []}
-          onClose={() => setEditing(null)}
+          onClose={closeEditor}
           onSaved={async (task, started) => {
-            setEditing(null);
+            closeEditor();
             setOpenId(task.id);
             setNotice({ task, started });
             await Promise.all([

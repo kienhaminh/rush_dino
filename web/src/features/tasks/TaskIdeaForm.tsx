@@ -31,8 +31,8 @@ const MAX_CONTEXT = 8;
 
 const NEXT_STEPS = [
   "Rex prepares the task. Asks what is unclear in Needs you, at most a few questions.",
-  "You approve the proposal: request, Done when and how Phase 1 runs.",
-  "Phase 1 starts. Later questions also arrive in Needs you.",
+  "You approve the proposal: request, Done when and the Workflow.",
+  "The Workflow starts. Later questions also arrive in Needs you.",
 ];
 
 export function TaskIdeaForm({

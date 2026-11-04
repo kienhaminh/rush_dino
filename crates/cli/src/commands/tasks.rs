@@ -7,7 +7,7 @@ use rushdino_common::{AppError, Result};
 use super::{client, print_json};
 
 const SELECTIONS: &[&str] = &["auto", "pinned", "adaptive"];
-const ACTIONS: &[&str] = &["start", "pause", "resume", "cancel"];
+const ACTIONS: &[&str] = &["start", "resume", "cancel"];
 
 #[derive(clap::Args, Debug)]
 pub struct TasksArgs {
@@ -50,7 +50,7 @@ pub enum TasksAction {
         #[arg(long)]
         json: bool,
     },
-    /// Start, pause, resume or cancel a task
+    /// Start, resume or cancel a task
     Command {
         id: String,
         #[arg(value_parser = clap::builder::PossibleValuesParser::new(ACTIONS))]

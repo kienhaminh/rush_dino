@@ -9,24 +9,10 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Modal } from "../../components/Modal";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { agentsApi, agentKeys } from "./api";
-
-const modelTiers = [
-  { value: "fast", label: "Fast" },
-  { value: "balanced", label: "Balanced" },
-  { value: "deep", label: "Deep" },
-];
 
 const agentIdPattern = /^[a-z0-9][a-z0-9_-]*$/;
 const agentIdError =
@@ -43,7 +29,6 @@ export function AgentEditor({ onClose }: { onClose: () => void }) {
         name: String(form.get("name")).trim(),
         description: String(form.get("description")).trim(),
         systemPrompt: String(form.get("systemPrompt")).trim(),
-        modelTier: String(form.get("modelTier")),
         create: true,
       }),
     onSuccess: async (agent) => {
@@ -136,23 +121,6 @@ export function AgentEditor({ onClose }: { onClose: () => void }) {
               required
               rows={6}
             />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="agent-model-tier">Model tier</FieldLabel>
-            <Select items={modelTiers} name="modelTier" defaultValue="balanced">
-              <SelectTrigger id="agent-model-tier">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="start" alignItemWithTrigger={false}>
-                <SelectGroup>
-                  {modelTiers.map(({ value, label }) => (
-                    <SelectItem key={value} value={value}>
-                      {label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
           </Field>
         </FieldGroup>
         <ErrorNotice error={mutation.error} />

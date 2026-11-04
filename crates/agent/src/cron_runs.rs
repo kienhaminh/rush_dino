@@ -20,6 +20,8 @@ use crate::{
 pub(crate) struct CronDispatch {
     pub session_id: Option<String>,
     pub workflow_id: Option<String>,
+    pub task_id: Option<String>,
+    start_error: Option<String>,
     summary: &'static str,
 }
 
@@ -64,7 +66,9 @@ impl CronRuns {
         Fut: Future<Output = Result<String>>,
     {
         let _settling = match &job.target {
-            CronTargetInput::WorkflowRun { .. } => Some(self.manager.settle_workflow_runs().await),
+            CronTargetInput::WorkflowRun { .. } | CronTargetInput::Task { .. } => {
+                Some(self.manager.settle_workflow_runs().await)
+            }
             CronTargetInput::AgentTurn {
                 conversation_id, ..
             } => {
@@ -82,11 +86,17 @@ impl CronRuns {
                     .clone()
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
             ),
-            CronTargetInput::WorkflowRun { .. } => None,
+            CronTargetInput::WorkflowRun { .. } | CronTargetInput::Task { .. } => None,
         };
         let run_id = self
             .manager
-            .begin_run(&job.id, trigger_kind, Utc::now())
+            .begin_run_expected(
+                &job.id,
+                trigger_kind,
+                Utc::now(),
+                Some(&job.target),
+                job.claim_token.as_deref(),
+            )
             .await?;
         let trace = trace::open(opener, &job, &run_id, trigger_kind);
         let kill = self.safety.kill_switch.clone();
@@ -99,31 +109,36 @@ impl CronRuns {
                     kill,
                     crate::tracing::scope::within(Some(&trace), async {
                         match &job.target {
-                            CronTargetInput::WorkflowRun { workflow_id, input } => {
+                            CronTargetInput::Task { .. } => {
+                                let target = serde_json::to_value(&job.target)
+                                    .map_err(|e| AppError::Agent(e.to_string()))?;
                                 let result = self
                                     .workflow_broker
-                                    .start_scheduled_workflow(
-                                        workflow_id,
-                                        &run_id,
-                                        input.as_deref(),
-                                    )
+                                    .start_scheduled_task(&target, &run_id)
                                     .await?;
-                                let workflow_id = result
-                                    .get("workflowId")
+                                let task_id = result
+                                    .get("taskId")
                                     .and_then(serde_json::Value::as_str)
                                     .ok_or_else(|| {
                                         AppError::Agent(
-                                            "scheduled Workflow response omitted workflowId"
-                                                .to_owned(),
+                                            "scheduled Task response omitted taskId".into(),
                                         )
                                     })?
                                     .to_owned();
                                 Ok(CronDispatch {
                                     session_id: None,
-                                    workflow_id: Some(workflow_id),
-                                    summary: "scheduled Workflow started",
+                                    workflow_id: None,
+                                    task_id: Some(task_id),
+                                    start_error: result
+                                        .get("startError")
+                                        .and_then(serde_json::Value::as_str)
+                                        .map(str::to_owned),
+                                    summary: "scheduled Task created",
                                 })
                             }
+                            CronTargetInput::WorkflowRun { .. } => Err(AppError::Validation(
+                                "Workflow schedules must be reconfigured as Task schedules".into(),
+                            )),
                             CronTargetInput::AgentTurn { message, title, .. } => {
                                 admission.ok_or_else(|| {
                                     AppError::Agent("cron turn admission is unavailable".to_owned())
@@ -154,6 +169,8 @@ impl CronRuns {
                                 Ok(CronDispatch {
                                     session_id: Some(conversation_id),
                                     workflow_id: None,
+                                    task_id: None,
+                                    start_error: None,
                                     summary: "agent turn completed",
                                 })
                             }
@@ -163,7 +180,9 @@ impl CronRuns {
             ))
             .await;
         trace::finish(&trace, &execution);
-        let job = self.settle(&job.id, &run_id, &execution).await?;
+        let job = self
+            .settle(&job.id, &run_id, &job.target, &execution)
+            .await?;
         Ok(CronRunOutcome {
             job,
             dispatch: execution,
@@ -174,8 +193,25 @@ impl CronRuns {
         &self,
         job_id: &str,
         run_id: &str,
+        target: &CronTargetInput,
         execution: &Result<CronDispatch>,
     ) -> Result<CronJobRecord> {
+        if let Ok(CronDispatch {
+            task_id: Some(task_id),
+            start_error,
+            ..
+        }) = execution
+        {
+            self.manager
+                .record_task_dispatch(job_id, run_id, task_id, start_error.as_deref(), Utc::now())
+                .await?;
+            return self.manager.get_job(job_id).await;
+        }
+        if matches!(target, CronTargetInput::Task { .. })
+            && matches!(execution, Err(e) if !matches!(e, AppError::Validation(_) | AppError::NotFound(_) | AppError::Conflict(_)))
+        {
+            return self.manager.get_job(job_id).await;
+        }
         if let Ok(CronDispatch {
             workflow_id: Some(workflow_id),
             ..
@@ -263,7 +299,7 @@ where
             conversation_id: Some(conversation_id),
             ..
         } => validate_agent_turn_conversation(conversation, conversation_id).await,
-        CronTargetInput::AgentTurn { .. } => Ok(()),
+        CronTargetInput::AgentTurn { .. } | CronTargetInput::Task { .. } => Ok(()),
     }
 }
 

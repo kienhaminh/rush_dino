@@ -177,30 +177,69 @@ impl Harness {
         }
     }
 
-    /// Creates a Project Workflow and starts it.
+    /// Starts an approved fixed Workflow through its Task.
     async fn run(&self, project: &str, graph: Value) -> String {
-        let created = self
+        let key = uuid::Uuid::new_v4().simple().to_string();
+        let criteria = graph["criteria"].clone();
+        let process = self.api.post("/api/processes", json!({
+            "expectedVersion": 0, "name": format!("Environment {key}"),
+            "purpose": "Exercise environment ownership", "instructions": "Run the approved graph",
+            "completionCriteria": criteria, "enabled": true, "maxNodes": 1,
+            "mode": "fixed", "validator": graph["validator"], "graph": graph
+        })).await;
+        let process_id = process["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("process: {process}"));
+        let approved = self
             .api
             .post(
-                "/api/workflows",
-                json!({"commandId":format!("create-{}", uuid::Uuid::new_v4().simple()),
-                       "expectedVersion":0,"projectId":project,"graph":graph}),
+                &format!("/api/processes/{process_id}/approve"),
+                json!({"expectedVersion": 1}),
             )
             .await;
-        let id = created["workflowId"]
+        assert_eq!(approved["reviewState"], "approved", "{approved}");
+        let task = self
+            .api
+            .post(
+                "/api/tasks",
+                json!({
+                    "commandId": format!("create-{key}"), "expectedVersion": 0,
+                    "title": "Exercise environment ownership", "request": "Run the approved graph",
+                    "criteria": criteria, "projectId": project, "workflowSelection": "pinned",
+                    "preferredProcessId": process_id
+                }),
+            )
+            .await;
+        let task_id = task["id"]
             .as_str()
-            .unwrap_or_else(|| panic!("Workflow not created: {created}"))
-            .to_owned();
+            .unwrap_or_else(|| panic!("task: {task}"));
         let started = self
             .api
             .post(
-                &format!("/api/workflows/{id}/commands"),
-                json!({"action":"start","commandId":format!("start-{id}"),
-                       "expectedVersion":created["workflowVersion"]}),
+                &format!("/api/tasks/{task_id}/commands"),
+                json!({
+                    "action": "start", "commandId": format!("start-{key}"), "expectedVersion": 0
+                }),
             )
             .await;
         assert!(started.get("error").is_none(), "start: {started}");
-        id
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let task = self.api.get(&format!("/api/tasks/{task_id}")).await;
+                if let Some(id) = task["phases"][0]["workflowId"].as_str() {
+                    let (status, _) = self
+                        .api
+                        .call(reqwest::Method::GET, &format!("/api/workflows/{id}"), None)
+                        .await;
+                    if status.is_success() {
+                        return id.to_owned();
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("Task Workflow to be created")
     }
 
     async fn settle(&self, id: &str) -> Value {

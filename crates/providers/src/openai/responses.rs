@@ -55,6 +55,27 @@ fn get_prompt_cache_retention(
     None
 }
 
+fn set_temperature(
+    body: &mut serde_json::Value,
+    temperature: Option<f32>,
+    provider: &str,
+    base_url: &str,
+    model: &str,
+) {
+    let base_url = base_url.trim().trim_end_matches('/');
+    let base_url = match base_url.rsplit_once('/') {
+        Some((base, endpoint)) if endpoint.eq_ignore_ascii_case("responses") => base,
+        _ => base_url,
+    };
+    if let Some(temp) = temperature.filter(|_| {
+        !(provider == "openai"
+            && crate::is_official_openai_base_url(Some(base_url))
+            && model.starts_with("gpt-6"))
+    }) {
+        body["temperature"] = json!(temp);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Stream options
 // ---------------------------------------------------------------------------
@@ -237,12 +258,15 @@ impl ResponsesProvider {
         }
 
         // Temperature
-        if let Some(temp) = request
-            .temperature
-            .or(stream_opts.temperature.map(|t| t as f32))
-        {
-            body["temperature"] = json!(temp);
-        }
+        set_temperature(
+            &mut body,
+            request
+                .temperature
+                .or(stream_opts.temperature.map(|t| t as f32)),
+            &provider,
+            &self.base_url,
+            &model_id,
+        );
 
         // Service tier
         if let Some(tier) = &stream_opts.service_tier {
@@ -326,6 +350,10 @@ impl ResponsesProvider {
         Ok(rx)
     }
 }
+
+#[cfg(test)]
+#[path = "responses_temperature_tests.rs"]
+mod temperature_tests;
 
 #[cfg(test)]
 mod tests {

@@ -73,9 +73,9 @@ enum Command {
     /// Manage Projects, folders, Library documents, Workflows, conversations and Specs
     #[command(alias = "projects")]
     Project(commands::projects::ProjectsArgs),
-    /// The Workflow catalog and durable Workflow runs
+    /// Manage Workflow definitions and inspect Workflow runs
     Workflow(commands::workflow::WorkflowArgs),
-    /// Durable tasks: list, create and start, pause, resume or cancel
+    /// Durable tasks: list, create and start, resume or cancel
     #[command(alias = "tasks")]
     Task(commands::tasks::TasksArgs),
     /// Teammates: list, create and assign work

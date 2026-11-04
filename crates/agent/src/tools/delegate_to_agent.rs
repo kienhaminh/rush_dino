@@ -266,6 +266,11 @@ impl Tool for DelegateToAgentTool {
                     "type": "string",
                     "description": "The task description to pass to the target agent"
                 },
+                "model_tier": {
+                    "type": "string",
+                    "enum": ["fast", "balanced", "deep"],
+                    "description": "Main selects the capability needed for this task: fast for routine work (default), balanced for substantial work, deep for unusually difficult reasoning or complex work."
+                },
                 "repository": {
                     "type": "string",
                     "description": "Optional linked Project Git root for the agent's separate worktree"
@@ -314,6 +319,22 @@ impl Tool for DelegateToAgentTool {
             ws_event_tx: None,
         });
         let current_depth = parent_ctx.delegation_depth;
+        let requested_tier = args
+            .get("model_tier")
+            .map(|value| {
+                value
+                    .as_str()
+                    .and_then(rushdino_providers::ModelTier::parse)
+                    .ok_or_else(|| {
+                        AppError::Validation("model_tier must be fast, balanced or deep".into())
+                    })
+            })
+            .transpose()?;
+        if requested_tier.is_some() && parent_ctx.actor_id != "main" {
+            return Err(AppError::Validation(
+                "only Main can select a delegation model tier".into(),
+            ));
+        }
 
         // Enforce delegation depth limit to prevent infinite recursion.
         if current_depth >= MAX_DELEGATION_DEPTH {
@@ -571,12 +592,21 @@ impl Tool for DelegateToAgentTool {
             // --- Per-agent model override ---
             let provider =
                 crate::model_choice::current_provider().unwrap_or_else(|| self.provider.clone());
-            let child_config = match crate::model_choice::model_override(&template, &provider) {
-                Some(model) => AgentConfig {
-                    model_override: Some(model),
+            let choice = if parent_ctx.actor_id == "main" {
+                crate::model_choice::resolve_delegation_model(
+                    &provider,
+                    requested_tier.unwrap_or(rushdino_providers::ModelTier::Fast),
+                )
+            } else {
+                crate::model_choice::resolve_agent_model(&template, &provider)
+            };
+            let child_config = if parent_ctx.actor_id != "main" && choice.source == "default" {
+                self.config.clone()
+            } else {
+                AgentConfig {
+                    model_override: Some(choice.model.clone()),
                     ..self.config.clone()
-                },
-                None => self.config.clone(),
+                }
             };
 
             // --- Per-agent workspace isolation ---
@@ -709,21 +739,29 @@ impl Tool for DelegateToAgentTool {
                 ws_event_tx: parent_ws_tx.clone(),
             };
 
-            Ok::<_, AppError>((scoped_ctx, provider, child_config, messages, persisted, child_ctx, parent_ws_tx))
+            Ok::<_, AppError>((scoped_ctx, provider, child_config, messages, persisted, child_ctx, parent_ws_tx, choice))
         }.await;
-        let (scoped_ctx, provider, child_config, messages, persisted, child_ctx, parent_ws_tx) =
-            match setup {
-                Ok(setup) => setup,
-                Err(error) => {
-                    let error = retain_worktree_error(error, worktree.as_ref());
-                    if let Some(hook) = &self.session_hook {
-                        let _ = hook
-                            .on_child_run_completed(&child_run_id, None, Some(&error.to_string()))
-                            .await;
-                    }
-                    return Err(error);
+        let (
+            scoped_ctx,
+            provider,
+            child_config,
+            messages,
+            persisted,
+            child_ctx,
+            parent_ws_tx,
+            choice,
+        ) = match setup {
+            Ok(setup) => setup,
+            Err(error) => {
+                let error = retain_worktree_error(error, worktree.as_ref());
+                if let Some(hook) = &self.session_hook {
+                    let _ = hook
+                        .on_child_run_completed(&child_run_id, None, Some(&error.to_string()))
+                        .await;
                 }
-            };
+                return Err(error);
+            }
+        };
 
         // Create a streaming channel for the delegate's react loop. If the
         // parent has a ws_event_tx, spawn a forwarder task that wraps each
@@ -794,6 +832,9 @@ impl Tool for DelegateToAgentTool {
                 attributes: Some(serde_json::json!({
                     "agentName": agent_name,
                     "delegationDepth": current_depth + 1,
+                    "model": child_config.model_override.as_deref().unwrap_or(&choice.model),
+                    "modelSource": choice.source,
+                    "modelReason": choice.reason,
                 })),
                 attribution: crate::tracing::Attribution {
                     conversation_id: Some(conv_id_str.clone()),

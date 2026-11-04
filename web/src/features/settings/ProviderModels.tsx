@@ -6,16 +6,14 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
+import { AsyncContent } from "../../components/AsyncContent";
 import { settingsApi, settingsKeys } from "./api";
 import type { ProviderProfile } from "./api";
-import { useProviderModelChoice } from "./useProviderModelChoice";
 
 export function ProviderModels({
   profile,
@@ -25,7 +23,6 @@ export function ProviderModels({
   onClose: () => void;
 }) {
   const [search, setSearch] = useState("");
-  const { selection, selectedModel } = useProviderModelChoice(profile);
   const models = useQuery({
     queryKey: settingsKeys.models(profile.id),
     queryFn: ({ signal }) => settingsApi.models(profile.id, signal),
@@ -57,13 +54,6 @@ export function ProviderModels({
                 <X />
               </Button>
             </div>
-            <DialogDescription className="min-w-0">
-              <span className="block truncate text-xs">
-                {selectedModel
-                  ? `Chat: ${selectedModel}`
-                  : "No model chosen for chat"}
-              </span>
-            </DialogDescription>
           </DialogHeader>
           <Input
             className="shrink-0"
@@ -75,7 +65,6 @@ export function ProviderModels({
           <p className="shrink-0 text-xs text-muted-foreground" role="status">
             {filtered?.length ?? 0} of {models.data?.length ?? 0} models
           </p>
-          <ErrorNotice error={selection.error} />
           <ScrollArea
             className="min-h-0 flex-1"
             viewportProps={{
@@ -107,24 +96,6 @@ export function ProviderModels({
                         <div className="flex shrink-0 flex-col items-end gap-1">
                           {model.openrouter?.is_free ? (
                             <Badge variant="outline">Free</Badge>
-                          ) : null}
-                          {profile.provider_kind === "openrouter" ? (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={
-                                selection.isPending ||
-                                selectedModel === model.id
-                              }
-                              onClick={() => selection.mutate(model.id)}
-                            >
-                              {selectedModel === model.id
-                                ? "Selected"
-                                : selection.isPending &&
-                                    selection.variables === model.id
-                                  ? "Saving…"
-                                  : "Use model"}
-                            </Button>
                           ) : null}
                         </div>
                       </li>

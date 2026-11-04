@@ -46,22 +46,27 @@ impl Harness {
     /// RushDino's agent for `agent.run` answers through `turn`: a tool call
     /// `{"tool", "args"}` or a final `{"text"}`.
     async fn start_with_agent(turn: fn(&Value) -> Value) -> Self {
-        let llm = OwnedServer::start(crate::support::responses_mock::routes(axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+        let planned = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = planned.clone();
+        let llm = OwnedServer::start(crate::support::responses_mock::routes(axum::routing::post(
+            move |axum::Json(body): axum::Json<Value>| {
                 // Requests without tools, such as Dino's report, are not the agent's turns.
                 let reply = if body["tools"]
                     .as_array()
                     .is_some_and(|tools| !tools.is_empty())
                 {
+                    seen.lock().unwrap().push(body.clone());
                     turn(&body)
                 } else {
                     json!({"text": "The workflow finished."})
                 };
                 std::future::ready(agent_sse(&reply))
-            }),
-        ))
+            },
+        )))
         .await;
         let mut harness = Self::start_with(true, Some(&llm.base)).await;
         harness.planner = Some(llm);
+        harness.planned = planned;
         harness
     }
 
@@ -73,7 +78,8 @@ impl Harness {
     async fn start_with_planner_replies(replies: Vec<String>) -> Self {
         let planned = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = planned.clone();
-        let planner = OwnedServer::start(crate::support::responses_mock::routes(axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+        let planner = OwnedServer::start(crate::support::responses_mock::routes(
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
                 let mut seen = seen.lock().unwrap();
                 // Dino's report of a finished Workflow is not a planner call.
                 if planner_user_text(&body).starts_with("You are Dino, the user's assistant.") {
@@ -113,7 +119,7 @@ impl Harness {
             }];
             config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
                 profile_id: "script-planner-mock".to_owned(),
-                model: "gpt-6-astra".to_owned(),
+                model: "gpt-4.1".to_owned(),
             });
             credentials.profiles.insert(
                 "script-planner-mock".to_owned(),
@@ -323,7 +329,7 @@ fn agent_graph() -> Value {
         &["agent", "status", "result", "changedFiles"],
     );
     let source = format!(
-        "const workflow = rd.context.workflow; const receipt = await rd.call('agent.run', {{prompt: 'Write {AGENT_PROOF} to {AGENT_PROOF_FILE}.', workspaceId: workflow.workspaceId, timeoutSecs: 30}}); if (receipt.status !== 'succeeded' || receipt.data.status !== 'succeeded') throw new Error('agent session did not succeed: ' + JSON.stringify(receipt)); return receipt.data;"
+        "const workflow = rd.context.workflow; const receipt = await rd.call('agent.run', {{prompt: 'Write {AGENT_PROOF} to {AGENT_PROOF_FILE}.', workspaceId: workflow.workspaceId, timeoutSecs: 30, modelTier: 'deep'}}); if (receipt.status !== 'succeeded' || receipt.data.status !== 'succeeded') throw new Error('agent session did not succeed: ' + JSON.stringify(receipt)); return receipt.data;"
     );
     let node_condition = format!(
         "candidate.agent === 'ankylo' && candidate.status === 'succeeded' && candidate.result === {} && candidate.changedFiles.includes({})",
@@ -810,6 +816,84 @@ async fn wait_for_cancellation_audit(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn malformed_stored_v4_function_is_settled_without_execution() {
+    let mut h = Harness::start().await;
+    let _project = h.project("Malformed stored graph").await;
+    let pool = h.state.pool();
+    let owner: String = sqlx::query_scalar("SELECT operator_id FROM operator WHERE singleton=1")
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    let mut graph = fixed_graph("unused");
+    graph["nodes"][0]["capability"] = json!("function");
+    graph["nodes"][0]["function"] = json!("environment.create");
+    graph["nodes"][0]["arguments"] = json!({});
+    let typed: rushdino_common::orchestration::WorkflowGraph =
+        serde_json::from_value(graph.clone()).unwrap();
+    let digest = rushdino_common::orchestration::workflow_graph_digest(&typed).unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    let deadline = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+    let work = uuid::Uuid::new_v4().to_string();
+    let revision = uuid::Uuid::new_v4().to_string();
+    let limits = json!({"id":"test", "max_attempts":8, "max_wall_time_seconds":3600,
+        "max_planning_attempts":1, "max_workflow_nodes":32, "max_output_bytes":65536,
+        "max_artifact_bytes":2097152});
+    let admission =
+        json!({"kind":"workflow_graph", "providerProfileId":"unused", "model":"unused"});
+    // Insert both rows atomically so the scheduler only sees the complete stored revision.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("INSERT INTO works (work_id,owner_id,command_id,request,objective,criteria_json,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) VALUES (?,?,?,'test','test','[]',?, ?,?,'executing','started',1,1,?,?,?)")
+        .bind(&work).bind(&owner).bind(&work).bind(admission.to_string()).bind(limits.to_string())
+        .bind(&deadline).bind(&revision).bind(&now).bind(&now).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO workflow_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES (?,?,?,1,?,?,?)")
+        .bind(&revision).bind(&owner).bind(&work).bind(graph.to_string()).bind(digest).bind(&now)
+        .execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let settled: (String, String) = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let row: (String, String) =
+                sqlx::query_as("SELECT state,reason FROM works WHERE work_id=?")
+                    .bind(&work)
+                    .fetch_one(pool.as_ref())
+                    .await
+                    .unwrap();
+            if row.0 == "failed" {
+                break row;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("malformed work must settle");
+    assert_eq!(settled.1, "script_node_required");
+    let attempt: (String, Option<String>) =
+        sqlx::query_as("SELECT status,error FROM workflow_attempts WHERE work_id=?")
+            .bind(&work)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(
+        attempt,
+        ("failed".into(), Some("script_node_required".into()))
+    );
+    let effects: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM workflow_environments WHERE workflow_id=?")
+            .bind(&work)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(effects, 0);
+    let mut evidence = Evidence::new(
+        "script_workflows_malformed_v4",
+        "script_workflows::malformed_stored_v4_function_is_settled_without_execution",
+    );
+    evidence.record("settled", json!({"state": settled.0, "reason": settled.1, "attempt": attempt, "environments": effects}));
+    evidence.snapshot(pool.as_ref()).await;
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn approved_fixed_process_runs_its_pinned_script_chain_without_a_provider() {
     let mut h = Harness::start().await;
     let mut evidence = Evidence::new(
@@ -1021,6 +1105,72 @@ async fn approved_fixed_process_runs_its_pinned_script_chain_without_a_provider(
     h.stop().await;
 }
 
+async fn workflow_pinned_model(h: &Harness, workflow_id: &str) -> String {
+    let admission: String =
+        sqlx::query_scalar("SELECT admission_json FROM works WHERE work_id = ?")
+            .bind(workflow_id)
+            .fetch_one(h.state.pool().as_ref())
+            .await
+            .expect("Workflow admission");
+    let admission: Value = serde_json::from_str(&admission).expect("admission JSON");
+    admission["model"]
+        .as_str()
+        .expect("pinned model")
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn workflow_script_rejects_invalid_agent_model_tier() {
+    let mut h = Harness::start_with_agent(proof_agent).await;
+    let project_id = h.project("Invalid agent tier project").await;
+    let mut graph = agent_graph();
+    graph["nodes"][0]["script"]["source"] = json!("const result = await rd.call('agent.run', {prompt: 'must not run', workspaceId: rd.context.workflow.workspaceId, modelTier: 'invalid'}); return result;");
+    let (status, process) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/processes",
+            Some(process_body(0, graph, AGENT_CRITERION)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{process}");
+    let process_id = process["id"].as_str().expect("process ID");
+    let (status, approved) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/processes/{process_id}/approve"),
+            Some(json!({"expectedVersion":1})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    let task = create_agent_task(&h.api, &project_id, process_id, "invalid-agent-tier").await;
+    let task_id = task["id"].as_str().expect("Task ID");
+    start_task(&h.api, task_id, "invalid-agent-tier-start").await;
+    let terminal = wait_for_task_terminal(&h.api, task_id).await;
+    assert_eq!(terminal["state"], "needs_attention", "{terminal}");
+    let workflow_id = terminal["phases"][0]["workflowId"]
+        .as_str()
+        .expect("Workflow ID");
+    let error: Option<String> = sqlx::query_scalar("SELECT c.error_code FROM command_script_calls c JOIN workflow_script_bindings b ON b.execution_id = c.execution_id WHERE b.work_id = ? AND c.command_id = 'agent.run'")
+        .bind(workflow_id).fetch_one(h.state.pool().as_ref()).await.expect("agent.run receipt");
+    assert_eq!(error.as_deref(), Some("invalid_arguments"));
+    assert!(
+        h.planned.lock().unwrap().is_empty(),
+        "invalid tier started an agent"
+    );
+    let mut evidence = Evidence::new(
+        "script_workflows_invalid_agent_tier",
+        "script_workflows::workflow_script_rejects_invalid_agent_model_tier",
+    );
+    evidence.record(
+        "invalid_tier_rejected",
+        json!({"task": terminal, "errorCode": error}),
+    );
+    evidence.snapshot(h.state.pool().as_ref()).await;
+    h.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn workflow_script_runs_agent_and_validates_its_edit() {
     let mut h = Harness::start_with_agent(proof_agent).await;
@@ -1083,6 +1233,13 @@ async fn workflow_script_runs_agent_and_validates_its_edit() {
 
     assert_eq!(terminal["state"], "completed", "{terminal}");
     assert_eq!(workflow["state"], "completed", "{workflow}");
+    let pinned_model = workflow_pinned_model(&h, workflow_id).await;
+    assert!(h
+        .planned
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|request| request["model"] == pinned_model));
     let node = attempt(&workflow, "agent_run");
     let verification = verification_report(&workflow);
     assert_eq!(node["status"], "succeeded", "{node}");
@@ -1117,7 +1274,7 @@ async fn workflow_script_runs_agent_and_validates_its_edit() {
         .expect("script execution ID");
     let call = sqlx::query(
         "SELECT status,error_code,invocation_id,replayed \
-         FROM command_script_calls WHERE execution_id=? AND command_id='agent.run'",
+         FROM command_script_calls WHERE execution_id=? AND command_id='agent.run' AND status='succeeded'",
     )
     .bind(execution_id)
     .fetch_one(h.state.pool().as_ref())
@@ -1129,10 +1286,10 @@ async fn workflow_script_runs_agent_and_validates_its_edit() {
     assert!(!call.get::<bool, _>("replayed"));
     let attempt_id = node["attemptId"].as_str().expect("attempt ID").to_owned();
     let pool = h.state.pool();
-    let span: Option<(String, String)> = support::eventually(
+    let span: Option<(String, String, Option<String>)> = support::eventually(
         || async {
             sqlx::query_as(
-                "SELECT status,parent_span_id FROM trace_spans \
+                "SELECT status,parent_span_id,model FROM trace_spans \
                  WHERE workflow_id = ? AND kind = 'agent_run'",
             )
             .bind(workflow_id)
@@ -1140,10 +1297,16 @@ async fn workflow_script_runs_agent_and_validates_its_edit() {
             .await
             .expect("agent span")
         },
-        |span: &Option<(String, String)>| span.as_ref().is_some_and(|(status, _)| status == "ok"),
+        |span: &Option<(String, String, Option<String>)>| {
+            span.as_ref().is_some_and(|(status, _, _)| status == "ok")
+        },
     )
     .await;
-    assert_eq!(span, Some(("ok".to_owned(), attempt_id)), "agent span");
+    assert_eq!(
+        span,
+        Some(("ok".to_owned(), attempt_id, Some(pinned_model))),
+        "agent span"
+    );
     evidence.record(
         "agent_result_passed_both_validators_and_was_traced_under_the_attempt",
         json!({
@@ -2331,6 +2494,13 @@ async fn workflow_script_builds_probes_and_releases_its_own_environment() {
         }),
     );
     assert_eq!(terminal["state"], "completed", "{terminal}");
+    let pinned_model = workflow_pinned_model(&h, &workflow_id).await;
+    assert!(h
+        .planned
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|request| request["model"] == pinned_model));
     let prototype = attempt(&workflow, "prototype");
     assert_eq!(prototype["nodeValidation"]["passed"], true, "{prototype}");
     let output: Value =
@@ -2517,31 +2687,62 @@ async fn assert_pause_keeps_attempt(api: &Signed, workflow_id: &str, hold: Durat
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn pausing_a_standalone_workflow_lets_its_script_finish_and_resume_completes_it() {
+async fn pausing_a_task_workflow_lets_its_busy_script_finish_and_resume_completes_it() {
     let mut h = Harness::start().await;
     let mut evidence = Evidence::new(
-        "script_workflows_pause_standalone",
-        "script_workflows::pausing_a_standalone_workflow_lets_its_script_finish_and_resume_completes_it",
+        "script_workflows_pause_busy_script",
+        "script_workflows::pausing_a_task_workflow_lets_its_busy_script_finish_and_resume_completes_it",
     );
-    let project_id = h.project("Standalone pause project").await;
-    let created = h
+    let project_id = h.project("Busy script pause project").await;
+    let graph = pausable_graph("const end = Date.now() + 5000; while (Date.now() < end) {}");
+    let (status, process) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/processes",
+            Some(process_body(0, graph, PAUSE_CRITERION)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{process}");
+    let process_id = process["id"].as_str().expect("process id");
+    let (status, approved) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/processes/{process_id}/approve"),
+            Some(json!({"expectedVersion": 1})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    let task = h
         .api
         .post(
-            "/api/workflows",
+            "/api/tasks",
             json!({
-                "commandId": "standalone-pause-create",
+                "commandId": "busy-script-pause-create",
                 "expectedVersion": 0,
+                "title": "Run a busy script that outlives a pause",
+                "request": "Run the pinned script and survive a pause.",
+                "criteria": [PAUSE_CRITERION],
                 "projectId": project_id,
-                "graph": pausable_graph("const end = Date.now() + 5000; while (Date.now() < end) {}"),
+                "workflowSelection": "pinned",
+                "preferredProcessId": process_id
             }),
         )
         .await;
-    let workflow_id = created["workflowId"]
-        .as_str()
-        .or(created["workflow"]["workflowId"].as_str())
-        .unwrap_or_else(|| panic!("workflow id in {created}"))
-        .to_owned();
-    workflow_command(&h.api, &workflow_id, "start").await;
+    let task_id = task["id"].as_str().expect("Task ID");
+    start_task(&h.api, task_id, "busy-script-pause").await;
+    let workflow_id = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let task = h.api.get(&format!("/api/tasks/{task_id}")).await;
+            if let Some(id) = task["phases"][0]["workflowId"].as_str() {
+                return id.to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("Task Workflow");
     let running = wait_workflow(&h.api, &workflow_id, script_running).await;
     evidence.record("script_running_before_pause", running);
 

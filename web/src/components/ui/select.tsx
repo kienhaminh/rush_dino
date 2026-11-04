@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { cn } from "cn";
+import { buttonVariants } from "@/components/ui/button";
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react";
 
 const Select = SelectPrimitive.Root;
@@ -41,7 +42,7 @@ function SelectTrigger({
   ...props
 }: SelectPrimitive.Trigger.Props & {
   size?: "sm" | "default";
-  variant?: "default" | "secondary";
+  variant?: "default" | "secondary" | "ghost";
 }) {
   return (
     <SelectPrimitive.Trigger
@@ -49,7 +50,12 @@ function SelectTrigger({
       data-size={size}
       data-variant={variant}
       className={cn(
-        "flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input bg-card py-2 pr-2 pl-2.5 text-sm whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/65 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 data-placeholder:text-muted-foreground data-[size=default]:h-[30px] data-[size=sm]:h-[24px] data-[size=sm]:rounded-md data-[size=sm]:text-xs max-[640px]:data-[size=sm]:min-h-[32px] *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[16px]",
+        variant === "ghost"
+          ? cn(
+              buttonVariants({ variant: "ghost", size: "default" }),
+              "flex items-center gap-2 text-sm shadow-none",
+            )
+          : "flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input bg-card py-2 pr-2 pl-2.5 text-sm whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/65 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 data-placeholder:text-muted-foreground data-[size=default]:h-[30px] data-[size=sm]:h-[24px] data-[size=sm]:rounded-md data-[size=sm]:text-xs max-[640px]:data-[size=sm]:min-h-[32px] *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[16px]",
         variant === "secondary" &&
           "border-transparent bg-muted text-foreground hover:bg-muted/80 dark:bg-muted dark:hover:bg-muted/80",
         className,
@@ -59,7 +65,10 @@ function SelectTrigger({
       {children}
       <SelectPrimitive.Icon
         render={
-          <ChevronDownIcon className="pointer-events-none size-[16px] text-muted-foreground" />
+          <ChevronDownIcon
+            data-icon={variant === "ghost" ? "inline-end" : undefined}
+            className="pointer-events-none size-[16px] text-muted-foreground"
+          />
         }
       />
     </SelectPrimitive.Trigger>

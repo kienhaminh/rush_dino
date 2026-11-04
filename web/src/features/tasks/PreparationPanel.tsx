@@ -119,7 +119,7 @@ export function PreparationPanel({ task }: { task: TaskDetail }) {
         <div>
           <h2 className="font-semibold">Preparation</h2>
           <p className="text-sm text-muted-foreground">
-            Before Phase 1
+            Before the Workflow starts
             {sessions
               ? ` · ${sessions} ${sessions === 1 ? "session" : "sessions"}`
               : ""}
@@ -432,7 +432,7 @@ function ProposalReview({
         </>
       )}
       <div>
-        <h5 className="text-xs font-medium text-muted-foreground">Phase 1</h5>
+        <h5 className="text-xs font-medium text-muted-foreground">Workflow</h5>
         <p className="mt-1">
           <span className="font-medium">{phase.name}</span>{" "}
           <span className="text-muted-foreground">{phase.detail}</span>

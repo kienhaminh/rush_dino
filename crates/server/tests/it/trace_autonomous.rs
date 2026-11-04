@@ -74,24 +74,74 @@ fn workflow_graph() -> Value {
     )
 }
 
-/// Creates a Workflow over HTTP in a fresh Project.
-async fn create_workflow(client: &reqwest::Client, base: &str, graph: Value) -> String {
+/// Creates a Project and an approved fixed Workflow for Task admission.
+async fn create_workflow(
+    client: &reqwest::Client,
+    base: &str,
+    home: &Path,
+    graph: Value,
+) -> (String, String) {
+    let workspace = home.join(format!("project-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&workspace).expect("project workspace");
     let project = post_json(
         client,
         format!("{base}/api/projects"),
-        json!({"name": "Traces"}),
+        json!({"name": "Traces", "path": workspace}),
     )
     .await;
-    let created = post_json(
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let process = post_json(
         client,
-        format!("{base}/api/workflows"),
-        json!({"commandId": format!("create-{}", uuid::Uuid::new_v4()), "expectedVersion": 0, "projectId": project["id"], "graph": graph}),
+        format!("{base}/api/processes"),
+        json!({
+            "expectedVersion": 0, "name": format!("Trace {}", uuid::Uuid::new_v4()),
+            "purpose": "Exercise trace lineage", "instructions": "Run the approved graph",
+            "completionCriteria": graph["criteria"], "enabled": true, "maxNodes": 4,
+            "mode": "fixed", "validator": graph["validator"], "graph": graph
+        }),
     )
     .await;
-    created["workflowId"]
-        .as_str()
-        .unwrap_or_else(|| panic!("workflow id: {created}"))
-        .to_owned()
+    let process_id = process["id"].as_str().expect("process id").to_owned();
+    let approved = post_json(
+        client,
+        format!("{base}/api/processes/{process_id}/approve"),
+        json!({"expectedVersion": 1}),
+    )
+    .await;
+    assert_eq!(approved["reviewState"], "approved", "{approved}");
+    (project_id, process_id)
+}
+
+async fn task_workflow(client: &reqwest::Client, base: &str, task_id: &str) -> String {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let task = get(client, format!("{base}/api/tasks/{task_id}")).await;
+            if let Some(id) = task["phases"][0]["workflowId"].as_str() {
+                let url = format!("{base}/api/workflows/{id}");
+                let response = client
+                    .get(&url)
+                    .header(
+                        "authorization",
+                        signed::authorization(SECRET, "GET", &signed::path_of(&url), b""),
+                    )
+                    .send()
+                    .await
+                    .expect("GET workflow");
+                if response.status().is_success() {
+                    return id.to_owned();
+                }
+                assert_eq!(
+                    response.status(),
+                    reqwest::StatusCode::NOT_FOUND,
+                    "GET {url}"
+                );
+            }
+            assert_ne!(task["state"], "needs_attention", "{task}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("Task Workflow is created")
 }
 
 pub(crate) fn sse(delta: Value) -> Response {
@@ -244,7 +294,7 @@ async fn start_app_configured(
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "trace-mock".to_owned(),
-        model: MODEL.to_owned(),
+        model: "gpt-4o".to_owned(),
     });
     configure(&mut config);
     let mut credentials = CredentialsConfig {
@@ -276,13 +326,27 @@ async fn workflow_run_trace_classifies_timed_out_attempt_and_points_parent_at_it
     let base = start_app(home.path()).await;
     let client = reqwest::Client::new();
 
-    let workflow = create_workflow(&client, &base, workflow_graph()).await;
-    post_json(
+    let graph = workflow_graph();
+    let (project, process) = create_workflow(&client, &base, home.path(), graph.clone()).await;
+    let task = post_json(
         &client,
-        format!("{base}/api/workflows/{workflow}/commands"),
-        json!({"action": "start", "commandId": "trace-start", "expectedVersion": 1}),
+        format!("{base}/api/tasks"),
+        json!({
+            "commandId": "trace-create", "expectedVersion": 0,
+            "title": "Trace timeout", "request": "Run the approved graph",
+            "criteria": graph["criteria"], "projectId": project, "workflowSelection": "pinned",
+            "preferredProcessId": process
+        }),
     )
     .await;
+    let task_id = task["id"].as_str().expect("task id");
+    post_json(
+        &client,
+        format!("{base}/api/tasks/{task_id}/commands"),
+        json!({"action": "start", "commandId": "trace-start", "expectedVersion": 0}),
+    )
+    .await;
+    let workflow = task_workflow(&client, &base, task_id).await;
 
     let detail = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
@@ -518,25 +582,26 @@ async fn cron_started_workflow_run_is_found_by_its_cron_job() {
     let base = start_app(home.path()).await;
     let client = reqwest::Client::new();
 
-    let template = create_workflow(&client, &base, note_graph()).await;
+    let graph = note_graph();
+    let (project, process) = create_workflow(&client, &base, home.path(), graph.clone()).await;
     let cron = post_json(
         &client,
         format!("{base}/api/cron"),
         json!({
             "name": "Nightly note",
             "schedule": {"kind": "every", "interval_seconds": 3600},
-            "target": {"kind": "workflow_run", "workflow_id": template},
+            "target": {"kind": "task", "project_id": project, "title": "Nightly note",
+                "request": "Run the approved graph", "criteria": graph["criteria"], "workflow_id": process},
             "enabled": true
         }),
     )
     .await;
     let cron_id = cron["id"].as_str().expect("cron id").to_owned();
     let triggered = post_json(&client, format!("{base}/api/cron/{cron_id}/run"), json!({})).await;
-    let workflow = triggered["workflowId"]
+    let task_id = triggered["taskId"]
         .as_str()
-        .expect("scheduled workflow id")
-        .to_owned();
-    assert_ne!(workflow, template);
+        .unwrap_or_else(|| panic!("scheduled task id: {triggered}"));
+    let workflow = task_workflow(&client, &base, task_id).await;
 
     let list = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
@@ -595,6 +660,101 @@ async fn cron_started_workflow_run_is_found_by_its_cron_job() {
     write_artifact(
         "trace_cron_workflow.json",
         &json!({"cronJobId": cron_id, "workflowId": workflow, "roots": list, "workflowRun": run_trace}),
+    );
+}
+
+#[tokio::test]
+async fn scheduled_task_trace_keeps_cron_lineage_before_receipt_is_linked() {
+    let home = tempfile::tempdir().expect("temp home");
+    let base = start_app(home.path()).await;
+    let client = reqwest::Client::new();
+    let graph = note_graph();
+    let (project, process) = create_workflow(&client, &base, home.path(), graph.clone()).await;
+    let target = json!({"kind": "task", "project_id": project, "title": "Pending note",
+        "request": "Run the approved graph", "criteria": graph["criteria"], "workflow_id": process});
+    let cron = post_json(
+        &client,
+        format!("{base}/api/cron"),
+        json!({"name": "Pending note", "schedule": {"kind": "every", "interval_seconds": 3600},
+            "target": target, "enabled": false}),
+    )
+    .await;
+    let cron_id = cron["id"].as_str().expect("cron id");
+    let run_id = uuid::Uuid::new_v4().to_string();
+    let pool = support::server::open_db(home.path()).await;
+    let now = Utc::now().to_rfc3339();
+    sqlx::query("INSERT INTO cron_job_runs (id, job_id, status, trigger_kind, started_at, created_at, target_snapshot) VALUES (?, ?, 'running', 'schedule', ?, ?, ?)")
+        .bind(&run_id)
+        .bind(cron_id)
+        .bind(&now)
+        .bind(&now)
+        .bind(target.to_string())
+        .execute(&pool)
+        .await
+        .expect("insert pending cron receipt");
+
+    let task = post_json(
+        &client,
+        format!("{base}/api/tasks"),
+        json!({"commandId": format!("cron-{run_id}-create"), "expectedVersion": 0,
+            "title": "Pending note", "request": "Run the approved graph",
+            "criteria": graph["criteria"], "projectId": project, "workflowSelection": "pinned",
+            "preferredProcessId": process}),
+    )
+    .await;
+    let task_id = task["id"].as_str().expect("task id");
+    post_json(
+        &client,
+        format!("{base}/api/tasks/{task_id}/commands"),
+        json!({"action": "start", "commandId": format!("cron-{run_id}-start"), "expectedVersion": 0}),
+    )
+    .await;
+    let workflow = task_workflow(&client, &base, task_id).await;
+    let list = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let list = get(
+                &client,
+                format!("{base}/api/traces?cronJobId={cron_id}&limit=10"),
+            )
+            .await;
+            if list["items"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|item| item["workflowId"] == workflow))
+            {
+                return list;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("scheduled Workflow trace appears under cron job");
+    let root = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["workflowId"] == workflow)
+        .expect("workflow root");
+    assert_eq!(root["kind"], "workflow_run", "{root}");
+    assert_eq!(root["cronJobId"], cron_id, "{root}");
+    let trace = get(
+        &client,
+        format!("{base}/api/traces/{}", root["traceId"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(
+        trace["root"]["span"]["attributes"]["cronRunId"], run_id,
+        "{trace}"
+    );
+    let linked: Option<String> =
+        sqlx::query_scalar("SELECT task_id FROM cron_job_runs WHERE id = ?")
+            .bind(&run_id)
+            .fetch_one(&pool)
+            .await
+            .expect("read pending receipt");
+    assert!(linked.is_none(), "receipt linked before trace was observed");
+    write_artifact(
+        "trace_cron_pending_task.json",
+        &json!({"receiptRunId": run_id, "taskId": task_id, "workflowId": workflow, "trace": trace}),
     );
 }
 

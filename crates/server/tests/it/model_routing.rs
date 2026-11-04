@@ -1,21 +1,5 @@
-//! With `agent.model_selection = "auto"` and a TypeSafe key, Jev picks the model tier and reasoning
-//! effort of each chat message; with anything else the default model runs.
-//!
-//! The server runs as a child process with `TYPESAFE_ENDPOINT` pointed at a mock Jev and an OpenAI
-//! profile pointed at a recorded LLM, so the tier is resolved to a real catalog model.
-//!
-//! Failure modes this guards:
-//! - Manual mode asks Jev, or auto mode ignores its answer, so the model never follows the tier;
-//! - the tier maps to the wrong model (deep and fast swapped);
-//! - Jev down, an unknown tier or effort, or a missing answer picks a guessed model instead of the
-//!   default one;
-//! - auto mode without a TypeSafe key breaks the run instead of using the default model;
-//! - only one of the two chat entry points (the HTTP run the CLI and API use, the WebSocket the app
-//!   chats over) routes;
-//! - the routing question carries more than the message, or is not a choice question.
-//!
-//! Workflow nodes no longer call models: script graphs (ADR 0036) replaced the `agent` nodes Jev
-//! used to route.
+//! Main uses its fixed model without asking Jev to route, including Project requests that
+//! persist an automatic profile choice for later execution. Explicit choices remain honored.
 //!
 //! Writes `model_routing.json` to `$CARGO_TARGET_TMPDIR`.
 use std::{
@@ -39,6 +23,7 @@ use crate::support::{
 
 const SECRET: &str = "model-routing-operator-secret";
 const DEFAULT_MODEL: &str = "recorded-default";
+const MAIN_MODEL: &str = "gpt-6.1-terra";
 
 type Routed = Arc<Mutex<Vec<Value>>>;
 
@@ -168,6 +153,10 @@ async fn start(auto: bool, with_key: bool) -> Instance {
         "---\nname: software-engineer\ndescription: Offline agent\n---\n\nYou are the offline test agent.\n",
     )
     .expect("seed agent");
+    std::fs::write(
+        home.path().join("agents").join("routing-worker.md"),
+        "---\nname: routing-worker\ndescription: Test worker\ntools: read\ninbox_enabled: true\nmodel: gpt-4.1\n---\n\nYou are a worker.\n",
+    ).expect("seed routing worker");
     let endpoint = format!("{}/jev", jev_server.base);
     let server = start_server_with_env(
         home.path(),
@@ -225,9 +214,13 @@ async fn ask(instance: &Instance, message: &str, over_websocket: bool) -> (Strin
         .iter()
         .rev()
         .find(|request| {
-            request["messages"]
-                .as_array()
-                .is_some_and(|all| all.iter().any(|m| m["content"] == message))
+            request["messages"].as_array().is_some_and(|all| {
+                all.iter().any(|m| {
+                    m["content"]
+                        .as_str()
+                        .is_some_and(|content| content.contains(message))
+                })
+            })
         })
         .unwrap_or_else(|| panic!("an LLM request for {message:?}"));
     (
@@ -237,66 +230,22 @@ async fn ask(instance: &Instance, message: &str, over_websocket: bool) -> (Strin
 }
 
 #[tokio::test]
-async fn jev_picks_the_model_and_effort_of_each_message_in_auto_mode() {
-    let manual = start(false, true).await;
-    let (model, _) = ask(&manual, "deep-please explain this", false).await;
-    assert_eq!(model, DEFAULT_MODEL, "manual mode followed Jev");
-    assert!(
-        manual.routed.lock().unwrap().is_empty(),
-        "manual mode asked Jev"
-    );
-    manual.server.kill().await;
-
+async fn main_uses_its_model_without_jev_routing() {
     let auto = start(true, true).await;
     let mut outcomes = Vec::new();
-    for (message, tier_model, effort, over_websocket) in [
-        (
-            "deep-please plan the migration",
-            "gpt-6-astra",
-            "high",
-            false,
-        ),
-        ("fast-please say hi", "gpt-6-luna", "low", false),
-        ("a plain question", "gpt-6-sol", "medium", false),
-        ("deep-please over the socket", "gpt-6-astra", "high", true),
-        ("fast-please over the socket", "gpt-6-luna", "low", true),
+    for (message, socket) in [
+        ("deep-please plan the migration", false),
+        ("fast-please over the socket", true),
     ] {
-        let (model, sent_effort) = ask(&auto, message, over_websocket).await;
-        assert_eq!(model, tier_model, "{message}");
-        if !sent_effort.is_null() {
-            assert_eq!(sent_effort, effort, "{message}");
-        }
-        outcomes.push(json!({"message": message, "model": model, "effort": sent_effort}));
+        let (model, effort) = ask(&auto, message, socket).await;
+        assert_eq!(model, MAIN_MODEL, "{message}");
+        outcomes.push(json!({"message": message, "model": model, "effort": effort}));
     }
-    {
-        let routed = auto.routed.lock().unwrap();
-        assert_eq!(
-            routed.len(),
-            5,
-            "one routing question per message: {routed:?}"
-        );
-        let question = &routed[0];
-        assert_eq!(question["questions"]["model_tier"]["type"], "choice");
-        assert_eq!(question["questions"]["reasoning_effort"]["type"], "choice");
-        assert_eq!(
-            question["state"].as_object().map(|state| state.len()),
-            Some(1),
-            "the routing question carries only the message: {question}"
-        );
-    }
+    assert!(
+        auto.routed.lock().unwrap().is_empty(),
+        "Main asked Jev to route"
+    );
 
-    for (message, over_websocket) in [
-        ("jev-down please", false),
-        ("odd-tier please", false),
-        ("odd-effort please", false),
-        ("jev-down over the socket", true),
-        ("odd-tier over the socket", true),
-    ] {
-        let (model, _) = ask(&auto, message, over_websocket).await;
-        assert_eq!(model, DEFAULT_MODEL, "{message} guessed a model");
-        outcomes.push(json!({"message": message, "model": model, "fallback": true}));
-    }
-    let before_explicit = auto.routed.lock().unwrap().len();
     let (status, explicit) = auto.server.api.call(
         Method::POST,
         "/api/chat",
@@ -307,37 +256,172 @@ async fn jev_picks_the_model_and_effort_of_each_message_in_auto_mode() {
         auto.llm.requests.lock().unwrap().last().unwrap()["model"],
         "gpt-4.1-mini"
     );
-    assert_eq!(
-        auto.routed.lock().unwrap().len(),
-        before_explicit,
-        "manual pick was sent to Auto"
+    assert!(
+        auto.routed.lock().unwrap().is_empty(),
+        "manual pick asked Jev to route"
     );
-    let (status, explicit_auto) = auto
-        .server
-        .api
-        .call(
-            Method::POST,
-            "/api/chat",
-            Some(json!({"message": "fast-please on this provider", "profile_id": "recorded"})),
-        )
-        .await;
-    assert!(status.is_success(), "{explicit_auto}");
-    assert_eq!(
-        auto.llm.requests.lock().unwrap().last().unwrap()["model"],
-        "gpt-6-luna"
-    );
-    outcomes
-        .push(json!({"manualPickInAuto": "gpt-4.1-mini", "explicitProviderAuto": "gpt-6-luna"}));
     auto.server.kill().await;
 
     let keyless = start(true, false).await;
     let (model, _) = ask(&keyless, "deep-please without a key", false).await;
-    let (socket_model, _) = ask(&keyless, "deep-please without a key over the socket", true).await;
-    assert_eq!(socket_model, DEFAULT_MODEL);
-    assert_eq!(model, DEFAULT_MODEL);
+    assert_eq!(model, MAIN_MODEL);
     assert!(keyless.routed.lock().unwrap().is_empty());
-    outcomes.push(json!({"message": "no TypeSafe key", "model": model, "fallback": true}));
     keyless.server.kill().await;
-
+    outcomes.push(json!({"message": "no TypeSafe key", "model": model}));
     write_artifact("model_routing.json", &json!({"outcomes": outcomes}));
+}
+
+#[tokio::test]
+async fn queued_project_main_keeps_its_auto_profile_model_without_jev_routing() {
+    let instance = start(true, true).await;
+    let (status, project) = instance
+        .server
+        .api
+        .call(
+            Method::POST,
+            "/api/projects",
+            Some(json!({"name": "Routing project"})),
+        )
+        .await;
+    assert!(status.is_success(), "{project}");
+    let project_id = project["id"].as_str().expect("project id");
+    let message = "fast-please project routing regression";
+    let (status, run) = instance
+        .server
+        .api
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(json!({
+                "message": message, "conversationId": "desktop", "projectId": project_id,
+                "profileId": "recorded"
+            })),
+        )
+        .await;
+    assert!(status.is_success(), "{run}");
+    let id = run["id"].as_str().expect("run id");
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        instance._home.path().join("data.db").display()
+    ))
+    .await
+    .expect("open database");
+    let (model, selection): (String, String) = sqlx::query_as(
+        "SELECT r.model,q.model_selection FROM runtime_runs r JOIN project_requests q ON q.run_id=r.id WHERE r.id=?"
+    ).bind(id).fetch_one(&pool).await.expect("queued Project model choice");
+    assert_eq!(selection, "auto");
+    assert_eq!(model, DEFAULT_MODEL);
+    let completed = instance
+        .server
+        .api
+        .get(&format!(
+            "/api/runs/{id}/wait?timeoutMs=30000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(completed["state"], "completed", "{completed}");
+    {
+        let requests = instance.llm.requests.lock().unwrap();
+        let request = requests
+            .iter()
+            .find(|request| {
+                request["messages"].as_array().is_some_and(|messages| {
+                    messages.iter().any(|item| {
+                        item["content"]
+                            .as_str()
+                            .is_some_and(|content| content.contains(message))
+                    })
+                })
+            })
+            .expect("Project Main provider request");
+        assert_eq!(request["model"], model);
+    }
+    assert!(
+        instance.routed.lock().unwrap().is_empty(),
+        "Project Main asked Jev to route"
+    );
+    pool.close().await;
+    instance.server.kill().await;
+}
+
+#[tokio::test]
+async fn assignments_select_worker_model_and_trace_while_ordinary_inbox_keeps_agent_model() {
+    let instance = start(true, true).await;
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        instance._home.path().join("data.db").display()
+    ))
+    .await
+    .expect("open database");
+    let mut evidence = Vec::new();
+    for (message, tier, expected) in [
+        ("assignment fast default", None, MAIN_MODEL),
+        ("assignment balanced explicit", Some("balanced"), MAIN_MODEL),
+        ("ordinary inbox message", None, "gpt-4.1"),
+    ] {
+        if message.starts_with("assignment") {
+            let (status, assigned) = instance
+                .server
+                .api
+                .call(
+                    Method::POST,
+                    "/api/agents/routing-worker/assign",
+                    Some(json!({"message": message, "modelTier": tier})),
+                )
+                .await;
+            assert!(status.is_success(), "{assigned}");
+            let stored_tier: Option<String> =
+                sqlx::query_scalar("SELECT assignment_tier FROM agent_messages WHERE id=?")
+                    .bind(assigned["assignmentId"].as_str().expect("assignment id"))
+                    .fetch_one(&pool)
+                    .await
+                    .expect("stored assignment tier");
+            assert_eq!(stored_tier.as_deref(), Some(tier.unwrap_or("fast")));
+        } else {
+            let (status, sent) = instance.server.api.call(Method::POST, "/api/agent-tools/inbox", Some(json!({"args": {"action": "send", "to": "routing-worker", "content": message}}))).await;
+            assert!(status.is_success(), "{sent}");
+        }
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let (model, trace_model) = loop {
+            let model = instance
+                .llm
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|request| {
+                    request["messages"].as_array().is_some_and(|messages| {
+                        messages
+                            .iter()
+                            .any(|item| crate::support::text_of(item).contains(message))
+                    })
+                })
+                .map(|request| request["model"].clone());
+            let trace_model: Option<String> = sqlx::query_scalar::<_, Option<String>>(
+                "SELECT model FROM trace_spans WHERE name = 'inbox: routing-worker' AND input_excerpt = ? AND status = 'ok'"
+            ).bind(message).fetch_optional(&pool).await.expect("query worker trace").flatten();
+            if let (Some(model), Some(trace_model)) = (model, trace_model) {
+                break (model, trace_model);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "worker or trace did not finish for {message}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        assert_eq!(model, expected, "provider model for {message}");
+        if message.starts_with("assignment") {
+            assert_eq!(trace_model, expected, "trace model for {message}");
+        }
+        evidence.push(json!({"message": message, "model": model, "traceModel": trace_model}));
+    }
+    assert!(
+        instance.routed.lock().unwrap().is_empty(),
+        "worker asked Jev to route"
+    );
+    write_artifact(
+        "assignment_model_routing.json",
+        &json!({"outcomes": evidence}),
+    );
+    pool.close().await;
+    instance.server.kill().await;
 }

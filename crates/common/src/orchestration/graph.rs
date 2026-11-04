@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::de::Error as _;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub const MAX_WORKFLOW_GRAPH_BYTES: usize = 65_536;
 pub const MAX_WORKFLOW_GRAPH_NODES: usize = 32;
@@ -47,9 +47,9 @@ impl WorkflowGraphDiagnostic {
             "graph_schema_retired" => Some(
                 "schemaVersion 2 and 3 are retired; author a schemaVersion 4 graph of `script` nodes",
             ),
-            "node_input_schema_required" | "node_output_schema_required" => Some(
-                "schemaVersion 4 nodes declare object `inputSchema` and `outputSchema`",
-            ),
+            "node_input_schema_required" | "node_output_schema_required" => {
+                Some("schemaVersion 4 nodes declare object `inputSchema` and `outputSchema`")
+            }
             _ => None,
         }
     }
@@ -635,11 +635,7 @@ fn validate_workflow_graph_inner(
         push(&mut out, "graph_size_exceeded", "graph");
     }
     out.truncate(MAX_WORKFLOW_GRAPH_DIAGNOSTICS);
-    if out.is_empty() {
-        Ok(())
-    } else {
-        Err(out)
-    }
+    if out.is_empty() { Ok(()) } else { Err(out) }
 }
 
 /// Assemble one node's inputs. Version 2 preserves the legacy named-output

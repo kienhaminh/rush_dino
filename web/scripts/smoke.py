@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run browser contracts against a real Rust runtime with controlled LLM transport."""
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -39,6 +40,9 @@ class BrowserLlm(fixture.MockUpstreamHandler):
         if path == '/__test/release-task-planner':
             self.server.task_planner_release.set()
             return self._reply(200, b'{"released":true}', 'application/json')
+        if path == '/__test/task-planner-settled':
+            body = json.dumps({'settled': self.server.task_planner_settled.is_set()}).encode()
+            return self._reply(200, body, 'application/json')
         if path == '/__test/script-workflow-planner-called':
             request = self.server.script_workflow_planner_request or {}
             task = request.get('task', {})
@@ -56,10 +60,23 @@ class BrowserLlm(fixture.MockUpstreamHandler):
         return super().do_GET()
 
     def do_POST(self):
-        if self.path.split('?')[0] != '/v1/chat/completions':
+        path = self.path.split('?')[0]
+        if path not in ('/v1/chat/completions', '/v1/responses'):
             return self._unhandled()
+        responses = path == '/v1/responses'
         payload = json.loads(self._body())
-        messages = payload.get('messages', [])
+        if responses:
+            messages = []
+            for item in payload.get('input', []):
+                if item.get('type') == 'function_call_output':
+                    messages.append({'role': 'tool', 'content': item.get('output', '')})
+                elif item.get('role'):
+                    content = item.get('content', '')
+                    if isinstance(content, list):
+                        content = ''.join(part.get('text', '') for part in content)
+                    messages.append({'role': item['role'], 'content': content})
+        else:
+            messages = payload.get('messages', [])
         last_user = max((i for i, m in enumerate(messages) if m.get('role') == 'user'), default=-1)
         content = str(messages[last_user].get('content', '')) if last_user >= 0 else ''
         answered = any(m.get('role') == 'tool' for m in messages[last_user + 1:])
@@ -75,6 +92,9 @@ class BrowserLlm(fixture.MockUpstreamHandler):
         if 'SCRIPT_WORKFLOW_PLANNER' in system and value:
             task = value.get('task', {})
             criteria = task.get('criteria', [])
+            if task.get('title') == 'Browser task cancellation':
+                self.server.task_planner_started.set()
+                self.server.task_planner_release.wait(25)
             self.server.script_workflow_planner_request = value
             self.server.script_workflow_planner_called.set()
             node_id = 'adaptive_result'
@@ -120,7 +140,7 @@ class BrowserLlm(fixture.MockUpstreamHandler):
                             'additionalProperties': False,
                         },
                         'script': {
-                            'source': "const criteria = rd.context.workflow.task.criteria; return {result: 'adaptive-smoke-evidence-174 ' + criteria.join(' | '), criteria};",
+                            'source': "const criteria = rd.context.workflow.task.criteria; return {result: 'web-smoke-task-generated-node-output adaptive-smoke-evidence-174 ' + criteria.join(' | '), criteria};",
                         },
                         'validator': {'source': validator_source, 'criteria': criteria},
                         'timeoutSeconds': 60,
@@ -148,74 +168,14 @@ class BrowserLlm(fixture.MockUpstreamHandler):
                     'total_tokens': 45,
                 },
             }
-            body = ('data: %s\n\ndata: [DONE]\n\n' % json.dumps(chunk)).encode()
+            body = self.stream_body(delta, chunk, responses)
             try:
                 self._reply(200, body, 'text/event-stream')
             except (BrokenPipeError, ConnectionResetError):
                 pass
-            return
-        if 'TASK_PROCESS_ROUTER' in system and value:
-            task = value.get('task', {})
-            phases = value.get('phases', [])
-            title = task.get('title')
-            agents = value.get('agents', [])
-            agent_id = next(
-                (
-                    agent if isinstance(agent, str) else agent.get('id') or agent.get('agentId')
-                    for agent in agents
-                    if (isinstance(agent, str) and agent)
-                    or (isinstance(agent, dict) and (agent.get('id') or agent.get('agentId')))
-                ),
-                None,
-            )
-            if title == 'Browser task cancellation' and not phases:
-                self.server.task_planner_started.set()
-                self.server.task_planner_release.wait(25)
-            if phases:
-                response = {
-                    'decision': 'complete',
-                    'summary': 'web-smoke-task-completed-result',
-                    'criteriaEvidence': [
-                        {
-                            'criterion': task['criteria'][0],
-                            'phaseOrdinal': 0,
-                            'nodeId': 'generated_result',
-                            'quote': 'web-smoke-task-generated-node-output',
-                        },
-                    ],
-                }
-            else:
-                node = {
-                    'id': 'generated_result',
-                    'capability': 'agent',
-                    'instructions': 'Produce web-smoke-task-generated-node-output as the result.',
-                    'dependsOn': [],
-                    'inputs': [],
-                    'outputs': [],
-                    'timeoutSeconds': 60,
-                    'maxAttempts': 1,
-                }
-                if agent_id:
-                    node['agentId'] = agent_id
-                response = {
-                    'decision': 'continue',
-                    'processId': task.get('preferredProcessId') or 'analysis',
-                    'graph': {
-                        'schemaVersion': 2,
-                        'objective': 'Create the requested browser smoke result',
-                        'criteria': ['The generated browser result is available.'],
-                        'maxConcurrency': 1,
-                        'nodes': [node],
-                    },
-                }
-            delta = {'content': json.dumps(response)}
-            finish = 'stop'
-            chunk = {'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}], 'usage': {'prompt_tokens': 40, 'completion_tokens': 5, 'total_tokens': 45}}
-            body = ('data: %s\n\ndata: [DONE]\n\n' % json.dumps(chunk)).encode()
-            try:
-                self._reply(200, body, 'text/event-stream')
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+            finally:
+                if task.get('title') == 'Browser task cancellation':
+                    self.server.task_planner_settled.set()
             return
         project_tool = None
         if 'web-smoke-project-documents-draft' in content and not answered:
@@ -260,82 +220,6 @@ class BrowserLlm(fixture.MockUpstreamHandler):
             project_tool = {
                 'name': 'spec',
                 'arguments': {'action': 'submit', 'slug': 'browser-access'},
-            }
-        elif 'web-smoke-workflow-legacy' in content and not answered:
-            project_tool = {
-                'name': 'workflow',
-                'arguments': {
-                    'action': 'create',
-                    'graph': {
-                        'schemaVersion': 2,
-                        'objective': 'Browser smoke legacy graph',
-                        'criteria': ['Legacy graph fixture renders'],
-                        'maxConcurrency': 1,
-                        'nodes': [
-                            {
-                                'id': 'legacy_step',
-                                'capability': 'agent',
-                                'instructions': 'Legacy graph fixture node.',
-                                'dependsOn': [],
-                                'inputs': [],
-                                'outputs': [],
-                                'timeoutSeconds': 60,
-                                'maxAttempts': 1,
-                            },
-                        ],
-                    },
-                },
-            }
-        elif 'web-smoke-workflow-create' in content and not answered:
-            project_id = next(
-                (word for word in content.split() if word.startswith('proj_')),
-                None,
-            )
-            if not project_id:
-                raise ValueError('Workflow smoke prompt did not include its Project id')
-            project_tool = {
-                'name': 'workflow',
-                'arguments': {
-                    'action': 'create',
-                    'projectId': project_id,
-                    'graph': {
-                        'schemaVersion': 3,
-                        'objective': 'Browser smoke dependency workflow',
-                        'criteria': ['Browser smoke workflow output is available'],
-                        'maxConcurrency': 1,
-                        'input': {},
-                        'inputSchema': {'type': 'object'},
-                        'nodes': [
-                            {
-                                'id': 'prepare_output',
-                                'capability': 'agent',
-                                'instructions': 'Produce the browser smoke workflow output.',
-                                'dependsOn': [],
-                                'inputs': [],
-                                'outputs': [],
-                                'inputSchema': {'type': 'object'},
-                                'outputSchema': {'type': 'string', 'minLength': 1},
-                                'timeoutSeconds': 60,
-                                'maxAttempts': 1,
-                            },
-                            {
-                                'id': 'verify_output',
-                                'capability': 'agent',
-                                'instructions': 'Verify the prepared browser smoke output.',
-                                'dependsOn': ['prepare_output'],
-                                'inputs': [],
-                                'outputs': [],
-                                'inputSchema': {'type': 'object'},
-                                'outputSchema': {'type': 'string', 'minLength': 1},
-                                'timeoutSeconds': 60,
-                                'maxAttempts': 1,
-                            },
-                        ],
-                        'edges': [
-                            {'from': 'prepare_output', 'to': 'verify_output', 'mappings': []},
-                        ],
-                    },
-                },
             }
         elif 'web-smoke-workflow-link' in content and not answered:
             workflow_id = next(
@@ -418,17 +302,36 @@ class BrowserLlm(fixture.MockUpstreamHandler):
         chunk = {'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}], 'usage': {'prompt_tokens': 40, 'completion_tokens': 5, 'total_tokens': 45}}
         if 'web-smoke-context-unscaled' in content:
             chunk.pop('usage', None)
-        if 'web-smoke-context-reported' in content:
-            usage = chunk.pop('usage')
-            body = ('data: %s\n\ndata: %s\n\ndata: [DONE]\n\n' % (
-                json.dumps(chunk), json.dumps({'choices': [], 'usage': usage})
-            )).encode()
-        else:
-            body = ('data: %s\n\ndata: [DONE]\n\n' % json.dumps(chunk)).encode()
+        body = self.stream_body(delta, chunk, responses, 'web-smoke-context-reported' in content)
         try:
             self._reply(200, body, 'text/event-stream')
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    @staticmethod
+    def stream_body(delta, chunk, responses, separate_usage=False):
+        if responses:
+            events = []
+            for call in delta.get('tool_calls', []):
+                item = {'type': 'function_call', 'id': 'item_' + call['id'],
+                        'call_id': call['id'], 'name': call['function']['name'],
+                        'arguments': call['function']['arguments']}
+                events.extend([{'type': 'response.output_item.added', 'item': item},
+                               {'type': 'response.output_item.done', 'item': item}])
+            if delta.get('content'):
+                events.append({'type': 'response.output_text.delta', 'delta': delta['content']})
+            completed = {'type': 'response.completed', 'response': {'status': 'completed'}}
+            if 'usage' in chunk:
+                completed['response']['usage'] = {'input_tokens': chunk['usage']['prompt_tokens'],
+                                                  'output_tokens': chunk['usage']['completion_tokens']}
+            events.append(completed)
+            return ''.join('data: %s\n\n' % json.dumps(event) for event in events).encode()
+        if separate_usage:
+            usage = chunk.pop('usage')
+            return ('data: %s\n\ndata: %s\n\ndata: [DONE]\n\n' % (
+                json.dumps(chunk), json.dumps({'choices': [], 'usage': usage})
+            )).encode()
+        return ('data: %s\n\ndata: [DONE]\n\n' % json.dumps(chunk)).encode()
 
 
 def free_port():
@@ -458,20 +361,23 @@ def main():
     evidence = Path(tempfile.mkdtemp(prefix='rushdino-web-evidence-'))
     processes = []
     # Supervisor control sockets must fit macOS's short Unix socket path limit.
-    temporary_root = '/private/tmp' if sys.platform == 'darwin' and '--script-workflows' in sys.argv else None
+    temporary_root = '/private/tmp' if sys.platform == 'darwin' and ('--script-workflows' in sys.argv or '--tasks' in sys.argv) else None
     with tempfile.TemporaryDirectory(prefix='rushdino-web-smoke-', dir=temporary_root) as temporary:
         parent = Path(temporary)
         upstream = fixture.MockUpstream(evidence / 'llm.log')
         upstream.RequestHandlerClass = BrowserLlm
         upstream.task_planner_started = threading.Event()
         upstream.task_planner_release = threading.Event()
+        upstream.task_planner_settled = threading.Event()
         upstream.script_workflow_planner_called = threading.Event()
         upstream.script_workflow_planner_request = None
         thread = threading.Thread(target=upstream.serve_forever, daemon=True)
         thread.start()
         backend_port, web_port = free_port(), free_port()
         home = fixture.make_home(parent, backend_port, upstream.base_url)
-        if '--script-workflows' in sys.argv:
+        credentials_path = home / 'credentials.toml'
+        credentials_path.write_text(credentials_path.read_text().replace('openai_api_key = "sk-benchmark"\n', ''))
+        if '--script-workflows' in sys.argv or '--tasks' in sys.argv:
             supervisor = ROOT / 'target/debug/rushdino-supervisor'
             if not supervisor.is_file():
                 raise RuntimeError(
@@ -484,17 +390,56 @@ def main():
                     f'supervisor_path = {json.dumps(str(supervisor))}\n'
                 )
         if '--model-choice' in sys.argv or '--context' in sys.argv:
+            selected_profile = 'benchmark'
             config_path = home / 'config.toml'
             config_path.write_text(config_path.read_text().replace('provider_kind = "ollama"', 'provider_kind = "openai"').replace('auth_method = "none"', 'auth_method = "apikey"').replace(f'base_url = "{upstream.base_url}"', f'base_url = "{upstream.base_url}/v1"'))
             with (home / 'credentials.toml').open('a') as credentials:
                 credentials.write('\n[profiles.benchmark]\napi_key = "sk-benchmark"\n')
-        env = {key: value for key, value in os.environ.items() if not key.startswith('RUSHDINO_') and key != 'RUSH_DINO_API_SECRET'}
+        else:
+            selected_profile = 'smoke-openai'
+            with (home / 'config.toml').open('a') as config:
+                config.write(
+                    '\n[[profiles]]\n'
+                    'id = "smoke-openai"\n'
+                    'name = "Smoke OpenAI"\n'
+                    'provider_kind = "openai"\n'
+                    'auth_method = "apikey"\n'
+                    'default_model = "gpt-6.1-terra"\n'
+                    f'base_url = "{upstream.base_url}/v1"\n'
+                )
+            with (home / 'credentials.toml').open('a') as credentials:
+                credentials.write('\n[profiles.smoke-openai]\napi_key = "sk-benchmark"\n')
+        with (home / 'config.toml').open('a') as config:
+            config.write(f'\n[chat_model_choice]\nprofile_id = "{selected_profile}"\nmodel = "gpt-6.1-terra"\n')
+        env = {key: value for key, value in os.environ.items() if not key.startswith('RUSHDINO_') and key not in ('RUSH_DINO_API_SECRET', 'OPENAI_API_KEY')}
         env.update(RUSHDINO_HOME=str(home), RUSHDINO_ASSETS_BASE=upstream.base_url + '/assets', RUST_LOG='info')
         try:
             with open(evidence / 'server.log', 'w') as backend_log, open(evidence / 'gateway.log', 'w') as gateway_log:
                 backend = subprocess.Popen([str(binary)], env=env, cwd=ROOT, stdout=backend_log, stderr=subprocess.STDOUT)
                 processes.append(backend)
                 ready(f'http://127.0.0.1:{backend_port}/healthz', backend)
+                if '--workflows' in sys.argv or '--hub-only' in sys.argv:
+                    now = datetime.now(timezone.utc).isoformat()
+                    graph = {
+                        'schemaVersion': 3, 'objective': 'Historical browser smoke execution',
+                        'criteria': ['Historical execution was completed.'], 'maxConcurrency': 1,
+                        'input': {}, 'inputSchema': {'type': 'object'}, 'edges': [],
+                        'nodes': [{'id': 'historical_node', 'capability': 'agent_session',
+                                   'agentId': 'main', 'instructions': 'Review the historical result.',
+                                   'dependsOn': [], 'inputs': [], 'outputs': [], 'arguments': {},
+                                   'inputSchema': {'type': 'object'}, 'outputSchema': {'type': 'string'},
+                                   'timeoutSeconds': 60, 'maxAttempts': 1}],
+                    }
+                    # Match the field-ordered typed graph that the runtime hashes on read.
+                    node = graph['nodes'][0]
+                    canonical_node = {key: node[key] for key in ('id', 'capability', 'agentId', 'instructions', 'dependsOn', 'inputs', 'outputs', 'timeoutSeconds', 'maxAttempts', 'inputSchema', 'outputSchema')}
+                    canonical_graph = {key: graph[key] for key in ('schemaVersion', 'objective', 'criteria')}
+                    canonical_graph.update(nodes=[canonical_node], maxConcurrency=graph['maxConcurrency'], inputSchema=graph['inputSchema'])
+                    digest = hashlib.sha256(b'rushdino:canonical:v1:workflow_graph_v3\0' + json.dumps(canonical_graph, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
+                    with sqlite3.connect(home / 'data.db') as db:
+                        owner = db.execute('SELECT operator_id FROM operator WHERE singleton = 1').fetchone()[0]
+                        db.execute("INSERT INTO works (work_id,owner_id,command_id,request,objective,criteria_json,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,'completed','completed',1,1,?,?,?)", ('work_hub_historical', owner, 'hub-historical', 'Review the historical result.', graph['objective'], json.dumps(graph['criteria']), '{}', '{}', now, 'rev_hub_historical', now, now))
+                        db.execute('INSERT INTO workflow_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES (?,?,?,?,?,?,?)', ('rev_hub_historical', owner, 'work_hub_historical', 1, json.dumps(graph), digest, now))
                 if '--tool-activity' in sys.argv:
                     now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
                     rows = []
@@ -542,10 +487,12 @@ def main():
                     return
                 browser_args = [
                     'bun',
-                    'scripts/smoke-script-workflows.mjs' if '--script-workflows' in sys.argv else 'scripts/smoke-tasks.mjs' if '--tasks' in sys.argv else 'scripts/smoke-workflows.mjs' if '--workflows' in sys.argv else 'scripts/smoke-browser.mjs',
+                    'scripts/smoke-script-workflows.mjs' if '--script-workflows' in sys.argv else 'scripts/smoke-tasks.mjs' if '--tasks' in sys.argv else 'scripts/smoke-workflows.mjs' if '--workflows' in sys.argv or '--hub-only' in sys.argv else 'scripts/smoke-browser.mjs',
                     f'http://{browser_host}:{frontend_port}',
                     str(evidence),
                 ]
+                if '--hub-only' in sys.argv:
+                    browser_args.append('--hub-only')
                 if '--model-choice' in sys.argv:
                     browser_args.append('--model-choice')
                 if '--project-files' in sys.argv:

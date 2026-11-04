@@ -49,6 +49,7 @@ for (const state of ["failed", "aborted"] as const) {
       model: "model",
     };
     let latest = oldRun;
+    let activeRun: typeof submitted | null = null;
     let runsReads = 0;
     globalThis.fetch = (async (
       input: RequestInfo | URL,
@@ -60,7 +61,7 @@ for (const state of ["failed", "aborted"] as const) {
         body = {
           id: "desktop",
           messages: [],
-          activeRun: null,
+          activeRun,
           pendingInputRequests: [],
         };
       else if (path.startsWith("/api/runs?")) {
@@ -130,6 +131,16 @@ for (const state of ["failed", "aborted"] as const) {
         state === "failed" ? "auto_review" : "full_access",
       );
       expect(host.textContent).not.toContain("Not sent · Old failure");
+      activeRun = submitted;
+      await act(async () => {
+        await client.invalidateQueries({
+          queryKey: ["conversation", "desktop"],
+        });
+      });
+      await waitFor(
+        () => !!host.querySelector('[aria-label="RushDino is working"]'),
+      );
+      expect(host.textContent).not.toContain("Sending…");
       expect(
         [...host.querySelectorAll("button")].some(
           (button) => button.textContent === "Retry",
@@ -140,8 +151,12 @@ for (const state of ["failed", "aborted"] as const) {
         state,
         error: state === "failed" ? "New failure" : null,
       };
+      activeRun = null;
       await act(async () => {
         await client.invalidateQueries({ queryKey: ["runs", "desktop"] });
+        await client.invalidateQueries({
+          queryKey: ["conversation", "desktop"],
+        });
       });
       await waitFor(() =>
         [...host.querySelectorAll("button")].some(

@@ -94,3 +94,17 @@ pub fn model_override(template: &AgentTemplate, provider: &Provider) -> Option<S
     let chosen = resolve_agent_model(template, provider);
     (chosen.source != "default").then_some(chosen.model)
 }
+
+/// Resolve a tier selected for this delegation on the active provider.
+pub fn resolve_delegation_model(provider: &Provider, tier: ModelTier) -> AgentModel {
+    let resolved = provider.resolve_tier(tier);
+    AgentModel {
+        model: resolved.model,
+        source: "delegation",
+        reason: format!("Main selected {}: {}", tier.as_str(), resolved.reason),
+    }
+}
+
+#[cfg(test)]
+#[path = "model_choice_tests.rs"]
+mod tests;

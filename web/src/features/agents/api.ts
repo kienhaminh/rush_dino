@@ -73,7 +73,7 @@ export type AgentInput = {
   name: string;
   description: string;
   systemPrompt: string;
-  modelTier: string;
+  modelTier?: string;
   create: boolean;
 };
 export const agentKeys = {

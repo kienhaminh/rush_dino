@@ -1,6 +1,6 @@
 //! A Workflow run binds its Epoch when it is admitted:
-//! - Workflow detail has `epochId` right after Start and keeps it through completion;
-//! - a scheduled Run started by cron binds its own Epoch while its source stays unbound.
+//! - a Task Workflow has `epochId` when visible and keeps it through completion;
+//! - each scheduled Task Workflow binds an Epoch and retains its selected Workflow snapshot.
 //!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/workflow_run_admission_epoch.json`.
 //!
@@ -54,12 +54,90 @@ fn graph(name: &str) -> Value {
     })
 }
 
-async fn create(api: &Signed, project_id: &str, name: &str) -> Value {
-    api.post(
-        "/api/workflows",
-        json!({"commandId": format!("create-{name}"), "expectedVersion": 0, "projectId": project_id, "graph": graph(name)}),
-    )
+async fn create_process(api: &Signed) -> String {
+    let graph = graph("target");
+    let process = api
+        .post(
+            "/api/processes",
+            json!({
+                "expectedVersion": 0, "name": "Admission epoch process",
+                "purpose": "Exercise admission", "instructions": "Run the approved graph",
+                "completionCriteria": graph["criteria"], "enabled": true, "maxNodes": 1,
+                "mode": "fixed", "validator": graph["validator"], "graph": graph
+            }),
+        )
+        .await;
+    let process_id = process["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("process: {process}"));
+    let approved = api
+        .post(
+            &format!("/api/processes/{process_id}/approve"),
+            json!({"expectedVersion": 1}),
+        )
+        .await;
+    assert_eq!(approved["reviewState"], "approved", "{approved}");
+    process_id.to_owned()
+}
+
+async fn create_task(api: &Signed, project_id: &str, process_id: &str) -> String {
+    let task = api
+        .post(
+            "/api/tasks",
+            json!({
+                "commandId": "create-epoch-task", "expectedVersion": 0,
+                "title": "Admission epoch", "request": "Run the approved graph",
+                "criteria": [CRITERION], "projectId": project_id, "workflowSelection": "pinned",
+                "preferredProcessId": process_id
+            }),
+        )
+        .await;
+    let task_id = task["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("task: {task}"));
+    let started = api
+        .post(
+            &format!("/api/tasks/{task_id}/commands"),
+            json!({
+                "action": "start", "commandId": "start-epoch-task", "expectedVersion": 0
+            }),
+        )
+        .await;
+    assert!(started.get("error").is_none(), "{started}");
+    task_id.to_owned()
+}
+
+async fn admitted_workflow(
+    api: &Signed,
+    task_id: &str,
+    process_id: &str,
+) -> (String, Value, Value) {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let task = api.get(&format!("/api/tasks/{task_id}")).await;
+            if let Some(id) = task["phases"][0]["workflowId"].as_str() {
+                let (status, detail) = api
+                    .call(reqwest::Method::GET, &format!("/api/workflows/{id}"), None)
+                    .await;
+                if status.is_success()
+                    && !(detail["state"] == "queued" && detail["reason"] == "draft")
+                {
+                    assert!(
+                        detail["epochId"].is_string(),
+                        "no epochId at admission: {detail}"
+                    );
+                    assert_eq!(task["workflowSelection"], "pinned", "{task}");
+                    assert_eq!(task["preferredProcessId"], process_id, "{task}");
+                    assert_eq!(task["phases"][0]["process"]["id"], process_id, "{task}");
+                    return (id.to_owned(), detail, task["phases"][0]["process"].clone());
+                }
+            }
+            assert_ne!(task["state"], "needs_attention", "{task}");
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
     .await
+    .expect("Task Workflow to be admitted")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -101,54 +179,65 @@ async fn workflow_runs_bind_their_epoch_at_admission() {
         .await;
     let project_id = project["id"].as_str().expect("Project ID");
 
-    let target = create(&api, project_id, "target").await;
-    let target_id = target["workflowId"]
-        .as_str()
-        .expect("workflowId")
-        .to_owned();
-    assert!(
-        api.get(&format!("/api/workflows/{target_id}")).await["epochId"].is_null(),
-        "a draft has no Epoch"
-    );
-    api.post(
-        &format!("/api/workflows/{target_id}/commands"),
-        json!({"action": "start", "commandId": "start-target", "expectedVersion": target["workflowVersion"]}),
-    )
-    .await;
-    let admitted = api.get(&format!("/api/workflows/{target_id}")).await;
+    let process_id = create_process(&api).await;
+    let target_task = create_task(&api, project_id, &process_id).await;
+    let (target_id, admitted, target_snapshot) =
+        admitted_workflow(&api, &target_task, &process_id).await;
     let epoch = admitted["epochId"].clone();
-    assert!(epoch.is_string(), "no epochId at admission: {admitted}");
     let completed = api.wait_for_workflow(&target_id, "completed").await;
     assert_eq!(completed["epochId"], epoch, "{completed}");
+    let target_after = api.get(&format!("/api/tasks/{target_task}")).await;
+    assert_eq!(
+        target_after["phases"][0]["process"], target_snapshot,
+        "{target_after}"
+    );
 
-    let source = create(&api, project_id, "source").await;
-    let source_id = source["workflowId"].as_str().unwrap().to_owned();
-    let job = api
-        .post(
-            "/api/cron",
-            json!({
-                "name": "scheduled source",
-                "schedule": {"kind": "at", "run_at": "2099-01-01T00:00:00Z"},
-                "target": {"kind": "workflow_run", "workflow_id": source_id},
-            }),
-        )
-        .await;
-    let job_id = job["id"]
-        .as_str()
-        .or_else(|| job["job"]["id"].as_str())
-        .expect("cron job id")
-        .to_owned();
-    let run = api
-        .post(&format!("/api/cron/{job_id}/run"), json!({}))
-        .await;
-    let scheduled_id = run["workflowId"]
-        .as_str()
-        .unwrap_or_else(|| panic!("scheduled workflowId: {run}"))
-        .to_owned();
-    let scheduled = api.get(&format!("/api/workflows/{scheduled_id}")).await;
-    assert!(scheduled["epochId"].is_string(), "{scheduled}");
-    let source_detail = api.get(&format!("/api/workflows/{source_id}")).await;
-    assert!(source_detail["epochId"].is_null(), "{source_detail}");
+    let mut scheduled_runs = Vec::new();
+    for occurrence in 0..2 {
+        let job = api.post("/api/cron", json!({
+            "name": format!("scheduled admission {occurrence}"),
+            "schedule": {"kind": "at", "run_at": "2099-01-01T00:00:00Z"},
+            "target": {"kind": "task", "project_id": project_id, "title": "Scheduled admission",
+                "request": "Run the approved graph", "criteria": [CRITERION], "workflow_id": process_id},
+        })).await;
+        let job_id = job["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("cron job: {job}"));
+        let run = api
+            .post(&format!("/api/cron/{job_id}/run"), json!({}))
+            .await;
+        let task_id = run["taskId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("scheduled task: {run}"));
+        let (id, admitted, snapshot) = admitted_workflow(&api, task_id, &process_id).await;
+        let scheduled_epoch = admitted["epochId"].clone();
+        let finished = api.wait_for_workflow(&id, "completed").await;
+        assert_eq!(finished["epochId"], scheduled_epoch, "{finished}");
+        let task = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let task = api.get(&format!("/api/tasks/{task_id}")).await;
+                if matches!(
+                    task["state"].as_str(),
+                    Some("completed" | "needs_attention" | "cancelled")
+                ) {
+                    break task;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("scheduled Task to settle");
+        assert_eq!(task["state"], "completed", "{task}");
+        assert_eq!(task["phases"][0]["process"], snapshot, "{task}");
+        rushdino_server::cron_runtime::tick(&state.engine().expect("engine")).await;
+        scheduled_runs
+            .push(json!({"taskId": task_id, "workflowId": id, "epochId": scheduled_epoch}));
+    }
+    assert_ne!(scheduled_runs[0]["taskId"], scheduled_runs[1]["taskId"]);
+    assert_ne!(
+        scheduled_runs[0]["workflowId"],
+        scheduled_runs[1]["workflowId"]
+    );
 
     write_artifact(
         "workflow_run_admission_epoch.json",
@@ -156,8 +245,7 @@ async fn workflow_runs_bind_their_epoch_at_admission() {
             "targetPlan": target_id,
             "epochAtAdmission": epoch,
             "epochAtEnd": completed["epochId"],
-            "scheduledPlan": scheduled_id,
-            "scheduledEpoch": scheduled["epochId"],
+            "scheduledRuns": scheduled_runs,
         }),
     );
     if let Some(engine) = state.engine_opt() {

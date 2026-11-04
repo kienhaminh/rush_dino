@@ -1,5 +1,5 @@
 //! Epoch boundaries for conversations and Workflow runs.
-use rushdino_common::models::Message;
+use rushdino_common::models::{Message, DESKTOP_CONVERSATION_ID};
 use rushdino_common::Result;
 
 use crate::{
@@ -95,6 +95,10 @@ impl crate::engine::AgentEngine {
         let agents = self.listed_agents(variant).await;
         let mut snapshot = match &tools {
             Some(tools) => self.epoch_snapshot_with(variant, tools, agents).await,
+            None if conversation_id == DESKTOP_CONVERSATION_ID => {
+                self.epoch_snapshot_with(variant, &self.session_ctx.for_main_chat(), agents)
+                    .await
+            }
             None => {
                 self.epoch_snapshot_with(variant, &self.main_tooling(), agents)
                     .await
@@ -135,8 +139,23 @@ impl crate::engine::AgentEngine {
     pub(crate) async fn conversation_epoch(&self, conversation_id: &str) -> Result<Epoch> {
         let variant = PromptVariant::Operator;
         if let Some(binding) = self.epochs.conversation_binding(conversation_id).await? {
-            if binding.variant == variant {
+            let old_main_presentation = conversation_id == DESKTOP_CONVERSATION_ID
+                && binding.epoch.snapshot.layers.l1_static.contains(
+                    include_str!(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/prompts/inline-ui-prompt.txt"
+                    ))
+                    .trim_end(),
+                );
+            if binding.variant == variant && !old_main_presentation {
                 return Ok(binding.epoch);
+            }
+            if old_main_presentation {
+                let fresh = self.conversation_snapshot(conversation_id, variant).await;
+                return self
+                    .epochs
+                    .rebind_conversation(conversation_id, variant, fresh)
+                    .await;
             }
         }
         self.retire_bootstrap();

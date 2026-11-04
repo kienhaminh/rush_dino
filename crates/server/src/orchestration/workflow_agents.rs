@@ -51,7 +51,12 @@ impl WorkflowAgents for RuntimeWorkflowAgents {
                 "the Workflow has no provider and model to run an agent with".into(),
             ));
         };
-        let choice = choices.resolve_pinned(profile, model).await?;
+        let mut choice = choices.resolve_pinned(profile, model).await?;
+        if let Some(tier) = call.model_tier {
+            choice.model =
+                rushdino_agent::model_choice::resolve_delegation_model(&choice.provider, tier)
+                    .model;
+        }
         engine
             .run_workflow_agent(WorkflowAgentRequest {
                 workflow_id: &call.workflow_id,

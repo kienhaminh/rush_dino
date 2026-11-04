@@ -28,18 +28,18 @@ A workspace-wide definition (prompt, model tier, tools, claim tags) reused throu
 _Avoid_: Employee, worker
 
 **Model tier**:
-Required capability (`fast`, `balanced`, `deep`), resolved within the run's provider. A pinned model wins; with neither, the Agent uses the run's model.
+A capability level (`fast`, `balanced`, `deep`) Main selects for delegated team work, defaulting to `fast`.
 _Avoid_: Model level, model size
 
 **Model selection**:
-Main chat's model/effort choice, saved on the server and used by every run that names no model: `manual` uses the picker's model with no routing; `auto` (needs a TypeSafe key) lets Jev choose a Model tier and effort per run, falling back to Main chat's model.
+Main uses OpenAI `gpt-6.1-terra` by default and selects a Model tier when delegating to the team. Chat and Settings do not offer a model choice; routing does not require TypeSafe or Jev.
 _Avoid_: Model routing mode
 
 **Security level**:
 The operator's per-run choice of shell authorization: Standard asks when needed, Auto Review independently reviews those requests, and Full Access removes shell approval and confinement. Delegated work inherits it (ADR 0066).
 
 **Background provider**:
-The provider for runs that name no model (cron, inbox, Project turns, Workflows, Telegram, Background sessions): Main chat's pick, else the last Main request's named profile, else the first resolving profile. A Workflow keeps the provider it pinned. In `auto`, Jev chooses tier/effort within it, never above the run's model.
+The connected provider used for unattended work (cron, inbox, Project turns, Workflows, Telegram and Background sessions). A Workflow keeps the provider it pinned.
 _Avoid_: Background model
 
 **Temperament**:
@@ -57,7 +57,7 @@ _Avoid_: Default agents, preset herd
 ### Tasks and Workflows
 
 **Task**:
-A request in a Project, its completion criteria and its progress through one or more phases. The operator or an agent files it (a Task automation is planned); each phase's Workflow is selected automatically, pinned, or planned adaptively.
+A request in a Project, its completion criteria and its execution using one Workflow. The operator, an agent or a Task automation files it; the Workflow is selected automatically, pinned, or planned adaptively.
 _Avoid_: Node, agent assignment
 
 **Idea**:
@@ -65,7 +65,7 @@ A rough description the operator files instead of a written request. It starts a
 _Avoid_: Draft, prompt
 
 **Preparation**:
-The stage before Phase 1 of a Task started from an Idea: Rex reads the named context, asks at most three questions in Needs you and proposes the Task. No phase runs until the operator approves the Proposal (ADR 0065).
+The stage before execution of a Task started from an Idea: Rex reads the named context, asks at most three questions in Needs you and proposes the Task. Execution starts only after the operator approves the Proposal (ADR 0065).
 _Avoid_: Phase 0, planning phase
 
 **Preparation question**:
@@ -73,28 +73,28 @@ A question Rex asks during Preparation, with suggested options; the operator ans
 _Avoid_: Input request
 
 **Proposal**:
-What Preparation produces for approval: the request, the Done when criteria, the Workflow Phase 1 runs on and what changed from the Idea. Approving it, edited or not, starts Phase 1 (ADR 0065).
+What Preparation produces for approval: the request, the Done when criteria, an optional Workflow choice and what changed from the Idea. Approving it, edited or not, starts the Task; the planner chooses a Workflow if none was selected (ADR 0065).
 _Avoid_: Plan, change proposal
 
 **Done when**:
-The operator-facing name of a Task's completion criteria. The Workflow validator checks the final phase against them before the Task is done.
+The operator-facing name of a Task's completion criteria. The Workflow validator checks the deliverables against them before the Task is done.
 _Avoid_: Acceptance criteria
 
 **Automation** (planned):
-A schedule that starts unattended work, either a Job or a Task automation. Shipped cron runs target an Agent turn or admit a Workflow directly.
+A schedule that starts unattended work, either a Job or a Task automation.
 _Avoid_: Trigger, workflow trigger
 
 **Job** (planned):
 An Automation that runs one prompt in Main on each run and reports its result; it files no Task.
 _Avoid_: Simple automation
 
-**Task automation** (planned):
-An Automation that files a Task on each run, optionally naming the Workflow to use.
+**Task automation**:
+An Automation that files a Task on each run with its selected Workflow.
 _Avoid_: Workflow automation
 
 **Workflow**:
-A reusable process for a Task phase: a fixed or adaptive graph of validated scripts with explicit completion conditions. An operator approves each reusable version.
-_Avoid_: Entire Task, individual node
+A fixed or adaptive process of validated scripts with explicit completion conditions, used to perform a Task. An operator approves each reusable version before a Task can use it; ad-hoc adaptive exploration uses a Task-local policy.
+_Avoid_: Entire Task, individual node, Phase guide
 
 **Fixed workflow**:
 A Workflow whose scripts, dependencies and validators are approved before a run and remain stable during that run. A settled failure needs review and explicit recovery, not an improvised repair.
@@ -103,7 +103,7 @@ A Workflow whose scripts, dependencies and validators are approved before a run 
 A Workflow whose steps are discovered in bounded batches from observed outcomes, while its objective and final validator remain fixed.
 
 **Phase**:
-One application of a Workflow to a Task. Its result informs which Workflow should run next or whether the Task meets its completion criteria.
+An execution record for a Task. Adaptive execution can run several batches in one phase; verified completion of a batch completes the Task.
 
 **Node**:
 A bounded unit of work planned by an agent for a particular Task phase, with its own dependencies and result.
@@ -144,7 +144,7 @@ _Avoid_: caller header
 An API route marked `Agent` in the route table, which any Caller token may call; every other route is the operator's, or a Main route, and refuses other tokens with `operator_only` (ADR 0063).
 
 **Main route**:
-An API route marked `Main` in the route table: workspace management (Projects, agents, skills, sessions, run abort, Environments, phase guides, config) that only Main's own Caller token may call besides the operator. Main is actor `main` at delegation depth 0 in a turn started as Main's in one of the operator's chats (desktop, a general session, a private Telegram chat, or the Project Main session serving one); a teammate, delegate, Workflow session, Project agent, inbox or scheduled turn, or Background session gets `operator_only`, and Main in a Project stays bound to it (ADR 0064).
+An API route marked `Main` in the route table: workspace management (Projects, agents, skills, sessions, run abort, Environments, reusable Workflows, config) that only Main's own Caller token may call besides the operator. Main is actor `main` at delegation depth 0 in a turn started as Main's in one of the operator's chats (desktop, a general session, a private Telegram chat, or the Project Main session serving one); a teammate, delegate, Workflow session, Project agent, inbox or scheduled turn, or Background session gets `operator_only`, and Main in a Project stays bound to it (ADR 0064).
 
 **Launch token**:
 A one-time secret, valid for two minutes, that `rushdino open` gets from the signed API and puts in the web workspace link (`?launch=`); opening the link spends it and starts a Browser session (ADR 0063).
@@ -281,7 +281,7 @@ A recorded answer (stdout, stderr, exit code) a Trial gives for the `rushdino` c
 _Avoid_: CLI mock, command stub
 
 **Drift run**:
-A scheduled Suite run with the current chat model. The operator creates/enables its schedule; results are for review only.
+A scheduled Suite run with Main's default model. The operator creates/enables its schedule; results are for review only.
 
 ### Studios
 

@@ -88,11 +88,38 @@ impl crate::engine::AgentEngine {
         &self,
         input: crate::team_ops::AssignWorkInput,
     ) -> Result<crate::team_ops::AssignmentRecord> {
+        let context = crate::tools::bash::current_tool_execution_context();
+        let (profile_id, model) = if let Some(context) = context {
+            let run_id = context.run_id.ok_or_else(|| {
+                rushdino_common::AppError::Validation(
+                    "assignment requires the caller's active run profile".into(),
+                )
+            })?;
+            let row = sqlx::query_as::<_, (Option<String>, String)>(
+                "SELECT fallback_profile_id, model FROM runtime_runs WHERE id=? AND state='running'",
+            )
+            .bind(run_id)
+            .fetch_optional(self.pool.as_ref()).await?
+            .ok_or_else(|| rushdino_common::AppError::Validation(
+                "assignment requires the caller's active run profile".into(),
+            ))?;
+            let profile_id = row.0.filter(|id| !id.is_empty()).ok_or_else(|| {
+                rushdino_common::AppError::Validation(
+                    "assignment requires the caller's active run profile".into(),
+                )
+            })?;
+            (profile_id, row.1)
+        } else {
+            let selected = self.background.selected_profile().await?;
+            (selected.profile_id, selected.provider.model().to_owned())
+        };
         crate::team_ops::assign_work(
             &self.agent_manager,
             &self.message_store,
             &self.conversation,
             input,
+            &profile_id,
+            &model,
         )
         .await
     }

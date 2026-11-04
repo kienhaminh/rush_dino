@@ -22,6 +22,7 @@ mod channel_metrics;
 #[cfg(target_os = "macos")]
 mod codex_images;
 mod cron_reconcile;
+mod cron_task_automation;
 mod cron_tool_auto_pause;
 mod dangerous_commands;
 mod delegate_failures;
@@ -127,8 +128,8 @@ mod tool_quality;
 mod trace_analytics;
 mod trace_autonomous;
 mod trace_background;
-mod trace_links;
 mod trace_cache_control;
+mod trace_links;
 mod trace_rollups;
 mod traces;
 mod trial_cli_fixtures;

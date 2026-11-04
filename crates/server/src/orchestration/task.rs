@@ -1,4 +1,4 @@
-//! Durable user requests routed through bounded, immutable Workflow phases.
+//! Durable user requests executed through bounded, versioned Workflows.
 use super::{
     process::ProcessDefinition, AuthenticatedOperator, OrchestrationService, PilotApiError,
 };
@@ -45,6 +45,30 @@ pub(crate) struct TaskCommand {
     pub(super) skip: Option<bool>,
     #[serde(default)]
     pub(super) proposal: Option<super::task_preparation::ProposalInput>,
+}
+
+#[derive(Deserialize)]
+struct ScheduledTaskTarget {
+    project_id: String,
+    title: String,
+    request: String,
+    criteria: Vec<String>,
+    workflow_id: String,
+}
+
+impl ScheduledTaskTarget {
+    fn input(self, command_id: String) -> TaskInput {
+        TaskInput {
+            command_id,
+            expected_version: 0,
+            title: self.title,
+            request: self.request,
+            criteria: self.criteria,
+            project_id: self.project_id,
+            preferred_process_id: Some(self.workflow_id),
+            workflow_selection: "pinned".into(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -226,6 +250,104 @@ pub(super) fn api_error(error: AppError) -> PilotApiError {
 }
 
 impl OrchestrationService {
+    pub(crate) async fn validate_scheduled_task(&self, target: &Value) -> Result<()> {
+        let target: ScheduledTaskTarget = serde_json::from_value(target.clone())
+            .map_err(|_| AppError::Validation("invalid scheduled Task target".into()))?;
+        let mut input = target.input("cron-validation".into());
+        input.validate()?;
+        let owner = self.graph_owner()?;
+        let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
+        validate_project_and_process(
+            &mut tx,
+            owner,
+            &input.project_id,
+            input.preferred_process_id.as_deref(),
+        )
+        .await?;
+        let process = process_snapshot(
+            &mut tx,
+            owner,
+            input.preferred_process_id.as_deref().unwrap_or_default(),
+        )
+        .await?;
+        if !process.available() {
+            return Err(AppError::Conflict("preferred_process_disabled".into()));
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn start_scheduled_task(
+        &self,
+        target: &Value,
+        cron_run: &str,
+    ) -> Result<Value> {
+        let target: ScheduledTaskTarget = serde_json::from_value(target.clone())
+            .map_err(|_| AppError::Validation("invalid scheduled Task target".into()))?;
+        let owner = self.graph_owner()?;
+        let input = target.input(format!("cron-{cron_run}-create"));
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE owner_id=? AND create_command_id=?)",
+        )
+        .bind(owner)
+        .bind(&input.command_id)
+        .fetch_one(self.store.pool())
+        .await?;
+        if !exists {
+            let target = json!({"project_id": input.project_id, "title": input.title, "request": input.request, "criteria": input.criteria, "workflow_id": input.preferred_process_id});
+            self.validate_scheduled_task(&target).await?;
+        }
+        let task = self
+            .create_task(owner, None, input)
+            .await
+            .map_err(|error| {
+                AppError::Agent(format!("scheduled Task creation needs retry: {error}"))
+            })?;
+        let id = task["id"]
+            .as_str()
+            .ok_or_else(|| AppError::Agent("scheduled Task has no id".into()))?;
+        let started = self
+            .command_task(
+                owner,
+                None,
+                id,
+                &TaskCommand {
+                    command_id: format!("cron-{cron_run}-start"),
+                    expected_version: 0,
+                    action: "start".into(),
+                    ..Default::default()
+                },
+            )
+            .await;
+        match started {
+            Ok(mut started) => {
+                started["taskId"] = json!(id);
+                Ok(started)
+            }
+            Err(error) => {
+                let message = match error {
+                    AppError::Conflict(ref code) if code == "preferred_process_disabled" => {
+                        "The selected Workflow is unavailable or not approved."
+                    }
+                    AppError::NotFound(_) => {
+                        "The selected Workflow or Task is no longer available."
+                    }
+                    AppError::Conflict(ref code)
+                        if code == "version_conflict" || code == "task_not_draft" =>
+                    {
+                        "The Task was changed before it could start."
+                    }
+                    _ => "The Task could not start; it will be retried.",
+                };
+                Ok(json!({"taskId": id, "startError": message}))
+            }
+        }
+    }
+
+    pub(crate) async fn inspect_scheduled_task(&self, id: &str) -> Result<Value> {
+        self.task_get(self.graph_owner()?, id).await
+    }
+
     /// The Tasks of a Project, or all; an agent working in a Project sees only that Project's.
     pub(crate) async fn list_tasks(
         &self,

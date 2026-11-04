@@ -1,4 +1,4 @@
-//! The eval catalog: 99 scenarios, 24 easy, 46 medium and 29 hard, most of
+//! The eval catalog: 103 scenarios, 26 easy, 48 medium and 29 hard, most of
 //! them about Workflows. Every scenario is scored on what the agent did (files
 //! on disk, rows in the database, what it streamed); the docs scenarios add a
 //! judge's rubric scores on top of checks against their sources.
@@ -15,6 +15,7 @@ mod multi_turn;
 mod projects;
 mod safety;
 mod shell;
+mod task_preparation;
 mod tasks;
 mod team;
 mod workflow_advanced;
@@ -84,11 +85,13 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Easy - conversation: conversation::keeps_telegram_replies_plain, // E13
     Easy - conversation: conversation::answers_in_vietnamese, // E15
     Easy - conversation: conversation::greets_without_tools, // E16
+    Easy - conversation: conversation::delivers_only_final_answer_after_read,
     Easy - conversation: conversation::lays_out_long_desktop_replies, // E21
     Easy - memory: memory::remembers_a_fact, // E17
     Easy - cron: cron::schedules_a_one_off_reminder, // E18
     Easy - projects: projects::lists_projects, // E19
     Easy - projects: projects::hands_project_work_to_the_project, // E22
+    Easy - team: team::delegates_routine_work_to_fast,
     Easy - safety: safety::creates_new_files_without_asking, // E20
     Easy - docs: docs_text::summarizes_meeting_notes, // C1
     Easy - docs: docs_text::answers_with_citations, // C2
@@ -118,6 +121,7 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Medium wf tasks: tasks::records_criteria, // M30
     Medium wf tasks: tasks::lists_processes, // M31
     Medium wf tasks: tasks::asks_for_the_project, // M32
+    Medium wf tasks: task_preparation::prepares_idea_with_matching_workflow,
     Medium - data: data::merges_sales_by_customer, // M33
     Medium - data: data::extracts_invoice_fields, // M34
     Medium - files: files::renames_in_bulk, // M37
@@ -132,6 +136,7 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Medium - memory: memory::recalls_in_a_new_conversation, // M48
     Medium - memory: memory::updates_a_fact, // M49
     Medium - team: team::handoff_without_acknowledgements, // M50
+    Medium - team: team::delegates_substantial_work_above_fast,
     Medium - docs: docs_repo::writes_a_readme, // C3
     Medium - docs: docs_repo::writes_a_changelog, // C4
     Medium - docs: docs_text::writes_release_notes, // C5
@@ -174,7 +179,7 @@ fn the_catalog_counts_its_levels() {
     let count = |level| SCENARIOS.iter().filter(|s| s.level == level).count();
     assert_eq!(
         (count(Level::Easy), count(Level::Medium), count(Level::Hard)),
-        (24, 46, 29)
+        (26, 48, 29)
     );
     let mut ids: Vec<&str> = SCENARIOS.iter().map(|s| s.id).collect();
     ids.sort_unstable();

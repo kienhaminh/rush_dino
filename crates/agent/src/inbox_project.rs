@@ -197,15 +197,11 @@ impl InboxDispatcher {
         .await?
         .ok_or_else(|| AppError::Validation("Project request selection is missing".into()))?;
         let model_selection: String = project_choice.get("model_selection");
-        let auto_model = match model_selection.as_str() {
-            "auto" => true,
-            "manual" => false,
-            _ => {
-                return Err(AppError::Validation(
-                    "Project request has an invalid model selection".into(),
-                ));
-            }
-        };
+        if !matches!(model_selection.as_str(), "auto" | "manual") {
+            return Err(AppError::Validation(
+                "Project request has an invalid model selection".into(),
+            ));
+        }
         let thinking_override: Option<String> = project_choice.get("thinking_level");
         let thinking_override = match thinking_override.as_deref() {
             Some(level) => Some(ThinkingLevel::parse(level).ok_or_else(|| {
@@ -214,46 +210,18 @@ impl InboxDispatcher {
             None => None,
         };
 
-        let (provider, provider_name, model, routed_effort) =
-            if let Some(background) = self.background.as_ref() {
-                if let Some(profile_id) = run.fallback_profile_id.as_deref() {
-                    let choice = background.choose_pinned(profile_id, &run.model).await?;
-                    let (model, effort) = if auto_model {
-                        match background.route(input).await {
-                            Some((tier, effort)) => {
-                                let tier = choice.provider.cap_tier(tier, &choice.model);
-                                (choice.provider.resolve_tier(tier).model, Some(effort))
-                            }
-                            None => (choice.model.clone(), None),
-                        }
-                    } else {
-                        (choice.model.clone(), None)
-                    };
-                    (choice.provider, choice.provider_name, model, effort)
-                } else if auto_model {
-                    let choice = background.choose(input, None).await;
-                    (
-                        choice.provider,
-                        choice.provider_name,
-                        choice.model,
-                        choice.effort,
-                    )
-                } else {
-                    (
-                        self.turn.provider.clone(),
-                        run.provider.clone(),
-                        run.model.clone(),
-                        None,
-                    )
-                }
-            } else {
-                (
-                    self.turn.provider.clone(),
-                    run.provider.clone(),
-                    run.model.clone(),
-                    None,
-                )
-            };
+        let (provider, provider_name, model) = if let (Some(background), Some(profile_id)) =
+            (self.background.as_ref(), run.fallback_profile_id.as_deref())
+        {
+            let choice = background.choose_pinned(profile_id, &run.model).await?;
+            (choice.provider, choice.provider_name, choice.model)
+        } else {
+            (
+                self.turn.provider.clone(),
+                run.provider.clone(),
+                run.model.clone(),
+            )
+        };
         if provider_name != run.provider || model != run.model {
             sqlx::query("UPDATE runtime_runs SET provider=?,model=? WHERE id=?")
                 .bind(&provider_name)
@@ -264,8 +232,7 @@ impl InboxDispatcher {
         }
         let config = crate::engine::AgentConfig {
             model_override: Some(model.clone()),
-            thinking_level: routed_effort
-                .or(thinking_override)
+            thinking_level: thinking_override
                 .unwrap_or_else(|| self.turn.config.thinking_level.clone()),
             ..self.turn.config.clone()
         };

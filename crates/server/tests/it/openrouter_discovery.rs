@@ -53,6 +53,80 @@ async fn sync(client: &reqwest::Client, base: &str, id: &str) -> Value {
     list(client, base, id).await
 }
 
+#[tokio::test]
+async fn model_list_hides_old_gpt_versions_from_gateway_catalogs() {
+    let home = tempfile::tempdir().unwrap();
+    let ids = [
+        "openai/gpt-4o",
+        "openai/gpt-5",
+        "openai/gpt-5-mini",
+        "openai/gpt-5.5-pro",
+        "openai/GPT-5.4",
+        "openai/gpt-5.6",
+        "openai/gpt-5.10",
+        "openai/gpt-6",
+        "vendor/gpt-oss-20b",
+        "vendor/claude-4",
+        "vendor/my-gpt-4",
+        "openai/o3",
+    ];
+    let remote: Catalog = Arc::new(Mutex::new((
+        StatusCode::OK,
+        json!({"data": ids.iter().map(|id| model(id, Value::Null)).collect::<Vec<_>>()}),
+    )));
+    let upstream = serve(
+        Router::new()
+            .route("/api/v1/models", get(models))
+            .with_state(remote),
+    )
+    .await;
+    let base = serve(
+        support::build_test_app(
+            home.path(),
+            AppConfig::default(),
+            CredentialsConfig::default(),
+        )
+        .await,
+    )
+    .await;
+    let client = reqwest::Client::new();
+    let profile: Value = client.post(format!("{base}/api/profiles")).json(&json!({"name":"Gateway","provider_kind":"openrouter","auth_method":"apikey","base_url":format!("{upstream}/api/v1"),"api_key":"fixture-key"})).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let id = profile["id"].as_str().unwrap();
+    let verification: Value = client
+        .get(format!("{base}/api/providers/{id}/verify"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let listed = list(&client, &base, id).await;
+    let actual: Vec<_> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["id"].as_str().unwrap())
+        .collect();
+    let mut expected = ids[5..].to_vec();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
+    assert_eq!(verification["modelCount"], actual.len());
+    let cache = std::fs::read_dir(home.path().join("model-catalogs"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let cached: Value = serde_json::from_slice(&std::fs::read(cache).unwrap()).unwrap();
+    assert!(cached["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|model| model["id"] == "openai/gpt-5.5-pro"));
+}
+
 // Failure cases: paid/unknown prices labelled free, alpha mistaken for stealth,
 // baseline noise, duplicate discoveries, legacy cache, restart and failed sync.
 #[tokio::test]

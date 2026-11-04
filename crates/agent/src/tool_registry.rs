@@ -250,6 +250,26 @@ impl SessionToolContext {
         }
     }
 
+    /// Main chat uses its final answer for presentation instead of the message tool.
+    pub fn for_main_chat(&self) -> Self {
+        let main = self.for_main();
+        let external = main
+            .external
+            .as_ref()
+            .map(|registry| registry.enabled_external_tools())
+            .unwrap_or_default();
+        Self {
+            tools: main
+                .tools
+                .into_iter()
+                .chain(external)
+                .filter(|tool| tool.name() != "message")
+                .collect(),
+            external: None,
+            tool_metrics: main.tool_metrics,
+        }
+    }
+
     /// Creates a context with only the named built-in tools and no external tools or tool
     /// evaluation.
     pub fn restricted_to(&self, allowed: &[&str]) -> Self {

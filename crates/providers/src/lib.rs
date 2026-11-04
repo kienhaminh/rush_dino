@@ -26,6 +26,17 @@ pub fn estimate_tokens(text: &str) -> usize {
 /// Vercel AI Gateway's OpenAI-compatible endpoint.
 pub const VERCEL_BASE_URL: &str = "https://ai-gateway.vercel.sh/v1";
 
+/// Whether an OpenAI base URL selects the official API endpoint.
+pub fn is_official_openai_base_url(base_url: Option<&str>) -> bool {
+    base_url
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .is_none_or(|url| {
+            url.trim_end_matches('/')
+                .eq_ignore_ascii_case("https://api.openai.com/v1")
+        })
+}
+
 /// Backward-compat alias — other crates import `rushdino_providers::Provider`.
 pub type Provider = ProviderService;
 
@@ -245,29 +256,55 @@ impl ProviderService {
 
     /// The model a tier stands for on this profile.
     pub fn resolve_tier(&self, tier: ModelTier) -> ResolvedModel {
+        if self.has_custom_endpoint() {
+            return ResolvedModel {
+                model: self.model().to_owned(),
+                reason: "this provider runs its chosen model for every tier".to_owned(),
+            };
+        }
         let (kind, auth) = self.kind_and_auth();
         tier::resolve_tier(&kind, &auth, tier, self.model())
     }
 
     /// The tier `model` stands for on this profile, if any.
     pub fn tier_of(&self, model: &str) -> Option<ModelTier> {
+        if self.has_custom_endpoint() {
+            return None;
+        }
         let (kind, auth) = self.kind_and_auth();
         tier::tier_of(&kind, &auth, model)
     }
 
     /// `tier`, lowered so it never stands for a costlier model than `ceiling`, the caller's model.
     pub fn cap_tier(&self, tier: ModelTier, ceiling: &str) -> ModelTier {
+        if self.has_custom_endpoint() {
+            return tier;
+        }
         let (kind, auth) = self.kind_and_auth();
         tier::cap_tier(&kind, &auth, tier, ceiling)
     }
 
     /// Whether `model` may be pinned on this profile.
     pub fn check_pinned_model(&self, model: &str) -> std::result::Result<(), String> {
+        if self.has_custom_endpoint() {
+            return tier::check_model_name(model);
+        }
         if let Self::OpenCode(p) = self {
             return p.check_model(model.trim());
         }
         let (kind, auth) = self.kind_and_auth();
         tier::check_pinned_model(&kind, &auth, model)
+    }
+
+    fn has_custom_endpoint(&self) -> bool {
+        match self {
+            Self::OpenAI(p) => !p.uses_official_endpoint(),
+            Self::Anthropic(p) => p.base_url.as_deref().is_some_and(|url| {
+                !url.trim_end_matches('/')
+                    .eq_ignore_ascii_case("https://api.anthropic.com")
+            }),
+            _ => false,
+        }
     }
 
     pub fn model(&self) -> &str {
@@ -293,3 +330,7 @@ where
         }
     });
 }
+
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;

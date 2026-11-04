@@ -154,7 +154,6 @@ Adapters that still hold rules; move each into the named domain function.
 - **`routes/agent_view.rs` and `routes/agent_runtime_view.rs` query `project_pm` and assemble tool sections**; move into the agent crate next to `ProjectTeam` and the tool registry.
 - **`routes/soul_memory.rs` checks core-file names and daily-memory dates and writes the files**; move into the `memory` module.
 - **`routes/runs.rs` `create_run` chooses the run overrides and resolves the Project** before `AgentEngine::start_run`; move both into it.
-- **`POST /api/cron` neither refuses a delegated agent scheduling a Workflow nor binds a job to the caller's Project**, which the removed cron tool did; take the caller in `cron_manager`.
 - **SQL runs in handlers** in `routes/panels.rs`, `routes/metrics*.rs`, `routes/conversations.rs`, `routes/pinned_instructions.rs`, `routes/trials.rs` and `routes/agent_view.rs`; move each query into its store.
 - **Catalog handlers query tables directly** (`commands/project.rs` `project.list`) instead of `project_store`.
 - **`routes/library.rs` refreshes Documents and swallows the error in the handler**; move into `Library`.
@@ -236,7 +235,7 @@ Adapters that still hold rules; move each into the named domain function.
 
 - **Legacy tool logs lack outcome detail and are excluded from tool activity charts.**
 - **Web has not ported the native Machine and Channels screens.**
-- **Web Automations cannot edit or delete a cron job, or create one that admits a Workflow:** the list cannot tell which Workflows the server will schedule, and cron fields take no ranges, so "Weekdays" cannot be stored.
+- **Web Automations cannot edit or delete a cron job:** cron fields take no ranges, so "Weekdays" cannot be stored.
 - **Web Brain saves are last-write-wins:** the soul-memory and skill routes take no version, and saving a skill resets its `metadata`, `license` and `compatibility` frontmatter.
 - **The web Knowledge graph has no type groups, legend or 3D view:** facts carry no entity type. Only the selected entity and its neighbours are labelled; the rest show their name on hover.
 - **Skills have no "Run evals" endpoint;** the web Skills tab shows eval status only.
@@ -245,10 +244,11 @@ Adapters that still hold rules; move each into the named domain function.
 
 ## Typed Workflows
 
+- **Legacy scheduled Workflow jobs need manual conversion.** Their graph ID and input do not identify a complete Task request, Project and approved Workflow. Already admitted runs can still recover; a new trigger requires a Task automation instead.
+
 - **Web Workflow revision does not author graph topology or contracts.**
 - **JSON contracts use a bounded subset of JSON Schema.**
 - **Retired graph capabilities have no script replacement yet (ADR 0036).**
-- **Retired graph executors are still compiled (ADR 0036).**
 - **Spec criteria are not verified for script Workflows (ADR 0036).**
 - **A script Workflow is admitted for a Project with no workspace path.**
 - **A script outside a Task has no `rd.context.workflow`.**
@@ -323,6 +323,7 @@ Decisions in `docs/adr/` that the code does not yet follow.
 
 - **Context inspection is text-only and bounded.** Per-call snapshots omit media and keep at most 256 KiB of redacted text; truncated sections are labelled. Historical traces without snapshots retain only their short input excerpt. Provider-specific wire formatting is outside this view.
 - **The Knowledge extraction queue has no size limit.** A prolonged provider outage can accumulate pending messages. After eight failed attempts items remain quarantined in the queue and need manual repair; no interface currently surfaces or requeues them.
+
 
 ## Automatic release updates
 

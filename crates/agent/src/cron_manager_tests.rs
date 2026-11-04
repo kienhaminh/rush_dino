@@ -18,9 +18,12 @@ async fn scheduler_claim_blocks_manual_nonreentrant_run_before_receipt_insert() 
             schedule: CronScheduleInput::Every {
                 interval_seconds: 300,
             },
-            target: CronTargetInput::WorkflowRun {
+            target: CronTargetInput::Task {
+                project_id: "project".to_owned(),
+                title: "Claimed task".to_owned(),
+                request: "Do the work".to_owned(),
+                criteria: vec!["Work is complete".to_owned()],
                 workflow_id: "template-work".to_owned(),
-                input: None,
             },
             enabled: Some(true),
             timezone: Some("UTC".to_owned()),
@@ -28,21 +31,27 @@ async fn scheduler_claim_blocks_manual_nonreentrant_run_before_receipt_insert() 
         })
         .await
         .expect("create job");
-    sqlx::query("UPDATE cron_jobs SET state='running' WHERE id=?")
-        .bind(&job.id)
-        .execute(manager.pool.as_ref())
-        .await
-        .expect("simulate scheduler claim before run receipt is inserted");
-
-    let now = Utc::now();
+    let now = Utc::now() + Duration::seconds(301);
+    let claims = manager.claim_due_jobs(1, now).await.expect("claim due job");
+    assert_eq!(claims.len(), 1);
+    let token = claims[0].claim_token.as_deref().expect("claim token");
     let manual = manager
         .begin_run(&job.id, "manual", now)
         .await
         .expect_err("manual run must not overlap an in-flight scheduler claim");
     assert!(manual.to_string().contains("already running or claimed"));
+    assert!(manager.list_runs(&job.id, 10).await.unwrap().is_empty());
+
+    let stale_token = format!("{token}-stale");
+    let stale = manager
+        .begin_run_expected(&job.id, "schedule", now, None, Some(&stale_token))
+        .await
+        .expect_err("a stale claim cannot start a run");
+    assert!(stale.to_string().contains("claim is no longer current"));
+    assert!(manager.list_runs(&job.id, 10).await.unwrap().is_empty());
 
     let run_id = manager
-        .begin_run(&job.id, "schedule", now)
+        .begin_run_expected(&job.id, "schedule", now, None, Some(token))
         .await
         .expect("scheduler should be allowed to consume its own claim");
     let runs = manager.list_runs(&job.id, 10).await.expect("list runs");

@@ -12,9 +12,10 @@
 //! - a Workflow admitted before retirement can no longer run;
 //! - reinstating does not restore the live file, Project context and Workflow binding.
 use crate::support::{
-    spec_flow::{approve, create_workflow, start, wait_terminal, Evidence, LOGIN},
+    server::wait_until,
+    spec_flow::{approve, graph, wait_terminal, Evidence, LOGIN},
     tool_llm::ToolHarness,
-    two_part_workflow::enable_scripts,
+    two_part_workflow::{enable_scripts, slot_blocker_graph, DISPATCH_SLOTS},
 };
 
 use reqwest::{Method, StatusCode};
@@ -51,12 +52,90 @@ async fn project_context(h: &ToolHarness, conversation: &str) -> String {
     super::project_context::system_prompt(h, conversation).await
 }
 
+async fn start_task(h: &ToolHarness, project: &str, graph: Value) -> String {
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    let criteria = graph["criteria"].clone();
+    let process = h
+        .api
+        .post(
+            "/api/processes",
+            json!({
+                "expectedVersion": 0, "name": format!("Spec retirement {key}"),
+                "purpose": "Exercise Spec admission", "instructions": "Run the approved graph",
+                "completionCriteria": criteria, "enabled": true, "maxNodes": 4,
+                "mode": "fixed", "validator": graph["validator"], "graph": graph
+            }),
+        )
+        .await;
+    let process_id = process["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("process: {process}"));
+    let approved = h
+        .api
+        .post(
+            &format!("/api/processes/{process_id}/approve"),
+            json!({"expectedVersion": 1}),
+        )
+        .await;
+    assert_eq!(approved["reviewState"], "approved", "{approved}");
+    let task = h
+        .api
+        .post(
+            "/api/tasks",
+            json!({
+                "commandId": format!("create-{key}"), "expectedVersion": 0,
+                "title": "Exercise Spec admission", "request": "Run the approved graph",
+                "criteria": criteria, "projectId": project, "workflowSelection": "pinned",
+                "preferredProcessId": process_id
+            }),
+        )
+        .await;
+    let id = task["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("task: {task}"))
+        .to_owned();
+    let started = h
+        .api
+        .post(
+            &format!("/api/tasks/{id}/commands"),
+            json!({
+                "action": "start", "commandId": format!("start-{key}"), "expectedVersion": 0
+            }),
+        )
+        .await;
+    assert!(started.get("error").is_none(), "{started}");
+    id
+}
+
+async fn admitted_workflow(h: &ToolHarness, task_id: &str) -> String {
+    wait_until("Task Workflow admission", || async {
+        let task = h.api.get(&format!("/api/tasks/{task_id}")).await;
+        assert_ne!(task["state"], "needs_attention", "{task}");
+        let id = task["phases"][0]["workflowId"].as_str()?;
+        let (status, workflow) = h
+            .api
+            .call(Method::GET, &format!("/api/workflows/{id}"), None)
+            .await;
+        (status.is_success() && workflow["state"] != "queued").then(|| id.to_owned())
+    })
+    .await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn retired_specs_stop_binding_until_reinstated() {
     let mut evidence = Evidence(Vec::new());
     let home = tempfile::tempdir().expect("home");
     let h = ToolHarness::start(home.path(), enable_scripts).await;
-    let (a, conv_a) = h.create_project("Alpha").await;
+    let workspace = tempfile::tempdir().expect("Project workspace");
+    let project = h
+        .api
+        .post(
+            "/api/projects",
+            json!({"name": "Alpha", "path": workspace.path()}),
+        )
+        .await;
+    let a = project["id"].as_str().expect("Project id").to_owned();
+    let conv_a = format!("project-main-{a}");
     let library = home.path().join("projects").join(&a).join("library");
     let live_file = library.join("specs/login.md");
     let retired_file = library.join("specs/retired/login.md");
@@ -68,7 +147,26 @@ async fn retired_specs_stop_binding_until_reinstated() {
     // One turn opens the Project Main conversation whose context is checked below.
     h.tool(&conv_a, "glob", json!({"pattern": "*.md"})).await;
     approve(&h, &a, &conv_a, LOGIN).await;
-    let admitted = create_workflow(&h, &conv_a, bound.clone()).await;
+    let blocker_task = start_task(&h, &a, slot_blocker_graph()).await;
+    let blocker = admitted_workflow(&h, &blocker_task).await;
+    wait_until("blockers to hold every slot", || async {
+        let workflow = h.api.get(&format!("/api/workflows/{blocker}")).await;
+        let running = workflow["attempts"].as_array().map_or(0, |attempts| {
+            attempts
+                .iter()
+                .filter(|attempt| attempt["status"] == "running")
+                .count()
+        });
+        (running == DISPATCH_SLOTS).then_some(())
+    })
+    .await;
+    let admitted_task = start_task(&h, &a, graph(bound.clone())).await;
+    let admitted = admitted_workflow(&h, &admitted_task).await;
+    let queued = h.api.get(&format!("/api/workflows/{admitted}")).await;
+    assert!(
+        queued["attempts"].as_array().is_some_and(Vec::is_empty),
+        "{queued}"
+    );
     assert!(project_context(&h, &conv_a).await.contains("login r1"));
 
     // Only the operator retires: the same route refuses a call from an agent's shell.
@@ -156,19 +254,12 @@ async fn retired_specs_stop_binding_until_reinstated() {
         .await;
     let retired_context = project_context(&h, &conv_a).await;
     let (redraft_status, redraft) = draft(&h, &a, &changed).await;
-    let (workflow_status, new_workflow) = h
-        .api
-        .call(
-            Method::POST,
-            "/api/workflows",
-            Some(json!({
-                "commandId": format!("create-retired-{a}"),
-                "expectedVersion": 0,
-                "projectId": a,
-                "graph": crate::support::spec_flow::graph(bound.clone()),
-            })),
-        )
-        .await;
+    let retired_task = start_task(&h, &a, graph(bound.clone())).await;
+    let new_workflow = wait_until("retired Spec admission refusal", || async {
+        let task = h.api.get(&format!("/api/tasks/{retired_task}")).await;
+        (task["state"] == "needs_attention").then_some(task)
+    })
+    .await;
     let listed = h.api.get(&format!("/api/projects/{a}/specs")).await;
     evidence.record(
         "retired",
@@ -180,15 +271,21 @@ async fn retired_specs_stop_binding_until_reinstated() {
     assert!(!retired_context.contains("login r1"), "{retired_context}");
     assert!(redraft_status.is_client_error(), "{redraft}");
     assert!(error_of(&redraft).contains("is retired"), "{redraft}");
-    assert!(workflow_status.is_client_error(), "{new_workflow}");
     assert!(
-        error_of(&new_workflow).contains("is retired"),
+        new_workflow["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("is retired"),
         "{new_workflow}"
     );
     assert!(listed["items"][0]["retiredAt"].is_string(), "{listed}");
 
     // A Workflow admitted before retirement keeps its revision and still runs.
-    start(&h, &admitted).await;
+    let blocker_state = h.api.get(&format!("/api/tasks/{blocker_task}")).await;
+    let (status, cancelled) = h.api.call(Method::POST, &format!("/api/tasks/{blocker_task}/commands"), Some(json!({
+        "action": "cancel", "commandId": "release-blocker", "expectedVersion": blocker_state["version"]
+    }))).await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
     let finished = wait_terminal(&h, &admitted).await;
     evidence.record(
         "admitted_before",
@@ -204,7 +301,8 @@ async fn retired_specs_stop_binding_until_reinstated() {
     assert_eq!(std::fs::read_to_string(&live_file).unwrap(), LOGIN);
     assert!(!retired_file.exists());
     assert!(project_context(&h, &conv_a).await.contains("login r1"));
-    let rebound = create_workflow(&h, &conv_a, bound).await;
+    let rebound_task = start_task(&h, &a, graph(bound)).await;
+    let rebound = admitted_workflow(&h, &rebound_task).await;
     evidence.record("reinstate.workflow", json!(rebound));
 
     evidence.write(

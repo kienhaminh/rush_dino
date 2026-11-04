@@ -123,3 +123,237 @@ async fn non_reasoning_model_rejects_explicit_effort() {
     );
     let _ = fs::remove_file(credentials_path);
 }
+
+#[tokio::test]
+async fn default_uses_a_connected_openai_profile_and_ignores_old_choice() {
+    let mut bad = profile("bad");
+    bad.provider_kind = Provider::Anthropic;
+    let mut custom = profile("custom");
+    custom.base_url = Some("https://example.test/v1".into());
+    let mut missing_key = profile("missing-key");
+    missing_key.base_url = None;
+    let mut connected = profile("connected");
+    connected.base_url = None;
+    let config = AppConfig {
+        profiles: vec![bad, custom, missing_key, connected],
+        chat_model_choice: Some(rushdino_common::config::ChatModelChoice {
+            profile_id: "missing-key".into(),
+            model: "old-model".into(),
+        }),
+        ..AppConfig::default()
+    };
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "custom".into(),
+        ProfileSecrets {
+            api_key: Some("custom-key".into()),
+            ..Default::default()
+        },
+    );
+    credentials.profiles.insert(
+        "connected".into(),
+        ProfileSecrets {
+            api_key: Some("fixture-key".into()),
+            ..Default::default()
+        },
+    );
+    let resolved = crate::provider_runtime::resolve_default_provider(
+        &config,
+        &mut credentials,
+        &temp_credentials_path(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved.profile_id, "connected");
+    match &resolved.provider_config {
+        rushdino_providers::types::ProviderConfig::OpenAI {
+            auth: rushdino_providers::types::OpenAIAuth::ApiKey { api_key },
+            base_url,
+            ..
+        } => {
+            assert_eq!(api_key, "fixture-key");
+            assert!(base_url.is_none());
+        }
+        _ => panic!("expected official OpenAI API key profile"),
+    }
+    let provider =
+        rushdino_providers::ProviderService::from_config(&resolved.provider_config).unwrap();
+    assert_eq!(provider.model(), "gpt-6.1-terra");
+}
+
+#[tokio::test]
+async fn default_without_openai_explains_how_to_connect() {
+    let mut only_profile = profile("anthropic");
+    only_profile.provider_kind = Provider::Anthropic;
+    let config = AppConfig {
+        profiles: vec![only_profile],
+        ..AppConfig::default()
+    };
+    let error = crate::provider_runtime::resolve_default_provider(
+        &config,
+        &mut CredentialsConfig::default(),
+        &temp_credentials_path(),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("Connect an OpenAI provider"));
+}
+
+#[tokio::test]
+async fn default_keeps_saved_official_account_but_replaces_its_old_model() {
+    let mut first = profile("first");
+    first.base_url = None;
+    let mut saved = profile("saved");
+    saved.base_url = None;
+    let config = AppConfig {
+        profiles: vec![first, saved],
+        chat_model_choice: Some(rushdino_common::config::ChatModelChoice {
+            profile_id: "saved".into(),
+            model: "old-model".into(),
+        }),
+        ..AppConfig::default()
+    };
+    let mut credentials = CredentialsConfig::default();
+    for id in ["first", "saved"] {
+        credentials.profiles.insert(
+            id.into(),
+            ProfileSecrets {
+                api_key: Some(format!("{id}-key")),
+                ..Default::default()
+            },
+        );
+    }
+    let resolved = crate::provider_runtime::resolve_default_provider(
+        &config,
+        &mut credentials,
+        &temp_credentials_path(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved.profile_id, "saved");
+    match &resolved.provider_config {
+        rushdino_providers::types::ProviderConfig::OpenAI {
+            auth: rushdino_providers::types::OpenAIAuth::ApiKey { api_key },
+            model,
+            ..
+        } => {
+            assert_eq!(api_key, "saved-key");
+            assert_eq!(model, "gpt-6.1-terra");
+        }
+        _ => panic!("expected the saved OpenAI API key profile"),
+    }
+}
+
+#[tokio::test]
+async fn default_keeps_explicitly_saved_custom_endpoint_and_does_not_fallback_on_missing_key() {
+    let mut official = profile("official");
+    official.base_url = None;
+    let mut custom = profile("custom");
+    custom.base_url = Some("https://example.test/v1".into());
+    let config = AppConfig {
+        profiles: vec![official, custom],
+        chat_model_choice: Some(rushdino_common::config::ChatModelChoice {
+            profile_id: "custom".into(),
+            model: "old-model".into(),
+        }),
+        ..AppConfig::default()
+    };
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "official".into(),
+        ProfileSecrets {
+            api_key: Some("official-key".into()),
+            ..Default::default()
+        },
+    );
+    let error = crate::provider_runtime::resolve_default_provider(
+        &config,
+        &mut credentials,
+        &temp_credentials_path(),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("requires an API key"));
+    credentials.profiles.insert(
+        "custom".into(),
+        ProfileSecrets {
+            api_key: Some("custom-key".into()),
+            ..Default::default()
+        },
+    );
+    let resolved = crate::provider_runtime::resolve_default_provider(
+        &config,
+        &mut credentials,
+        &temp_credentials_path(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved.profile_id, "custom");
+    match resolved.provider_config {
+        rushdino_providers::types::ProviderConfig::OpenAI {
+            auth: rushdino_providers::types::OpenAIAuth::ApiKey { api_key },
+            model,
+            base_url,
+        } => {
+            assert_eq!(api_key, "custom-key");
+            assert_eq!(model, "gpt-6.1-terra");
+            assert_eq!(base_url.as_deref(), Some("https://example.test/v1"));
+        }
+        _ => panic!("expected the saved custom endpoint"),
+    }
+}
+
+#[tokio::test]
+async fn explicit_official_url_is_eligible_for_api_key_and_oauth_accounts() {
+    let official = profile("official");
+    let config = AppConfig {
+        profiles: vec![official],
+        ..AppConfig::default()
+    };
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "official".into(),
+        ProfileSecrets {
+            api_key: Some("official-key".into()),
+            ..Default::default()
+        },
+    );
+    let resolved = crate::provider_runtime::resolve_default_provider(
+        &config,
+        &mut credentials,
+        &temp_credentials_path(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved.profile_id, "official");
+
+    let mut oauth = profile("oauth");
+    oauth.auth_method = AuthMethod::OAuth;
+    let config = AppConfig {
+        profiles: vec![oauth],
+        chat_model_choice: Some(rushdino_common::config::ChatModelChoice {
+            profile_id: "oauth".into(),
+            model: "old-model".into(),
+        }),
+        ..AppConfig::default()
+    };
+    credentials.profiles.insert(
+        "oauth".into(),
+        ProfileSecrets {
+            access_token: Some("oauth-token".into()),
+            ..Default::default()
+        },
+    );
+    let resolved = crate::provider_runtime::resolve_default_provider(
+        &config,
+        &mut credentials,
+        &temp_credentials_path(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved.profile_id, "oauth");
+    assert!(matches!(resolved.provider_config,
+        rushdino_providers::types::ProviderConfig::OpenAI {
+            auth: rushdino_providers::types::OpenAIAuth::Codex { ref access_token }, ref model, ..
+        } if access_token == "oauth-token" && model == "gpt-6.1-terra"));
+}

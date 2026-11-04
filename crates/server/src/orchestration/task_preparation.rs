@@ -1,5 +1,5 @@
 //! Preparation of a Task started from an Idea: Rex's questions and the Proposal the
-//! operator approves before Phase 1 (ADR 0065).
+//! operator approves before the Task starts (ADR 0065).
 use super::{
     task::{insert_phase, process_catalog_snapshot, validate_project_and_process, TaskCommand},
     AuthenticatedOperator, OrchestrationService, PilotApiError,
@@ -18,7 +18,7 @@ const MAX_ANSWER: usize = 1024;
 pub(super) const QUESTION_REASON: &str =
     "Rex asked what is unclear. Answer in Needs you so preparation can continue.";
 pub(super) const PROPOSAL_REASON: &str =
-    "Rex proposed the task. Approve the proposal to start Phase 1.";
+    "Rex proposed the task. Approve the proposal to start the Task.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -38,7 +38,7 @@ pub(super) struct ContextRef {
     pub(super) path: String,
 }
 
-/// Rex's or the operator's final Proposal; `processId` null lets the planner choose.
+/// Rex's or the operator's final Proposal; `processId` null lets the planner choose a Workflow.
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ProposalInput {
@@ -428,7 +428,7 @@ pub(super) async fn answer_question(
     Ok(())
 }
 
-/// Approves the Proposal, edited or not, and starts Phase 1 as `start` does.
+/// Approves the Proposal, edited or not, and starts the Task as `start` does.
 pub(super) async fn approve_proposal(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,

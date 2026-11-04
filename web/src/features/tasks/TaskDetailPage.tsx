@@ -387,10 +387,9 @@ export function TaskDetailPage() {
               <section className="space-y-3">
                 <div className="flex flex-wrap items-end justify-between gap-2">
                   <div>
-                    <h2 className="text-lg font-semibold">Phase history</h2>
+                    <h2 className="text-lg font-semibold">Workflow history</h2>
                     <p className="text-sm text-muted-foreground">
-                      Each phase uses a saved Workflow snapshot and its
-                      generated steps.
+                      Review saved Workflow snapshots and their steps.
                     </p>
                   </div>
                   <span className="text-sm text-muted-foreground">
@@ -407,10 +406,10 @@ export function TaskDetailPage() {
                 ) : (
                   <div className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground">
                     {detail.state === "draft"
-                      ? "No phase has started yet."
+                      ? "The Workflow has not started yet."
                       : preparing
-                        ? "Phase 1 starts when you approve the proposal."
-                        : "The first Workflow will appear here when planning begins."}
+                        ? "The Workflow starts when you approve the proposal."
+                        : "The Workflow will appear here when planning begins."}
                   </div>
                 )}
                 {detail.state === "needs_attention" && !preparing ? (

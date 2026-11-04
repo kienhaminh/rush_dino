@@ -197,7 +197,13 @@ impl ServerServices {
                 tracing::warn!("background run reconciliation failed: {e}");
             }
         });
-        spawn_cron_runtime(runtime_state.clone());
+        // Clear abandoned claims before the router or scheduler can start a run.
+        let cron = rushdino_agent::cron_manager::CronManager::new(runtime_state.pool());
+        if let Err(error) = cron.recover_claims().await {
+            tracing::error!(%error, "failed to recover cron claims; scheduler stopped");
+        } else {
+            spawn_cron_runtime(runtime_state.clone());
+        }
         crate::trace_retention::spawn_trace_retention(runtime_state.clone());
         crate::epoch_retention::spawn_epoch_retention(runtime_state.clone());
         commands.start_artifact_retention().await;

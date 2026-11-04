@@ -5,15 +5,8 @@ import {
   useState,
   type Ref,
 } from "react";
-import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
 import { Button } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import {
   InputGroup,
   InputGroupTextarea,
@@ -31,17 +24,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ErrorNotice } from "../../components/AsyncContent";
-import { settingsApi, settingsKeys } from "../settings/api";
+import { messageOf, request } from "@/lib/http";
 import type { useChat } from "./useChat";
 import { maxSelectedSkills, SkillPicker } from "./SkillPicker";
-import { type ChatModelChoice, ModelPicker } from "./ModelPicker";
-import type {
-  ChatSkill,
-  Conversation,
-  PermissionPolicy,
-  ReasoningEffort,
-} from "./api";
+import type { ChatSkill, Conversation, PermissionPolicy } from "./api";
 import type { OutgoingMessage } from "./outgoingMessage";
+import { useDictation } from "./useDictation";
 
 const draftKey = "rushdino-web-draft-v2";
 const legacyDraftKey = "rushdino-web-draft-v1";
@@ -55,7 +43,8 @@ const securityLevels: {
     value: "standard",
     label: "Standard",
     icon: "securityStandard",
-    description: "Uses the shell sandbox when available and asks for approval when needed.",
+    description:
+      "Uses the shell sandbox when available and asks for approval when needed.",
   },
   {
     value: "auto_review",
@@ -132,12 +121,12 @@ export type ChatComposerHandle = {
 };
 
 /**
- * The message box with its skill and model pickers. It owns the draft, so
+ * The message box with its skill picker. It owns the draft, so
  * typing re-renders only the composer, not the conversation above it.
  */
 export function ChatComposer({
   ref,
-  chat: { profiles, config, saveModelChoice, submit, abort },
+  chat: { profiles, config, submit, abort },
   activeRun,
   connectionLost,
   awaitingMessage,
@@ -147,7 +136,7 @@ export function ChatComposer({
   ref?: Ref<ChatComposerHandle>;
   chat: Pick<
     ReturnType<typeof useChat>,
-    "profiles" | "config" | "saveModelChoice" | "submit" | "abort"
+    "profiles" | "config" | "submit" | "abort"
   >;
   activeRun: Conversation["activeRun"] | undefined;
   connectionLost: boolean;
@@ -156,22 +145,77 @@ export function ChatComposer({
   /** Called as a message goes out, before the server answers. */
   onSend: (body: OutgoingMessage["body"]) => void;
 }) {
-  const navigate = useNavigate();
   const [savedDraft] = useState(readComposerDraft);
   const [draft, setDraft] = useState(savedDraft.text);
-  const [modelChoice, setModelChoice] = useState<ChatModelChoice | null>(null);
+  const dictationSelection = useRef<{ before: string; after: string } | null>(
+    null,
+  );
+  const dictationCheck = useRef<AbortController | null>(null);
+  const [checkingDictation, setCheckingDictation] = useState(false);
+  const [dictationError, setDictationError] = useState<string | null>(null);
+  const dictation = useDictation((text) => {
+    const selection = dictationSelection.current;
+    if (selection)
+      setDraft(
+        selection.before +
+          text.slice(
+            0,
+            Math.max(
+              0,
+              100000 - selection.before.length - selection.after.length,
+            ),
+          ) +
+          selection.after,
+      );
+  });
+  const dictating = checkingDictation || dictation.phase !== "idle";
+  useEffect(() => () => dictationCheck.current?.abort(), []);
+  const cancelDictation = () => {
+    dictationCheck.current?.abort();
+    dictationCheck.current = null;
+    setCheckingDictation(false);
+    dictationSelection.current = null;
+    dictation.cancel();
+  };
+  const startDictation = async () => {
+    if (dictationCheck.current || dictation.phase !== "idle") return;
+    const textarea = textareaRef.current;
+    const start = textarea?.selectionStart ?? draft.length;
+    const end = textarea?.selectionEnd ?? start;
+    dictationSelection.current = {
+      before: draft.slice(0, start),
+      after: draft.slice(end),
+    };
+    const controller = new AbortController();
+    dictationCheck.current = controller;
+    setDictationError(null);
+    setCheckingDictation(true);
+    try {
+      const capability = await request<{
+        available: boolean;
+        reason: string | null;
+      }>("/api/dictation/capabilities", { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (!capability.available) {
+        setDictationError(capability.reason || "Dictation is unavailable.");
+        return;
+      }
+      void dictation.start();
+    } catch (error) {
+      if (!controller.signal.aborted) setDictationError(messageOf(error));
+    } finally {
+      if (dictationCheck.current === controller) {
+        dictationCheck.current = null;
+        setCheckingDictation(false);
+      }
+    }
+  };
   const [permissionPolicy, setPermissionPolicy] =
     useState<PermissionPolicy>("standard");
-  const [reasoningChoice, setReasoningChoice] = useState<{
-    profileId: string;
-    model: string;
-    effort: ReasoningEffort | "default";
-  } | null>(null);
   const [selectedSkills, setSelectedSkills] = useState(
     savedDraft.selectedSkills,
   );
   const [skillSearch, setSkillSearch] = useState("");
-  const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [skillPickerOpen, setSkillPickerOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -199,43 +243,17 @@ export function ChatComposer({
     setSkillSearch("");
     setSkillPickerOpen(open);
   };
-  const modelTriggerRef = useRef<HTMLButtonElement>(null);
-  const modelSearchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     saveComposerDraft(draft, selectedSkills);
   }, [draft, selectedSkills]);
-  const savedChoice = config.data?.chat_model_choice;
-  const choice =
-    modelChoice ??
-    (savedChoice
-      ? { profileId: savedChoice.profile_id, model: savedChoice.model }
-      : null);
-  // A profile has no model of its own: chat runs only on a chosen model.
-  const activeProfile = profiles.data?.find((p) => p.id === choice?.profileId);
-  const activeModelName = (activeProfile && choice?.model.trim()) || "";
-  const [browsedProfileId, setBrowsedProfileId] = useState<string | null>(null);
-  const browsedProfile =
-    profiles.data?.find((p) => p.id === browsedProfileId) ??
-    activeProfile ??
-    profiles.data?.[0];
-  // In auto, sending no model lets Jev pick; the picked model is its fallback.
-  const autoModel = config.data?.agent?.effective_model_selection === "auto";
-  const reasoningEffort =
-    reasoningChoice?.profileId === activeProfile?.id &&
-    reasoningChoice?.model === activeModelName
-      ? reasoningChoice.effort
-      : "default";
   const busy = submit.isPending || awaitingMessage || !!activeRun;
   const canSend =
     !!draft.trim() &&
-    !!activeProfile &&
-    !!activeModelName &&
+    !dictating &&
+    !!profiles.data?.length &&
     !profiles.isPending &&
     !config.isPending &&
     !config.isError &&
-    !saveModelChoice.isPending &&
-    !modelChoice &&
-    !modelPickerOpen &&
     !skillPickerOpen &&
     !busy;
   const stopRun = () => {
@@ -245,14 +263,12 @@ export function ChatComposer({
     const message = (text ?? draft).trim();
     if (
       !message ||
-      !activeProfile ||
-      !activeModelName ||
+      !profiles.data?.length ||
+      profiles.isPending ||
+      dictating ||
       busy ||
       config.isPending ||
       config.isError ||
-      saveModelChoice.isPending ||
-      modelChoice ||
-      modelPickerOpen ||
       skillPickerOpen
     )
       return;
@@ -266,50 +282,13 @@ export function ChatComposer({
     const body = {
       message,
       skillNames: skills,
-      profileId: activeProfile.id,
-      model: autoModel ? undefined : activeModelName,
       permissionPolicy,
-      thinkingMode:
-        autoModel || reasoningEffort === "default"
-          ? undefined
-          : reasoningEffort,
     };
     onSend(body);
     submit.mutateAsync(body).catch(() => {
       /* The failed message in the conversation shows the error. */
     });
   }
-  const models = useQuery({
-    queryKey: settingsKeys.models(browsedProfile?.id ?? ""),
-    queryFn: ({ signal }) => settingsApi.models(browsedProfile!.id, signal),
-    enabled: modelPickerOpen && !!browsedProfile,
-    staleTime: 60_000,
-  });
-  const browsingChosen = !!activeProfile && browsedProfile === activeProfile;
-  const modelOptions = [...(models.data ?? [])];
-  if (
-    browsingChosen &&
-    activeModelName &&
-    !modelOptions.some((option) => option.id === activeModelName)
-  )
-    modelOptions.push({ id: activeModelName, name: activeModelName });
-  const selectModelChoice = (next: ChatModelChoice) => {
-    setReasoningChoice(null);
-    setModelChoice(next);
-    saveModelChoice.mutate(
-      { profile_id: next.profileId, model: next.model },
-      { onSettled: () => setModelChoice(null) },
-    );
-  };
-  const changeModelPickerOpen = (open: boolean) => {
-    setModelPickerOpen(open);
-    if (open) setBrowsedProfileId(null);
-    if (open && !saveModelChoice.isPending) saveModelChoice.reset();
-  };
-  const manageProviders = () => {
-    changeModelPickerOpen(false);
-    navigate("/settings?section=providers");
-  };
   const addSkill = (skill: ChatSkill) => {
     if (!skill.enabled) return;
     setSelectedSkills((current) => {
@@ -323,6 +302,7 @@ export function ChatComposer({
     setSelectedSkills((current) => current.filter((skill) => skill !== name));
   };
   const pickDraft = (text: string) => {
+    cancelDictation();
     setDraft(text);
     textareaRef.current?.focus();
   };
@@ -340,14 +320,26 @@ export function ChatComposer({
         </Alert>
       )}
       <ErrorNotice
-        error={
-          abort.error ??
-          profiles.error ??
-          config.error ??
-          saveModelChoice.error ??
-          runError
-        }
+        error={abort.error ?? profiles.error ?? config.error ?? runError}
       />
+      {(dictationError || dictation.error) && (
+        <Alert role="alert">
+          <AlertDescription>
+            {dictationError || dictation.error}
+          </AlertDescription>
+        </Alert>
+      )}
+      {dictating && (
+        <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
+          {checkingDictation
+            ? "Checking dictation…"
+            : dictation.phase === "connecting"
+              ? "Connecting microphone…"
+              : dictation.phase === "listening"
+                ? "Listening…"
+                : "Finishing dictation…"}
+        </p>
+      )}
       <InputGroup ref={composerRef} variant="composer">
         {selectedSkills.length > 0 && (
           <div
@@ -381,6 +373,7 @@ export function ChatComposer({
           aria-label="Message RushDino"
           placeholder="Message RushDino…"
           value={draft}
+          readOnly={dictating}
           onChange={(e) => {
             const value = e.target.value;
             const cursor = e.target.selectionStart;
@@ -451,7 +444,7 @@ export function ChatComposer({
             query={skillSearch}
             textareaRef={textareaRef}
             composerRef={composerRef}
-            disabled={submit.isPending}
+            disabled={submit.isPending || dictating}
           />
           <Select
             items={securityLevels}
@@ -461,11 +454,17 @@ export function ChatComposer({
               if (level) setPermissionPolicy(level.value);
             }}
           >
-            <SelectTrigger size="sm" aria-label="Security level">
+            <SelectTrigger
+              size="sm"
+              aria-label="Security level"
+              variant="ghost"
+            >
               <QuietIcon
+                data-icon="inline-start"
                 name={
-                  securityLevels.find((level) => level.value === permissionPolicy)
-                    ?.icon ?? "securityStandard"
+                  securityLevels.find(
+                    (level) => level.value === permissionPolicy,
+                  )?.icon ?? "securityStandard"
                 }
               />
               <SelectValue />
@@ -491,121 +490,33 @@ export function ChatComposer({
               </SelectGroup>
             </SelectContent>
           </Select>
-          <Popover
-            open={modelPickerOpen}
-            onOpenChange={(open) => changeModelPickerOpen(open)}
-          >
-            <PopoverTrigger
-              render={
-                <InputGroupButton
-                  ref={modelTriggerRef}
-                  disabled={
-                    config.isPending ||
-                    config.isError ||
-                    saveModelChoice.isPending
-                  }
-                  className="ml-auto min-w-0"
-                  size="sm"
-                  variant="ghost"
-                  aria-label={
-                    activeModelName
-                      ? `Model: ${activeModelName}`
-                      : profiles.data?.length
-                        ? "Choose a model"
-                        : "Connect a provider"
-                  }
-                />
-              }
-            >
-              <QuietIcon name="chip" data-icon="inline-start" />
-              <span className="min-w-0 max-w-40 truncate">
-                {(activeModelName && autoModel
-                  ? "Auto (Jev)"
-                  : activeModelName) ||
-                  (profiles.isPending || config.isPending
-                    ? "Loading model…"
-                    : profiles.data?.length
-                      ? "Choose a model"
-                      : "Connect a provider")}
-              </span>
-              <QuietIcon name="chevD" data-icon="inline-end" />
-            </PopoverTrigger>
-            <PopoverContent
-              side="top"
-              collisionPadding={12}
-              initialFocus={(interaction) =>
-                interaction === "touch"
-                  ? true
-                  : (modelSearchRef.current ?? true)
-              }
-              align="end"
-              id="model-picker"
-              aria-label="Model for this chat"
-            >
-              {profiles.isPending ? (
-                <p role="status" className="flex flex-col gap-3 p-2">
-                  <Spinner /> Loading provider profiles…
-                </p>
-              ) : profiles.isError ? (
-                <div className="flex flex-col gap-3 p-2">
-                  <ErrorNotice error={profiles.error} />
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void profiles.refetch()}
-                  >
-                    Retry
-                  </Button>
-                </div>
-              ) : browsedProfile ? (
-                <ModelPicker
-                  searchInputRef={modelSearchRef}
-                  profiles={profiles.data ?? []}
-                  activeProfile={browsedProfile}
-                  onBrowse={setBrowsedProfileId}
-                  models={modelOptions}
-                  model={browsingChosen ? activeModelName : null}
-                  loading={models.isFetching}
-                  error={models.isError ? models.error : undefined}
-                  onRetry={() => void models.refetch()}
-                  disabled={
-                    saveModelChoice.isPending ||
-                    config.isPending ||
-                    config.isError
-                  }
-                  onSelect={selectModelChoice}
-                  onManage={manageProviders}
-                  reasoning={{
-                    value: reasoningEffort,
-                    automatic: autoModel,
-                    onChange: (effort) => {
-                      if (activeProfile && browsingChosen) {
-                        setReasoningChoice({
-                          profileId: activeProfile.id,
-                          model: activeModelName,
-                          effort,
-                        });
-                      }
-                    },
-                  }}
-                />
-              ) : (
-                <div className="flex flex-col gap-3 p-2">
-                  <p>No provider profiles are configured.</p>
-                  <Button size="sm" onClick={manageProviders}>
-                    Connect a provider
-                  </Button>
-                </div>
-              )}
-            </PopoverContent>
-          </Popover>
           <InputGroupButton
+            className="ml-auto"
             size="icon-sm"
-            disabled
-            aria-label="Start dictation (unavailable in web)"
-            title="Dictation is not yet available in web"
+            disabled={dictation.phase === "finalizing"}
+            aria-label={
+              dictation.phase === "listening"
+                ? "Stop dictation"
+                : dictating
+                  ? "Cancel dictation"
+                  : "Start dictation"
+            }
+            title={
+              dictation.phase === "listening"
+                ? "Stop dictation"
+                : dictating
+                  ? "Cancel dictation"
+                  : "Start dictation"
+            }
+            onClick={() => {
+              if (dictation.phase === "listening") void dictation.stop();
+              else if (dictating) cancelDictation();
+              else void startDictation();
+            }}
           >
-            <QuietIcon name="mic" />
+            <QuietIcon
+              name={dictation.phase === "listening" ? "stop" : "mic"}
+            />
           </InputGroupButton>
           {activeRun ? (
             <InputGroupButton

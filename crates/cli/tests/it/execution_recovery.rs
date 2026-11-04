@@ -37,23 +37,23 @@ use crate::support;
 use std::{
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
 
-use rushdino_common::{commands::CommandRequest, AppConfig};
-use serde_json::{json, Value};
+use rushdino_common::{AppConfig, commands::CommandRequest};
+use serde_json::{Value, json};
 use sqlx::{Row, SqlitePool};
 use support::{
-    assert_error, cli_env, free_port, head_commit,
+    Evidence, Http, IsolatedServer, PROVIDER_KEY, assert_error, cli_env, free_port, head_commit,
     process::{
-        call, configure, create_project, developer_dir, envelope, get_exec, launch, lines, rid,
-        scrub, sdk_path, settle, sha, supervisor_binary, supervisor_pids, tool, wait_run, Task,
-        OUTPUT_MAX,
+        OUTPUT_MAX, Task, call, configure, create_project, developer_dir, envelope, get_exec,
+        launch, lines, rid, scrub, sdk_path, settle, sha, supervisor_binary, supervisor_pids, tool,
+        wait_run,
     },
-    start_isolated_server, Evidence, Http, IsolatedServer, PROVIDER_KEY,
+    start_isolated_server,
 };
 
 const SECRET: &str = "h15-operator-secret-3e9b";
@@ -1758,7 +1758,10 @@ async fn interrupted_executions_recover_and_reconcile_without_replay() {
         "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test it execution_recovery:: -- --nocapture\n",
         &[
             ("journal.jsonl", journals),
-            ("cessation.jsonl", cessation.iter().map(|c| format!("{c}\n")).collect()),
+            (
+                "cessation.jsonl",
+                cessation.iter().map(|c| format!("{c}\n")).collect(),
+            ),
             ("reconciliations.jsonl", reconciliations),
             ("executions.jsonl", scrub(&executions, &canaries)),
             ("checks.txt", CHECKS.join("\n") + "\n"),

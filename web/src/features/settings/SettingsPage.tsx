@@ -1,3 +1,4 @@
+import { TypeSafeCredential } from "./ModelSelectionControl";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
@@ -15,7 +16,6 @@ import { ProviderEditor } from "./ProviderEditor";
 import { ProviderUsage } from "./ProviderUsage";
 import { ProviderRow } from "./ProviderRow";
 import { SettingsForm } from "./SettingsForm";
-import { ModelSelectionControl } from "./ModelSelectionControl";
 import { AppearanceControl } from "./AppearanceControl";
 import { IdentitySettings } from "./IdentitySettings";
 import { OpenRouterSection } from "./OpenRouterSection";
@@ -123,7 +123,7 @@ export function SettingsPage() {
           title={providersView ? "Providers" : "General"}
           subtitle={
             providersView
-              ? "Connect providers, then choose a model in chat"
+              ? "Connect providers for your agents"
               : "Appearance, behavior and your local server connection."
           }
         >
@@ -210,9 +210,7 @@ export function SettingsPage() {
                 ))}
               {profiles.data?.length ? (
                 <p className="settings-footnote">
-                  Choose a provider and model in the chat composer for each
-                  turn. Model tests send a short request with the default model
-                  and may use tokens.
+                  Connection tests send a short request and may use tokens.
                 </p>
               ) : null}
             </div>
@@ -266,8 +264,8 @@ export function SettingsPage() {
                   <AppearanceControl />
                 </div>
               </SettingsGroup>
-              <SettingsGroup title="Models">
-                <ModelSelectionControl config={config.data} />
+              <SettingsGroup title="TypeSafe">
+                <TypeSafeCredential config={config.data} />
               </SettingsGroup>
               <SettingsGroup title="Runtime">
                 <SettingsForm config={config.data} />
