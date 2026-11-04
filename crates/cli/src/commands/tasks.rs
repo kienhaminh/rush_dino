@@ -9,6 +9,27 @@ use super::{client, print_json};
 const SELECTIONS: &[&str] = &["auto", "pinned", "adaptive"];
 const ACTIONS: &[&str] = &["start", "resume", "cancel"];
 
+/// The Task definition bounds an agent's `task create` must keep
+/// (workflow-orchestration skill, ADR 0086).
+fn check_definition(title: &str, request: &str, criteria: &[String]) -> Result<()> {
+    let chars = |value: &str| value.trim().chars().count();
+    let rule = if chars(title) > 80 {
+        "the title names the deliverable in at most 80 characters"
+    } else if chars(request) > 500 {
+        "the request is 1 to 3 sentences in at most 500 characters: what to deliver, for whom, from which sources; how the work runs belongs to the Workflow"
+    } else if criteria.is_empty() || criteria.len() > 5 {
+        "a Task has 1 to 5 criteria"
+    } else if criteria
+        .iter()
+        .any(|item| chars(item) > 160 || item.trim().contains('\n'))
+    {
+        "each criterion is one line of at most 160 characters"
+    } else {
+        return Ok(());
+    };
+    Err(AppError::Validation(format!("Task definition: {rule}.")))
+}
+
 #[derive(clap::Args, Debug)]
 pub struct TasksArgs {
     #[command(subcommand)]
@@ -36,10 +57,10 @@ pub enum TasksAction {
         project: String,
         #[arg(long)]
         title: String,
-        /// The user's request, in their words
+        /// What to deliver, for whom, from which sources: at most 500 characters
         #[arg(long)]
         request: String,
-        /// A completion criterion; repeat for each
+        /// A one-line completion criterion; repeat for each, 1 to 5
         #[arg(long = "criterion", required = true)]
         criteria: Vec<String>,
         /// Workflow (process) id to prefer for the first phase
@@ -104,6 +125,7 @@ pub async fn run(args: TasksArgs) -> Result<()> {
             selection,
             json,
         } => {
+            check_definition(&title, &request, &criteria)?;
             let body = json!({
                 "commandId": uuid::Uuid::new_v4().to_string(),
                 "expectedVersion": 0,
@@ -161,3 +183,7 @@ fn print_task(task: &Value) {
         task["id"].as_str().unwrap_or("-").dimmed()
     );
 }
+
+#[cfg(test)]
+#[path = "tasks_tests.rs"]
+mod tests;

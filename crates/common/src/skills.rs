@@ -33,6 +33,7 @@ macro_rules! embedded {
 pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
     "NOTICE.md",
     "workflow-orchestration/SKILL.md",
+    "workflow-orchestration/references/graph.md",
     "agent-cli/SKILL.md",
     "agent-generator/SKILL.md",
     "image-generator/SKILL.md",

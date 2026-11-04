@@ -272,6 +272,7 @@ Adapters that still hold rules; move each into the named domain function.
 
 ## Task processing
 
+- **Task definition bounds are enforced only by the CLI (ADR 0086).** `rushdino task create` refuses a long definition; Preparation proposals and the HTTP API accept any length up to the storage limits, and existing long Tasks are not rewritten.
 - **Workflow `spentUsd` covers retained spans only (ADR 0033).**
 - **Tasks report no cost (ADR 0033).**
 - **A Task waits as long as its script nodes may run.**

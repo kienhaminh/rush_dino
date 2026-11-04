@@ -394,7 +394,7 @@ fn v4_typed_scripts_validate_object_dataflow_and_forbid_retired_node_fields() {
 
 #[test]
 fn workflow_skill_graph_example_is_admissible() {
-    let skill = include_str!("../skills/workflow-orchestration/SKILL.md");
+    let skill = include_str!("../skills/workflow-orchestration/references/graph.md");
     let examples: Vec<&str> = skill
         .split("```json\n")
         .skip(1)

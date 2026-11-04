@@ -94,7 +94,7 @@ Main drafts Workflow definitions for operator approval. Select a definition when
 | `rushdino run start --message <text> [--project <id> \| --conversation <id>] [...]` | **Main.** Start a run, in a Project or a session; Main in a Project only there | `rushdino run start --message "Summarize today" --json` |
 | `rushdino task list [--project <id>] [--json]` | Tasks, optionally for one project | `rushdino task list --project p1 --json` |
 | `rushdino task get <id> [--json]` | A task with its phases and batches | `rushdino task get t1 --json` |
-| `rushdino task create --project <id> --title <t> --request <r> --criterion <c> [...]` | Draft a task; repeat `--criterion`; `--selection auto\|pinned\|adaptive`, `--process <id>` | `rushdino task create --project p1 --title "Price page" --request "..." --criterion "Lists three plans" --json` |
+| `rushdino task create --project <id> --title <t> --request <r> --criterion <c> [...]` | Draft a task; repeat `--criterion`; request and criteria follow the Task definition in `workflow-orchestration`; `--selection auto\|pinned\|adaptive`, `--process <id>` | `rushdino task create --project p1 --title "Price page" --request "..." --criterion "Lists three plans" --json` |
 | `rushdino task command <id> start\|resume\|cancel` | Drive a task | `rushdino task command t1 start` |
 | `rushdino workflow list [--json]` | **Main.** List Workflow definitions | `rushdino workflow list --json` |
 | `rushdino workflow create\|update [<id>] --file <json>` | **Main.** Draft a Workflow; the operator approves it in the app | `rushdino workflow create --file review.json --json` |

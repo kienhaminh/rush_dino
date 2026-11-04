@@ -228,7 +228,7 @@ mod tests {
             skill.name == "workflow-orchestration" && skill.description.contains("durable")
         }));
         let loaded = skill_manager.load("workflow-orchestration").unwrap();
-        assert!(loaded.instructions.contains("Graph shape"));
+        assert!(loaded.instructions.contains("Task definition"));
         assert_eq!(loaded.tools.unwrap(), vec!["bash", "read", "write"]);
     }
 }

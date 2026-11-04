@@ -235,3 +235,20 @@ microVMs by default (worktrees plus the existing fence cover today's Projects; a
 is added when a Project needs it),
 Environments owned by the Workflow run, and agent-created worktrees from
 instructions.
+
+## A Task is a brief: what to deliver, never how (ADR 0086)
+
+- A Task definition has a title under 80 characters, a request of 1 to 3
+  sentences under 500 characters (the deliverable, who it is for, the sources)
+  and 1 to 5 one-line criteria under 160 characters each, checkable on the
+  deliverable. How the work runs (phases, steps, attempts, review passes)
+  belongs to the Workflow's instructions, or to the planner for adaptive work.
+- The rule lives in the `workflow-orchestration` skill and Rex's Preparation
+  prompt. `rushdino task create` refuses a definition outside the bounds and
+  names the rule it broke.
+- The server keeps its wider storage limits, so operator-written Tasks and
+  existing Tasks stay valid and editable.
+
+Why: agents copied their whole brief, including process and runtime rules,
+into the request, so a Task read as a 2,500-character prompt instead of a
+request the operator could scan and approve.
