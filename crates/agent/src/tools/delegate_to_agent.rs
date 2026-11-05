@@ -1284,6 +1284,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_same_write_scope_is_serialized_and_another_scope_is_not() {
+        let shared = write_scope_lock("/tmp/rushdino-shared-write-scope");
+        let held = shared.clone().lock_owned().await;
+        let again = write_scope_lock("/tmp/rushdino-shared-write-scope");
+        let other = write_scope_lock("/tmp/rushdino-other-write-scope");
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), other.lock())
+                .await
+                .is_ok(),
+            "a different write scope waited"
+        );
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), again.lock())
+                .await
+                .is_err(),
+            "the same write scope ran beside the holder"
+        );
+        drop(held);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), again.lock())
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
     async fn respects_max_delegation_depth() {
         let dir = std::env::temp_dir().join(format!("test-depth-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();

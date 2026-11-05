@@ -90,3 +90,7 @@ pub async fn surface_unknown(pool: Arc<SqlitePool>) -> Result<()> {
 pub fn new_id() -> String {
     Uuid::new_v4().to_string()
 }
+
+#[cfg(test)]
+#[path = "shell_inflight_tests.rs"]
+mod tests;
