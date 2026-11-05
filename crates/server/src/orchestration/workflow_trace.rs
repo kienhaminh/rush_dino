@@ -261,7 +261,7 @@ fn reason_class(reason: &str) -> Option<FailureClass> {
 /// Attempt spans left running by a restart; their attempts were settled by recovery.
 pub(super) async fn close_interrupted_attempts(pool: &SqlitePool, store: &Arc<TraceStore>) {
     let rows = match sqlx::query(
-        "SELECT s.span_id, s.trace_id FROM trace_spans s \
+        "SELECT s.span_id, s.trace_id, a.error FROM trace_spans s \
          JOIN workflow_attempts a ON a.attempt_id = s.span_id \
          WHERE s.kind = 'node_attempt' AND s.status = 'running' AND a.status <> 'running'",
     )
@@ -287,7 +287,12 @@ pub(super) async fn close_interrupted_attempts(pool: &SqlitePool, store: &Arc<Tr
             SpanStatus::Error,
             None,
             None,
-            Some("server restarted before result commit"),
+            Some(
+                row.get::<Option<String>, _>("error")
+                    .filter(|error| error.starts_with("The session was not resumed"))
+                    .as_deref()
+                    .unwrap_or("server restarted before result commit"),
+            ),
         );
     }
 }

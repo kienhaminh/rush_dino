@@ -39,6 +39,8 @@ pub struct ProviderBarrier {
     started: Notify,
     release: Notify,
     consumed: AtomicBool,
+    /// When set, every matching request waits, not only the first.
+    hold_all: AtomicBool,
 }
 
 impl ProviderBarrier {
@@ -48,6 +50,10 @@ impl ProviderBarrier {
 
     pub fn release(&self) {
         self.release.notify_one();
+    }
+
+    pub fn release_all(&self) {
+        self.release.notify_waiters();
     }
 
     async fn wait_until_released(&self) {
@@ -78,7 +84,18 @@ pub struct Llm {
 
 impl Llm {
     pub fn pause_request_containing(&self, marker: &str) -> Arc<ProviderBarrier> {
+        self.pause_matching(marker, false)
+    }
+
+    /// Holds every request whose body contains `marker`, so several teammates
+    /// can sit at the provider together.
+    pub fn pause_every_request_containing(&self, marker: &str) -> Arc<ProviderBarrier> {
+        self.pause_matching(marker, true)
+    }
+
+    fn pause_matching(&self, marker: &str, hold_all: bool) -> Arc<ProviderBarrier> {
         let barrier = Arc::new(ProviderBarrier::default());
+        barrier.hold_all.store(hold_all, Ordering::SeqCst);
         *self.pause_request.lock().unwrap() = Some((marker.to_owned(), barrier.clone()));
         barrier
     }
@@ -165,7 +182,8 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
             (messages
                 .iter()
                 .any(|message| message.to_string().contains(marker))
-                && !barrier.consumed.swap(true, Ordering::AcqRel))
+                && (barrier.hold_all.load(Ordering::SeqCst)
+                    || !barrier.consumed.swap(true, Ordering::AcqRel)))
             .then(|| barrier.clone())
         });
     if let Some(barrier) = barrier {

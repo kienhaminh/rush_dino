@@ -30,7 +30,7 @@ Why: UI actions in Main blocked typed messages and mixed machine-made prompts in
 - Of agents, only Main creates or changes a lasting definition, and only on an explicit user team-management request. Project-scoped sessions may inspect definitions but cannot create or change the shared team, control another Project, or control Main's global team.
 - A specialist inherits its Project scope and parent run while delegated. It cannot manage the team or Workflows.
 - Inbox messages queue per teammate and originating conversation: work for one teammate from different conversations runs side by side, each queue in its own inbox transcript, while messages from one conversation keep their order. Messages without an origin (the HTTP route) share the teammate's one queue.
-- Recoverable turns dispatch delegations in call order so an approval snapshot has one active continuation (ADR 0088). Independent conversation lanes remain concurrent. Nonrecoverable dispatch permits up to four top-level delegations at once; two delegations to the same teammate take turns, since each teammate has one session.
+- In a recoverable Main turn, `delegate` calls to different teammates in one tool batch run together, up to four top-level slots (ADR 0093). Every other tool stays in call order. Two delegations to the same teammate take turns, since each teammate has one session. Nested delegation stops at depth 3. Independent conversation lanes remain concurrent. Full Access turns do not use this checkpoint.
 - Deleting a Project never deletes a shared definition. Migration kept existing Project-specific definitions, with their customizations, as reusable definitions; agents are never merged by similar names or prose.
 - Project-scoped sessions receive the installed skill index, Workflow guidance and the Project context snapshot: Project instructions, approved Spec criteria and changed sections, refreshed at Epoch boundaries (ADR 0023). Their file tools edit drafts and working documents in their own managed Library; approved Specs and uploads stay read-only.
 - Existing security, tool fencing and kill-switch contracts apply to every session. A worktree or session is not itself an OS sandbox.
@@ -90,3 +90,14 @@ Why: concurrent specialists need independent changes and an inspectable handoff 
 - Approval gates on artifacts, such as Spec revisions, are separate and unchanged.
 
 Why: approving every tool call made the operator an inbox. Shell checks remain separate from artifact decisions; ADR 0066 adds an explicit choice of shell security for each chat run.
+
+## Parallel delegations share one recoverable chain (ADR 0093)
+
+- In one recoverable Main turn, only `delegate` calls to different teammates in the same tool batch run at the same time. Four top-level slots and depth 3 stay. The same teammate stays serialized on its one session. Every other tool stays in call order.
+- Teammates in that batch do not write the same workspace at the same time. Overlapping write scopes take turns, so recovery can attribute each effect to one teammate.
+- The root run keeps one durable call chain. Before a shell approval is published, and as each delegation is reserved, the chain records every in-flight sibling and every completed sibling. A later sibling does not replace an earlier sibling's approval. Each approval answers only its own command.
+- A restart reserves the original conversation lane and resumes each in-flight delegation on its saved conversation, child run, tools, model, worktree, and opening transcript. Completed results are reused. A provider call is repeated only when no tool effect was recorded. An unrecorded tool, shell, or process stays unknown and is not run again. A process start that already has a receipt returns that receipt.
+- Full Access stays outside this checkpoint. A Full Access shell in flight at crash time is marked unknown and surfaced. It is not replayed and it is not resumed as continuing work.
+- A background session cannot delegate, and it says so. An incomplete Workflow session fails closed. The user-facing message says the session was not resumed and why. Resuming a Workflow session is a follow-up.
+
+Why: a recoverable turn used to run delegations one after another so one approval had one continuation. One chain can hold several siblings without replaying a finished or uncertain effect.

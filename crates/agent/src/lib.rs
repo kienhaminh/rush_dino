@@ -5,6 +5,7 @@ mod agent_run_prompt;
 pub mod agent_task_memory;
 pub mod approval_checkpoint;
 pub mod durable_shell;
+pub mod shell_inflight;
 
 mod approval_record_facts;
 mod approval_reference;

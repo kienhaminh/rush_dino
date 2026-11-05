@@ -89,10 +89,16 @@ pub(crate) async fn dispatch_tool_calls(
     let concurrency_safe: Vec<bool> = allowed
         .iter()
         .map(|call| {
-            !durable
-                && registry
-                    .get(&call.name)
-                    .is_some_and(|tool| tool.concurrency_safe())
+            let safe = registry
+                .get(&call.name)
+                .is_some_and(|tool| tool.concurrency_safe());
+            // A recoverable turn runs only delegations to different teammates together.
+            // Every other tool stays in call order (ADR 0093).
+            if durable {
+                call.name == "delegate"
+            } else {
+                safe
+            }
         })
         .collect();
     let futures = allowed.into_iter().enumerate().map(|(ordinal, call)| {
@@ -101,17 +107,28 @@ pub(crate) async fn dispatch_tool_calls(
         let base_taint = base_taint.clone();
         let event_tx = event_tx.cloned();
         let observer = observer.cloned();
+        let key = ordinal.to_string();
         async move {
-            if let Some(mut frame) = crate::approval_checkpoint::current() {
-                frame["active_call"] = serde_json::json!(ordinal.to_string());
-                crate::approval_checkpoint::update(frame);
-            }
-            if let Some(cached) = crate::approval_checkpoint::current()
-                .and_then(|state| state["react"]["completed"].get(ordinal.to_string()).cloned())
-            {
+            crate::approval_checkpoint::with_call_key(key.clone(), async move {
+            if let Some(cached) = crate::approval_checkpoint::recorded_result(&key) {
                 if let Ok((output, is_error, duration, presented, kind)) = serde_json::from_value::<(String, bool, i64, Option<RichContent>, Option<String>)>(cached) {
                     return (call, output, is_error, duration, kind, None, presented);
                 }
+            }
+            if crate::approval_checkpoint::current().is_some()
+                && !crate::approval_checkpoint::resume_tool(&call.name, &key)
+            {
+                let unknown = crate::approval_checkpoint::UNKNOWN_EFFECT.to_owned();
+                crate::approval_checkpoint::note_completed(
+                    &key,
+                    serde_json::json!([unknown, true, 0, null, "unknown"]),
+                );
+                let _ = crate::approval_checkpoint::flush().await;
+                return (call, unknown, true, 0, Some("unknown".to_owned()), None, None);
+            }
+            if crate::approval_checkpoint::current().is_some() {
+                crate::approval_checkpoint::note_started(&key);
+                let _ = crate::approval_checkpoint::flush().await;
             }
             let invocation = if let Some(observer) = &observer {
                 observer.start(&call).await
@@ -332,9 +349,12 @@ pub(crate) async fn dispatch_tool_calls(
                 None
             };
             let kind = outcome.4.map(|failure| failure.kind.to_owned());
-            if let Some(mut state) = crate::approval_checkpoint::current() {
-                state["react"]["completed"][ordinal.to_string()] = serde_json::json!([outcome.1, outcome.2, outcome.3, outcome.5, kind]);
-                crate::approval_checkpoint::update(state);
+            if crate::approval_checkpoint::current().is_some() {
+                crate::approval_checkpoint::note_completed(
+                    &key,
+                    serde_json::json!([outcome.1, outcome.2, outcome.3, outcome.5, kind]),
+                );
+                let _ = crate::approval_checkpoint::flush().await;
             }
             (
                 outcome.0,
@@ -345,6 +365,7 @@ pub(crate) async fn dispatch_tool_calls(
                 invocation_id,
                 outcome.5,
             )
+            }).await
         }
     });
 

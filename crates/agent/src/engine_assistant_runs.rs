@@ -189,7 +189,10 @@ impl crate::engine::AgentEngine {
         mut providers: HashMap<String, std::result::Result<Arc<Provider>, String>>,
     ) -> Result<()> {
         let store = crate::approval_checkpoint::ApprovalCheckpointStore::new(self.pool.clone());
-        for (run_id, checkpoint, _) in store.resumable().await? {
+        for (run_id, mut checkpoint, _) in store.resumable().await? {
+            if let Ok(approvals) = store.open_approvals(&run_id).await {
+                crate::approval_checkpoint::stamp_approvals(&mut checkpoint, &approvals);
+            }
             let recovered = serde_json::from_value::<RecoveryMetadata>(
                 checkpoint.get("engine").cloned().unwrap_or_default(),
             );
@@ -765,6 +768,11 @@ impl crate::engine::AgentEngine {
                             }
                         }
                         Ok(snapshot) => {
+                            let _ = crate::approval_checkpoint::ApprovalCheckpointStore::new(
+                                self.pool.clone(),
+                            )
+                            .delete_chain(&run_id)
+                            .await;
                             if snapshot.state == crate::runtime::RunState::Completed {
                                 if let Some(ws_event_tx) = ws_event_tx.as_ref() {
                                     let _ = ws_event_tx
@@ -806,6 +814,11 @@ impl crate::engine::AgentEngine {
                         }
                     }
                     Ok(snapshot) => {
+                        let _ = crate::approval_checkpoint::ApprovalCheckpointStore::new(
+                            self.pool.clone(),
+                        )
+                        .delete_chain(&run_id)
+                        .await;
                         if snapshot.state != crate::runtime::RunState::Aborted {
                             if let Some(ws_event_tx) = ws_event_tx.as_ref() {
                                 let _ = ws_event_tx
@@ -897,10 +910,19 @@ impl crate::engine::AgentEngine {
             identity.auth_method.clone(),
             Some(user_input),
         );
-        let recovered = crate::approval_checkpoint::ApprovalCheckpointStore::new(self.pool.clone())
-            .for_run(run_id)
-            .await?;
-        let prepared = if let Some((checkpoint, _)) = &recovered {
+        let store = crate::approval_checkpoint::ApprovalCheckpointStore::new(self.pool.clone());
+        let recovered_chain = store.chain_for_run(run_id).await?;
+        let open = store.open_approvals(run_id).await?;
+        let recovered_checkpoint = if let Some(mut chain) = recovered_chain {
+            crate::approval_checkpoint::stamp_approvals(&mut chain, &open);
+            Some(chain)
+        } else {
+            store
+                .for_run(run_id)
+                .await?
+                .map(|(checkpoint, _)| checkpoint)
+        };
+        let prepared = if let Some(checkpoint) = &recovered_checkpoint {
             let metadata: RecoveryMetadata =
                 serde_json::from_value(checkpoint.get("engine").cloned().unwrap_or_default())
                     .map_err(|error| {
@@ -948,9 +970,12 @@ impl crate::engine::AgentEngine {
         if let Some(epoch_id) = epoch_id.as_deref() {
             trace.bind_epoch(epoch_id);
         }
-        let checkpoint = if let Some((mut checkpoint, request)) = recovered {
-            checkpoint["resume_request"] = serde_json::to_value(request)
-                .map_err(|error| rushdino_common::AppError::Agent(error.to_string()))?;
+        let checkpoint = if let Some(mut checkpoint) = recovered_checkpoint {
+            checkpoint["run_id"] = serde_json::json!(run_id);
+            if open.len() == 1 && open[0].call_path.is_empty() {
+                checkpoint["resume_request"] = serde_json::to_value(&open[0].request)
+                    .map_err(|error| rushdino_common::AppError::Agent(error.to_string()))?;
+            }
             Some(checkpoint)
         } else if recoverable
             && turn == Turn::Main
@@ -971,7 +996,7 @@ impl crate::engine::AgentEngine {
                 thinking_level: thinking_level_override.clone(),
                 permission_task: permission_task.clone(),
             };
-            Some(serde_json::json!({"engine": metadata}))
+            Some(serde_json::json!({"engine": metadata, "run_id": run_id}))
         } else {
             None
         };
@@ -1123,10 +1148,11 @@ impl crate::engine::AgentEngine {
         // A Telegram group's members read the answer: tools reading Memory refuse (ADR 0050).
         let model_call = crate::audience::within(is_telegram_group, model_call);
         let model_call = async {
+            let pooled = crate::approval_checkpoint::bind_pool(self.pool.clone(), model_call);
             if let Some(checkpoint) = checkpoint {
-                crate::approval_checkpoint::scope(checkpoint, model_call).await
+                crate::approval_checkpoint::scope(checkpoint, pooled).await
             } else {
-                model_call.await
+                pooled.await
             }
         };
         let result = if synthesis.is_some() {

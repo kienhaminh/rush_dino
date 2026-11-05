@@ -53,6 +53,7 @@ impl AgentEngine {
             .conversation
             .create_background_conversation(title, kind.as_str())
             .await?;
+        say_delegation_unavailable(&self.conversation, &conversation.id).await?;
         match self
             .submit_background_run(&conversation.id, &conversation.id, message)
             .await
@@ -102,6 +103,31 @@ impl AgentEngine {
     pub async fn list_background_actions(&self, limit: i64) -> Result<Vec<RunSnapshot>> {
         list_background_actions_in(self.pool.as_ref(), self.runtime.as_ref(), limit).await
     }
+}
+
+pub const DELEGATION_UNAVAILABLE: &str = "Delegation was not available.";
+
+pub async fn say_delegation_unavailable(
+    conversation: &crate::conversation::ConversationManager,
+    conversation_id: &str,
+) -> Result<()> {
+    let id = format!("delegation-unavailable-{conversation_id}");
+    let exists: i64 = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND conversation_id=?)",
+    )
+    .bind(&id)
+    .bind(conversation_id)
+    .fetch_one(conversation.pool().as_ref())
+    .await?;
+    if exists == 0 {
+        let message = rushdino_common::models::Message::new(
+            id,
+            rushdino_common::models::Role::Assistant,
+            DELEGATION_UNAVAILABLE.to_owned(),
+        );
+        conversation.save_message(conversation_id, &message).await?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn list_background_actions_in(

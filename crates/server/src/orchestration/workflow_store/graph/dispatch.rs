@@ -676,7 +676,19 @@ impl WorkflowStore {
                 .await?;
                 continue;
             }
-            sqlx::query("UPDATE workflow_attempts SET status='unknown',error='server restarted before result commit' WHERE attempt_id=?").bind(&attempt).execute(&mut *tx).await?;
+            let interrupted = if matches!(
+                capability,
+                Some(rushdino_common::orchestration::WorkflowGraphCapability::AgentSession)
+            ) {
+                "The session was not resumed. The server restarted before the transcript finished, so its steps were not run again."
+            } else {
+                "server restarted before result commit"
+            };
+            sqlx::query("UPDATE workflow_attempts SET status='unknown',error=? WHERE attempt_id=?")
+                .bind(interrupted)
+                .bind(&attempt)
+                .execute(&mut *tx)
+                .await?;
             let state: String = sqlx::query_scalar("SELECT state FROM works WHERE work_id=?")
                 .bind(&work)
                 .fetch_one(&mut *tx)

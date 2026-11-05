@@ -196,6 +196,11 @@ impl ServerServices {
         let runtime_bg = runtime_state.agent_runtime();
         let booted_at = booted_at.to_rfc3339();
         runtime_bg.reconcile_incomplete_runs(&booted_at).await?;
+        if let Err(error) =
+            rushdino_agent::shell_inflight::surface_unknown(runtime_state.pool()).await
+        {
+            tracing::warn!(%error, "interrupted shells were not surfaced");
+        }
         // Clear abandoned claims before the router or scheduler can start a run.
         let cron = rushdino_agent::cron_manager::CronManager::new(runtime_state.pool());
         if let Err(error) = cron.recover_claims().await {
