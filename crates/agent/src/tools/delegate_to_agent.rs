@@ -73,8 +73,12 @@ const MAX_PARALLEL_DELEGATIONS: usize = 4;
 static DELEGATION_SLOTS: tokio::sync::Semaphore =
     tokio::sync::Semaphore::const_new(MAX_PARALLEL_DELEGATIONS);
 
+const CONTINUATION_VERSION: u32 = 1;
+
 #[derive(Serialize, Deserialize)]
 struct Continuation {
+    #[serde(default)]
+    version: u32,
     agent: String,
     task: String,
     conversation_id: String,
@@ -84,6 +88,59 @@ struct Continuation {
     opening_ids: Vec<String>,
     model_override: Option<String>,
     allowed_tools: Vec<String>,
+    #[serde(default)]
+    deny_all_tools: bool,
+}
+
+fn delegation_policy(
+    template: &crate::agent_manager::AgentTemplate,
+    saved: Option<&Continuation>,
+    provider: &Provider,
+    config: &AgentConfig,
+    main: bool,
+    requested_tier: Option<rushdino_providers::ModelTier>,
+) -> (
+    Option<Vec<String>>,
+    Option<String>,
+    crate::model_choice::AgentModel,
+) {
+    let choice = if main {
+        crate::model_choice::resolve_delegation_model(
+            provider,
+            requested_tier.unwrap_or(rushdino_providers::ModelTier::Fast),
+        )
+    } else {
+        crate::model_choice::resolve_agent_model(template, provider)
+    };
+    let model_override = if !main && choice.source == "default" {
+        config
+            .model_override
+            .clone()
+            .or_else(|| Some(choice.model.clone()))
+    } else {
+        Some(choice.model.clone())
+    };
+    // None is unrestricted; Some([]) explicitly grants no tools.
+    let current = parse_tool_list(&template.tools);
+    let mut allowed = (!current.is_empty()).then_some(current);
+    let mut model_override = model_override;
+    if let Some(saved) = saved {
+        if saved.deny_all_tools {
+            allowed = Some(Vec::new());
+        } else if !saved.allowed_tools.is_empty() {
+            allowed = Some(match allowed {
+                None => saved.allowed_tools.clone(),
+                Some(current) => current
+                    .into_iter()
+                    .filter(|name| saved.allowed_tools.contains(name))
+                    .collect(),
+            });
+        }
+        if saved.version == CONTINUATION_VERSION {
+            model_override = saved.model_override.clone();
+        }
+    }
+    (allowed, model_override, choice)
 }
 
 /// One lock per teammate session: delegations to different teammates run side by side, while
@@ -378,10 +435,28 @@ impl Tool for DelegateToAgentTool {
         }
 
         // Load the target agent's template (system prompt, description, etc.).
-        let template = self
-            .agent_manager
-            .get(agent_name)
-            .ok_or_else(|| AppError::Agent(format!("unknown agent: {agent_name}")))?;
+        let template = self.agent_manager.get(agent_name);
+        if continuation
+            .as_ref()
+            .is_some_and(|saved| saved.version != CONTINUATION_VERSION)
+            && template
+                .as_ref()
+                .is_none_or(|template| template.name != agent_name)
+        {
+            return Err(AppError::Agent(format!(
+                "saved delegation for teammate {agent_name} predates tool/model policy recording and the teammate can no longer be resolved, so it was not resumed"
+            )));
+        }
+        let template =
+            template.ok_or_else(|| AppError::Agent(format!("unknown agent: {agent_name}")))?;
+        if continuation
+            .as_ref()
+            .is_some_and(|saved| saved.version == 0 && saved.allowed_tools.is_empty())
+        {
+            return Err(AppError::Agent(format!(
+                "saved delegation for teammate {agent_name} predates tool/model policy recording and has no recorded tool restrictions, so it was not resumed"
+            )));
+        }
         let project =
             crate::project_scope::current().and_then(|scope| scope.project_id().map(str::to_owned));
         if self.safety.kill_switch.engaged() {
@@ -542,8 +617,23 @@ impl Tool for DelegateToAgentTool {
             )
             .await?
         };
+        let provider =
+            crate::model_choice::current_provider().unwrap_or_else(|| self.provider.clone());
+        let (allowed, model_override, choice) = delegation_policy(
+            &template,
+            continuation.as_ref(),
+            &provider,
+            &self.config,
+            parent_ctx.actor_id == "main",
+            requested_tier,
+        );
+        let child_config = AgentConfig {
+            model_override,
+            ..self.config.clone()
+        };
         if crate::approval_checkpoint::current().is_some() && continuation.is_none() {
             let reserved = serde_json::to_value(Continuation {
+                version: CONTINUATION_VERSION,
                 agent: agent_name.to_owned(),
                 task: task.to_owned(),
                 conversation_id: conv_id_str.clone(),
@@ -551,8 +641,9 @@ impl Tool for DelegateToAgentTool {
                 repository: repository.clone(),
                 worktree: None,
                 opening_ids: Vec::new(),
-                model_override: None,
-                allowed_tools: Vec::new(),
+                model_override: child_config.model_override.clone(),
+                allowed_tools: allowed.clone().unwrap_or_default(),
+                deny_all_tools: allowed.as_ref().is_some_and(Vec::is_empty),
             })
             .map_err(|error| {
                 AppError::Agent(format!("invalid delegation continuation: {error}"))
@@ -666,6 +757,7 @@ impl Tool for DelegateToAgentTool {
         };
         if crate::approval_checkpoint::current().is_some() {
             let reserved = serde_json::to_value(Continuation {
+                version: CONTINUATION_VERSION,
                 agent: agent_name.to_owned(),
                 task: task.to_owned(),
                 conversation_id: conv_id_str.clone(),
@@ -676,13 +768,9 @@ impl Tool for DelegateToAgentTool {
                     .as_ref()
                     .map(|saved| saved.opening_ids.clone())
                     .unwrap_or_default(),
-                model_override: continuation
-                    .as_ref()
-                    .and_then(|saved| saved.model_override.clone()),
-                allowed_tools: continuation
-                    .as_ref()
-                    .map(|saved| saved.allowed_tools.clone())
-                    .unwrap_or_default(),
+                model_override: child_config.model_override.clone(),
+                allowed_tools: allowed.clone().unwrap_or_default(),
+                deny_all_tools: allowed.as_ref().is_some_and(Vec::is_empty),
             })
             .map_err(|error| {
                 AppError::Agent(format!("invalid delegation continuation: {error}"))
@@ -738,38 +826,14 @@ impl Tool for DelegateToAgentTool {
             }
 
             // --- Per-agent tool scoping ---
-            // Parse the template's `tools` field and create a filtered SessionToolContext.
-            let allowed = continuation.as_ref().map(|saved| saved.allowed_tools.clone())
-                .unwrap_or_else(|| parse_tool_list(&template.tools));
-            let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
-            let scoped_ctx = Arc::new(if project.is_some() {
+            let refs: Vec<&str> = allowed.as_deref().unwrap_or_default().iter().map(String::as_str).collect();
+            let scoped_ctx = Arc::new(if allowed.as_ref().is_some_and(Vec::is_empty) {
+                session_ctx.restricted_to(&[])
+            } else if project.is_some() {
                 session_ctx.for_project_specialist(&refs)
             } else {
                 session_ctx.for_teammate(&refs)
             });
-
-            // --- Per-agent model override ---
-            let provider =
-                crate::model_choice::current_provider().unwrap_or_else(|| self.provider.clone());
-            let choice = if parent_ctx.actor_id == "main" {
-                crate::model_choice::resolve_delegation_model(
-                    &provider,
-                    requested_tier.unwrap_or(rushdino_providers::ModelTier::Fast),
-                )
-            } else {
-                crate::model_choice::resolve_agent_model(&template, &provider)
-            };
-            let mut child_config = if parent_ctx.actor_id != "main" && choice.source == "default" {
-                self.config.clone()
-            } else {
-                AgentConfig {
-                    model_override: Some(choice.model.clone()),
-                    ..self.config.clone()
-                }
-            };
-            if let Some(saved) = &continuation {
-                child_config.model_override = saved.model_override.clone();
-            }
 
             // --- Per-agent workspace isolation ---
             let agent_workspace = if let Some(worktree) = &worktree {
@@ -955,6 +1019,7 @@ impl Tool for DelegateToAgentTool {
         };
 
         let metadata = serde_json::to_value(Continuation {
+            version: CONTINUATION_VERSION,
             agent: agent_name.to_owned(),
             task: task.to_owned(),
             conversation_id: conv_id_str.clone(),
@@ -963,10 +1028,8 @@ impl Tool for DelegateToAgentTool {
             worktree: worktree.clone(),
             opening_ids: persisted.iter().cloned().collect(),
             model_override: child_config.model_override.clone(),
-            allowed_tools: continuation
-                .as_ref()
-                .map(|saved| saved.allowed_tools.clone())
-                .unwrap_or_else(|| parse_tool_list(&template.tools)),
+            allowed_tools: allowed.clone().unwrap_or_default(),
+            deny_all_tools: allowed.as_ref().is_some_and(Vec::is_empty),
         })
         .map_err(|error| AppError::Agent(format!("invalid delegation continuation: {error}")))?;
         crate::approval_checkpoint::set_child_metadata(metadata.clone(), true);
@@ -1418,3 +1481,7 @@ mod tests {
         assert_eq!(delegate_count, 1, "delegate should not be duplicated");
     }
 }
+
+#[cfg(test)]
+#[path = "delegate_to_agent_tests.rs"]
+mod checkpoint_tests;

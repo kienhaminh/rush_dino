@@ -116,7 +116,7 @@ pub(crate) async fn dispatch_tool_calls(
                 }
             }
             if crate::approval_checkpoint::current().is_some()
-                && !crate::approval_checkpoint::resume_tool(&call.name, &key)
+                && !crate::approval_checkpoint::resume_tool(&call.name, &key).await
             {
                 let unknown = crate::approval_checkpoint::UNKNOWN_EFFECT.to_owned();
                 crate::approval_checkpoint::note_completed(

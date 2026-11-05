@@ -37,10 +37,10 @@ fn merge_keeps_a_sibling_the_later_snapshot_omits() {
 #[tokio::test]
 async fn a_started_shell_without_a_receipt_is_not_run_again() {
     scope(json!({"react": {"started": {"0": true}}}), async {
-        assert!(!resume_tool("bash", "0"));
-        assert!(resume_tool("read", "0"));
-        assert!(resume_tool("delegate", "0"));
-        assert!(resume_tool("bash", "1"));
+        assert!(!resume_tool("bash", "0").await);
+        assert!(resume_tool("read", "0").await);
+        assert!(resume_tool("delegate", "0").await);
+        assert!(resume_tool("bash", "1").await);
     })
     .await;
     let _ = UNKNOWN_EFFECT;
@@ -79,4 +79,107 @@ async fn a_second_approval_does_not_replace_the_first() {
         .collect();
     titles.sort();
     assert_eq!(titles, ["echo one", "echo two"]);
+}
+
+#[tokio::test]
+async fn interrogate_new_batch_reuses_previous_ordinal_result() {
+    let (_runtime, pool) = crate::runtime::AgentRuntime::in_memory().await;
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,title,provider,model,created_at,updated_at) VALUES('root','assistant','running','test','test','test','now','now')")
+        .execute(&*pool).await.unwrap();
+    let store = ApprovalCheckpointStore::new(Arc::clone(&pool));
+    scope(
+        json!({"run_id": "root"}),
+        super::bind_pool(pool, async {
+            for (iteration, output) in [
+                (1, "echo one result"),
+                (2, "delegate: parasaur wrote the tagline"),
+            ] {
+                let mut frame = super::current().unwrap();
+                frame["react"] = json!({"iteration": iteration, "completed": {}});
+                super::update(frame);
+                super::note_started("0");
+                super::note_completed("0", json!([output, false, 0, null, null]));
+                super::flush().await.unwrap();
+            }
+        }),
+    )
+    .await;
+    let saved = store.chain_for_run("root").await.unwrap().unwrap();
+    assert_eq!(
+        saved["react"]["completed"]["0"][0],
+        "delegate: parasaur wrote the tagline"
+    );
+    // A late flush from the earlier batch cannot roll the chain back.
+    store.save_chain("root", &json!({"gen": 100, "react": {"iteration": 1, "completed": {"0": ["old"]}, "children": {"old": {}}}})).await.unwrap();
+    let saved = store.chain_for_run("root").await.unwrap().unwrap();
+    assert_eq!(saved["react"]["iteration"], 2);
+    assert!(saved["react"]["children"].get("old").is_none());
+}
+
+#[tokio::test]
+async fn interrogate_in_flight_shell_is_run_again() {
+    let (_runtime, pool) = crate::runtime::AgentRuntime::in_memory().await;
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,title,provider,model,created_at,updated_at) VALUES('root','assistant','running','test','test','test','now','now')")
+        .execute(&*pool).await.unwrap();
+    scope(
+        json!({"run_id": "root", "resume_request": {}, "react": {"started": {"0": true}}}),
+        super::bind_pool(pool.clone(), async {
+            crate::shell_inflight::note_running(
+                &pool,
+                "shell",
+                Some("root"),
+                Some("desktop"),
+                "echo once",
+                "/tmp",
+            )
+            .await
+            .unwrap();
+            crate::shell_inflight::surface_unknown(pool.clone())
+                .await
+                .unwrap();
+            crate::shell_inflight::surface_unknown(pool.clone())
+                .await
+                .unwrap();
+            assert!(
+                !resume_tool("bash", "0").await,
+                "an unknown shell must not execute despite stale continuation markers"
+            );
+            let outcome = crate::tool_dispatch::dispatch_tool_calls(
+                vec![rushdino_common::models::ToolCall {
+                    id: "shell-call".into(),
+                    name: "bash".into(),
+                    arguments: json!({"command": "echo once"}),
+                }],
+                crate::tool_dispatch::DispatchContext {
+                    registry: Arc::new(crate::tool_registry::ToolRegistry::new()),
+                    base_taint: rushdino_security::taint::TaintLevel::Clean,
+                    events: None,
+                    guard: &mut crate::react_loop_guard::TurnGuard::new(0),
+                    trace: None,
+                    observer: None,
+                    provider: None,
+                },
+            )
+            .await;
+            assert_eq!(
+                outcome.messages[0].content,
+                format!("[tool_error:bash] {UNKNOWN_EFFECT}")
+            );
+        }),
+    )
+    .await;
+    let saved = ApprovalCheckpointStore::new(pool.clone())
+        .chain_for_run("root")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved["react"]["completed"]["0"][0], UNKNOWN_EFFECT);
+    let messages: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE conversation_id='desktop' AND role='assistant'",
+    )
+    .fetch_all(&*pool)
+    .await
+    .unwrap();
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].contains(crate::shell_inflight::INTERRUPTED_SHELL));
 }
