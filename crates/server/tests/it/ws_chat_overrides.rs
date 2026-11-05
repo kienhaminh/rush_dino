@@ -188,3 +188,36 @@ async fn unknown_permission_policy_is_rejected_on_chat_surfaces() {
     assert!(runs["items"].as_array().unwrap().is_empty());
     server.abort();
 }
+
+/// The default server must reject excess connections even when E2E children use relaxed limits.
+#[tokio::test]
+async fn production_websocket_limiter_rejects_the_sixth_rapid_connection() {
+    let home = tempfile::tempdir().expect("create temp home");
+    let (base_url, server) = spawn_test_server(home.path()).await;
+    let ws_url = base_url.replacen("http://", "ws://", 1) + "/api/ws/chat";
+    let started = std::time::Instant::now();
+    let mut sockets = Vec::new();
+    for _ in 0..5 {
+        let (socket, response) = connect_async(&ws_url)
+            .await
+            .expect("production burst allowed");
+        assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+        sockets.push(socket);
+    }
+    let rejected = connect_async(&ws_url)
+        .await
+        .expect_err("sixth connect rejected");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "burst must precede refill"
+    );
+    let tokio_tungstenite::tungstenite::Error::Http(response) = rejected else {
+        panic!("expected HTTP rate limit, got {rejected:?}");
+    };
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()["retry-after"], "1");
+    for mut socket in sockets {
+        let _ = socket.close(None).await;
+    }
+    server.abort();
+}

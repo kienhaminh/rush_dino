@@ -139,6 +139,7 @@ async fn spawn_server(
     }
     let child = command
         .env("RUSHDINO_HOME", home)
+        .env("RUSHDINO_TEST_RELAX_RATE_LIMITS", "1")
         .env("RUST_LOG", "warn")
         .envs(envs.iter().copied())
         .kill_on_drop(true)

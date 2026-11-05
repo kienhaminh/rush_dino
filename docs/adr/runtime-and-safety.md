@@ -355,3 +355,13 @@ Why: native installation and the shared workspace can ship independently of a
 Windows process confinement backend, while retaining the filesystem and execution
 contracts. Windows CI validates the native filesystem and startup lifecycle;
 cross-compilation alone does not establish runtime support.
+
+## Isolated E2E servers opt into finite relaxed endpoint limits (ADR 0094)
+
+E2E child processes set `RUSHDINO_TEST_RELAX_RATE_LIMITS=1` to avoid spending
+integration-test wall time on WebSocket admission backoff. Startup retains the
+production quotas for an unset or different value; rate limiting stays enabled
+in both modes. A real WebSocket boundary test keeps the production burst of five
+and the sixth connection's HTTP 429 covered. Normal development leaves the switch
+unset. The accepted cost is that enabling this explicit test switch on a deployed
+server also raises its quotas; it does not disable authentication or admission.

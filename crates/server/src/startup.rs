@@ -216,8 +216,14 @@ impl ServerServices {
         commands.recover_verifications().await;
         commands.start_event_feed();
 
-        // Always enable rate limiting
-        let rate_limiters = Some(Arc::new(EndpointLimiters::new()));
+        // Isolated test servers opt into higher, finite limits; production keeps its defaults.
+        let rate_limiters = Some(Arc::new(
+            if std::env::var("RUSHDINO_TEST_RELAX_RATE_LIMITS").as_deref() == Ok("1") {
+                EndpointLimiters::for_tests()
+            } else {
+                EndpointLimiters::new()
+            },
+        ));
 
         // MCP: McpManager::new() is now instant (reqwest::Client is lazy).
         // The HTTP client is created on first reconcile, which happens after

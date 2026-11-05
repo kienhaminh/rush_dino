@@ -74,6 +74,15 @@ pub struct EndpointLimiters {
 }
 
 impl EndpointLimiters {
+    /// Finite limits for isolated integration servers issuing rapid requests.
+    pub fn for_tests() -> Self {
+        Self {
+            chat: IpRateLimiter::new(100, 200),
+            ws_chat: IpRateLimiter::new(100, 200),
+            conversations: IpRateLimiter::new(200, 200),
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             chat: IpRateLimiter::new(2, 10),

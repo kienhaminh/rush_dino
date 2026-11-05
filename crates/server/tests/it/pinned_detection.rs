@@ -31,17 +31,17 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::Semaphore;
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{extract::State, routing::post, Json, Router};
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::support::{
-    server::{ServerProcess, open_db, start_server_with_env, wait_until, write_artifact},
+    server::{open_db, start_server_with_env, wait_until, write_artifact, ServerProcess},
     signed::{OwnedServer, Signed},
-    tool_llm::{Llm, serve_llm},
+    tool_llm::{serve_llm, Llm},
 };
 
 const SECRET: &str = "pinned-detection-secret";
@@ -205,8 +205,6 @@ async fn follow_up(env: &Env, text: &str, project: Option<&str>) {
         (asked(&env.seen, "instruction") > before).then_some(())
     })
     .await;
-    // The server limits WebSocket connects per second.
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
 }
 
 /// `(text, attribute, projectId)` of each active pin in `query`'s scope, oldest first.
@@ -261,7 +259,6 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
     let project = project["id"].as_str().expect("project id").to_owned();
 
     api.turn("desktop", "Draft the release plan.").await;
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     // A one-off follow-up pins nothing.
     follow_up(&env, "Thanks, what is next?", None).await;
     // An explicit instruction is pinned verbatim, globally, without the quoted text.
