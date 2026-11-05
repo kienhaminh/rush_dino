@@ -221,8 +221,8 @@ async fn assert_codex_failure_mode(mode: &'static str) {
 
 #[tokio::test]
 async fn codex_failures_never_return_text_as_an_image_or_switch_to_gemini() {
-    // Independent fixtures; cap concurrency so Seatbelt workers do not thrash.
-    let modes = [
+    // Sequential: concurrent Seatbelt workers were slower than the 10s baseline.
+    for mode in [
         "no_image",
         "quota",
         "image_then_quota",
@@ -231,16 +231,9 @@ async fn codex_failures_never_return_text_as_an_image_or_switch_to_gemini() {
         "saved_path",
         "auth_error",
         "network_error",
-    ];
-    let limit = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-    futures::future::join_all(modes.into_iter().map(|mode| {
-        let limit = limit.clone();
-        async move {
-            let _permit = limit.acquire().await.unwrap();
-            assert_codex_failure_mode(mode).await;
-        }
-    }))
-    .await;
+    ] {
+        assert_codex_failure_mode(mode).await;
+    }
 }
 
 #[tokio::test]
