@@ -52,18 +52,20 @@ impl ApiClient {
         // The operator always signs (ADR 0063). A home that predates the secret gets one here; the
         // server writes the same file on its first start. Inside an agent's fenced shell the file
         // is closed (ADR 0018, 0061).
-        let credentials = CredentialsConfig::load().map_err(|error| {
+        let credential_error = |error| {
             AppError::Validation(format!(
                 "cannot read the operator's credentials to sign this request ({error}); inside \
                  an agent's shell, rushdino authenticates with the caller token in {}",
                 rushdino_agent::caller_tokens::CALLER_TOKEN_ENV
             ))
-        })?;
+        };
+        let credentials = CredentialsConfig::load().map_err(credential_error)?;
         let secret = match credentials.api_secret() {
             Some(secret) => secret.to_owned(),
             None => CredentialsConfig::ensure_api_secret_at(
                 &rushdino_common::init::default_home_dir().join("credentials.toml"),
-            )?,
+            )
+            .map_err(credential_error)?,
         };
         let signing_secret = Some(hex::decode(&secret).unwrap_or_else(|_| secret.into_bytes()));
         Ok(Self {
@@ -115,7 +117,7 @@ impl ApiClient {
                             });
                         }
                         Ok(text) => {
-                            return Err(AppError::Agent(format!("Server error {status}: {text}")))
+                            return Err(AppError::Agent(format!("Server error {status}: {text}")));
                         }
                         Err(_) => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
                     }
