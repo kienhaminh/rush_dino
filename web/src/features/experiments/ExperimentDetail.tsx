@@ -227,10 +227,7 @@ export function ExperimentDetail({ id }: { id: string }) {
               </p>
             ) : null}
             {results.data?.mixedEpochs ? (
-              <p
-                role="status"
-                className="rounded-lg border border-attention/40 bg-attention-surface p-3 text-sm text-attention"
-              >
+              <p role="status" className="text-sm text-attention">
                 These results include multiple Epochs. Instructions and tools
                 may differ, so compare results within the same Epoch.
               </p>

@@ -259,7 +259,7 @@ export function WorkflowDefinitionPage() {
         </div>
       ) : !process || !graph ? (
         <div className="workflow-detail-error">
-          <Alert variant="destructive">
+          <Alert appearance="inline" variant="destructive">
             <AlertCircle />
             <AlertTitle>Unable to show this Workflow</AlertTitle>
             <AlertDescription>

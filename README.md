@@ -11,7 +11,7 @@ RushDino is a local AI workspace. A persistent agent team with one outward ident
 - **Web app** (`web/`): the primary development interface, served by the local Rust backend.
 - **macOS app** (`macos/`): the optional native SwiftUI client. It launches its own local Rust server and manages Telegram connections.
 - **Local server** (`rushdino-server`): serves the API and chat WebSocket. The app starts it on a free loopback port with a secret made for that launch; `rushdino start` runs it headless on port `28847`.
-- **Telegram**: an optional chat with your main assistant, in a private chat or in allowed groups. Connect it under Channels in the macOS app.
+- **Telegram**: an optional chat with your main assistant, in a private chat or in allowed groups. Connect it under Settings → Channels in the web app.
 - **CLI** (`rushdino`): bootstrap, service control and recovery, with Workflow, agent and cron commands for when the app is unavailable.
 
 Runtime data lives in `~/.rushdino` (`config.toml`, `credentials.toml` and the SQLite database). `credentials.toml` holds the operator's API secret, which every request to the server is signed with; `rushdino init` or the first server start writes it. Set `RUSHDINO_HOME` to use another directory.
@@ -111,6 +111,38 @@ during installation, the retained install journal pauses startup for repair;
 inspect `rushdino updates status` and the `updates/` backups before restarting.
 Downloads trust the project's GitHub release and TLS plus SHA-256 integrity;
 publisher signing and notarization are not configured by this mechanism.
+
+## Telegram delivery
+
+The default Bot API transport stops automatic retries when delivery cannot be
+confirmed. To recover new outgoing sends automatically without creating a new
+Telegram message identity, open **Settings → Channels → Send transport**, select
+**MTProto**, and enter your own API ID/API Hash from
+[Telegram API development tools](https://my.telegram.org/apps). Save, then use
+**Test MTProto connection**. The existing bot token and account pairing still apply.
+Secrets and the managed login session stay in `credentials.toml`.
+
+Already bound Bot API messages stay on that transport; changing to MTProto does
+not replay old uncertain sends. If you change transports while work is queued,
+bound messages pause until their original transport is selected again.
+
+## Telegram groups
+
+Connect each Dino to its own bot token using the existing Telegram settings, add
+the bots to one group, and add that group's negative chat ID to **Allowed group
+IDs** on each Dino. Each machine must keep its RushDino server running.
+
+For bot-to-bot messages, enable **Bot-to-Bot Communication Mode** for the bots in
+BotFather. Address another bot with `/ask@OtherBot` or reply to its message.
+RushDino handles addressed bot text through the existing group conversation; it
+does not require an `/ask` command registration. For ordinary group discussion,
+disable Group Privacy Mode (re-add the bot after changing it), or grant the bot
+admin rights. See [Telegram's bot-to-bot settings](https://core.telegram.org/bots/features#bot-to-bot-communication).
+
+Human messages follow the chosen group response mode. Bot messages only trigger
+replies when addressed, with at most eight bot-triggered responses per group/topic
+until a new accepted human message arrives. Group conversations have no local
+tools and cannot read the owner's private Memory or files.
 
 ## CLI
 

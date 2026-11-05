@@ -3,6 +3,11 @@ import { WorkspaceLayout } from "./WorkspaceLayout";
 import { AgentsTeamPage } from "../features/agents/AgentsTeamPage";
 import { lazy } from "react";
 
+const TelegramPage = lazy(() =>
+  import("../features/channels/TelegramPage").then((module) => ({
+    default: module.TelegramPage,
+  })),
+);
 const ChatPage = lazy(() =>
   import("../features/chat/ChatPage").then((module) => ({
     default: module.ChatPage,
@@ -100,6 +105,8 @@ export function App() {
       <Route element={<WorkspaceLayout />}>
         <Route index element={<Navigate to="/chat" replace />} />
         <Route path="chat" element={<ChatPage />} />
+        <Route path="chat/telegram" element={<TelegramPage />} />
+        <Route path="chat/telegram/:id" element={<TelegramPage />} />
         <Route path="projects" element={<ProjectsIndex />} />
         <Route path="projects/:id" element={<ProjectPage />} />
         <Route path="inbox" element={<AgentInboxPage />} />

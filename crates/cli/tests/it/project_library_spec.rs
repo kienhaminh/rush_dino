@@ -1,8 +1,8 @@
 //! CLI transport checks for Spec decisions and Library operations against the real server.
 use crate::support::{
-    self, cli, free_port, head_commit, start_server, write_evidence, write_home, Evidence, Http,
+    self, Evidence, Http, cli, free_port, head_commit, start_server, write_evidence, write_home,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::Path;
 
 const SECRET: &str = "spec-library-operator-test-secret";
@@ -217,11 +217,13 @@ async fn spec_decisions_and_library_cross_the_cli_boundary() {
         &["project", "library", "uploads", "--project", id, "--json"],
     )
     .await;
-    assert!(json_output(&out)["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|x| x["name"] == "report & notes.pdf"));
+    assert!(
+        json_output(&out)["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["name"] == "report & notes.pdf")
+    );
     let out = run(
         home.path(),
         &mut ev,

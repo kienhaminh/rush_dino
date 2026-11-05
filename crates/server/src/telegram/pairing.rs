@@ -72,6 +72,8 @@ async fn create_pairing_inner(state: &AppState) -> Result<CreatePairingResponse>
         })?
         .to_owned();
 
+    let _config_guard = state.runtime.config_write_lock.lock().await;
+    let _config_file_guard = state.runtime.lock_config_file().await?;
     let (mut config, credentials) = load_settings(state)?;
     let current_token = required_token(&credentials)?;
     validate_telegram_bot_token(current_token)?;

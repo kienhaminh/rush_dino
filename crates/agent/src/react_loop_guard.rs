@@ -6,6 +6,7 @@ use crate::tool_call_metrics::{next_step, shuts_out_for_turn};
 
 /// Refuses a tool call that repeats the same tool with the same arguments
 /// `limit` times in a row; once it refuses one, the turn wraps up.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RepeatGuard {
     limit: usize,
     last: Option<(String, serde_json::Value)>,
@@ -55,10 +56,11 @@ pub(crate) struct Refusal {
 
 /// What one turn refuses before a tool call runs: repeated calls, calls past a
 /// tool's per-turn cap, and tools a service shut out earlier in the turn.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct TurnGuard {
     repeats: RepeatGuard,
     call_counts: HashMap<String, usize>,
-    shut_out: HashMap<String, &'static str>,
+    shut_out: HashMap<String, String>,
     capped: HashSet<String>,
 }
 
@@ -122,9 +124,9 @@ impl TurnGuard {
     }
 
     /// Shuts `tool` out for the rest of the turn when `kind` will not clear within it.
-    pub(crate) fn record_failure(&mut self, tool: &str, kind: &'static str) {
+    pub(crate) fn record_failure(&mut self, tool: &str, kind: &str) {
         if shuts_out_for_turn(kind) {
-            self.shut_out.insert(tool.to_owned(), kind);
+            self.shut_out.insert(tool.to_owned(), kind.to_owned());
         }
     }
 

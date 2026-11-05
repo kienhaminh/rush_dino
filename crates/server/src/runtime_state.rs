@@ -25,6 +25,7 @@ pub struct RuntimeConfigPaths {
 
 pub struct RuntimeState {
     pub(crate) refresh_lock: tokio::sync::Mutex<()>,
+    pub(crate) config_write_lock: tokio::sync::Mutex<()>,
     // Held by every background owner, so dispatch ownership outlives the HTTP router.
     orchestration: Arc<crate::orchestration::OrchestrationService>,
     engine: Arc<ArcSwapOption<AgentEngine>>,
@@ -59,6 +60,7 @@ impl RuntimeState {
         broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
         orchestration: Arc<crate::orchestration::OrchestrationService>,
     ) -> Self {
+        runtime.set_permission_policy(initial_config.security.permission_policy);
         let config = Arc::new(ArcSwap::new(initial_config.clone()));
         orchestration.set_background(Arc::new(crate::background_choice::BackgroundChoices {
             config: config.clone(),
@@ -76,6 +78,7 @@ impl RuntimeState {
         Self {
             background_processes,
             refresh_lock: tokio::sync::Mutex::new(()),
+            config_write_lock: tokio::sync::Mutex::new(()),
             orchestration,
             engine: Arc::new(ArcSwapOption::new(None)),
             config,
@@ -178,6 +181,8 @@ impl RuntimeState {
         knowledge_graph: Option<Arc<KnowledgeGraphService>>,
         status: RuntimeStatus,
     ) {
+        self.runtime
+            .set_permission_policy(config.security.permission_policy);
         self.config.store(config);
         self.engine.store(Some(engine));
         self.knowledge_graph.store(knowledge_graph);
@@ -190,7 +195,20 @@ impl RuntimeState {
         self.config.store(config);
     }
 
+    pub(crate) fn set_permission_policy(&self, policy: rushdino_common::config::PermissionPolicy) {
+        self.runtime.set_permission_policy(policy);
+    }
+
+    pub(crate) async fn lock_config_file(&self) -> Result<rushdino_common::config::ConfigLock> {
+        let path = self.config_path.clone();
+        tokio::task::spawn_blocking(move || rushdino_common::config::lock_config(&path))
+            .await
+            .map_err(|error| AppError::Agent(format!("configuration lock failed: {error}")))?
+    }
+
     pub(crate) fn update_unavailable(&self, config: Arc<AppConfig>, status: RuntimeStatus) {
+        self.runtime
+            .set_permission_policy(config.security.permission_policy);
         self.config.store(config);
         self.engine.store(None);
         self.knowledge_graph.store(None);

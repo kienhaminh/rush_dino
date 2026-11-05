@@ -149,18 +149,6 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 8px 12px;
-  border-radius: var(--corner-md);
-  background: var(--surface-sunken);
-}
-.inline-ui-callout[data-tone="success"] {
-  background: color-mix(in srgb, var(--success-fill) 10%, transparent);
-}
-.inline-ui-callout[data-tone="warning"] {
-  background: var(--attention-surface);
-}
-.inline-ui-callout[data-tone="danger"] {
-  background: var(--danger-surface);
 }
 .inline-ui-callout[data-tone="success"] > strong {
   color: var(--success);

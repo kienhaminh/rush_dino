@@ -101,6 +101,13 @@ async fn fresh_database_migrates_and_reopens_with_supported_task_states() {
     .await
     .expect("list tables");
     assert_eq!(tables.len(), 3);
+    let peer_tables: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('peer_devices', 'peer_messages')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(peer_tables, 0);
     let applied_versions: Vec<i64> =
         sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
@@ -458,6 +465,102 @@ async fn historical_session_migration_reopens_without_rewriting_checksums() {
                 .unwrap();
         assert_eq!(after, before, "opening must not rewrite migration history");
         pool.close().await;
+    }
+}
+
+#[tokio::test]
+async fn retired_peer_migration_history_requires_known_checksums_and_preserves_data() {
+    const PEERS: [(i64, &str); 2] = [
+        (
+            20261103023608,
+            "779af79ba9d211a1c9d50a95662c7d16ecc1cb09808515ab54aa7db26d9ecb9b0e495c5305d5db17814df51c02bdaf78",
+        ),
+        (
+            20261103034229,
+            "612fb663bd6209b7f682276bfd47c70cf90f754d818bc00e29f518be7334e413f2aa890e7eda7d716b91a002497a7ac9",
+        ),
+    ];
+    const SESSION_VERSION: i64 = 20261007090000;
+    const SESSION_CHECKSUM: &str = "5b7ebf23038922843de0a3f4ddf984cabb5bc24b3a54dba7e0e9ca90b28a8a58d6969a295b497a8e77dbbfc327190a26";
+
+    for (versions, tampered, historical_session, pending) in [
+        (&PEERS[..1], None, false, false),
+        (&PEERS[1..], None, false, false),
+        (&PEERS[..], None, false, false),
+        (&PEERS[..], None, true, false),
+        (&PEERS[..], Some(PEERS[0].0), false, false),
+        (&PEERS[..], Some(PEERS[1].0), false, false),
+        (&PEERS[..], Some(PEERS[1].0), false, true),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("data.db");
+        let pool = open_and_migrate(&path).await.unwrap();
+        sqlx::query("INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES ('retained', 'Preserved', 'desktop', 'created', 'updated')")
+            .execute(&pool).await.unwrap();
+        sqlx::raw_sql("CREATE TABLE peer_messages (content TEXT NOT NULL); INSERT INTO peer_messages (content) VALUES ('peer history');")
+            .execute(&pool).await.unwrap();
+        for (version, checksum) in versions {
+            let mut checksum = hex::decode(checksum).unwrap();
+            if tampered == Some(*version) {
+                checksum[0] ^= 1;
+            }
+            sqlx::query("INSERT INTO _sqlx_migrations (version, description, installed_on, success, checksum, execution_time) VALUES (?, 'retired peer', CURRENT_TIMESTAMP, 1, ?, 0)")
+                .bind(version).bind(checksum).execute(&pool).await.unwrap();
+        }
+        if historical_session {
+            sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+                .bind(hex::decode(SESSION_CHECKSUM).unwrap())
+                .bind(SESSION_VERSION)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        if pending {
+            sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 20261103025204")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let before: Vec<(i64, Vec<u8>)> =
+            sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        pool.close().await;
+
+        let result = open_and_migrate(&path).await;
+        let pool = if tampered.is_none() {
+            result.expect("known retired migration checksums must reopen")
+        } else {
+            let error = result.expect_err("modified retired migration checksum must fail");
+            assert!(
+                matches!(error, crate::AppError::Migrate(ref error)
+                    if matches!(error.as_ref(),
+                        sqlx::migrate::MigrateError::VersionMismatch(version)
+                        if Some(*version) == tampered)),
+                "unexpected error for tampered version {tampered:?}: {error:?}"
+            );
+            init_pool(&path).await.unwrap()
+        };
+        let title: String =
+            sqlx::query_scalar("SELECT title FROM conversations WHERE id = 'retained'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(title, "Preserved");
+        let peer_history: String = sqlx::query_scalar("SELECT content FROM peer_messages")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(peer_history, "peer history");
+        let after: Vec<(i64, Vec<u8>)> =
+            sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(after, before, "migration history must remain unchanged");
+        pool.close().await;
+        assert!(prebaseline_backups(home.path()).is_empty());
     }
 }
 

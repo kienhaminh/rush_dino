@@ -12,7 +12,7 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use rushdino_agent::caller::{Caller, Turn};
-use rushdino_common::{db, init, AppConfig, CredentialsConfig};
+use rushdino_common::{AppConfig, CredentialsConfig, db, init};
 use serde_json::json;
 
 use crate::support::{cli_env, free_port};
@@ -44,9 +44,11 @@ async fn an_upgraded_home_with_hmac_off_is_signed_and_the_cli_keeps_working() {
         legacy.replacen("[security]\n", "[security]\nhmac_auth_enabled = false\n", 1),
     )
     .unwrap();
-    assert!(std::fs::read_to_string(home.join("config.toml"))
-        .unwrap()
-        .contains("hmac_auth_enabled = false"));
+    assert!(
+        std::fs::read_to_string(home.join("config.toml"))
+            .unwrap()
+            .contains("hmac_auth_enabled = false")
+    );
     assert_eq!(file_secret(home), None, "the old install had no secret");
 
     let config = AppConfig::load_from_path(&home.join("config.toml")).expect("legacy config");

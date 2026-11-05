@@ -76,3 +76,21 @@ async fn removing_an_unknown_project_is_not_found() {
         Err(AppError::NotFound(_))
     ));
 }
+
+#[tokio::test]
+async fn deleted_active_task_does_not_block_project_removal() {
+    let pool = test_pool().await;
+    let dir = tempfile::tempdir().unwrap();
+    project_with_folder(&pool, dir.path()).await;
+    sqlx::query("INSERT INTO tasks(task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,state,created_at,updated_at) VALUES('t1','owner','create-t1','digest',0,'Task','request','[]','p1','running','2026-10-16','2026-10-16')")
+        .execute(pool.as_ref()).await.unwrap();
+    assert!(matches!(
+        remove_project(&pool, "p1").await,
+        Err(AppError::Conflict(_))
+    ));
+    sqlx::query("UPDATE tasks SET deleted_at='2026-10-17' WHERE task_id='t1'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(remove_project(&pool, "p1").await.unwrap().name, "Demo");
+}

@@ -1010,6 +1010,19 @@ async fn telegram_channel_metrics_obey_scope_time_lifecycle_and_cost_contract() 
     assert_eq!(day["connection"]["disconnects"], 1);
     assert_eq!(day["connection"]["lastError"], Value::Null);
     assert_eq!(
+        day["connection"]["firstConnectedAt"],
+        stamp(now, 31 * 86_400)
+    );
+    assert_eq!(day["connection"]["lastConnectedAt"], stamp(now, 3_600));
+    assert!(
+        day["connection"]["history"]
+            .as_array()
+            .expect("saved connection history")
+            .iter()
+            .any(|event| event["createdAt"] == stamp(now, 31 * 86_400)),
+        "connection history is retained outside the selected activity window"
+    );
+    assert_eq!(
         day["connection"]["lastReceivedAt"],
         fixtures["timestamps"]["latestReceipt"]
     );
@@ -1279,12 +1292,35 @@ async fn telegram_channel_metrics_obey_scope_time_lifecycle_and_cost_contract() 
         "connection history remains channel-wide under a conversation filter"
     );
 
+    // An unconfirmed operator question remains visible even outside the selected range.
+    let old_notice = stamp(now, 8 * 86_400);
+    sqlx::query("UPDATE telegram_outbox SET state='uncertain',sent_at=NULL,last_error='Telegram delivery could not be confirmed.',created_at=?,updated_at=? WHERE id='fixture-outbox-1-notice-0'")
+        .bind(&old_notice).bind(&old_notice).execute(&pool).await.unwrap();
+    let (status, unconfirmed_notice) =
+        get_metrics(&server.api, "range=24h&tzOffsetMinutes=0").await;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert_eq!(unconfirmed_notice["totals"]["unconfirmedReplies"], 1);
+    assert_eq!(
+        unconfirmed_notice["totals"]["replies"], day["totals"]["replies"],
+        "notices must remain separate from result reply counts"
+    );
+    assert_eq!(
+        unconfirmed_notice["totals"]["pendingReplies"],
+        day["totals"]["pendingReplies"]
+    );
+    let origin = conversation(
+        &unconfirmed_notice,
+        fixtures["ids"]["private"].as_str().unwrap(),
+    );
+    assert_eq!(origin["totals"]["unconfirmedReplies"], 1);
+
     let evidence = json!({
         "api": "/api/channels/telegram/metrics",
         "contract": "Telegram channel metrics: HMAC, scope, ranges, lifecycle, costs, logical replies, and recorded latency",
         "fixtures": fixtures,
         "observed24h": day,
         "observedLegacyFilter": filtered,
+        "observedUnconfirmedNotice": unconfirmed_notice,
         "checks": {
             "unsignedRejected": true,
             "invalidRangeAndOffsetRejected": true,

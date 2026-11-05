@@ -538,7 +538,9 @@ async fn start_fixture_servers(
             &format!("/bot{BOT_TOKEN}/sendMessage"),
             post(telegram_send_message),
         )
-        .route("/v1/chat/completions", post(recorded_completions))
+        .merge(crate::support::responses_mock::routes(post(
+            recorded_completions,
+        )))
         .with_state(FixtureState { telegram, provider });
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -653,10 +655,159 @@ async fn wait_for_update_terminal(pool: &SqlitePool, update_id: i64) -> String {
             .fetch_optional(pool)
             .await
             .expect("read Telegram update state");
-            state.filter(|state| !matches!(state.as_str(), "received" | "dispatching" | "running"))
+            state.filter(|state| {
+                !matches!(
+                    state.as_str(),
+                    "received" | "observing" | "dispatching" | "running"
+                )
+            })
         },
     )
     .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn telegram_group_bot_messages_are_addressed_and_rate_limited() {
+    let telegram = TelegramApi::default();
+    let provider = ProviderApi::default();
+    let (base, fixture_server) = start_fixture_servers(telegram.clone(), provider.clone()).await;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let port = free_port().await;
+    write_process_config(&home, port, &base).await;
+    let server = support::server::start_server(&home, port, API_SECRET).await;
+    patch_config(&server.api, json!({"telegram": {"enabled": true}})).await;
+    wait_for_status(&server.api, "connected").await;
+    let db = support::server::open_db(&home).await;
+
+    let bot_update = |id, chat, text: &str, reply| {
+        let mut update = group_update(
+            id,
+            chat,
+            Some(222),
+            OWNER_USER_ID,
+            "Other Bot",
+            text,
+            false,
+            reply,
+        );
+        update["message"]["from"]["is_bot"] = json!(true);
+        update
+    };
+    telegram.push_update(bot_update(
+        1,
+        GROUP_TOPIC_CHAT,
+        "ordinary bot message",
+        None,
+    ));
+    assert_eq!(wait_for_update_terminal(&db, 1).await, "ignored");
+    assert!(provider.requests().is_empty());
+    telegram.push_update(bot_update(
+        2,
+        UNAUTHORIZED_GROUP_CHAT,
+        "/ask@rushdino_fixture_bot outside",
+        None,
+    ));
+    assert_eq!(wait_for_update_terminal(&db, 2).await, "ignored");
+    let mut private = bot_update(
+        3,
+        GROUP_TOPIC_CHAT,
+        "/ask@rushdino_fixture_bot private",
+        None,
+    );
+    private["message"]["chat"] = json!({"id": OWNER_USER_ID, "type": "private"});
+    telegram.push_update(private);
+    assert_eq!(wait_for_update_terminal(&db, 3).await, "ignored");
+    let mut own = bot_update(4, GROUP_TOPIC_CHAT, "/ask@rushdino_fixture_bot self", None);
+    own["message"]["from"]["id"] = json!(BOT_ID);
+    telegram.push_update(own);
+    assert_eq!(wait_for_update_terminal(&db, 4).await, "ignored");
+
+    for id in 5..=12 {
+        let text = if id == 6 {
+            format!("BOT_REQUEST_{id}")
+        } else {
+            format!("/ask@rushdino_fixture_bot BOT_REQUEST_{id}")
+        };
+        let update = bot_update(id, GROUP_TOPIC_CHAT, &text, (id == 6).then_some(123));
+        if id == 5 {
+            telegram.push_duplicate_update(update);
+        } else {
+            telegram.push_update(update);
+        }
+        assert_eq!(wait_for_update_terminal(&db, id).await, "completed");
+        let request = wait_for_provider_request(&provider, &format!("BOT_REQUEST_{id}")).await;
+        let input: Value = serde_json::from_str(&latest_user_text(&request)).unwrap();
+        assert_eq!(input["sender"]["is_bot"], true);
+        assert_eq!(input["sender"]["owner"], false);
+    }
+    support::server::wait_until("addressed bot responses delivered", || async {
+        let sent = telegram.sent_messages();
+        (sent
+            .iter()
+            .any(|m| m["reply_parameters"]["message_id"] == 50)
+            && sent
+                .iter()
+                .any(|m| m["reply_parameters"]["message_id"] == 60))
+        .then_some(())
+    })
+    .await;
+    server.kill().await;
+    let restarted = support::server::start_server(&home, port, API_SECRET).await;
+    wait_for_status(&restarted.api, "connected").await;
+    telegram.push_update(bot_update(
+        13,
+        GROUP_TOPIC_CHAT,
+        "/ask@rushdino_fixture_bot BOT_LIMIT",
+        None,
+    ));
+    assert_eq!(wait_for_update_terminal(&db, 13).await, "ignored");
+    let reason: String = sqlx::query_scalar(
+        "SELECT response_reason FROM telegram_updates WHERE bot_id=? AND update_id=13",
+    )
+    .bind(BOT_ID)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(reason, "bot_limit");
+    assert!(!group_requests(&provider)
+        .iter()
+        .any(|r| latest_user_text(r).contains("BOT_LIMIT")));
+    telegram.push_update(group_update(
+        14,
+        GROUP_TOPIC_CHAT,
+        Some(222),
+        710_000_101,
+        "Human",
+        "human reset",
+        false,
+        None,
+    ));
+    assert_eq!(wait_for_update_terminal(&db, 14).await, "completed");
+    telegram.push_update(bot_update(
+        15,
+        GROUP_TOPIC_CHAT,
+        "BOT_REPLY_AFTER_RESET",
+        Some(123),
+    ));
+    assert_eq!(wait_for_update_terminal(&db, 15).await, "completed");
+    wait_for_provider_request(&provider, "BOT_REPLY_AFTER_RESET").await;
+    support::server::wait_until("bot response delivered", || async {
+        telegram
+            .sent_messages()
+            .iter()
+            .any(|m| m["reply_parameters"]["message_id"] == 150)
+            .then_some(())
+    })
+    .await;
+    support::server::write_artifact(
+        "telegram_group_bots.json",
+        &json!({"limitedAfter": 8, "resetDelivered": true}),
+    );
+    restarted.kill().await;
+    db.close().await;
+    fixture_server.abort();
 }
 
 async fn wait_for_telegram_marker(api: &support::signed::Signed, marker: &str) -> (String, Value) {

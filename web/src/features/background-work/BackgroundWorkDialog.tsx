@@ -298,7 +298,11 @@ function QueryError({
   if (!hasData) return null;
   return (
     <div className="flex items-center gap-2 py-3">
-      <Alert className="min-w-0 flex-1" variant="destructive">
+      <Alert
+        appearance="inline"
+        className="min-w-0 flex-1"
+        variant="destructive"
+      >
         <AlertCircle aria-hidden="true" />
         <AlertDescription>
           Could not refresh background work. {messageOf(error)}
@@ -388,7 +392,7 @@ function RunRow({
         <div className="background-work-details">
           <RunStatus run={run} />
           {run.error ? (
-            <Alert variant="destructive">
+            <Alert appearance="inline" variant="destructive">
               <AlertCircle aria-hidden="true" />
               <AlertDescription>{run.error}</AlertDescription>
             </Alert>

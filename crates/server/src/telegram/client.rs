@@ -21,6 +21,18 @@ pub(super) struct ApiFailure {
     pub retry_after_secs: Option<u64>,
 }
 
+/// A retry is safe only when the request is known not to have delivered a message.
+#[derive(Debug)]
+pub(super) enum SendFailure {
+    Rejected(ApiFailure),
+    Unconfirmed,
+}
+
+#[derive(Deserialize)]
+struct SentMessage {
+    message_id: i64,
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct TelegramUpdate {
     pub update_id: i64,
@@ -116,6 +128,7 @@ impl TelegramClient {
     pub fn new(base_url: &str, token: &str) -> std::result::Result<Self, ApiFailure> {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .build()
             .map_err(|_| ApiFailure {
                 category: "telegram_client_unavailable",
@@ -214,7 +227,7 @@ impl TelegramClient {
         text: &str,
         message_thread_id: Option<i64>,
         reply_to_message_id: Option<i64>,
-    ) -> std::result::Result<(), ApiFailure> {
+    ) -> std::result::Result<(), SendFailure> {
         let reply_parameters = reply_to_message_id.map(|message_id| ReplyParameters {
             message_id,
             allow_sending_without_reply: true,
@@ -231,13 +244,36 @@ impl TelegramClient {
             .timeout(Duration::from_secs(20))
             .send()
             .await
-            .map_err(|_| ApiFailure {
-                category: "telegram_unreachable",
-                retry_after_secs: None,
+            .map_err(|error| {
+                if error.is_connect() {
+                    SendFailure::Rejected(ApiFailure {
+                        category: "telegram_unreachable",
+                        retry_after_secs: None,
+                    })
+                } else {
+                    SendFailure::Unconfirmed
+                }
             })?;
-        self.read_response::<serde_json::Value>(response)
+        let status = response.status();
+        let envelope = response
+            .json::<ApiEnvelope<SentMessage>>()
             .await
-            .map(|_| ())
+            .map_err(|_| SendFailure::Unconfirmed)?;
+        if !envelope.ok {
+            return Err(SendFailure::Rejected(api_failure(
+                status,
+                envelope.error_code,
+                envelope.parameters,
+            )));
+        }
+        if !status.is_success()
+            || envelope
+                .result
+                .is_none_or(|message| message.message_id <= 0)
+        {
+            return Err(SendFailure::Unconfirmed);
+        }
+        Ok(())
     }
 
     pub async fn send_typing(
@@ -325,3 +361,7 @@ fn api_failure(
         retry_after_secs: parameters.and_then(|value| value.retry_after),
     }
 }
+
+#[cfg(test)]
+#[path = "client_tests.rs"]
+mod tests;

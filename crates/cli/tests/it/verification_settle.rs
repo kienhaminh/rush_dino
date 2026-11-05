@@ -19,22 +19,22 @@ use crate::support;
 
 use std::{
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
 
-use axum::{routing::post, Json, Router};
-use serde_json::{json, Value};
+use axum::{Json, Router, routing::post};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use support::{
-    free_port, head_commit,
+    Evidence, Http, IsolatedServer, free_port, head_commit,
     process::{
         admit_checks, call, configure, create_project, launch, rid, supervisor_binary,
         verification_settled, wait_exec, wait_run,
     },
-    start_isolated_server, Evidence, Http, IsolatedServer,
+    start_isolated_server,
 };
 
 const SECRET: &str = "settle-operator-secret-5e19";

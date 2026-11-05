@@ -2,7 +2,10 @@
 //! a command judged risky waits for the user's OK, asked in the chat with Main.
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -15,10 +18,11 @@ use uuid::Uuid;
 
 use crate::{
     agent_progress::humanize_agent_name,
-    approval_review::{ReviewInput, ReviewOutcome, Reviewer},
+    approval_review::{ReviewFailure, ReviewInput, ReviewOutcome, Reviewer, Verdict},
     system_broker::{
         InputFieldOption, InputFieldSpec, InputFieldType, InputRequest, InputRequestKind,
         InputRequestPayload, InputRequestSpec, InputRequestStatus, SharedSystemBroker,
+        ShellApprovalDetails,
     },
     tools::bash::ToolExecutionContext,
     tracing::redact::ExcerptRedactor,
@@ -59,7 +63,11 @@ impl Chat {
         Some(Self {
             session_id: session_id.unwrap_or_else(|| conversation_id.clone()),
             conversation_id,
-            run_id: context.run_id.clone().or(context.root_run_id.clone()),
+            run_id: if crate::approval_checkpoint::current().is_some() {
+                context.root_run_id.clone().or(context.run_id.clone())
+            } else {
+                context.run_id.clone().or(context.root_run_id.clone())
+            },
         })
     }
 }
@@ -74,13 +82,25 @@ pub struct Guard {
     /// unless it is plainly read-only and reads no file contents.
     sandbox: bool,
     reviewer: Option<Arc<Reviewer>>,
+    permission_policy: Arc<AtomicU8>,
 }
 
 /// Authorization selected by trusted run admission, with the original task snapshot when available.
+#[derive(Clone, Copy)]
 pub enum GuardPolicy<'a> {
     Standard,
     AutoReview { task: Option<&'a str> },
     FullAccess,
+}
+
+impl<'a> GuardPolicy<'a> {
+    pub fn from_snapshot(policy: crate::caller::PermissionPolicy, task: Option<&'a str>) -> Self {
+        match policy {
+            crate::caller::PermissionPolicy::Standard => Self::Standard,
+            crate::caller::PermissionPolicy::AutoReview => Self::AutoReview { task },
+            crate::caller::PermissionPolicy::FullAccess => Self::FullAccess,
+        }
+    }
 }
 
 impl Guard {
@@ -104,13 +124,44 @@ impl Guard {
         sandbox: bool,
         reviewer: Option<Arc<Reviewer>>,
     ) -> Arc<Self> {
+        Self::new_with_reviewer_and_policy(
+            broker,
+            jev,
+            secrets,
+            home,
+            sandbox,
+            reviewer,
+            Arc::new(AtomicU8::new(0)),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_reviewer_and_policy(
+        broker: SharedSystemBroker,
+        jev: Option<Arc<JevClient>>,
+        secrets: Vec<String>,
+        home: PathBuf,
+        sandbox: bool,
+        reviewer: Option<Arc<Reviewer>>,
+        permission_policy: Arc<AtomicU8>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             broker,
             jev: jev.map(|client| (client, ExcerptRedactor::new(secrets, JEV_EXCERPT_BYTES))),
             home,
             sandbox,
             reviewer,
+            permission_policy,
         })
+    }
+
+    /// Snapshot the operator's policy for a shell launch.
+    pub fn policy(&self) -> crate::caller::PermissionPolicy {
+        match self.permission_policy.load(Ordering::SeqCst) {
+            1 => crate::caller::PermissionPolicy::AutoReview,
+            2 => crate::caller::PermissionPolicy::FullAccess,
+            _ => crate::caller::PermissionPolicy::Standard,
+        }
     }
 
     /// Jev's chance that `command` does lasting harm; none when it cannot say in time.
@@ -152,8 +203,14 @@ impl Guard {
         command: &str,
         workspace: Option<&Path>,
     ) -> Result<()> {
-        self.authorize_with_policy(GuardPolicy::Standard, agent, chat, command, workspace)
-            .await
+        self.authorize_with_policy(
+            GuardPolicy::from_snapshot(self.policy(), None),
+            agent,
+            chat,
+            command,
+            workspace,
+        )
+        .await
     }
 
     pub async fn authorize_with_policy(
@@ -180,18 +237,44 @@ impl Guard {
         cwd: Option<&Path>,
         fence: Option<&crate::seatbelt::Fence>,
     ) -> Result<()> {
-        let task = match policy {
-            GuardPolicy::Standard => None,
-            GuardPolicy::FullAccess => return Ok(()),
-            GuardPolicy::AutoReview { task } => {
-                let task = task.filter(|task| !task.trim().is_empty());
-                if task.is_none() || self.reviewer.is_none() {
+        if let Some(mut checkpoint) = crate::approval_checkpoint::current() {
+            let launch = serde_json::json!({"command":command,"workspace":workspace,"cwd":cwd,"scope":fence.map(|f| format!("{:?}|{:?}", f.writable, f.protected))});
+            if let Some(request) = checkpoint.get("resume_request").cloned() {
+                if checkpoint["launch"] != launch {
                     return Err(AppError::Validation(
-                        "automatic approval review is unavailable".into(),
+                        "The approved shell scope changed after restart; the command did not run"
+                            .into(),
                     ));
                 }
-                task
+                let request: InputRequest =
+                    serde_json::from_value(request).map_err(|e| AppError::Agent(e.to_string()))?;
+                let result = self.broker.request_shell_approval(request).await?;
+                if let Some(mut current) = crate::approval_checkpoint::current() {
+                    current
+                        .as_object_mut()
+                        .expect("checkpoint envelope")
+                        .remove("resume_request");
+                    crate::approval_checkpoint::update(current);
+                }
+                return if result.status == InputRequestStatus::Submitted
+                    && result.values.as_ref().and_then(|v| v["decision"].as_str()) == Some("allow")
+                {
+                    Ok(())
+                } else {
+                    Err(AppError::Refused {
+                        kind: RefusalKind::Invalid,
+                        code: APPROVAL_REJECTED,
+                        message: "The user did not allow this command. It did not run.".into(),
+                    })
+                };
             }
+            checkpoint["launch"] = launch;
+            crate::approval_checkpoint::update(checkpoint);
+        }
+        let task = match policy {
+            GuardPolicy::FullAccess => return Ok(()),
+            GuardPolicy::Standard => None,
+            GuardPolicy::AutoReview { task } => task,
         };
         let flagged = dangerous(command);
         // The server judges the command a background process runs when it starts (ADR 0060).
@@ -203,7 +286,9 @@ impl Guard {
         if (flagged.is_none() && quick) || background_process_control(command) {
             return Ok(());
         }
-        let reason = if self.sandbox {
+        let reason = if self.sandbox && matches!(policy, GuardPolicy::AutoReview { .. }) {
+            Some(flagged.unwrap_or("requires independent semantic review"))
+        } else if self.sandbox {
             match self.jev_risk(command, flagged, cwd.or(workspace)).await {
                 Some(risk) if risk >= bar(flagged) => Some(flagged.unwrap_or(JEV_REASON)),
                 Some(_) => None,
@@ -215,65 +300,105 @@ impl Guard {
         let Some(reason) = reason else {
             return Ok(());
         };
-        if let Some(task) = task {
+        let mut approval_summary = None;
+        let mut automatic_uncertain = false;
+        if matches!(policy, GuardPolicy::AutoReview { .. }) {
+            let task = task.unwrap_or("");
             let cwd = cwd
                 .or(workspace)
-                .or(Some(&self.home))
-                .and_then(Path::to_str)
-                .ok_or_else(|| {
-                    AppError::Validation("automatic approval review is unavailable".into())
-                })?;
-            let workspace = workspace.unwrap_or(&self.home).to_str().ok_or_else(|| {
-                AppError::Validation("automatic approval review is unavailable".into())
-            })?;
-            let reviewer = self.reviewer.as_ref().expect("reviewer checked above");
+                .unwrap_or(&self.home)
+                .to_str()
+                .unwrap_or("");
+            let workspace = workspace.unwrap_or(&self.home).to_str().unwrap_or("");
+            let reviewer = self
+                .reviewer
+                .as_ref()
+                .ok_or_else(|| review_failure(ReviewFailure::Unavailable))?;
             let scope = match fence {
                 Some(fence) => {
                     let writable: Option<Vec<_>> =
                         fence.writable.iter().map(|path| path.to_str()).collect();
                     let protected: Option<Vec<_>> =
                         fence.protected.iter().map(|path| path.to_str()).collect();
-                    format!("Writes allowed: {}; protected from reads and writes: {}; reads elsewhere and network allowed", writable.ok_or_else(|| AppError::Validation("automatic approval review is unavailable".into()))?.join(", "), protected.ok_or_else(|| AppError::Validation("automatic approval review is unavailable".into()))?.join(", "))
+                    writable.zip(protected).map(|(mut writable, mut protected)| {
+                        writable.sort_unstable(); writable.dedup();
+                        protected.sort_unstable(); protected.dedup();
+                        let aliases: Vec<_> = [("/var", "/private/var"), ("/tmp", "/private/tmp")].into_iter()
+                            .filter(|(alias, target)| std::fs::canonicalize(alias).ok().zip(std::fs::canonicalize(target).ok()).is_some_and(|(a,b)| a == b))
+                            .map(|(alias,target)| serde_json::json!({"alias":alias,"canonical":target})).collect();
+                        serde_json::json!({"sandbox":"confined","writable_roots":writable,"protected_paths":protected,"reads_elsewhere":true,"network":true,"verified_path_aliases":aliases}).to_string()
+                    }).unwrap_or_default()
                 }
-                None => "Unconfined: filesystem reads and writes and network allowed".to_owned(),
+                None => serde_json::json!({"sandbox":"unconfined","filesystem":"unrestricted","network":true}).to_string(),
             };
-            return match reviewer.review(&ReviewInput { task, command, workspace, cwd, scope: &scope, reason }).await {
-                ReviewOutcome::Allow { .. } => Ok(()),
-                ReviewOutcome::Deny { .. } => Err(AppError::Refused {
-                    kind: RefusalKind::Invalid,
-                    code: REVIEW_REJECTED,
-                    message: "The independent reviewer did not allow this command. It did not run; do not retry it another way.".into(),
-                }),
-                ReviewOutcome::Unavailable => Err(AppError::Validation("automatic approval review is unavailable".into())),
-            };
+            match reviewer.review(&ReviewInput { agent, run_id: chat.and_then(|chat| chat.run_id.as_deref()), task, command, workspace, cwd, scope: &scope, reason }).await {
+                ReviewOutcome::Completed(assessment) => match assessment.outcome {
+                    Verdict::Allow => return Ok(()),
+                    Verdict::NeedsApproval => {
+                        automatic_uncertain = true;
+                        approval_summary = assessment.approval_summary;
+                    },
+                    Verdict::Deny => return Err(AppError::Refused {
+                        kind: RefusalKind::Invalid,
+                        code: REVIEW_REJECTED,
+                        message: format!("The independent reviewer denied this attempt: {}. The command did not run. Do not bypass this verdict or retry under the same authorization. If the operator later explicitly grants new authorization for the resolved action, submit it through normal review again; a new grant is not an automatic allow.", assessment.rationale),
+                    }),
+                },
+                ReviewOutcome::Failed(failure) => return Err(review_failure(failure)),
+            }
         }
         let Some(chat) = chat else {
             return Err(AppError::Agent(format!(
                 "This command {reason} and needs the user's OK, but there is no chat to ask in."
             )));
         };
+        let approval_cwd = cwd
+            .or(workspace)
+            .unwrap_or(&self.home)
+            .to_str()
+            .ok_or_else(|| {
+                AppError::Validation("Cannot display the shell working directory exactly".into())
+            })?;
+        let explanation = if automatic_uncertain {
+            "Automatic review is uncertain. Review and approve this exact action.".to_owned()
+        } else {
+            format!("Needs your OK because it {reason}.")
+        };
+        let description = format!("{command}\n\nWorking directory: {approval_cwd}\n{explanation}");
+        let description = if description.chars().count() <= 1024 {
+            description
+        } else {
+            explanation
+        };
         let name = humanize_agent_name(agent);
+        let title = if automatic_uncertain {
+            format!("{name} needs your approval")
+        } else {
+            format!("{name} wants to run a risky command")
+        };
         let option = |label: &str, value: &str| InputFieldOption {
             label: label.to_owned(),
             value: value.to_owned(),
         };
         let result = self
             .broker
-            .request_user_input(InputRequest {
+            .request_shell_approval(InputRequest {
                 request_id: Uuid::new_v4().to_string(),
                 session_id: chat.session_id.clone(),
                 conversation_id: chat.conversation_id.clone(),
                 run_id: chat.run_id.clone(),
                 payload: InputRequestPayload {
+                    approval: Some(ShellApprovalDetails {
+                        command: command.to_owned(),
+                        cwd: approval_cwd.to_owned(),
+                        summary: approval_summary,
+                    }),
                     spec: InputRequestSpec {
                         version: 1,
                         columns: 1,
                         kind: InputRequestKind::Question,
-                        title: format!("{name} wants to run a risky command"),
-                        description: Some(format!(
-                            "{}\n\nNeeds your OK because it {reason}.",
-                            command.chars().take(600).collect::<String>()
-                        )),
+                        title,
+                        description: Some(description),
                         submit_label: None,
                         cancel_label: Some("Deny".to_owned()),
                         fields: vec![InputFieldSpec {
@@ -306,7 +431,7 @@ impl Guard {
         };
         let message = match decision.as_deref() {
             Some("allow") => return Ok(()),
-            Some("deny") | None => "The user did not allow this command. It did not run. Tell the user they declined it; do not retry it another way.".to_owned(),
+            Some("deny") | None => "The user did not allow this command. It did not run. Tell the user they declined this attempt; do not bypass or retry under the same authorization. A later explicit operator grant for the resolved action requires a new normal approval check.".to_owned(),
             Some(instead) => format!("The user did not allow this command and answered: {instead}"),
         };
         // A refusal, not a tool failure: the trace records the user's rejection.
@@ -318,9 +443,18 @@ impl Guard {
     }
 }
 
+fn review_failure(failure: ReviewFailure) -> AppError {
+    AppError::Refused {
+        kind: RefusalKind::Invalid,
+        code: REVIEW_FAILED,
+        message: format!("Automatic approval review could not complete ({}). This is a review failure, not a finding that the command is unsafe. The command did not run. Resolve the failure or ask the user for guidance; do not bypass review.", failure.code()),
+    }
+}
+
 /// The refusal code of a command the user did not allow.
 pub const APPROVAL_REJECTED: &str = "approval_rejected";
 pub const REVIEW_REJECTED: &str = "review_rejected";
+pub const REVIEW_FAILED: &str = "review_failed";
 
 #[cfg(test)]
 #[path = "danger_tests.rs"]

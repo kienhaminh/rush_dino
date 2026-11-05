@@ -108,6 +108,8 @@ async function setup(available: boolean, reason: string | null = null) {
             chat={chat}
             activeRun={undefined}
             connectionLost={false}
+            reconnecting={false}
+            onReconnect={() => {}}
             awaitingMessage={false}
             runError={null}
             onSend={() => {}}
@@ -161,10 +163,20 @@ test("replaces selection with final dictation and protects against premature sen
     await waitFor(() => starts === 1);
     expect(app.requests).toEqual(["/api/dictation/capabilities"]);
     expect(app.textarea.readOnly).toBe(true);
+    const waveform = app.host.querySelector(
+      '[aria-label="Recording microphone audio"]',
+    );
+    expect(waveform).not.toBeNull();
+    expect(waveform?.closest('[data-variant="composer"]')).not.toBeNull();
+    expect(app.host.textContent).not.toContain("Listening…");
     await act(async () => emit("hello"));
     expect(app.textarea.value).toBe("Before hello after");
     await act(async () => app.button("Stop dictation").click());
     expect(stops).toBe(1);
+    expect(
+      app.host.querySelector('[aria-label="Recording microphone audio"]'),
+    ).toBeNull();
+    expect(app.host.textContent).toContain("Finishing dictation…");
     expect(app.textarea.readOnly).toBe(true);
     await act(async () =>
       app.textarea.dispatchEvent(
@@ -195,6 +207,13 @@ test("shows dictation errors without losing the draft", async () => {
       changePhase("idle");
     });
     expect(app.host.textContent).toContain("Microphone permission denied");
+    expect(
+      app.host
+        .querySelector('[role="alert"]')
+        ?.closest('[data-variant="composer"]'),
+    ).not.toBeNull();
+    await act(async () => app.button("Dismiss dictation message").click());
+    expect(app.host.textContent).not.toContain("Microphone permission denied");
     expect(app.textarea.value).toBe("Before OLD after");
   } finally {
     await app.cleanup();

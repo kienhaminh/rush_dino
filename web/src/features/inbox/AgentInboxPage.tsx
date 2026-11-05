@@ -395,7 +395,11 @@ export function AgentInboxPage() {
           </div>
         ) : null}
         {loadingError || commandError ? (
-          <Alert variant="destructive" className="mx-6 mb-3 w-auto shrink-0">
+          <Alert
+            appearance="inline"
+            variant="destructive"
+            className="mx-6 mb-3 w-auto shrink-0"
+          >
             <CircleAlertIcon />
             <AlertDescription>
               {commandError ||

@@ -39,7 +39,7 @@ export function PanelFallback({
     <div className="panel-fallback">
       <ScrollArea className="h-full" viewportProps={{ tabIndex: 0 }}>
         <div className="panel-fallback-content">
-          <Alert variant="destructive">
+          <Alert appearance="inline" variant="destructive">
             <AlertCircleIcon />
             <AlertTitle>Interactive view unavailable</AlertTitle>
             <AlertDescription>{reason}</AlertDescription>

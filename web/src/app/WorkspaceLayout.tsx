@@ -1,3 +1,4 @@
+import { ChannelSidebar } from "../features/channels/ChannelSidebar";
 import { Suspense, useEffect, useState } from "react";
 import { ContentLoading } from "@/components/AsyncContent";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -59,7 +60,7 @@ export type WorkspaceContext = {
 };
 
 /** Pages whose sidebar lists their own items; the others use the full width. */
-const sidebarPages = new Set(["projects", "settings"]);
+const sidebarPages = new Set(["chat", "projects", "settings"]);
 
 export function WorkspaceLayout() {
   const location = useLocation();
@@ -132,11 +133,15 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
   const settingsSection =
     new URLSearchParams(location.search).get("section") === "providers"
       ? "providers"
-      : new URLSearchParams(location.search).get("section") === "metrics"
-        ? "metrics"
-        : new URLSearchParams(location.search).get("section") === "agents"
-          ? "agents"
-          : "general";
+      : new URLSearchParams(location.search).get("section") === "security"
+        ? "security"
+        : new URLSearchParams(location.search).get("section") === "metrics"
+          ? "metrics"
+          : new URLSearchParams(location.search).get("section") === "channels"
+            ? "channels"
+            : new URLSearchParams(location.search).get("section") === "agents"
+              ? "agents"
+              : "general";
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -288,6 +293,18 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                       settingsSection === "general",
                     )}
                     {nav(
+                      "/settings?section=security",
+                      "Security",
+                      <QuietIcon name="securityStandard" />,
+                      settingsSection === "security",
+                    )}
+                    {nav(
+                      "/settings?section=channels",
+                      "Channels",
+                      <QuietIcon name="connector" />,
+                      settingsSection === "channels",
+                    )}
+                    {nav(
                       "/settings?section=metrics",
                       "Metrics",
                       <QuietIcon name="metrics" />,
@@ -380,62 +397,66 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>
-              <SidebarGroup className="mt-2.5">
-                <SidebarGroupLabel>
-                  Projects
-                  <SidebarGroupAction
-                    aria-label="New project"
-                    onClick={() => setCreating(true)}
-                  >
-                    <QuietIcon name="plus" />
-                  </SidebarGroupAction>
-                </SidebarGroupLabel>
-                <SidebarGroupContent>
-                  <SidebarMenu>
-                    {projects.isPending ? (
-                      <li
-                        className="sidebar-project-loading"
-                        aria-label="Loading projects"
-                        role="status"
-                      >
-                        <Skeleton className="h-7 w-full" />
-                        <Skeleton className="h-7 w-3/4" />
-                      </li>
-                    ) : null}
-                    {projects.data?.items.map((p) =>
-                      nav(
-                        `/projects/${encodeURIComponent(p.id)}`,
-                        p.name,
-                        <span
-                          className="sidebar-project-icon"
-                          aria-hidden="true"
-                        >
-                          {Array.from(p.name.trim())[0]?.toUpperCase() || "#"}
-                        </span>,
-                      ),
-                    )}
-                  </SidebarMenu>
-                  {projects.isError ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void projects.refetch()}
-                    >
-                      Unable to load · Retry
-                    </Button>
-                  ) : projects.data?.items.length === 0 ? (
-                    <Button
-                      className="h-auto min-h-[34px] w-full justify-start whitespace-normal"
-                      variant="ghost"
-                      size="sm"
+              {isChat ? (
+                <ChannelSidebar />
+              ) : (
+                <SidebarGroup className="mt-2.5">
+                  <SidebarGroupLabel>
+                    Projects
+                    <SidebarGroupAction
+                      aria-label="New project"
                       onClick={() => setCreating(true)}
                     >
-                      <QuietIcon name="plus" data-icon="inline-start" />
-                      Create your first project
-                    </Button>
-                  ) : null}
-                </SidebarGroupContent>
-              </SidebarGroup>
+                      <QuietIcon name="plus" />
+                    </SidebarGroupAction>
+                  </SidebarGroupLabel>
+                  <SidebarGroupContent>
+                    <SidebarMenu>
+                      {projects.isPending ? (
+                        <li
+                          className="sidebar-project-loading"
+                          aria-label="Loading projects"
+                          role="status"
+                        >
+                          <Skeleton className="h-7 w-full" />
+                          <Skeleton className="h-7 w-3/4" />
+                        </li>
+                      ) : null}
+                      {projects.data?.items.map((p) =>
+                        nav(
+                          `/projects/${encodeURIComponent(p.id)}`,
+                          p.name,
+                          <span
+                            className="sidebar-project-icon"
+                            aria-hidden="true"
+                          >
+                            {Array.from(p.name.trim())[0]?.toUpperCase() || "#"}
+                          </span>,
+                        ),
+                      )}
+                    </SidebarMenu>
+                    {projects.isError ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void projects.refetch()}
+                      >
+                        Unable to load · Retry
+                      </Button>
+                    ) : projects.data?.items.length === 0 ? (
+                      <Button
+                        className="h-auto min-h-[34px] w-full justify-start whitespace-normal"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setCreating(true)}
+                      >
+                        <QuietIcon name="plus" data-icon="inline-start" />
+                        Create your first project
+                      </Button>
+                    ) : null}
+                  </SidebarGroupContent>
+                </SidebarGroup>
+              )}
             </>
           )}
         </SidebarContent>

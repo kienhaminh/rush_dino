@@ -8,7 +8,7 @@ RushDino learns from what the user already says in conversation, not from rating
 - High-risk changes wait for user approval: Main's prompt or the coordination role's prompt, Workflow structure, agent permissions or tools, and deleting important memory. Learned Guidance changes also wait for approval (ADR 0068); Memory follows the scope rules below.
 - A change is judged by comparing user feedback and the rate of wrong or unwanted results before and after, over several runs. Where explicit feedback is absent, Verifier results stand in, and silence counts as acceptance only for output the user actually saw. A worse result rolls back automatically. Guidance items use their own measurement in addition to before/after comparison, because one user's volume is too low for before/after comparison alone.
 - Personalisation comes from implicit signals in conversation (the user correcting, contradicting or restating a request, or giving an instruction), distilled by Dreaming. The user is never asked to rate replies.
-- 24/7 safety: auto-pause of a Workflow or agent after repeated failures, a global kill switch, and notifications only when the user is needed. There are no spend budgets (ADR 0033).
+- 24/7 safety: auto-pause of a Workflow or agent after repeated failures, a global kill switch, and notifications only when the user is needed, apart from requested work progress and origin-linked outcomes in private Telegram (ADR 0090). There are no spend budgets (ADR 0033).
 
 Why: replaying past runs is costly and has side effects, since agents act on the real machine; a canary split fails because per-agent volume is too low and the user's judgement is the ground truth; approving everything conflicts with running 24/7 with minimal user involvement.
 

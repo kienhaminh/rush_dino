@@ -66,10 +66,13 @@ const SOUL_FILE_BASE: &str = "EPOCH_SOUL_FILE_BASE";
 const IDENTITY_FILE_BASE: &str = "EPOCH_IDENTITY_FILE_BASE";
 const USER_FILE_BASE: &str = "EPOCH_USER_FILE_BASE";
 
+type SummaryGate = Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>;
+
 #[derive(Clone, Default)]
 struct Mock {
     requests: Arc<Mutex<Vec<(String, Value)>>>,
     fail_compaction: Arc<AtomicBool>,
+    summary_gate: Arc<Mutex<SummaryGate>>,
 }
 
 impl Mock {
@@ -131,6 +134,11 @@ async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> 
     let (label, content, tool) = if messages.len() == 1
         && last_user.starts_with("Summarize the following conversation")
     {
+        let gate = mock.summary_gate.lock().unwrap().clone();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
         if mock.fail_compaction.load(Ordering::SeqCst) {
             mock.requests
                 .lock()
@@ -203,6 +211,7 @@ fn reply(content: String, tool: Option<(&str, Value)>) -> String {
 }
 
 struct Harness {
+    state: rushdino_server::AppState,
     base: String,
     client: reqwest::Client,
     mock: Mock,
@@ -213,7 +222,9 @@ impl Harness {
         let mock = Mock::default();
         let mock_base = serve(
             Router::new()
-                .merge(crate::support::responses_mock::routes(post(mock_completions)))
+                .merge(crate::support::responses_mock::routes(post(
+                    mock_completions,
+                )))
                 .with_state(mock.clone()),
         )
         .await;
@@ -242,8 +253,9 @@ impl Harness {
                 ..Default::default()
             },
         );
-        let app = support::build_test_app(home, config, credentials).await;
+        let (app, state) = support::build_test_app_with_state(home, config, credentials).await;
         Self {
+            state,
             base: serve(app).await,
             client: reqwest::Client::new(),
             mock,
@@ -851,4 +863,643 @@ async fn prompt_epochs_hold_changes_until_compaction_or_reset() {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prompt_epochs.json");
     std::fs::write(&path, serde_json::to_string_pretty(&artifact).unwrap())
         .expect("write artifact");
+}
+
+#[tokio::test]
+async fn idle_telegram_compaction_preserves_history_and_consumes_only_fresh_metrics() {
+    let home = tempfile::tempdir().unwrap();
+    let h = Harness::start(home.path(), Some(1000)).await;
+    let engine = h.state.engine().unwrap();
+    let conversation = engine
+        .create_owned_conversation("local", "telegram", "Idle Telegram")
+        .await
+        .unwrap();
+    let id = &conversation.id;
+    let settings = rushdino_common::config::AutoCompactionConfig {
+        enabled: true,
+        idle_minutes: 60,
+        context_threshold_percent: 60,
+    };
+    h.send(
+        reqwest::Method::PATCH,
+        "/api/config",
+        json!({"auto_compaction":settings}),
+    )
+    .await;
+    let pool = h.state.pool();
+    sqlx::query("UPDATE conversations SET context_model='openai/gpt-6.1-terra' WHERE id=?")
+        .bind(id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let old = (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339();
+    for i in 0..8 {
+        sqlx::query(
+            "INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES (?,?,?,?,?)",
+        )
+        .bind(format!("idle-{i}"))
+        .bind(id)
+        .bind(if i % 2 == 0 { "user" } else { "assistant" })
+        .bind(format!("Message {i} {}", "history ".repeat(300)))
+        .bind(&old)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    }
+    assert!(
+        !compact_idle(&engine, id, &settings).await.unwrap(),
+        "unmeasured sessions must wait"
+    );
+    sqlx::query("INSERT INTO usage_metrics(id,conversation_id,provider,model,auth_method,prompt_tokens,completion_tokens,total_tokens,context_tokens,created_at) VALUES ('idle-usage',?,'openai','gpt-6.1-terra','apikey',600,0,600,600,?)")
+        .bind(id).bind(&old).execute(pool.as_ref()).await.unwrap();
+    assert!(
+        !compact_idle(&engine, id, &settings).await.unwrap(),
+        "exactly 60% must wait"
+    );
+    sqlx::query("UPDATE usage_metrics SET context_tokens=601 WHERE id='idle-usage'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let invalid_body = serde_json::to_vec(&json!({"auto_compaction":{"idle_minutes":0}})).unwrap();
+    let invalid = h
+        .client
+        .patch(format!("{}/api/config", h.base))
+        .header("content-type", "application/json")
+        .header(
+            "authorization",
+            signed::authorization(SECRET, "PATCH", "/api/config", &invalid_body),
+        )
+        .body(invalid_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), reqwest::StatusCode::BAD_REQUEST);
+    assert_eq!(
+        AppConfig::load_from_path(&home.path().join("config.toml"))
+            .unwrap()
+            .auto_compaction,
+        settings,
+        "invalid settings must not be saved"
+    );
+    for patch in [
+        json!({"enabled":false,"idle_minutes":60,"context_threshold_percent":60}),
+        json!({"enabled":true,"idle_minutes":180,"context_threshold_percent":60}),
+        json!({"enabled":true,"idle_minutes":60,"context_threshold_percent":70}),
+    ] {
+        h.send(
+            reqwest::Method::PATCH,
+            "/api/config",
+            json!({"auto_compaction":patch}),
+        )
+        .await;
+        let saved = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
+        assert_eq!(serde_json::to_value(&saved.auto_compaction).unwrap(), patch);
+        assert!(
+            !compact_idle(&engine, id, &saved.auto_compaction)
+                .await
+                .unwrap(),
+            "saved mode, idle duration and threshold must govern compaction"
+        );
+    }
+    h.send(
+        reqwest::Method::PATCH,
+        "/api/config",
+        json!({"auto_compaction":settings}),
+    )
+    .await;
+    sqlx::query("UPDATE usage_metrics SET model='different-model' WHERE id='idle-usage'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    assert!(
+        !compact_idle(&engine, id, &settings).await.unwrap(),
+        "a different model's occupancy is not current context"
+    );
+    sqlx::query("UPDATE usage_metrics SET model='gpt-6.1-terra' WHERE id='idle-usage'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE messages SET created_at=? WHERE id='idle-7'")
+        .bind((chrono::Utc::now() - chrono::Duration::seconds(3599)).to_rfc3339())
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    assert!(
+        !compact_idle(&engine, id, &settings).await.unwrap(),
+        "59 minutes 59 seconds of inactivity must wait"
+    );
+    sqlx::query("UPDATE messages SET created_at=? WHERE id='idle-7'")
+        .bind(&old)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES ('idle-run','assistant','queued',?,'Waiting','openai','gpt-6.1-terra',?,?)")
+        .bind(id).bind(&old).bind(&old).execute(pool.as_ref()).await.unwrap();
+    for state in [
+        "queued",
+        "running",
+        "awaiting_input",
+        "awaiting_approval",
+        "blocked",
+    ] {
+        sqlx::query("UPDATE runtime_runs SET state=? WHERE id='idle-run'")
+            .bind(state)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                compact_idle(&engine, id, &settings).await,
+                Err(rushdino_common::AppError::Conflict(_))
+            ),
+            "{state} must block maintenance"
+        );
+    }
+    sqlx::query("DELETE FROM runtime_runs WHERE id='idle-run'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO telegram_chat_bindings(bot_id,chat_id,user_id,conversation_id,created_at) VALUES (1,2,3,?,?)").bind(id).bind(&old).execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO telegram_updates(bot_id,update_id,chat_id,state,created_at,updated_at) VALUES (1,1,2,'received',?,?)").bind(&old).bind(&old).execute(pool.as_ref()).await.unwrap();
+    assert!(
+        !compact_idle(&engine, id, &settings).await.unwrap(),
+        "receipt before run admission must block maintenance"
+    );
+    sqlx::query("DELETE FROM telegram_updates WHERE bot_id=1")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    std::fs::write(
+        home.path().join("IDENTITY.md"),
+        "An onboarded test assistant",
+    )
+    .unwrap();
+    let bootstrap_before = std::fs::read(home.path().join("BOOTSTRAP.md")).unwrap();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    *h.mock.summary_gate.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let pending_settings = settings.clone();
+    let pending_engine = engine.clone();
+    let pending_id = id.clone();
+    let pending =
+        tokio::spawn(
+            async move { compact_idle(&pending_engine, &pending_id, &pending_settings).await },
+        );
+    tokio::time::timeout(Duration::from_secs(10), entered.notified())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO telegram_updates(bot_id,update_id,chat_id,state,created_at,updated_at) VALUES (1,2,2,'received',?,?)").bind(chrono::Utc::now().to_rfc3339()).bind(chrono::Utc::now().to_rfc3339()).execute(pool.as_ref()).await.unwrap();
+    release.notify_one();
+    assert!(
+        !pending.await.unwrap().unwrap(),
+        "a receipt arriving during summary must prevent publishing it"
+    );
+    assert_eq!(
+        std::fs::read(home.path().join("BOOTSTRAP.md")).unwrap(),
+        bootstrap_before,
+        "rejected compaction must not retire onboarding files"
+    );
+    *h.mock.summary_gate.lock().unwrap() = None;
+    sqlx::query("DELETE FROM telegram_updates WHERE bot_id=1")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    h.mock.fail_compaction.store(true, Ordering::SeqCst);
+    assert!(compact_idle(&engine, id, &settings).await.is_err());
+    let unchanged: Option<String> =
+        sqlx::query_scalar("SELECT context_compacted_at FROM conversations WHERE id=?")
+            .bind(id)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert!(unchanged.is_none());
+    h.mock.fail_compaction.store(false, Ordering::SeqCst);
+    sqlx::query("UPDATE messages SET created_at=? WHERE id='idle-7'")
+        .bind((chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339())
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    assert!(
+        compact_idle(&engine, id, &settings).await.unwrap(),
+        "one hour idle and 60.1% occupancy must compact"
+    );
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id=?")
+        .bind(id)
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(count, 8, "compaction must preserve the stored transcript");
+    let summary: String =
+        sqlx::query_scalar("SELECT context_summary FROM conversations WHERE id=?")
+            .bind(id)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert!(!summary.is_empty());
+    assert!(
+        !compact_idle(&engine, id, &settings).await.unwrap(),
+        "stale measurement must not trigger again"
+    );
+    sqlx::query("UPDATE conversations SET context_compacted_at=NULL WHERE id=?")
+        .bind(id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    engine.reset_session(id).await.unwrap();
+    for i in 0..8 {
+        sqlx::query(
+            "INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES (?,?,?,?,?)",
+        )
+        .bind(format!("after-reset-{i}"))
+        .bind(id)
+        .bind(if i % 2 == 0 { "user" } else { "assistant" })
+        .bind("Observed history without new model usage ".repeat(100))
+        .bind(&old)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    }
+    assert!(
+        !compact_idle(&engine, id, &settings).await.unwrap(),
+        "a reset consumes pre-reset occupancy"
+    );
+    let reset_context: Option<String> =
+        sqlx::query_scalar("SELECT context_summary FROM conversations WHERE id=?")
+            .bind(id)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert!(reset_context.is_none());
+    std::fs::write(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("idle_telegram_compaction.json"), serde_json::to_vec_pretty(&json!({"historyMessages":count,"summarySaved":true,"staleMetricsSkipped":true,"failedCompactionPreservedContext":true})).unwrap()).unwrap();
+}
+
+async fn compact_idle(
+    engine: &rushdino_agent::AgentEngine,
+    id: &str,
+    settings: &rushdino_common::config::AutoCompactionConfig,
+) -> rushdino_common::Result<bool> {
+    let choice = engine.background_overrides("").await;
+    engine
+        .compact_idle_conversation(
+            id,
+            choice.provider.as_ref().unwrap(),
+            choice.model.as_deref().unwrap(),
+            settings,
+        )
+        .await
+}
+
+#[tokio::test]
+async fn idle_compaction_applies_to_main_and_preserves_agent_owned_epochs() {
+    let home = tempfile::tempdir().unwrap();
+    let h = Harness::start(home.path(), Some(1000)).await;
+    h.turn("desktop", "bind the operator epoch").await;
+    for _ in 0..100 {
+        let finished: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM trace_spans WHERE conversation_id='desktop' AND parent_span_id IS NULL AND status='ok')").fetch_one(h.state.pool().as_ref()).await.unwrap();
+        if finished {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let engine = h.state.engine().unwrap();
+    let pool = h.state.pool();
+    let old = (chrono::Utc::now() - chrono::Duration::minutes(46)).to_rfc3339();
+    let mut evidence = Vec::new();
+    for (id, kind, source, variant, purpose, model) in [
+        (
+            "desktop",
+            "user",
+            "desktop",
+            "operator",
+            "chat",
+            "gpt-6.1-terra",
+        ),
+        (
+            "telegram-global-idle",
+            "user",
+            "telegram",
+            "operator",
+            "chat",
+            "gpt-6.1-terra",
+        ),
+        (
+            "project-main-global-idle",
+            "agent",
+            "agent",
+            "operator",
+            "inbox",
+            "gpt-6.1-terra",
+        ),
+        (
+            "teammate-global-idle",
+            "agent",
+            "agent",
+            "agent_turn",
+            "agent_turn",
+            "idle-alt-model",
+        ),
+        (
+            "cron-global-idle",
+            "agent",
+            "agent",
+            "operator",
+            "cron",
+            "gpt-6.1-terra",
+        ),
+        (
+            "inbox-global-idle",
+            "agent",
+            "agent",
+            "agent_turn",
+            "agent_turn",
+            "gpt-6.1-terra",
+        ),
+        (
+            "workflow-session-global-idle",
+            "agent",
+            "workflow_session",
+            "agent_turn",
+            "workflow_node",
+            "gpt-6.1-terra",
+        ),
+    ] {
+        if id != "desktop" {
+            sqlx::query("INSERT INTO conversations(id,title,kind,source,owner_id,created_at,updated_at) VALUES (?,? ,?,?,'local',?,?)")
+                .bind(id).bind(id).bind(kind).bind(source).bind(&old).bind(&old).execute(pool.as_ref()).await.unwrap();
+            let epochs = rushdino_agent::epoch::EpochStore::new(pool.clone());
+            let mut snapshot = epochs
+                .conversation_binding("desktop")
+                .await
+                .unwrap()
+                .unwrap()
+                .epoch
+                .snapshot;
+            snapshot
+                .layers
+                .l1_static
+                .push_str(&format!("\nOwner-specific prompt for {id}"));
+            if purpose == "inbox" {
+                sqlx::query("INSERT INTO projects(id,name,path,created_at,updated_at) VALUES ('global-idle-project','Scoped Project',?,?,?)").bind(home.path().to_string_lossy().as_ref()).bind(&old).bind(&old).execute(pool.as_ref()).await.unwrap();
+                sqlx::query("UPDATE conversations SET project_id='global-idle-project' WHERE id=?")
+                    .bind(id)
+                    .execute(pool.as_ref())
+                    .await
+                    .unwrap();
+                snapshot.layers.project_context =
+                    "Project-owned instructions and approved Specs".to_owned();
+            }
+            let owner = if variant == "agent_turn" {
+                rushdino_agent::epoch::PromptVariant::AgentTurn
+            } else {
+                rushdino_agent::epoch::PromptVariant::Operator
+            };
+            epochs
+                .rebind_conversation(id, owner, snapshot)
+                .await
+                .unwrap();
+        }
+        sqlx::query("UPDATE conversations SET context_model=? WHERE id=?")
+            .bind(if id == "cron-global-idle" {
+                model.to_owned()
+            } else {
+                format!("openai/{model}")
+            })
+            .bind(id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        let reusable = source != "workflow_session" && !id.starts_with("inbox-");
+        let epoch: String =
+            sqlx::query_scalar("SELECT epoch_id FROM conversation_epochs WHERE conversation_id=?")
+                .bind(id)
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap();
+        sqlx::query("DELETE FROM messages WHERE conversation_id=?")
+            .bind(id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM usage_metrics WHERE conversation_id=?")
+            .bind(id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM runtime_runs WHERE conversation_id=?")
+            .bind(id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM trace_spans WHERE conversation_id=?")
+            .bind(id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        for i in 0..8 {
+            sqlx::query("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES (?,?,?,?,?)")
+                .bind(format!("{id}-{i}")).bind(id).bind(if i%2==0 {"user"} else {"assistant"}).bind("History ".repeat(300)).bind(&old).execute(pool.as_ref()).await.unwrap();
+        }
+        // Project/agent owners can have primary trace measurements without usage rollups.
+        sqlx::query("INSERT INTO trace_spans(span_id,trace_id,kind,name,status,conversation_id,provider,model,prompt_tokens,completion_tokens,attributes_json,started_at,ended_at,created_at) VALUES (?,?,'llm_call','chat','ok',?,'openai',?,10,0,?, ?,?,?)")
+            .bind(format!("measure-{id}")).bind(format!("trace-{id}")).bind(id).bind(model).bind(json!({"purpose":purpose}).to_string()).bind(&old).bind(&old).bind(&old).execute(pool.as_ref()).await.unwrap();
+        if id == "desktop" {
+            sqlx::query("INSERT INTO trace_spans(span_id,trace_id,kind,name,status,conversation_id,started_at,created_at) VALUES ('orphan-main','orphan-main','request','request','running','desktop',?,?)").bind(&old).bind(&old).execute(pool.as_ref()).await.unwrap();
+        }
+        let settings = Default::default();
+        let app_config = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
+        let provider = rushdino_providers::ProviderService::from_config(
+            &rushdino_providers::types::ProviderConfig::OpenAI {
+                auth: rushdino_providers::types::OpenAIAuth::ApiKey {
+                    api_key: "test-key".to_owned(),
+                },
+                model: model.to_owned(),
+                base_url: app_config.profiles[0].base_url.clone(),
+            },
+        )
+        .unwrap();
+        if reusable {
+            sqlx::query("UPDATE messages SET created_at=? WHERE id=?")
+                .bind((chrono::Utc::now() - chrono::Duration::minutes(44)).to_rfc3339())
+                .bind(format!("{id}-7"))
+                .execute(pool.as_ref())
+                .await
+                .unwrap();
+            assert!(
+                engine
+                    .idle_compaction_candidate(id, &settings)
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "44 minutes must wait for {id}"
+            );
+            sqlx::query("UPDATE messages SET created_at=? WHERE id=?")
+                .bind(&old)
+                .bind(format!("{id}-7"))
+                .execute(pool.as_ref())
+                .await
+                .unwrap();
+        }
+        let candidate = engine
+            .idle_compaction_candidate(id, &settings)
+            .await
+            .unwrap();
+        assert_eq!(candidate.is_some(), reusable, "candidate scope for {id}");
+        if let Some(candidate) = candidate {
+            assert_eq!(candidate.model, model);
+        }
+        if purpose == "inbox" {
+            sqlx::query("INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at,queue_key) VALUES ('global-pending','main','main','Queued','pending',?,?)").bind(&old).bind(id).execute(pool.as_ref()).await.unwrap();
+            assert!(!engine
+                .compact_idle_conversation(id, &provider, model, &settings)
+                .await
+                .unwrap());
+            sqlx::query("DELETE FROM agent_messages WHERE id='global-pending'")
+                .execute(pool.as_ref())
+                .await
+                .unwrap();
+        }
+        let compacted = engine
+            .compact_idle_conversation(id, &provider, model, &settings)
+            .await
+            .unwrap();
+        assert_eq!(compacted, reusable, "global idle policy for {id}");
+        if reusable {
+            let context = rushdino_agent::conversation::ConversationManager::new(pool.clone())
+                .context_messages(id, &format!("openai/{model}"))
+                .await
+                .unwrap();
+            assert!(
+                context.len() < 8,
+                "the next owner must consume the compacted context"
+            );
+            assert!(
+                rushdino_agent::compaction::summary_of(&context[0]).is_some(),
+                "the summary must reach the next owner"
+            );
+        }
+        let count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id=?")
+                .bind(id)
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap();
+        assert_eq!(count, 8);
+        if kind == "agent" {
+            let after: (String, String) = sqlx::query_as(
+                "SELECT epoch_id,variant FROM conversation_epochs WHERE conversation_id=?",
+            )
+            .bind(id)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+            assert_eq!(
+                after,
+                (epoch, variant.to_owned()),
+                "owner/frozen Epoch must not become an Operator prompt"
+            );
+        }
+        if reusable {
+            assert!(
+                !engine
+                    .compact_idle_conversation(id, &provider, model, &settings)
+                    .await
+                    .unwrap(),
+                "stale measurements must be consumed for {id}"
+            );
+        } else {
+            let summary: Option<String> =
+                sqlx::query_scalar("SELECT context_summary FROM conversations WHERE id=?")
+                    .bind(id)
+                    .fetch_one(pool.as_ref())
+                    .await
+                    .unwrap();
+            assert!(
+                summary.is_none(),
+                "single-use execution evidence must not be rewritten"
+            );
+        }
+        evidence.push(
+            json!({"session":id,"historyMessages":count,"ownerEpochPreserved":kind=="agent","compacted":compacted}),
+        );
+    }
+    std::fs::write(
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("global_idle_compaction.json"),
+        serde_json::to_vec_pretty(&evidence).unwrap(),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn compaction_settings_apply_to_runtime_and_reject_invalid_ratios() {
+    let home = tempfile::tempdir().unwrap();
+    let h = Harness::start(home.path(), Some(1000)).await;
+    let idle_before = h.get("/api/config").await["auto_compaction"].clone();
+    h.send(
+        reqwest::Method::PATCH,
+        "/api/config",
+        json!({"compaction":{"threshold":0.9,"keep_recent":0.25}}),
+    )
+    .await;
+    let config = h.state.engine().unwrap().config().clone();
+    assert_eq!(
+        config.compaction.threshold, 0.9,
+        "saved threshold must reach the live engine"
+    );
+    assert_eq!(
+        config.compaction.keep_recent, 0.25,
+        "saved retention must reach the live engine"
+    );
+    for ratios in [
+        json!({"threshold":0.0,"keep_recent":0.25}),
+        json!({"threshold":1.0,"keep_recent":0.25}),
+        json!({"threshold":0.85,"keep_recent":0.0}),
+        json!({"threshold":0.85,"keep_recent":0.85}),
+        json!({"threshold":0.85,"keep_recent":0.9}),
+        json!({"threshold":0.99,"keep_recent":0.96}),
+    ] {
+        let body = serde_json::to_vec(&json!({"compaction":ratios})).unwrap();
+        let response = h
+            .client
+            .patch(format!("{}/api/config", h.base))
+            .header("content-type", "application/json")
+            .header(
+                "authorization",
+                signed::authorization(SECRET, "PATCH", "/api/config", &body),
+            )
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            reqwest::StatusCode::BAD_REQUEST,
+            "{ratios}"
+        );
+        let saved = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
+        assert_eq!(saved.compaction.threshold, 0.9);
+        assert_eq!(saved.compaction.keep_recent, 0.25);
+        assert_eq!(
+            h.state.engine().unwrap().config().compaction,
+            saved.compaction
+        );
+    }
+    h.send(
+        reqwest::Method::PATCH,
+        "/api/config",
+        json!({"compaction":{"threshold":0.85,"keep_recent":0.4}}),
+    )
+    .await;
+    let saved = h.get("/api/config").await;
+    assert_eq!(
+        saved["auto_compaction"], idle_before,
+        "running policy must not overwrite idle policy"
+    );
+    assert_eq!(
+        h.state.engine().unwrap().config().compaction.threshold,
+        0.85
+    );
+    assert_eq!(
+        h.state.engine().unwrap().config().compaction.keep_recent,
+        0.4
+    );
 }

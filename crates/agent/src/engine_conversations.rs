@@ -115,8 +115,67 @@ impl crate::engine::AgentEngine {
         provider: &Provider,
         model: &str,
     ) -> Result<bool> {
+        self.compact_conversation_mode(conversation_id, provider, model, None)
+            .await
+    }
+
+    /// A preliminary check; admission and publication recheck the same policy under the lane.
+    pub async fn idle_compaction_candidate(
+        &self,
+        id: &str,
+        settings: &rushdino_common::config::AutoCompactionConfig,
+    ) -> Result<Option<crate::ContextMeasurement>> {
+        settings.validate()?;
+        if !settings.enabled {
+            return Ok(None);
+        }
+        let mut connection = self.pool.acquire().await?;
+        let Some(measured) = crate::idle_compaction::measurement(&mut connection, id).await? else {
+            return Ok(None);
+        };
+        let limit = context_budget(&measured.model, self.config.max_context_tokens);
+        if crate::idle_compaction::eligible(
+            &mut connection,
+            id,
+            &measured.provider,
+            &measured.model,
+            limit,
+            chrono::Utc::now(),
+            settings,
+        )
+        .await?
+        {
+            Ok(Some(measured))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Summarize an idle session using its measured model and preserving owner-specific Epochs.
+    pub async fn compact_idle_conversation(
+        &self,
+        conversation_id: &str,
+        provider: &Provider,
+        model: &str,
+        settings: &rushdino_common::config::AutoCompactionConfig,
+    ) -> Result<bool> {
+        settings.validate()?;
+        if !settings.enabled {
+            return Ok(false);
+        }
+        self.compact_conversation_mode(conversation_id, provider, model, Some(settings))
+            .await
+    }
+
+    async fn compact_conversation_mode(
+        &self,
+        conversation_id: &str,
+        provider: &Provider,
+        model: &str,
+        idle: Option<&rushdino_common::config::AutoCompactionConfig>,
+    ) -> Result<bool> {
         let conversation = self.conversation.get_conversation(conversation_id).await?;
-        if conversation.kind != ConversationKind::User {
+        if idle.is_none() && conversation.kind != ConversationKind::User {
             return Err(rushdino_common::AppError::Validation(
                 "Only user conversations can be compacted manually.".to_owned(),
             ));
@@ -124,6 +183,22 @@ impl crate::engine::AgentEngine {
         let context_model = format!("{}/{model}", provider.label());
         self.runtime
             .with_idle_conversation_lane(conversation_id, async {
+                let max_tokens = context_budget(model, self.config.max_context_tokens);
+                if let Some(settings) = idle {
+                    if !crate::idle_compaction::eligible(
+                        &mut *self.pool.acquire().await?,
+                        conversation_id,
+                        provider.label(),
+                        model,
+                        max_tokens,
+                        chrono::Utc::now(),
+                        settings,
+                    )
+                    .await?
+                    {
+                        return Ok(false);
+                    }
+                }
                 let mut messages = self
                     .conversation
                     .context_messages_for_compaction(conversation_id, &context_model)
@@ -138,7 +213,6 @@ impl crate::engine::AgentEngine {
                 prefix.is_ephemeral = Some(true);
                 messages.insert(0, prefix);
 
-                let max_tokens = context_budget(model, self.config.max_context_tokens);
                 if !crate::compaction::needs_manual_compaction(
                     &messages,
                     max_tokens,
@@ -151,14 +225,30 @@ impl crate::engine::AgentEngine {
                     rushdino_common::config::AuthMethod::OAuth => "oauth",
                     rushdino_common::config::AuthMethod::None => "none",
                 };
-                let trace = crate::tracing::TraceContext::new(
+                let trace = crate::tracing::TraceContext::root(
                     self.tracer.clone(),
                     uuid::Uuid::new_v4().to_string(),
-                    Some(conversation_id.to_owned()),
-                    provider.label(),
-                    model,
-                    auth_method,
-                    Some("Manual conversation compaction"),
+                    crate::tracing::ModelIdentity {
+                        provider: provider.label().to_owned(),
+                        model: model.to_owned(),
+                        auth_method: auth_method.to_owned(),
+                    },
+                    crate::tracing::SpanStart {
+                        input_excerpt: Some(if idle.is_some() {
+                            "Idle session context compaction"
+                        } else {
+                            "Manual conversation compaction"
+                        }),
+                        attributes: Some(serde_json::json!({"purpose":"compaction"})),
+                        attribution: crate::tracing::Attribution {
+                            conversation_id: Some(conversation_id.to_owned()),
+                            ..Default::default()
+                        },
+                        ..crate::tracing::SpanStart::new(
+                            crate::tracing::SpanKind::Request,
+                            "request",
+                        )
+                    },
                 );
                 let result: Result<bool> = async {
                     let (compacted, changed) = crate::tracing::scope::within(
@@ -205,14 +295,19 @@ impl crate::engine::AgentEngine {
                             )
                         })?;
 
-                    self.retire_bootstrap();
-                    let fresh = self
-                        .conversation_snapshot(
-                            conversation_id,
-                            crate::epoch::PromptVariant::Operator,
+                    let fresh = if conversation.kind == ConversationKind::User {
+                        Some(
+                            self.conversation_snapshot(
+                                conversation_id,
+                                crate::epoch::PromptVariant::Operator,
+                            )
+                            .await,
                         )
-                        .await;
-                    self.conversation
+                    } else {
+                        None
+                    };
+                    let compacted = self
+                        .conversation
                         .persist_context_compaction(
                             conversation_id,
                             &context_model,
@@ -220,9 +315,13 @@ impl crate::engine::AgentEngine {
                             summary,
                             crate::epoch::PromptVariant::Operator,
                             fresh,
+                            idle.map(|settings| (provider.label(), model, max_tokens, settings)),
                         )
                         .await?;
-                    Ok(true)
+                    if compacted && conversation.kind == ConversationKind::User {
+                        self.retire_bootstrap();
+                    }
+                    Ok(compacted)
                 }
                 .await;
                 match result {

@@ -143,18 +143,25 @@ export function ChatPage() {
       );
     }
   };
+  const connectionLost =
+    !chat.online ||
+    conversation.isError ||
+    chat.profiles.isError ||
+    chat.config.isError;
   return (
     <div className="chat-workspace flex min-h-0 flex-1">
       <div className="relative flex min-w-0 min-h-0 flex-1 flex-col">
         <h1 className="sr-only">Dino conversation</h1>
         <Badge variant="secondary" role="status" className="sr-only">
-          {abort.isPending
-            ? "Stopping…"
-            : submit.isPending
-              ? "Submitting…"
-              : activeRun
-                ? activeRun.state.replaceAll("_", " ")
-                : "Ready"}
+          {connectionLost
+            ? "Offline"
+            : abort.isPending
+              ? "Stopping…"
+              : submit.isPending
+                ? "Submitting…"
+                : activeRun
+                  ? activeRun.state.replaceAll("_", " ")
+                  : "Ready"}
         </Badge>
         <PageActions at="controls">
           <HeaderIconButton
@@ -173,6 +180,8 @@ export function ChatPage() {
           />
         </PageActions>
         <AsyncContent
+          pendingTitle="Loading your conversation…"
+          errorTitle="Chat couldn’t connect"
           pending={conversation.isPending}
           error={!data ? conversation.error : null}
           retry={conversation.refetch}
@@ -300,7 +309,17 @@ export function ChatPage() {
                 chat={chat}
                 awaitingMessage={awaitingMessage}
                 activeRun={activeRun}
-                connectionLost={conversation.isError}
+                connectionLost={connectionLost}
+                reconnecting={
+                  conversation.isFetching ||
+                  chat.profiles.isFetching ||
+                  chat.config.isFetching
+                }
+                onReconnect={() => {
+                  void conversation.refetch();
+                  void chat.profiles.refetch();
+                  void chat.config.refetch();
+                }}
                 runError={
                   latest?.state === "failed" &&
                   latest.error &&

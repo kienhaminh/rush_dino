@@ -144,6 +144,8 @@ limited to layout. `bun run lint` checks this with `@shadcn/lint` across all
 screens, and with Stylelint for the values in stylesheets. Fixed brand artwork
 keeps its palette.
 
+- **Inline feedback:** Routine errors, save results, connection updates and contextual guidance sit inline with their owning form, section or action. Use the shared Alert inline appearance without a border or filled panel; retain the specific message, status semantics and recovery actions. Boxed callouts are reserved for decisions or approvals that need a distinct boundary. Toasts and empty-page states retain their own surfaces.
+
 - **Primary button:** `accent` fill, `onAccent` label, no outline. Hover and press use `accentHover`; disabled keeps the face at 45% opacity.
 - **Secondary button:** transparent with a `borderStrong` hairline; the default for every button. Hover tints it, press uses `selection`. A destructive role turns the label `danger`, tinting with `dangerSurface` on hover and `danger` at 16% on press.
 - **Ghost button:** `textMuted` label, no face until hovered. Icon glyphs default to 16 px regardless of button size; extra-small buttons and dense metadata use 12 px. Input-group actions share the same scale. Button hit areas are sized independently.

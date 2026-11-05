@@ -14,6 +14,7 @@ fn refused(patch: Value) -> String {
 fn main_cannot_change_what_bounds_it() {
     for patch in [
         json!({"security": {"allowed_origins": ["https://evil.example"]}}),
+        json!({"security": {"permission_policy": "full_access"}}),
         json!({"security": {}}),
         json!({"security": null}),
         json!({"execution": {"shell_exec_sandbox": {"enabled": false}}}),

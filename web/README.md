@@ -13,6 +13,10 @@ Upgrading from memory-only gateway sessions requires opening one new launch link
 `/chat` and `/settings?section=providers`. Old `/#/…` links are upgraded on entry;
 both the gateway and embedded web server support direct entry and refresh at workspace paths.
 
+Main chat keeps the conversation and editable draft visible during a connection
+interruption. A single inline notice offers reconnection; sending resumes after
+the conversation, provider profiles and configuration are reachable again.
+
 ## Against an existing backend
 
 The loopback gateway signs `/api/*` requests for an already-running backend, for a

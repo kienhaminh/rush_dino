@@ -304,9 +304,6 @@
 
 .project-library-link-notice {
   margin: 0 0 12px;
-  border-radius: var(--corner-sm);
-  padding: 8px 12px;
-  background: color-mix(in srgb, var(--muted) 60%, transparent);
   color: var(--muted-foreground);
   font-size: var(--type-micro);
   line-height: 1.5;

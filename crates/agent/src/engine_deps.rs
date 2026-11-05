@@ -26,8 +26,9 @@ use crate::{
         delegate_to_agent::DelegateToAgentTool, file_edit::FileEditTool, file_read::FileReadTool,
         file_write::FileWriteTool, glob_search::GlobSearchTool, grep_search::GrepSearchTool,
         library_guard::LibraryGuard, present_message::PresentMessageTool,
-        request_user_input::RequestUserInputTool, skill_load::SkillLoadTool,
-        skill_search::SkillSearchTool, web_fetch::WebFetchTool, web_search::WebSearchTool,
+        request_user_input::RequestUserInputTool, send_message::SendMessageTool,
+        skill_load::SkillLoadTool, skill_search::SkillSearchTool, web_fetch::WebFetchTool,
+        web_search::WebSearchTool,
     },
     tracing::{ModelIdentity, SpanOpener, TraceStore},
 };
@@ -47,6 +48,7 @@ pub struct EngineBuildInput {
     pub system_broker: SharedSystemBroker,
     pub knowledge_graph: Option<Arc<dyn KnowledgeGraphAccess>>,
     pub jev: Option<Arc<JevClient>>,
+    pub review_jev: Option<Arc<JevClient>>,
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
     pub tracing_config: rushdino_common::config::TracingConfig,
     pub trace_secrets: Vec<String>,
@@ -100,6 +102,7 @@ pub fn build_engine_deps(
         system_broker,
         knowledge_graph: _,
         jev,
+        review_jev,
         broadcast_tx,
         tracing_config,
         trace_secrets,
@@ -116,16 +119,18 @@ pub fn build_engine_deps(
         jev.clone().filter(|_| config.tool_evaluation),
         trace_secrets.clone(),
     ));
-    let guard = Guard::new_with_reviewer(
+    let guard = Guard::new_with_reviewer_and_policy(
         system_broker.clone(),
         jev.clone(),
         trace_secrets.clone(),
         home_dir.clone(),
         crate::seatbelt::shell_fence().is_some(),
         Some(Arc::new(crate::approval_review::Reviewer::new(
-            provider.clone(),
+            review_jev,
             trace_secrets.clone(),
+            pool.as_ref().clone(),
         ))),
+        runtime.permission_policy_handle(),
     );
     let tracer = TraceStore::new(
         pool.clone(),
@@ -256,6 +261,7 @@ pub fn build_engine_deps(
         r.register(shell_exec);
         r.register(PresentMessageTool::with_pool(pool_c.clone()));
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
+        r.register(SendMessageTool::new(system_broker_c.clone()));
         r.register(SkillSearchTool::new(skills.clone()));
         r.register(SkillLoadTool::new(skills.clone()));
         r

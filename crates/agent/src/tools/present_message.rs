@@ -536,7 +536,7 @@ async fn fetch_rows(
             sqlx::query(
                 "SELECT t.task_id AS id,substr(t.title,1,512) AS label,t.state AS status \
                  FROM tasks t JOIN projects p ON p.id=t.project_id \
-                 WHERE t.owner_id=? AND COALESCE(t.reason,'') <> 'deleted' \
+                 WHERE t.owner_id=? AND t.deleted_at IS NULL AND COALESCE(t.reason,'') <> 'deleted' \
                    AND (? IS NULL OR t.project_id=?) \
                  ORDER BY t.updated_at DESC,t.task_id LIMIT ?",
             )

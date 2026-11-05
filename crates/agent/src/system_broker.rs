@@ -18,6 +18,8 @@ pub struct ShellExecRequest {
     pub writable: Vec<PathBuf>,
     /// Confine writes strictly to the assigned workspace, regardless of permission policy.
     pub workspace_only: bool,
+    /// Operator policy captured once for this launch, independent of the caller token.
+    pub permission_policy: crate::caller::PermissionPolicy,
     pub host_cwd: Option<PathBuf>,
     pub timeout_secs: u64,
     pub session_id: Option<String>,
@@ -158,6 +160,17 @@ fn default_input_columns() -> u8 {
 #[serde(rename_all = "camelCase")]
 pub struct InputRequestPayload {
     pub spec: InputRequestSpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<ShellApprovalDetails>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellApprovalDetails {
+    pub command: String,
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -185,6 +198,9 @@ pub struct InputRequestResult {
     pub status: InputRequestStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub values: Option<Value>,
+    /// Server-owned receipt for the displayed shell action on durable recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_view_receipt: Option<String>,
 }
 
 impl InputRequestResult {
@@ -192,6 +208,7 @@ impl InputRequestResult {
         Self {
             status: InputRequestStatus::Submitted,
             values: Some(values),
+            approval_view_receipt: None,
         }
     }
 
@@ -199,6 +216,7 @@ impl InputRequestResult {
         Self {
             status: InputRequestStatus::Cancelled,
             values: None,
+            approval_view_receipt: None,
         }
     }
 }
@@ -211,9 +229,21 @@ pub struct ImageGenerationRequest {
     pub run_id: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserMessageRequest {
+    pub conversation_id: String,
+    pub run_id: String,
+    pub text: String,
+}
+
 #[async_trait]
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
+    async fn send_user_message(&self, _request: UserMessageRequest) -> Result<String> {
+        Err(rushdino_common::AppError::Agent(
+            "sending a user message is unavailable through this broker".into(),
+        ))
+    }
     /// Resolves where and how `request`'s command would start, with the same refusals, directory
     /// and fence as `execute_shell`, without running it.
     async fn prepare_shell(&self, _request: &ShellExecRequest) -> Result<ShellLaunch> {
@@ -242,6 +272,15 @@ pub trait SystemBroker: Send + Sync {
         ))
     }
     async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult>;
+    async fn resume_shell(&self, _id: &str) -> Result<ShellExecResult> {
+        Err(rushdino_common::AppError::Agent(
+            "durable shell execution is unavailable".into(),
+        ))
+    }
+    /// Waits for a shell approval; implementations may retain it longer than ordinary questions.
+    async fn request_shell_approval(&self, request: InputRequest) -> Result<InputRequestResult> {
+        self.request_user_input(request).await
+    }
     async fn discard_run_decisions(&self, _run_id: &str) -> Result<()> {
         Ok(())
     }

@@ -15,6 +15,7 @@ use crate::{state::AppState, usage_pricing::compute_usage_costs};
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationMetrics {
+    pub compacted_at: Option<String>,
     pub provider: String,
     pub model: String,
     pub prompt_tokens: i64,
@@ -141,7 +142,11 @@ pub async fn get_conversation(
     let conversation = engine
         .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
         .await?;
-    let messages = engine.get_conversation_messages(&id).await?;
+    let mut messages = engine.get_conversation_messages(&id).await?;
+    if conversation.source == "telegram" {
+        crate::telegram::notifications::append_progress(state.pool().as_ref(), &id, &mut messages)
+            .await?;
+    }
     let projects: std::collections::HashMap<String, String> = sqlx::query(
         "SELECT run_id,project_id FROM runtime_run_projects WHERE origin_conversation_id=?",
     )
@@ -216,6 +221,7 @@ async fn build_latest_metrics(
             None
         });
     Ok(Some(ConversationMetrics {
+        compacted_at: usage.compacted_at,
         provider: usage.provider,
         model: usage.model,
         prompt_tokens: usage.prompt_tokens,

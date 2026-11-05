@@ -148,6 +148,7 @@ impl Tool for FileWriteTool {
             .unwrap_or_else(|| self.workspace.clone());
 
         let target = resolve_write_target(&effective_workspace, path_str)?;
+        file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
 
         let changed = file_edit_ops::write_file(
             &self.states,

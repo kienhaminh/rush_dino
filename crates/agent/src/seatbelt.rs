@@ -79,7 +79,7 @@ pub fn shell_fence_label() -> &'static str {
 }
 
 /// Where a shell may write; it may read everything and use the network.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Fence {
     /// Canonical roots where writes are allowed.
     pub writable: Vec<PathBuf>,
@@ -103,7 +103,10 @@ const HOME_CACHES: [&str; 11] = [
 ];
 
 /// Parts of the runtime home that hold secrets and state.
-const RUNTIME_STATE: [&str; 5] = [
+const RUNTIME_STATE: [&str; 8] = [
+    "config.lock",
+    "config.toml",
+    "config.tmp",
     "credentials.toml",
     "data.db",
     "data.db-wal",
@@ -136,7 +139,11 @@ impl Fence {
             .unwrap_or_else(|_| runtime_home.to_path_buf());
         let protected = RUNTIME_STATE
             .iter()
-            .map(|name| runtime_home.join(name))
+            .flat_map(|name| {
+                let path = runtime_home.join(name);
+                [Some(path.clone()), path.canonicalize().ok()]
+            })
+            .flatten()
             .collect();
         Self {
             writable,
@@ -149,6 +156,10 @@ impl Fence {
 /// the operator's secret in its environment; add its arguments. A fence that cannot be expressed
 /// denies the command.
 pub fn fenced_command(program: &Path, fence: &Fence) -> tokio::process::Command {
+    if let Err(error) = validate_protected_links(fence) {
+        tracing::warn!(%error, "shell fence cannot be applied; the command is denied");
+        return tokio::process::Command::new("/");
+    }
     #[cfg(target_os = "linux")]
     let mut command: tokio::process::Command =
         crate::landlock_fence::command(program, fence).into();
@@ -162,6 +173,52 @@ pub fn fenced_command(program: &Path, fence: &Fence) -> tokio::process::Command 
     };
     command.env_remove(rushdino_common::config::API_SECRET_ENV);
     command
+}
+
+#[cfg(unix)]
+fn validate_protected_links(fence: &Fence) -> std::result::Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+
+    for path in &fence.protected {
+        if !matches!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("config.toml" | "config.tmp" | "config.lock" | "credentials.toml")
+        ) {
+            continue;
+        }
+        match std::fs::metadata(path) {
+            Ok(metadata) if metadata.is_file() && metadata.nlink() == 1 => {}
+            Ok(_) => {
+                return Err(format!(
+                    "protected file has an unsafe type or links: {}",
+                    path.display()
+                ))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match std::fs::symlink_metadata(path) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    _ => {
+                        return Err(format!(
+                            "protected file cannot be inspected: {}",
+                            path.display()
+                        ))
+                    }
+                }
+            }
+            Err(_) => {
+                return Err(format!(
+                    "protected file cannot be inspected: {}",
+                    path.display()
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn validate_protected_links(_fence: &Fence) -> std::result::Result<(), String> {
+    Err("protected file links cannot be checked on this platform".to_owned())
 }
 
 #[cfg_attr(target_os = "linux", allow(dead_code))]
@@ -178,6 +235,39 @@ fn fence_profile(fence: &Fence) -> std::result::Result<String, String> {
     if !fence.protected.is_empty() {
         let protected = subpaths(&fence.protected)?;
         rules.push(format!("(deny file-read* file-write* {protected})"));
+    }
+    let mut ancestors = Vec::new();
+    for protected in &fence.protected {
+        let Some(parent) = protected.parent() else {
+            continue;
+        };
+        for root in &fence.writable {
+            let root = root.canonicalize().unwrap_or_else(|_| root.clone());
+            if !parent.starts_with(&root) {
+                continue;
+            }
+            for ancestor in parent
+                .ancestors()
+                .take_while(|path| path.starts_with(&root))
+            {
+                ancestors.push(ancestor.to_path_buf());
+            }
+        }
+    }
+    ancestors.sort();
+    ancestors.dedup();
+    if !ancestors.is_empty() {
+        let literals = ancestors
+            .iter()
+            .map(|path| {
+                let text = path
+                    .to_str()
+                    .ok_or_else(|| format!("{} is not UTF-8", path.display()))?;
+                Ok(format!("(literal {})", sbpl_string(text)?))
+            })
+            .collect::<std::result::Result<Vec<_>, String>>()?
+            .join(" ");
+        rules.push(format!("(deny file-write-unlink {literals})"));
     }
     Ok(rules.join("\n") + "\n")
 }
@@ -248,6 +338,8 @@ pub async fn run_fenced(
     env: &[(&str, &OsStr)],
     timeout: Duration,
 ) -> Result<Output> {
+    validate_protected_links(fence)
+        .map_err(|error| AppError::Agent(format!("shell confinement failed: {error}")))?;
     #[cfg(not(target_os = "linux"))]
     if let Err(error) = fence_profile(fence) {
         return Err(AppError::Agent(format!(

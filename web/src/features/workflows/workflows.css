@@ -111,9 +111,6 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 8px 12px;
-  border-radius: var(--corner-md);
-  background: var(--wf-warn-soft);
   color: var(--wf-warn);
   font-size: var(--type-secondary);
   line-height: 15px;
@@ -121,7 +118,6 @@
 }
 
 .workflow-state-note.danger {
-  background: var(--wf-bad-soft);
   color: var(--destructive);
 }
 
@@ -823,8 +819,7 @@
 }
 
 .wd-ask,
-.wd-result,
-.wd-err {
+.wd-result {
   padding: 8px 12px;
   border-radius: var(--corner-md);
 }
@@ -866,7 +861,7 @@
 }
 
 .wd-err {
-  background: var(--danger-surface);
+  color: var(--destructive);
 }
 
 .wd-err pre {

@@ -83,12 +83,18 @@ impl AppConfig {
     }
 
     pub fn load_from_path(path: &Path) -> Result<Self> {
-        let figment = Figment::from(Serialized::defaults(Self::default()))
+        let supplied = Figment::new()
             .merge(Toml::file(path))
             .merge(Env::prefixed("RUSHDINO_").split("__"));
+        let figment = Figment::from(Serialized::defaults(Self::default())).merge(supplied.clone());
         let mut config: Self = figment
             .extract()
             .map_err(|error| with_recovery_hint(error, path))?;
+        if !supplied.contains("auto_compaction") && supplied.contains("telegram.auto_compaction") {
+            config.auto_compaction = supplied
+                .extract_inner("telegram.auto_compaction")
+                .map_err(|error| with_recovery_hint(error, path))?;
+        }
         if config.chat_model_choice.is_none() {
             config.chat_model_choice = figment
                 .extract::<LegacyModels>()

@@ -62,7 +62,7 @@ export function ProjectSpecs({ projectId, onOpenLibrary }: ProjectSpecsProps) {
       </header>
       {specsQuery.isPending ? <SpecsLoading /> : null}
       {specsQuery.error ? (
-        <Alert variant="destructive">
+        <Alert appearance="inline" variant="destructive">
           <AlertCircle />
           <AlertTitle>Specs could not be loaded</AlertTitle>
           <AlertDescription>
@@ -270,7 +270,7 @@ export function SpecReviewPanel({
               <Skeleton className="h-56 w-full" />
             </div>
           ) : detailQuery.isError && !detail ? (
-            <Alert variant="destructive">
+            <Alert appearance="inline" variant="destructive">
               <AlertCircle />
               <AlertTitle>Spec could not be loaded</AlertTitle>
               <AlertDescription>
@@ -290,7 +290,7 @@ export function SpecReviewPanel({
           ) : detail ? (
             <>
               {detailQuery.isError ? (
-                <Alert variant="destructive">
+                <Alert appearance="inline" variant="destructive">
                   <AlertCircle />
                   <AlertDescription>
                     Showing saved revision data. Refresh failed:{" "}
@@ -299,7 +299,7 @@ export function SpecReviewPanel({
                 </Alert>
               ) : null}
               {detail.restored ? (
-                <Alert>
+                <Alert appearance="inline">
                   <RotateCcw />
                   <AlertDescription>
                     The approved Spec file differed from its saved revision and
@@ -426,7 +426,7 @@ function SpecDetailContent({
       </div>
 
       {detail.drift.length ? (
-        <Alert variant="destructive">
+        <Alert appearance="inline" variant="destructive">
           <AlertCircle />
           <AlertTitle>Spec drift</AlertTitle>
           <AlertDescription>
@@ -548,7 +548,7 @@ function RevisionContent({
         </p>
       ) : null}
       {revision.note ? (
-        <Alert>
+        <Alert appearance="inline">
           <AlertDescription>
             {revision.state === "draft" || revision.state === "submitted"
               ? "Last note: "
@@ -604,7 +604,7 @@ function RevisionContent({
         </Tabs>
       ) : hasProposal ? (
         <div className="flex flex-col gap-3">
-          <Alert>
+          <Alert appearance="inline">
             <AlertDescription>
               This proposal is too large for an inline diff. The rendered
               proposal and its approved baseline are both available below.
@@ -752,7 +752,7 @@ function LifecyclePanel({
 
 function MutationError({ error }: { error: unknown }) {
   return (
-    <Alert variant="destructive">
+    <Alert appearance="inline" variant="destructive">
       <AlertCircle />
       <AlertTitle>Action could not be completed</AlertTitle>
       <AlertDescription>{messageOf(error)}</AlertDescription>

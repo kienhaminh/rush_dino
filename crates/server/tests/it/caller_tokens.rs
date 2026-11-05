@@ -24,7 +24,7 @@ use rushdino_agent::{
     caller_tokens::{CallerToken, CALLER_TOKEN_HEADER},
 };
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
@@ -51,14 +51,23 @@ impl Env {
         config.profiles = vec![ProviderProfile {
             id: "offline".to_owned(),
             name: "offline".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            base_url: Some(llm.base.clone()),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: Some(format!("{}/v1", llm.base)),
         }];
         config.knowledge_graph.enabled = false;
-        config.chat_model_choice = Some(support::chat_on("offline", "unused"));
+        config.chat_model_choice = Some(support::chat_on("offline", "gpt-6.1-terra"));
         let credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
+            profiles: [(
+                "offline".to_owned(),
+                ProfileSecrets {
+                    api_key: Some(r#"caller-"tokens\test-key"#.to_owned()),
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
             ..Default::default()
         };
         let (app, state) = support::build_test_app_with_state(home, config, credentials).await;
@@ -475,7 +484,7 @@ fn allow_every_card(api: Signed) -> tokio::task::JoinHandle<()> {
                     .call(
                         Method::POST,
                         &format!("/api/input-requests/{id}"),
-                        Some(json!({"status": "submitted", "values": {"decision": "allow"}})),
+                        Some(json!({"status": "submitted", "values": {"decision": "allow"}, "displayedCommand":item["payload"]["approval"]["command"]})),
                     )
                     .await;
             }
@@ -638,11 +647,11 @@ const AGENT_ROUTES: &[&str] = &[
     "POST /api/tasks/ideas",
     "GET /api/tasks/:id",
     "PUT /api/tasks/:id",
+    "DELETE /api/tasks/:id",
     "POST /api/tasks/:id/commands",
     "GET /api/workflows",
     "POST /api/workflows",
     "GET /api/workflows/:id",
-    "DELETE /api/workflows/:id",
     "POST /api/workflows/:id/commands",
     "GET /api/workflows/:id/nodes",
     "GET /api/workflows/:id/nodes/:node_id/attempts",
@@ -674,6 +683,7 @@ const MAIN_ROUTES: &[&str] = &[
     "GET /api/processes",
     "POST /api/processes",
     "PUT /api/processes/:id",
+    "DELETE /api/processes/:id",
     "GET /api/config",
     "PATCH /api/config",
     "GET /api/skills",
@@ -1761,7 +1771,7 @@ async fn a_real_background_session_s_shell_only_reads_and_is_never_main() {
                         "/api/input-requests/{}",
                         card["requestId"].as_str().expect("request id")
                     ),
-                    Some(json!({"status": "submitted", "values": {"decision": "allow"}})),
+                    Some(json!({"status": "submitted", "values": {"decision": "allow"}, "displayedCommand":card["payload"]["approval"]["command"]})),
                 )
                 .await;
             assert!(status.is_success(), "{answered}");
@@ -1986,4 +1996,134 @@ async fn caller_tokens_and_browser_sessions_never_stand_in_for_each_other() {
         StatusCode::OK,
         "the token works on the API listener"
     );
+}
+
+#[tokio::test]
+async fn review_reference_belongs_to_direct_http_and_websocket_grants_not_main_relays() {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::{
+        connect_async,
+        tungstenite::{client::IntoClientRequest, Message},
+    };
+    let home = tempfile::tempdir().unwrap();
+    let mut env = Env::start(home.path()).await;
+    let pool = support::server::open_db(home.path()).await;
+    sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES ('reference-proposal','desktop','assistant','Proposed targets: Task A and Workflow B.','2000-01-01')")
+        .execute(&pool).await.unwrap();
+    let grant = "I approve the proposed targets. Reply Ready without tools.";
+    let (status, direct) = env
+        .api
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(json!({"conversationId":"desktop","message":grant})),
+        )
+        .await;
+    assert!(status.is_success(), "{status}: {direct}");
+    let direct_id = direct["id"].as_str().unwrap();
+    let snapshot: String =
+        sqlx::query_scalar("SELECT review_reference_json FROM runtime_runs WHERE id=?")
+            .bind(direct_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let captured: Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(captured["reference_only"], true);
+    assert!(captured["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["id"] == "reference-proposal"));
+    sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES ('later-backdated-reference','desktop','assistant','Different target inserted after consent.','1900-01-01')")
+        .execute(&pool).await.unwrap();
+    let saved: String =
+        sqlx::query_scalar("SELECT review_reference_json FROM runtime_runs WHERE id=?")
+            .bind(direct_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(saved, snapshot);
+    let main = env.token(Caller {
+        actor: "main".into(),
+        session: Some("desktop".into()),
+        conversation: Some("desktop".into()),
+        run: Some(direct_id.into()),
+        turn: Turn::Main,
+        permission_task: Some(grant.into()),
+        ..Default::default()
+    });
+    let (status, relayed) = env
+        .unsigned(
+            "Main relay must not inherit operator reference",
+            Method::POST,
+            "/api/runs",
+            &[bearer(&main)],
+            Some(json!({"conversationId":"desktop","message":grant})),
+        )
+        .await;
+    assert!(status.is_success(), "{status}: {relayed}");
+    let reference: Option<String> =
+        sqlx::query_scalar("SELECT review_reference_json FROM runtime_runs WHERE id=?")
+            .bind(relayed["id"].as_str().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(reference.is_none());
+    let mut request = (env.api.base.replacen("http://", "ws://", 1) + "/api/ws/chat")
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        "authorization",
+        support::signed::authorization(SECRET, "GET", "/api/ws/chat", b"")
+            .parse()
+            .unwrap(),
+    );
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let ws_grant = "I approve those targets again. Reply Ready without tools.";
+    socket
+        .send(Message::Text(
+            json!({"conversation_id":"desktop","message":ws_grant}).to_string(),
+        ))
+        .await
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let ws_snapshot: String = loop {
+        if let Some(value) = sqlx::query_scalar::<_,Option<String>>("SELECT review_reference_json FROM runtime_runs WHERE input_text=? AND conversation_id='desktop' ORDER BY created_at DESC LIMIT 1")
+            .bind(ws_grant).fetch_optional(&pool).await.unwrap() { break value.expect("direct WS reference"); }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "WS grant never admitted"
+        );
+        tokio::select! { _=socket.next()=>{}, _=tokio::time::sleep(Duration::from_millis(10))=>{} }
+    };
+    assert_eq!(
+        serde_json::from_str::<Value>(&ws_snapshot).unwrap()["reference_only"],
+        true
+    );
+    socket.close(None).await.unwrap();
+    let credential = r#"caller-"tokens\test-key"#;
+    sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES ('secret-reference','desktop','user',?,?)")
+        .bind(credential).bind(chrono::Utc::now().to_rfc3339()).execute(&pool).await.unwrap();
+    let (status, redacted) = env
+        .api
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(json!({"conversationId":"desktop","message":"Reply Ready without tools."})),
+        )
+        .await;
+    assert!(status.is_success(), "{status}: {redacted}");
+    let snapshot: String =
+        sqlx::query_scalar("SELECT review_reference_json FROM runtime_runs WHERE id=?")
+            .bind(redacted["id"].as_str().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        !snapshot.contains(credential),
+        "secret duplicated in review snapshot"
+    );
+    let snapshot: Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(snapshot["status"], "unavailable");
+    assert_eq!(snapshot["reason"], "redacted_context");
 }

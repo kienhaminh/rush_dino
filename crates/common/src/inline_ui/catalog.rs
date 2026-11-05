@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use super::{markup::RawSegment, Diagnostics, UiExpr, UiNode, MAX_UI_STATE_NAMES};
+use super::{Diagnostics, MAX_UI_STATE_NAMES, UiExpr, UiNode, markup::RawSegment};
 
 #[derive(Clone, Copy)]
 enum Kind {

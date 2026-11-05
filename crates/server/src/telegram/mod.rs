@@ -4,6 +4,9 @@ mod dispatch;
 mod feedback;
 mod input_replies;
 pub(crate) mod metrics;
+pub(crate) mod mtproto;
+mod mtproto_session;
+pub(crate) mod notifications;
 pub(crate) mod pairing;
 mod pairing_storage;
 mod runs;
@@ -42,6 +45,7 @@ struct TelegramGateway {
     active_group_topics: Arc<Mutex<HashSet<(i64, i64, i64)>>>,
     input_waits: Arc<Mutex<HashMap<WaitKey, InputWait>>>,
     feedback_retry_at: Arc<Mutex<Option<tokio::time::Instant>>>,
+    mtproto: Arc<tokio::sync::Mutex<Option<mtproto::Connection>>>,
 }
 
 enum Admission {
@@ -75,6 +79,7 @@ pub fn spawn(
         active_group_topics: Arc::new(Mutex::new(HashSet::new())),
         input_waits: Arc::new(Mutex::new(HashMap::new())),
         feedback_retry_at: Arc::new(Mutex::new(Some(tokio::time::Instant::now()))),
+        mtproto: Arc::new(tokio::sync::Mutex::new(None)),
     });
     tokio::spawn(gateway.clone().poll_loop());
     tokio::spawn(gateway.clone().outbox_loop());
@@ -338,7 +343,14 @@ impl TelegramGateway {
     }
 
     async fn outbox_loop(self: Arc<Self>) {
+        if let Err(error) = storage::recover_mtproto_outbox(self.pool.as_ref()).await {
+            tracing::error!(%error, "Telegram MTProto recovery failed; delivery worker stopped");
+            return;
+        }
         loop {
+            if let Err(error) = self.enqueue_notifications().await {
+                tracing::warn!(%error, "Telegram notification enqueue pass failed");
+            }
             let result = self.deliver_pending().await;
             if let Err(error) = result {
                 tracing::warn!(error = %error, "Telegram outbox delivery pass failed");
@@ -467,12 +479,13 @@ impl TelegramGateway {
             let Some(user) = message.from.as_ref() else {
                 return false;
             };
-            if user.is_bot || user.id == bot.id || !valid_telegram_user_id(user.id) {
+            if user.id == bot.id || !valid_telegram_user_id(user.id) {
                 return false;
             }
             match message.chat.kind.as_str() {
                 "private" => {
                     message.sender_chat.is_none()
+                        && !user.is_bot
                         && user.id == message.chat.id
                         && (1..=4_503_599_627_370_495).contains(&message.message_id)
                         && owner

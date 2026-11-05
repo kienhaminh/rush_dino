@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
-use super::{expr::number_value, markup::RawSegment, UiExpr, UiNode};
+use super::{UiExpr, UiNode, expr::number_value, markup::RawSegment};
 
 pub type Scope = BTreeMap<String, Value>;
 

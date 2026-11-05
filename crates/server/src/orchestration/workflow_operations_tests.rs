@@ -180,12 +180,6 @@ async fn an_agent_in_a_project_reaches_only_its_projects_workflows() {
             .await
             .unwrap_err()
     ));
-    assert!(not_found(
-        service
-            .workflow_delete(&owner, Some(&inside), &theirs, 1)
-            .await
-            .unwrap_err()
-    ));
     assert!(service.workflow_get(&owner, None, &theirs).await.is_ok());
 }
 
@@ -215,10 +209,6 @@ async fn delegated_agents_cannot_control_workflows_and_only_the_operator_reconci
             &work,
             &pause(GraphAction::Start, None)
         )
-        .await
-        .is_err());
-    assert!(service
-        .workflow_delete(&owner, Some(&delegated), &work, 1)
         .await
         .is_err());
     let refusal = |result: OperationResult<Value>| match result {
@@ -258,10 +248,15 @@ async fn delegated_agents_cannot_control_workflows_and_only_the_operator_reconci
 }
 
 #[tokio::test]
-async fn deleting_needs_the_current_version_and_a_command_id_replays() {
+async fn workflow_creation_command_id_replays() {
     let (_home, service) = setup().await;
     let owner = service.graph_owner().unwrap().to_owned();
     let work = create(&service, None, "replayed", "p-a").await.unwrap();
+    let detail = service.workflow_get(&owner, None, &work).await.unwrap();
+    assert!(!detail["availableActions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("delete")));
     assert_eq!(
         service
             .workflow_create(&owner, None, request("replayed", "p-a"))
@@ -280,18 +275,6 @@ async fn deleting_needs_the_current_version_and_a_command_id_replays() {
             ..
         })
     ));
-    let version = service.store.graph_get(&owner, &work).await.unwrap()["workflowVersion"]
-        .as_u64()
-        .unwrap();
-    assert!(service
-        .workflow_delete(&owner, None, &work, version + 1)
-        .await
-        .is_err());
-    service
-        .workflow_delete(&owner, None, &work, version)
-        .await
-        .unwrap();
-    assert!(service.store.graph_get(&owner, &work).await.is_err());
 }
 
 #[tokio::test]

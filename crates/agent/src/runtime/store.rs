@@ -57,7 +57,7 @@ pub struct RunPatch {
 }
 
 pub struct RunStore {
-    pool: Arc<SqlitePool>,
+    pub(crate) pool: Arc<SqlitePool>,
     /// Run reads left to fail as a transient database error.
     #[cfg(test)]
     pub(crate) failing_reads: std::sync::atomic::AtomicUsize,
@@ -89,7 +89,7 @@ impl RunStore {
         // Collect IDs of non-terminal runs before the batch update (for event insertion).
         let stale_ids: Vec<String> = sqlx::query(
             "SELECT id FROM runtime_runs WHERE state NOT IN ('completed', 'failed', 'aborted') \
-             AND created_at < ?1 AND COALESCE(source,'') != ?2 AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id) LIMIT 500",
+             AND created_at < ?1 AND COALESCE(source,'') != ?2 AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id) AND NOT EXISTS (SELECT 1 FROM approval_checkpoints a WHERE a.run_id=runtime_runs.id AND a.state IN ('pending','answered')) AND NOT EXISTS (WITH RECURSIVE frames(frame) AS (SELECT a.checkpoint_json FROM approval_checkpoints a JOIN runtime_runs r ON r.id=a.run_id WHERE a.state IN ('pending','answered') AND r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT child.value FROM frames,json_each(frames.frame,'$.react.children') child WHERE child.type='object') SELECT 1 FROM frames WHERE json_extract(frame,'$.metadata.child_run_id')=runtime_runs.id) LIMIT 500",
         )
         .bind(booted_at)
         .bind(PROJECT_SYNTHESIS_SOURCE)
@@ -115,6 +115,7 @@ impl RunStore {
                 updated_at   = ?1
             WHERE state NOT IN ('completed', 'failed', 'aborted') AND created_at < ?2
               AND COALESCE(source,'') != ?3 AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id)
+              AND NOT EXISTS (SELECT 1 FROM approval_checkpoints a WHERE a.run_id=runtime_runs.id AND a.state IN ('pending','answered')) AND NOT EXISTS (WITH RECURSIVE frames(frame) AS (SELECT a.checkpoint_json FROM approval_checkpoints a JOIN runtime_runs r ON r.id=a.run_id WHERE a.state IN ('pending','answered') AND r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT child.value FROM frames,json_each(frames.frame,'$.react.children') child WHERE child.type='object') SELECT 1 FROM frames WHERE json_extract(frame,'$.metadata.child_run_id')=runtime_runs.id)
             "#,
         )
         .bind(&now)
@@ -637,6 +638,10 @@ fn event_insert<'q>(
     .bind(&policy.reason)
     .bind(Utc::now().to_rfc3339())
 }
+
+#[cfg(test)]
+#[path = "store_recovery_tests.rs"]
+mod recovery_tests;
 
 #[cfg(test)]
 mod tests {

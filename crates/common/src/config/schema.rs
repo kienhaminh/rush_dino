@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CredentialsConfig, OllamaConfig, ProviderModelConfig, ProviderProfile, TelegramConfig,
+    AutoCompactionConfig, CredentialsConfig, OllamaConfig, ProviderModelConfig, ProviderProfile,
+    TelegramConfig,
 };
 use crate::init;
 
@@ -22,9 +23,21 @@ pub enum TlsMode {
     Native,
 }
 
+/// Operator-selected permission policy for agent execution.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionPolicy {
+    #[default]
+    Standard,
+    AutoReview,
+    FullAccess,
+}
+
 /// Security-related settings for the HTTP server.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityConfig {
+    #[serde(default)]
+    pub permission_policy: PermissionPolicy,
     /// TLS mode: `"proxy"` (default) or `"native"`.
     pub tls_mode: TlsMode,
     /// Path to the TLS certificate file (PEM).  Required when `tls_mode = "native"`.
@@ -46,6 +59,7 @@ pub struct SecurityConfig {
 impl Default for SecurityConfig {
     fn default() -> Self {
         Self {
+            permission_policy: PermissionPolicy::default(),
             tls_mode: TlsMode::Proxy,
             tls_cert: None,
             tls_key: None,
@@ -311,7 +325,7 @@ pub struct CompactionConfig {
 impl Default for CompactionConfig {
     fn default() -> Self {
         Self {
-            threshold: 0.75,
+            threshold: 0.85,
             keep_recent: 0.40,
         }
     }
@@ -542,6 +556,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub compaction: CompactionConfig,
     #[serde(default)]
+    pub auto_compaction: AutoCompactionConfig,
+    #[serde(default)]
     pub commands: CommandsConfig,
     #[serde(default)]
     pub telegram: TelegramConfig,
@@ -593,6 +609,7 @@ impl Default for AppConfig {
             experiments: ExperimentsConfig::default(),
             capabilities: CapabilitiesConfig::default(),
             compaction: CompactionConfig::default(),
+            auto_compaction: AutoCompactionConfig::default(),
             commands: CommandsConfig::default(),
             web: WebConfig::default(),
             environments: EnvironmentsConfig::default(),

@@ -401,3 +401,31 @@ async fn unsupported_policy_cannot_start_idea_preparation() {
         "{error}"
     );
 }
+
+#[tokio::test]
+async fn idea_keeps_its_authenticated_telegram_run_origin() {
+    let (_home, service, owner) = setup().await;
+    let pool = service.store.pool();
+    sqlx::query("INSERT INTO conversations(id,title,kind,owner_id,source,created_at,updated_at) VALUES('telegram-idea','Telegram','user','local','telegram','now','now')").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('idea-run','assistant','running','telegram-idea','test','test','test','now','now')").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO telegram_chat_bindings(bot_id,chat_id,user_id,conversation_id,created_at) VALUES(123,42,42,'telegram-idea','now')").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO telegram_updates(bot_id,update_id,chat_id,user_id,conversation_id,state,run_id,created_at,updated_at,chat_type) VALUES(123,1,42,42,'telegram-idea','running','idea-run','now','now','private')").execute(pool).await.unwrap();
+    let caller = Caller {
+        actor: "main".into(),
+        turn: rushdino_agent::caller::Turn::Main,
+        run: Some("idea-run".into()),
+        conversation: Some("telegram-idea".into()),
+        ..Default::default()
+    };
+    let task = service
+        .create_task_idea(&owner, Some(&caller), idea("tg-idea", "Prepare a release"))
+        .await
+        .unwrap();
+    assert_eq!(task["originConversationId"], "telegram-idea");
+    let replay = service
+        .create_task_idea(&owner, Some(&caller), idea("tg-idea", "Prepare a release"))
+        .await
+        .unwrap();
+    assert_eq!(replay["id"], task["id"]);
+    assert_eq!(replay["originConversationId"], "telegram-idea");
+}

@@ -38,18 +38,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use rushdino_common::AppConfig;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use support::{
-    assert_error, cli_env, free_port, head_commit,
+    Evidence, Http, PROVIDER_KEY, assert_error, cli_env, free_port, head_commit,
     process::{
-        admit, admit_with, call, configure, create_project, developer_dir, get_exec, launch, lines,
-        rid, scrub, sdk_path, settle, sh, sha, supervisor_binary, supervisor_pids, tool, wait_exec,
-        wait_run, Task, OUTPUT_MAX,
+        OUTPUT_MAX, Task, admit, admit_with, call, configure, create_project, developer_dir,
+        get_exec, launch, lines, rid, scrub, sdk_path, settle, sh, sha, supervisor_binary,
+        supervisor_pids, tool, wait_exec, wait_run,
     },
-    start_isolated_server, Evidence, Http, PROVIDER_KEY,
+    start_isolated_server,
 };
 
 const SECRET: &str = "h09-operator-secret-5c1d";

@@ -33,18 +33,18 @@ use crate::support;
 use std::{
     path::Path,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
-use axum::{extract::State, routing::post, Json, Router};
-use serde_json::{json, Value};
+use axum::{Json, Router, extract::State, routing::post};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use support::{
-    assert_error, cli, cli_env, free_port, head_commit, serve, start_server, write_home, Evidence,
-    Http, PROVIDER_KEY, TASK_HEADER,
+    Evidence, Http, PROVIDER_KEY, TASK_HEADER, assert_error, cli, cli_env, free_port, head_commit,
+    serve, start_server, write_home,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -801,10 +801,12 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     ev.record(
         "A06.limit",
         "http",
-        json!(replies
-            .iter()
-            .map(|(s, b)| json!({"status": s, "code": b["error"]["code"]}))
-            .collect::<Vec<_>>()),
+        json!(
+            replies
+                .iter()
+                .map(|(s, b)| json!({"status": s, "code": b["error"]["code"]}))
+                .collect::<Vec<_>>()
+        ),
     );
     assert_eq!(admitted, 4, "{replies:?}");
     for (status, body) in replies.iter().filter(|(s, _)| *s != 200) {

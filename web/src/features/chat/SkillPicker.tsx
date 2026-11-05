@@ -156,7 +156,7 @@ export function SkillPicker({
         render={
           <InputGroupButton
             size="icon-sm"
-            className="-ml-2 translate-y-1"
+            className="-ml-1 translate-y-1"
             disabled={disabled}
             aria-label="Choose skills"
             aria-expanded={open}

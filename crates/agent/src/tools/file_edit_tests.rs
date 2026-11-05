@@ -2,6 +2,49 @@ use serde_json::json;
 
 use super::*;
 use crate::tools::file_read::FileReadTool;
+use crate::tools::file_write::FileWriteTool;
+
+#[tokio::test]
+async fn runtime_config_cannot_be_edited_or_written_via_aliases() {
+    use std::os::unix::fs::symlink;
+
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join("config.toml");
+    std::fs::write(&config, "auto_review = false\n").unwrap();
+    symlink(&config, home.path().join("alias")).unwrap();
+    std::fs::hard_link(&config, home.path().join("hardlink")).unwrap();
+    let states = Arc::new(FileStateStore::default());
+    let read = FileReadTool::new(home.path().to_path_buf(), states.clone());
+    let edit = FileEditTool::new(home.path().to_path_buf(), states.clone());
+    let write = FileWriteTool::new(home.path().to_path_buf(), states);
+    read.execute(json!({"path": "alias"})).await.unwrap();
+    read.execute(json!({"path": "hardlink"})).await.unwrap();
+    assert!(edit
+        .execute(json!({"path": "alias", "oldText": "false", "newText": "true"}))
+        .await
+        .is_err());
+    assert!(write
+        .execute(json!({"path": "alias", "content": "auto_review = true"}))
+        .await
+        .is_err());
+    assert!(write
+        .execute(json!({"path": "hardlink", "content": "auto_review = true"}))
+        .await
+        .is_err());
+    assert!(write
+        .execute(json!({"path": "config.tmp", "content": "auto_review = true"}))
+        .await
+        .is_err());
+    assert_eq!(
+        std::fs::read_to_string(config).unwrap(),
+        "auto_review = false\n"
+    );
+    assert!(!home.path().join("config.tmp").exists());
+    assert!(write
+        .execute(json!({"path": "other/config.toml", "content": "allowed"}))
+        .await
+        .is_ok());
+}
 
 const SETTINGS: &str = "[server]\nhost = 0.0.0.0\nport = 8080\n";
 

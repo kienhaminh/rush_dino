@@ -20,7 +20,10 @@ use super::{
 impl TelegramGateway {
     pub(super) async fn process_inbox(self: &Arc<Self>, bot_id: i64) -> Result<()> {
         for update in storage::inbox_to_process(self.pool.as_ref(), bot_id).await? {
-            if update.state == "received" && self.answer_waiting_input(&update).await? {
+            if update.state == "received"
+                && !update.author_is_bot
+                && self.answer_waiting_input(&update).await?
+            {
                 continue;
             }
             let update_active = self
@@ -115,8 +118,14 @@ impl TelegramGateway {
         let Ok((config, _)) = self.load_settings() else {
             return Ok(());
         };
+        if update.author_is_bot && !update.direct_addressed {
+            return UpdateReceipt::new(self.pool.as_ref(), &update)
+                .finish_with_reason("ignored", Some("mentions_only"))
+                .await;
+        }
         let thread_id = update.message_thread_id.unwrap_or_default();
-        let proactive = !update.direct_addressed
+        let proactive = !update.author_is_bot
+            && !update.direct_addressed
             && config.telegram.group_response_mode == TelegramGroupResponseMode::Selective
             && !storage::group_cooldown_active(
                 self.pool.as_ref(),
@@ -135,6 +144,14 @@ impl TelegramGateway {
                 };
             return self
                 .observe_group_and_finish(update, "completed", Some(response_reason))
+                .await;
+        }
+
+        if update.author_is_bot
+            && storage::group_bot_limit_reached(self.pool.as_ref(), &update).await?
+        {
+            return UpdateReceipt::new(self.pool.as_ref(), &update)
+                .finish_with_reason("ignored", Some("bot_limit"))
                 .await;
         }
 
@@ -164,6 +181,7 @@ impl TelegramGateway {
         response_reason: &str,
         input: String,
     ) -> Result<()> {
+        let trusted_operator = !update.is_group() && self.sender_is_owner(&update).await?;
         let receipt = UpdateReceipt::new(self.pool.as_ref(), &update);
         receipt
             .dispatching(conversation_id, response_reason)
@@ -171,11 +189,33 @@ impl TelegramGateway {
 
         let session_id = format!("telegram:{}:{}", update.bot_id, update.update_id);
         let input_rx = self.input_gate.register_session(&session_id).await;
-        let overrides = engine.background_overrides(&input).await;
-        let (run, result_rx) = match engine
-            .submit_http_run_with_overrides(&session_id, conversation_id, &input, overrides)
-            .await
-        {
+        let submitted =
+            match crate::run_overrides::resolve_main_run_overrides(self.runtime.as_ref(), None)
+                .await
+            {
+                Ok(overrides) if trusted_operator => {
+                    engine
+                        .submit_http_run_with_overrides(
+                            &session_id,
+                            conversation_id,
+                            &input,
+                            overrides,
+                        )
+                        .await
+                }
+                Ok(overrides) => {
+                    engine
+                        .submit_untrusted_http_run_with_overrides(
+                            &session_id,
+                            conversation_id,
+                            &input,
+                            overrides,
+                        )
+                        .await
+                }
+                Err(error) => Err(error),
+            };
+        let (run, result_rx) = match submitted {
             Ok(result) => result,
             Err(_) => {
                 self.input_gate.unregister_session(&session_id).await;
@@ -192,7 +232,7 @@ impl TelegramGateway {
                 return Ok(());
             }
         };
-        let feedback = self.start_feedback(&update, &run.id, true).await;
+        let feedback = self.start_feedback(&update, &run.id).await;
         self.mark_active(&update);
         if let Err(error) = receipt.running(&run.id).await {
             tracing::warn!(error = %error, update_id = update.update_id, "failed to persist Telegram run receipt");
@@ -368,6 +408,7 @@ fn group_user_input(update: &InboxRecord, owner: bool) -> String {
             "id": update.user_id,
             "name": update.author_display_name,
             "username": update.author_username,
+            "is_bot": update.author_is_bot,
             "owner": owner,
         },
         "message_id": update.message_id,

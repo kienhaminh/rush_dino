@@ -30,6 +30,7 @@ pub struct ProjectRun {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RequestOrigin {
     Main,
+    Telegram,
     Background,
     Studio,
 }
@@ -38,6 +39,7 @@ impl RequestOrigin {
     fn source(self) -> &'static str {
         match self {
             Self::Main => "desktop",
+            Self::Telegram => "telegram",
             Self::Background => "background",
             Self::Studio => crate::studios::STUDIO_SESSION_SOURCE,
         }
@@ -253,6 +255,40 @@ impl ProjectRequests {
         let is_main = origin == DESKTOP_CONVERSATION_ID
             && conversation.source == "desktop"
             && conversation.project_id.is_none();
+        let is_telegram = if conversation.source == "telegram" && conversation.project_id.is_none()
+        {
+            if let Some(caller) = caller.filter(|caller| caller.is_main()) {
+                let bound_origin = caller
+                    .root_conversation
+                    .as_deref()
+                    .or(caller.conversation.as_deref());
+                let run = caller.root_run.as_deref().or(caller.run.as_deref());
+                let direct = bound_origin == Some(origin) && sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT 1 FROM runtime_runs r JOIN telegram_updates u ON u.run_id=r.id OR (u.run_id IS NULL AND r.session_id='telegram:'||u.bot_id||':'||u.update_id) JOIN telegram_chat_bindings b ON b.bot_id=u.bot_id AND b.chat_id=u.chat_id AND b.user_id=u.user_id AND b.conversation_id=u.conversation_id WHERE r.id=? AND r.conversation_id=? AND u.conversation_id=? AND u.chat_type='private' AND r.state='running' AND r.abort_requested=0)"
+                ).bind(run).bind(origin).bind(origin).fetch_one(self.pool.as_ref()).await?;
+                let project_main = bound_origin == Some(origin) && caller.project.as_deref() == Some(project)
+                    && sqlx::query_scalar::<_, bool>(
+                        "SELECT EXISTS(SELECT 1 FROM runtime_runs r JOIN runtime_run_projects rp ON rp.run_id=r.id JOIN telegram_chat_bindings b ON b.conversation_id=rp.origin_conversation_id WHERE r.id=? AND r.state='running' AND r.abort_requested=0 AND r.source='project_main' AND rp.project_id=? AND rp.agent_id='main' AND rp.origin_conversation_id=? AND b.chat_id=b.user_id AND b.chat_id>0 AND NOT EXISTS(SELECT 1 FROM telegram_group_bindings g WHERE g.conversation_id=b.conversation_id))"
+                    ).bind(caller.run.as_deref()).bind(project).bind(origin).fetch_one(self.pool.as_ref()).await?;
+                direct || project_main
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if let Some(caller) = caller.filter(|caller| caller.is_main()) {
+            if let Some(bound) = caller
+                .root_conversation
+                .as_deref()
+                .or(caller.conversation.as_deref())
+            {
+                if bound != origin {
+                    return Err(main_only());
+                }
+            }
+        }
+        let is_main = is_main || is_telegram;
         let is_background = conversation.source == "background"
             && conversation.project_id.as_deref() == Some(project)
             && session == origin;
@@ -270,7 +306,9 @@ impl ProjectRequests {
             task,
             root_run,
             save_user_message,
-            if is_main {
+            if is_telegram {
+                RequestOrigin::Telegram
+            } else if is_main {
                 RequestOrigin::Main
             } else {
                 RequestOrigin::Background
@@ -296,7 +334,7 @@ impl ProjectRequests {
         })?;
         let origin = &session.conversation_id;
         let permission_policy = overrides.permission_policy;
-        let permission_task = Some(task.to_owned());
+        let permission_task = None;
         let prepared = self.prepare_request(project, task, overrides).await?;
         self.enqueue_prepared(
             project,
@@ -616,24 +654,7 @@ impl ProjectRequests {
     }
 
     pub async fn for_message(&self, message: &str) -> Result<Option<ProjectRun>> {
-        let row = sqlx::query("SELECT p.*,q.origin_session_id,m.permission_policy,m.permission_task FROM runtime_run_projects p JOIN project_requests q ON q.run_id=p.run_id JOIN agent_messages m ON m.id=q.message_id WHERE q.message_id=?")
-            .bind(message).fetch_optional(self.pool.as_ref()).await?;
-        row.map(|r| {
-            Ok(ProjectRun {
-                run_id: r.get("run_id"),
-                project_id: r.get("project_id"),
-                agent_id: r.get("agent_id"),
-                session_id: r.get("session_id"),
-                origin_conversation_id: r.get("origin_conversation_id"),
-                origin_session_id: r.get("origin_session_id"),
-                root_run_id: r.get("root_run_id"),
-                permission_task: r.try_get("permission_task")?,
-                permission_policy: crate::agent_message_store::policy_from_db(
-                    &r.try_get::<String, _>("permission_policy")?,
-                )?,
-            })
-        })
-        .transpose()
+        load_project_run(self.pool.as_ref(), message).await
     }
 
     pub async fn is_active_main_run(
@@ -794,6 +815,7 @@ impl ProjectRequests {
                 .bind(&message).bind(&conversation).bind(&content).bind(&now).execute(&mut *tx).await?;
             sqlx::query("INSERT INTO project_result_messages (run_id,conversation_id,message_id,created_at) VALUES (?,?,?,?)")
                 .bind(&run).bind(&conversation).bind(&message).bind(&now).execute(&mut *tx).await?;
+            rushdino_common::user_notifications::record_outcome(&mut tx, &message).await?;
             sqlx::query("UPDATE conversations SET updated_at=? WHERE id=?")
                 .bind(&now)
                 .bind(&conversation)
@@ -819,6 +841,27 @@ impl ProjectRequests {
     }
 }
 
+async fn load_project_run(pool: &SqlitePool, message: &str) -> Result<Option<ProjectRun>> {
+    let row = sqlx::query("SELECT p.*,q.origin_session_id,m.permission_policy,CASE WHEN c.source IS NULL OR c.source IN ('studio', 'telegram') THEN NULL ELSE m.permission_task END AS permission_task FROM runtime_run_projects p JOIN project_requests q ON q.run_id=p.run_id JOIN agent_messages m ON m.id=q.message_id LEFT JOIN conversations c ON c.id=p.origin_conversation_id WHERE q.message_id=?")
+            .bind(message).fetch_optional(pool).await?;
+    row.map(|r| {
+        Ok(ProjectRun {
+            run_id: r.get("run_id"),
+            project_id: r.get("project_id"),
+            agent_id: r.get("agent_id"),
+            session_id: r.get("session_id"),
+            origin_conversation_id: r.get("origin_conversation_id"),
+            origin_session_id: r.get("origin_session_id"),
+            root_run_id: r.get("root_run_id"),
+            permission_task: r.try_get("permission_task")?,
+            permission_policy: crate::agent_message_store::policy_from_db(
+                &r.try_get::<String, _>("permission_policy")?,
+            )?,
+        })
+    })
+    .transpose()
+}
+
 fn validate_nonempty_request(project: &str, task: &str) -> Result<()> {
     if project.trim().is_empty() || task.trim().is_empty() {
         return Err(AppError::Validation(
@@ -839,3 +882,7 @@ fn main_only() -> AppError {
             .into(),
     }
 }
+
+#[cfg(test)]
+#[path = "project_requests_tests.rs"]
+mod tests;

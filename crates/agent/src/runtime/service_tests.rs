@@ -607,3 +607,22 @@ async fn insert_run_for(runtime: &AgentRuntime, run_id: &str, conversation_id: &
         .await
         .expect("insert run");
 }
+
+#[tokio::test]
+async fn owner_context_execution_excludes_idle_maintenance_without_blocking_other_sessions() {
+    let runtime = AgentRuntime::in_memory().await.0;
+    let owner = runtime.context_guard("owner-session").await;
+    assert!(runtime
+        .with_idle_conversation_lane("owner-session", async { Ok(()) })
+        .await
+        .is_err());
+    runtime
+        .with_idle_conversation_lane("other-session", async { Ok(()) })
+        .await
+        .unwrap();
+    drop(owner);
+    runtime
+        .with_idle_conversation_lane("owner-session", async { Ok(()) })
+        .await
+        .unwrap();
+}

@@ -7,7 +7,6 @@ import type {
 import type { UiBlock } from "../inline-ui/types";
 export type ReasoningEffort =
   "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-export type PermissionPolicy = "standard" | "auto_review" | "full_access";
 export type Run = {
   id: string;
   state: string;
@@ -90,6 +89,7 @@ export type InputRequest = {
   requestId: string;
   payload: {
     spec: FormSpec;
+    approval?: { command: string; cwd: string; summary?: string };
   };
 };
 export type Conversation = {
@@ -107,6 +107,7 @@ export type Conversation = {
     contextTokens?: number | null;
     cacheReadTokens?: number | null;
     measuredAt?: string;
+    compactedAt?: string | null;
   } | null;
 };
 export const chatKeys = {
@@ -117,7 +118,10 @@ export const chatKeys = {
 };
 export const chatApi = {
   compact: (id: string) =>
-    request<{ status: "compacted" | "unchanged" }>(`/api/conversations/${segment(id)}/compact`, { method: "POST", body: {} }),
+    request<{ status: "compacted" | "unchanged" }>(
+      `/api/conversations/${segment(id)}/compact`,
+      { method: "POST", body: {} },
+    ),
   skills: (signal?: AbortSignal) =>
     request<{ items: ChatSkill[] }>("/api/skill-catalog", { signal }),
   conversation: (signal?: AbortSignal) =>
@@ -142,7 +146,6 @@ export const chatApi = {
     profileId?: string;
     model?: string;
     thinkingMode?: ReasoningEffort;
-    permissionPolicy?: PermissionPolicy;
   }) =>
     request<Run>("/api/runs", {
       method: "POST",
@@ -150,10 +153,20 @@ export const chatApi = {
     }),
   abort: (id: string) =>
     request<Run>(`/api/runs/${segment(id)}/abort`, { method: "POST" }),
-  answer: (id: string, values?: Record<string, unknown>) =>
+  answer: (
+    id: string,
+    values?: Record<string, unknown>,
+    displayedCommand?: string,
+  ) =>
     request(`/api/input-requests/${segment(id)}`, {
       method: "POST",
-      body: values ? { status: "submitted", values } : { status: "cancelled" },
+      body: values
+        ? {
+            status: "submitted",
+            values,
+            ...(displayedCommand !== undefined && { displayedCommand }),
+          }
+        : { status: "cancelled" },
     }),
   panelState: (
     conversationId: string,

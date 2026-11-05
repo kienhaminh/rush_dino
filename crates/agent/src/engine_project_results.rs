@@ -50,6 +50,7 @@ impl crate::engine::AgentEngine {
             self.complete_conversation_turn(
                 &conversation,
                 crate::conversation_completion::TurnCompletion {
+                    notification_run: None,
                     opening_ids: &[],
                     messages: &[message],
                     transcript: crate::conversation_completion::TranscriptPolicy::Preserve {

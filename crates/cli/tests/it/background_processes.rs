@@ -24,9 +24,9 @@ use std::{
     time::Duration,
 };
 
-use rushdino_common::{db, init, AppConfig, CredentialsConfig};
+use rushdino_common::{AppConfig, CredentialsConfig, db, init};
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const SECRET: &str = "background-processes-secret";
 
@@ -315,7 +315,9 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
         bin = env!("CARGO_BIN_EXE_rushdino"),
     );
     let agent_started = call!(
-        &["process", "start", "--name", "probe", "--json", "--", &probe],
+        &[
+            "process", "start", "--name", "probe", "--json", "--", &probe
+        ],
         Some(&bronto)
     );
     assert_eq!(agent_started.code, 0, "{}", agent_started.stderr);
@@ -433,8 +435,9 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
     assert_eq!(released.code, 0, "{}", released.stderr);
 
     // The operator's restarted web server stops on request, with its process group.
-    let again =
-        call!(&["process", "start", "--dir", work, "--name", "web", "--json", "--", "sleep 30"]);
+    let again = call!(&[
+        "process", "start", "--dir", work, "--name", "web", "--json", "--", "sleep 30"
+    ]);
     assert_eq!(again.code, 0, "{}", again.stderr);
     let again_pid = again.json()["pid"].as_i64().unwrap() as i32;
     let stop = call!(&["process", "stop", "web", "--json"]);

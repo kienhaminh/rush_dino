@@ -211,7 +211,7 @@ export function AutomationsPage() {
 
       <div className="flex flex-col gap-3">
         {autoPaused.map((job) => (
-          <Alert key={job.id} variant="destructive">
+          <Alert appearance="inline" key={job.id} variant="destructive">
             <AlertCircle />
             <AlertDescription>{autoPausedNotice(job)}</AlertDescription>
             <AlertAction>

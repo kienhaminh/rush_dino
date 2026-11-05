@@ -284,6 +284,35 @@ pub fn eligible(repo: &Path) -> Result<bool> {
     Ok(fs::canonicalize(root)? == canonical)
 }
 
+/// Reclaim a retained assignment after its owning process stopped.
+pub fn resume(repo: &Path, saved: &DelegationWorktree) -> Result<DelegationWorktree> {
+    let common = common(repo)?;
+    let _lock = Lock::acquire(&common)?;
+    let name = saved
+        .path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .ok_or_else(|| error("invalid worktree path"))?;
+    let record: Record = serde_json::from_slice(&fs::read(record_path(&common, name))?)
+        .map_err(|e| error(e.to_string()))?;
+    if !record.ready
+        || record.worktree.assignment_id != saved.assignment_id
+        || record.worktree.path != saved.path
+        || record.worktree.branch != saved.branch
+        || record.worktree.baseline_commit != saved.baseline_commit
+        || !worktrees(repo)?.contains(&saved.path)
+        || string(run(&saved.path, &["rev-parse", "HEAD"])?)? != saved.baseline_commit
+        || string(run(&saved.path, &["branch", "--show-current"])?)? != saved.branch
+    {
+        return Err(AppError::Conflict(
+            "delegation worktree changed since suspension".into(),
+        ));
+    }
+    let mut resumed = record.worktree;
+    resumed._lease = Some(assignment_lease(&common, name)?);
+    Ok(resumed)
+}
+
 pub fn create(
     repo: &Path,
     assignment_id: &str,

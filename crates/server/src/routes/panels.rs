@@ -246,7 +246,7 @@ async fn admit_action(
     let exists: bool = match action.entity_type {
         PanelEntityType::Project => sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id=? AND (? IS NULL OR id=?))")
             .bind(&action.entity_id).bind(scope).bind(scope).fetch_one(pool.as_ref()).await?,
-        PanelEntityType::Task => sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.task_id=? AND t.owner_id=? AND COALESCE(t.reason,'')!='deleted' AND (? IS NULL OR t.project_id=?))")
+        PanelEntityType::Task => sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.task_id=? AND t.owner_id=? AND t.deleted_at IS NULL AND COALESCE(t.reason,'')!='deleted' AND (? IS NULL OR t.project_id=?))")
             .bind(&action.entity_id).bind(owner).bind(scope).bind(scope).fetch_one(pool.as_ref()).await?,
         PanelEntityType::Workflow => sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works w WHERE w.work_id=? AND w.owner_id=? AND w.reason!='deleted' AND (? IS NULL OR EXISTS(SELECT 1 FROM project_workflows pw JOIN projects p ON p.id=pw.project_id WHERE pw.work_id=w.work_id AND pw.project_id=?)))")
             .bind(&action.entity_id).bind(owner).bind(scope).bind(scope).fetch_one(pool.as_ref()).await?,

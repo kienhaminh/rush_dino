@@ -130,6 +130,7 @@ impl Tool for FileEditTool {
 
         let target = validate_path(&raw, std::slice::from_ref(&effective_workspace))
             .map_err(|e| AppError::Validation(format!("invalid path: {e}")))?;
+        file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
 
         let changed = file_edit_ops::edit_file(
             &self.states,

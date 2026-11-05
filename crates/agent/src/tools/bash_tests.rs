@@ -69,31 +69,41 @@ async fn shell_exec_forwards_request_to_broker() {
         PathBuf::from("/tmp/home"),
         None,
     ));
+    let policy = Arc::new(std::sync::atomic::AtomicU8::new(0));
     let tool = super::ShellExecTool::new(
         30,
         broker.clone(),
         PathBuf::from("/tmp/home"),
         library,
-        crate::danger::Guard::new(broker.clone(), None, vec![], PathBuf::from("/tmp"), true),
+        crate::danger::Guard::new_with_reviewer_and_policy(
+            broker.clone(),
+            None,
+            vec![],
+            PathBuf::from("/tmp"),
+            true,
+            None,
+            policy.clone(),
+        ),
         crate::safety::test_safety().await,
     );
 
+    let context = ToolExecutionContext {
+        actor_id: "main".to_owned(),
+        session_id: Some("session-1".to_owned()),
+        conversation_id: Some("conv-1".to_owned()),
+        run_id: Some("run-1".to_owned()),
+        delegation_depth: 0,
+        turn: crate::caller::Turn::Agent,
+        permission_policy: crate::caller::PermissionPolicy::FullAccess,
+        permission_task: None,
+        workspace_override: None,
+        root_run_id: None,
+        root_chat: None,
+        parent_context: None,
+        ws_event_tx: None,
+    };
     let output = super::with_tool_execution_context(
-        ToolExecutionContext {
-            actor_id: "main".to_owned(),
-            session_id: Some("session-1".to_owned()),
-            conversation_id: Some("conv-1".to_owned()),
-            run_id: Some("run-1".to_owned()),
-            delegation_depth: 0,
-            turn: crate::caller::Turn::Agent,
-            permission_policy: crate::caller::PermissionPolicy::default(),
-            permission_task: None,
-            workspace_override: None,
-            root_run_id: None,
-            root_chat: None,
-            parent_context: None,
-            ws_event_tx: None,
-        },
+        context.clone(),
         tool.execute(json!({
             "command": "pwd",
             "cwd": "/tmp/example"
@@ -109,12 +119,37 @@ async fn shell_exec_forwards_request_to_broker() {
         .clone()
         .expect("broker should receive request");
     assert_eq!(request.command, "pwd");
+    assert_eq!(
+        request.permission_policy,
+        crate::caller::PermissionPolicy::Standard
+    );
     assert_eq!(request.timeout_secs, 30);
     assert_eq!(request.host_cwd, Some(PathBuf::from("/tmp/example")));
     assert_eq!(request.session_id.as_deref(), Some("session-1"));
     assert_eq!(request.conversation_id.as_deref(), Some("conv-1"));
     assert_eq!(request.run_id.as_deref(), Some("run-1"));
     assert!(output.contains("cwd: /tmp/host"));
+
+    assert!(super::with_tool_execution_context(
+        context,
+        tool.execute(json!({"command":"cat credentials.toml"}))
+    )
+    .await
+    .is_err());
+    policy.store(2, std::sync::atomic::Ordering::SeqCst);
+    tool.execute(json!({"command":"cat credentials.toml"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        broker
+            .last_request
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .permission_policy,
+        crate::caller::PermissionPolicy::FullAccess
+    );
 }
 
 #[tokio::test]

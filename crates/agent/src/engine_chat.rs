@@ -23,6 +23,7 @@ impl crate::engine::AgentEngine {
                 "the desktop conversation only accepts queued runs".to_owned(),
             ));
         }
+        let _context_guard = self.runtime.context_guard(conversation_id).await;
         let title = session_title_from_id(conversation_id)
             .unwrap_or_else(|| title_from(user_input).to_owned());
         match self.conversation.get_conversation(conversation_id).await {
@@ -41,7 +42,10 @@ impl crate::engine::AgentEngine {
         }
         let mut messages = self
             .conversation
-            .context_messages(conversation_id, &choice.model)
+            .context_messages(
+                conversation_id,
+                &format!("{}/{}", choice.provider.label(), choice.model),
+            )
             .await?;
 
         // 1 rolling breakpoint on the last persisted history message.
@@ -135,6 +139,7 @@ impl crate::engine::AgentEngine {
             .complete_conversation_turn(
                 conversation_id,
                 TurnCompletion {
+                    notification_run: None,
                     opening_ids: &opening_ids,
                     messages: &all_messages,
                     transcript: TranscriptPolicy::Preserve {

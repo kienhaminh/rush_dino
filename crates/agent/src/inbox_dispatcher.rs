@@ -544,6 +544,7 @@ impl InboxDispatcher {
             .complete_turn(
                 &conv_id,
                 TurnCompletion {
+                    notification_run: None,
                     opening_ids: &opening,
                     messages: &all_messages,
                     transcript: TranscriptPolicy::Append,

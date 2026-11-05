@@ -19,7 +19,7 @@ mod markup;
 mod tests;
 
 pub use catalog::component_names;
-pub use eval::{display_string, evaluate, Scope};
+pub use eval::{Scope, display_string, evaluate};
 pub use expr::parse_expression;
 
 pub const UI_VERSION: u32 = 1;

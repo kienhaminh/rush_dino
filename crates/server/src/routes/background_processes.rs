@@ -26,14 +26,20 @@ pub async fn start(
     State(state): State<AppState>,
     agent: crate::routes::RequestCaller,
     Json(request): Json<StartProcess>,
-) -> Result<Json<ProcessView>> {
+) -> Result<Json<Value>> {
     let caller = agent.caller();
-    Ok(Json(
-        state
-            .engine()?
-            .start_background_process(caller.as_ref(), request)
-            .await?,
-    ))
+    let engine = state.engine()?;
+    if let (Some(caller), Some(_)) = (caller.as_ref(), request.operation_id.as_ref()) {
+        return Ok(Json(
+            engine.start_background_operation(caller, request).await?,
+        ));
+    }
+    let view = engine
+        .start_background_process(caller.as_ref(), request)
+        .await?;
+    Ok(Json(serde_json::to_value(view).map_err(|e| {
+        rushdino_common::AppError::Agent(e.to_string())
+    })?))
 }
 
 pub async fn get(

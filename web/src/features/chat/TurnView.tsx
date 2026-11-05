@@ -33,12 +33,14 @@ function formatTime(isoString?: string): string {
 
 export function UserTurn({
   message,
+  authorLabel = "You",
   onCopyToComposer,
   sending,
   error,
   onRetry,
 }: {
   message: ChatMessage;
+  authorLabel?: string;
   onCopyToComposer?: (content: string) => void;
   /** Shown before the server has the message. */
   sending?: boolean;
@@ -55,7 +57,7 @@ export function UserTurn({
         <Bubble variant="tinted" align="end">
           <BubbleContent
             role="article"
-            aria-label={`You: ${message.content}`}
+            aria-label={`${authorLabel}: ${message.content}`}
             className="whitespace-pre-wrap"
           >
             {message.content}
@@ -460,7 +462,7 @@ export function FailureBubble({
       <MessageContent>
         <div
           role="alert"
-          className="flex max-w-full min-w-0 flex-col gap-1 rounded-md border border-border/60 px-2.5 py-1.5 text-sm"
+          className="flex max-w-full min-w-0 flex-col gap-1 text-sm"
         >
           <div className="flex min-w-0 items-center gap-2">
             <AlertCircle

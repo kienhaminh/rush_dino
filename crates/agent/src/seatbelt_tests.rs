@@ -51,3 +51,96 @@ fn package_manager_caches_stay_writable_under_the_fence() {
         );
     }
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn shell_cannot_change_runtime_config_or_its_temporary_file() {
+    if !super::available() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join("config.toml");
+    std::fs::write(&config, "auto_review = false\n").unwrap();
+    std::os::unix::fs::symlink(&config, home.path().join("alias")).unwrap();
+    let fence = super::Fence::for_workspace(home.path(), home.path(), &[]);
+    for script in [
+        "echo x > config.toml",
+        "echo x > alias",
+        "echo x > config.tmp",
+        "rm config.toml",
+    ] {
+        let output = super::run_fenced(script, home.path(), &fence, &[], Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_ne!(output.status, "exit status: 0", "{script}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(config).unwrap(),
+        "auto_review = false\n"
+    );
+    assert!(!home.path().join("config.tmp").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn shell_cannot_move_an_ancestor_of_runtime_home() {
+    if !super::available() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().join("parent");
+    let home = parent.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("config.toml"), "safe").unwrap();
+    let fence = super::Fence::for_workspace(&home, &home, &[]);
+    let normal = super::run_fenced(
+        "printf ok > normal",
+        &home,
+        &fence,
+        &[],
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    assert_eq!(normal.status, "exit status: 0", "{}", normal.stderr);
+    let script = format!(
+        "mv '{}' '{}'",
+        parent.display(),
+        root.path().join("moved").display()
+    );
+    let output = super::run_fenced(&script, &home, &fence, &[], Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_ne!(output.status, "exit status: 0");
+    assert_eq!(
+        std::fs::read_to_string(home.join("config.toml")).unwrap(),
+        "safe"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shell_launch_refuses_hard_linked_runtime_config() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let config = home.join("config.toml");
+    std::fs::write(&config, "safe").unwrap();
+    std::fs::hard_link(&config, root.path().join("alias")).unwrap();
+    let fence = super::Fence::for_workspace(&home, &home, &[]);
+    let result = super::run_fenced("true", &home, &fence, &[], Duration::from_secs(5)).await;
+    assert!(
+        result.is_err(),
+        "a hard-linked config must refuse shell launch"
+    );
+    assert!(
+        super::fenced_command(std::path::Path::new("/bin/sh"), &fence)
+            .arg("-c")
+            .arg("true")
+            .output()
+            .await
+            .is_err(),
+        "background launch must also be refused"
+    );
+    assert_eq!(std::fs::read_to_string(config).unwrap(), "safe");
+}

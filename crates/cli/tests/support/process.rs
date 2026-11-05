@@ -5,12 +5,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use rushdino_common::AppConfig;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{write_home, Http};
+use super::{Http, write_home};
 
 pub const OUTPUT_MAX: u64 = 256 * 1024;
 pub const TERMINAL: [&str; 5] = ["succeeded", "failed", "expired", "cancelled", "unknown"];

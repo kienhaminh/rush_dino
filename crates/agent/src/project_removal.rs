@@ -13,7 +13,7 @@ pub struct RemovedProject {
 /// cascade) once no work is active in it.
 pub async fn remove_project(pool: &SqlitePool, id: &str) -> Result<RemovedProject> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let active: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runtime_run_projects p JOIN runtime_runs r ON r.id=p.run_id WHERE p.project_id=? AND r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT 1 FROM work_project_context p JOIN works w ON w.work_id=p.work_id WHERE p.project_id=? AND w.state NOT IN ('completed','failed','cancelled') UNION ALL SELECT 1 FROM tasks WHERE project_id=? AND state NOT IN ('completed','cancelled'))")
+    let active: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runtime_run_projects p JOIN runtime_runs r ON r.id=p.run_id WHERE p.project_id=? AND r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT 1 FROM work_project_context p JOIN works w ON w.work_id=p.work_id WHERE p.project_id=? AND w.state NOT IN ('completed','failed','cancelled') UNION ALL SELECT 1 FROM tasks WHERE project_id=? AND deleted_at IS NULL AND state NOT IN ('completed','cancelled'))")
         .bind(id).bind(id).bind(id).fetch_one(&mut *tx).await?;
     if active {
         return Err(AppError::Conflict(

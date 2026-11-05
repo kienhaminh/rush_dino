@@ -324,6 +324,8 @@ pub async fn patch_thinking_level(
         .thinking_level_override
         .write()
         .unwrap_or_else(|e| e.into_inner()) = Some(body.level.clone());
+    let _config_guard = state.runtime.config_write_lock.lock().await;
+    let _config_file_guard = state.runtime.lock_config_file().await?;
     if let Ok(mut config) = rushdino_common::AppConfig::load_from_path(&state.config_path) {
         config.agent.thinking_level = Some(body.level.as_str().to_owned());
         let _ = config.save_to_path(&state.config_path);

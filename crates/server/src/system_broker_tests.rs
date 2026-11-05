@@ -34,6 +34,8 @@ async fn broker(home: &Path) -> (LocalSystemBroker, Arc<CallerTokens>) {
         crate::input_request_gate::InputRequestGate::new(),
         runtime,
         safety,
+        "127.0.0.1".to_owned(),
+        45678,
     );
     (broker, tokens)
 }
@@ -46,6 +48,7 @@ fn request(
 ) -> ShellExecRequest {
     ShellExecRequest {
         workspace_only: false,
+        permission_policy: PermissionPolicy::Standard,
         command: command.to_owned(),
         workspace: home.to_path_buf(),
         runtime_home: home.join("runtime"),
@@ -199,10 +202,9 @@ async fn full_access_shell_can_read_runtime_state_that_standard_shell_cannot() {
         permission_policy: PermissionPolicy::FullAccess,
         ..bronto()
     };
-    let output = broker
-        .execute_shell(request(home.path(), &command, Some(full), 10))
-        .await
-        .unwrap();
+    let mut req = request(home.path(), &command, Some(full), 10);
+    req.permission_policy = PermissionPolicy::FullAccess;
+    let output = broker.execute_shell(req).await.unwrap();
     assert!(output.stdout.contains("sandbox-policy-test"), "{output:?}");
     assert_eq!(output.exit_status, "exit status: 0");
 }
@@ -227,6 +229,7 @@ async fn delegated_shell_cannot_write_outside_its_worktree_in_either_policy() {
             10,
         );
         req.workspace = workspace.clone();
+        req.permission_policy = policy;
         req.workspace_only = true;
         let result = broker.execute_shell(req).await;
         if rushdino_agent::seatbelt::shell_fence().is_some() {
@@ -258,4 +261,26 @@ async fn caller_token_is_issued_only_when_the_approved_launch_is_activated() {
         .any(|(name, value)| name == CALLER_TOKEN_ENV && value == token));
     drop(launch);
     assert!(tokens.is_empty());
+}
+
+#[tokio::test]
+async fn caller_shell_uses_its_server_endpoint_instead_of_inherited_values() {
+    let home = tempfile::tempdir().unwrap();
+    let (broker, _) = broker(home.path()).await;
+    let req = request(home.path(), "true", Some(bronto()), 10);
+    let prepared = broker.prepare_shell(&req).await.unwrap();
+    let launch = broker.activate_shell(&req, prepared).await.unwrap();
+    let output = std::process::Command::new("sh")
+        .args(["-c", "printf '%s:%s' \"$RUSHDINO_HOST\" \"$RUSHDINO_PORT\""])
+        .env("RUSHDINO_HOST", "stale-host")
+        .env("RUSHDINO_PORT", "1")
+        .envs(launch.env.iter().cloned())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "127.0.0.1:45678");
+    let req = request(home.path(), "true", None, 10);
+    let prepared = broker.prepare_shell(&req).await.unwrap();
+    let tokenless = broker.activate_shell(&req, prepared).await.unwrap();
+    assert!(tokenless.env.is_empty());
 }

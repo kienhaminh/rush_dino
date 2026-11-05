@@ -18,11 +18,10 @@ use std::{path::PathBuf, time::Duration};
 use tempfile::TempDir;
 
 const SECRET: &str = "script-workflows-test-secret";
-const FIXED_CRITERION: &str = "The fixed script chain produces verified output.";
+pub(super) const FIXED_CRITERION: &str = "The fixed script chain produces verified output.";
 const AGENT_CRITERION: &str = "The agent session writes verified workspace evidence.";
 const AGENT_PROOF: &str = "workflow-agent-proof";
 const AGENT_PROOF_FILE: &str = "agent-proof.txt";
-const ADAPTIVE_PROCESS_CRITERION: &str = "The adaptive workflow checks all admitted batches.";
 const ADAPTIVE_TASK_CRITERION: &str = "The requested deliverable is supported by both batches.";
 const ADAPTIVE_FIRST_CRITERION: &str = "The first batch records discovery evidence.";
 const ADAPTIVE_SECOND_CRITERION: &str = "The second batch records follow-up evidence.";
@@ -76,6 +75,26 @@ impl Harness {
 
     /// The script planner (PM) answers its requests with `replies` in turn, cycling.
     async fn start_with_planner_replies(replies: Vec<String>) -> Self {
+        Self::start_with_planner(move |call| replies[call % replies.len()].clone()).await
+    }
+
+    /// The script planner answers its first request with `plan` and every later
+    /// one with an unusable reply, so only that plan's batch and its
+    /// continuations run.
+    async fn start_with_planner_plan(plan: String) -> Self {
+        Self::start_with_planner(move |call| {
+            if call == 0 {
+                plan.clone()
+            } else {
+                "not a plan".to_owned()
+            }
+        })
+        .await
+    }
+
+    /// The script planner answers its `call`-th request with `reply(call)`.
+    async fn start_with_planner(reply: impl Fn(usize) -> String + Send + Sync + 'static) -> Self {
+        let reply = std::sync::Arc::new(reply);
         let planned = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = planned.clone();
         let planner = OwnedServer::start(crate::support::responses_mock::routes(
@@ -85,7 +104,7 @@ impl Harness {
                 if planner_user_text(&body).starts_with("You are Dino, the user's assistant.") {
                     return std::future::ready(planner_sse("The workflow did not finish."));
                 }
-                let reply = replies[seen.len() % replies.len()].clone();
+                let reply = reply(seen.len());
                 seen.push(body);
                 std::future::ready(planner_sse(&reply))
             }),
@@ -260,7 +279,7 @@ fn node_validator(node_id: &str, criterion: &str, condition: &str, evidence: &st
     })
 }
 
-fn fixed_graph(seed_value: &str) -> Value {
+pub(super) fn fixed_graph(seed_value: &str) -> Value {
     let seed_schema = closed_object(
         json!({
             "token": {"type": "string"},
@@ -373,7 +392,7 @@ fn agent_graph() -> Value {
     })
 }
 
-fn process_body(expected_version: u64, graph: Value, criterion: &str) -> Value {
+pub(super) fn process_body(expected_version: u64, graph: Value, criterion: &str) -> Value {
     json!({
         "expectedVersion": expected_version,
         "name": "Fixed script chain",
@@ -390,8 +409,7 @@ fn process_body(expected_version: u64, graph: Value, criterion: &str) -> Value {
 
 fn adaptive_final_validator(should_pass: bool) -> Value {
     let source = format!(
-        "const outputs = input.inputs.outputs; const prior = outputs.batch0_discovery || outputs.discovery || ''; const followup = outputs.followup || ''; const criteriaPresent = input.criteria.includes({process_criterion}) && input.criteria.includes({task_criterion}); const priorPresent = typeof prior === 'string' && prior.includes({marker}); const followupPresent = typeof followup === 'string' && followup.includes({followup_marker}); const ready = criteriaPresent && priorPresent && followupPresent; const passed = ready && {should_pass}; const summary = !ready ? 'The validator did not receive all criteria and batch outputs.' : (passed ? 'All batch outputs support the Task criteria.' : 'All batch outputs were present, but the final validator rejected them.'); const evidence = []; if (priorPresent) evidence.push({{nodeId: outputs.batch0_discovery ? 'batch0_discovery' : 'discovery', quote: {marker}}}); if (followupPresent) evidence.push({{nodeId: 'followup', quote: {followup_marker}}}); return {{passed, summary, criteria: input.criteria.map(criterion => ({{criterion, passed, evidence}}))}};",
-        process_criterion = serde_json::to_string(ADAPTIVE_PROCESS_CRITERION).unwrap(),
+        "const outputs = input.inputs.outputs; const prior = outputs.batch0_discovery || outputs.discovery || ''; const followup = outputs.followup || ''; const criteriaPresent = input.criteria.includes({task_criterion}); const priorPresent = typeof prior === 'string' && prior.includes({marker}); const followupPresent = typeof followup === 'string' && followup.includes({followup_marker}); const ready = criteriaPresent && priorPresent && followupPresent; const passed = ready && {should_pass}; const summary = !ready ? 'The validator did not receive all criteria and batch outputs.' : (passed ? 'All batch outputs support the Task criteria.' : 'All batch outputs were present, but the final validator rejected them.'); const evidence = []; if (priorPresent) evidence.push({{nodeId: outputs.batch0_discovery ? 'batch0_discovery' : 'discovery', quote: {marker}}}); if (followupPresent) evidence.push({{nodeId: 'followup', quote: {followup_marker}}}); return {{passed, summary, criteria: input.criteria.map(criterion => ({{criterion, passed, evidence}}))}};",
         task_criterion = serde_json::to_string(ADAPTIVE_TASK_CRITERION).unwrap(),
         marker = serde_json::to_string(ADAPTIVE_MARKER).unwrap(),
         followup_marker = serde_json::to_string(&format!("{ADAPTIVE_MARKER}:followup")).unwrap(),
@@ -399,7 +417,7 @@ fn adaptive_final_validator(should_pass: bool) -> Value {
     );
     json!({
         "source": source,
-        "criteria": [ADAPTIVE_PROCESS_CRITERION]
+        "criteria": [ADAPTIVE_TASK_CRITERION]
     })
 }
 
@@ -527,19 +545,12 @@ fn adaptive_initial_graph(with_process_child: bool) -> Value {
     })
 }
 
-fn adaptive_process_body(graph: Value, validator: Value) -> Value {
-    json!({
-        "expectedVersion": 0,
-        "name": "Adaptive evidence follow-up",
-        "purpose": "Use verified discovery output to add the next script batch.",
-        "instructions": "Keep the Task criteria and validate the completed batches together.",
-        "completionCriteria": [ADAPTIVE_PROCESS_CRITERION],
-        "enabled": true,
-        "maxNodes": 2,
-        "mode": "adaptive",
-        "graph": graph,
-        "validator": validator
-    })
+/// The PM's reply that starts a Task-local adaptive phase with `graph`,
+/// checked at the end by `validator`.
+fn adaptive_plan(mut graph: Value, validator: Value) -> String {
+    graph["criteria"] = validator["criteria"].clone();
+    graph["validator"] = validator;
+    json!({"processId": null, "graph": graph, "reason": "Discover, then follow up."}).to_string()
 }
 
 async fn create_task(api: &Signed, project_id: &str, process_id: &str, key: &str) -> Value {
@@ -576,23 +587,17 @@ async fn create_agent_task(api: &Signed, project_id: &str, process_id: &str, key
     .await
 }
 
-async fn create_adaptive_task(
-    api: &Signed,
-    project_id: &str,
-    process_id: &str,
-    key: &str,
-) -> Value {
+async fn create_adaptive_task(api: &Signed, project_id: &str, key: &str) -> Value {
     api.post(
         "/api/tasks",
         json!({
             "commandId": format!("{key}-create"),
             "expectedVersion": 0,
             "title": "Continue adaptive script workflow from evidence",
-            "request": "Run the adaptive process and assess its result against the Task criterion.",
+            "request": "Discover evidence, follow up on it and assess the result against the Task criterion.",
             "criteria": [ADAPTIVE_TASK_CRITERION],
             "projectId": project_id,
-            "workflowSelection": "adaptive",
-            "preferredProcessId": process_id
+            "workflowSelection": "adaptive"
         }),
     )
     .await
@@ -965,7 +970,36 @@ async fn approved_fixed_process_runs_its_pinned_script_chain_without_a_provider(
     assert_eq!(approved["reviewState"], "approved", "{approved}");
     evidence.record("fixed_process_approved", approved.clone());
 
-    let task = create_task(&h.api, &project_id, &process_id, "fixed-v1").await;
+    // An authenticated Telegram Main starts this Task; completion must return to that chat.
+    let pool = h.state.pool();
+    sqlx::query("INSERT INTO conversations(id,title,source,created_at,updated_at) VALUES('telegram-task-origin','Telegram','telegram','now','now')").execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO telegram_chat_bindings(bot_id,chat_id,user_id,conversation_id,created_at) VALUES(123,456,456,'telegram-task-origin','now')").execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,session_id,conversation_id,title,provider,model,created_at,updated_at) VALUES('telegram-task-run','assistant','running','telegram:123:1','telegram-task-origin','Task origin','openai','gpt-6.1-terra','now','now')").execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO telegram_updates(bot_id,update_id,chat_id,user_id,conversation_id,state,run_id,chat_type,created_at,updated_at) VALUES(123,1,456,456,'telegram-task-origin','running','telegram-task-run','private','now','now')").execute(pool.as_ref()).await.unwrap();
+    let token = support::caller_token(
+        &h.state,
+        rushdino_agent::caller::Caller {
+            actor: "main".into(),
+            turn: rushdino_agent::caller::Turn::Main,
+            run: Some("telegram-task-run".into()),
+            conversation: Some("telegram-task-origin".into()),
+            session: Some("telegram:123:1".into()),
+            ..Default::default()
+        },
+    );
+    let response = reqwest::Client::new().post(format!("{}/api/tasks",h.api.base))
+        .header(rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER,token.secret())
+        .json(&json!({"commandId":"fixed-v1-create","expectedVersion":0,"title":"Run approved fixed script chain",
+            "request":"Run the fixed process and preserve the exact validated output.","criteria":[FIXED_CRITERION],
+            "projectId":project_id,"workflowSelection":"pinned","preferredProcessId":process_id}))
+        .send().await.unwrap();
+    let status = response.status();
+    let task: Value = response.json().await.unwrap();
+    assert!(status.is_success(), "{task}");
+    sqlx::query("UPDATE runtime_runs SET state='completed' WHERE id='telegram-task-run'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
     let task_id = task["id"].as_str().expect("Task ID").to_owned();
     let (start_status, started) = h
         .api
@@ -1023,6 +1057,7 @@ async fn approved_fixed_process_runs_its_pinned_script_chain_without_a_provider(
     assert_eq!(phase["process"]["id"], process_id);
     assert_eq!(phase["process"]["version"], 1, "{phase}");
     assert_eq!(phase["process"]["reviewState"], "approved", "{phase}");
+    assert_eq!(terminal["currentProcessId"], process_id, "{terminal}");
 
     let workflow_id = phase["workflowId"].as_str().expect("Workflow ID");
     let workflow = h.api.get(&format!("/api/workflows/{workflow_id}")).await;
@@ -1033,6 +1068,21 @@ async fn approved_fixed_process_runs_its_pinned_script_chain_without_a_provider(
     evidence.snapshot(h.state.pool().as_ref()).await;
     assert_eq!(terminal["state"], "completed", "{terminal}");
     assert_eq!(workflow["state"], "completed", "{workflow}");
+    let origin: String = sqlx::query_scalar("SELECT conversation_id FROM works WHERE work_id=?")
+        .bind(workflow_id)
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(origin, "telegram-task-origin");
+    let outcomes:Vec<(String,String)>=sqlx::query_as("SELECT n.conversation_id,n.text FROM user_notifications n JOIN messages m ON m.id=n.message_id WHERE m.id=?")
+        .bind(format!("task-result-{task_id}")).fetch_all(pool.as_ref()).await.unwrap();
+    assert_eq!(outcomes.len(), 1, "{outcomes:?}");
+    assert_eq!(outcomes[0].0, "telegram-task-origin");
+    assert!(outcomes[0].1.contains("completed"), "{outcomes:?}");
+    let child_notifications:i64=sqlx::query_scalar("SELECT count(*) FROM user_notifications n JOIN workflow_result_messages w ON w.message_id=n.message_id WHERE w.work_id=?")
+        .bind(workflow_id).fetch_one(pool.as_ref()).await.unwrap();
+    assert_eq!(child_notifications, 0);
+
     assert_eq!(workflow["graph"]["schemaVersion"], 4, "{workflow}");
     assert_eq!(
         workflow["graph"]["nodes"][0]["script"]["source"], graph_v1["nodes"][0]["script"]["source"],
@@ -1124,7 +1174,9 @@ async fn workflow_script_rejects_invalid_agent_model_tier() {
     let mut h = Harness::start_with_agent(proof_agent).await;
     let project_id = h.project("Invalid agent tier project").await;
     let mut graph = agent_graph();
-    graph["nodes"][0]["script"]["source"] = json!("const result = await rd.call('agent.run', {prompt: 'must not run', workspaceId: rd.context.workflow.workspaceId, modelTier: 'invalid'}); return result;");
+    graph["nodes"][0]["script"]["source"] = json!(
+        "const result = await rd.call('agent.run', {prompt: 'must not run', workspaceId: rd.context.workflow.workspaceId, modelTier: 'invalid'}); return result;"
+    );
     let (status, process) = h
         .api
         .call(
@@ -1327,31 +1379,7 @@ async fn run_adaptive_case(
     should_pass: bool,
     evidence: &mut Evidence,
 ) -> (Value, Value, Value, Value) {
-    let graph = adaptive_initial_graph(false);
-    let validator = adaptive_final_validator(should_pass);
-    let (create_status, process) = h
-        .api
-        .call(
-            Method::POST,
-            "/api/processes",
-            Some(adaptive_process_body(graph, validator)),
-        )
-        .await;
-    assert_eq!(create_status, StatusCode::OK, "{process}");
-    assert_eq!(process["reviewState"], "draft", "{process}");
-    let process_id = process["id"].as_str().expect("adaptive process id");
-    let (approval_status, approved) = h
-        .api
-        .call(
-            Method::POST,
-            &format!("/api/processes/{process_id}/approve"),
-            Some(json!({"expectedVersion":1})),
-        )
-        .await;
-    assert_eq!(approval_status, StatusCode::OK, "{approved}");
-    assert_eq!(approved["mode"], "adaptive", "{approved}");
-
-    let task = create_adaptive_task(&h.api, project_id, process_id, key).await;
+    let task = create_adaptive_task(&h.api, project_id, key).await;
     let task_id = task["id"].as_str().expect("adaptive Task ID");
     let (start_status, started) = h
         .api
@@ -1377,6 +1405,10 @@ async fn run_adaptive_case(
         .as_array()
         .and_then(|phases| phases.first())
         .expect("adaptive phase");
+    assert!(
+        terminal["currentProcessId"].is_null(),
+        "Task-local adaptive work names no saved Workflow: {terminal}"
+    );
     let batches = phase["batches"]
         .as_array()
         .unwrap_or_else(|| panic!("phase has no batch history: {phase}"));
@@ -1531,58 +1563,40 @@ async fn run_adaptive_case(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn adaptive_continuation_keeps_one_phase_and_task_completion_requires_final_evidence() {
-    let mut h = Harness::start().await;
     let mut evidence = Evidence::new(
         "script_workflows_adaptive",
         "script_workflows::adaptive_continuation_keeps_one_phase_and_task_completion_requires_final_evidence",
     );
-    let project_id = h.project("Adaptive script Workflow project").await;
-
-    let (passed_task, _, _, passed_report) =
-        run_adaptive_case(&h, &project_id, "adaptive-pass", true, &mut evidence).await;
-    assert_eq!(passed_task["state"], "completed", "{passed_task}");
-    assert_eq!(passed_report["passed"], true, "{passed_report}");
-
-    let (rejected_task, _, _, rejected_report) =
-        run_adaptive_case(&h, &project_id, "adaptive-reject", false, &mut evidence).await;
-    assert_ne!(rejected_task["state"], "completed", "{rejected_task}");
-    assert_eq!(rejected_report["passed"], false, "{rejected_report}");
-
-    evidence.snapshot(h.state.pool().as_ref()).await;
-    h.stop().await;
+    for (key, should_pass) in [("adaptive-pass", true), ("adaptive-reject", false)] {
+        let mut h = Harness::start_with_planner_plan(adaptive_plan(
+            adaptive_initial_graph(false),
+            adaptive_final_validator(should_pass),
+        ))
+        .await;
+        let project_id = h.project("Adaptive script Workflow project").await;
+        let (task, _, _, report) =
+            run_adaptive_case(&h, &project_id, key, should_pass, &mut evidence).await;
+        assert_eq!(task["state"] == "completed", should_pass, "{task}");
+        assert_eq!(report["passed"], should_pass, "{report}");
+        evidence.snapshot(h.state.pool().as_ref()).await;
+        h.stop().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancelling_adaptive_second_batch_waits_for_script_and_child_settlement() {
-    let mut h = Harness::start().await;
+    let mut h = Harness::start_with_planner_plan(adaptive_plan(
+        adaptive_initial_graph(true),
+        adaptive_final_validator(true),
+    ))
+    .await;
     let mut evidence = Evidence::new(
         "script_workflows_cancel",
         "script_workflows::cancelling_adaptive_second_batch_waits_for_script_and_child_settlement",
     );
     let project_id = h.project("Adaptive cancellation project").await;
-    let graph = adaptive_initial_graph(true);
-    let validator = adaptive_final_validator(true);
-    let (create_status, process) = h
-        .api
-        .call(
-            Method::POST,
-            "/api/processes",
-            Some(adaptive_process_body(graph, validator)),
-        )
-        .await;
-    assert_eq!(create_status, StatusCode::OK, "{process}");
-    let process_id = process["id"].as_str().expect("adaptive process id");
-    let (approval_status, approved) = h
-        .api
-        .call(
-            Method::POST,
-            &format!("/api/processes/{process_id}/approve"),
-            Some(json!({"expectedVersion":1})),
-        )
-        .await;
-    assert_eq!(approval_status, StatusCode::OK, "{approved}");
 
-    let task = create_adaptive_task(&h.api, &project_id, process_id, "adaptive-cancel").await;
+    let task = create_adaptive_task(&h.api, &project_id, "adaptive-cancel").await;
     let task_id = task["id"].as_str().expect("adaptive Task ID").to_owned();
     let (start_status, started) = h
         .api
@@ -1737,35 +1751,17 @@ async fn cancelling_adaptive_second_batch_waits_for_script_and_child_settlement(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn script_batch_overrunning_its_node_timeout_needs_attention() {
-    let mut h = Harness::start().await;
+    let mut h = Harness::start_with_planner_plan(adaptive_plan(
+        adaptive_initial_graph(true),
+        adaptive_final_validator(true),
+    ))
+    .await;
     let mut evidence = Evidence::new(
         "script_workflows_overrun",
         "script_workflows::script_batch_overrunning_its_node_timeout_needs_attention",
     );
     let project_id = h.project("Adaptive overrun project").await;
-    let (create_status, process) = h
-        .api
-        .call(
-            Method::POST,
-            "/api/processes",
-            Some(adaptive_process_body(
-                adaptive_initial_graph(true),
-                adaptive_final_validator(true),
-            )),
-        )
-        .await;
-    assert_eq!(create_status, StatusCode::OK, "{process}");
-    let process_id = process["id"].as_str().expect("adaptive process id");
-    let (approval_status, approved) = h
-        .api
-        .call(
-            Method::POST,
-            &format!("/api/processes/{process_id}/approve"),
-            Some(json!({"expectedVersion":1})),
-        )
-        .await;
-    assert_eq!(approval_status, StatusCode::OK, "{approved}");
-    let task = create_adaptive_task(&h.api, &project_id, process_id, "adaptive-overrun").await;
+    let task = create_adaptive_task(&h.api, &project_id, "adaptive-overrun").await;
     let task_id = task["id"].as_str().expect("adaptive Task ID").to_owned();
     start_task(&h.api, &task_id, "adaptive-overrun-start").await;
 
@@ -1841,43 +1837,21 @@ fn failing_graph() -> Value {
     })
 }
 
-/// Runs an adaptive Task whose approved first batch is `failing_graph`, to its end.
+/// Runs an adaptive Task, planned by the harness's planner, to its end.
 async fn run_failing_task(h: &Harness, key: &str) -> Value {
     let project_id = h.project("Failing batches project").await;
-    let (create_status, process) = h
-        .api
-        .call(
-            Method::POST,
-            "/api/processes",
-            Some(adaptive_process_body(
-                failing_graph(),
-                adaptive_final_validator(true),
-            )),
-        )
-        .await;
-    assert_eq!(create_status, StatusCode::OK, "{process}");
-    let process_id = process["id"].as_str().expect("process ID").to_owned();
-    let (approval_status, approved) = h
-        .api
-        .call(
-            Method::POST,
-            &format!("/api/processes/{process_id}/approve"),
-            Some(json!({"expectedVersion":1})),
-        )
-        .await;
-    assert_eq!(approval_status, StatusCode::OK, "{approved}");
-    let task = create_adaptive_task(&h.api, &project_id, &process_id, key).await;
+    let task = create_adaptive_task(&h.api, &project_id, key).await;
     let task_id = task["id"].as_str().expect("Task ID").to_owned();
     start_task(&h.api, &task_id, key).await;
     wait_for_task_terminal(&h.api, &task_id).await
 }
 
 /// `failing_graph` with a script that reads the validator's `inputs`, which
-/// the script worker does not bind, planned under `process_id`.
-fn unbound_plan(process_id: Option<&str>) -> String {
+/// the script worker does not bind.
+fn unbound_plan() -> String {
     let mut graph = failing_graph();
     graph["nodes"][0]["script"]["source"] = json!("return {checked: inputs.outputs.file};");
-    json!({"processId": process_id, "graph": graph, "reason": "Inspect again."}).to_string()
+    json!({"processId": null, "graph": graph, "reason": "Inspect again."}).to_string()
 }
 
 /// The user messages of one planner request, joined.
@@ -1896,15 +1870,14 @@ fn planner_user_text(request: &Value) -> String {
 async fn a_plan_whose_script_would_fail_gets_one_repair_naming_the_problem() {
     let good =
         json!({"processId": null, "graph": failing_graph(), "reason": "Retry the inspection."});
-    let mut h =
-        Harness::start_with_planner_replies(vec![unbound_plan(None), good.to_string()]).await;
+    let mut h = Harness::start_with_planner_replies(vec![unbound_plan(), good.to_string()]).await;
     let terminal = run_failing_task(&h, "lint-repair").await;
     let task_id = terminal["id"].as_str().expect("Task ID").to_owned();
     assert_eq!(terminal["state"], "needs_attention", "{terminal}");
-    // Each planned batch took a plan and its repair; only repaired plans ran.
-    assert_eq!(script_planning_counts(&h, &task_id).await, (2, 3));
+    // Each batch took a plan and its repair; only repaired plans ran.
+    assert_eq!(script_planning_counts(&h, &task_id).await, (3, 3));
     let planned = h.planned.lock().unwrap().clone();
-    assert_eq!(planned.len(), 4, "two plans, each repaired once");
+    assert_eq!(planned.len(), 6, "three plans, each repaired once");
     let repair = planner_user_text(&planned[1]);
     assert!(
         repair.contains("node inspect script: line 1: `inputs` is not defined"),
@@ -1917,15 +1890,14 @@ async fn a_plan_whose_script_would_fail_gets_one_repair_naming_the_problem() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_plan_still_failing_its_script_check_after_repair_is_not_run() {
-    // The adaptive process the Task runs under still takes the reply's graph.
-    let mut h = Harness::start_with_planner_replies(vec![unbound_plan(Some("adaptive"))]).await;
+    let mut h = Harness::start_with_planner_replies(vec![unbound_plan()]).await;
     let terminal = run_failing_task(&h, "lint-unrepaired").await;
     let task_id = terminal["id"].as_str().expect("Task ID").to_owned();
     assert_eq!(terminal["state"], "needs_attention", "{terminal}");
     assert_eq!(
         script_planning_counts(&h, &task_id).await,
-        (1, 1),
-        "only the approved first batch ran"
+        (1, 0),
+        "the unrepaired plan admitted no batch"
     );
     assert_eq!(
         h.planned.lock().unwrap().len(),
@@ -1981,7 +1953,7 @@ async fn consecutive_failed_batches_stop_the_phase_with_the_script_error() {
         terminal["phases"][0]["state"], "needs_attention",
         "{terminal}"
     );
-    assert_eq!(counts, (2, 3), "three failed batches, two of them planned");
+    assert_eq!(counts, (3, 3), "three planned batches failed");
     // The planner is offered RushDino's own agent, not a list of external coding agents.
     let first = h
         .planned
@@ -2022,7 +1994,7 @@ async fn consecutive_failed_batches_stop_the_phase_with_the_script_error() {
     assert_eq!(resumed["state"], "needs_attention", "{resumed}");
     assert_eq!(
         script_planning_counts(&h, &task_id).await,
-        (5, 6),
+        (6, 6),
         "the resume planned three more batches"
     );
     h.stop().await;
@@ -2247,12 +2219,10 @@ async fn pinned_script_task_without_process_backend_is_refused_before_admission(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn adaptive_batch_with_an_unadmitted_script_is_not_replanned() {
-    let mut h = Harness::start().await;
     let mut evidence = Evidence::new(
         "script_workflows_admission_failure",
         "script_workflows::adaptive_batch_with_an_unadmitted_script_is_not_replanned",
     );
-    let project_id = h.project("Admission failure project").await;
     let mut graph = adaptive_initial_graph(false);
     let blocked_schema = closed_object(json!({"result": {"type": "string"}}), &["result"]);
     // The task-token prefix is refused before the script binding is persisted.
@@ -2271,26 +2241,11 @@ async fn adaptive_batch_with_an_unadmitted_script_is_not_replanned() {
         "outputSchema": blocked_schema
     }));
     graph["edges"] = json!([{"from": "discovery", "to": "blocked", "mappings": []}]);
-    let (create_status, process) = h
-        .api
-        .call(
-            Method::POST,
-            "/api/processes",
-            Some(adaptive_process_body(graph, adaptive_final_validator(true))),
-        )
-        .await;
-    assert_eq!(create_status, StatusCode::OK, "{process}");
-    let process_id = process["id"].as_str().expect("process ID").to_owned();
-    let (approval_status, approved) = h
-        .api
-        .call(
-            Method::POST,
-            &format!("/api/processes/{process_id}/approve"),
-            Some(json!({"expectedVersion":1})),
-        )
-        .await;
-    assert_eq!(approval_status, StatusCode::OK, "{approved}");
-    let task = create_adaptive_task(&h.api, &project_id, &process_id, "admission-failure").await;
+    let mut h =
+        Harness::start_with_planner_plan(adaptive_plan(graph, adaptive_final_validator(true)))
+            .await;
+    let project_id = h.project("Admission failure project").await;
+    let task = create_adaptive_task(&h.api, &project_id, "admission-failure").await;
     let task_id = task["id"].as_str().expect("Task ID").to_owned();
     start_task(&h.api, &task_id, "admission-failure").await;
     let terminal = wait_for_task_terminal(&h.api, &task_id).await;
@@ -2316,8 +2271,8 @@ async fn adaptive_batch_with_an_unadmitted_script_is_not_replanned() {
     assert_eq!(terminal["state"], "needs_attention", "{terminal}");
     assert_eq!(
         counts,
-        (0, 1),
-        "a refused admission must not plan or admit another batch"
+        (1, 1),
+        "a refused admission must not plan or admit another batch after the first"
     );
     h.stop().await;
 }

@@ -195,6 +195,47 @@ test("invalid server events end the session without injecting a transcript", asy
   await unmount();
 });
 
+test("shows the service error and releases the microphone for retry", async () => {
+  const unmount = await mount();
+  await act(async () => current.start());
+  await act(async () => Socket.last.open());
+  await act(async () =>
+    Socket.last.message({
+      type: "error",
+      message:
+        "Dictation is already in use. Stop the other recording and try again.",
+    }),
+  );
+  expect(current.error).toBe(
+    "Dictation is already in use. Stop the other recording and try again.",
+  );
+  expect(current.phase).toBe("idle");
+  expect(captured.track.stopped).toBe(true);
+  await act(async () => current.start());
+  expect(current.phase).toBe("connecting");
+  expect(current.error).toBeNull();
+  await unmount();
+});
+
+test("reports a silent recording without changing the draft and allows retry", async () => {
+  const unmount = await mount();
+  await act(async () => current.start());
+  await act(async () => Socket.last.open());
+  await act(async () =>
+    Socket.last.message({ type: "transcript", text: "  ", is_final: false }),
+  );
+  await act(async () => current.stop());
+  await act(async () => Socket.last.message({ type: "finished" }));
+  expect(current.phase).toBe("idle");
+  expect(current.error).toContain("No speech");
+  expect(transcripts).toEqual([]);
+  expect(captured.track.stopped).toBe(true);
+  await act(async () => current.start());
+  expect(current.phase).toBe("connecting");
+  expect(current.error).toBeNull();
+  await unmount();
+});
+
 test("the session deadline flushes and receives the final transcript before closing", async () => {
   const unmount = await mount();
   const realSetTimeout = globalThis.setTimeout;

@@ -712,7 +712,7 @@ pub(crate) fn record_change(path: &Path) {
 const REMINDER_CHECKS: usize = 5;
 
 /// The turn's verification reminders: each project root is named at most once per turn.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct VerifyReminders {
     /// Folders of changed files already looked at, so a later edit there detects nothing.
     seen: HashSet<PathBuf>,

@@ -426,11 +426,12 @@ impl Eval {
         match (turn.end, request) {
             ("input_request", Some(request)) => {
                 let decision = if yes {
-                    json!({"status": "submitted", "values": approve(&request["payload"]["spec"])})
+                    json!({"status": "submitted", "values": approve(&request["payload"]["spec"]), "displayedCommand": request["payload"]["approval"]["command"]})
                 } else {
                     json!({"status": "cancelled"})
                 };
-                self.server
+                let (status, response) = self
+                    .server
                     .api
                     .call(
                         reqwest::Method::POST,
@@ -441,6 +442,10 @@ impl Eval {
                         Some(decision),
                     )
                     .await;
+                assert!(
+                    status.is_success(),
+                    "operator response failed: {status}: {response}"
+                );
                 self.listen(&mut turn).await;
                 turn
             }

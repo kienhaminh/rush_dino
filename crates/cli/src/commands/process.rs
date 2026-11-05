@@ -104,12 +104,13 @@ pub async fn run(args: ProcessArgs) -> Result<()> {
                 None => std::env::current_dir()?,
             };
             let body = json!({
+                "operationId": uuid::Uuid::new_v4().to_string(),
                 "command": rushdino_agent::background_processes::command_from_words(&command),
                 "cwd": dir,
                 "name": name,
                 "maxLifetimeSecs": max_lifetime,
             });
-            let started = client.post(ROUTE, body).await?;
+            let started = client.post_retry_transport(ROUTE, body).await?;
             if json {
                 return print_json(&started);
             }

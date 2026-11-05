@@ -12,9 +12,9 @@
 use std::time::Duration;
 
 use rushdino_agent::caller::{Caller, Turn};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::support::{cli_env, free_port, start_server, write_home, Cli, Http};
+use crate::support::{Cli, Http, cli_env, free_port, start_server, write_home};
 
 const SECRET: &str = "session-cli-secret";
 

@@ -27,7 +27,10 @@ pub async fn run(args: InitArgs) -> Result<()> {
     println!("{}", "System Check...".blue().bold());
     let home = init::ensure_rushdino_dir()?;
     println!("{} Created directories at {}", "✔".green(), home.display());
-    rushdino_common::CredentialsConfig::ensure_api_secret_at(&home.join("credentials.toml"))?;
+    {
+        let _lock = rushdino_common::config::lock_config(&home.join("config.toml"))?;
+        rushdino_common::CredentialsConfig::ensure_api_secret_at(&home.join("credentials.toml"))?;
+    }
     println!("{} Operator API secret in credentials.toml", "✔".green());
 
     // Sync remote bundled skills.
@@ -83,7 +86,7 @@ pub async fn run(args: InitArgs) -> Result<()> {
 /// turning it on needs this machine on a tailnet and publishes it with `tailscale serve`.
 fn configure_web(args: &InitArgs, config_path: &std::path::Path) -> Result<Option<String>> {
     let terminal = std::io::stdin().is_terminal();
-    let mut config = AppConfig::load_from_path(config_path)?;
+    let config = AppConfig::load_from_path(config_path)?;
     let enable = if args.web {
         true
     } else if args.no_web {
@@ -97,6 +100,15 @@ fn configure_web(args: &InitArgs, config_path: &std::path::Path) -> Result<Optio
     } else {
         return Ok(web_url(&config));
     };
+
+    // Network checks and interactive input must not hold the config lock.
+    let name = if enable {
+        Some(crate::tailscale::dns_name()?)
+    } else {
+        None
+    };
+    let lock = rushdino_common::config::lock_config(config_path)?;
+    let mut config = AppConfig::load_from_path(config_path)?;
 
     if !enable {
         let was_enabled = config.web.enabled;
@@ -116,12 +128,13 @@ fn configure_web(args: &InitArgs, config_path: &std::path::Path) -> Result<Optio
     }
 
     // Fails before anything is saved when Tailscale is missing or not connected.
-    let name = crate::tailscale::dns_name()?;
+    let name = name.expect("enabled web has a Tailscale name");
     config.web.enabled = true;
     if !config.web.allowed_hosts.contains(&name) {
         config.web.allowed_hosts.push(name.clone());
     }
     config.save_to_path(config_path)?;
+    drop(lock);
     match crate::tailscale::serve(config.web.port) {
         Ok(()) => println!(
             "{} Browser workspace published to your tailnet as https://{name}/",

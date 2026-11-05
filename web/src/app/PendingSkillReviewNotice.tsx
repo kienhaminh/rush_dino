@@ -29,8 +29,12 @@ export function PendingSkillReviewNotice({ reviews }: { reviews?: Review[] }) {
   const dismiss = () =>
     setSeen((value) => (value ? { ...value, arrivals: [] } : value));
   return (
-    <Alert role="status">
-      <AlertDescription>
+    <Alert
+      appearance="inline"
+      role="status"
+      className="flex flex-wrap items-center"
+    >
+      <AlertDescription className="min-w-48 flex-1">
         {count} new skill {count === 1 ? "proposal is" : "proposals are"} ready
         to review.
       </AlertDescription>

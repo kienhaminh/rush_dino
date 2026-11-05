@@ -26,7 +26,13 @@ pub enum ProcessesAction {
         #[arg(long)]
         json: bool,
     },
-    /// Create a draft Workflow from a JSON file. mode is required: fixed or adaptive.
+    /// Delete a Workflow definition
+    Delete {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a draft Workflow from a JSON file. mode must be fixed.
     /// Both require a validator; fixed also requires a graph.
     Create {
         #[arg(long)]
@@ -34,7 +40,7 @@ pub enum ProcessesAction {
         #[arg(long)]
         json: bool,
     },
-    /// Replace a Workflow draft from a JSON file. mode is required: fixed or adaptive.
+    /// Replace a Workflow draft from a JSON file. mode must be fixed.
     /// Both require a validator; fixed also requires a graph. expectedVersion defaults to the current version.
     Update {
         id: String,
@@ -73,6 +79,28 @@ pub async fn run(args: ProcessesArgs) -> Result<()> {
                 return print_json(item);
             }
             print_process(item);
+        }
+        ProcessesAction::Delete { id, json } => {
+            let data = client.get("/api/processes").await?;
+            let current = data["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|item| item["id"] == id.as_str())
+                .ok_or_else(|| AppError::NotFound(format!("Workflow {id} not found")))?;
+            let version = current["version"].as_u64().ok_or_else(|| {
+                AppError::Validation("Workflow response has no valid version".to_owned())
+            })?;
+            client
+                .delete_with_body(
+                    &format!("/api/processes/{id}"),
+                    serde_json::json!({ "expectedVersion": version }),
+                )
+                .await?;
+            if json {
+                return print_json(&serde_json::json!({ "id": id, "deleted": true }));
+            }
+            println!("{} deleted Workflow definition {}", "✔".green(), id.bold());
         }
         ProcessesAction::Create { file, json } => {
             let mut body = read_body(&file)?;

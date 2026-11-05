@@ -267,7 +267,9 @@ pub(crate) async fn turn(base: &str, message: &str) {
 async fn start_app(home: &Path) -> String {
     start_app_configured(
         home,
-        Router::new().merge(crate::support::responses_mock::routes(post(mock_completions))),
+        Router::new().merge(crate::support::responses_mock::routes(post(
+            mock_completions,
+        ))),
         enable_scripts,
     )
     .await

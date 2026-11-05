@@ -17,8 +17,8 @@ use std::{
 };
 
 use rushdino_common::{
-    config::{ModelSelection, Provider},
     AppConfig, CredentialsConfig,
+    config::{ModelSelection, Provider},
 };
 use serde_json::json;
 

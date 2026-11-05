@@ -51,6 +51,12 @@ pub enum TasksAction {
         #[arg(long)]
         json: bool,
     },
+    /// Delete a task
+    Delete {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// Create a draft task; start it with `rushdino task command <id> start`
     Create {
         #[arg(long)]
@@ -115,6 +121,20 @@ pub async fn run(args: TasksArgs) -> Result<()> {
                     phase["state"].as_str().unwrap_or("-")
                 );
             }
+        }
+        TasksAction::Delete { id, json } => {
+            let path = format!("/api/tasks/{id}");
+            let task = client.get(&path).await?;
+            let version = task["version"].as_u64().ok_or_else(|| {
+                AppError::Agent(format!("task {id} has no version in its response"))
+            })?;
+            client
+                .delete_with_body(&path, json!({"expectedVersion": version}))
+                .await?;
+            if json {
+                return print_json(&json!({"id": id, "deleted": true}));
+            }
+            println!("{} deleted task {}", "✔".green(), id.bold());
         }
         TasksAction::Create {
             project,

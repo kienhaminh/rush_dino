@@ -112,6 +112,7 @@ async fn persist_new_messages(
         .complete_turn(
             &checkpoint.conversation_id,
             TurnCompletion {
+                notification_run: None,
                 opening_ids: &opening_ids,
                 messages,
                 transcript: TranscriptPolicy::Append,

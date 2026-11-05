@@ -53,6 +53,7 @@ pub(crate) async fn flush(messages: &[Message]) -> Result<()> {
         .complete_turn(
             &checkpoint.session_id,
             TurnCompletion {
+                notification_run: None,
                 opening_ids: &opening_ids,
                 messages,
                 transcript: TranscriptPolicy::Preserve {

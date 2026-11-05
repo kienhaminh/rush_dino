@@ -448,9 +448,6 @@
 }
 .team-detail-failure {
   margin-bottom: 16px;
-  padding: 8px 12px;
-  border-radius: var(--corner-md);
-  background: var(--danger-surface);
   font-size: var(--type-secondary);
   color: var(--destructive);
 }

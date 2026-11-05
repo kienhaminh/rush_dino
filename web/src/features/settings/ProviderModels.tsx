@@ -119,7 +119,7 @@ export function ProviderModels({
           <p className="text-xs text-muted-foreground">
             Use Test connection to verify access.
           </p>
-          <Button variant="outline" onClick={onClose}>
+          <Button size="lg" variant="outline" onClick={onClose}>
             Close
           </Button>
         </div>

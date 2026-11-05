@@ -20,8 +20,9 @@ import {
   FieldGroup,
   FieldSet,
   FieldLegend,
+  FieldError,
 } from "@/components/ui/field";
-import { ErrorNotice } from "../../components/AsyncContent";
+import { messageOf } from "@/lib/http";
 import type { FormSpec, InputField } from "./api";
 
 type Answer = string | number | boolean | string[] | null;
@@ -311,7 +312,7 @@ export function AgentForm({
             </FieldSet>
           );
         })}
-        <ErrorNotice error={error} />
+        {error ? <FieldError>{messageOf(error)}</FieldError> : null}
         <div className="flex justify-end gap-2">
           <Button
             type="button"

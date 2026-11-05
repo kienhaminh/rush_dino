@@ -1,13 +1,30 @@
-//! Which provider, model and thinking level a run uses: the request's profile and model, or
-//! Main chat's pick and the background choice. Shared by every surface that starts a run.
+//! Main model admission shared by chat transports, with explicit request overrides kept local.
 use rushdino_agent::engine::AssistantRunOverrides;
 use rushdino_common::CredentialsConfig;
 use rushdino_providers::{types::ThinkingLevel, ProviderService};
 
 use crate::{
     provider_runtime::{provider_kind_label, resolve_selected_provider},
+    runtime_state::RuntimeState,
     state::AppState,
 };
+
+pub(crate) async fn resolve_main_run_overrides(
+    runtime: &RuntimeState,
+    thinking_mode: Option<ThinkingLevel>,
+) -> rushdino_common::Result<AssistantRunOverrides> {
+    let resolved = runtime.background_choices().resolve().await?;
+    let provider = ProviderService::from_config(&resolved.provider_config)?;
+    Ok(AssistantRunOverrides {
+        model_selection: Some(rushdino_common::config::ModelSelection::Manual),
+        model: Some(provider.model().to_owned()),
+        provider: Some(std::sync::Arc::new(provider)),
+        provider_name: Some(provider_kind_label(&resolved.provider_kind).to_owned()),
+        profile_id: Some(resolved.profile_id),
+        thinking_level: thinking_mode,
+        ..AssistantRunOverrides::default()
+    })
+}
 
 pub(crate) async fn resolve_run_overrides(
     state: &AppState,
@@ -30,14 +47,7 @@ pub(crate) async fn resolve_run_overrides(
         });
     }
     if requested_profile.is_none() && model.is_none() {
-        let resolved = state.runtime.background_choices().resolve().await?;
-        let provider = ProviderService::from_config(&resolved.provider_config)?;
-        overrides.model_selection = Some(rushdino_common::config::ModelSelection::Manual);
-        overrides.model = Some(provider.model().to_owned());
-        overrides.provider = Some(std::sync::Arc::new(provider));
-        overrides.provider_name = Some(provider_kind_label(&resolved.provider_kind).to_owned());
-        overrides.profile_id = Some(resolved.profile_id);
-        return Ok(overrides);
+        return resolve_main_run_overrides(state.runtime.as_ref(), thinking_mode).await;
     }
     let profile_id = match &requested_profile {
         Some(profile_id) => profile_id.clone(),

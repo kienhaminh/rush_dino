@@ -36,16 +36,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::{extract::State, routing::post, Json, Router};
-use serde_json::{json, Value};
+use axum::{Json, Router, extract::State, routing::post};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use support::{
-    assert_error, free_port, head_commit,
+    Evidence, Http, PROVIDER_KEY, assert_error, free_port, head_commit,
     process::{
         admit, call, configure, create_project, developer_dir, get_exec, launch, prepares, rid,
         scrub, sdk_path, settle, sh, sha, supervisor_binary, tool, wait_run,
     },
-    start_isolated_server, Evidence, Http, PROVIDER_KEY,
+    start_isolated_server,
 };
 
 const SECRET: &str = "h13-operator-secret-7a41";
@@ -765,10 +765,12 @@ throw new Error("boom after the effect");
     ev.record("A11.failed-after-effect", "http", effect_done.clone());
     assert_eq!(effect_done["data"]["state"], "failed", "{effect_done}");
     assert_eq!(outcome(&effect_done)["completion"], "threw");
-    assert!(outcome(&effect_done)["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("boom after the effect"));
+    assert!(
+        outcome(&effect_done)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("boom after the effect")
+    );
     let write = &children_of(&effect_done, "files.write")[0];
     assert_eq!(write["status"], "succeeded", "{effect_done}");
     assert_eq!(write["requestId"], "notes-create");

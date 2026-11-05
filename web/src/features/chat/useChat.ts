@@ -1,9 +1,19 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
+import {
+  onlineManager,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { chatApi, chatKeys } from "./api";
 import { settingsApi, settingsKeys } from "../settings/api";
 
 export function useChat() {
   const client = useQueryClient();
+  const online = useSyncExternalStore(
+    (notify) => onlineManager.subscribe(notify),
+    () => onlineManager.isOnline(),
+  );
   const conversation = useQuery({
     queryKey: chatKeys.conversation,
     queryFn: ({ signal }) => chatApi.conversation(signal),
@@ -36,6 +46,7 @@ export function useChat() {
   });
   const abort = useMutation({ mutationFn: chatApi.abort, onSuccess: refresh });
   return {
+    online,
     conversation,
     profiles,
     config,

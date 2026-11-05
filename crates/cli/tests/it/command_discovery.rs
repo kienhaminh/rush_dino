@@ -21,11 +21,11 @@ use crate::support;
 
 use std::sync::{Arc, Mutex};
 
-use axum::{extract::State, http::StatusCode, routing::any, Router};
-use serde_json::{json, Value};
+use axum::{Router, extract::State, http::StatusCode, routing::any};
+use serde_json::{Value, json};
 use support::{
-    assert_error, cli, free_port, head_commit, ids, serve, start_server, write_home, Evidence,
-    Http, PROVIDER_KEY,
+    Evidence, Http, PROVIDER_KEY, assert_error, cli, free_port, head_commit, ids, serve,
+    start_server, write_home,
 };
 
 const SECRET: &str = "canary-operator-secret-5f1c9b";

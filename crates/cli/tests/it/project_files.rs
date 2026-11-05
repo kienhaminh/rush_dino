@@ -35,18 +35,18 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
-use axum::{extract::State, routing::post, Json, Router};
-use serde_json::{json, Value};
+use axum::{Json, Router, extract::State, routing::post};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use support::{
-    assert_error, cli, cli_env, free_port, head_commit, serve, start_server, write_home, Evidence,
-    Http,
+    Evidence, Http, assert_error, cli, cli_env, free_port, head_commit, serve, start_server,
+    write_home,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

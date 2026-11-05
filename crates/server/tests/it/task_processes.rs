@@ -325,7 +325,7 @@ async fn process_without_a_mode_is_refused_at_create() {
     assert!(
         error
             .to_string()
-            .contains("A Workflow process requires a fixed or adaptive mode."),
+            .contains("A Workflow process requires the fixed mode."),
         "{error}"
     );
     let processes = harness.api.get("/api/processes").await;
@@ -388,16 +388,49 @@ async fn legacy_process_can_be_converted_and_started_without_losing_history() {
         "source": "return {passed: false, summary: 'Pending evidence', criteria: input.criteria.map(criterion => ({criterion, passed: false, evidence: []}))};",
         "criteria": legacy["completionCriteria"]
     });
-    let (status, draft) = harness.api.call(
-        reqwest::Method::PUT,
-        "/api/processes/legacy-guided",
-        Some(json!({
+    let update = |mode: &str| {
+        let graph = json!({
+            "schemaVersion": 4, "objective": original["purpose"],
+            "criteria": original["completionCriteria"], "maxConcurrency": 1, "edges": [],
+            "validator": validator,
+            "nodes": [{"id": "findings", "capability": "script",
+                "instructions": "Record the findings.", "dependsOn": [], "inputs": [],
+                "outputs": [], "timeoutSeconds": 60, "maxAttempts": 1,
+                "script": {"source": "return {text: 'findings'};"}, "validator": validator,
+                "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+                "outputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": false}}]
+        });
+        json!({
             "expectedVersion": 1, "name": original["name"], "purpose": original["purpose"],
             "instructions": original["instructions"], "completionCriteria": original["completionCriteria"],
             "enabled": original["enabled"], "maxNodes": original["maxNodes"],
-            "mode": "adaptive", "validator": validator
-        })),
-    ).await;
+            "mode": mode, "graph": graph, "validator": validator
+        })
+    };
+    // A saved Workflow is a fixed plan; adaptive work is chosen per Task.
+    let (status, refused) = harness
+        .api
+        .call(
+            reqwest::Method::PUT,
+            "/api/processes/legacy-guided",
+            Some(update("adaptive")),
+        )
+        .await;
+    assert_eq!(status, reqwest::StatusCode::BAD_REQUEST, "{refused}");
+    assert!(
+        refused
+            .to_string()
+            .contains("A saved Workflow is a fixed plan."),
+        "{refused}"
+    );
+    let (status, draft) = harness
+        .api
+        .call(
+            reqwest::Method::PUT,
+            "/api/processes/legacy-guided",
+            Some(update("fixed")),
+        )
+        .await;
     assert_eq!(status, reqwest::StatusCode::OK, "{draft}");
     for field in [
         "id",
@@ -410,7 +443,7 @@ async fn legacy_process_can_be_converted_and_started_without_losing_history() {
         assert_eq!(draft[field], legacy[field], "converted {field}: {draft}");
     }
     assert_eq!(draft["version"], 2);
-    assert_eq!(draft["mode"], "adaptive");
+    assert_eq!(draft["mode"], "fixed");
     assert_eq!(draft["reviewState"], "draft");
     assert_eq!(draft["validator"], validator);
     let revisions: Vec<(i64, String)> = sqlx::query_as(
@@ -468,19 +501,6 @@ async fn legacy_process_can_be_converted_and_started_without_losing_history() {
         )
         .await;
     assert_eq!(status, reqwest::StatusCode::OK, "{started}");
-    {
-        let planner = tokio::time::timeout(
-            Duration::from_secs(15),
-            harness.mock.planner_started.acquire(),
-        )
-        .await;
-        if let Ok(permit) = planner {
-            permit.expect("planner semaphore").forget();
-        } else {
-            let current = harness.api.get(&format!("/api/tasks/{task_id}")).await;
-            panic!("converted process did not reach planner: {current}");
-        }
-    }
     let running = harness.api.get(&format!("/api/tasks/{task_id}")).await;
     assert_eq!(
         running["phases"][0]["process"]["id"], "legacy-guided",

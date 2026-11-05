@@ -166,27 +166,6 @@ async fn drive(
     let (registry, session_ctx) = session_ctx.for_turn(&registry);
     let registry = Arc::new(registry);
     let session_ctx = Arc::new(session_ctx);
-    if crate::tools::bash::current_tool_execution_context().is_some_and(|context| {
-        context.permission_policy == crate::caller::PermissionPolicy::FullAccess
-    }) && session_ctx
-        .active_definitions()
-        .iter()
-        .any(|tool| tool.name == "bash")
-    {
-        if let Some(system) = messages
-            .iter_mut()
-            .find(|message| message.role == Role::System)
-        {
-            let guidance = "## Shell access for this run\nThe operator selected Full Access. Bash and agent-started background shell processes run without RushDino's shell sandbox or shell approval gate, subject to operating-system permissions. For an action the operator has authorized, do not assume bash is confined to the workspace or temporary directories; use bash when the requested file is outside the file tools' allowed roots. The read, write and edit tools keep their own path restrictions, and other application permissions, the kill switch and the user's instructions still apply. Report actual tool results and errors; do not infer that access is allowed or denied without trying.";
-            if let Some(layers) = system.system_layers.as_mut() {
-                layers.push(guidance.to_owned());
-                system.content = layers.join("\n\n");
-            } else {
-                system.content.push_str("\n\n");
-                system.content.push_str(guidance);
-            }
-        }
-    }
     let mut tool_observer =
         session_ctx.tool_observer(&tool_assessment_task(&messages), provider, config, trace);
     let mut last_presented_content: Option<RichContent> = None;
@@ -203,7 +182,55 @@ async fn drive(
 
     // A compaction whose summary call failed is not retried this turn.
     let mut compaction_stuck = false;
-    for iteration in 0..config.max_iterations {
+    let mut first_iteration = 0;
+    if let Some(saved) = crate::approval_checkpoint::current().and_then(|s| s.get("react").cloned())
+    {
+        fn restore<T: serde::de::DeserializeOwned>(
+            value: &serde_json::Value,
+            key: &str,
+        ) -> Result<T> {
+            serde_json::from_value(value[key].clone()).map_err(|error| {
+                rushdino_common::AppError::Agent(format!(
+                    "invalid approval continuation {key}: {error}"
+                ))
+            })
+        }
+        messages = restore(&saved, "messages")?;
+        archived = restore(&saved, "archived")?;
+        guard = restore(&saved, "guard")?;
+        reminders = restore(&saved, "reminders")?;
+        all_timing = restore(&saved, "timing")?;
+        last_presented_content = restore(&saved, "presented")?;
+        turns.total_usage = restore(&saved, "usage")?;
+        compaction_stuck = restore(&saved, "compaction_stuck")?;
+        first_iteration = restore::<usize>(&saved, "iteration")? + 1;
+        let calls = restore(&saved, "calls")?;
+        let (outcome, changed) = dispatch_recording_changes(
+            calls,
+            DispatchContext {
+                registry: registry.clone(),
+                base_taint: compute_base_taint(&messages),
+                events: tool_events,
+                guard: &mut guard,
+                trace,
+                observer: tool_observer.as_ref(),
+                provider: Some(provider.clone()),
+            },
+        )
+        .await;
+        verify_note = reminders.note_for(&changed);
+        messages.extend(outcome.messages);
+        all_timing.extend(outcome.timing);
+        if outcome.presented.is_some() {
+            last_presented_content = outcome.presented;
+        }
+        crate::project_checkpoint::flush(&messages).await?;
+        crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
+        if guard.stalled() {
+            first_iteration = config.max_iterations;
+        }
+    }
+    for iteration in first_iteration..config.max_iterations {
         if !compaction_stuck && needs_compaction(&messages, context_budget, &config.compaction) {
             let (compacted, failed) =
                 compaction(trace, provider, messages.clone(), context_budget, config).await;
@@ -273,6 +300,15 @@ async fn drive(
 
         if let Some(observer) = tool_observer.as_mut() {
             session_ctx.refresh_tool_observer(observer);
+        }
+        if let Some(mut checkpoint) = crate::approval_checkpoint::current() {
+            checkpoint["react"] = serde_json::json!({
+                "messages": messages, "archived": archived, "guard": guard,
+                "reminders": reminders, "timing": all_timing, "presented": last_presented_content,
+                "usage": turns.total_usage, "compaction_stuck": compaction_stuck,
+                "iteration": iteration, "calls": response.tool_calls, "completed": {},
+            });
+            crate::approval_checkpoint::update(checkpoint);
         }
         let (outcome, changed) = dispatch_recording_changes(
             response.tool_calls,

@@ -1,11 +1,17 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex as StdMutex},
+    time::Duration,
+};
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot, Mutex};
 use uuid::Uuid;
 
 use rushdino_agent::{
+    approval_checkpoint::{self, ApprovalCheckpointStore},
     input_validation::{validate_input_spec, validate_input_values},
     InputRequest, InputRequestPayload, InputRequestResult, InputRequestStatus,
 };
@@ -13,16 +19,42 @@ use rushdino_common::{AppError, Result};
 
 const DEFAULT_INPUT_REQUEST_TIMEOUT: Duration = Duration::from_secs(1800);
 
+enum InputWait {
+    Question(Duration),
+    Approval,
+    ResumedApproval,
+}
+
 struct PendingInputRequest {
     request: InputRequest,
-    created_at: DateTime<Utc>,
     responder: oneshot::Sender<InputRequestResult>,
+    generation: Uuid,
+}
+
+struct PendingGuard<'a> {
+    pending: &'a StdMutex<HashMap<String, PendingInputRequest>>,
+    request_id: String,
+    generation: Uuid,
+}
+
+impl Drop for PendingGuard<'_> {
+    fn drop(&mut self) {
+        let mut pending = self.pending.lock().expect("pending requests lock poisoned");
+        if pending
+            .get(&self.request_id)
+            .is_some_and(|entry| entry.generation == self.generation)
+        {
+            pending.remove(&self.request_id);
+        }
+    }
 }
 
 pub struct InputRequestGate {
     sessions: Mutex<HashMap<String, mpsc::Sender<InputRequest>>>,
-    pending: Mutex<HashMap<String, PendingInputRequest>>,
+    pending: StdMutex<HashMap<String, PendingInputRequest>>,
     timeout: Duration,
+    durable: Option<ApprovalCheckpointStore>,
+    durable_lock: Mutex<()>,
 }
 
 impl InputRequestGate {
@@ -33,8 +65,20 @@ impl InputRequestGate {
     pub fn with_timeout(timeout: Duration) -> Arc<Self> {
         Arc::new(Self {
             sessions: Mutex::new(HashMap::new()),
-            pending: Mutex::new(HashMap::new()),
+            pending: StdMutex::new(HashMap::new()),
             timeout,
+            durable: None,
+            durable_lock: Mutex::new(()),
+        })
+    }
+
+    pub fn with_durable_store(pool: Arc<sqlx::SqlitePool>) -> Arc<Self> {
+        Arc::new(Self {
+            sessions: Mutex::new(HashMap::new()),
+            pending: StdMutex::new(HashMap::new()),
+            timeout: DEFAULT_INPUT_REQUEST_TIMEOUT,
+            durable: Some(ApprovalCheckpointStore::new(pool)),
+            durable_lock: Mutex::new(()),
         })
     }
 
@@ -75,6 +119,67 @@ impl InputRequestGate {
         run_id: Option<&str>,
         payload: InputRequestPayload,
     ) -> Result<InputRequestResult> {
+        self.request_with_timeout(
+            request_id,
+            session_id,
+            conversation_id,
+            run_id,
+            payload,
+            InputWait::Question(self.timeout),
+        )
+        .await
+    }
+
+    pub async fn request_approval_as(
+        &self,
+        request_id: String,
+        session_id: &str,
+        conversation_id: &str,
+        run_id: Option<&str>,
+        payload: InputRequestPayload,
+    ) -> Result<InputRequestResult> {
+        let resume_request = approval_checkpoint::current()
+            .and_then(|checkpoint| checkpoint.get("resume_request").cloned())
+            .and_then(|value| serde_json::from_value::<InputRequest>(value).ok());
+        if let (Some(_), Some(resume)) = (&self.durable, resume_request) {
+            if resume.run_id.as_deref() == run_id {
+                return self
+                    .request_with_timeout(
+                        resume.request_id,
+                        session_id,
+                        conversation_id,
+                        run_id,
+                        payload,
+                        InputWait::ResumedApproval,
+                    )
+                    .await;
+            }
+        }
+        self.request_with_timeout(
+            request_id,
+            session_id,
+            conversation_id,
+            run_id,
+            payload,
+            InputWait::Approval,
+        )
+        .await
+    }
+
+    async fn request_with_timeout(
+        &self,
+        request_id: String,
+        session_id: &str,
+        conversation_id: &str,
+        run_id: Option<&str>,
+        payload: InputRequestPayload,
+        wait: InputWait,
+    ) -> Result<InputRequestResult> {
+        let (timeout, approval) = match wait {
+            InputWait::Question(timeout) => (Some(timeout), false),
+            InputWait::Approval => (None, true),
+            InputWait::ResumedApproval => (None, false),
+        };
         validate_input_spec(&payload.spec)?;
         let created_at = Utc::now();
         let request = InputRequest {
@@ -85,16 +190,49 @@ impl InputRequestGate {
             payload,
             created_at: created_at.to_rfc3339(),
         };
+        let durable_guard = self.durable_lock.lock().await;
+        if !approval && timeout.is_none() {
+            if let Some(store) = &self.durable {
+                if let Some(mut answer) = store.answer_for_request(&request_id).await? {
+                    validate_approval_display(&request, &answer, None, true)?;
+                    return if store.claim(&request_id).await?.is_some() {
+                        answer.approval_view_receipt = None;
+                        Ok(answer)
+                    } else {
+                        Err(AppError::Conflict("approval is no longer claimable".into()))
+                    };
+                }
+            }
+        }
+        if approval {
+            if let (Some(store), Some(checkpoint)) =
+                (&self.durable, approval_checkpoint::snapshot())
+            {
+                store.publish(&request, &checkpoint).await?;
+            }
+        }
         let (response_tx, response_rx) = oneshot::channel();
 
-        self.pending.lock().await.insert(
-            request_id.clone(),
-            PendingInputRequest {
-                request: request.clone(),
-                created_at,
-                responder: response_tx,
-            },
-        );
+        let generation = Uuid::new_v4();
+        self.pending
+            .lock()
+            .expect("pending requests lock poisoned")
+            .insert(
+                request_id.clone(),
+                PendingInputRequest {
+                    request: request.clone(),
+                    responder: response_tx,
+                    generation,
+                },
+            );
+
+        let _guard = PendingGuard {
+            pending: &self.pending,
+            request_id: request_id.clone(),
+            generation,
+        };
+
+        drop(durable_guard);
 
         if let Some(sender) = self.sessions.lock().await.get(session_id).cloned() {
             if sender.send(request).await.is_err() {
@@ -105,57 +243,72 @@ impl InputRequestGate {
             }
         }
 
-        match tokio::time::timeout(self.timeout, response_rx).await {
-            Ok(Ok(result)) => Ok(result),
-            Ok(Err(_)) => Err(AppError::Agent(
-                "input request failed: response channel dropped".to_owned(),
-            )),
-            Err(_) => {
-                self.pending.lock().await.remove(&request_id);
-                Err(AppError::Agent(format!(
-                    "input request timed out after {}s",
-                    self.timeout.as_secs()
-                )))
-            }
-        }
+        let response = match timeout {
+            Some(timeout) => tokio::time::timeout(timeout, response_rx)
+                .await
+                .map_err(|_| {
+                    AppError::Agent(format!(
+                        "input request timed out after {}s",
+                        timeout.as_secs()
+                    ))
+                })?,
+            None => response_rx.await,
+        };
+        response.map_err(|_| {
+            AppError::Agent("input request failed: response channel dropped".to_owned())
+        })
     }
 
     pub async fn has_pending(&self, request_id: &str) -> bool {
-        self.pending.lock().await.contains_key(request_id)
+        self.list_pending()
+            .await
+            .iter()
+            .any(|request| request.request_id == request_id)
     }
 
     pub async fn list_pending(&self) -> Vec<InputRequest> {
-        let mut pending = self
+        let mut pending: Vec<InputRequest> = self
             .pending
             .lock()
-            .await
+            .expect("pending requests lock poisoned")
             .values()
-            .map(|entry| (entry.created_at, entry.request.clone()))
-            .collect::<Vec<_>>();
-        pending.sort_by_key(|entry| std::cmp::Reverse(entry.0));
-        pending.into_iter().map(|(_, request)| request).collect()
+            .map(|entry| entry.request.clone())
+            .collect();
+        if let Some(store) = &self.durable {
+            match store.pending().await {
+                Ok(restored) => {
+                    for request in restored {
+                        if !pending
+                            .iter()
+                            .any(|entry| entry.request_id == request.request_id)
+                        {
+                            pending.push(request);
+                        }
+                    }
+                }
+                Err(error) => tracing::error!(%error, "failed to list durable approval requests"),
+            }
+        }
+        pending.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        pending
     }
 
     pub async fn list_pending_for_conversation(&self, conversation_id: &str) -> Vec<InputRequest> {
-        let mut pending = self
-            .pending
-            .lock()
+        let mut pending: Vec<_> = self
+            .list_pending()
             .await
-            .values()
-            .filter(|entry| entry.request.conversation_id == conversation_id)
-            .map(|entry| (entry.created_at, entry.request.clone()))
-            .collect::<Vec<_>>();
-        pending.sort_by_key(|entry| entry.0);
-        pending.into_iter().map(|(_, request)| request).collect()
+            .into_iter()
+            .filter(|request| request.conversation_id == conversation_id)
+            .collect();
+        pending.reverse();
+        pending
     }
 
     pub async fn find_pending_for_run(&self, run_id: &str) -> Option<InputRequest> {
-        self.pending
-            .lock()
+        self.list_pending()
             .await
-            .values()
-            .find(|entry| entry.request.run_id.as_deref() == Some(run_id))
-            .map(|entry| entry.request.clone())
+            .into_iter()
+            .find(|request| request.run_id.as_deref() == Some(run_id))
     }
 
     pub async fn resolve(
@@ -163,38 +316,157 @@ impl InputRequestGate {
         request_id: &str,
         result: InputRequestResult,
     ) -> Result<InputRequest> {
-        let mut pending = self.pending.lock().await;
-        let Some(entry) = pending.get(request_id) else {
-            return Err(AppError::NotFound(format!(
-                "input request '{request_id}' not found"
-            )));
+        self.resolve_with_displayed_command(request_id, result, None)
+            .await
+    }
+
+    pub async fn resolve_with_displayed_command(
+        &self,
+        request_id: &str,
+        result: InputRequestResult,
+        displayed_command: Option<&str>,
+    ) -> Result<InputRequest> {
+        self.resolve_inner(request_id, result, true, displayed_command)
+            .await
+    }
+
+    async fn resolve_inner(
+        &self,
+        request_id: &str,
+        result: InputRequestResult,
+        validate: bool,
+        displayed_command: Option<&str>,
+    ) -> Result<InputRequest> {
+        let _lock = self.durable_lock.lock().await;
+        let live = self
+            .pending
+            .lock()
+            .expect("pending requests lock poisoned")
+            .get(request_id)
+            .map(|entry| entry.request.clone());
+        let durable = if let Some(store) = &self.durable {
+            store
+                .pending()
+                .await?
+                .into_iter()
+                .find(|request| request.request_id == request_id)
+        } else {
+            None
         };
-        if result.status == InputRequestStatus::Submitted {
+        let has_live = live.is_some();
+        if durable.is_none() {
+            if let Some(store) = &self.durable {
+                if store.contains(request_id).await? {
+                    return Err(AppError::Conflict(format!(
+                        "input request '{request_id}' is no longer pending"
+                    )));
+                }
+            }
+        }
+        let request = durable
+            .clone()
+            .or(live)
+            .ok_or_else(|| AppError::NotFound(format!("input request '{request_id}' not found")))?;
+        if validate && result.status == InputRequestStatus::Submitted {
             let values = result.values.as_ref().ok_or_else(|| {
                 AppError::Validation("submitted input request requires values".to_owned())
             })?;
-            validate_input_values(&entry.request.payload.spec, values)?;
+            validate_input_values(&request.payload.spec, values)?;
         }
-        let entry = pending
-            .remove(request_id)
-            .expect("pending request was checked while holding its lock");
-        let request = entry.request.clone();
-        let _ = entry.responder.send(result);
+        let receipt = validate_approval_display(&request, &result, displayed_command, false)?;
+        let mut stored_result = result.clone();
+        stored_result.approval_view_receipt = receipt;
+        if durable.is_some() {
+            let store = self
+                .durable
+                .as_ref()
+                .expect("durable request requires store");
+            if !store.answer(request_id, &stored_result).await? {
+                return Err(AppError::Conflict(format!(
+                    "input request '{request_id}' is no longer pending"
+                )));
+            }
+            if has_live && store.claim(request_id).await?.is_none() {
+                return Err(AppError::Conflict(format!(
+                    "input request '{request_id}' can no longer be claimed"
+                )));
+            }
+        }
+        let entry = self
+            .pending
+            .lock()
+            .expect("pending requests lock poisoned")
+            .remove(request_id);
+        if let Some(entry) = entry {
+            let _ = entry.responder.send(result);
+        }
         Ok(request)
     }
 
     /// Submits `values` read from a free-text chat reply. They skip the spec's validation:
     /// the asking agent interprets them.
     pub async fn answer_in_words(&self, request_id: &str, values: Value) -> Result<InputRequest> {
-        let entry = self
-            .pending
-            .lock()
-            .await
-            .remove(request_id)
-            .ok_or_else(|| AppError::NotFound(format!("input request '{request_id}' not found")))?;
-        let _ = entry.responder.send(InputRequestResult::submitted(values));
-        Ok(entry.request)
+        self.resolve_inner(
+            request_id,
+            InputRequestResult::submitted(values),
+            false,
+            None,
+        )
+        .await
     }
+}
+
+fn validate_approval_display(
+    request: &InputRequest,
+    result: &InputRequestResult,
+    displayed_command: Option<&str>,
+    resumed: bool,
+) -> Result<Option<String>> {
+    if result.status != InputRequestStatus::Submitted
+        || result
+            .values
+            .as_ref()
+            .and_then(|values| values["decision"].as_str())
+            != Some("allow")
+    {
+        return Ok(None);
+    }
+    let Some(approval) = &request.payload.approval else {
+        return Ok(None);
+    };
+    if approval.command.is_empty() || approval.cwd.is_empty() {
+        return Err(AppError::Validation(
+            "The full shell action must be displayed before approval".into(),
+        ));
+    }
+    let fully_described = request
+        .payload
+        .spec
+        .description
+        .as_deref()
+        .is_some_and(|description| {
+            description.contains(&approval.command) && description.contains(&approval.cwd)
+        });
+    if fully_described {
+        return Ok(None);
+    }
+    let mut digest = Sha256::new();
+    for value in [&request.request_id, &approval.command, &approval.cwd] {
+        digest.update((value.len() as u64).to_be_bytes());
+        digest.update(value.as_bytes());
+    }
+    let receipt = format!("{:x}", digest.finalize());
+    let confirmed = if resumed {
+        result.approval_view_receipt.as_deref() == Some(receipt.as_str())
+    } else {
+        displayed_command == Some(approval.command.as_str())
+    };
+    if !confirmed {
+        return Err(AppError::Validation(
+            "The full shell action must be displayed before approval".into(),
+        ));
+    }
+    Ok(Some(receipt))
 }
 
 #[cfg(test)]
@@ -262,6 +534,7 @@ mod tests {
                     Some("run-1"),
                     InputRequestPayload {
                         spec: sample_spec(),
+                        approval: None,
                     },
                 )
                 .await
@@ -303,6 +576,7 @@ mod tests {
                     Some("run-1"),
                     InputRequestPayload {
                         spec: sample_spec(),
+                        approval: None,
                     },
                 )
                 .await
@@ -336,6 +610,7 @@ mod tests {
                 Some("run-1"),
                 InputRequestPayload {
                     spec: sample_spec(),
+                    approval: None,
                 },
             )
             .await;

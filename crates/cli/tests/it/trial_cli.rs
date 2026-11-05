@@ -10,8 +10,8 @@
 //! - a bundled Suite fixtures a command the CLI no longer has, so the eval never matches.
 use std::{io::ErrorKind, net::TcpListener};
 
-use rushdino_agent::experiments::cli_fixtures::{CliFixture, TrialCli, TRIAL_CLI_ENV};
-use serde_json::{json, Value};
+use rushdino_agent::experiments::cli_fixtures::{CliFixture, TRIAL_CLI_ENV, TrialCli};
+use serde_json::{Value, json};
 
 use super::support::{run_cli_env, write_home};
 

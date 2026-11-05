@@ -34,15 +34,48 @@ impl OrchestrationService {
         let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
         let now = chrono::Utc::now().to_rfc3339();
         // An interrupted model call is accounted as uncertain and never silently replayed.
-        sqlx::query("UPDATE tasks SET state='needs_attention',reason='Planning was interrupted. Review and resume the Task.',version=version+1,updated_at=? WHERE state IN ('planning','running') AND task_id IN (SELECT task_id FROM task_planner_calls WHERE state='planning')")
-            .bind(&now).execute(&mut *tx).await?;
+        let changed = sqlx::query("UPDATE tasks SET state='needs_attention',reason='Planning was interrupted. Review and resume the Task.',version=version+1,updated_at=? WHERE state IN ('planning','running') AND task_id IN (SELECT task_id FROM task_planner_calls WHERE state='planning') RETURNING owner_id,task_id,reason")
+            .bind(&now).fetch_all(&mut *tx).await?;
+        for row in changed {
+            super::task::publish_task_outcome(
+                &mut tx,
+                &sqlx::Row::get::<String, _>(&row, "owner_id"),
+                &sqlx::Row::get::<String, _>(&row, "task_id"),
+                "needs_attention",
+                &sqlx::Row::get::<String, _>(&row, "reason"),
+                &now,
+            )
+            .await?;
+        }
         sqlx::query("UPDATE task_phases SET state='needs_attention',reason='Planning was interrupted.',updated_at=? WHERE state NOT IN ('completed','cancelled') AND task_id IN (SELECT task_id FROM tasks WHERE state='needs_attention') AND phase_id IN (SELECT phase_id FROM task_planner_calls WHERE state='planning')")
             .bind(&now).execute(&mut *tx).await?;
         sqlx::query("UPDATE task_planner_calls SET state='needs_attention',reason='Planning was interrupted.',updated_at=? WHERE state='planning'")
             .bind(&now).execute(&mut *tx).await?;
-        sqlx::query("UPDATE tasks SET state='needs_attention',reason='Script planning was interrupted. Review and resume.',version=version+1,updated_at=? WHERE state IN ('planning','running') AND task_id IN (SELECT p.task_id FROM task_phases p JOIN task_script_plans c ON c.phase_id=p.phase_id WHERE c.state='planning')").bind(&now).execute(&mut *tx).await?;
-        sqlx::query("UPDATE tasks SET state='needs_attention',reason='Preparation was interrupted. Resume the Task to ask Rex again.',version=version+1,updated_at=? WHERE state='planning' AND task_id IN (SELECT task_id FROM task_preparation_calls WHERE state='planning')")
-            .bind(&now).execute(&mut *tx).await?;
+        let changed = sqlx::query("UPDATE tasks SET state='needs_attention',reason='Script planning was interrupted. Review and resume.',version=version+1,updated_at=? WHERE state IN ('planning','running') AND task_id IN (SELECT p.task_id FROM task_phases p JOIN task_script_plans c ON c.phase_id=p.phase_id WHERE c.state='planning') RETURNING owner_id,task_id,reason").bind(&now).fetch_all(&mut *tx).await?;
+        for row in changed {
+            super::task::publish_task_outcome(
+                &mut tx,
+                &sqlx::Row::get::<String, _>(&row, "owner_id"),
+                &sqlx::Row::get::<String, _>(&row, "task_id"),
+                "needs_attention",
+                &sqlx::Row::get::<String, _>(&row, "reason"),
+                &now,
+            )
+            .await?;
+        }
+        let changed = sqlx::query("UPDATE tasks SET state='needs_attention',reason='Preparation was interrupted. Resume the Task to ask Rex again.',version=version+1,updated_at=? WHERE state='planning' AND task_id IN (SELECT task_id FROM task_preparation_calls WHERE state='planning') RETURNING owner_id,task_id,reason")
+            .bind(&now).fetch_all(&mut *tx).await?;
+        for row in changed {
+            super::task::publish_task_outcome(
+                &mut tx,
+                &sqlx::Row::get::<String, _>(&row, "owner_id"),
+                &sqlx::Row::get::<String, _>(&row, "task_id"),
+                "needs_attention",
+                &sqlx::Row::get::<String, _>(&row, "reason"),
+                &now,
+            )
+            .await?;
+        }
         sqlx::query("UPDATE task_preparation_calls SET state='needs_attention',reason='Preparation was interrupted.',updated_at=? WHERE state='planning'")
             .bind(&now).execute(&mut *tx).await?;
         sqlx::query("UPDATE task_script_plans SET state='needs_attention' WHERE state='planning'")
@@ -229,6 +262,15 @@ impl OrchestrationService {
         let changed = sqlx::query("UPDATE tasks SET state='cancelled',reason=NULL,version=version+1,updated_at=? WHERE owner_id=? AND task_id=? AND state='cancelling'").bind(&now).bind(owner).bind(task_id).execute(&mut *tx).await?.rows_affected();
         if changed > 0 {
             sqlx::query("UPDATE task_phases SET state='cancelled',updated_at=? WHERE owner_id=? AND task_id=? AND state <> 'completed'").bind(&now).bind(owner).bind(task_id).execute(&mut *tx).await?;
+            super::task::publish_task_outcome(
+                &mut tx,
+                owner,
+                task_id,
+                "cancelled",
+                "The Task was cancelled.",
+                &now,
+            )
+            .await?;
         }
         tx.commit().await?;
         Ok(())
@@ -242,6 +284,8 @@ impl OrchestrationService {
         if changed > 0 {
             sqlx::query("UPDATE task_phases SET state='needs_attention',reason=?,updated_at=? WHERE owner_id=? AND task_id=? AND ordinal=(SELECT MAX(ordinal) FROM task_phases WHERE task_id=?) AND state <> 'completed'")
                 .bind(message).bind(&now).bind(owner).bind(id).bind(id).execute(&mut *tx).await?;
+            super::task::publish_task_outcome(&mut tx, owner, id, "needs_attention", message, &now)
+                .await?;
         }
         tx.commit().await?;
         Ok(())

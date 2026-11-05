@@ -13,7 +13,7 @@ pub struct WorkflowArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum WorkflowAction {
-    /// Create a Workflow definition draft from a JSON file; mode must be fixed or adaptive
+    /// Create a Workflow definition draft from a JSON file; mode must be fixed
     Create {
         #[arg(long)]
         project: Option<String>,
@@ -22,7 +22,7 @@ pub enum WorkflowAction {
         #[arg(long)]
         json: bool,
     },
-    /// Replace a Workflow definition draft from a JSON file; mode must be fixed or adaptive
+    /// Replace a Workflow definition draft from a JSON file; mode must be fixed
     Update {
         id: String,
         #[arg(long)]
@@ -37,6 +37,12 @@ pub enum WorkflowAction {
     },
     /// Inspect a Workflow definition
     Get {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a Workflow definition
+    Delete {
         id: String,
         #[arg(long)]
         json: bool,
@@ -133,6 +139,9 @@ pub async fn run(args: WorkflowArgs) -> Result<()> {
         }
         WorkflowAction::Get { id, json } => {
             super::workflow_definitions::ProcessesAction::Get { id, json }
+        }
+        WorkflowAction::Delete { id, json } => {
+            super::workflow_definitions::ProcessesAction::Delete { id, json }
         }
         WorkflowAction::Run { action } => return run_history(action).await,
         WorkflowAction::Pause { id, json } => {

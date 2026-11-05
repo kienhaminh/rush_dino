@@ -16,8 +16,8 @@ use crate::state::AppState;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateRunRequest {
     pub message: String,
-    #[serde(default, alias = "permission_policy")]
-    pub permission_policy: rushdino_agent::caller::PermissionPolicy,
+    #[serde(default, rename = "permissionPolicy", alias = "permission_policy")]
+    pub _permission_policy: rushdino_agent::caller::PermissionPolicy,
     #[serde(default)]
     pub skill_names: Vec<String>,
     pub session_id: Option<String>,
@@ -55,10 +55,39 @@ pub async fn create_run(
 ) -> Result<Json<RunSnapshot>> {
     let engine = state.engine()?;
     let selected_skills = engine.select_run_skills(payload.skill_names)?;
-    let session_id = payload
-        .session_id
+    let caller = agent.caller();
+    let relay_session = caller
+        .as_ref()
+        .filter(|caller| payload.project_id.is_some() && caller.is_main())
+        .and_then(|caller| caller.root_session.as_deref().or(caller.session.as_deref()));
+    if relay_session.is_some()
+        && payload
+            .session_id
+            .as_deref()
+            .is_some_and(|session| Some(session) != relay_session)
+    {
+        return Err(rushdino_common::AppError::Validation(
+            "A Project relay must keep its originating session.".into(),
+        ));
+    }
+    let session_id = relay_session
+        .map(str::to_owned)
+        .or(payload.session_id)
         .unwrap_or_else(|| format!("ui-run-{}", Uuid::new_v4()));
-    let conversation_id = payload.conversation_id.as_deref().unwrap_or("desktop");
+    let relay_origin = caller
+        .as_ref()
+        .filter(|caller| payload.project_id.is_some() && caller.is_main())
+        .and_then(|caller| {
+            caller
+                .root_conversation
+                .as_deref()
+                .or(caller.conversation.as_deref())
+        });
+    let conversation_id = payload
+        .conversation_id
+        .as_deref()
+        .or(relay_origin)
+        .unwrap_or("desktop");
     let mut overrides = if payload.project_id.is_some() {
         crate::run_overrides::resolve_project_run_overrides(
             &state,
@@ -77,7 +106,6 @@ pub async fn create_run(
         .await?
     };
     overrides.selected_skills = selected_skills;
-    overrides.permission_policy = payload.permission_policy;
     let project_id = match payload.project_id.as_deref() {
         Some(project) => {
             Some(crate::project_store::resolve_project(state.pool().as_ref(), project).await?)

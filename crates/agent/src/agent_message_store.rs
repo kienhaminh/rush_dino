@@ -79,6 +79,10 @@ pub(crate) fn policy_from_db(value: &str) -> Result<crate::caller::PermissionPol
 
 const INBOX_PREFIX: &str = "inbox-";
 
+pub(crate) fn is_inbox_conversation(id: &str) -> bool {
+    id.starts_with(INBOX_PREFIX)
+}
+
 /// A teammate's queue for messages from one conversation, so work for the same teammate from
 /// different conversations runs side by side. Without an origin the teammate keeps one queue.
 pub(crate) fn inbox_queue_key(to: &str, origin: Option<&str>) -> String {
@@ -146,7 +150,8 @@ impl AgentMessageStore {
             assignment_profile_id: row.try_get("assignment_profile_id")?,
             assignment_model: row.try_get("assignment_model")?,
             permission_policy: policy_from_db(&row.try_get::<String, _>("permission_policy")?)?,
-            permission_task: row.try_get("permission_task")?,
+            // Queued task text has no durable provenance and cannot authorize auto-review.
+            permission_task: None,
         })
     }
 
@@ -249,7 +254,7 @@ impl AgentMessageStore {
             assignment_profile_id: assignment.map(|(_, profile, _)| profile.to_owned()),
             assignment_model: assignment.map(|(_, _, model)| model.to_owned()),
             permission_policy,
-            permission_task,
+            permission_task: None,
         })
     }
 

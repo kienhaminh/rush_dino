@@ -57,6 +57,7 @@ It waits minutes: give the `bash` call a `timeoutSeconds` of 200.
 |---------|---------|---------|
 | `rushdino workflow list [--json]` | List Workflow definitions | `rushdino workflow list --json` |
 | `rushdino workflow get <id> [--json]` | Inspect a Workflow definition | `rushdino workflow get workflow-id --json` |
+| `rushdino workflow delete <id> [--json]` | **Main.** Hide an unused Workflow definition; revisions remain in history | `rushdino workflow delete workflow-id --json` |
 | `rushdino workflow run list [--json]` | List Workflow runs | `rushdino workflow run list --json` |
 | `rushdino workflow run get <id> [--json]` | Inspect a Workflow run and its attempts | `rushdino workflow run get run-id --json` |
 | `rushdino workflow run pause <id> [--json]` | Pause a running Workflow run | `rushdino workflow run pause run-id --json` |
@@ -96,6 +97,7 @@ Main drafts Workflow definitions for operator approval. Select a definition when
 | `rushdino task get <id> [--json]` | A task with its phases and batches | `rushdino task get t1 --json` |
 | `rushdino task create --project <id> --title <t> --request <r> --criterion <c> [...]` | Draft a task; repeat `--criterion`; request and criteria follow the Task definition in `workflow-orchestration`; `--selection auto\|pinned\|adaptive`, `--process <id>` | `rushdino task create --project p1 --title "Price page" --request "..." --criterion "Lists three plans" --json` |
 | `rushdino task command <id> start\|resume\|cancel` | Drive a task | `rushdino task command t1 start` |
+| `rushdino task delete <id> [--json]` | Hide a settled Task while retaining its history | `rushdino task delete t1 --json` |
 | `rushdino workflow list [--json]` | **Main.** List Workflow definitions | `rushdino workflow list --json` |
 | `rushdino workflow create\|update [<id>] --file <json>` | **Main.** Draft a Workflow; the operator approves it in the app | `rushdino workflow create --file review.json --json` |
 | `rushdino project spec list\|get --project <id> [<slug>]` | A project's Specs | `rushdino project spec list --project p1 --json` |
@@ -106,7 +108,7 @@ Main drafts Workflow definitions for operator approval. Select a definition when
 | `rushdino knowledge search <query> [--project <id>]` | Search Knowledge: `documents` (a Project's files, sources of truth) and `facts` (derived by the knowledge graph, may be stale; a document wins). Layers: `project` inside a Project, `projects` (one per Project) outside, and `global` (facts only) | `rushdino knowledge search pricing --json` |
 
 - A server error exits 1 with the error on stderr.
-- `project delete`, `agent delete`, `skill remove` and `env rm` need the user's OK; the `bash` tool asks before they run.
+- `project delete`, `agent delete`, `task delete`, `workflow delete`, `skill remove` and `env rm` use the existing destructive-command check.
 
 ---
 

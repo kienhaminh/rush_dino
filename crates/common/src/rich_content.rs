@@ -3,9 +3,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    inline_ui::{self, UiBlock, UiSegment, UI_VERSION},
-    panel::PanelDocument,
     AppError, Result,
+    inline_ui::{self, UI_VERSION, UiBlock, UiSegment},
+    panel::PanelDocument,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

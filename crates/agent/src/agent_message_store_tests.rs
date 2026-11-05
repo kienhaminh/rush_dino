@@ -77,7 +77,7 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
 }
 
 #[tokio::test]
-async fn queued_policy_survives_reopening_and_legacy_messages_default_to_standard() {
+async fn queued_policy_survives_but_unproven_task_does_not_authorize_review() {
     use crate::caller::PermissionPolicy;
     use crate::tools::bash::with_tool_execution_context;
 
@@ -104,6 +104,7 @@ async fn queued_policy_survives_reopening_and_legacy_messages_default_to_standar
     )
     .await
     .unwrap();
+    assert!(sent.permission_task.is_none());
     drop(store);
     pool.close().await;
     drop(pool);
@@ -115,21 +116,25 @@ async fn queued_policy_survives_reopening_and_legacy_messages_default_to_standar
         .unwrap()
         .unwrap();
     assert_eq!(recovered.permission_policy, PermissionPolicy::FullAccess);
-    assert_eq!(
-        recovered.permission_task.as_deref(),
-        Some("original operator task")
-    );
-    sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,read,state,created_at,queue_key) VALUES ('legacy','main','stego','task',0,'pending','2020','stego')")
-        .execute(pool.as_ref()).await.unwrap();
-    assert_eq!(
-        reopened
-            .claim_next_pending("stego")
+    assert!(recovered.permission_task.is_none());
+    let saved: Option<String> =
+        sqlx::query_scalar("SELECT permission_task FROM agent_messages WHERE id = ?")
+            .bind(&sent.id)
+            .fetch_one(pool.as_ref())
             .await
-            .unwrap()
-            .unwrap()
-            .permission_policy,
-        PermissionPolicy::Standard
-    );
+            .unwrap();
+    assert_eq!(saved.as_deref(), Some("original operator task"));
+    sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,read,state,created_at,queue_key,permission_task) VALUES ('legacy','main','stego','task',0,'pending','2020','stego','untrusted legacy task')")
+        .execute(pool.as_ref()).await.unwrap();
+    let legacy = reopened.claim_next_pending("stego").await.unwrap().unwrap();
+    assert_eq!(legacy.permission_policy, PermissionPolicy::Standard);
+    assert!(legacy.permission_task.is_none());
+    let legacy_saved: Option<String> =
+        sqlx::query_scalar("SELECT permission_task FROM agent_messages WHERE id = 'legacy'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(legacy_saved.as_deref(), Some("untrusted legacy task"));
     let public_message = serde_json::to_value(sent).unwrap();
     let object = public_message.as_object().unwrap();
     assert!(!object.contains_key("permission_policy"));

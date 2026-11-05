@@ -235,7 +235,10 @@ function ActivityFeed({
   return (
     <>
       {feed.isError && feed.data && (
-        <div role="alert" className="mb-4 rounded-lg border p-3 text-sm">
+        <div
+          role="alert"
+          className="mb-4 flex flex-wrap items-center gap-2 text-sm"
+        >
           Showing saved results. {messageOf(feed.error)}{" "}
           <Button variant="ghost" size="sm" onClick={() => void feed.refetch()}>
             Retry

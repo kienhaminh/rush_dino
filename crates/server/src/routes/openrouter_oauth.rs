@@ -129,12 +129,16 @@ pub async fn connect_complete(
         auth_method: AuthMethod::ApiKey,
         base_url: None,
     };
+    let config_guard = state.runtime.config_write_lock.lock().await;
+    let config_file_guard = state.runtime.lock_config_file().await?;
     state
         .pending_openrouter_oauth
         .finish_if_active(&payload.session_id, || {
             persist_profile(&state, &profile, api_key)
         })
         .await?;
+    drop(config_file_guard);
+    drop(config_guard);
 
     let _ = crate::refresh_engine_provider(&state).await;
     super::providers::sync_openrouter_profile(&state, &profile);

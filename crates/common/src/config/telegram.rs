@@ -4,11 +4,20 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct TelegramConfig {
     pub enabled: bool,
+    pub delivery_transport: TelegramDeliveryTransport,
     pub allowed_user_ids: Vec<i64>,
     pub api_base_url: String,
     pub allowed_group_ids: Vec<i64>,
     pub group_response_mode: TelegramGroupResponseMode,
     pub group_cooldown_secs: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TelegramDeliveryTransport {
+    #[default]
+    BotApi,
+    Mtproto,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -23,6 +32,7 @@ impl Default for TelegramConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            delivery_transport: TelegramDeliveryTransport::default(),
             allowed_user_ids: Vec::new(),
             api_base_url: "https://api.telegram.org".to_owned(),
             allowed_group_ids: Vec::new(),

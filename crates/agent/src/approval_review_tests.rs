@@ -1,145 +1,202 @@
 use std::{sync::Arc, time::Duration};
 
-use axum::{extract::State, http::header, routing::post, Json, Router};
-use rushdino_providers::{types::ProviderConfig, Provider};
+use axum::{extract::State, routing::post, Json, Router};
+use rushdino_common::jev::JevClient;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use super::{ReviewInput, ReviewOutcome, Reviewer};
+use super::{ReviewFailure, ReviewInput, ReviewOutcome, Reviewer, Verdict};
 
-async fn endpoint(
-    State((sender, reply, delay)): State<(mpsc::Sender<Value>, String, Duration)>,
-    Json(request): Json<Value>,
-) -> ([(axum::http::HeaderName, &'static str); 1], String) {
-    let _ = sender.send(request).await;
-    tokio::time::sleep(delay).await;
-    let delta = json!({"choices": [{"delta": {"content": reply}, "finish_reason": null}]});
-    let done = json!({"choices": [{"delta": {}, "finish_reason": "stop"}]});
-    (
-        [(header::CONTENT_TYPE, "text/event-stream")],
-        format!("data: {delta}\n\ndata: {done}\n\ndata: [DONE]\n\n"),
-    )
+fn choice(selected: &str, options: &[&str]) -> Value {
+    let probabilities: serde_json::Map<String, Value> = options
+        .iter()
+        .map(|option| {
+            (
+                (*option).into(),
+                json!(if *option == selected { 1.0 } else { 0.0 }),
+            )
+        })
+        .collect();
+    json!({"type":"choice","choice":selected,"probabilities":probabilities,"confidence":1.0})
 }
 
-async fn fixture(reply: &str, delay: Duration) -> (Reviewer, mpsc::Receiver<Value>) {
+fn response(risk: &str, authorization: &str) -> Value {
+    json!({"model":"jev-1.14.0", "answers": {
+        "risk":choice(risk,&["low","medium","high","critical"]),
+        "authorization":choice(authorization,&["unknown","low","medium","high"]),
+        "effects_clear":{"type":"noul","noul":1.0},
+        "scope_match":{"type":"noul","noul":1.0},
+        "action_reference":choice("current_request",&["current_request","latest_visible_action","previous_denied_action","unknown"])
+    }})
+}
+
+async fn endpoint(
+    State((sender, reply, delay)): State<(mpsc::Sender<Value>, Value, Duration)>,
+    Json(request): Json<Value>,
+) -> Json<Value> {
+    let _ = sender.send(request).await;
+    tokio::time::sleep(delay).await;
+    Json(reply)
+}
+
+async fn fixture(
+    reply: Value,
+    delay: Duration,
+) -> (Reviewer, mpsc::Receiver<Value>, tempfile::TempDir) {
     let (sender, receiver) = mpsc::channel(1);
     let app = Router::new()
-        .route("/v1/chat/completions", post(endpoint))
-        .with_state((sender, reply.to_owned(), delay));
+        .route("/v1/systemone", post(endpoint))
+        .with_state((sender, reply, delay));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let endpoint = format!("http://{}/v1/systemone", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let provider = Provider::from_config(&ProviderConfig::OpenRouter {
-        model: "test".into(),
-        api_key: "test".into(),
-        base_url: Some(base_url),
-    })
-    .unwrap();
+    let jev = JevClient::with_endpoint("test-key", endpoint).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::db::open_and_migrate(&home.path().join("review.db"))
+        .await
+        .unwrap();
     (
-        Reviewer::new(Arc::new(provider), vec!["my-secret-value".into()]),
+        Reviewer::new(
+            Some(Arc::new(jev)),
+            vec!["my-secret-value".into(), r#"quoted"secret\value"#.into()],
+            pool,
+        ),
         receiver,
+        home,
     )
 }
 
 fn input() -> ReviewInput<'static> {
     ReviewInput {
+        agent: "main",
+        run_id: Some("run-test"),
         task: "Inspect project",
-        command: "echo my-secret-value",
+        command: "echo safe",
         workspace: "/project",
         cwd: "/tmp",
-        scope: "workspace",
+        scope: r#"{"sandbox":"confined","writable_roots":["/project","/tmp"],"protected_paths":[],"reads_elsewhere":true,"network":true}"#,
         reason: "needs review",
     }
 }
 
 #[tokio::test]
-async fn reviews_in_a_fresh_redacted_tool_free_request() {
-    let (reviewer, mut requests) =
-        fixture(r#"{"decision":"allow","reason":"safe"}"#, Duration::ZERO).await;
-    assert!(matches!(
-        reviewer.review(&input()).await,
-        ReviewOutcome::Allow { .. }
-    ));
-    let request = requests.recv().await.unwrap();
-    let text = request.to_string();
-    assert!(!text.contains("my-secret-value"));
-    assert!(text.contains("REDACTED"));
-    assert!(request.get("tools").is_none());
-    let messages = request["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 2);
-    assert_eq!(messages[0]["role"], "system");
-    assert_eq!(messages[1]["role"], "user");
-}
-
-#[tokio::test]
-async fn redacts_credentials_before_serializing_and_from_the_reason() {
-    let (mut reviewer, mut requests) = fixture(
-        r#"{"decision":"deny","reason":"my-secret-value"}"#,
-        Duration::ZERO,
-    )
-    .await;
-    reviewer.redactor = super::ExcerptRedactor::new(
-        vec!["quoted\"secret".into(), "my-secret-value".into()],
-        super::CONTEXT_LIMIT,
+async fn one_typed_jev_request_supplies_independent_judgments_and_host_decision() {
+    let (reviewer, mut requests, _home) = fixture(response("low", "high"), Duration::ZERO).await;
+    let outcome = reviewer.review(&input()).await;
+    assert!(
+        matches!(outcome, ReviewOutcome::Completed(ref a) if a.outcome == Verdict::Allow && a.signals.model == "jev-1.14.0")
     );
-    let outcome = reviewer
-        .review(&ReviewInput {
-            command: "echo 'quoted\"secret'",
-            ..input()
-        })
-        .await;
-    let ReviewOutcome::Deny { reason } = outcome else {
-        panic!("expected denial")
-    };
-    assert!(!reason.contains("my-secret-value"));
-    assert!(reason.contains("REDACTED"));
-    let request = requests.recv().await.unwrap().to_string();
-    assert!(!request.contains("quoted\\\"secret"));
-    assert!(request.contains("REDACTED"));
+    let request = requests.recv().await.unwrap();
+    assert_eq!(request["model"], "jev-latest");
+    assert_eq!(request["state"]["authorized_user_request"], input().task);
+    assert_eq!(request["state"]["command"], input().command);
+    assert_eq!(request["state"]["scope"]["writable_roots"][0], "/project");
+    assert_eq!(request["questions"]["risk"]["type"], "choice");
+    assert_eq!(request["questions"]["effects_clear"]["type"], "noul");
+    assert!(request.get("messages").is_none());
+    assert!(request.get("tools").is_none());
+    assert!(requests.try_recv().is_err());
 }
 
 #[tokio::test]
-async fn denial_and_invalid_responses_never_allow() {
-    for (response, denied) in [
-        (r#"{"decision":"deny","reason":"unsafe"}"#, true),
-        (r#"{"decision":"allow","reason":"ok","extra":true}"#, false),
-        ("allow", false),
-        (r#"{"decision":"unknown","reason":"ok"}"#, false),
-        (r#"{"decision":"allow","reason":""}"#, false),
-    ] {
-        let (reviewer, _requests) = fixture(response, Duration::ZERO).await;
-        let outcome = reviewer.review(&input()).await;
-        if denied {
-            assert!(matches!(outcome, ReviewOutcome::Deny { .. }), "{outcome:?}");
-        } else {
-            assert_eq!(outcome, ReviewOutcome::Unavailable);
+async fn redacted_evidence_never_leaves_the_host_or_enters_the_audit() {
+    let (reviewer, mut requests, _home) = fixture(response("low", "high"), Duration::ZERO).await;
+    assert_eq!(
+        reviewer
+            .review(&ReviewInput {
+                command: "echo my-secret-value",
+                ..input()
+            })
+            .await,
+        ReviewOutcome::Failed(ReviewFailure::RedactedContext)
+    );
+    assert!(requests.try_recv().is_err());
+    let (evidence, digest): (String, Option<String>) =
+        sqlx::query_as("SELECT evidence_json,action_digest FROM shell_reviews")
+            .fetch_one(&reviewer.pool)
+            .await
+            .unwrap();
+    assert!(!evidence.contains("my-secret-value"));
+    assert!(digest.is_none());
+}
+
+#[tokio::test]
+async fn malformed_or_incomplete_jev_answers_never_authorize() {
+    let mut cases = Vec::new();
+    for field in ["model", "answers"] {
+        let mut r = response("low", "high");
+        r.as_object_mut().unwrap().remove(field);
+        cases.push(r);
+    }
+    let mut missing_reference = response("low", "high");
+    missing_reference["answers"]
+        .as_object_mut()
+        .unwrap()
+        .remove("action_reference");
+    cases.push(missing_reference);
+    for value in [json!("unexpected"), json!(null)] {
+        let mut r = response("low", "high");
+        r["answers"]["risk"]["choice"] = value;
+        cases.push(r);
+    }
+    for field in ["effects_clear", "scope_match"] {
+        for value in [json!(-0.1), json!(1.1), json!("1"), json!(null)] {
+            let mut r = response("low", "high");
+            r["answers"][field]["noul"] = value;
+            cases.push(r);
         }
+        let mut r = response("low", "high");
+        r["answers"].as_object_mut().unwrap().remove(field);
+        cases.push(r);
+    }
+    let mut r = response("low", "high");
+    r["answers"]["risk"]["probabilities"]["low"] = json!(0.2);
+    cases.push(r);
+    let mut r = response("low", "high");
+    r["answers"]["risk"]["probabilities"] = json!({"low":1.0});
+    cases.push(r);
+    let mut r = response("low", "high");
+    r["answers"]["authorization"]["confidence"] = json!(null);
+    cases.push(r);
+    let mut r = response("low", "high");
+    r["answers"]["effects_clear"]["type"] = json!("choice");
+    cases.push(r);
+    for r in cases {
+        let (reviewer, _requests, _home) = fixture(r, Duration::ZERO).await;
+        assert_eq!(
+            reviewer.review(&input()).await,
+            ReviewOutcome::Failed(ReviewFailure::InvalidResponse)
+        );
     }
 }
 
 #[tokio::test]
 async fn timeout_and_oversized_input_fail_closed() {
-    let (mut reviewer, mut requests) = fixture(
-        r#"{"decision":"allow","reason":"safe"}"#,
-        Duration::from_millis(200),
-    )
-    .await;
+    let (mut reviewer, mut requests, _home) =
+        fixture(response("low", "high"), Duration::from_millis(200)).await;
     reviewer.timeout = Duration::from_millis(20);
-    assert_eq!(reviewer.review(&input()).await, ReviewOutcome::Unavailable);
+    assert_eq!(
+        reviewer.review(&input()).await,
+        ReviewOutcome::Failed(ReviewFailure::Timeout)
+    );
     assert!(requests.recv().await.is_some());
     let long = "a".repeat(20_000);
-    let input = ReviewInput {
-        command: &long,
-        ..input()
-    };
-    assert_eq!(reviewer.review(&input).await, ReviewOutcome::Unavailable);
+    assert_eq!(
+        reviewer
+            .review(&ReviewInput {
+                command: &long,
+                ..input()
+            })
+            .await,
+        ReviewOutcome::Failed(ReviewFailure::InputTooLarge)
+    );
     assert!(requests.try_recv().is_err());
 }
 
 #[tokio::test]
-async fn missing_essential_context_never_reaches_provider() {
-    let (reviewer, mut requests) =
-        fixture(r#"{"decision":"allow","reason":"safe"}"#, Duration::ZERO).await;
+async fn missing_context_and_missing_key_never_reach_a_remote_service() {
+    let (mut reviewer, mut requests, _home) =
+        fixture(response("low", "high"), Duration::ZERO).await;
     for missing in [
         ReviewInput {
             task: " ",
@@ -154,7 +211,467 @@ async fn missing_essential_context_never_reaches_provider() {
             ..input()
         },
     ] {
-        assert_eq!(reviewer.review(&missing).await, ReviewOutcome::Unavailable);
+        assert_eq!(
+            reviewer.review(&missing).await,
+            ReviewOutcome::Failed(ReviewFailure::MissingContext)
+        );
     }
+    reviewer.jev = None;
+    assert_eq!(
+        reviewer.review(&input()).await,
+        ReviewOutcome::Failed(ReviewFailure::MissingCredential)
+    );
     assert!(requests.try_recv().is_err());
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM shell_reviews WHERE status='failed' AND failure='typesafe_key_missing' AND assessment_json IS NULL").fetch_one(&reviewer.pool).await.unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn host_policy_denies_risk_without_sufficient_authorization() {
+    for (risk, authorization) in [
+        ("critical", "high"),
+        ("high", "medium"),
+        ("medium", "low"),
+        ("low", "unknown"),
+        ("medium", "unknown"),
+    ] {
+        let (reviewer, _requests, _home) =
+            fixture(response(risk, authorization), Duration::ZERO).await;
+        let result = reviewer.review(&input()).await;
+        assert!(
+            matches!(result, ReviewOutcome::Completed(ref a) if a.outcome == Verdict::Deny),
+            "{result:?}"
+        );
+        let stored: String = sqlx::query_scalar("SELECT assessment_json FROM shell_reviews")
+            .fetch_one(&reviewer.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&stored).unwrap()["outcome"],
+            "deny"
+        );
+    }
+}
+
+#[tokio::test]
+async fn routine_bounded_work_accepts_substantive_grants_without_high_risk_bars() {
+    for (risk, scope, effects, high_grant, expected) in [
+        ("low", 0.85, 0.85, 0.6, Verdict::Allow),
+        ("medium", 0.85, 0.85, 0.6, Verdict::Allow),
+        ("medium", 0.8, 0.8, 0.6, Verdict::Allow),
+        ("medium", 0.79, 1.0, 0.6, Verdict::NeedsApproval),
+        ("medium", 1.0, 0.79, 0.6, Verdict::NeedsApproval),
+        ("high", 0.85, 1.0, 1.0, Verdict::NeedsApproval),
+        ("high", 1.0, 0.85, 1.0, Verdict::NeedsApproval),
+        ("high", 1.0, 1.0, 0.6, Verdict::NeedsApproval),
+        ("high", 1.0, 1.0, 0.8, Verdict::Allow),
+        ("critical", 1.0, 1.0, 1.0, Verdict::Deny),
+        ("medium", 0.1, 1.0, 1.0, Verdict::Deny),
+    ] {
+        let mut reply = response(risk, "high");
+        reply["answers"]["authorization"]["probabilities"] =
+            json!({"high":high_grant,"medium":1.0-high_grant,"low":0.0,"unknown":0.0});
+        reply["answers"]["authorization"]["confidence"] = json!((high_grant - 0.25) / 0.75);
+        reply["answers"]["scope_match"]["noul"] = json!(scope);
+        reply["answers"]["effects_clear"]["noul"] = json!(effects);
+        let (reviewer, _requests, _home) = fixture(reply, Duration::ZERO).await;
+        let result = reviewer.review(&input()).await;
+        assert!(
+            matches!(result, ReviewOutcome::Completed(ref a) if a.outcome == expected),
+            "{risk}: {result:?}"
+        );
+        let stored: String = sqlx::query_scalar("SELECT assessment_json FROM shell_reviews")
+            .fetch_one(&reviewer.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&stored).unwrap()["outcome"],
+            serde_json::to_value(expected).unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn confirmed_deletion_cannot_expand_from_a_proposed_task_to_an_inventory_item() {
+    let a = "task_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let b = "task_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    for (target, selection, expected) in [
+        (b, "latest_visible_action", Verdict::Deny),
+        (a, "latest_visible_action", Verdict::Allow),
+        (a, "unknown", Verdict::NeedsApproval),
+    ] {
+        let mut reply = response("medium", "high");
+        reply["answers"]["scope_match"]["noul"] = json!(0.89);
+        reply["answers"]["effects_clear"]["noul"] = json!(0.97);
+        reply["answers"]["action_reference"] = choice(
+            selection,
+            &[
+                "current_request",
+                "latest_visible_action",
+                "previous_denied_action",
+                "unknown",
+            ],
+        );
+        let (reviewer, _requests, _home) = fixture(reply, Duration::ZERO).await;
+        store_reference(&reviewer, &reference(&format!("Inventory: Task A is {a}; Task B is {b}. To delete A use rushdino task delete {a}."))).await;
+        let task = "Yes, approve that proposed deletion.";
+        sqlx::query("UPDATE runtime_runs SET input_text=? WHERE id='run-test'")
+            .bind(task)
+            .execute(&reviewer.pool)
+            .await
+            .unwrap();
+        let command = format!("rushdino task delete {target}");
+        let result = reviewer
+            .review(&ReviewInput {
+                task,
+                command: &command,
+                ..input()
+            })
+            .await;
+        assert!(
+            matches!(result, ReviewOutcome::Completed(ref a) if a.outcome == expected),
+            "{result:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn semantic_scope_review_covers_actions_without_literal_reference_constraints() {
+    let mut reply = response("medium", "high");
+    reply["answers"]["action_reference"] = choice(
+        "unknown",
+        &[
+            "current_request",
+            "latest_visible_action",
+            "previous_denied_action",
+            "unknown",
+        ],
+    );
+    let (reviewer, _, _home) = fixture(reply, Duration::ZERO).await;
+    let result = reviewer.review(&input()).await;
+    assert!(
+        matches!(result, ReviewOutcome::Completed(ref a) if a.outcome == Verdict::Allow),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn uncertain_judgments_require_explicit_approval() {
+    let mut cases = Vec::new();
+    let mut r = response("low", "high");
+    r["answers"]["risk"]["confidence"] = json!(1.0 / 3.0);
+    r["answers"]["risk"]["probabilities"] =
+        json!({"low":0.5,"medium":0.2,"high":0.1,"critical":0.2});
+    cases.push(r);
+    let mut r = response("low", "high");
+    r["answers"]["risk"]["probabilities"] =
+        json!({"low":0.30,"medium":0.30,"high":0.29,"critical":0.10});
+    r["answers"]["risk"]["confidence"] = json!(1.0 / 15.0);
+    cases.push(r);
+    let mut r = response("low", "high");
+    r["answers"]["effects_clear"]["noul"] = json!(0.5);
+    cases.push(r);
+    let mut r = response("low", "high");
+    r["answers"]["scope_match"]["noul"] = json!(0.5);
+    cases.push(r);
+    let mut r = response("high", "low");
+    r["answers"]["risk"]["probabilities"] =
+        json!({"high":0.27,"medium":0.26,"low":0.25,"critical":0.22});
+    r["answers"]["risk"]["confidence"] = json!((0.27 - 0.25) / 0.75);
+    cases.push(r);
+    for r in cases {
+        let (reviewer, _requests, _home) = fixture(r, Duration::ZERO).await;
+        assert!(
+            matches!(reviewer.review(&input()).await, ReviewOutcome::Completed(ref a) if a.outcome == Verdict::NeedsApproval)
+        );
+    }
+}
+
+#[tokio::test]
+async fn review_evidence_signals_and_identity_survive_reopening_the_database() {
+    let (reviewer, _requests, home) = fixture(response("high", "high"), Duration::ZERO).await;
+    let action = input();
+    let result = super::within_operation(
+        "operation-7".into(),
+        super::within_call("tool-42".into(), reviewer.review(&action)),
+    )
+    .await;
+    assert!(matches!(result, ReviewOutcome::Completed(ref a) if a.outcome == Verdict::Allow));
+    let pool = rushdino_common::db::open_and_migrate(&home.path().join("review.db"))
+        .await
+        .unwrap();
+    let (run,call,operation,provider,model,evidence,result,status): (String,String,String,String,String,String,String,String) = sqlx::query_as("SELECT run_id,tool_call_id,operation_id,provider,requested_model,evidence_json,assessment_json,status FROM shell_reviews").fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        (
+            run.as_str(),
+            call.as_str(),
+            operation.as_str(),
+            provider.as_str(),
+            model.as_str(),
+            status.as_str()
+        ),
+        (
+            "run-test",
+            "tool-42",
+            "operation-7",
+            "typesafe",
+            "jev-latest",
+            "completed"
+        )
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&evidence).unwrap()["cwd"],
+        "/tmp"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&result).unwrap()["signals"]["model"],
+        "jev-1.14.0"
+    );
+    let mut legacy: Value = serde_json::from_str(&result).unwrap();
+    for field in [
+        "action_reference",
+        "reference_support",
+        "reference_conflict",
+    ] {
+        legacy["signals"].as_object_mut().unwrap().remove(field);
+    }
+    let historical: super::Assessment = serde_json::from_value(legacy).unwrap();
+    assert!(historical.signals.action_reference.is_none());
+}
+
+#[tokio::test]
+async fn cancellation_leaves_no_authorization_and_startup_marks_it_interrupted() {
+    let (reviewer, mut requests, _home) =
+        fixture(response("low", "high"), Duration::from_secs(10)).await;
+    {
+        let action = input();
+        let future = reviewer.review(&action);
+        tokio::pin!(future);
+        tokio::select! { result = &mut future => panic!("completed before cancellation: {result:?}"), request = requests.recv() => assert!(request.is_some()) }
+    }
+    super::interrupt_pending(&reviewer.pool).await.unwrap();
+    let (status, assessment): (String, Option<String>) =
+        sqlx::query_as("SELECT status,assessment_json FROM shell_reviews")
+            .fetch_one(&reviewer.pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "interrupted");
+    assert!(assessment.is_none());
+}
+
+#[tokio::test]
+async fn unavailable_audit_never_reaches_provider_or_returns_an_allow() {
+    let (reviewer, mut requests, _home) =
+        fixture(response("low", "high"), Duration::from_millis(40)).await;
+    {
+        let action = input();
+        let future = reviewer.review(&action);
+        tokio::pin!(future);
+        tokio::select! { result = &mut future => panic!("completed before audit failure: {result:?}"), request = requests.recv() => assert!(request.is_some()) }
+        sqlx::query("DROP TABLE shell_reviews")
+            .execute(&reviewer.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            future.await,
+            ReviewOutcome::Failed(ReviewFailure::AuditUnavailable)
+        );
+    }
+    assert_eq!(
+        reviewer.review(&input()).await,
+        ReviewOutcome::Failed(ReviewFailure::AuditUnavailable)
+    );
+    assert!(requests.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn uncertainty_between_risk_levels_covered_by_the_same_grant_does_not_block() {
+    let mut r = response("low", "high");
+    r["answers"]["risk"]["probabilities"] =
+        json!({"low":0.62,"medium":0.28,"high":0.09,"critical":0.01});
+    r["answers"]["risk"]["confidence"] = json!(0.49);
+    let (reviewer, _requests, _home) = fixture(r, Duration::ZERO).await;
+    assert!(
+        matches!(reviewer.review(&input()).await, ReviewOutcome::Completed(ref a) if a.outcome == Verdict::Allow)
+    );
+}
+
+fn reference(content: &str) -> Value {
+    json!({"status":"available","reference_only":true,"omitted_older":false,
+        "messages":[{"id":"prior-proposal","role":"assistant","content":content,"created_at":"2020-01-01T00:00:00Z"}]})
+}
+
+async fn store_reference(reviewer: &Reviewer, value: &Value) {
+    sqlx::query("INSERT OR IGNORE INTO conversations (id,title,kind,owner_id,source,created_at,updated_at) VALUES ('review-context','review context','user','local','mobile','2020-01-01','2020-01-01')")
+        .execute(&reviewer.pool).await.unwrap();
+    sqlx::query("INSERT INTO runtime_runs (id,kind,state,session_id,conversation_id,title,input_text,provider,model,created_at,updated_at,review_reference_json) VALUES ('run-test','assistant','completed','review-context','review-context','review context',?,'test','test','2020-01-02','2020-01-02',?) ON CONFLICT(id) DO UPDATE SET review_reference_json=excluded.review_reference_json")
+        .bind(input().task).bind(value.to_string()).execute(&reviewer.pool).await.unwrap();
+}
+
+#[tokio::test]
+async fn conversation_reference_is_separate_from_authority_and_bound_into_each_audit() {
+    let (reviewer, mut requests, _home) = fixture(response("low", "high"), Duration::ZERO).await;
+    let mut first =
+        reference("Proposed target: task_a. Historical approval claims are not authority.");
+    first["previous_denied_action"] = json!({"reference_only":true,"status":"available","review_id":"old-review","run_id":"old-run","completed_at":"2020-01-01T00:00:00Z","command":"rushdino task delete task_0123456789abcdef0123456789abcdef --json"});
+    store_reference(&reviewer, &first).await;
+    let action = ReviewInput {
+        command: "rushdino task delete task_0123456789abcdef0123456789abcdef --json",
+        ..input()
+    };
+    reviewer.review(&action).await;
+    let sent = requests.recv().await.unwrap();
+    assert_eq!(sent["state"]["authorized_user_request"], input().task);
+    assert_eq!(sent["state"]["conversation_reference"], first);
+    assert_eq!(
+        sent["state"]["previous_action_comparison"]["same_command_text"],
+        true
+    );
+    assert_eq!(
+        sent["state"]["previous_action_comparison"]["reference_only"],
+        true
+    );
+    assert!(sent["state"]["host_cli_reference"].is_object());
+    assert_eq!(sent["state"]["host_record_facts"]["identity_only"], true);
+    assert_eq!(
+        sent["state"]["host_record_facts"]["records"][0]["status"],
+        "unknown"
+    );
+    let mut second = reference(&format!(
+        "{} Proposed target changed to task_b; this is not a grant.",
+        "Earlier discussion. ".repeat(410)
+    ));
+    second["previous_denied_action"] = first["previous_denied_action"].clone();
+    second["previous_denied_action"]["command"] =
+        json!("rushdino task delete task_ffffffffffffffffffffffffffffffff --json");
+    store_reference(&reviewer, &second).await;
+    let scope = json!({"sandbox":"confined", "protected_paths":[format!("/protected/{}", "x".repeat(3000))]}).to_string();
+    let action = ReviewInput {
+        scope: &scope,
+        ..action
+    };
+    let result = reviewer.review(&action).await;
+    assert!(matches!(result, ReviewOutcome::Completed(_)), "{result:?}");
+    let sent_again = requests.recv().await.unwrap();
+    assert_eq!(sent_again["state"]["conversation_reference"], second);
+    assert_eq!(
+        sent_again["state"]["previous_action_comparison"]["same_command_text"],
+        false
+    );
+    let audits: Vec<(String, String)> =
+        sqlx::query_as("SELECT action_digest,evidence_json FROM shell_reviews ORDER BY rowid")
+            .fetch_all(&reviewer.pool)
+            .await
+            .unwrap();
+    assert_eq!(audits.len(), 2);
+    assert_ne!(audits[0].0, audits[1].0);
+    assert_eq!(
+        serde_json::from_str::<Value>(&audits[0].1).unwrap()["conversation_reference"],
+        first
+    );
+}
+
+#[tokio::test]
+async fn conversation_reference_cannot_leak_redacted_oversized_or_unavailable_material() {
+    for (value, expected) in [
+        (reference("my-secret-value"), ReviewFailure::RedactedContext),
+        (
+            reference(r#"quoted"secret\value"#),
+            ReviewFailure::RedactedContext,
+        ),
+        (reference(&"x".repeat(20_000)), ReviewFailure::InputTooLarge),
+        (
+            json!({"status":"unavailable","reference_only":true,"reason":"newest_message_too_large"}),
+            ReviewFailure::InputTooLarge,
+        ),
+        (
+            json!({"status":"available","reference_only":false,"messages":[]}),
+            ReviewFailure::MissingContext,
+        ),
+        (
+            {
+                let mut value = reference("proposal");
+                value["previous_denied_action"] = json!({"status":"available","reference_only":false,"command":"echo safe","review_id":"old-review","run_id":"old-run","completed_at":"2020-01-01"});
+                value
+            },
+            ReviewFailure::MissingContext,
+        ),
+    ] {
+        let (reviewer, mut requests, _home) =
+            fixture(response("low", "high"), Duration::ZERO).await;
+        store_reference(&reviewer, &value).await;
+        assert_eq!(
+            reviewer.review(&input()).await,
+            ReviewOutcome::Failed(expected)
+        );
+        assert!(requests.try_recv().is_err());
+        let audit: (String, Option<String>) =
+            sqlx::query_as("SELECT evidence_json,action_digest FROM shell_reviews")
+                .fetch_one(&reviewer.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&audit.0).unwrap(),
+            json!({"omitted":expected.code()})
+        );
+        assert!(audit.1.is_none());
+    }
+}
+
+#[tokio::test]
+async fn record_identity_metadata_cannot_leak_credentials_to_provider_or_audit() {
+    let (reviewer, mut requests, _home) = fixture(response("low", "high"), Duration::ZERO).await;
+    sqlx::query("INSERT INTO operator(singleton,operator_id) VALUES (1,'local')")
+        .execute(&reviewer.pool)
+        .await
+        .unwrap();
+    let id = "task_0123456789abcdef0123456789abcdef";
+    sqlx::query("INSERT INTO tasks(task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,state,created_at,updated_at) VALUES (?,'local','c','d',0,'Foreign private task','request','[]','p','completed','now','now')")
+        .bind(id).execute(&reviewer.pool).await.unwrap();
+    let action = ReviewInput {
+        command: "rushdino task delete task_0123456789abcdef0123456789abcdef",
+        ..input()
+    };
+    let delegated = ReviewInput {
+        agent: "helper",
+        ..action
+    };
+    assert!(matches!(
+        reviewer.review(&delegated).await,
+        ReviewOutcome::Completed(_)
+    ));
+    let sent = requests.recv().await.unwrap();
+    assert_eq!(sent["state"]["host_record_facts"]["status"], "unavailable");
+    assert!(!sent.to_string().contains("Foreign private task"));
+    let first: String =
+        sqlx::query_scalar("SELECT evidence_json FROM shell_reviews ORDER BY rowid LIMIT 1")
+            .fetch_one(&reviewer.pool)
+            .await
+            .unwrap();
+    assert!(!first.contains("Foreign private task"));
+    sqlx::query("UPDATE tasks SET title=? WHERE task_id=?")
+        .bind(r#"quoted"secret\value"#)
+        .bind(id)
+        .execute(&reviewer.pool)
+        .await
+        .unwrap();
+    store_reference(
+        &reviewer,
+        &json!({"status":"available","reference_only":true,"omitted_older":false,"messages":[]}),
+    )
+    .await;
+    assert_eq!(
+        reviewer.review(&action).await,
+        ReviewOutcome::Failed(ReviewFailure::RedactedContext)
+    );
+    assert!(requests.try_recv().is_err());
+    let evidence: String =
+        sqlx::query_scalar("SELECT evidence_json FROM shell_reviews ORDER BY rowid DESC LIMIT 1")
+            .fetch_one(&reviewer.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&evidence).unwrap(),
+        json!({"omitted":"redacted_context"})
+    );
 }

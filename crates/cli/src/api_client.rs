@@ -90,6 +90,49 @@ impl ApiClient {
         self.request(Method::POST, path, Some(body)).await
     }
 
+    /// Retry the same idempotent operation when the server connection is interrupted.
+    pub async fn post_retry_transport(&self, path: &str, body: Value) -> Result<Value> {
+        if self.caller_token.is_none() {
+            return self.post(path, body).await;
+        }
+        let bytes = serde_json::to_vec(&body)
+            .map_err(|_| AppError::Validation("Cannot serialize request".into()))?;
+        loop {
+            match self
+                .signed(Method::POST, path, Some(bytes.clone()))
+                .send()
+                .await
+            {
+                Ok(response) => {
+                    let status = response.status();
+                    match response.text().await {
+                        Ok(text) if status.is_success() => {
+                            if text.is_empty() {
+                                return Ok(Value::Null);
+                            }
+                            return serde_json::from_str(&text).map_err(|e| {
+                                AppError::Agent(format!("Failed to parse response: {e}"))
+                            });
+                        }
+                        Ok(text) => {
+                            return Err(AppError::Agent(format!("Server error {status}: {text}")))
+                        }
+                        Err(_) => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
+                    }
+                }
+                Err(error)
+                    if error.is_connect()
+                        || error.is_timeout()
+                        || error.is_request()
+                        || error.is_body() =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+                Err(error) => return Err(AppError::Agent(format!("Request failed: {error}"))),
+            }
+        }
+    }
+
     pub async fn put(&self, path: &str, body: Value) -> Result<Value> {
         self.request(Method::PUT, path, Some(body)).await
     }
@@ -100,6 +143,10 @@ impl ApiClient {
 
     pub async fn delete(&self, path: &str) -> Result<Value> {
         self.request(Method::DELETE, path, None).await
+    }
+
+    pub async fn delete_with_body(&self, path: &str, body: Value) -> Result<Value> {
+        self.request(Method::DELETE, path, Some(body)).await
     }
 
     async fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {

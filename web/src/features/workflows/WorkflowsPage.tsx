@@ -365,7 +365,7 @@ function WorkflowsList({
   if (error) {
     return (
       <div className="workflow-list-state workflow-list-error">
-        <Alert variant="destructive">
+        <Alert appearance="inline" variant="destructive">
           <AlertCircle />
           <AlertTitle>Unable to load runs</AlertTitle>
           <AlertDescription>{messageOf(error)}</AlertDescription>
@@ -1165,7 +1165,7 @@ export function WorkflowsPage() {
         </div>
       ) : detail.isError ? (
         <div className="workflow-detail-error">
-          <Alert variant="destructive">
+          <Alert appearance="inline" variant="destructive">
             <AlertCircle />
             <AlertTitle>Unable to load this workflow</AlertTitle>
             <AlertDescription>{messageOf(detail.error)}</AlertDescription>
@@ -1579,7 +1579,7 @@ export function WorkflowsPage() {
                       <Spinner /> Loading templates…
                     </div>
                   ) : templates.isError ? (
-                    <Alert variant="destructive">
+                    <Alert appearance="inline" variant="destructive">
                       <AlertCircle />
                       <AlertTitle>Unable to load templates</AlertTitle>
                       <AlertDescription>

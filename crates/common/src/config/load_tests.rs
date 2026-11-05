@@ -37,6 +37,33 @@ fn a_retired_hmac_off_switch_still_loads() {
 }
 
 #[test]
+fn permission_policy_defaults_to_standard_and_round_trips() {
+    let home = tempfile::tempdir().expect("home");
+    let path = home.path().join("config.toml");
+    fs::write(&path, "[security]\nallowed_origins = []\n").expect("legacy config");
+    let mut config = AppConfig::load_from_path(&path).expect("load legacy config");
+    assert_eq!(
+        serde_json::to_value(&config).unwrap()["security"]["permission_policy"],
+        "standard"
+    );
+
+    for policy in ["auto_review", "full_access", "standard"] {
+        let mut value = serde_json::to_value(&config).unwrap();
+        value["security"]["permission_policy"] = policy.into();
+        config = serde_json::from_value(value).expect("valid policy");
+        config.save_to_path(&path).expect("save config");
+        config = AppConfig::load_from_path(&path).expect("reload config");
+        assert_eq!(
+            serde_json::to_value(&config).unwrap()["security"]["permission_policy"],
+            policy
+        );
+    }
+    let mut value = serde_json::to_value(&config).unwrap();
+    value["security"]["permission_policy"] = "unknown".into();
+    assert!(serde_json::from_value::<AppConfig>(value).is_err());
+}
+
+#[test]
 fn retired_coding_agent_keys_still_load() {
     let config = load("[coding_agents]\nbin_dirs = [\"/opt/agents/bin\"]\nhome = \"/Users/op\"\n");
     assert_eq!(

@@ -81,21 +81,6 @@ impl WorkflowStore {
             }
             _ => {}
         }
-        let active_attempt: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM workflow_attempts \
-             WHERE owner_id=? AND work_id=? AND status IN ('running','unknown'))",
-        )
-        .bind(owner)
-        .bind(work)
-        .fetch_one(&mut *tx)
-        .await?;
-        if !pending
-            && !active_attempt
-            && ((state == "queued" && reason == "draft")
-                || matches!(state.as_str(), "completed" | "failed" | "cancelled"))
-        {
-            actions.push("delete");
-        }
         let task_context = sqlx::query(
             "SELECT t.state,p.task_id,p.phase_id,p.ordinal,b.ordinal AS batch_ordinal \
              FROM task_phases p JOIN tasks t ON t.owner_id=p.owner_id AND t.task_id=p.task_id \
@@ -160,7 +145,7 @@ impl WorkflowStore {
                 && state == "failed"
                 && !consumed;
             actions.retain(|action| {
-                !matches!(*action, "revise" | "delete")
+                *action != "revise"
                     && (*action != "cancel" || task_state == "cancelling")
                     && match *action {
                         "start" | "resume" => {

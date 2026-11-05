@@ -36,13 +36,52 @@ struct Entry {
     expires_at: Instant,
 }
 
-/// The live tokens. In memory only: a restart revokes every token.
+/// Live mappings; only verified durable execution digests can be restored after restart.
 #[derive(Default)]
 pub struct CallerTokens {
     entries: Mutex<HashMap<Digest32, Entry>>,
 }
 
+pub struct RestoredExecutionLease {
+    registry: Weak<CallerTokens>,
+    digest: Digest32,
+}
+
+impl Drop for RestoredExecutionLease {
+    fn drop(&mut self) {
+        if let Some(registry) = self.registry.upgrade() {
+            registry.entries().remove(&self.digest);
+        }
+    }
+}
+
 impl CallerTokens {
+    pub fn hold_restored(self: &Arc<Self>, bytes: &[u8]) -> Option<RestoredExecutionLease> {
+        Some(RestoredExecutionLease {
+            registry: Arc::downgrade(self),
+            digest: bytes.try_into().ok()?,
+        })
+    }
+    pub fn revoke_digest(&self, bytes: &[u8]) {
+        if let Ok(digest) = <Digest32>::try_from(bytes) {
+            self.entries().remove(&digest);
+        }
+    }
+    /// Restore a capability bound to a still-owned durable execution.
+    pub fn restore_digest(&self, bytes: &[u8], caller: Caller) -> rushdino_common::Result<()> {
+        let digest: Digest32 = bytes.try_into().map_err(|_| {
+            rushdino_common::AppError::Validation("invalid execution capability digest".into())
+        })?;
+        self.entries().insert(
+            digest,
+            Entry {
+                caller,
+                issued_at: Instant::now(),
+                expires_at: Instant::now() + Duration::from_secs(365 * 24 * 3600),
+            },
+        );
+        Ok(())
+    }
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }

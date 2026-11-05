@@ -1,7 +1,6 @@
 use super::*;
-use crate::{
-    caller::PermissionPolicy,
-    system_broker::{InputRequest, InputRequestResult, ShellExecResult, ShellLaunch, SystemBroker},
+use crate::system_broker::{
+    InputRequest, InputRequestResult, ShellExecResult, ShellLaunch, SystemBroker,
 };
 use async_trait::async_trait;
 
@@ -35,7 +34,15 @@ async fn auto_review_without_trusted_task_cannot_start_a_background_process() {
     let processes = BackgroundProcesses::new(home.path().join("processes"));
     let launcher = ProcessLauncher {
         processes: processes.clone(),
-        guard: Guard::new(broker.clone(), None, Vec::new(), home.path().into(), true),
+        guard: Guard::new_with_reviewer_and_policy(
+            broker.clone(),
+            None,
+            Vec::new(),
+            home.path().into(),
+            false,
+            None,
+            Arc::new(std::sync::atomic::AtomicU8::new(1)),
+        ),
         library: Arc::new(Library::new(
             sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap(),
             home.path().into(),
@@ -47,7 +54,7 @@ async fn auto_review_without_trusted_task_cannot_start_a_background_process() {
     };
     let caller = Caller {
         actor: "scout".into(),
-        permission_policy: PermissionPolicy::AutoReview,
+        permission_policy: crate::caller::PermissionPolicy::FullAccess,
         ..Caller::default()
     };
 
@@ -55,14 +62,18 @@ async fn auto_review_without_trusted_task_cannot_start_a_background_process() {
         .start(
             Some(&caller),
             StartProcess {
-                command: "echo started".into(),
+                command: "rm -rf generated".into(),
                 ..StartProcess::default()
             },
         )
         .await
         .unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("automatic approval review is unavailable"));
+    assert!(matches!(
+        error,
+        AppError::Refused {
+            code: crate::danger::REVIEW_FAILED,
+            ..
+        }
+    ));
     assert!(processes.list(None).is_empty());
 }

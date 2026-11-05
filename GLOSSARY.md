@@ -32,14 +32,17 @@ A capability level (`fast`, `balanced`, `deep`) Main selects for delegated team 
 _Avoid_: Model level, model size
 
 **Model selection**:
-Main uses OpenAI `gpt-6.1-terra` by default and selects a Model tier when delegating to the team. Chat and Settings do not offer a model choice; routing does not require TypeSafe or Jev.
+Main uses OpenAI `gpt-6.1-terra` by default and selects a Model tier when delegating to the team. Telegram shares Main's default provider/model resolution and agent runtime settings, with its own history and context. Chat and Settings do not offer a model choice; routing does not require TypeSafe or Jev.
 _Avoid_: Model routing mode
 
 **Security level**:
-The operator's per-run choice of shell authorization: Standard asks when needed, Auto Review independently reviews those requests, and Full Access removes shell approval and confinement. Delegated work inherits it (ADR 0066).
+The operator's system-wide choice of shell authorization: Standard asks when needed, Auto Review uses independent risk-tiered review to approve routine bounded work and asks the operator when potentially unsafe or unclear, and Full Access removes shell approval and confinement.
+
+**Reviewer**:
+Independent Jev judgments of a proposed shell action's risk, operator authorization, target correspondence, the current request's action reference and effect clarity using the captured execution scope. Code combines typed answers into automatic allow, operator approval needed, or a clear denial; evidence, signals and the result are durable. It uses the TypeSafe connection, with no generative LLM fallback. A review failure is distinct from a denial.
 
 **Background provider**:
-The connected provider used for unattended work (cron, inbox, Project turns, Workflows, Telegram and Background sessions). A Workflow keeps the provider it pinned.
+The connected provider used for unattended work (cron, inbox, Project turns, Workflows and Background sessions). A Workflow keeps the provider it pinned.
 _Avoid_: Background model
 
 **Temperament**:
@@ -93,14 +96,14 @@ An Automation that files a Task on each run with its selected Workflow.
 _Avoid_: Workflow automation
 
 **Workflow**:
-A fixed or adaptive process of validated scripts with explicit completion conditions, used to perform a Task. An operator approves each reusable version before a Task can use it; ad-hoc adaptive exploration uses a Task-local policy.
+A saved, fixed plan of validated scripts with explicit completion conditions that a Task follows step by step. An operator approves each version before a Task can use it. Adaptive work is not saved as a Workflow; it is a Task-local Adaptive workflow.
 _Avoid_: Entire Task, individual node, Phase guide
 
 **Fixed workflow**:
 A Workflow whose scripts, dependencies and validators are approved before a run and remain stable during that run. A settled failure needs review and explicit recovery, not an improvised repair.
 
 **Adaptive workflow**:
-A Workflow whose steps are discovered in bounded batches from observed outcomes, while its objective and final validator remain fixed.
+A Task-local process whose steps are discovered in bounded batches from observed outcomes, while its objective and final validator remain fixed. A Task chooses it ("Coordinator decides") and shows its progress; it is not saved or reused.
 
 **Phase**:
 An execution record for a Task. Adaptive execution can run several batches in one phase; verified completion of a batch completes the Task.
@@ -136,8 +139,11 @@ An isolated Agent session a Workflow script starts with `agent.run`: RushDino's 
 **Background process**:
 A long-running shell command (a dev server, a watcher, a long test run) the server keeps after the `bash` call that started it, with `rushdino process start`: run like that agent's `bash` command, with bounded output to read and wait on, stopped on request, at the end of its lifetime, on the kill switch, a conversation reset or server stop (ADR 0060). Not a Workflow process execution (`exec.process`).
 
+**Detached shell owner**:
+A separate runtime worker that preserves an agent shell and its pending CLI calls while the server is replaced. Its durable result reconnects the suspended tool call; cancellation, the kill switch and active execution time limits still apply (ADR 0088).
+
 **Caller token**:
-The secret the server gives one agent `bash` command or Background process in `RUSHDINO_CALLER_TOKEN`, bound to that agent's run context; a `rushdino` call presenting it runs as that agent on the agent routes only (Main's also on the Main routes), and it stops working when the execution ends, its conversation is reset, the kill switch engages or the server restarts (ADR 0061, 0063).
+The secret the server gives one agent `bash` command or Background process in `RUSHDINO_CALLER_TOKEN`, bound to that agent's run context; a `rushdino` call presenting it runs as that agent on the agent routes only (Main's also on the Main routes), and it stops working when the execution ends, its conversation is reset, the kill switch engages or its ordinary server-owned execution is lost on restart (ADR 0061, 0063). A tracked detached shell can reconnect after server replacement using its persisted digest and original Caller; its raw token remains only in the worker environment (ADR 0088).
 _Avoid_: caller header
 
 **Agent route**:
@@ -259,8 +265,11 @@ _Avoid_: Bug, incident
 **Improvement**:
 A proposed/applied skill, prompt, Memory, Guidance or preference change with evidence and revert.
 
+**Context compaction**:
+Summarizing older model context while retaining the full stored chat transcript and the latest exchange. Compaction invalidates earlier context-window measurements while keeping the owner's prompt contract: interactive chats refresh their Epoch, and agent-owned or frozen Workflow bindings stay intact during idle maintenance. Idle sessions throughout the system use Settings → General's enabled state, inactivity period and context threshold (default: enabled, 45 minutes, no minimum context occupancy); active or waiting work postpones it.
+
 **Epoch**:
-A conversation's snapshot of instructions, skill/agent indexes and Project context. It is created when the conversation starts and refreshed after successful compaction or context reset; the running turn keeps its snapshot. Memory retrieval reads current data independently.
+A conversation's snapshot of instructions, skill/agent indexes and Project context. It is created when the conversation starts and refreshed at an owner-controlled compaction or context reset; idle maintenance preserves agent-owned and frozen bindings, and the running turn keeps its snapshot. Memory retrieval reads current data independently.
 
 ### Experiments
 
@@ -317,3 +326,20 @@ _Avoid_: Hook point, slot
 
 **Contribution**:
 One addition at exactly one Extension point (planned).
+
+
+**Update maintenance**:
+A short admission lease used by the managed service to check that work is idle
+before replacing its backend. Existing work is not cancelled; the lease expires
+if the update owner disappears.
+
+**User notification**:
+A durable intent to deliver a progress update or a canonical outcome to its originating conversation. A private Telegram binding determines where it is delivered; it does not select another chat or merge model history.
+
+**Unconfirmed delivery**:
+A Bot API send whose remote acceptance is not confirmed. It may already have arrived and is excluded from automatic retry; the canonical reply remains available in RushDino (ADR 0091). MTProto instead retries with its persisted Telegram random ID (ADR 0092).
+
+**Telegram delivery identity**:
+The immutable bot, peer, topic, payload, transport and (for MTProto) random ID bound
+before an outgoing send. Retries preserve this identity across process restarts;
+changing transports does not create a second attempt through another protocol (ADR 0092).

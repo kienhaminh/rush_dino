@@ -14,6 +14,23 @@ fn agent(actor: &str, conversation: &str, project: Option<&str>) -> Caller {
 const HOUR: Duration = Duration::from_secs(3600);
 
 #[test]
+fn a_restored_execution_digest_keeps_identity_and_can_be_revoked() {
+    let original = CallerTokens::new();
+    let caller = agent("bronto", "desktop", Some("p1"));
+    let token = original.issue(caller.clone(), HOUR);
+    let saved = digest(token.secret());
+    let restarted = CallerTokens::new();
+    assert!(restarted.resolve(token.secret()).is_none());
+    restarted.restore_digest(&saved, caller.clone()).unwrap();
+    assert_eq!(restarted.resolve(token.secret()), Some(caller));
+    restarted.revoke_digest(&saved);
+    assert!(restarted.resolve(token.secret()).is_none());
+    assert!(restarted
+        .restore_digest(&saved[..31], agent("other", "elsewhere", None))
+        .is_err());
+}
+
+#[test]
 fn a_token_resolves_to_its_caller_only_while_its_handle_lives() {
     let tokens = CallerTokens::new();
     let caller = Caller {

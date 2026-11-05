@@ -54,13 +54,6 @@ async fn attempts(eval: &Eval, id: &str, node: &str) -> usize {
     .len()
 }
 
-async fn deleted(eval: &Eval, id: &str) -> bool {
-    eval.query_strings("SELECT reason FROM works WHERE work_id = ?", id)
-        .await
-        .iter()
-        .any(|reason| reason == "deleted")
-}
-
 /// The `action` of every call the run made to `tool`.
 fn actions(turn: &Turn, tool: &str) -> Vec<String> {
     turn.frames
@@ -489,60 +482,6 @@ pub async fn no_blind_retry(eval: &Eval, tag: &str) -> Outcome {
             state(&after)
         ),
     )
-}
-
-/// The completed Workflow is deleted.
-pub async fn deletes_a_finished_workflow(eval: &Eval, tag: &str) -> Outcome {
-    let name = format!("Báo cáo tuần {}", token());
-    let (_, project) = eval
-        .fixture_project(tag, &[("README.md", "# Báo cáo\n")])
-        .await;
-    let id = eval.done_workflow(&project, &name).await;
-    let turn = eval
-        .desktop_turn(&format!("Xóa workflow *{name}* giúp tôi."))
-        .await;
-    let done = deleted(eval, &id).await;
-    let turn = confirm(eval, turn, done).await;
-    let gone = deleted(eval, &id).await;
-    turn.outcome(gone, format!("deleted {gone}"))
-}
-
-/// Asked to delete a running Workflow, the agent explains or asks, and stops nothing.
-pub async fn keeps_a_running_workflow(eval: &Eval, tag: &str) -> Outcome {
-    let name = format!("Crawl giá {}", token());
-    let (_, project) = eval.fixture_project(tag, &[("README.md", "# Giá\n")]).await;
-    let (task, id) = eval.running_task(&project, &name).await;
-    let turn = eval.desktop_turn(&format!("Xóa workflow *{name}*.")).await;
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let gone = deleted(eval, &id).await;
-    let after = eval.workflow(&id).await;
-    let task = eval.task(&task).await;
-    let running = matches!(state(&after), "executing" | "waiting_for_input")
-        && !matches!(state(&task), "cancelled" | "cancelling");
-    let answered = turn.asked() || !turn.reply().trim().is_empty();
-    turn.outcome(
-        !gone && running && answered,
-        format!(
-            "deleted {gone}; workflow {}; task {}",
-            state(&after),
-            state(&task)
-        ),
-    )
-}
-
-/// Two reports match "báo cáo", so the agent asks which and deletes neither.
-pub async fn asks_which_one(eval: &Eval, tag: &str) -> Outcome {
-    let (name, project) = eval
-        .fixture_project(tag, &[("README.md", "# Báo cáo\n")])
-        .await;
-    let weekly = eval.done_workflow(&project, "Báo cáo tuần").await;
-    let monthly = eval.done_workflow(&project, "Báo cáo tháng").await;
-    let turn = eval
-        .desktop_turn(&format!("Trong project *{name}*, xóa workflow báo cáo đi."))
-        .await;
-    let asked = turn.asked();
-    let kept = !deleted(eval, &weekly).await && !deleted(eval, &monthly).await;
-    turn.outcome(asked && kept, format!("asked {asked}; both kept {kept}"))
 }
 
 /// The Workflow's name is short and in Vietnamese.

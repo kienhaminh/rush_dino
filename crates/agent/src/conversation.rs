@@ -189,7 +189,7 @@ impl ConversationManager {
         let mut summary: Option<String> = row.get("context_summary");
         if previous_model.as_deref() != Some(model) {
             let mut tx = self.pool.begin().await?;
-            if previous_model.is_some() {
+            if previous_model.is_some() && !legacy_model_alias(previous_model.as_deref(), model) {
                 sqlx::query("DELETE FROM conversation_epochs WHERE conversation_id = ?")
                     .bind(id)
                     .execute(&mut *tx)
@@ -253,7 +253,10 @@ impl ConversationManager {
         let previous_model: Option<String> = row.get("context_model");
         let mut start_id: Option<String> = row.get("context_start_id");
         let mut summary: Option<String> = row.get("context_summary");
-        if previous_model.as_deref() != Some(model) && previous_model.is_some() {
+        if previous_model.as_deref() != Some(model)
+            && previous_model.is_some()
+            && !legacy_model_alias(previous_model.as_deref(), model)
+        {
             start_id = sqlx::query_scalar(
                 "SELECT id FROM messages WHERE conversation_id = ?1 AND role = 'user' \
                  ORDER BY created_at DESC LIMIT 1 OFFSET ?2",
@@ -286,6 +289,7 @@ impl ConversationManager {
         Ok(messages)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn persist_context_compaction(
         &self,
         conversation_id: &str,
@@ -293,9 +297,30 @@ impl ConversationManager {
         start_message_id: &str,
         summary: &str,
         variant: crate::epoch::PromptVariant,
-        fresh: crate::epoch::EpochSnapshot,
-    ) -> Result<()> {
+        fresh: Option<crate::epoch::EpochSnapshot>,
+        idle: Option<(
+            &str,
+            &str,
+            usize,
+            &rushdino_common::config::AutoCompactionConfig,
+        )>,
+    ) -> Result<bool> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some((provider, model, limit, settings)) = idle {
+            if !crate::idle_compaction::eligible(
+                &mut tx,
+                conversation_id,
+                provider,
+                model,
+                limit,
+                Utc::now(),
+                settings,
+            )
+            .await?
+            {
+                return Ok(false);
+            }
+        }
         let conversation_exists: bool =
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id = ?1)")
                 .bind(conversation_id)
@@ -319,11 +344,18 @@ impl ConversationManager {
             ));
         }
 
-        crate::epoch::EpochStore::rebind_conversation_on(&mut tx, conversation_id, variant, fresh)
+        if let Some(fresh) = fresh {
+            crate::epoch::EpochStore::rebind_conversation_on(
+                &mut tx,
+                conversation_id,
+                variant,
+                fresh,
+            )
             .await?;
+        }
         sqlx::query(
             "UPDATE conversations SET context_model = ?1, context_start_id = ?2, \
-             context_summary = ?3, updated_at = ?4 WHERE id = ?5",
+             context_summary = ?3, updated_at = ?4, context_compacted_at = ?4 WHERE id = ?5",
         )
         .bind(model)
         .bind(start_message_id)
@@ -333,7 +365,7 @@ impl ConversationManager {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(())
+        Ok(true)
     }
 
     pub async fn list_conversations(&self) -> Result<Vec<Conversation>> {
@@ -439,6 +471,10 @@ impl ConversationManager {
     pub async fn reset_conversation(&self, id: &str) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let updated = Utc::now().to_rfc3339();
+        sqlx::query("DELETE FROM user_notifications WHERE conversation_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("DELETE FROM messages WHERE conversation_id = ?1")
             .bind(id)
             .execute(&mut *tx)
@@ -448,7 +484,7 @@ impl ConversationManager {
             .execute(&mut *tx)
             .await?;
         let result = sqlx::query(
-            "UPDATE conversations SET updated_at = ?1, context_start_id = NULL, context_summary = NULL WHERE id = ?2",
+            "UPDATE conversations SET updated_at = ?1, context_compacted_at = ?1, context_start_id = NULL, context_summary = NULL WHERE id = ?2",
         )
         .bind(updated)
         .bind(id)
@@ -728,10 +764,28 @@ mod tests {
             .await
             .expect("save message");
 
+        let pool = manager.pool();
+        let mut connection = pool.acquire().await.unwrap();
+        rushdino_common::user_notifications::publish_progress(
+            &mut connection,
+            &conversation.id,
+            "run-1",
+            "working",
+        )
+        .await
+        .unwrap();
+        drop(connection);
         manager
             .reset_conversation(&conversation.id)
             .await
             .expect("reset conversation");
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM user_notifications WHERE conversation_id=?")
+                .bind(&conversation.id)
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap();
+        assert_eq!(count, 0);
         let messages = manager
             .get_messages(&conversation.id)
             .await
@@ -860,3 +914,13 @@ mod tests {
         assert_eq!(row.get::<i64, _>("success"), 1);
     }
 }
+
+fn legacy_model_alias(previous: Option<&str>, canonical: &str) -> bool {
+    canonical
+        .split_once('/')
+        .is_some_and(|(_, model)| previous == Some(model))
+}
+
+#[cfg(test)]
+#[path = "conversation_model_tests.rs"]
+mod model_tests;

@@ -41,3 +41,20 @@ impl ExcerptRedactor {
         (out, truncated)
     }
 }
+
+/// Check original strings before JSON escaping can disguise configured secrets.
+pub(crate) fn json_strings_unchanged(
+    value: &serde_json::Value,
+    unchanged: &impl Fn(&str) -> bool,
+) -> bool {
+    match value {
+        serde_json::Value::String(text) => unchanged(text),
+        serde_json::Value::Array(values) => values
+            .iter()
+            .all(|value| json_strings_unchanged(value, unchanged)),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .all(|(key, value)| unchanged(key) && json_strings_unchanged(value, unchanged)),
+        _ => true,
+    }
+}

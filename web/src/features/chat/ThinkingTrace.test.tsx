@@ -387,7 +387,9 @@ test("hides completed answer-only traces but keeps activity, actions, and failur
     span("s2", "tool_call", "message", "ok"),
   ];
   await render("running", answerOnly);
-  expect(host.querySelector(".thinking-header")?.textContent).toContain("Working");
+  expect(host.querySelector(".thinking-header")?.textContent).toContain(
+    "Working",
+  );
   await render("ok", answerOnly);
   expect(host.querySelector(".thinking-trace")).toBeNull();
   await render("ok", answerOnly, true);
@@ -410,4 +412,44 @@ test("hides completed answer-only traces but keeps activity, actions, and failur
     "Stopped after 1s",
   );
   await act(async () => view.unmount());
+});
+
+test("formats running and finished elapsed time in seconds, minutes and hours", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const view = createRoot(host);
+  for (const [ms, label] of [
+    [59999, "59s"],
+    [60000, "1m 0s"],
+    [3599999, "59m 59s"],
+    [3600000, "1h 0m 0s"],
+    [7682000, "2h 8m 2s"],
+  ] as const) {
+    for (const status of ["running", "ok", "cancelled"]) {
+      const root = {
+        ...span("root", "request", "Long task", status),
+        durationMs: status === "running" ? null : ms,
+      };
+      await act(async () =>
+        view.render(
+          <ThinkingTrace
+            trace={{
+              traceId: "elapsed",
+              root: { span: root, children: [] },
+              spans: [root],
+            }}
+            thoughts
+            now={start + ms}
+          />,
+        ),
+      );
+      const header = host.querySelector(".thinking-header");
+      expect(
+        status === "running"
+          ? header?.querySelector(".thinking-timer")?.textContent
+          : header?.textContent,
+      ).toContain(label);
+    }
+  }
+  await act(async () => view.unmount());
+  host.remove();
 });

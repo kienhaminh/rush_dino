@@ -25,6 +25,7 @@ pub mod templates;
 pub mod text;
 pub mod time;
 pub mod updates;
+pub mod user_notifications;
 #[cfg(windows)]
 pub(crate) mod windows_permissions;
 

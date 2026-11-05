@@ -25,7 +25,33 @@ async fn create_test_app(home: &Path) -> Router {
         auth_method: AuthMethod::None,
         base_url: Some("http://127.0.0.1:11435".to_owned()),
     };
-    support::create_test_app(home, vec![default_profile, override_profile], "llama3.2").await
+    rushdino_common::init::ensure_rushdino_dir_at(home).unwrap();
+    let mut config = rushdino_common::AppConfig::load_from_path(&home.join("config.toml")).unwrap();
+    config.chat_model_choice = Some(support::chat_on("offline-openai", "gpt-6.1-terra"));
+    config.profiles = vec![
+        default_profile,
+        override_profile,
+        ProviderProfile {
+            id: "offline-openai".to_owned(),
+            name: "Offline OpenAI".to_owned(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: Some("http://127.0.0.1:9/v1".to_owned()),
+        },
+    ];
+    let credentials = rushdino_common::CredentialsConfig {
+        profiles: [(
+            "offline-openai".to_owned(),
+            rushdino_common::config::ProfileSecrets {
+                api_key: Some("fixture-key".to_owned()),
+                ..Default::default()
+            },
+        )]
+        .into_iter()
+        .collect(),
+        ..Default::default()
+    };
+    support::build_test_app(home, config, credentials).await
 }
 
 async fn spawn_test_server(home: &Path) -> (String, tokio::task::JoinHandle<()>) {

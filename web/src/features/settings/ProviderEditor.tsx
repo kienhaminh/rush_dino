@@ -94,6 +94,7 @@ export function ProviderEditor({
       footer={
         <div className="flex flex-wrap justify-end gap-2">
           <Button
+            size="lg"
             type="button"
             variant="outline"
             disabled={mutation.isPending}
@@ -101,7 +102,12 @@ export function ProviderEditor({
           >
             Cancel
           </Button>
-          <Button type="submit" form={formId} disabled={mutation.isPending}>
+          <Button
+            size="lg"
+            type="submit"
+            form={formId}
+            disabled={mutation.isPending}
+          >
             {mutation.isPending ? "Saving…" : "Save provider"}
           </Button>
         </div>

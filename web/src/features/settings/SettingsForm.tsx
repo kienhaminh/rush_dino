@@ -131,7 +131,7 @@ export function SettingsForm({ config }: { config: Config }) {
       </FieldGroup>
       <ErrorNotice error={mutation.error} />
       <div className="settings-save-row">
-        <Button size="sm" type="submit" disabled={mutation.isPending}>
+        <Button size="lg" type="submit" disabled={mutation.isPending}>
           {mutation.isPending ? "Saving…" : "Save settings"}
         </Button>
         {savedRevision === editRevision ? (

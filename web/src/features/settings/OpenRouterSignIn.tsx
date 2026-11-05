@@ -64,7 +64,7 @@ export function OpenRouterSignIn({ onClose }: { onClose: () => void }) {
       onClose={onClose}
       footer={
         <div className="flex justify-end">
-          <Button variant="outline" onClick={onClose}>
+          <Button size="lg" variant="outline" onClick={onClose}>
             {connected ? "Done" : "Cancel"}
           </Button>
         </div>
@@ -77,7 +77,11 @@ export function OpenRouterSignIn({ onClose }: { onClose: () => void }) {
             : "Authorize RushDino in OpenRouter, then return here. Your profile is added automatically."}
         </p>
         {!session ? (
-          <Button disabled={start.isPending} onClick={() => start.mutate()}>
+          <Button
+            size="lg"
+            disabled={start.isPending}
+            onClick={() => start.mutate()}
+          >
             {start.isPending ? <Spinner data-icon="inline-start" /> : null}
             {start.isPending ? "Preparing…" : "Prepare sign-in"}
           </Button>

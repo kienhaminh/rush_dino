@@ -39,8 +39,12 @@ export function AutonomyBanner() {
   const change = useSetAutonomy();
   if (!state.data?.engaged) return null;
   return (
-    <Alert role="status">
-      <AlertDescription>
+    <Alert
+      appearance="inline"
+      role="status"
+      className="flex flex-wrap items-center"
+    >
+      <AlertDescription className="min-w-48 flex-1">
         Autonomous work is off. Chat still works.
       </AlertDescription>
       <Button

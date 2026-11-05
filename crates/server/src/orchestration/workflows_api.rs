@@ -38,12 +38,6 @@ impl From<OperationError> for PilotApiError {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct DeleteWorkflowRequest {
-    expected_version: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WorkflowListQuery {
     project_id: Option<String>,
     agent_id: Option<String>,
@@ -120,22 +114,6 @@ pub(crate) async fn get(
             .workflow_get(&owner, caller.as_ref(), &id)
             .await?,
     ))
-}
-
-pub(crate) async fn delete(
-    Path(id): Path<String>,
-    State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-    agent: crate::routes::RequestCaller,
-    Json(request): Json<DeleteWorkflowRequest>,
-) -> Result<StatusCode, PilotApiError> {
-    let owner = state.orchestration.owner(principal)?;
-    let caller = agent.caller();
-    state
-        .orchestration
-        .workflow_delete(&owner, caller.as_ref(), &id, request.expected_version)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 pub(crate) async fn command(

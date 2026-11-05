@@ -221,7 +221,7 @@ export function TaskDetailView({
             {task.error ? (
               <div
                 role="alert"
-                className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
+                className="flex flex-wrap items-center gap-3 text-sm text-destructive"
               >
                 <span>Unable to load this task.</span>
                 <Button
@@ -234,17 +234,14 @@ export function TaskDetailView({
               </div>
             ) : null}
             {commandError ? (
-              <div
-                role="alert"
-                className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
-              >
+              <div role="alert" className="text-sm text-destructive">
                 {commandError}
               </div>
             ) : null}
             {projects.error ? (
               <div
                 role="alert"
-                className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm"
+                className="flex flex-wrap items-center gap-3 text-sm text-destructive"
               >
                 <span>Project details could not be loaded.</span>
                 <Button
@@ -381,7 +378,7 @@ export function TaskDetailView({
               {editing && (!projects.data || !processes.data) ? (
                 <div
                   role={projects.error || processes.error ? "alert" : "status"}
-                  className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm"
+                  className="mt-4 flex flex-wrap items-center gap-3 text-sm"
                 >
                   <span>
                     {projects.error || processes.error

@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use super::{
-    catalog, expr::parse_expression, Diagnostics, UiExpr, UiNode, MAX_UI_ELEMENT_DEPTH,
-    MAX_UI_NODES,
+    Diagnostics, MAX_UI_ELEMENT_DEPTH, MAX_UI_NODES, UiExpr, UiNode, catalog,
+    expr::parse_expression,
 };
 
 pub(crate) enum RawSegment {

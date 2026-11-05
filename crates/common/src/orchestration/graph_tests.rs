@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{
-    parse_workflow_graph, ready_workflow_node_ids, validate_workflow_graph, WorkflowGraph,
+    WorkflowGraph, parse_workflow_graph, ready_workflow_node_ids, validate_workflow_graph,
 };
 
 fn script_node(id: &str, depends_on: &[&str]) -> Value {
@@ -102,9 +102,11 @@ fn cycles_duplicate_ids_and_dangling_references_are_rejected() {
 #[test]
 fn per_node_inputs_and_total_serialized_size_are_bounded() {
     let mut graph = fork_join();
-    graph["nodes"][1]["dependsOn"] = json!((0..65)
-        .map(|index| format!("node-{index}"))
-        .collect::<Vec<_>>());
+    graph["nodes"][1]["dependsOn"] = json!(
+        (0..65)
+            .map(|index| format!("node-{index}"))
+            .collect::<Vec<_>>()
+    );
     assert!(codes(&graph).contains(&"graph_size_exceeded"));
 
     let oversized = format!(
@@ -119,15 +121,19 @@ fn per_node_inputs_and_total_serialized_size_are_bounded() {
 fn completion_criteria_must_be_present_and_distinct() {
     let mut graph: WorkflowGraph = serde_json::from_value(fork_join()).unwrap();
     graph.criteria.clear();
-    assert!(validate_workflow_graph(&graph)
-        .unwrap_err()
-        .iter()
-        .any(|d| d.code == "criteria_required"));
+    assert!(
+        validate_workflow_graph(&graph)
+            .unwrap_err()
+            .iter()
+            .any(|d| d.code == "criteria_required")
+    );
     graph.criteria = vec!["A result".into(), "A result".into()];
-    assert!(validate_workflow_graph(&graph)
-        .unwrap_err()
-        .iter()
-        .any(|d| d.code == "criterion_duplicate"));
+    assert!(
+        validate_workflow_graph(&graph)
+            .unwrap_err()
+            .iter()
+            .any(|d| d.code == "criterion_duplicate")
+    );
 }
 
 fn retired_graphs() -> [(u32, Value); 2] {
@@ -184,9 +190,11 @@ fn retired_schema_versions_are_refused_at_admission() {
         assert_eq!(diagnostics.len(), 1, "schemaVersion {version}");
         assert_eq!(diagnostics[0].code, "graph_schema_retired");
         assert_eq!(diagnostics[0].path, "graph.schemaVersion");
-        assert!(diagnostics[0]
-            .to_string()
-            .contains("author a schemaVersion 4 graph"));
+        assert!(
+            diagnostics[0]
+                .to_string()
+                .contains("author a schemaVersion 4 graph")
+        );
         assert!(super::validate_workflow_template(&graph).is_err());
     }
 }
@@ -351,10 +359,12 @@ fn v4_scripts_require_bounded_sources_and_both_validator_levels() {
     let mut oversized_script = value;
     oversized_script["nodes"][0]["script"]["source"] = json!("x".repeat(65_537));
     let graph: WorkflowGraph = serde_json::from_value(oversized_script).unwrap();
-    assert!(validate_workflow_graph(&graph)
-        .unwrap_err()
-        .iter()
-        .any(|diagnostic| diagnostic.code == "script_source_invalid"));
+    assert!(
+        validate_workflow_graph(&graph)
+            .unwrap_err()
+            .iter()
+            .any(|diagnostic| diagnostic.code == "script_source_invalid")
+    );
 }
 
 #[test]
@@ -419,10 +429,12 @@ fn typed_nodes_may_omit_their_always_empty_legacy_io_lists() {
 
         let parsed = parse(&graph);
 
-        assert!(parsed
-            .nodes
-            .iter()
-            .all(|node| node.inputs.is_empty() && node.outputs.is_empty()));
+        assert!(
+            parsed
+                .nodes
+                .iter()
+                .all(|node| node.inputs.is_empty() && node.outputs.is_empty())
+        );
         let reserialized = serde_json::to_value(&parsed).unwrap();
         assert_eq!(reserialized["nodes"][0]["inputs"], json!([]));
     }

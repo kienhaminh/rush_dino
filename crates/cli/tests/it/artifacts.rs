@@ -33,15 +33,15 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use axum::{extract::State, routing::post, Json, Router};
-use base64::{engine::general_purpose::STANDARD, Engine};
-use rushdino_common::{commands::CommandRequest, AppConfig};
-use serde_json::{json, Value};
+use axum::{Json, Router, extract::State, routing::post};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rushdino_common::{AppConfig, commands::CommandRequest};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use support::{
-    assert_error, cli, free_port, head_commit, serve, start_server, write_home, Evidence, Http,
-    PROVIDER_KEY,
+    Evidence, Http, PROVIDER_KEY, assert_error, cli, free_port, head_commit, serve, start_server,
+    write_home,
 };
 
 const SECRET: &str = "h07-operator-secret-5c1d";

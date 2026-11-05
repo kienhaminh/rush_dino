@@ -63,7 +63,7 @@ pub fn plain(command: &str) -> bool {
 /// Whether `command` is plain and none of its programs reads a file's contents: safe to run
 /// unjudged even where no fence keeps the runtime's credentials closed (ADR 0017).
 pub fn plain_without_contents(command: &str) -> bool {
-    plain_with(command, |name, _| {
+    plain_with(command, |name, args| {
         matches!(
             name,
             "cd" | "pwd"
@@ -81,7 +81,7 @@ pub fn plain_without_contents(command: &str) -> bool {
                 | "realpath"
                 | "true"
                 | "false"
-        )
+        ) && read_only(name, args)
     })
 }
 
@@ -143,9 +143,10 @@ fn read_only(name: &str, args: &[&str]) -> bool {
     };
     let long = |prefix: &str| args.iter().any(|arg| arg.starts_with(prefix));
     match name {
-        "cd" | "ls" | "pwd" | "echo" | "printf" | "cat" | "head" | "tail" | "wc" | "grep"
-        | "which" | "whoami" | "id" | "uname" | "basename" | "dirname" | "realpath" | "stat"
-        | "du" | "df" | "cut" | "tr" | "diff" | "cmp" | "true" | "false" => true,
+        "cd" | "ls" | "pwd" | "echo" | "cat" | "head" | "tail" | "wc" | "grep" | "which"
+        | "whoami" | "id" | "uname" | "basename" | "dirname" | "realpath" | "stat" | "du"
+        | "df" | "cut" | "tr" | "diff" | "cmp" | "true" | "false" => true,
+        "printf" => !short('v'),
         "rg" => !long("--pre"),
         "sort" => !short('o') && !long("--output") && !long("--compress-program"),
         "date" => {
@@ -171,8 +172,174 @@ fn read_only(name: &str, args: &[&str]) -> bool {
             )
         }),
         "git" => git_read_only(args),
+        "rushdino" => cli_read_only(args),
         _ => false,
     }
+}
+
+fn cli_read_only(args: &[&str]) -> bool {
+    // Help before any command arguments cannot launch a trailing shell payload.
+    let help_path = args.len() <= 3
+        || matches!(args, ["workflow", "run", _, _])
+        || matches!(
+            args,
+            ["project" | "projects", "library" | "spec" | "folder", _, _]
+        );
+    if args
+        .last()
+        .is_some_and(|arg| matches!(*arg, "--help" | "-h"))
+        && help_path
+        && args[..args.len() - 1]
+            .iter()
+            .all(|arg| !arg.starts_with('-'))
+    {
+        return true;
+    }
+    let (rest, positionals, values, switches): (&[&str], usize, &[&str], &[&str]) = match args {
+        ["status" | "health" | "doctor", rest @ ..] | ["updates", "status", rest @ ..] => {
+            (rest, 0, &[], &[])
+        }
+        ["task" | "tasks", "list", rest @ ..] => (rest, 0, &["--project"], &[]),
+        ["task" | "tasks" | "workflow" | "agent" | "agents" | "skill" | "skills" | "cron"
+        | "env", "get", rest @ ..] => (rest, 1, &[], &[]),
+        ["workflow" | "agent" | "agents" | "skill" | "skills" | "cron" | "env", "list", rest @ ..]
+        | ["skill" | "skills", "catalog", rest @ ..]
+        | ["workflow", "run", "list", rest @ ..] => (rest, 0, &[], &[]),
+        ["workflow", "run", "get", rest @ ..] => (rest, 1, &[], &[]),
+        ["project" | "projects", "list", rest @ ..] => (rest, 0, &[], &[]),
+        ["project" | "projects", "get", rest @ ..] => (rest, 1, &["--project-id"], &[]),
+        ["project" | "projects", "folder", "list", rest @ ..] => (rest, 0, &["--project-id"], &[]),
+        ["project" | "projects", "workflow" | "conversation", "list", rest @ ..] => {
+            (rest, 1, &[], &[])
+        }
+        ["project" | "projects", "checks", rest @ ..] => (rest, 0, &["--dir"], &[]),
+        ["project" | "projects", "spec", "list", rest @ ..]
+        | ["project" | "projects", "library", "documents" | "marks" | "uploads", rest @ ..] => {
+            (rest, 0, &["--project"], &[])
+        }
+        ["project" | "projects", "spec", "get", rest @ ..]
+        | ["project" | "projects", "library", "upload-text", rest @ ..] => {
+            (rest, 1, &["--project"], &[])
+        }
+        ["project" | "projects", "library", "read", rest @ ..] => {
+            (rest, 1, &["--project", "--root"], &[])
+        }
+        ["session" | "sessions", "list", rest @ ..] => (rest, 0, &["--project"], &["--global"]),
+        ["session" | "sessions", "get", rest @ ..] => (rest, 1, &[], &[]),
+        ["session" | "sessions", "search", rest @ ..] => (rest, 1, &["--project", "--limit"], &[]),
+        ["session" | "sessions", "history", rest @ ..] | ["cron", "runs", rest @ ..] => {
+            (rest, 1, &["--limit"], &[])
+        }
+        ["run" | "runs", "list", rest @ ..] => (rest, 0, &["--state", "--limit"], &[]),
+        ["run" | "runs", "get", rest @ ..] => (rest, 1, &[], &[]),
+        ["run" | "runs", "wait", rest @ ..] => (rest, 1, &["--timeout-ms"], &["--finished"]),
+        ["env", "logs", rest @ ..] => (rest, 1, &["--service", "--lines"], &[]),
+        ["process" | "processes", "list", rest @ ..] => (rest, 0, &[], &[]),
+        ["process" | "processes", "status", rest @ ..] => (rest, 1, &[], &[]),
+        ["process" | "processes", "logs", rest @ ..] => (
+            rest,
+            1,
+            &["--tail", "--since", "--follow-for", "--grep", "--stream"],
+            &[],
+        ),
+        ["process" | "processes", "wait", rest @ ..] => {
+            (rest, 1, &["--for-output", "--timeout", "--since"], &[])
+        }
+        ["worktree", "list", rest @ ..] => (rest, 0, &["--project", "--folder"], &[]),
+        ["skill-proposal", "list", rest @ ..] => (rest, 0, &["--scope"], &[]),
+        ["config", "get", rest @ ..] => (rest, 1, &[], &[]),
+        ["memory", "search", rest @ ..] => (rest, 1, &["--project", "--layer", "--limit"], &[]),
+        ["knowledge", "search", rest @ ..] => (rest, 1, &["--project", "--limit"], &[]),
+        ["catalog", "list", rest @ ..] => (
+            rest,
+            0,
+            &["--scope", "--cursor", "--limit", "--available-only"],
+            &[],
+        ),
+        ["catalog", "describe", rest @ ..] => (
+            rest,
+            0,
+            &["--command-id", "--scope", "--contract-version"],
+            &[],
+        ),
+        ["system", "health" | "status", rest @ ..] | ["machine", "status", rest @ ..] => {
+            (rest, 0, &[], &[])
+        }
+        ["machine", "usage", rest @ ..] => (rest, 0, &["--path"], &[]),
+        ["environment", "get", rest @ ..] => (rest, 0, &["--environment-id"], &[]),
+        ["execution", "get" | "wait", rest @ ..] => (
+            rest,
+            0,
+            &[
+                "--execution-id",
+                "--stdout-offset",
+                "--stderr-offset",
+                "--max-bytes",
+                "--cursor",
+                "--timeout-ms",
+            ],
+            &[],
+        ),
+        ["artifact", "get", rest @ ..] => (
+            rest,
+            0,
+            &["--artifact-id", "--offset-bytes", "--max-bytes"],
+            &[],
+        ),
+        ["artifact", "list", rest @ ..] => {
+            (rest, 0, &["--invocation-id", "--cursor", "--limit"], &[])
+        }
+        ["files", "find" | "search", rest @ ..] => (
+            rest,
+            0,
+            &[
+                "--workspace-id",
+                "--pattern",
+                "--query",
+                "--glob",
+                "--cursor",
+                "--limit",
+            ],
+            &[],
+        ),
+        ["files", "read", rest @ ..] => (
+            rest,
+            0,
+            &[
+                "--workspace-id",
+                "--path",
+                "--offset-bytes",
+                "--max-bytes",
+                "--expected-digest",
+            ],
+            &[],
+        ),
+        ["workspace", "status", rest @ ..] => (rest, 0, &["--workspace-id", "--limit"], &[]),
+        _ => return false,
+    };
+    let mut words = rest.iter();
+    let mut positional_count = 0;
+    while let Some(word) = words.next() {
+        if matches!(*word, "--json" | "--help" | "-h") || switches.contains(word) {
+            continue;
+        }
+        let (flag, inline) = word
+            .split_once('=')
+            .map_or((*word, None), |(flag, value)| (flag, Some(value)));
+        if values.contains(&flag) || matches!(flag, "--request-id" | "--task-id") {
+            if inline
+                .or_else(|| words.next().copied())
+                .is_none_or(|value| value.is_empty() || value.starts_with('-'))
+            {
+                return false;
+            }
+        } else if word.starts_with('-') {
+            return false;
+        } else {
+            positional_count += 1;
+        }
+    }
+    positional_count <= positionals
 }
 
 fn git_read_only(args: &[&str]) -> bool {
@@ -422,11 +589,11 @@ fn rule(command: &Command, depth: u8) -> Option<&'static str> {
 }
 
 fn rushdino(args: &[String]) -> Option<&'static str> {
-    let words: Vec<&str> = args
-        .iter()
-        .map(String::as_str)
-        .filter(|a| !a.starts_with('-'))
-        .collect();
+    let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if cli_read_only(&words) {
+        return None;
+    }
+    words.retain(|word| !word.starts_with('-'));
     match words.as_slice() {
         ["reset", ..] => Some("deletes RushDino data"),
         ["uninstall", ..] => Some("removes RushDino"),
@@ -434,6 +601,8 @@ fn rushdino(args: &[String]) -> Option<&'static str> {
         ["project" | "projects", "delete", ..]
         | ["skill" | "skills", "remove", ..]
         | ["agent" | "agents", "delete", ..]
+        | ["task" | "tasks", "delete", ..]
+        | ["workflow", "delete", ..]
         | ["cron", "delete", ..] => Some("deletes data"),
         ["env", "rm", ..] => Some("removes an Environment's worktree"),
         ["project", "folder", "unlink", ..] => Some("unlinks a Project folder"),

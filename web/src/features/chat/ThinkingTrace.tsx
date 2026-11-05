@@ -303,8 +303,14 @@ function inputField(span: Span, field: string): string | null {
   }
 }
 
-function seconds(ms: number): string {
-  return `${Math.max(0, Math.floor(ms / 1000))}s`;
+function elapsedTime(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const seconds = total % 60;
+  const minutes = Math.floor(total / 60) % 60;
+  const hours = Math.floor(total / 3600);
+  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
+  if (total >= 60) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
 }
 
 function stepKind(span: Span): StepKind {
@@ -544,7 +550,7 @@ function TeammateCard({ team, now }: { team: Teammate; now: number }) {
         >
           {team.status}
         </span>
-        <span className="thinking-timer">{seconds(elapsed)}</span>
+        <span className="thinking-timer">{elapsedTime(elapsed)}</span>
         {team.steps.length > 0 && (
           <QuietIcon
             name="chevD"
@@ -632,8 +638,8 @@ export function ThinkingTrace({
   const title = live
     ? "Working"
     : failed || cancelled
-      ? `Stopped after ${seconds(elapsed)}`
-      : `Worked for ${seconds(elapsed)}`;
+      ? `Stopped after ${elapsedTime(elapsed)}`
+      : `Worked for ${elapsedTime(elapsed)}`;
 
   return (
     <section
@@ -658,7 +664,7 @@ export function ThinkingTrace({
           <QuietIcon name="history" size={16} className="thinking-end-icon" />
         )}
         <span className={cn(live && "thinking-shimmer")}>{title}</span>
-        {live && <span className="thinking-timer">{seconds(elapsed)}</span>}
+        {live && <span className="thinking-timer">{elapsedTime(elapsed)}</span>}
         <QuietIcon
           name="chevD"
           size={16}

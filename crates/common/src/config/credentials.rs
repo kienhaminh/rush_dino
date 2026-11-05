@@ -24,6 +24,12 @@ pub struct CredentialsConfig {
     pub api_secret: Option<String>,
     #[serde(default)]
     pub telegram_bot_token: Option<String>,
+    #[serde(default)]
+    pub telegram_api_id: Option<i32>,
+    #[serde(default)]
+    pub telegram_api_hash: Option<String>,
+    #[serde(default)]
+    pub telegram_mtproto_session: Option<String>,
 }
 
 impl CredentialsConfig {

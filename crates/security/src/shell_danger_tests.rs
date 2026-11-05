@@ -128,6 +128,9 @@ fn flags_dangerous_commands_with_a_reason() {
         ("rushdino agent delete researcher", "deletes data"),
         ("rushdino cron delete job-1 --json", "deletes data"),
         ("rushdino agents delete researcher --json", "deletes data"),
+        ("rushdino task delete t1 --json", "deletes data"),
+        ("rushdino tasks delete t1", "deletes data"),
+        ("rushdino workflow delete w1 --json", "deletes data"),
         (
             "rushdino env rm env-1 --json",
             "removes an Environment's worktree",
@@ -162,6 +165,7 @@ fn sees_through_chaining_and_wrappers() {
         "sh -c 'rm -rf build'",
         "bash -lc \"cd x && rm -rf build\"",
         "cd x && sudo make install",
+        "echo ok && rushdino workflow delete w1 --json",
     ] {
         assert!(dangerous(command).is_some(), "{command}");
     }
@@ -195,7 +199,11 @@ fn leaves_safe_commands_alone() {
         "2>&1 cargo build",
         "cargo build 2>&1 | tail -5",
         "rushdino projects list --json",
+        "rushdino task delete --help",
         "rushdino task list --json",
+        "rushdino workflow list --json",
+        "rushdino workflow run list --json",
+        "rushdino workflow run cancel r1 --json",
         "rushdino session search pricing --json",
         "rushdino projects create --name x",
         "rushdino skills list",
@@ -216,6 +224,12 @@ fn plain_commands_are_read_only() {
     for command in [
         "ls",
         "ls -la src",
+        "rushdino task list --project=p1 --json | head -20",
+        "rushdino catalog list --scope project --available-only true --request-id read1 --json",
+        "rushdino updates status",
+        "rushdino files read --workspace-id ws1 --path README.md --max-bytes 4000",
+        "rushdino process list; rushdino tasks list",
+        "rushdino project library upload --help",
         "pwd && ls",
         "cd src && ls",
         "echo hello",
@@ -241,6 +255,21 @@ fn plain_commands_are_read_only() {
 fn everything_else_is_not_plain() {
     for command in [
         "rm -rf x",
+        "printf -v RUSHDINO_HOST elsewhere; rushdino task list",
+        "rushdino task list --project",
+        "rushdino task list --project=",
+        "rushdino task list --project --delete",
+        "rushdino task list extra-argument",
+        "rushdino task list --host evil",
+        "rushdino files read --workspace-id ws1 --path a --as-artifact true",
+        "rushdino workspace diff --workspace-id ws1",
+        "rushdino process start -- echo --help",
+        "rushdino task list --json=delete",
+        "rushdino files read --args-file request.json",
+        "rushdino task list; function rushdino() { touch changed; }",
+        "rushdino task list | tee out.json",
+        "env RUSHDINO_HOME=/other rushdino task list",
+        "./rushdino task list",
         "cargo test",
         "npm install",
         "python3 x.py",
@@ -283,6 +312,7 @@ fn everything_else_is_not_plain() {
 #[test]
 fn unfenced_commands_that_read_contents_are_not_plain() {
     for command in [
+        "printf -v PATH /tmp",
         "cat ~/.rushdino/cred*",
         "head $RUSHDINO_HOME/credentials.toml",
         "find ~ -name credentials.toml -exec cat {} +",

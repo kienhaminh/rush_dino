@@ -1,6 +1,9 @@
 use std::{
     collections::{HashMap, VecDeque},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
@@ -71,12 +74,14 @@ pub struct AgentRuntime {
     /// One lock per lane: work in one conversation never waits on another's database writes.
     /// The map itself is locked only to look a lane up.
     lanes: std::sync::Mutex<HashMap<String, Lane>>,
+    context_lanes: std::sync::Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
     waiters: Mutex<HashMap<String, Arc<Notify>>>,
     inbox_notify: Arc<Notify>,
     /// Background Trial runs by Experiment.
     trial_tasks: std::sync::Mutex<HashMap<String, Vec<TrialBatch>>>,
     /// The caller tokens of agents' running shell commands and background processes (ADR 0061).
     caller_tokens: Arc<crate::caller_tokens::CallerTokens>,
+    permission_policy: Arc<AtomicU8>,
 }
 
 /// One background run of an input's Trials and the signal that stops it.
@@ -86,6 +91,9 @@ pub(crate) struct TrialBatch {
 }
 
 impl AgentRuntime {
+    pub fn database_pool(&self) -> Arc<SqlitePool> {
+        self.store.pool.clone()
+    }
     pub(crate) fn track_trials(&self, experiment_id: &str, batch: TrialBatch) {
         let mut tasks = self.trial_tasks.lock().unwrap_or_else(|e| e.into_inner());
         let running = tasks.entry(experiment_id.to_owned()).or_default();
@@ -105,15 +113,31 @@ impl AgentRuntime {
         Self {
             store: RunStore::new(pool),
             lanes: std::sync::Mutex::new(HashMap::new()),
+            context_lanes: Default::default(),
             waiters: Mutex::new(HashMap::new()),
             inbox_notify: Arc::new(Notify::new()),
             trial_tasks: Default::default(),
             caller_tokens: crate::caller_tokens::CallerTokens::new(),
+            permission_policy: Arc::new(AtomicU8::new(0)),
         }
     }
 
     pub fn caller_tokens(&self) -> &Arc<crate::caller_tokens::CallerTokens> {
         &self.caller_tokens
+    }
+
+    pub fn permission_policy_handle(&self) -> Arc<AtomicU8> {
+        self.permission_policy.clone()
+    }
+
+    pub fn set_permission_policy(&self, policy: rushdino_common::config::PermissionPolicy) {
+        use rushdino_common::config::PermissionPolicy;
+        let value = match policy {
+            PermissionPolicy::Standard => 0,
+            PermissionPolicy::AutoReview => 1,
+            PermissionPolicy::FullAccess => 2,
+        };
+        self.permission_policy.store(value, Ordering::Release);
     }
 
     pub(crate) fn inbox_notify(&self) -> Arc<Notify> {
@@ -292,6 +316,25 @@ impl AgentRuntime {
         Ok((next, start_now))
     }
 
+    fn context_lane(&self, id: &str) -> Arc<Mutex<()>> {
+        let mut lanes = self
+            .context_lanes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(lane) = lanes.get(id).and_then(std::sync::Weak::upgrade) {
+            return lane;
+        }
+        lanes.retain(|_, lane| lane.strong_count() > 0);
+        let lane = Arc::new(Mutex::new(()));
+        lanes.insert(id.to_owned(), Arc::downgrade(&lane));
+        lane
+    }
+
+    /// Shared by reusable context owners, including owners outside the assistant queue.
+    pub(crate) async fn context_guard(&self, id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        self.context_lane(id).lock_owned().await
+    }
+
     /// Runs a conversation operation while its assistant lane is idle and held.
     /// Turns admitted during the operation wait, then read the resulting context.
     pub(crate) async fn with_idle_conversation_lane<T, F>(
@@ -302,6 +345,14 @@ impl AgentRuntime {
     where
         F: std::future::Future<Output = Result<T>>,
     {
+        let _context = self
+            .context_lane(conversation_id)
+            .try_lock_owned()
+            .map_err(|_| {
+                rushdino_common::AppError::Conflict(
+                    "The session context is currently in use.".to_owned(),
+                )
+            })?;
         let lane = self.lane(conversation_id);
         let guard = match lane.try_lock() {
             Ok(guard) => guard,

@@ -389,6 +389,7 @@ api_routes! {
     }
     "/api/processes/:id" {
         PUT orchestration::process::update => Main "Update a reusable workflow",
+        DELETE orchestration::process::delete => Main "Delete a reusable workflow",
     }
     "/api/tasks" {
         GET orchestration::task::list => Agent "List tasks",
@@ -400,6 +401,7 @@ api_routes! {
     "/api/tasks/:id" {
         GET orchestration::task::get => Agent "Get a task",
         PUT orchestration::task::update => Agent "Update a draft task",
+        DELETE orchestration::task::delete => Agent "Delete a task",
     }
     "/api/tasks/:id/commands" {
         POST orchestration::task::command => Agent "Start, resume, cancel a task, answer its preparation or approve its proposal",
@@ -410,7 +412,6 @@ api_routes! {
     }
     "/api/workflows/:id" {
         GET orchestration::workflows_api::get => Agent "Get a workflow",
-        DELETE orchestration::workflows_api::delete => Agent "Delete a workflow",
     }
     "/api/workflows/:id/commands" {
         POST orchestration::workflows_api::command => Agent "Pause, resume, cancel or retry a workflow",
@@ -579,6 +580,12 @@ api_routes! {
         GET routes::config::get_config => Main "Read config.toml; an agent gets secrets redacted",
         PATCH routes::config::patch_config => Main "Merge-patch config.toml; an agent only the keys Main may set",
     }
+    "/api/typesafe/connection" {
+        GET routes::config::typesafe_connection => "Read the last TypeSafe connection test",
+    }
+    "/api/typesafe/test-connection" {
+        POST routes::config::test_typesafe_connection => "Test the TypeSafe connection",
+    }
     "/api/credentials" {
         GET routes::config::get_credentials => "Read credentials, masked",
         PATCH routes::config::patch_credentials => "Merge-patch credentials.toml",
@@ -648,6 +655,9 @@ api_routes! {
     }
     "/api/mcp/status" {
         GET routes::mcp::get_mcp_status => "MCP server status",
+    }
+    "/api/telegram/mtproto/test" {
+        POST telegram::mtproto::test_connection => "Test saved Telegram MTProto credentials",
     }
     "/api/telegram/status" {
         GET telegram::status => "Telegram connection status",

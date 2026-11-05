@@ -281,7 +281,9 @@ async fn start_fixture_servers(
             &format!("/bot{BOT_TOKEN}/sendChatAction"),
             post(telegram_chat_action),
         )
-        .route("/v1/chat/completions", post(recorded_completions))
+        .merge(crate::support::responses_mock::routes(post(
+            recorded_completions,
+        )))
         .with_state(FixtureState { telegram, provider });
     let listener = TcpListener::bind("127.0.0.1:0")
         .await

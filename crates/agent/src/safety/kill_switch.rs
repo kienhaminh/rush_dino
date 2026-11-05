@@ -8,7 +8,7 @@ use chrono::Utc;
 use rushdino_common::Result;
 use serde::Serialize;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{watch, Mutex};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -76,8 +76,8 @@ impl KillSwitch {
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let was_engaged = Self::engaged_tx(&mut tx).await?;
         sqlx::query(
-            "INSERT INTO kill_switch (singleton, engaged, changed_by, changed_at) VALUES (1, ?1, ?2, ?3) \
-             ON CONFLICT(singleton) DO UPDATE SET engaged = ?1, changed_by = ?2, changed_at = ?3",
+            "INSERT INTO kill_switch (singleton, engaged, changed_by, changed_at, generation) VALUES (1, ?1, ?2, ?3, ?1) \
+             ON CONFLICT(singleton) DO UPDATE SET generation=kill_switch.generation + CASE WHEN ?1=1 AND kill_switch.engaged=0 THEN 1 ELSE 0 END, engaged = ?1, changed_by = ?2, changed_at = ?3",
         )
         .bind(i64::from(engaged))
         .bind(actor)

@@ -169,6 +169,7 @@ impl InboxDispatcher {
         run: &crate::runtime::RunSnapshot,
         input: &str,
     ) -> Result<ChatResponse> {
+        let _context_guard = requests.runtime.context_guard(&binding.session_id).await;
         let registry = self
             .turn
             .registry
@@ -490,6 +491,7 @@ impl InboxDispatcher {
             .complete_turn(
                 &binding.session_id,
                 TurnCompletion {
+                    notification_run: None,
                     opening_ids: &opening,
                     messages: &all_messages,
                     transcript: TranscriptPolicy::Preserve {
@@ -573,6 +575,7 @@ impl InboxDispatcher {
         phase: &str,
         input: &str,
     ) -> Result<ChatResponse> {
+        let _context_guard = requests.runtime.context_guard(&binding.session_id).await;
         let mut template = self
             .turn
             .agent_manager
@@ -879,6 +882,7 @@ impl InboxDispatcher {
             .complete_turn(
                 &binding.session_id,
                 TurnCompletion {
+                    notification_run: None,
                     opening_ids: &opening,
                     messages: &all_messages,
                     transcript: TranscriptPolicy::Preserve {

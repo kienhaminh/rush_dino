@@ -201,11 +201,12 @@ impl OrchestrationService {
             return Ok(task);
         }
         validate_project_and_process(&mut tx, owner, &input.project_id, None).await?;
+        let origin = super::task::task_origin(&mut tx, caller).await?;
         let id = format!("task_{}", uuid::Uuid::new_v4().simple());
         let now = chrono::Utc::now().to_rfc3339();
-        sqlx::query("INSERT INTO tasks(task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,preferred_process_id,workflow_selection,state,created_at,updated_at) VALUES(?,?,?,?,0,?,?,'[]',?,NULL,'auto','planning',?,?)")
+        sqlx::query("INSERT INTO tasks(task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,preferred_process_id,workflow_selection,state,created_at,updated_at,origin_conversation_id) VALUES(?,?,?,?,0,?,?,'[]',?,NULL,'auto','planning',?,?,?)")
             .bind(&id).bind(owner).bind(&input.command_id).bind(&digest).bind(title_from_idea(&input.idea))
-            .bind(&input.idea).bind(&input.project_id).bind(&now).bind(&now).execute(&mut *tx).await?;
+            .bind(&input.idea).bind(&input.project_id).bind(&now).bind(&now).bind(&origin).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO task_preparations(task_id,owner_id,idea,context_json,state,created_at,updated_at) VALUES(?,?,?,?,'reading',?,?)")
             .bind(&id).bind(owner).bind(&input.idea)
             .bind(serde_json::to_string(&input.context).map_err(|_| AppError::Validation("invalid Task context".into()))?)

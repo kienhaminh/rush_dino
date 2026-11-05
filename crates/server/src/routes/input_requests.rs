@@ -16,6 +16,8 @@ pub struct InputRequestDecision {
     pub status: InputRequestStatus,
     #[serde(default)]
     pub values: Option<Value>,
+    #[serde(default)]
+    pub displayed_command: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -61,7 +63,11 @@ pub async fn resolve_input_request(
 
     let request = state
         .input_gate
-        .resolve(&request_id, result.clone())
+        .resolve_with_displayed_command(
+            &request_id,
+            result.clone(),
+            body.displayed_command.as_deref(),
+        )
         .await?;
 
     let _ = state

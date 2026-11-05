@@ -15,12 +15,15 @@ use crate::local_cli::LocalCliProbe;
 pub struct LocalSystemBroker {
     input_request_gate: Arc<InputRequestGate>,
     runtime: Arc<AgentRuntime>,
+    api_host: String,
+    api_port: u16,
     work: Option<Arc<crate::orchestration::OrchestrationService>>,
     commands: Option<Arc<crate::commands::CommandService>>,
     safety: Arc<rushdino_agent::safety::Safety>,
     local_clis: LocalCliProbe,
     antigravity_active: tokio::sync::Mutex<()>,
     codex_images: Option<Arc<crate::codex_image_service::CodexImageService>>,
+    user_message_paths: Option<(PathBuf, PathBuf)>,
 }
 
 impl LocalSystemBroker {
@@ -28,21 +31,31 @@ impl LocalSystemBroker {
         input_request_gate: Arc<InputRequestGate>,
         runtime: Arc<AgentRuntime>,
         safety: Arc<rushdino_agent::safety::Safety>,
+        api_host: String,
+        api_port: u16,
     ) -> Self {
         Self {
             input_request_gate,
             runtime,
+            api_host,
+            api_port,
             work: None,
             commands: None,
             safety,
             local_clis: LocalCliProbe::from_config(&Default::default()),
             codex_images: None,
+            user_message_paths: None,
             antigravity_active: tokio::sync::Mutex::new(()),
         }
     }
 
     pub(crate) fn with_local_clis(mut self, probe: LocalCliProbe) -> Self {
         self.local_clis = probe;
+        self
+    }
+
+    pub(crate) fn with_user_messages(mut self, config: PathBuf, credentials: PathBuf) -> Self {
+        self.user_message_paths = Some((config, credentials));
         self
     }
 
@@ -169,9 +182,8 @@ impl SystemBroker for LocalSystemBroker {
             ))
         })?;
         let cwd = resolve_cwd(request.host_cwd.as_deref(), &workspace)?;
-        let full_access = request.caller.as_ref().is_some_and(|caller| {
-            caller.permission_policy == rushdino_agent::caller::PermissionPolicy::FullAccess
-        });
+        let full_access =
+            request.permission_policy == rushdino_agent::caller::PermissionPolicy::FullAccess;
         if request.workspace_only && seatbelt::shell_fence().is_none() {
             return Err(AppError::Agent(
                 "delegated workspace requires an available shell fence".into(),
@@ -213,15 +225,28 @@ impl SystemBroker for LocalSystemBroker {
             ));
         }
         launch.caller_token = request.caller.clone().map(|caller| {
-            self.runtime
-                .caller_tokens()
-                .issue(caller, std::time::Duration::from_secs(request.timeout_secs))
+            self.runtime.caller_tokens().issue(
+                caller,
+                std::time::Duration::from_secs(
+                    if rushdino_agent::approval_checkpoint::current().is_some() {
+                        365 * 24 * 3600
+                    } else {
+                        request.timeout_secs
+                    },
+                ),
+            )
         });
         if let Some(token) = &launch.caller_token {
             launch.env.push((
                 rushdino_agent::caller_tokens::CALLER_TOKEN_ENV.to_owned(),
                 token.secret().to_owned(),
             ));
+            launch
+                .env
+                .push(("RUSHDINO_HOST".to_owned(), self.api_host.clone()));
+            launch
+                .env
+                .push(("RUSHDINO_PORT".to_owned(), self.api_port.to_string()));
         }
         Ok(launch)
     }
@@ -237,6 +262,20 @@ impl SystemBroker for LocalSystemBroker {
         launch: ShellLaunch,
     ) -> Result<ShellExecResult> {
         let launch = self.activate_shell(&request, launch).await?;
+        if rushdino_agent::approval_checkpoint::current().is_some()
+            && std::env::current_exe()?
+                .file_stem()
+                .is_some_and(|name| name == "rushdino-server")
+        {
+            let pool = self.runtime.database_pool();
+            let id = rushdino_agent::durable_shell::DurableShellStore::start(
+                pool.clone(),
+                &request,
+                &launch,
+            )
+            .await?;
+            return rushdino_agent::durable_shell::DurableShellStore::wait(pool, &id).await;
+        }
         let timeout = std::time::Duration::from_secs(request.timeout_secs);
         let env: Vec<(&str, &std::ffi::OsStr)> = launch
             .env
@@ -275,6 +314,17 @@ impl SystemBroker for LocalSystemBroker {
             cwd,
             source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
         })
+    }
+
+    async fn resume_shell(&self, id: &str) -> Result<ShellExecResult> {
+        let pool = self.runtime.database_pool();
+        let digest =
+            sqlx::query_scalar::<_, Vec<u8>>("SELECT token_digest FROM durable_shells WHERE id=?")
+                .bind(id)
+                .fetch_one(&*pool)
+                .await?;
+        let _lease = self.runtime.caller_tokens().hold_restored(&digest);
+        rushdino_agent::durable_shell::DurableShellStore::wait(pool, id).await
     }
 
     async fn codex_image_available(&self) -> Result<bool> {
@@ -325,8 +375,29 @@ impl SystemBroker for LocalSystemBroker {
             .await
     }
 
+    async fn send_user_message(
+        &self,
+        request: rushdino_agent::system_broker::UserMessageRequest,
+    ) -> Result<String> {
+        let (config, credentials) = self
+            .user_message_paths
+            .as_ref()
+            .ok_or_else(|| AppError::Agent("User messaging is unavailable.".into()))?;
+        crate::telegram::notifications::publish_progress(
+            self.runtime.database_pool().as_ref(),
+            config,
+            credentials,
+            request,
+        )
+        .await
+    }
+
     async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult> {
-        ask(&self.input_request_gate, &self.runtime, request).await
+        ask(&self.input_request_gate, &self.runtime, request, false).await
+    }
+
+    async fn request_shell_approval(&self, request: InputRequest) -> Result<InputRequestResult> {
+        ask(&self.input_request_gate, &self.runtime, request, true).await
     }
 }
 
@@ -335,6 +406,7 @@ async fn ask(
     gate: &InputRequestGate,
     runtime: &AgentRuntime,
     request: InputRequest,
+    approval: bool,
 ) -> Result<InputRequestResult> {
     if let Some(run_id) = request.run_id.as_deref() {
         let _ = runtime
@@ -342,15 +414,25 @@ async fn ask(
             .await;
     }
 
-    let result = gate
-        .request_input_as(
+    let result = if approval {
+        gate.request_approval_as(
             request.request_id,
             &request.session_id,
             &request.conversation_id,
             request.run_id.as_deref(),
             request.payload,
         )
-        .await?;
+        .await?
+    } else {
+        gate.request_input_as(
+            request.request_id,
+            &request.session_id,
+            &request.conversation_id,
+            request.run_id.as_deref(),
+            request.payload,
+        )
+        .await?
+    };
 
     if let Some(run_id) = request.run_id.as_deref() {
         let _ = runtime

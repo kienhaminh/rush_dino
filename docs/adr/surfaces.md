@@ -8,6 +8,18 @@ server-owned OpenUI panels. Neither may run model-written code. Work that needs
 real code gets a Studio: a sandboxed app that agents build and the operator
 permits, behind its own origin, CSP and bridge.
 
+## Routine feedback stays inline (ADR 0089)
+
+Routine errors, connection updates and contextual guidance remain within the
+section or form that owns them, with their specific message and recovery actions.
+They use an inline Alert appearance or unframed text instead of another card.
+Approval boundaries, floating toasts and full-page empty states retain the
+surfaces required by their interaction. The shared Alert still defaults to its
+boxed appearance; inline feedback is an explicit supported variant.
+
+Why: nested notification frames looked like additional inputs and competed with
+the content being edited. The web design system records the same rule.
+
 ## Main chat returns one final answer (ADR 0082)
 
 Main chat offers no `message` presentation tool. It shows the final answer once,
@@ -35,6 +47,8 @@ Why: operators need to inspect proposed changes in context without mistaking rev
 ## Browser dictation (ADR 0072)
 
 - The web chat composer uses the server's dictation service through the authenticated browser session. It retains the draft and inserts transcription at the selection; stopping finalizes the current phrase before the message can be sent.
+- While recording, the composer’s bottom toolbar shows a waveform from the active microphone stream; metering never plays audio or opens a second microphone.
+- A failed dictation session releases the microphone, retains the draft, and presents the service’s actionable error as a dismissible inline message inside the composer so the operator can retry.
 - The development gateway forwards only the dictation WebSocket after the same browser origin and session checks as the API. The service remains available when its macOS, Codex CLI and connected OpenAI requirements are met.
 
 Why: an operator can dictate into the same draft they review and send, without exposing backend credentials to browser code.
@@ -104,11 +118,53 @@ Why: operators need one place to find Workflows and their execution history with
   padding, margin and gaps on the 4-pt grid; raw values live only in
   `tokens.css`. The root is 16 px, so Tailwind's spacing unit is 4 px.
 
+- Home has a collapsible left sidebar with Main chat and saved Telegram
+  conversations. Once chats exist, the sidebar lists each one directly, without
+  a second generic Conversations row. Private chats use the paired account name
+  when available and never display a raw chat ID as their title. Opening Telegram
+  selects its most recently active conversation;
+  a paired account without messages waits for its first conversation and opens it
+  when polling discovers it. Bot connectivity and account pairing are separate:
+  a connected bot alone does not authorize a Telegram account or create history.
+  Telegram histories remain separate read-only views; messages and answers stay
+  in Telegram. The transcript shares Main’s user bubbles, answer layout, timestamps
+  and copy controls, with date markers and the same scroll owner. Telegram remains
+  read-only on web; interactive reply widgets are not rendered there. Tool-call
+  preambles stay in the diagnostic trace instead of appearing as extra Telegram
+  replies. A collapsible right panel shows that Telegram conversation's Context window and recent assistant-run traces, including a live trace while working. On narrow screens it opens as a sheet with a fixed close action. The panel never reads Main's run list. Legacy messages
+  may be in Main, according to the version that
+  recorded them; connection setup does not import Telegram's remote history.
+- Settings → Channels owns channel configuration, bot credentials, account pairing
+  and channel metrics. System-wide auto compaction controls belong in Settings → General: enabled state, inactivity in minutes and context threshold as a percentage, with validated values and an explicit Save action. The Telegram activity view reads the existing metrics API
+  with a selectable 24-hour, seven-day or 30-day local-time window. Credentials
+  stay in secret storage; saved tokens can be reused without replacing them.
+  Pending pairing remains visible after refresh and offers a fresh link when the
+  page no longer holds its short-lived link. Completed pairing is read from saved
+  account state, independently of a page's previous mutation. Home links to these
+  settings when pairing is incomplete; it never presents a connection form.
+  Telegram metrics preserve the API's connection details, recorded timelines,
+  delivery and attention states, response stages, model usage and per-conversation
+  breakdowns. A conversation filter scopes activity; connection history remains
+  channel-wide. First/last successful connection dates and the latest 100 saved
+  transitions are available independently of the selected activity window.
+  Old Main messages are not relabelled from their wording or timing alone:
+  a Telegram chat and turn provenance are required before moving transcripts or
+  attributing usage. A historical connection is not evidence of a chat exchange.
+- Telegram uses the typing indicator while an ordinary request runs, without
+  adding a reaction to each message. A thumbs-up is reserved for an accepted
+  answer to a pending input request; failures and completion still use their
+  existing messages. Feedback remains best effort and never blocks delivery.
 - Settings keeps one centered, scrollable column and the existing navigation.
   Grouped rows use the shared Card surface with a flush variant; each group
   owns one inset so nested forms do not accumulate padding. Identity descriptions
   explain the files without exposing their contents in the overview. Provider
-  rows separate the name, status and catalog details. Neutral states and catalog
+  rows separate the name, status and catalog details. TypeSafe credentials live in
+  Providers under Decision, alongside AI connections, with the same connection
+  indicator and explicit test action. A saved key alone is unverified; editing
+  it clears the previous check. Key entry lives in the provider's edit dialog.
+  TypeSafe uses its official brand mark, identifies Jev, and links to the official
+  API-key quick start from both the provider row and key dialog.
+  Neutral states and catalog
   counts use quiet text. Connection tests show a spinner beside the provider name;
   fresh success briefly shows Connected before settling to a circular check.
   The standard Lucide CircleCheck stays anchored while the acknowledgement
@@ -324,3 +380,59 @@ Rejected: a manifest over the panel registry (every new kind of work would wait
 for new components), reviewing every code change (stalls pairing and is a weaker
 boundary), host tools callable from the app (bypasses the Run, trace and
 recovery model), and Studio as a Plugin (it contributes nothing to the runtime).
+
+## Private Telegram supports deliberate progress and linked outcomes (ADR 0090)
+
+- Main's workspace chat keeps its single final answer (ADR 0082). In a paired private Telegram conversation, Main may use `send_message` for a useful milestone or blocker while a longer request is running. Questions still use `request_user_input`; a progress message does not suspend the run or capture the next incoming message.
+- The tool accepts text only. Its active run determines the destination; a model cannot name an account or another chat. Groups, delegates and background agents do not receive this capability. The broker verifies the private update, current run and current owner; delivery rechecks the connection and authorization.
+- Updates are bounded to 2,000 characters, three distinct updates per run, at least 15 seconds apart. Replaying the same text in the same run keeps one intent. Routine preambles and heartbeats stay silent. A final answer identical to the latest deliverable update is not sent again; a different final answer is delivered normally.
+- Canonical Project/Task result synthesis and Workflow outcome publication commit a notification intent with their message. Outcomes originating in a private Telegram chat return there after the original turn ends, including failure or attention states already reported in that transcript. Main-origin work is not broadcast to whichever Telegram chat happened to be used last. Tasks retain their validated origin at admission; Task-owned Workflow batches keep that origin but do not send separate outcome notifications. Existing historical outcomes are not backfilled.
+- Project relays derive an omitted origin from authenticated Main's root chat, falling back to its current chat. An explicit conflicting origin is refused; private Telegram admission verifies the originating live run and private binding.
+- Progress delivery events are stored separately from model messages so they cannot split assistant/tool-result groups. The channel's transcript projects these events and hides an identical final duplication. Outcome messages remain the ordinary canonical transcript messages. Channel metrics include these proactive deliveries.
+- Reset clears the conversation's progress events and retracts pending intents. Identical progress/final presentation uses a message link committed with the final answer, never lossy trace links. A bot change pauses the originating run's final delivery until its own connection returns; it never changes the destination.
+- The durable outbox retries confirmed non-delivery and resumes eligible pending work after restart; deterministic intent/chunk identifiers prevent replayed publication from enqueuing a second notification. Unconfirmed Bot API sends are not replayed (ADR 0091); MTProto retries retain the original random ID (ADR 0092). Revocation cancels pending delivery; disabling the channel pauses it.
+
+Why: a phone conversation needs useful updates and the results of work the user already requested, without turning every internal step into another message or leaking work across conversations.
+
+## Bot API delivery does not automatically repeat an unconfirmed send (ADR 0091)
+
+- Each outgoing chunk is atomically claimed as unconfirmed before HTTP begins. A valid successful Telegram Message acknowledgement marks it sent; a verified negative API envelope or a connection-establishment failure permits retry. Request timeouts, truncated or malformed acknowledgements, ambiguous responses and interrupted workers keep the unconfirmed state across restart. The HTTP client has no independent automatic retry policy.
+- Claiming rechecks the retry deadline and observed attempt count, so concurrent or stale workers cannot resend a chunk or bypass Telegram's retry delay. A potentially delivered chunk is never relabelled as pending merely because its process stopped.
+- An unconfirmed chunk holds the remaining chunks of its own logical message. Independent later messages remain deliverable; ordinary pending replies retain their conversation order. An identical final answer also recognizes potentially delivered progress and does not create a second send.
+- Settings → Channels reports unconfirmed logical replies separately from sent, pending and retrying replies. Their uncertainty and canonical conversation text remain visible; they are not presented as successful delivery.
+- This chooses avoiding automatic duplicates over guaranteed delivery when the remote outcome is unknowable. A crash after the local claim but before the HTTP request can leave an unsent reply unconfirmed. The canonical reply remains readable in RushDino; this is not a claim of exactly-once remote delivery. A manual new send must be an explicit operator action, never an automatic recovery step.
+
+Why: Telegram's [sendMessage API](https://core.telegram.org/bots/api#sendmessage) returns the remote Message on success and offers no caller-supplied idempotency key. Replaying an unacknowledged external side effect cannot establish whether the first call already succeeded.
+
+## Optional MTProto delivery with durable random IDs (ADR 0092)
+
+Telegram's operator-selected send transport may be Bot API (the compatible default)
+or MTProto. Receiving updates, pairing and access control continue through Bot API.
+MTProto is outbound-only: every RPC, including the vendored sender's initialization
+and reconnect query, uses `invokeWithoutUpdates`; it never starts an update receiver.
+The minimal pinned `grammers-mtsender` patch is documented in `vendor/grammers-mtsender/RUSHDINO.md`.
+
+Before an MTProto RPC, the outbox atomically binds the transport and a nonzero
+`random_id` to the original bot, destination, topic, reply and text. The identity
+cannot change after claiming. Unacknowledged attempts retry the same ID; startup
+recovers interrupted MTProto sends without manufacturing a new message identity.
+Only a matching server acknowledgement completes delivery; a duplicate-ID-in-flight
+error remains pending. Flood waits retain the requested delay. No error falls back
+to Bot API, and switching transports pauses previously bound work rather than
+replaying it through a different protocol. Legacy Bot API rows remain pinned to
+Bot API, including uncertain sends governed by ADR 0091.
+
+API ID, API Hash and protocol-managed authentication keys live in owner-only
+`credentials.toml`. Settings masks the hash/session, forbids session injection and
+clears the session on credential rotation. Session writes merge under the shared
+configuration lock and refuse to overwrite rotated credentials. The outgoing login
+must match the bot identity bound to the outbox. Connection testing uses saved
+credentials, sends no messages and returns sanitized errors.
+
+Why: MTProto's [messages.sendMessage](https://core.telegram.org/method/messages.sendMessage)
+accepts the caller's random ID, allowing safe replay after a missing acknowledgement;
+Bot API has no equivalent. [invokeWithoutUpdates](https://core.telegram.org/method/invokeWithoutUpdates)
+keeps the sending connection from subscribing to the existing bot's update stream.
+Live coexistence and peer reachability still require a controlled Telegram check
+with operator-provided API credentials; local protocol/storage tests do not establish
+remote service behavior.

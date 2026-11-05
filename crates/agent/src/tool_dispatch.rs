@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// Timing data for a single tool execution, returned from the react loop for persistence.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ToolTimingRecord {
     /// The tool call ID — used as message_id in tool_logs (matches the Tool role message id).
     pub tool_call_id: String,
@@ -85,21 +85,34 @@ pub(crate) async fn dispatch_tool_calls(
         }
     }
 
+    let durable = crate::approval_checkpoint::current().is_some();
     let concurrency_safe: Vec<bool> = allowed
         .iter()
         .map(|call| {
-            registry
-                .get(&call.name)
-                .is_some_and(|tool| tool.concurrency_safe())
+            !durable
+                && registry
+                    .get(&call.name)
+                    .is_some_and(|tool| tool.concurrency_safe())
         })
         .collect();
-    let futures = allowed.into_iter().map(|call| {
+    let futures = allowed.into_iter().enumerate().map(|(ordinal, call)| {
         let registry = registry.clone();
         let provider = provider.clone();
         let base_taint = base_taint.clone();
         let event_tx = event_tx.cloned();
         let observer = observer.cloned();
         async move {
+            if let Some(mut frame) = crate::approval_checkpoint::current() {
+                frame["active_call"] = serde_json::json!(ordinal.to_string());
+                crate::approval_checkpoint::update(frame);
+            }
+            if let Some(cached) = crate::approval_checkpoint::current()
+                .and_then(|state| state["react"]["completed"].get(ordinal.to_string()).cloned())
+            {
+                if let Ok((output, is_error, duration, presented, kind)) = serde_json::from_value::<(String, bool, i64, Option<RichContent>, Option<String>)>(cached) {
+                    return (call, output, is_error, duration, kind, None, presented);
+                }
+            }
             let invocation = if let Some(observer) = &observer {
                 observer.start(&call).await
             } else {
@@ -187,7 +200,10 @@ pub(crate) async fn dispatch_tool_calls(
                     let execution = std::panic::AssertUnwindSafe(
                         crate::model_choice::with_provider(
                             provider,
-                            tool.execute(call.arguments.clone()),
+                            crate::approval_review::within_call(
+                                call.id.clone(),
+                                tool.execute(call.arguments.clone()),
+                            ),
                         ),
                     )
                     .catch_unwind();
@@ -315,7 +331,11 @@ pub(crate) async fn dispatch_tool_calls(
             } else {
                 None
             };
-            let kind = outcome.4.map(|failure| failure.kind);
+            let kind = outcome.4.map(|failure| failure.kind.to_owned());
+            if let Some(mut state) = crate::approval_checkpoint::current() {
+                state["react"]["completed"][ordinal.to_string()] = serde_json::json!([outcome.1, outcome.2, outcome.3, outcome.5, kind]);
+                crate::approval_checkpoint::update(state);
+            }
             (
                 outcome.0,
                 outcome.1,
@@ -400,12 +420,12 @@ pub(crate) async fn dispatch_tool_calls(
             &call.arguments,
             &output,
             duration_ms,
-            kind,
+            kind.as_deref(),
         );
         if let (Some(observer), Some(id)) = (observer, invocation_id) {
             observer.store.link_span(&id, span_id.as_deref()).await;
         }
-        let payload = match kind {
+        let payload = match kind.as_deref() {
             Some(kind) => {
                 guard.record_failure(&call.name, kind);
                 match crate::tool_call_metrics::next_step(kind) {

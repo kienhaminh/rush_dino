@@ -61,7 +61,17 @@ export type ProviderInput = {
   api_key?: string;
 };
 export type ModelSelection = "auto" | "manual";
+export type PermissionPolicy = "standard" | "auto_review" | "full_access";
+export type AutoCompactionConfig = {
+  enabled: boolean;
+  idle_minutes: number;
+  context_threshold_percent: number;
+};
+export type AgentCompactionConfig = { threshold: number; keep_recent: number };
 export type Config = {
+  auto_compaction?: AutoCompactionConfig;
+  compaction?: AgentCompactionConfig;
+  security: { permission_policy: PermissionPolicy };
   chat_model_choice?: { profile_id: string; model: string } | null;
   agent?: {
     model_selection: ModelSelection;
@@ -92,6 +102,7 @@ export type ProviderConnectionCheck = {
   checkedAt: number;
 };
 export const settingsKeys = {
+  typeSafeConnection: ["typesafe-connection"] as const,
   usage: ["provider-usage"] as const,
   config: ["config"] as const,
   profiles: ["profiles"] as const,
@@ -100,11 +111,29 @@ export const settingsKeys = {
     ["provider-connection", profileId] as const,
 };
 export const settingsApi = {
+  typeSafeConnection: (signal?: AbortSignal) =>
+    request<ProviderConnectionCheck | null>("/api/typesafe/connection", {
+      signal,
+    }),
+  testTypeSafeConnection: () =>
+    request<ProviderConnectionCheck>("/api/typesafe/test-connection", {
+      method: "POST",
+    }),
   usage: (signal?: AbortSignal) =>
     request<Subscription[]>("/api/providers/usage", { signal }),
   config: (signal?: AbortSignal) => request<Config>("/api/config", { signal }),
   saveConfig: (body: Pick<Config, "log_level" | "limits">) =>
     request<Config>("/api/config", { method: "PATCH", body }),
+  saveAutoCompaction: (body: {
+    auto_compaction: AutoCompactionConfig;
+    compaction: AgentCompactionConfig;
+  }) =>
+    request<Config>("/api/config", {
+      method: "PATCH",
+      body,
+    }),
+  saveSecurity: (security: Config["security"]) =>
+    request<Config>("/api/config", { method: "PATCH", body: { security } }),
   saveTypeSafeKey: (key: string) =>
     request("/api/credentials", {
       method: "PATCH",

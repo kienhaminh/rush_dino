@@ -10,7 +10,7 @@
 //! - a fresh home gets no agent-cli skill.
 use std::{path::Path, process::Command};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const CURRENT: &str = include_str!("../../../common/src/skills/agent-cli/SKILL.md");
 const SHIPPED_BEFORE_MANIFEST: &str = include_str!("../fixtures/agent-cli-skill-6889be9b.md");

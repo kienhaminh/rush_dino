@@ -52,6 +52,8 @@ fn setup() -> Setup {
 
 fn closed(home: &Path) -> Vec<PathBuf> {
     [
+        "config.toml",
+        "config.tmp",
         "credentials.toml",
         "data.db",
         "data.db-wal",
@@ -209,14 +211,38 @@ fn a_workspace_holding_the_runtime_state_keeps_it_closed() {
     let (ok, output) = sh(
         &fence,
         &s.home,
-        "cat config.toml && echo note > skills/note.md && cat skills/note.md && ls",
+        "echo note > skills/note.md && cat skills/note.md && ls",
     );
     assert!(ok, "{output}");
-    assert!(output.contains("port = 1") && output.contains("note"));
+    assert!(output.contains("note"));
     assert!(
         output.contains("credentials.toml"),
         "listing stays open: {output}"
     );
+}
+
+#[test]
+fn runtime_config_cannot_be_changed_through_shell_or_symlink() {
+    if !available() {
+        return;
+    }
+    let s = setup();
+    std::os::unix::fs::symlink(s.home.join("config.toml"), s.home.join("alias")).unwrap();
+    let fence = Fence::for_workspace(&s.home, &s.home, &[]);
+    for script in [
+        "echo x > config.toml",
+        "echo x > alias",
+        "echo x > config.tmp",
+        "rm config.toml",
+    ] {
+        let (ok, output) = sh(&fence, &s.home, script);
+        assert!(!ok, "{script}: {output}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(s.home.join("config.toml")).unwrap(),
+        "port = 1\n"
+    );
+    assert!(!s.home.join("config.tmp").exists());
 }
 
 #[test]

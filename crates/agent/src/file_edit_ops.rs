@@ -341,6 +341,41 @@ pub fn is_credentials_file(path: &Path) -> bool {
     name == "credentials.toml" || name == ".env" || name.starts_with(".env.")
 }
 
+/// Runtime configuration is operator-owned, even when a workspace contains it.
+pub(crate) fn protect_runtime_config(path: &Path, runtime_home: &Path) -> Result<()> {
+    let home = runtime_home
+        .canonicalize()
+        .unwrap_or_else(|_| runtime_home.to_path_buf());
+    for name in ["config.toml", "config.tmp", "config.lock"] {
+        let protected = home.join(name);
+        if path == protected
+            || protected
+                .canonicalize()
+                .is_ok_and(|resolved| path == resolved)
+            || same_file(path, &protected)
+        {
+            return Err(AppError::Validation(
+                "runtime configuration is operator-owned".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn same_file(first: &Path, second: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(first), std::fs::metadata(second)) {
+        (Ok(first), Ok(second)) => first.dev() == second.dev() && first.ino() == second.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_file(_first: &Path, _second: &Path) -> bool {
+    false
+}
+
 const WITHHELD: &str = "(diff withheld: the file holds credentials)\n";
 
 fn refusal(path: &Path, reason: &str, advice: &str) -> AppError {

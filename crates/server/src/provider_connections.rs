@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 static WRITE: Mutex<()> = Mutex::const_new(());
+static TYPESAFE_WRITE: Mutex<()> = Mutex::const_new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,4 +104,83 @@ pub(crate) async fn clear(data_dir: &Path, profile_id: &str) {
         all.remove(profile_id);
     })
     .await;
+}
+
+fn typesafe_fingerprint(key: Option<&str>) -> String {
+    let endpoint = std::env::var("TYPESAFE_ENDPOINT").unwrap_or_default();
+    rushdino_common::digest::sha256_hex(format!("{}\0{endpoint}", key.unwrap_or_default()))
+}
+
+pub(crate) async fn read_typesafe(data_dir: &Path, key: Option<&str>) -> Option<ConnectionCheck> {
+    let path = data_dir.join("typesafe-connection.json");
+    let saved: Saved = serde_json::from_slice(&tokio::fs::read(path).await.ok()?).ok()?;
+    (saved.fingerprint == typesafe_fingerprint(key)).then_some(saved.check)
+}
+
+pub(crate) async fn test_typesafe(
+    data_dir: &Path,
+    credentials_path: &Path,
+) -> rushdino_common::Result<ConnectionCheck> {
+    let _guard = TYPESAFE_WRITE.lock().await;
+    let credentials =
+        rushdino_common::CredentialsConfig::load_from_path(credentials_path)?.with_env_fallbacks();
+    let key = credentials.typesafe_api_key.as_deref();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        let key = key.filter(|key| !key.trim().is_empty()).ok_or(())?;
+        let client = rushdino_common::jev::JevClient::new(key).map_err(|_| ())?;
+        client
+            .command_risk("pwd", None, None)
+            .await
+            .map_err(|_| ())?;
+        Ok::<(), ()>(())
+    })
+    .await;
+    let connected = matches!(result, Ok(Ok(())));
+    let message = if connected {
+        "Connection successful. TypeSafe Decision was verified."
+    } else if key.is_none_or(|key| key.trim().is_empty()) {
+        "Connection test failed. Add a TypeSafe API key."
+    } else {
+        "Connection test failed. Check the TypeSafe API key and try again."
+    };
+    let check = ConnectionCheck {
+        connected,
+        message: message.to_owned(),
+        model: None,
+        checked_at: chrono::Utc::now().timestamp_millis(),
+    };
+    let saved = Saved {
+        fingerprint: typesafe_fingerprint(key),
+        check: check.clone(),
+    };
+    let path = data_dir.join("typesafe-connection.json");
+    let persist = async {
+        tokio::fs::create_dir_all(data_dir).await?;
+        let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        tokio::fs::write(
+            &temporary,
+            serde_json::to_vec(&saved).map_err(std::io::Error::other)?,
+        )
+        .await?;
+        if let Err(error) = tokio::fs::rename(&temporary, &path).await {
+            let _ = tokio::fs::remove_file(&temporary).await;
+            return Err(error);
+        }
+        Ok::<_, std::io::Error>(())
+    };
+    if let Err(error) = persist.await {
+        tracing::warn!(%error, "could not save TypeSafe connection check");
+    }
+    Ok(check)
+}
+
+/// Forgets the previous test after credentials are changed.
+pub(crate) async fn clear_typesafe(data_dir: &Path) {
+    let _guard = TYPESAFE_WRITE.lock().await;
+    match tokio::fs::remove_file(data_dir.join("typesafe-connection.json")).await {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            tracing::warn!(%error, "could not clear TypeSafe connection check");
+        }
+        _ => {}
+    }
 }

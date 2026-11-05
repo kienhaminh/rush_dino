@@ -26,8 +26,8 @@ struct WsChatRequest {
     profile_id: Option<String>,
     model: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
-    #[serde(default)]
-    permission_policy: rushdino_agent::caller::PermissionPolicy,
+    #[serde(default, rename = "permission_policy", alias = "permissionPolicy")]
+    _permission_policy: rushdino_agent::caller::PermissionPolicy,
 }
 
 pub async fn ws_chat(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
@@ -251,7 +251,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                 .await
                 .insert(conversation.id.clone(), conversation.source.clone());
             let source = conversation.source.clone();
-            let mut overrides = match if request.project_id.is_some() {
+            let overrides = match if request.project_id.is_some() {
                 crate::run_overrides::resolve_project_run_overrides(
                     &state_for_overrides,
                     request.profile_id,
@@ -280,7 +280,6 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                 }
             };
 
-            overrides.permission_policy = request.permission_policy;
             let submitted = if let Some(project) = request.project_id.as_deref() {
                 engine
                     .project_requests
@@ -538,7 +537,6 @@ struct ParsedChatPayload {
     profile_id: Option<String>,
     model: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
-    permission_policy: rushdino_agent::caller::PermissionPolicy,
 }
 
 fn parse_chat_payload(text: &str) -> std::result::Result<ParsedChatPayload, String> {
@@ -551,7 +549,6 @@ fn parse_chat_payload(text: &str) -> std::result::Result<ParsedChatPayload, Stri
             profile_id: request.profile_id,
             model: request.model,
             thinking_mode: request.thinking_mode,
-            permission_policy: request.permission_policy,
         });
     }
     if text.trim_start().starts_with('{') {
@@ -565,7 +562,6 @@ fn parse_chat_payload(text: &str) -> std::result::Result<ParsedChatPayload, Stri
         profile_id: None,
         model: None,
         thinking_mode: None,
-        permission_policy: Default::default(),
     })
 }
 

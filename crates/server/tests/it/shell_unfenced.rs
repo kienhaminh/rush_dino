@@ -108,7 +108,10 @@ async fn an_unsandboxed_server_asks_before_each_command_that_can_write() {
     }
 
     // An explicit credential path is refused before the risk approval stage.
-    let command = format!("head $RUSHDINO_HOME/credentials.toml > {}", leaked.display());
+    let command = format!(
+        "head $RUSHDINO_HOME/credentials.toml > {}",
+        leaked.display()
+    );
     let cards = run_bash(&server.api, &command, &[]).await;
     assert!(cards.is_empty());
     assert!(!leaked.exists(), "the credential read ran");

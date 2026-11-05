@@ -66,7 +66,10 @@ pub struct AuthenticatedCaller(pub rushdino_agent::caller::Caller);
 
 impl RequestCaller {
     pub fn caller(&self) -> Option<rushdino_agent::caller::Caller> {
-        self.0.clone()
+        self.0.clone().map(|mut caller| {
+            caller.permission_policy = Default::default();
+            caller
+        })
     }
 }
 

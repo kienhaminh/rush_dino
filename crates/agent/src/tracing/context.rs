@@ -186,11 +186,19 @@ impl TraceContext {
     }
 
     pub fn child(self: &Arc<Self>, start: SpanStart<'_>) -> Arc<Self> {
+        self.child_with_identity(self.identity(), start)
+    }
+
+    pub(crate) fn child_with_identity(
+        self: &Arc<Self>,
+        identity: ModelIdentity,
+        start: SpanStart<'_>,
+    ) -> Arc<Self> {
         Self::open(
             self.store.clone(),
             self.trace_id.clone(),
             Some(self.clone()),
-            self.identity(),
+            identity,
             self.attribution.clone(),
             start,
         )

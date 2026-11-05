@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { AlertCircle } from "lucide-react";
 import { messageOf } from "../lib/http";
 import { Button } from "@/components/ui/button";
-import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   Empty,
   EmptyHeader,
@@ -104,9 +104,8 @@ export function EmptyState({
 }
 export function ErrorNotice({ error }: { error: unknown }) {
   return error ? (
-    <Alert variant="destructive">
+    <Alert appearance="inline" variant="destructive">
       <AlertCircle />
-      <AlertTitle>Something went wrong</AlertTitle>
       <AlertDescription>{messageOf(error)}</AlertDescription>
     </Alert>
   ) : null;

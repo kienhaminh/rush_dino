@@ -192,6 +192,11 @@ impl WorkflowStore {
                 }
             };
             sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'assistant',?,?)").bind(&message).bind(&conversation).bind(&content).bind(&at).execute(&mut *tx).await?;
+            let task_child: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_script_batches WHERE workflow_id=? UNION ALL SELECT 1 FROM task_phases WHERE workflow_id=?)")
+                .bind(&work).bind(&work).fetch_one(&mut *tx).await?;
+            if !task_child {
+                rushdino_common::user_notifications::record_outcome(&mut tx, &message).await?;
+            }
             sqlx::query("UPDATE conversations SET updated_at=? WHERE id=?")
                 .bind(&at)
                 .bind(&conversation)

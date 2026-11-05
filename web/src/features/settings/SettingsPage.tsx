@@ -1,4 +1,6 @@
-import { TypeSafeCredential } from "./ModelSelectionControl";
+import { AutoCompactionSettings } from "./AutoCompactionSettings";
+import { ChannelsSettings } from "../channels/ChannelsSettings";
+import { TypeSafeCredential } from "./TypeSafeCredential";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
@@ -17,6 +19,7 @@ import { ProviderUsage } from "./ProviderUsage";
 import { ProviderRow } from "./ProviderRow";
 import { SettingsForm } from "./SettingsForm";
 import { AppearanceControl } from "./AppearanceControl";
+import { SecuritySettings } from "./SecuritySettings";
 import { IdentitySettings } from "./IdentitySettings";
 import { OpenRouterSection } from "./OpenRouterSection";
 import { VercelFreeModels } from "./FreeModels";
@@ -45,11 +48,13 @@ function SettingsGroup({
 export function SettingsPage() {
   const [params] = useSearchParams();
   const providersView = params.get("section") === "providers";
+  const securityView = params.get("section") === "security";
+  const channelsView = params.get("section") === "channels";
   const metricsView = params.get("section") === "metrics";
   const config = useQuery({
     queryKey: settingsKeys.config,
     queryFn: ({ signal }) => settingsApi.config(signal),
-    enabled: !providersView && !metricsView,
+    enabled: !metricsView && !channelsView,
   });
   const profiles = useQuery({
     queryKey: settingsKeys.profiles,
@@ -107,6 +112,7 @@ export function SettingsPage() {
     return <Navigate to="/settings?section=providers" replace />;
   }
   if (metricsView) return <MetricsPage />;
+  if (channelsView) return <ChannelsSettings />;
 
   return (
     <ScrollArea
@@ -120,16 +126,20 @@ export function SettingsPage() {
     >
       <div className="settings-column">
         <PageHeading
-          title={providersView ? "Providers" : "General"}
+          title={
+            providersView ? "Providers" : securityView ? "Security" : "General"
+          }
           subtitle={
             providersView
               ? "Connect providers for your agents"
-              : "Appearance, behavior and your local server connection."
+              : securityView
+                ? "Choose how agents use your system."
+                : "Appearance, behavior and your local server connection."
           }
         >
           {providersView ? (
             <Button
-              size="sm"
+              size="lg"
               type="button"
               onClick={() => {
                 setAddingKind("ollama");
@@ -208,11 +218,26 @@ export function SettingsPage() {
                     )}
                   </SettingsGroup>
                 ))}
+              <SettingsGroup title="Decision">
+                <AsyncContent
+                  pending={config.isPending}
+                  error={config.error}
+                  retry={() => config.refetch()}
+                >
+                  {config.data && <TypeSafeCredential config={config.data} />}
+                </AsyncContent>
+              </SettingsGroup>
               {profiles.data?.length ? (
                 <p className="settings-footnote">
                   Connection tests send a short request and may use tokens.
                 </p>
               ) : null}
+            </div>
+          ) : config.data && securityView ? (
+            <div role="region" aria-label="Security settings">
+              <SettingsGroup title="Approvals">
+                <SecuritySettings config={config.data} />
+              </SettingsGroup>
             </div>
           ) : config.data ? (
             <div role="region" aria-label="General settings">
@@ -236,7 +261,7 @@ export function SettingsPage() {
                   {health.isError ? (
                     <Button
                       variant="secondary"
-                      size="sm"
+                      size="lg"
                       onClick={() => void health.refetch()}
                     >
                       Retry connection
@@ -264,9 +289,9 @@ export function SettingsPage() {
                   <AppearanceControl />
                 </div>
               </SettingsGroup>
-              <SettingsGroup title="TypeSafe">
-                <TypeSafeCredential config={config.data} />
-              </SettingsGroup>
+              <div className="settings-group">
+                <AutoCompactionSettings />
+              </div>
               <SettingsGroup title="Runtime">
                 <SettingsForm config={config.data} />
               </SettingsGroup>

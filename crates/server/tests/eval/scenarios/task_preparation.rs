@@ -34,6 +34,10 @@ async fn approved_workflow(eval: &Eval, name: &str, purpose: &str) -> Result<Str
         .into_iter()
         .find(|item| item["name"] == name);
     let criteria = json!(["The requested deliverable is complete"]);
+    let validator = json!({
+        "source": "return {passed: false, summary: 'Pending review', criteria: input.criteria.map(criterion => ({criterion, passed: false, evidence: []}))};",
+        "criteria": criteria
+    });
     let body = json!({
         "expectedVersion": existing.as_ref().map_or(json!(0), |item| item["version"].clone()),
         "name": name,
@@ -42,11 +46,18 @@ async fn approved_workflow(eval: &Eval, name: &str, purpose: &str) -> Result<Str
         "completionCriteria": criteria,
         "enabled": true,
         "maxNodes": 4,
-        "mode": "adaptive",
-        "validator": {
-            "source": "return {passed: false, summary: 'Pending review', criteria: input.criteria.map(criterion => ({criterion, passed: false, evidence: []}))};",
-            "criteria": criteria
-        }
+        "mode": "fixed",
+        "graph": {
+            "schemaVersion": 4, "objective": purpose, "criteria": criteria,
+            "maxConcurrency": 1, "edges": [], "validator": validator,
+            "nodes": [{"id": "deliver", "capability": "script",
+                "instructions": "Produce the requested deliverable.", "dependsOn": [],
+                "inputs": [], "outputs": [], "timeoutSeconds": 60, "maxAttempts": 1,
+                "script": {"source": "return {text: 'delivered'};"}, "validator": validator,
+                "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+                "outputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": false}}]
+        },
+        "validator": validator
     });
     let (method, path) = match existing {
         Some(item) => (

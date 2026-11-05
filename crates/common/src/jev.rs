@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use crate::{service_usage::ServiceUsageStore, AppError, Result};
 
 const DEFAULT_ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
-const MODEL: &str = "jev-latest";
+pub const MODEL: &str = "jev-latest";
 const MAX_QUESTIONS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,6 +343,20 @@ impl JevClient {
         state: Value,
         questions: &BTreeMap<String, Value>,
     ) -> Result<Value> {
+        let body = self.evaluate_response(state, questions).await?;
+        body["answers"]
+            .as_object()
+            .cloned()
+            .map(Value::Object)
+            .ok_or_else(|| AppError::Provider("TypeSafe response lacks answers".to_owned()))
+    }
+
+    /// Evaluate typed questions while retaining serving-model and usage metadata.
+    pub async fn evaluate_response(
+        &self,
+        state: Value,
+        questions: &BTreeMap<String, Value>,
+    ) -> Result<Value> {
         let request = json!({"state": state, "model": MODEL, "questions": questions});
         for attempt in 0..3 {
             let response = self
@@ -387,10 +401,7 @@ impl JevClient {
                     .set_estimated_cost(usage_id, typesafe_estimated_cost(&body))
                     .await;
             }
-            let answers = body["answers"]
-                .as_object()
-                .ok_or_else(|| AppError::Provider("TypeSafe response lacks answers".to_owned()))?;
-            return Ok(Value::Object(answers.clone()));
+            return Ok(body);
         }
         Err(AppError::Provider(
             "TypeSafe retry limit reached".to_owned(),

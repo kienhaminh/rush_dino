@@ -106,14 +106,15 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
         &[
             "configure",
             "--provider",
-            "ollama",
+            "openai",
             "--model",
             "unused",
             "--base-url",
-            "http://127.0.0.1:9",
+            "http://127.0.0.1:9/v1",
+            "--api-key-stdin",
         ]
         .map(str::to_owned),
-        None,
+        Some("fixture-key".into()),
     );
     assert_eq!(setup.code, 0, "{}", setup.stderr);
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
@@ -124,10 +125,9 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
     config
         .save_to_path(&home.join("config.toml"))
         .expect("save config");
-    let credentials = CredentialsConfig {
-        api_secret: Some(SECRET.to_owned()),
-        ..Default::default()
-    };
+    let mut credentials = CredentialsConfig::load_from_path(&home.join("credentials.toml"))
+        .expect("load fixture credentials");
+    credentials.api_secret = Some(SECRET.to_owned());
     credentials
         .save_to_path(&home.join("credentials.toml"))
         .expect("save credentials");
@@ -321,13 +321,32 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
     );
     let cancelled = call!(&["task", "command", &task_id, "cancel", "--json"]).json();
     assert_eq!(cancelled["state"], "cancelled", "{cancelled}");
+    let deleted = call!(&["task", "delete", &task_id, "--json"]).json();
+    assert_eq!(deleted, json!({"id": task_id, "deleted": true}));
+    let missing_args = ["task", "delete", &task_id, "--json"];
+    let missing = rushdino(home, &missing_args, None).await;
+    transcript.push(missing.record(&missing_args));
+    assert_ne!(missing.code, 0, "{}", missing.stdout);
+    assert!(missing.stderr.contains("404"), "{}", missing.stderr);
 
     let process_file = home.join("process.json");
     std::fs::write(
         &process_file,
         json!({"name": "Review", "purpose": "Review a draft", "instructions": "Read and comment.",
                "completionCriteria": ["Every section has a comment"], "enabled": true, "maxNodes": 4,
-               "mode": "adaptive",
+               "mode": "fixed",
+               "graph": {"schemaVersion": 4, "objective": "Review a draft",
+                   "criteria": ["Every section has a comment"], "maxConcurrency": 1, "edges": [],
+                   "validator": {"source": "return {passed: true, summary: 'ok', criteria: []};",
+                                 "criteria": ["Every section has a comment"]},
+                   "nodes": [{"id": "comment", "capability": "script",
+                       "instructions": "Comment on every section", "dependsOn": [], "inputs": [],
+                       "outputs": [], "timeoutSeconds": 60, "maxAttempts": 1,
+                       "script": {"source": "return {text: 'commented'};"},
+                       "validator": {"source": "return {passed: true, summary: 'ok', criteria: []};",
+                                     "criteria": ["Every section has a comment"]},
+                       "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+                       "outputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": false}}]},
                "validator": {"source": "return {passed: true, summary: 'ok', criteria: []};",
                              "criteria": ["Every section has a comment"]}})
         .to_string(),

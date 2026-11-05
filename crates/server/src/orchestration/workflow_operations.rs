@@ -282,22 +282,6 @@ impl OrchestrationService {
             .await?)
     }
 
-    pub(crate) async fn workflow_delete(
-        &self,
-        owner: &str,
-        caller: Option<&Caller>,
-        work: &str,
-        expected_version: u64,
-    ) -> OperationResult<()> {
-        caller::may_control(caller, "Workflows")?;
-        self.ensure_sees_workflow(owner, caller, work).await?;
-        self.ensure_dispatcher()?;
-        Ok(self
-            .store
-            .graph_delete(owner, work, expected_version)
-            .await?)
-    }
-
     /// Starts, pauses, resumes, cancels, retries, revises or reconciles a Workflow. Pause reasons
     /// are the system's; a revision is admitted against its Project's Specs and cannot change its
     /// Project; cancelling stops its scripts.

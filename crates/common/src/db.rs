@@ -44,12 +44,12 @@ pub async fn init_pool(db_path: &Path) -> Result<SqlitePool> {
 }
 
 pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
-    let compatible = historical_session_migrator(pool).await?;
+    let compatible = historical_migrator(pool).await?;
     compatible.as_ref().unwrap_or(&MIGRATOR).run(pool).await?;
     Ok(())
 }
 
-async fn historical_session_migrator(pool: &SqlitePool) -> Result<Option<sqlx::migrate::Migrator>> {
+async fn historical_migrator(pool: &SqlitePool) -> Result<Option<sqlx::migrate::Migrator>> {
     let tracked: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
     )
@@ -58,37 +58,62 @@ async fn historical_session_migrator(pool: &SqlitePool) -> Result<Option<sqlx::m
     if !tracked {
         return Ok(None);
     }
+    let mut migrations = MIGRATOR.migrations.to_vec();
+    let mut changed = false;
+    for (version, checksum) in [
+        (20261103023608_i64, "779af79ba9d211a1c9d50a95662c7d16ecc1cb09808515ab54aa7db26d9ecb9b0e495c5305d5db17814df51c02bdaf78"),
+        (20261103034229_i64, "612fb663bd6209b7f682276bfd47c70cf90f754d818bc00e29f518be7334e413f2aa890e7eda7d716b91a002497a7ac9"),
+    ] {
+        let applied: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT checksum FROM _sqlx_migrations WHERE version = ? AND success = 1",
+        )
+        .bind(version)
+        .fetch_optional(pool)
+        .await?;
+        if let Some(applied) = applied {
+            let expected = hex::decode(checksum).expect("valid retired migration checksum");
+            if applied != expected {
+                return Err(sqlx::migrate::MigrateError::VersionMismatch(version).into());
+            }
+            migrations.push(sqlx::migrate::Migration {
+                version,
+                description: "retired peer migration".into(),
+                migration_type: sqlx::migrate::MigrationType::Simple,
+                sql: "SELECT RAISE(ABORT, 'retired migration must not be applied')".into(),
+                checksum: expected.into(),
+                no_tx: false,
+            });
+            changed = true;
+        }
+    }
     let recorded: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT checksum FROM _sqlx_migrations WHERE version = ? AND success = 1",
     )
     .bind(20261007090000_i64)
     .fetch_optional(pool)
     .await?;
-    let Some(recorded) = recorded else {
-        return Ok(None);
-    };
     // This pre-commit variant differs only by one trailing LF. Keep its history intact.
-    if hex::encode(&recorded) != "5b7ebf23038922843de0a3f4ddf984cabb5bc24b3a54dba7e0e9ca90b28a8a58d6969a295b497a8e77dbbfc327190a26" {
+    if let Some(recorded) = recorded.filter(|value| {
+        hex::encode(value) == "5b7ebf23038922843de0a3f4ddf984cabb5bc24b3a54dba7e0e9ca90b28a8a58d6969a295b497a8e77dbbfc327190a26"
+    }) {
+        if let Some(canonical) = migrations.iter_mut().find(|entry| entry.version == 20261007090000) {
+            let historical = sqlx::migrate::Migration::new(
+                canonical.version,
+                canonical.description.clone(),
+                canonical.migration_type,
+                format!("{}\n", canonical.sql).into(),
+                canonical.no_tx,
+            );
+            if recorded.as_slice() == historical.checksum.as_ref() {
+                *canonical = historical;
+                changed = true;
+            }
+        }
+    }
+    if !changed {
         return Ok(None);
     }
-    let mut migrations = MIGRATOR.migrations.to_vec();
-    let Some(canonical) = migrations
-        .iter_mut()
-        .find(|entry| entry.version == 20261007090000)
-    else {
-        return Ok(None);
-    };
-    let historical = sqlx::migrate::Migration::new(
-        canonical.version,
-        canonical.description.clone(),
-        canonical.migration_type,
-        format!("{}\n", canonical.sql).into(),
-        canonical.no_tx,
-    );
-    if recorded.as_slice() != historical.checksum.as_ref() {
-        return Ok(None);
-    }
-    *canonical = historical;
+    migrations.sort_unstable_by_key(|migration| migration.version);
     Ok(Some(sqlx::migrate::Migrator {
         migrations: migrations.into(),
         ignore_missing: MIGRATOR.ignore_missing,

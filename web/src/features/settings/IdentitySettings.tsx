@@ -64,6 +64,7 @@ function IdentityEditor({
       footer={
         <div className="flex justify-end gap-2">
           <Button
+            size="lg"
             type="button"
             variant="outline"
             onClick={onClose}
@@ -72,6 +73,7 @@ function IdentityEditor({
             Cancel
           </Button>
           <Button
+            size="lg"
             type="submit"
             form={formId}
             disabled={save.isPending || content === file.content}
@@ -137,7 +139,7 @@ export function IdentitySettings() {
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
+                size="lg"
                 aria-label={`Edit ${item.label}`}
                 disabled={!file}
                 onClick={() => {

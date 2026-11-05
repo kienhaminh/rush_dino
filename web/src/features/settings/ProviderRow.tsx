@@ -189,7 +189,7 @@ export function ProviderRow({
         </div>
         <div className="settings-provider-actions">
           <Button
-            size="sm"
+            size="lg"
             type="button"
             variant="outline"
             aria-label={`Test model for ${profile.name}`}
@@ -278,6 +278,7 @@ export function ProviderRow({
           footer={
             <div className="flex justify-end gap-2">
               <Button
+                size="lg"
                 variant="outline"
                 disabled={remove.isPending}
                 onClick={() => setRemoving(false)}
@@ -285,6 +286,7 @@ export function ProviderRow({
                 Cancel
               </Button>
               <Button
+                size="lg"
                 variant="destructive"
                 disabled={remove.isPending}
                 onClick={() => remove.mutate()}

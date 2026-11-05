@@ -120,6 +120,43 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
             .map(|request| (request, args.model.clone()))
     };
 
+    let selection = if interactive {
+        Some(ask_selection(&config)?)
+    } else {
+        args.model_selection
+    };
+    let prompted_typesafe_key = if selection == Some(ModelSelection::Auto)
+        && !credentials.clone().with_env_fallbacks().has_typesafe_key()
+    {
+        if !std::io::stdin().is_terminal() {
+            return Err(AppError::Validation(
+                "auto model selection needs a TypeSafe API key; pass --typesafe-key".to_owned(),
+            ));
+        }
+        Some(prompt_typesafe_key()?)
+    } else {
+        None
+    };
+
+    let _lock = rushdino_common::config::lock_config(&config_path)?;
+    config = AppConfig::load_from_path(&config_path)?;
+    credentials = CredentialsConfig::load_from_path(&credentials_path)?;
+    for (value, slot) in [
+        (&args.openai_key, &mut credentials.openai_api_key),
+        (&args.anthropic_key, &mut credentials.anthropic_api_key),
+        (&args.brave_api_key, &mut credentials.brave_api_key),
+        (&args.gemini_key, &mut credentials.gemini_api_key),
+        (&args.typesafe_key, &mut credentials.typesafe_api_key),
+    ] {
+        if let Some(value) = value {
+            *slot = Some(value.trim().to_owned());
+        }
+    }
+    if let Some(key) = prompted_typesafe_key {
+        credentials.typesafe_api_key = Some(key);
+        saved_keys = true;
+    }
+
     if let Some((request, model)) = request {
         request.validate()?;
         let profile = request.add_to(
@@ -151,22 +188,13 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
             None => {}
         }
     }
-    let selection = if interactive {
-        Some(ask_selection(&config)?)
-    } else {
-        args.model_selection
-    };
     if let Some(selection) = selection {
         if selection == ModelSelection::Auto
             && !credentials.clone().with_env_fallbacks().has_typesafe_key()
         {
-            if !std::io::stdin().is_terminal() {
-                return Err(AppError::Validation(
-                    "auto model selection needs a TypeSafe API key; pass --typesafe-key".to_owned(),
-                ));
-            }
-            credentials.typesafe_api_key = Some(prompt_typesafe_key()?);
-            saved_keys = true;
+            return Err(AppError::Validation(
+                "auto model selection needs a TypeSafe API key; pass --typesafe-key".to_owned(),
+            ));
         }
         if selection == ModelSelection::Auto {
             config.agent.jev = true;
@@ -175,6 +203,7 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
     }
     config.save_to_path(&config_path)?;
     credentials.save_to_path(&credentials_path)?;
+    drop(_lock);
     if saved_keys {
         println!("{} Credentials saved.", "✔".green());
     }

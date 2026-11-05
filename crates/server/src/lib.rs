@@ -14,6 +14,7 @@ mod dream_schedule;
 pub mod environments;
 mod epoch_retention;
 mod host_metrics;
+mod idle_compaction;
 #[cfg(target_os = "macos")]
 mod image_artifacts;
 pub mod input_request_gate;
@@ -75,6 +76,27 @@ pub async fn build_app_with_state(
     credentials_path: std::path::PathBuf,
     pool: Arc<SqlitePool>,
 ) -> Result<(Router, AppState)> {
+    let endpoint = (config.host.clone(), config.port);
+    build_app_with_endpoint(
+        config,
+        credentials,
+        config_path,
+        credentials_path,
+        pool,
+        endpoint,
+    )
+    .await
+}
+
+async fn build_app_with_endpoint(
+    config: Arc<AppConfig>,
+    credentials: Arc<CredentialsConfig>,
+    config_path: std::path::PathBuf,
+    credentials_path: std::path::PathBuf,
+    pool: Arc<SqlitePool>,
+    endpoint: (String, u16),
+) -> Result<(Router, AppState)> {
+    rushdino_agent::approval_review::interrupt_pending(&pool).await?;
     rushdino_common::starter_team::ensure_shared_pm(&config.data_dir)?;
     let credentials = request_auth::with_operator_secret(credentials, &credentials_path)?;
     let orchestration = Arc::new(orchestration::OrchestrationService::new(&config, &pool).await?);
@@ -85,6 +107,7 @@ pub async fn build_app_with_state(
         credentials_path,
         pool,
         orchestration,
+        endpoint,
     )?;
     let state = services.start().await?;
     let app = api_routes::router()
@@ -134,18 +157,24 @@ pub async fn run_server(api_secret: Option<String>) -> Result<()> {
 
     let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);
 
-    let (app, state) = build_app_with_state(
+    let addr = format!("{}:{}", config.host, config.port);
+    let listener = TcpListener::bind(&addr).await?;
+    let endpoint = (config.host.clone(), listener.local_addr()?.port());
+
+    let (app, state) = build_app_with_endpoint(
         config.clone(),
         credentials,
         config_path,
         credentials_path,
         pool,
+        endpoint,
     )
     .await?;
 
-    let addr = format!("{}:{}", config.host, config.port);
-    let listener = TcpListener::bind(&addr).await?;
-    tracing::info!("rushdino server listening on http://{addr}");
+    tracing::info!(
+        "rushdino server listening on http://{}",
+        listener.local_addr()?
+    );
 
     let web = if config.web.enabled {
         let web_app = web_host::router(app.clone(), &config.web, state.browser_sessions.clone())?;
@@ -192,26 +221,35 @@ pub async fn run_server(api_secret: Option<String>) -> Result<()> {
         }
     });
 
+    let idle_compaction = tokio::spawn(crate::idle_compaction::run(state.runtime.clone()));
     let api = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
-    let served = match web {
-        Some((web_listener, web_app)) => {
-            let web = web_listener::serve(
-                web_listener,
-                web_app,
-                state.environments.clone(),
-                Arc::new(web_host::operator_hosts(&config.web)),
-                shutdown_signal(),
-            );
-            let (api, ()) = tokio::join!(api.into_future(), web);
-            api
+    let serving = async {
+        match web {
+            Some((web_listener, web_app)) => {
+                let web = web_listener::serve(
+                    web_listener,
+                    web_app,
+                    state.environments.clone(),
+                    Arc::new(web_host::operator_hosts(&config.web)),
+                    shutdown_signal(),
+                );
+                let (api, ()) = tokio::join!(api.into_future(), web);
+                api
+            }
+            None => api.await,
         }
-        None => api.await,
+    };
+    let served = tokio::select! {
+        result = serving => result,
+        _ = async { shutdown_signal().await; tokio::time::sleep(std::time::Duration::from_secs(2)).await; } => Ok(()),
     };
     #[cfg(windows)]
     if std::env::var_os("RUSHDINO_NATIVE_SERVICE").is_some() {
         let marker = init::default_home_dir().join("service/stop-request");
         let _ = tokio::fs::remove_file(marker).await;
     }
+    idle_compaction.abort();
+    let _ = idle_compaction.await;
     state.environments.stop_all().await;
     state.runtime.background_processes().shutdown().await;
     served.map_err(|e| AppError::Agent(format!("server error: {e}")))

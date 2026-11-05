@@ -14,11 +14,12 @@ use std::{
 
 use axum::Router;
 use rushdino_common::{
+    AppConfig, CredentialsConfig,
     config::{AuthMethod, Provider, ProviderProfile},
-    db, init, AppConfig, CredentialsConfig,
+    db, init,
 };
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 pub const PROVIDER_KEY: &str = "sk-canary-provider-key-8d2e";

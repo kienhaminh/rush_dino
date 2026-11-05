@@ -36,3 +36,4 @@ mod verification_settle;
 mod verified_checks;
 mod workspace_integrate;
 mod workspace_snapshots;
+mod workflow_deletion;

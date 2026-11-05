@@ -11,9 +11,15 @@ const alertVariants = cva(
         destructive:
           "bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90 *:[svg]:text-current",
       },
+      appearance: {
+        boxed: "",
+        inline:
+          "gap-x-2 gap-y-1 rounded-none border-0 bg-transparent px-0 py-1 has-data-[slot=alert-action]:pr-0 *:data-[slot=button]:justify-self-start",
+      },
     },
     defaultVariants: {
       variant: "default",
+      appearance: "boxed",
     },
   },
 );
@@ -21,13 +27,15 @@ const alertVariants = cva(
 function Alert({
   className,
   variant,
+  appearance = "boxed",
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof alertVariants>) {
   return (
     <div
       data-slot="alert"
+      data-appearance={appearance}
       role="alert"
-      className={cn(alertVariants({ variant }), className)}
+      className={cn(alertVariants({ variant, appearance }), className)}
       {...props}
     />
   );
@@ -54,7 +62,7 @@ function AlertDescription({
     <div
       data-slot="alert-description"
       className={cn(
-        "text-sm text-balance text-muted-foreground md:text-pretty [&_a]:underline [&_a]:underline-offset-3 [&_a]:hover:text-foreground [&_p:not(:last-child)]:mb-4",
+        "text-sm text-balance text-muted-foreground group-has-[>svg]/alert:col-start-2 md:text-pretty [&_a]:underline [&_a]:underline-offset-3 [&_a]:hover:text-foreground [&_p:not(:last-child)]:mb-4",
         className,
       )}
       {...props}
@@ -66,7 +74,10 @@ function AlertAction({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="alert-action"
-      className={cn("absolute top-2 right-2", className)}
+      className={cn(
+        "absolute top-2 right-2 group-data-[appearance=inline]/alert:static group-data-[appearance=inline]/alert:col-span-full group-data-[appearance=inline]/alert:mt-2",
+        className,
+      )}
       {...props}
     />
   );

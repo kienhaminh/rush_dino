@@ -230,7 +230,12 @@ async fn turn(base: &str, message: &str) -> Value {
 }
 
 async fn start_app(home: &Path, config_toml: &str) -> (String, AppConfig) {
-    let mock = serve(Router::new().merge(crate::support::responses_mock::routes(post(mock_completions)))).await;
+    let mock = serve(
+        Router::new().merge(crate::support::responses_mock::routes(post(
+            mock_completions,
+        ))),
+    )
+    .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
     let config_path = home.join("config.toml");
     let mut raw = std::fs::read_to_string(&config_path).unwrap_or_default();

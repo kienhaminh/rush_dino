@@ -12,10 +12,10 @@
 //! - unlinking deletes the folder's files, or leaves them in the Library.
 use crate::support;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use support::{
-    assert_error, cli, free_port, head_commit, start_server, write_evidence, write_home, Evidence,
-    Http,
+    Evidence, Http, assert_error, cli, free_port, head_commit, start_server, write_evidence,
+    write_home,
 };
 
 const SECRET: &str = "canary-operator-secret-project-folders-3c9e";

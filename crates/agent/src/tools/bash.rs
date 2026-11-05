@@ -180,10 +180,15 @@ impl Tool for ShellExecTool {
         }
 
         let context = current_tool_execution_context();
+        let permission_policy = if crate::approval_checkpoint::current()
+            .is_some_and(|state| state.get("resume_request").is_some())
+        {
+            crate::caller::PermissionPolicy::Standard
+        } else {
+            self.guard.policy()
+        };
         if references_sensitive_file(command)
-            && !context.as_ref().is_some_and(|ctx| {
-                ctx.permission_policy == crate::caller::PermissionPolicy::FullAccess
-            })
+            && permission_policy != crate::caller::PermissionPolicy::FullAccess
         {
             return Err(AppError::Validation(
                 "Access denied: bash commands may not reference credential files. \
@@ -214,6 +219,7 @@ impl Tool for ShellExecTool {
             runtime_home: self.home.clone(),
             writable: self.project_folders().await,
             workspace_only: writes_workspace_only(),
+            permission_policy,
             host_cwd: cwd,
             timeout_secs,
             session_id: context.as_ref().and_then(|ctx| ctx.session_id.clone()),
@@ -223,49 +229,65 @@ impl Tool for ShellExecTool {
         };
         let guard = &self.guard;
         let safety = &self.safety;
-        let result = safety
-            .kill_switch
-            .guard(async {
-                let launch = self.broker.prepare_shell(&request).await?;
-                let policy = match context
-                    .as_ref()
-                    .map(|ctx| ctx.permission_policy)
-                    .unwrap_or_default()
-                {
-                    crate::caller::PermissionPolicy::Standard => {
-                        crate::danger::GuardPolicy::Standard
+        let result = if let Some(id) = crate::approval_checkpoint::current()
+            .and_then(|frame| frame["active_shell"]["id"].as_str().map(str::to_owned))
+        {
+            let result = self.broker.resume_shell(&id).await?;
+            if let Some(mut frame) = crate::approval_checkpoint::current() {
+                frame
+                    .as_object_mut()
+                    .expect("shell frame")
+                    .remove("resume_request");
+                frame
+                    .as_object_mut()
+                    .expect("shell frame")
+                    .remove("active_shell");
+                crate::approval_checkpoint::update(frame);
+            }
+            result
+        } else {
+            safety
+                .kill_switch
+                .guard(async {
+                    let launch = self.broker.prepare_shell(&request).await?;
+                    let policy = crate::danger::GuardPolicy::from_snapshot(
+                        permission_policy,
+                        context
+                            .as_ref()
+                            .and_then(|ctx| ctx.permission_task.as_deref()),
+                    );
+                    let chat = context.as_ref().and_then(crate::danger::Chat::of);
+                    let agent = context.as_ref().map_or("main", |ctx| ctx.actor_id.as_str());
+                    guard
+                        .authorize_launch(
+                            policy,
+                            agent,
+                            chat.as_ref(),
+                            &request.command,
+                            Some(&launch.workspace),
+                            Some(&launch.cwd),
+                            launch.fence.as_ref(),
+                        )
+                        .await?;
+                    if safety.kill_switch.engaged() {
+                        return Err(crate::safety::halted());
                     }
-                    crate::caller::PermissionPolicy::AutoReview => {
-                        crate::danger::GuardPolicy::AutoReview {
-                            task: context
-                                .as_ref()
-                                .and_then(|ctx| ctx.permission_task.as_deref()),
-                        }
-                    }
-                    crate::caller::PermissionPolicy::FullAccess => {
-                        crate::danger::GuardPolicy::FullAccess
-                    }
-                };
-                let chat = context.as_ref().and_then(crate::danger::Chat::of);
-                let agent = context.as_ref().map_or("main", |ctx| ctx.actor_id.as_str());
-                guard
-                    .authorize_launch(
-                        policy,
-                        agent,
-                        chat.as_ref(),
-                        &request.command,
-                        Some(&launch.workspace),
-                        Some(&launch.cwd),
-                        launch.fence.as_ref(),
-                    )
-                    .await?;
-                if safety.kill_switch.engaged() {
-                    return Err(crate::safety::halted());
-                }
-                self.broker.execute_prepared_shell(request, launch).await
-            })
-            .await?;
+                    self.broker.execute_prepared_shell(request, launch).await
+                })
+                .await?
+        };
 
+        if let Some(mut frame) = crate::approval_checkpoint::current() {
+            frame
+                .as_object_mut()
+                .expect("shell frame")
+                .remove("active_shell");
+            frame
+                .as_object_mut()
+                .expect("shell frame")
+                .remove("resume_request");
+            crate::approval_checkpoint::update(frame);
+        }
         Ok(format!(
             "status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}",
             result.exit_status,

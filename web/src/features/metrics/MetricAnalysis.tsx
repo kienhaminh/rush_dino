@@ -79,7 +79,7 @@ function QueryStatus({
   if (error)
     return (
       <div
-        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
+        className="flex flex-wrap items-center justify-between gap-3 text-sm text-destructive"
         role="alert"
       >
         <span>{messageOf(error)}</span>
@@ -643,7 +643,7 @@ export function ComparePanel({
     <div className="min-w-0">
       {catalog.isError ? (
         <div
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm"
+          className="flex flex-wrap items-center justify-between gap-3 text-sm"
           role="status"
         >
           <span className="metrics-muted">

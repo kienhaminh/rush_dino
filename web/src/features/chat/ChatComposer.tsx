@@ -5,7 +5,8 @@ import {
   useState,
   type Ref,
 } from "react";
-import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
+import { CircleAlert, WifiOff } from "lucide-react";
+import { QuietIcon } from "@/components/QuietIcon";
 import { Button } from "@/components/ui/button";
 import {
   InputGroup,
@@ -13,54 +14,17 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from "@/components/ui/input-group";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { ErrorNotice } from "../../components/AsyncContent";
 import { messageOf, request } from "@/lib/http";
 import type { useChat } from "./useChat";
 import { maxSelectedSkills, SkillPicker } from "./SkillPicker";
-import type { ChatSkill, Conversation, PermissionPolicy } from "./api";
+import type { ChatSkill, Conversation } from "./api";
 import type { OutgoingMessage } from "./outgoingMessage";
 import { useDictation } from "./useDictation";
+import { DictationWaveform } from "./DictationWaveform";
 
 const draftKey = "rushdino-web-draft-v2";
 const legacyDraftKey = "rushdino-web-draft-v1";
-const securityLevels: {
-  value: PermissionPolicy;
-  label: string;
-  description: string;
-  icon: QuietIconName;
-}[] = [
-  {
-    value: "standard",
-    label: "Standard",
-    icon: "securityStandard",
-    description:
-      "Uses the shell sandbox when available and asks for approval when needed.",
-  },
-  {
-    value: "auto_review",
-    label: "Auto Review",
-    icon: "securityReview",
-    description:
-      "Uses the shell sandbox when available and automatically reviews approval requests.",
-  },
-  {
-    value: "full_access",
-    label: "Full Access",
-    icon: "securityFull",
-    description:
-      "Removes the shell sandbox and approvals. Runs with access to your account.",
-  },
-];
 type ComposerDraft = {
   version: 2;
   text: string;
@@ -129,6 +93,8 @@ export function ChatComposer({
   chat: { profiles, config, submit, abort },
   activeRun,
   connectionLost,
+  reconnecting,
+  onReconnect,
   awaitingMessage,
   runError,
   onSend,
@@ -140,6 +106,8 @@ export function ChatComposer({
   >;
   activeRun: Conversation["activeRun"] | undefined;
   connectionLost: boolean;
+  reconnecting: boolean;
+  onReconnect: () => void;
   awaitingMessage: boolean;
   runError: Error | null;
   /** Called as a message goes out, before the server answers. */
@@ -152,6 +120,7 @@ export function ChatComposer({
   );
   const dictationCheck = useRef<AbortController | null>(null);
   const [checkingDictation, setCheckingDictation] = useState(false);
+  const [dictationErrorDismissed, setDictationErrorDismissed] = useState(false);
   const [dictationError, setDictationError] = useState<string | null>(null);
   const dictation = useDictation((text) => {
     const selection = dictationSelection.current;
@@ -179,6 +148,7 @@ export function ChatComposer({
   };
   const startDictation = async () => {
     if (dictationCheck.current || dictation.phase !== "idle") return;
+    setDictationErrorDismissed(false);
     const textarea = textareaRef.current;
     const start = textarea?.selectionStart ?? draft.length;
     const end = textarea?.selectionEnd ?? start;
@@ -210,8 +180,6 @@ export function ChatComposer({
       }
     }
   };
-  const [permissionPolicy, setPermissionPolicy] =
-    useState<PermissionPolicy>("standard");
   const [selectedSkills, setSelectedSkills] = useState(
     savedDraft.selectedSkills,
   );
@@ -250,6 +218,7 @@ export function ChatComposer({
   const canSend =
     !!draft.trim() &&
     !dictating &&
+    !connectionLost &&
     !!profiles.data?.length &&
     !profiles.isPending &&
     !config.isPending &&
@@ -263,6 +232,7 @@ export function ChatComposer({
     const message = (text ?? draft).trim();
     if (
       !message ||
+      connectionLost ||
       !profiles.data?.length ||
       profiles.isPending ||
       dictating ||
@@ -282,7 +252,6 @@ export function ChatComposer({
     const body = {
       message,
       skillNames: skills,
-      permissionPolicy,
     };
     onSend(body);
     submit.mutateAsync(body).catch(() => {
@@ -310,35 +279,35 @@ export function ChatComposer({
     pickDraft,
     send: (text, skillNames) => send(text, skillNames),
   }));
+  const composerError = abort.error ?? runError;
   return (
     <div className="chat-composer mx-auto flex w-full shrink-0 flex-col">
       {connectionLost && (
-        <Alert role="status">
-          <AlertDescription>
-            Connection interrupted. Reconnecting…
-          </AlertDescription>
-        </Alert>
-      )}
-      <ErrorNotice
-        error={abort.error ?? profiles.error ?? config.error ?? runError}
-      />
-      {(dictationError || dictation.error) && (
-        <Alert role="alert">
-          <AlertDescription>
-            {dictationError || dictation.error}
-          </AlertDescription>
-        </Alert>
-      )}
-      {dictating && (
-        <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
-          {checkingDictation
-            ? "Checking dictation…"
-            : dictation.phase === "connecting"
-              ? "Connecting microphone…"
-              : dictation.phase === "listening"
-                ? "Listening…"
-                : "Finishing dictation…"}
-        </p>
+        <div className="mb-2 flex items-center gap-3 px-2 py-1">
+          <WifiOff
+            className="size-4 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <div className="min-w-0 flex-1 text-sm" role="status">
+            <p className="font-medium">Chat is temporarily offline</p>
+            <p className="text-xs text-muted-foreground">
+              You can keep writing. We’ll reconnect automatically.
+            </p>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={reconnecting}
+            onClick={onReconnect}
+          >
+            {reconnecting ? (
+              <Spinner />
+            ) : (
+              <QuietIcon name="refresh" size={16} />
+            )}
+            {reconnecting ? "Connecting…" : "Reconnect"}
+          </Button>
+        </div>
       )}
       <InputGroup ref={composerRef} variant="composer">
         {selectedSkills.length > 0 && (
@@ -435,6 +404,30 @@ export function ChatComposer({
             }
           }}
         />
+        {composerError && (
+          <div className="flex items-start gap-2 px-2 pt-1 text-xs text-destructive">
+            <CircleAlert className="mt-1 size-3 shrink-0" aria-hidden="true" />
+            <p role="alert" className="min-w-0 flex-1 py-1">
+              {messageOf(composerError)}
+            </p>
+          </div>
+        )}
+        {!dictationErrorDismissed && (dictationError || dictation.error) && (
+          <div className="flex items-start gap-2 px-2 pt-1 text-xs text-muted-foreground">
+            <CircleAlert className="mt-1 size-3 shrink-0" aria-hidden="true" />
+            <p role="alert" className="min-w-0 flex-1 py-1">
+              {dictationError || dictation.error}
+            </p>
+            <InputGroupButton
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Dismiss dictation message"
+              onClick={() => setDictationErrorDismissed(true)}
+            >
+              <QuietIcon name="close" size={12} />
+            </InputGroupButton>
+          </div>
+        )}
         <InputGroupAddon align="block-end">
           <SkillPicker
             open={skillPickerOpen}
@@ -446,54 +439,30 @@ export function ChatComposer({
             composerRef={composerRef}
             disabled={submit.isPending || dictating}
           />
-          <Select
-            items={securityLevels}
-            value={permissionPolicy}
-            onValueChange={(value) => {
-              const level = securityLevels.find((item) => item.value === value);
-              if (level) setPermissionPolicy(level.value);
-            }}
-          >
-            <SelectTrigger
-              size="sm"
-              aria-label="Security level"
-              variant="ghost"
-            >
-              <QuietIcon
-                data-icon="inline-start"
-                name={
-                  securityLevels.find(
-                    (level) => level.value === permissionPolicy,
-                  )?.icon ?? "securityStandard"
-                }
-              />
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent
-              side="top"
-              align="start"
-              alignItemWithTrigger={false}
-              className="w-80 max-w-[calc(100vw-24px)]"
-            >
-              <SelectGroup density="comfortable">
-                {securityLevels.map((level) => (
-                  <SelectItem key={level.value} value={level.value}>
-                    <QuietIcon name={level.icon} />
-                    <span className="flex flex-col gap-1 whitespace-normal">
-                      <span>{level.label}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {level.description}
-                      </span>
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+          {dictating &&
+            (dictation.phase === "listening" ? (
+              <DictationWaveform stream={dictation.stream} />
+            ) : (
+              <span
+                role="status"
+                className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground"
+              >
+                <Spinner className="size-3 shrink-0" />
+                <span>
+                  {checkingDictation
+                    ? "Checking dictation…"
+                    : dictation.phase === "connecting"
+                      ? "Connecting microphone…"
+                      : "Finishing dictation…"}
+                </span>
+              </span>
+            ))}
           <InputGroupButton
             className="ml-auto"
             size="icon-sm"
-            disabled={dictation.phase === "finalizing"}
+            disabled={
+              dictation.phase === "finalizing" || (connectionLost && !dictating)
+            }
             aria-label={
               dictation.phase === "listening"
                 ? "Stop dictation"

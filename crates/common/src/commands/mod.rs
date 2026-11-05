@@ -3,10 +3,10 @@ mod contract;
 mod envelope;
 
 pub use contract::{
-    canonical_json, kebab, Audience, Catalog, CommandContract, Declared, Effect, ErrorDoc, Example,
-    Neighbor, ResourceSelector, RoutingExample, ScopeIndex,
+    Audience, Catalog, CommandContract, Declared, Effect, ErrorDoc, Example, Neighbor,
+    ResourceSelector, RoutingExample, ScopeIndex, canonical_json, kebab,
 };
 pub use envelope::{
-    CommandError, CommandRequest, CommandResult, CommandStatus, ErrorCode, Recovery,
-    PROTOCOL_VERSION,
+    CommandError, CommandRequest, CommandResult, CommandStatus, ErrorCode, PROTOCOL_VERSION,
+    Recovery,
 };

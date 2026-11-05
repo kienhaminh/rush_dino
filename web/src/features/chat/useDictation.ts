@@ -12,6 +12,7 @@ type Session = {
   timer?: ReturnType<typeof setTimeout>;
   deadline?: ReturnType<typeof setTimeout>;
   finishing: boolean;
+  heardSpeech: boolean;
 };
 
 const stopTracks = (stream?: MediaStream) =>
@@ -19,6 +20,7 @@ const stopTracks = (stream?: MediaStream) =>
 const bytes = (value: string) => new TextEncoder().encode(value).length;
 
 export function useDictation(onTranscript: (text: string) => void) {
+  const [stream, setStream] = useState<MediaStream | null>(null);
   const [phase, setPhase] = useState<DictationPhase>("idle");
   const [error, setError] = useState<string | null>(null);
   const session = useRef<Session | null>(null);
@@ -30,6 +32,7 @@ export function useDictation(onTranscript: (text: string) => void) {
   const cleanup = useCallback((active: Session) => {
     if (session.current !== active) return;
     session.current = null;
+    setStream(null);
     clearTimeout(active.timer);
     clearTimeout(active.deadline);
     stopTracks(active.stream);
@@ -110,7 +113,7 @@ export function useDictation(onTranscript: (text: string) => void) {
 
   const start = useCallback(async () => {
     if (session.current) cleanup(session.current);
-    const active: Session = { finishing: false };
+    const active: Session = { finishing: false, heardSpeech: false };
     session.current = active;
     active.deadline = setTimeout(() => {
       void stop();
@@ -142,6 +145,7 @@ export function useDictation(onTranscript: (text: string) => void) {
         return;
       }
       active.stream = stream;
+      setStream(stream);
       const peer = new RTCPeerConnection({ iceServers: [] });
       active.peer = peer;
       for (const track of stream.getAudioTracks()) {
@@ -228,13 +232,24 @@ export function useDictation(onTranscript: (text: string) => void) {
             bytes(data.text) <= 64 * 1024 &&
             typeof data.is_final === "boolean"
           ) {
-            callback.current(data.text);
+            if (data.text.trim()) {
+              active.heardSpeech = true;
+              callback.current(data.text);
+            }
           } else if (data.type === "finished" && active.finishing) {
+            if (!active.heardSpeech)
+              setError(
+                "No speech was detected. Check your microphone and try again.",
+              );
             cleanup(active);
             setPhase("idle");
           } else if (data.type === "error") {
             fail(
-              "Dictation could not continue. Your draft is ready to review.",
+              typeof data.message === "string" &&
+                data.message.trim() &&
+                bytes(data.message) <= 1024
+                ? data.message
+                : "Dictation could not continue. Your draft is ready to review.",
             );
           } else throw new Error("Invalid event");
         } catch {
@@ -255,5 +270,5 @@ export function useDictation(onTranscript: (text: string) => void) {
     }
   }, [cleanup, stop]);
 
-  return { phase, error, start, stop, cancel };
+  return { phase, stream, error, start, stop, cancel };
 }

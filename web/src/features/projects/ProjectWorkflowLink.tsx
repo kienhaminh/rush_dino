@@ -131,7 +131,7 @@ export function ProjectWorkflowLink({
           </div>
         ) : hasQueryError ? (
           <div className="flex flex-col gap-3">
-            <Alert variant="destructive">
+            <Alert appearance="inline" variant="destructive">
               <AlertCircle />
               <AlertTitle>Unable to load execution choices</AlertTitle>
               {workflowsQuery.isError ? (

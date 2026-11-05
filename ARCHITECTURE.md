@@ -13,11 +13,56 @@ instructions and Documents. Derived indexes, Knowledge and trace projections nev
 replace those sources of truth. Model-context inspection reads a bounded, redacted
 request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
+Main and Telegram share default model resolution and agent runtime configuration.
+Each channel owns its conversation context and delivery; group access rules remain
+separate from model selection. A failed shared model resolution never selects a
+stale Telegram-only fallback.
+User-directed Telegram progress crosses the SystemBroker with its current run,
+never a model-selected destination. Canonical outcome publication and notification
+intents commit together; the gateway owns origin routing, authorization and durable
+outbox delivery. Progress events project into channel history without entering the
+model's assistant/tool-result sequence. Telegram binds each outgoing attempt to its transport.
+Bot API persists uncertainty before HTTP and requeues only verified non-delivery (ADR 0091).
+Optional outbound-only MTProto persists a stable random ID before sending, retries missing
+acknowledgements with that ID, and recovers interrupted sends after restart (ADR 0092).
+The Bot API gateway remains the sole inbound owner; changing transports never replays
+a previously bound message through the other protocol.
+The server schedules system-wide idle context maintenance; the agent runtime owns
+eligibility, conversation serialization and atomic context persistence. Reusable context owners share a runtime-owned context lock with maintenance;
+agent prompt bindings and single-use Workflow recovery stay with their execution owner.
+Idle maintenance defaults to 45 minutes without a minimum context occupancy.
+A successful compaction durably invalidates older occupancy measurements.
+
+Automatic shell reviews use typed Jev decisions through the TypeSafe connection,
+independently of generative chat providers and optional harness Jev features. They
+persist their redacted action evidence, validated decision signals and result in SQLite.
+Risk and operator authorization are separate judgments; the runtime enforces the policy
+floor and requires the result to be saved before execution. Trace spans project those
+records for inspection; failed or interrupted review never grants permission.
+
+Under shell confinement, recognized CLI observations and help use the deterministic
+read-only shell path; API authorization still applies. Unknown CLI actions or options
+remain subject to normal review.
+
+Auto Review uses risk-tiered authorization: ordinary bounded workspace work, including
+covered cleanup, can proceed without repeated confirmation. High-risk actions keep
+stricter evidence thresholds and critical actions remain denied. Reference-only action
+candidates let Jev resolve confirmations while code checks concrete CLI deletion IDs;
+matching a past action never supplies permission. Uncertain judgments enter the
+same operator approval boundary as Standard; clear violations and review failures
+remain blocked. The operator approves the full pending command and working directory,
+not a general grant.
+
+Main and delegated approvals suspend a durable call chain at its pending tool boundary.
+Recovery reserves the original conversation lane and reuses completed tool results.
+Detached shell owners preserve pending CLI calls across server replacement; idempotent
+process-start receipts prevent duplicate launches. A claimed execution with an uncertain
+outcome is never automatically replayed.
 
 | Boundary | Owns |
 | --- | --- |
 | Web app (`web/`) | Primary operator surface; the server's web listener or the loopback dev gateway admits same-origin requests that carry a browser session, started by a one-time launch link, as the operator without exposing credentials to browser code |
-| macOS app (`macos/`) | Optional native client; launches its own server and manages Telegram |
+| macOS app (`macos/`) | Optional native client; launches its own server and shares Telegram setup with the web app |
 | Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch, Telegram gateway, runnable environments |
 | Agent runtime | Turns, conversation completion, queues, cron, Epochs, kill switch, tools, Library, Specs, Trials, Dreaming |
 | Providers | LLM transports, model catalog/tiers and subscription quotas |
@@ -36,7 +81,7 @@ Windows shares the Rust runtime and web workspace, with native filesystem and
 Task Scheduler adapters. Confined process execution remains unavailable on Windows;
 WSL2 is an optional Linux runtime path (ADR 0078).
 
-The Workflow page manages definitions used by Tasks. A Task owns its execution
+The Workflow page manages saved, fixed definitions used by Tasks. A Task owns its execution
 history and retains its admitted Workflow policy. Reusable definitions and execution
 graphs have distinct lifecycles and records; ad-hoc adaptive execution uses a
 Task-local policy.

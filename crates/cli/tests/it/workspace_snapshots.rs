@@ -35,13 +35,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use axum::{extract::State, routing::post, Json, Router};
-use base64::{engine::general_purpose::STANDARD, Engine};
-use serde_json::{json, Value};
+use axum::{Json, Router, extract::State, routing::post};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use support::{
-    assert_error, cli_env, free_port, head_commit, serve, start_server, write_home, Evidence, Http,
+    Evidence, Http, assert_error, cli_env, free_port, head_commit, serve, start_server, write_home,
 };
 
 const SECRET: &str = "workspace-snapshots-operator-secret-7e1a";
@@ -582,9 +582,11 @@ async fn dirty_workspaces_are_inspected_and_isolated_without_losing_edits() {
         data["excluded"],
         json!([{"path": ".env.example", "reason": "protected_path"}])
     );
-    assert!(data["snapshot"]["digest"]
-        .as_str()
-        .is_some_and(|d| d.len() == 64));
+    assert!(
+        data["snapshot"]["digest"]
+            .as_str()
+            .is_some_and(|d| d.len() == 64)
+    );
 
     let bounded = task
         .run(
@@ -977,11 +979,13 @@ async fn dirty_workspaces_are_inspected_and_isolated_without_losing_edits() {
     let lib = change(&data["files"], "src/lib.rs");
     assert_eq!(lib["baseDigest"], sha(LIB_DIRTY.as_bytes()));
     assert_eq!(lib["currentDigest"], sha(LIB_USER.as_bytes()));
-    assert!(data["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|f| f["path"] != "README.md"));
+    assert!(
+        data["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["path"] != "README.md")
+    );
     std::fs::write(repo.join("src/lib.rs"), LIB_DIRTY).unwrap();
 
     // Another task of the same project cannot reach the isolated workspace.

@@ -8,6 +8,19 @@ Environment so the operator can try the result before accepting it. Execution
 history is immutable, and an effect whose outcome is unknown is reconciled by
 the operator, never silently replayed.
 
+## Deleting Tasks and Workflows (ADR 0085)
+
+- Task and reusable Workflow deletion hides the item while retaining its
+  history and uses its current version to reject concurrent changes.
+- A Task with unsettled work cannot be deleted. A Workflow definition still
+  needed by an active Task, pending proposal or schedule cannot be deleted.
+  Scheduled targets are checked again at the database boundary to prevent races.
+- Workflow execution records remain part of Task history and are not deleted
+  separately.
+
+Why: operators need to remove finished or obsolete items without losing the
+evidence needed to understand or recover work.
+
 ## Tasks and Workflow execution (ADR 0002, ADR 0028)
 
 - A Task holds the request and completion criteria; its Workflow supplies the
@@ -39,7 +52,7 @@ remain the intended direction. They are not built yet.
 
 ## One Workflow performs a Task (ADR 0079)
 
-- A Task uses one fixed or adaptive Workflow. Adaptive execution may discover
+- A Task uses one fixed Workflow or a Task-local adaptive process (ADR 0084). Adaptive execution may discover
   and run bounded batches in the same phase under the admitted validator policy.
 - Passing the final validator completes the Task. A failed fixed Workflow needs
   review and explicit recovery; an adaptive Workflow may plan another batch
@@ -52,6 +65,29 @@ Why: Task completion is decided by its Workflow validator, and adaptive batches
 already carry forward evidence without changing the Task objective. Retaining
 phase records preserves recovery and history without presenting unsupported
 multi-Workflow progression as current behavior.
+
+## Saved Workflows are fixed plans (ADR 0084)
+
+Workflow outcome notifications follow their originating private Telegram conversation under ADR 0090; they do not infer a destination from recent chat activity.
+
+- A saved Workflow is a fixed, predefined plan: an approved graph of scripts a
+  Task follows step by step. The web editor creates and edits fixed Workflows
+  only; it has no mode, step limit or initial-script choice, and saves the step
+  count as the graph limit.
+- Adaptive work is a Task option ("Coordinator decides"), planned as a
+  Task-local process and followed on the Task's page. It is not saved,
+  approved or listed as a Workflow.
+- A definition's details page draws its saved steps before any run; run history
+  stays on the Task.
+- The server refuses to save a Workflow in adaptive mode and never selects a
+  saved adaptive definition, and an adaptive Task cannot name a Workflow.
+  Saved adaptive definitions were removed from the local catalog. Task phase
+  snapshots that captured one are immutable and still read, so a phase admitted
+  under one keeps running.
+
+Why: a reusable Workflow is something an operator plans and reviews in
+advance; an adaptive process is discovered while a Task runs, so saving it gave
+an empty plan with nothing to review.
 
 ## Scheduled Workflows run as Tasks (ADR 0076)
 
@@ -100,10 +136,11 @@ proposal is superseded by the one-Workflow Task decision in ADR 0079.
 
 ## Workflows are fixed or adaptive script processes (ADR 0029)
 
-- A Workflow process declares a `fixed` or `adaptive` mode. A fixed process has
+- A process declares a `fixed` or `adaptive` mode. A fixed process has
   an approved graph of scripts and dependencies; an adaptive one discovers
-  bounded batches from results.
-- Main may author reusable Workflow drafts. An operator approves a specific immutable
+  bounded batches from results. Only fixed processes are saved as Workflows;
+  an adaptive one is Task-local (ADR 0084).
+- Main may author reusable Workflow drafts; reusable ones are fixed (ADR 0084). An operator approves a specific immutable
   version; enabling a version does not approve it. A running Task keeps the
   process snapshot it was admitted with.
 - Process selection is automatic, pinned to a preferred process, or adaptive
@@ -181,9 +218,10 @@ recorded elsewhere.
 - Processes without a mode are no longer selectable. A Task planned by the legacy
   router, or pinned to a process without a mode, stops with a needs-attention
   reason instead of being re-planned.
-- An existing process without a mode remains readable and can be converted by
-  explicitly choosing a supported mode and validator; the converted revision
-  requires approval before use. Existing history remains intact.
+- Neither the web nor the server offers a conversion path for a process
+  without a mode; such a process should be removed
+  from the catalog. The server still reads mode-less definitions because Task
+  phase snapshots that captured them are immutable.
 - Stored revisions, template versions, attempts and events are never rewritten.
   Open legacy Workflows were closed as failed, and their running or unknown
   attempts became failed; schedules on a

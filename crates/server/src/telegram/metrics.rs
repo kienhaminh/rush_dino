@@ -39,6 +39,7 @@ pub(super) struct Totals {
     pub pending_replies: i64,
     pub retrying_replies: i64,
     pub cancelled_replies: i64,
+    pub unconfirmed_replies: i64,
     pub running_runs: i64,
     pub awaiting_approval: i64,
     pub awaiting_input: i64,
@@ -107,6 +108,18 @@ struct Connection {
     last_sent_at: Option<String>,
     disconnects: i64,
     last_error: Option<String>,
+    first_connected_at: Option<String>,
+    last_connected_at: Option<String>,
+    history: Vec<ConnectionEvent>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConnectionEvent {
+    state: String,
+    bot_username: Option<String>,
+    message: Option<String>,
+    created_at: String,
 }
 
 #[derive(Serialize)]
@@ -254,6 +267,33 @@ pub async fn get_metrics(
     .bind(window.now.to_rfc3339())
     .fetch_one(&mut *transaction)
     .await?;
+    let (first_connected_at, last_connected_at) =
+        sqlx::query_as::<_, (Option<String>, Option<String>)>(
+            "SELECT \
+         (SELECT created_at FROM telegram_connection_events WHERE state='connected' \
+          ORDER BY julianday(created_at),id LIMIT 1), \
+         (SELECT created_at FROM telegram_connection_events WHERE state='connected' \
+          ORDER BY julianday(created_at) DESC,id DESC LIMIT 1)",
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+    let history = sqlx::query_as::<_, (String, Option<String>, Option<String>, String)>(
+        "SELECT e.state,b.username,e.error_category,e.created_at \
+         FROM telegram_connection_events e LEFT JOIN telegram_bot_state b ON b.bot_id=e.bot_id \
+         ORDER BY julianday(e.created_at) DESC,e.id DESC LIMIT 100",
+    )
+    .fetch_all(&mut *transaction)
+    .await?
+    .into_iter()
+    .map(
+        |(state, bot_username, category, created_at)| ConnectionEvent {
+            state,
+            bot_username,
+            message: category.map(|category| super::status_error(&category).to_owned()),
+            created_at,
+        },
+    )
+    .collect();
     transaction.commit().await?;
     let status = super::status(State(state)).await?.0;
     let last_received_at = conversations
@@ -296,6 +336,9 @@ pub async fn get_metrics(
             last_sent_at,
             disconnects,
             last_error: status.last_error,
+            first_connected_at,
+            last_connected_at,
+            history,
         },
         totals: totals.finish(),
         timeline: timeline.into_values().collect(),

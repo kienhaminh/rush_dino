@@ -12,7 +12,7 @@
 //! - a folder outside a repository or a bad symbol name fails without a plain reason.
 use std::{path::Path, process::Command};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn rushdino(home: &Path, cwd: &Path, args: &[&str]) -> (bool, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_rushdino"))

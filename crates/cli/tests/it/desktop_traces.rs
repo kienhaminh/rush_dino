@@ -41,23 +41,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::{extract::State, routing::post, Json, Router};
+use axum::{Json, Router, extract::State, routing::post};
 use futures::StreamExt;
 use rushdino_common::AppConfig;
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use support::{
-    assert_error, free_port, head_commit,
+    Evidence, Http, IsolatedServer, PROVIDER_KEY, assert_error, free_port, head_commit,
     process::{
-        admit, admit_checks, call, configure, create_project, developer_dir, launch, rid, scrub,
-        settle, sh, sha, supervisor_binary, verification_settled, wait_run, Task,
+        Task, admit, admit_checks, call, configure, create_project, developer_dir, launch, rid,
+        scrub, settle, sh, sha, supervisor_binary, verification_settled, wait_run,
     },
-    start_isolated_server, Evidence, Http, IsolatedServer, PROVIDER_KEY,
+    start_isolated_server,
 };
 use tokio_tungstenite::{
     connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
+    tungstenite::{Message, client::IntoClientRequest},
 };
 
 const SECRET: &str = "h16-operator-secret-5c2d";
@@ -630,9 +630,11 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
         calls * 2,
         "pending + settled per call"
     );
-    assert!(script_calls
-        .iter()
-        .all(|e| e["parentExecutionId"] == script_id.as_str()));
+    assert!(
+        script_calls
+            .iter()
+            .all(|e| e["parentExecutionId"] == script_id.as_str())
+    );
     let failed_read = script_calls
         .iter()
         .find(|e| e["commandId"] == "files.read" && e["state"] == "failed")
@@ -746,10 +748,12 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     assert_eq!(child_view["state"], "failed");
     assert_eq!(child_view["exit"]["code"], 3);
     assert_eq!(child_detail["parentExecutionId"], script_id.as_str());
-    assert!(child_view["output"]["stderr"]["content"]
-        .as_str()
-        .unwrap()
-        .contains("boom"));
+    assert!(
+        child_view["output"]["stderr"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("boom")
+    );
     let stdout = child_view["output"]["stdout"]["content"].as_str().unwrap();
     assert!(!stdout.contains(PROVIDER_KEY), "{stdout}");
     assert!(stdout.contains("key="), "{stdout}");
@@ -995,9 +999,11 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
             bound["detail"]["evidenceArtifactId"],
             verification["checks"][0]["evidenceArtifactId"]
         );
-        assert!(checks
-            .iter()
-            .all(|c| cursor_of(started) < cursor_of(c) && cursor_of(c) < cursor_of(finished)));
+        assert!(
+            checks
+                .iter()
+                .all(|c| cursor_of(started) < cursor_of(c) && cursor_of(c) < cursor_of(finished))
+        );
         versions_complete(&db, &verified_events, execution).await;
 
         let span = vtree.get(id).expect("verification span").clone();

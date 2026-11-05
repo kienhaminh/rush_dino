@@ -4,6 +4,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -71,6 +72,19 @@ pub(crate) fn parse_tool_list(tools: &Option<String>) -> Vec<String> {
 const MAX_PARALLEL_DELEGATIONS: usize = 4;
 static DELEGATION_SLOTS: tokio::sync::Semaphore =
     tokio::sync::Semaphore::const_new(MAX_PARALLEL_DELEGATIONS);
+
+#[derive(Serialize, Deserialize)]
+struct Continuation {
+    agent: String,
+    task: String,
+    conversation_id: String,
+    child_run_id: String,
+    repository: Option<PathBuf>,
+    worktree: Option<crate::delegation_worktrees::DelegationWorktree>,
+    opening_ids: Vec<String>,
+    model_override: Option<String>,
+    allowed_tools: Vec<String>,
+}
 
 /// One lock per teammate session: delegations to different teammates run side by side, while
 /// two to the same teammate take turns in its one transcript.
@@ -289,6 +303,20 @@ impl Tool for DelegateToAgentTool {
             .get("task")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("task is required".to_owned()))?;
+        let continuation: Option<Continuation> = crate::approval_checkpoint::child_metadata()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| {
+                AppError::Agent(format!("invalid delegation continuation: {error}"))
+            })?;
+        if continuation
+            .as_ref()
+            .is_some_and(|saved| saved.agent != agent_name || saved.task != task)
+        {
+            return Err(AppError::Agent(
+                "delegation continuation does not match the pending call".into(),
+            ));
+        }
         let requested_repository = args
             .get("repository")
             .map(|value| {
@@ -463,25 +491,42 @@ impl Tool for DelegateToAgentTool {
             if let (Some(project_id), Some((legacy_pm, _, run_id, parent_session_id))) =
                 (project.as_deref(), project_actor.as_ref())
             {
-                Some(
-                    self.project_team
-                        .register_specialist(crate::project_team::ProjectAgentRegistration {
-                            project_id,
-                            legacy_pm: legacy_pm.as_ref(),
-                            run_id,
-                            actor_agent_id: &parent_ctx.actor_id,
-                            actor_session_id: parent_session_id,
-                            agent_id: agent_name,
-                        })
-                        .await?,
-                )
+                if continuation.is_some() {
+                    None
+                } else {
+                    Some(
+                        self.project_team
+                            .register_specialist(crate::project_team::ProjectAgentRegistration {
+                                project_id,
+                                legacy_pm: legacy_pm.as_ref(),
+                                run_id,
+                                actor_agent_id: &parent_ctx.actor_id,
+                                actor_session_id: parent_session_id,
+                                agent_id: agent_name,
+                            })
+                            .await?,
+                    )
+                }
             } else {
                 None
             };
-        let conv_id_str = project_member
+        let conv_id_str = continuation
             .as_ref()
-            .map(|member| member.session_id.clone())
+            .map(|saved| saved.conversation_id.clone())
+            .or_else(|| {
+                project_member
+                    .as_ref()
+                    .map(|member| member.session_id.clone())
+            })
             .unwrap_or_else(|| agent_name.to_lowercase().replace(' ', "-"));
+        if continuation.is_some() && project.is_some() {
+            epoch = self
+                .epochs
+                .conversation_binding(&conv_id_str)
+                .await?
+                .ok_or_else(|| AppError::Agent("delegated conversation lost its epoch".into()))?
+                .epoch;
+        }
         // Only top-level delegations wait: a nested one waiting on a slot or on a session its
         // own ancestor holds would never be served.
         let _slot = if current_depth == 0 {
@@ -500,13 +545,15 @@ impl Tool for DelegateToAgentTool {
         } else {
             session_guard.try_lock().ok()
         };
-        self.conversation
-            .create_agent_conversation_with_id(
-                &conv_id_str,
-                &format!("{agent_name}: {}", title_from(task)),
-            )
-            .await?;
-        if let Some(project_id) = project.as_deref() {
+        if continuation.is_none() {
+            self.conversation
+                .create_agent_conversation_with_id(
+                    &conv_id_str,
+                    &format!("{agent_name}: {}", title_from(task)),
+                )
+                .await?;
+        }
+        if let Some(project_id) = project.as_deref().filter(|_| continuation.is_none()) {
             let bound = sqlx::query(
                 "UPDATE conversations SET project_id=? WHERE id=? AND owner_id='local' AND kind='agent' AND source='agent' AND (project_id IS NULL OR project_id=?)",
             )
@@ -525,19 +572,49 @@ impl Tool for DelegateToAgentTool {
             .or(parent_ctx.session_id.as_deref())
             .or(parent_ctx.conversation_id.as_deref());
         let parent_run = parent_ctx.run_id.as_deref();
-        if let Some(hook) = &self.session_hook {
+        if let Some(hook) = self
+            .session_hook
+            .as_ref()
+            .filter(|_| continuation.is_none())
+        {
             let _ = hook.on_session_created(&conv_id_str, parent_session).await;
         }
 
-        let child_run_id = Uuid::new_v4().to_string();
-        let repository = delegation_repository(
-            &self.conversation.pool(),
-            project.as_deref(),
-            &parent_ctx,
-            requested_repository,
-        )
-        .await?;
-        let worktree = if let Some(repo) = &repository {
+        let child_run_id = continuation
+            .as_ref()
+            .map(|saved| saved.child_run_id.clone())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let repository = if let Some(saved) = &continuation {
+            saved.repository.clone()
+        } else {
+            delegation_repository(
+                &self.conversation.pool(),
+                project.as_deref(),
+                &parent_ctx,
+                requested_repository,
+            )
+            .await?
+        };
+        let worktree = if let Some(saved) = &continuation {
+            match (&repository, &saved.worktree) {
+                (Some(repo), Some(worktree)) => {
+                    let repo = repo.clone();
+                    let worktree = worktree.clone();
+                    Some(
+                        crate::workspace_fork::blocking(move || {
+                            crate::delegation_worktrees::resume(&repo, &worktree)
+                        })
+                        .await?,
+                    )
+                }
+                (None, None) => None,
+                _ => {
+                    return Err(AppError::Agent(
+                        "invalid delegation worktree continuation".into(),
+                    ))
+                }
+            }
+        } else if let Some(repo) = &repository {
             let repo = repo.clone();
             let assignment = child_run_id.clone();
             Some(
@@ -550,7 +627,11 @@ impl Tool for DelegateToAgentTool {
         } else {
             None
         };
-        if let Some(hook) = &self.session_hook {
+        if let Some(hook) = self
+            .session_hook
+            .as_ref()
+            .filter(|_| continuation.is_none())
+        {
             let child_title = format!("{agent_name}: {}", title_from(task));
             let _ = hook
                 .on_child_run_started(ChildRunStartParams {
@@ -565,7 +646,7 @@ impl Tool for DelegateToAgentTool {
                 .await;
         }
         let setup = async {
-            if project.is_some() && epoch.agent_prompt(agent_name).is_none() {
+            if continuation.is_none() && project.is_some() && epoch.agent_prompt(agent_name).is_none() {
                 let mut snapshot = epoch.snapshot.clone();
                 snapshot.agents.push(crate::epoch::EpochAgent {
                     name: template.name.clone(),
@@ -581,7 +662,8 @@ impl Tool for DelegateToAgentTool {
 
             // --- Per-agent tool scoping ---
             // Parse the template's `tools` field and create a filtered SessionToolContext.
-            let allowed = parse_tool_list(&template.tools);
+            let allowed = continuation.as_ref().map(|saved| saved.allowed_tools.clone())
+                .unwrap_or_else(|| parse_tool_list(&template.tools));
             let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
             let scoped_ctx = Arc::new(if project.is_some() {
                 session_ctx.for_project_specialist(&refs)
@@ -600,7 +682,7 @@ impl Tool for DelegateToAgentTool {
             } else {
                 crate::model_choice::resolve_agent_model(&template, &provider)
             };
-            let child_config = if parent_ctx.actor_id != "main" && choice.source == "default" {
+            let mut child_config = if parent_ctx.actor_id != "main" && choice.source == "default" {
                 self.config.clone()
             } else {
                 AgentConfig {
@@ -608,6 +690,9 @@ impl Tool for DelegateToAgentTool {
                     ..self.config.clone()
                 }
             };
+            if let Some(saved) = &continuation {
+                child_config.model_override = saved.model_override.clone();
+            }
 
             // --- Per-agent workspace isolation ---
             let agent_workspace = if let Some(worktree) = &worktree {
@@ -681,9 +766,9 @@ impl Tool for DelegateToAgentTool {
             ));
 
             // Keep global agent sessions stable and isolate each Project assignment by session.
-            self.epochs
+            if continuation.is_none() { self.epochs
                 .bind_conversation(&conv_id_str, &epoch.id, variant)
-                .await?;
+                .await?; }
 
             messages.push(Message::new(
                 Uuid::new_v4().to_string(),
@@ -692,8 +777,9 @@ impl Tool for DelegateToAgentTool {
             ));
             // Persist the opening messages before the loop so they are visible
             // even if the react loop errors out.
-            let mut persisted = std::collections::HashSet::new();
-            for message in messages.iter().filter(|m| m.is_ephemeral != Some(true)) {
+            let mut persisted: std::collections::HashSet<_> = continuation.as_ref()
+                .map(|saved| saved.opening_ids.iter().cloned().collect()).unwrap_or_default();
+            for message in messages.iter().filter(|m| continuation.is_none() && m.is_ephemeral != Some(true)) {
                 self.conversation
                     .save_message(&conv_id_str, message)
                     .await?;
@@ -728,7 +814,7 @@ impl Tool for DelegateToAgentTool {
                 permission_policy: parent_ctx.permission_policy,
                 permission_task: parent_ctx.permission_task.clone(),
                 workspace_override: Some(agent_workspace),
-                root_run_id: parent_ctx.run_id.clone().or(parent_ctx.root_run_id.clone()),
+                root_run_id: parent_ctx.root_run_id.clone().or(parent_ctx.run_id.clone()),
                 root_chat: parent_ctx.root_chat.clone().or_else(|| {
                     Some(RootChat {
                         session_id: parent_ctx.session_id.clone(),
@@ -762,6 +848,22 @@ impl Tool for DelegateToAgentTool {
                 return Err(error);
             }
         };
+
+        let metadata = serde_json::to_value(Continuation {
+            agent: agent_name.to_owned(),
+            task: task.to_owned(),
+            conversation_id: conv_id_str.clone(),
+            child_run_id: child_run_id.clone(),
+            repository: repository.clone(),
+            worktree: worktree.clone(),
+            opening_ids: persisted.iter().cloned().collect(),
+            model_override: child_config.model_override.clone(),
+            allowed_tools: continuation
+                .as_ref()
+                .map(|saved| saved.allowed_tools.clone())
+                .unwrap_or_else(|| parse_tool_list(&template.tools)),
+        })
+        .map_err(|error| AppError::Agent(format!("invalid delegation continuation: {error}")))?;
 
         // Create a streaming channel for the delegate's react loop. If the
         // parent has a ws_event_tx, spawn a forwarder task that wraps each
@@ -848,20 +950,23 @@ impl Tool for DelegateToAgentTool {
             trace.bind_epoch(&epoch.id);
         }
         let delegation = async {
-            let run = with_tool_execution_context(
-                child_ctx,
-                crate::tracing::purpose::within(
-                    crate::tracing::Purpose::Delegation,
-                    Box::pin(run_react_loop(
-                        provider.clone(),
-                        registry,
-                        scoped_ctx,
-                        messages,
-                        &child_config,
-                        child_event_tx,
-                        None,
-                        trace.as_ref(),
-                    )),
+            let run = crate::approval_checkpoint::child_scope(
+                metadata,
+                with_tool_execution_context(
+                    child_ctx,
+                    crate::tracing::purpose::within(
+                        crate::tracing::Purpose::Delegation,
+                        Box::pin(run_react_loop(
+                            provider.clone(),
+                            registry,
+                            scoped_ctx,
+                            messages,
+                            &child_config,
+                            child_event_tx,
+                            None,
+                            trace.as_ref(),
+                        )),
+                    ),
                 ),
             );
             if worktree.is_some() {
@@ -941,6 +1046,7 @@ impl Tool for DelegateToAgentTool {
             .complete_turn(
                 &conv_id_str,
                 TurnCompletion {
+                    notification_run: None,
                     opening_ids: &opening_ids,
                     messages: &all_messages,
                     transcript: TranscriptPolicy::Append,

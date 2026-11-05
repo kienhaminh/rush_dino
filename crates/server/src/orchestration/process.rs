@@ -15,6 +15,10 @@ use sqlx::{Row, SqliteConnection};
 use super::{AuthenticatedOperator, OrchestrationService, PilotApiError};
 use crate::state::AppState;
 
+#[cfg(test)]
+#[path = "process_tests.rs"]
+mod tests;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ProcessDefinition {
@@ -51,7 +55,7 @@ pub(crate) enum WorkflowMode {
 
 impl ProcessDefinition {
     pub(super) fn available(&self) -> bool {
-        self.enabled && self.mode.is_some() && self.review_state == "approved"
+        self.enabled && self.mode == Some(WorkflowMode::Fixed) && self.review_state == "approved"
     }
 }
 
@@ -75,6 +79,12 @@ pub(crate) struct ProcessInput {
 
 impl ProcessInput {
     fn validate(&self) -> Result<()> {
+        if self.mode == Some(WorkflowMode::Adaptive) {
+            return Err(AppError::Validation(
+                "A saved Workflow is a fixed plan. Choose adaptive work on the Task instead."
+                    .into(),
+            ));
+        }
         if let Some(mode) = self.mode {
             let validator = self
                 .validator
@@ -117,7 +127,7 @@ impl ProcessInput {
             }
         } else {
             return Err(AppError::Validation(
-                "A Workflow process requires a fixed or adaptive mode.".into(),
+                "A Workflow process requires the fixed mode.".into(),
             ));
         }
         for (name, value, limit) in [
@@ -161,6 +171,42 @@ impl OrchestrationService {
         process_catalog_in(&mut connection, owner).await
     }
 
+    pub(crate) async fn process_delete(
+        &self,
+        owner: &str,
+        caller: Option<&rushdino_agent::caller::Caller>,
+        id: &str,
+        expected: u64,
+    ) -> Result<()> {
+        if caller.is_some_and(|caller| !caller.is_main()) {
+            return Err(AppError::Refused {
+                kind: rushdino_common::RefusalKind::Forbidden,
+                code: "operator_only",
+                message: "only the operator or Main can delete a Workflow".into(),
+            });
+        }
+        let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
+        let current: i64 = sqlx::query_scalar("SELECT version FROM process_definitions WHERE owner_id=? AND id=? AND deleted_at IS NULL")
+            .bind(owner).bind(id).fetch_optional(&mut *tx).await?
+            .ok_or_else(|| AppError::NotFound("Workflow process".into()))?;
+        if current as u64 != expected {
+            return Err(AppError::Conflict("process_version_conflict".into()));
+        }
+        let in_use: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tasks WHERE owner_id=? AND preferred_process_id=? AND deleted_at IS NULL AND state NOT IN ('completed','cancelled')) OR EXISTS(SELECT 1 FROM task_phases phase JOIN tasks t ON t.owner_id=phase.owner_id AND t.task_id=phase.task_id WHERE phase.owner_id=? AND t.deleted_at IS NULL AND t.state NOT IN ('completed','cancelled') AND phase.ordinal=(SELECT MAX(p2.ordinal) FROM task_phases p2 WHERE p2.owner_id=phase.owner_id AND p2.task_id=phase.task_id) AND (json_extract(phase.process_snapshot_json, '$.id')=? OR (t.workflow_selection='auto' AND t.preferred_process_id IS NULL AND phase.process_snapshot_json IS NULL AND EXISTS(SELECT 1 FROM json_each(phase.catalog_snapshot_json) entry WHERE json_extract(entry.value, '$.id')=? AND json_extract(entry.value, '$.enabled')=1 AND json_extract(entry.value, '$.mode')='fixed' AND COALESCE(json_extract(entry.value, '$.reviewState'),'approved')='approved')))) OR EXISTS(SELECT 1 FROM task_preparations p JOIN tasks t ON t.owner_id=p.owner_id AND t.task_id=p.task_id WHERE p.owner_id=? AND p.state='proposed' AND t.deleted_at IS NULL AND t.state NOT IN ('completed','cancelled') AND json_extract(p.proposal_json, '$.processId')=?) OR EXISTS(SELECT 1 FROM cron_jobs WHERE target_kind='task' AND json_valid(target_payload) AND json_extract(target_payload, '$.workflow_id')=?) OR EXISTS(SELECT 1 FROM cron_job_runs WHERE completed_at IS NULL AND json_valid(target_snapshot) AND json_extract(target_snapshot, '$.kind')='task' AND json_extract(target_snapshot, '$.workflow_id')=?)")
+            .bind(owner).bind(id).bind(owner).bind(id).bind(id).bind(owner).bind(id).bind(id).bind(id).fetch_one(&mut *tx).await?;
+        if in_use {
+            return Err(AppError::Conflict("process_in_use".into()));
+        }
+        sqlx::query("UPDATE process_definitions SET deleted_at=? WHERE owner_id=? AND id=?")
+            .bind(chrono::Utc::now().to_rfc3339())
+            .bind(owner)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub(super) async fn process_approve(
         &self,
         owner: &str,
@@ -169,7 +215,7 @@ impl OrchestrationService {
     ) -> Result<ProcessDefinition> {
         let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
         let current: i64 =
-            sqlx::query_scalar("SELECT version FROM process_definitions WHERE owner_id=? AND id=?")
+            sqlx::query_scalar("SELECT version FROM process_definitions WHERE owner_id=? AND id=? AND deleted_at IS NULL")
                 .bind(owner)
                 .bind(id)
                 .fetch_optional(&mut *tx)
@@ -200,7 +246,7 @@ impl OrchestrationService {
         let now = chrono::Utc::now().to_rfc3339();
         let (id, version, created_at) = if let Some(id) = id {
             let row = sqlx::query(
-                "SELECT version,created_at FROM process_definitions WHERE owner_id=? AND id=?",
+                "SELECT version,created_at FROM process_definitions WHERE owner_id=? AND id=? AND deleted_at IS NULL",
             )
             .bind(owner)
             .bind(id)
@@ -220,11 +266,12 @@ impl OrchestrationService {
             if input.expected_version != 0 {
                 return Err(AppError::Conflict("process_version_conflict".into()));
             }
-            let count: i64 =
-                sqlx::query_scalar("SELECT COUNT(*) FROM process_definitions WHERE owner_id=?")
-                    .bind(owner)
-                    .fetch_one(&mut *tx)
-                    .await?;
+            let count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM process_definitions WHERE owner_id=? AND deleted_at IS NULL",
+            )
+            .bind(owner)
+            .fetch_one(&mut *tx)
+            .await?;
             if count >= 100 {
                 return Err(AppError::Validation(
                     "Up to 100 reusable Workflows are supported.".into(),
@@ -277,7 +324,7 @@ pub(super) async fn process_catalog_in(
     connection: &mut SqliteConnection,
     owner: &str,
 ) -> Result<Vec<ProcessDefinition>> {
-    let rows=sqlx::query("SELECT r.definition_json, a.approved_at FROM process_definitions p JOIN process_revisions r ON r.owner_id=p.owner_id AND r.process_id=p.id AND r.version=p.version LEFT JOIN process_approvals a ON a.owner_id=p.owner_id AND a.process_id=p.id AND a.version=p.version WHERE p.owner_id=? ORDER BY p.created_at,p.id LIMIT 100")
+    let rows=sqlx::query("SELECT r.definition_json, a.approved_at FROM process_definitions p JOIN process_revisions r ON r.owner_id=p.owner_id AND r.process_id=p.id AND r.version=p.version LEFT JOIN process_approvals a ON a.owner_id=p.owner_id AND a.process_id=p.id AND a.version=p.version WHERE p.owner_id=? AND p.deleted_at IS NULL ORDER BY p.created_at,p.id LIMIT 100")
         .bind(owner).fetch_all(connection).await?;
     rows.into_iter()
         .map(|row| {
@@ -357,6 +404,11 @@ pub(crate) async fn update(
 
 fn api_error(error: AppError) -> PilotApiError {
     match error {
+        AppError::Conflict(code) if code == "process_in_use" => PilotApiError::new(
+            StatusCode::CONFLICT,
+            &code,
+            "Workflow is used by an active Task or a schedule.",
+        ),
         AppError::Conflict(code) => PilotApiError::new(
             StatusCode::CONFLICT,
             &code,
@@ -364,6 +416,22 @@ fn api_error(error: AppError) -> PilotApiError {
         ),
         other => PilotApiError::Application(other),
     }
+}
+
+pub(crate) async fn delete(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    agent: crate::routes::RequestCaller,
+    Json(input): Json<ApprovalInput>,
+) -> std::result::Result<StatusCode, PilotApiError> {
+    let owner = state.orchestration.owner(principal)?;
+    state
+        .orchestration
+        .process_delete(&owner, agent.caller().as_ref(), &id, input.expected_version)
+        .await
+        .map_err(api_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

@@ -164,6 +164,8 @@ pub async fn create_profile(
 ) -> Result<Json<ProviderProfile>> {
     tracing::info!("POST /api/profiles - creating profile: {}", payload.name);
     validate_create_profile_request(&payload)?;
+    let config_guard = state.runtime.config_write_lock.lock().await;
+    let config_file_guard = state.runtime.lock_config_file().await?;
     let mut config = AppConfig::load_from_path(&state.config_path)?;
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
 
@@ -177,6 +179,8 @@ pub async fn create_profile(
 
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;
+    drop(config_file_guard);
+    drop(config_guard);
 
     // Refresh engine with new config
     let _ = crate::refresh_engine_provider(&state).await;
@@ -195,6 +199,8 @@ pub async fn update_profile(
     Path(id): Path<String>,
     Json(payload): Json<UpdateProfileRequest>,
 ) -> Result<Json<ProviderProfile>> {
+    let config_guard = state.runtime.config_write_lock.lock().await;
+    let config_file_guard = state.runtime.lock_config_file().await?;
     let mut config = AppConfig::load_from_path(&state.config_path)?;
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
 
@@ -236,6 +242,8 @@ pub async fn update_profile(
 
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;
+    drop(config_file_guard);
+    drop(config_guard);
 
     // Refresh engine with new config
     let _ = crate::refresh_engine_provider(&state).await;
@@ -447,6 +455,8 @@ pub async fn delete_profile(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
+    let config_guard = state.runtime.config_write_lock.lock().await;
+    let config_file_guard = state.runtime.lock_config_file().await?;
     let mut config = AppConfig::load_from_path(&state.config_path)?;
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
 
@@ -463,6 +473,8 @@ pub async fn delete_profile(
 
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;
+    drop(config_file_guard);
+    drop(config_guard);
     crate::provider_connections::clear(&config.data_dir, &id).await;
 
     // Refresh engine with new config

@@ -46,6 +46,7 @@ mod fixtures;
 mod harness;
 mod judge;
 mod oauth;
+mod reviewer;
 mod scenarios;
 mod skill_pilot;
 

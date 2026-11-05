@@ -24,6 +24,7 @@ pub(crate) enum TranscriptPolicy<'a> {
 }
 
 pub(crate) struct TurnCompletion<'a> {
+    pub notification_run: Option<&'a str>,
     pub opening_ids: &'a [String],
     pub messages: &'a [Message],
     pub transcript: TranscriptPolicy<'a>,
@@ -110,6 +111,8 @@ impl ConversationManager {
                     sqlx::query("INSERT OR IGNORE INTO project_result_messages (run_id,conversation_id,message_id,created_at) SELECT project_run_id,conversation_id,?,? FROM project_result_synthesis WHERE project_run_id=? AND conversation_id=?")
                         .bind(&message.id).bind(Utc::now().to_rfc3339()).bind(project_run).bind(conversation_id)
                         .execute(&mut *tx).await?;
+                    rushdino_common::user_notifications::record_outcome(&mut tx, &message.id)
+                        .await?;
                 }
                 if let TranscriptPolicy::PreserveAndQueue {
                     project_id,
@@ -128,6 +131,22 @@ impl ConversationManager {
                 }
                 stored.push(message.clone());
             }
+        }
+        if let (Some(run_id), Some(final_message)) = (
+            turn.notification_run,
+            stored
+                .iter()
+                .rev()
+                .find(|message| message.role == Role::Assistant && message.tool_calls.is_none()),
+        ) {
+            rushdino_common::user_notifications::link_progress_final(
+                &mut tx,
+                conversation_id,
+                run_id,
+                &final_message.id,
+                &final_message.content,
+            )
+            .await?;
         }
         // A reset during the turn deleted the history the summary describes.
         // The ids go in as one JSON array: a long transcript has more ids

@@ -728,3 +728,40 @@ async fn changed_target_releases_a_scheduler_claim_and_runs_the_new_target() {
     );
     h.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn legacy_caller_policy_does_not_block_scheduled_task_admission() {
+    use rushdino_agent::caller::{Caller, PermissionPolicy, Turn};
+    let home = tempfile::tempdir().unwrap();
+    let h = start(home.path()).await;
+    let (project, conversation) = create_project(&h, home.path(), "Legacy policy").await;
+    let process = workflow(&h, true, true).await;
+    for policy in [PermissionPolicy::AutoReview, PermissionPolicy::FullAccess] {
+        let token = crate::support::caller_token(
+            &h.state,
+            Caller {
+                actor: "main".into(),
+                turn: Turn::Main,
+                conversation: Some(conversation.clone()),
+                project: Some(project.clone()),
+                permission_policy: policy,
+                ..Default::default()
+            },
+        );
+        let (status, body) = h
+            .api
+            .call_as(
+                token.secret(),
+                Method::POST,
+                "/api/cron",
+                json!({
+                    "name":"Legacy policy schedule", "enabled":true,
+                    "schedule":{"kind":"every", "interval_seconds":3600},
+                    "target":target(&project, &process)
+                }),
+            )
+            .await;
+        assert!(status.is_success(), "{policy:?}: {status} {body}");
+    }
+    h.stop().await;
+}

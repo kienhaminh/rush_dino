@@ -252,6 +252,15 @@ impl OrchestrationService {
                 sqlx::query("UPDATE tasks SET title=?,state='needs_attention',reason=?,version=version+1,updated_at=? WHERE owner_id=? AND task_id=?")
                     .bind(title).bind(QUESTION_REASON).bind(&now).bind(owner).bind(task_id)
                     .execute(&mut *tx).await?;
+                super::task::publish_task_outcome(
+                    &mut tx,
+                    owner,
+                    task_id,
+                    "needs_attention",
+                    QUESTION_REASON,
+                    &now,
+                )
+                .await?;
             }
             Preparation::Propose(mut proposal) => {
                 proposal.validate().map_err(|error| {
@@ -276,6 +285,15 @@ impl OrchestrationService {
                 sqlx::query("UPDATE tasks SET title=?,state='needs_attention',reason=?,version=version+1,updated_at=? WHERE owner_id=? AND task_id=?")
                     .bind(&proposal.title).bind(PROPOSAL_REASON).bind(&now).bind(owner).bind(task_id)
                     .execute(&mut *tx).await?;
+                super::task::publish_task_outcome(
+                    &mut tx,
+                    owner,
+                    task_id,
+                    "needs_attention",
+                    PROPOSAL_REASON,
+                    &now,
+                )
+                .await?;
             }
         }
         tx.commit().await?;

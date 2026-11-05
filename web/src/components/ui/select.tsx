@@ -43,7 +43,7 @@ function SelectTrigger({
 }: SelectPrimitive.Trigger.Props & {
   size?: "sm" | "default";
   /** `icon`: an icon-only ghost trigger, such as a list filter. */
-  variant?: "default" | "secondary" | "ghost" | "icon";
+  variant?: "default" | "secondary" | "ghost" | "icon" | "destructive";
 }) {
   return (
     <SelectPrimitive.Trigger
@@ -64,6 +64,7 @@ function SelectTrigger({
             : "flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input bg-card py-2 pr-2 pl-2.5 text-sm whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/65 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 data-placeholder:text-muted-foreground data-[size=default]:h-[30px] data-[size=sm]:h-[24px] data-[size=sm]:rounded-md data-[size=sm]:text-xs max-[640px]:data-[size=sm]:min-h-[32px] *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[16px]",
         variant === "secondary" &&
           "border-transparent bg-muted text-foreground hover:bg-muted/80 dark:bg-muted dark:hover:bg-muted/80",
+        variant === "destructive" && "text-destructive",
         className,
       )}
       {...props}
@@ -141,13 +142,16 @@ function SelectLabel({
 function SelectItem({
   className,
   children,
+  variant = "default",
   ...props
-}: SelectPrimitive.Item.Props) {
+}: SelectPrimitive.Item.Props & { variant?: "default" | "destructive" }) {
   return (
     <SelectPrimitive.Item
       data-slot="select-item"
+      data-variant={variant}
       className={cn(
         "relative flex w-full cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 in-data-[density=comfortable]:py-2 in-data-[density=comfortable]:pl-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[16px] *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
+        variant === "destructive" && "text-destructive focus:text-destructive",
         className,
       )}
       {...props}

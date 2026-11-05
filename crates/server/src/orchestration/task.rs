@@ -48,6 +48,12 @@ pub(crate) struct TaskCommand {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct TaskDelete {
+    expected_version: u64,
+}
+
+#[derive(Deserialize)]
 struct ScheduledTaskTarget {
     project_id: String,
     title: String,
@@ -84,9 +90,10 @@ impl TaskInput {
             self.workflow_selection.as_str(),
             "auto" | "pinned" | "adaptive"
         ) || (self.workflow_selection == "pinned" && self.preferred_process_id.is_none())
+            || (self.workflow_selection == "adaptive" && self.preferred_process_id.is_some())
         {
             return Err(AppError::Validation(
-                "workflowSelection must be auto, pinned (with a Workflow), or adaptive.".into(),
+                "workflowSelection must be auto, pinned (with a Workflow), or adaptive (without one).".into(),
             ));
         }
         for (name, value, limit) in [
@@ -210,6 +217,23 @@ pub(crate) async fn update(
             .await
             .map_err(api_error)?,
     ))
+}
+
+pub(crate) async fn delete(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    agent: crate::routes::RequestCaller,
+    Json(request): Json<TaskDelete>,
+) -> std::result::Result<StatusCode, PilotApiError> {
+    let owner = state.orchestration.owner(principal)?;
+    let caller = agent.caller();
+    state
+        .orchestration
+        .delete_task(&owner, caller.as_ref(), &id, request.expected_version)
+        .await
+        .map_err(api_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub(crate) async fn command(
@@ -380,7 +404,7 @@ impl OrchestrationService {
         caller::may_control(caller, "Tasks")?;
         input.validate()?;
         caller::bind_project(caller, Some(&input.project_id))?;
-        self.task_create(owner, input).await
+        self.task_create(owner, caller, input).await
     }
 
     /// Replaces a draft Task; it cannot move to another Project than the caller's.
@@ -397,6 +421,48 @@ impl OrchestrationService {
         self.ensure_task_project(owner, id, caller.and_then(|c| c.project.as_deref()))
             .await?;
         self.task_update(owner, id, input).await
+    }
+
+    /// Hides a settled Task while retaining its execution history.
+    pub(crate) async fn delete_task(
+        &self,
+        owner: &str,
+        caller: Option<&Caller>,
+        id: &str,
+        expected_version: u64,
+    ) -> Result<()> {
+        caller::may_control(caller, "Tasks")?;
+        let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
+        let row = task_row(&mut tx, owner, id).await?;
+        caller::bind_project(caller, Some(&row.get::<String, _>("project_id")))?;
+        check_version(&row, expected_version)?;
+        let state: String = row.get("state");
+        if !matches!(
+            state.as_str(),
+            "draft" | "needs_attention" | "completed" | "cancelled"
+        ) {
+            return Err(AppError::Conflict("task_not_deletable".into()));
+        }
+        let unsettled: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM task_planner_calls WHERE owner_id=? AND task_id=? AND state='planning' \
+             UNION ALL SELECT 1 FROM task_preparation_calls WHERE owner_id=? AND task_id=? AND state='planning' \
+             UNION ALL SELECT 1 FROM task_script_plans s JOIN task_phases p ON p.phase_id=s.phase_id WHERE p.owner_id=? AND p.task_id=? AND s.state='planning' \
+             UNION ALL SELECT 1 FROM (SELECT owner_id,task_id,workflow_id FROM task_phases UNION SELECT owner_id,task_id,workflow_id FROM task_script_batches) p \
+             LEFT JOIN works w ON w.owner_id=p.owner_id AND w.work_id=p.workflow_id \
+             WHERE p.owner_id=? AND p.task_id=? AND p.workflow_id IS NOT NULL AND \
+             (w.work_id IS NULL OR w.reason='deleted' OR w.state NOT IN ('completed','failed','cancelled') OR \
+             EXISTS(SELECT 1 FROM workflow_attempts a WHERE a.owner_id=p.owner_id AND a.work_id=p.workflow_id AND a.status IN ('running','unknown'))))",
+        )
+        .bind(owner).bind(id).bind(owner).bind(id).bind(owner).bind(id).bind(owner).bind(id)
+        .fetch_one(&mut *tx).await?;
+        if unsettled {
+            return Err(AppError::Conflict("task_work_unsettled".into()));
+        }
+        sqlx::query("UPDATE tasks SET deleted_at=?,version=version+1 WHERE owner_id=? AND task_id=? AND version=? AND deleted_at IS NULL")
+            .bind(chrono::Utc::now().to_rfc3339()).bind(owner).bind(id).bind(expected_version as i64)
+            .execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Starts, pauses, resumes or cancels a Task.
@@ -426,12 +492,16 @@ impl OrchestrationService {
 
     pub(super) async fn task_list(&self, owner: &str, project: Option<&str>) -> Result<Vec<Value>> {
         let ids: Vec<String> = sqlx::query_scalar(
-            "SELECT task_id FROM tasks WHERE owner_id=? AND (? IS NULL OR project_id=?) ORDER BY updated_at DESC,task_id LIMIT 200",
+            "SELECT task_id FROM tasks WHERE owner_id=? AND deleted_at IS NULL AND (? IS NULL OR project_id=?) ORDER BY updated_at DESC,task_id LIMIT 200",
         )
         .bind(owner).bind(project).bind(project).fetch_all(self.store.pool()).await?;
         let mut items = Vec::with_capacity(ids.len());
         for id in ids {
-            let mut detail = self.task_get(owner, &id).await?;
+            let mut detail = match self.task_get(owner, &id).await {
+                Ok(detail) => detail,
+                Err(AppError::NotFound(_)) => continue,
+                Err(error) => return Err(error),
+            };
             if let Some(object) = detail.as_object_mut() {
                 object.remove("phases");
             }
@@ -441,12 +511,14 @@ impl OrchestrationService {
     }
 
     pub(super) async fn task_get(&self, owner: &str, id: &str) -> Result<Value> {
-        let row = sqlx::query("SELECT * FROM tasks WHERE owner_id=? AND task_id=?")
-            .bind(owner)
-            .bind(id)
-            .fetch_optional(self.store.pool())
-            .await?
-            .ok_or_else(|| AppError::NotFound("Task".into()))?;
+        let row = sqlx::query(
+            "SELECT * FROM tasks WHERE owner_id=? AND task_id=? AND deleted_at IS NULL",
+        )
+        .bind(owner)
+        .bind(id)
+        .fetch_optional(self.store.pool())
+        .await?
+        .ok_or_else(|| AppError::NotFound("Task".into()))?;
         let phase_rows = sqlx::query(
             "SELECT * FROM task_phases WHERE owner_id=? AND task_id=? ORDER BY ordinal",
         )
@@ -459,6 +531,8 @@ impl OrchestrationService {
             .map(|phase| phase.get::<String, _>("created_at"));
         let mut phases = Vec::with_capacity(phase_rows.len());
         let mut current_process_name = None;
+        // The saved Workflow a phase runs; a Task-local adaptive process has none.
+        let mut current_process_id = None;
         for phase in phase_rows {
             let phase_state: String = phase.get("state");
             let workflow_id: Option<String> = phase.get("workflow_id");
@@ -472,6 +546,9 @@ impl OrchestrationService {
                 .map(|encoded| serde_json::from_str::<Value>(&encoded).unwrap_or(Value::Null))
                 .unwrap_or(Value::Null);
             current_process_name = snapshot["name"].as_str().map(str::to_owned);
+            current_process_id = (snapshot["mode"] == "fixed")
+                .then(|| snapshot["id"].as_str().map(str::to_owned))
+                .flatten();
             let batch_rows=sqlx::query("SELECT b.ordinal,b.workflow_id,w.state,w.reason FROM task_script_batches b LEFT JOIN works w ON w.work_id=b.workflow_id WHERE b.phase_id=? ORDER BY b.ordinal").bind(phase.get::<String,_>("phase_id")).fetch_all(self.store.pool()).await?;
             let batches:Vec<Value>=batch_rows.into_iter().map(|b|json!({"ordinal":b.get::<i64,_>("ordinal"),"workflowId":b.get::<String,_>("workflow_id"),"state":b.get::<Option<String>,_>("state").unwrap_or_else(||"planned".into()),"reason":b.get::<Option<String>,_>("reason")})).collect();
             phases.push(json!({
@@ -491,6 +568,7 @@ impl OrchestrationService {
             .map_err(|_| AppError::Agent("Stored Task criteria are invalid.".into()))?;
         let preparation = self.preparation_json(owner, id).await?;
         Ok(json!({
+            "originConversationId": row.get::<Option<String>,_>("origin_conversation_id"),
             "source": if preparation.is_some() { "idea" } else { "written" },
             "preparation": preparation,
             "id": row.get::<String,_>("task_id"),
@@ -505,6 +583,7 @@ impl OrchestrationService {
             "reason": row.get::<Option<String>,_>("reason"),
             "result": row.get::<Option<String>,_>("result"),
             "currentProcessName": current_process_name,
+            "currentProcessId": current_process_id,
             "phaseCount": phases.len(),
             "startedAt": started_at,
             "createdAt": row.get::<String,_>("created_at"),
@@ -513,7 +592,12 @@ impl OrchestrationService {
         }))
     }
 
-    async fn task_create(&self, owner: &str, input: TaskInput) -> Result<Value> {
+    async fn task_create(
+        &self,
+        owner: &str,
+        caller: Option<&Caller>,
+        input: TaskInput,
+    ) -> Result<Value> {
         let digest = command_digest(
             "task_create",
             &(
@@ -548,12 +632,13 @@ impl OrchestrationService {
             input.preferred_process_id.as_deref(),
         )
         .await?;
+        let origin = task_origin(&mut tx, caller).await?;
         let id = format!("task_{}", uuid::Uuid::new_v4().simple());
         let now = chrono::Utc::now().to_rfc3339();
-        sqlx::query("INSERT INTO tasks(task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,preferred_process_id,workflow_selection,state,created_at,updated_at) VALUES(?,?,?,?,0,?,?,?,?,?,?,'draft',?,?)")
+        sqlx::query("INSERT INTO tasks(task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,preferred_process_id,workflow_selection,state,created_at,updated_at,origin_conversation_id) VALUES(?,?,?,?,0,?,?,?,?,?,?,'draft',?,?,?)")
             .bind(&id).bind(owner).bind(&input.command_id).bind(&digest).bind(&input.title)
             .bind(&input.request).bind(serde_json::to_string(&input.criteria).map_err(|_| AppError::Validation("invalid Task criteria".into()))?)
-            .bind(&input.project_id).bind(&input.preferred_process_id).bind(&input.workflow_selection).bind(&now).bind(&now).execute(&mut *tx).await?;
+            .bind(&input.project_id).bind(&input.preferred_process_id).bind(&input.workflow_selection).bind(&now).bind(&now).bind(&origin).execute(&mut *tx).await?;
         tx.commit().await?;
         self.task_get(owner, &id).await
     }
@@ -666,11 +751,9 @@ impl OrchestrationService {
                     if !definition.available() {
                         return Err(AppError::Conflict("preferred_process_disabled".into()));
                     }
-                    if row.get::<String, _>("workflow_selection") == "adaptive"
-                        && definition.mode == Some(super::process::WorkflowMode::Fixed)
-                    {
+                    if row.get::<String, _>("workflow_selection") == "adaptive" {
                         return Err(AppError::Conflict(
-                            "adaptive_selection_rejects_fixed".into(),
+                            "adaptive_selection_rejects_workflow".into(),
                         ));
                     }
                     Some(definition)
@@ -700,6 +783,7 @@ impl OrchestrationService {
                 sqlx::query("UPDATE tasks SET state=?,reason=?,version=version+1,updated_at=? WHERE owner_id=? AND task_id=? AND version=?")
                     .bind(next_state).bind(reason).bind(&now).bind(owner).bind(id).bind(request.expected_version as i64).execute(&mut *tx).await?;
                 if workflow.is_none() {
+                    publish_task_outcome(&mut tx, owner, id, "cancelled", reason, &now).await?;
                     sqlx::query("UPDATE task_phases SET state='cancelled',reason=?,updated_at=? WHERE owner_id=? AND task_id=? AND state IN ('planning','planned')")
                         .bind(reason).bind(&now).bind(owner).bind(id).execute(&mut *tx).await?;
                     sqlx::query("UPDATE task_preparations SET state='cancelled',updated_at=? WHERE owner_id=? AND task_id=? AND state NOT IN ('approved','cancelled')")
@@ -887,12 +971,13 @@ impl OrchestrationService {
         id: &str,
         project: Option<&str>,
     ) -> Result<()> {
-        let found: Option<String> =
-            sqlx::query_scalar("SELECT project_id FROM tasks WHERE owner_id=? AND task_id=?")
-                .bind(owner)
-                .bind(id)
-                .fetch_optional(self.store.pool())
-                .await?;
+        let found: Option<String> = sqlx::query_scalar(
+            "SELECT project_id FROM tasks WHERE owner_id=? AND task_id=? AND deleted_at IS NULL",
+        )
+        .bind(owner)
+        .bind(id)
+        .fetch_optional(self.store.pool())
+        .await?;
         match (found.as_deref(), project) {
             (None, _) => Err(AppError::NotFound("Task".into())),
             (Some(found), Some(expected)) if found != expected => Err(AppError::Validation(
@@ -957,7 +1042,7 @@ async fn task_row<'a>(
     owner: &str,
     id: &str,
 ) -> Result<sqlx::sqlite::SqliteRow> {
-    sqlx::query("SELECT * FROM tasks WHERE owner_id=? AND task_id=?")
+    sqlx::query("SELECT * FROM tasks WHERE owner_id=? AND task_id=? AND deleted_at IS NULL")
         .bind(owner)
         .bind(id)
         .fetch_optional(&mut **tx)
@@ -1106,6 +1191,86 @@ async fn recover_settled_prior_children(
                 .bind(chrono::Utc::now().to_rfc3339()).bind(owner).bind(phase_id).execute(&mut **tx).await?;
         }
     }
+    Ok(())
+}
+
+/// Resolve only the caller's authenticated root run into a local user conversation.
+pub(super) async fn task_origin(
+    tx: &mut Transaction<'_, Sqlite>,
+    caller: Option<&Caller>,
+) -> Result<Option<String>> {
+    let (run, claimed) = match caller {
+        None => return Ok(sqlx::query_scalar(
+            "SELECT id FROM conversations WHERE id='desktop' AND kind='user' AND owner_id='local'",
+        )
+        .fetch_optional(&mut **tx)
+        .await?),
+        Some(caller) if !caller.is_main() => return Ok(None),
+        Some(caller) => (
+            caller.root_run.as_deref().or(caller.run.as_deref()),
+            caller
+                .root_conversation
+                .as_deref()
+                .or(caller.conversation.as_deref()),
+        ),
+    };
+    let Some(run) = run else {
+        return Ok(None);
+    };
+    let Some(claimed) = claimed else {
+        return Ok(None);
+    };
+    let project = caller.and_then(|caller| caller.project.as_deref());
+    Ok(sqlx::query_scalar("SELECT c.id FROM runtime_runs r \
+        LEFT JOIN runtime_run_projects p ON p.run_id=r.id AND r.source='project_main' AND p.agent_id='main' AND p.project_id=? \
+        JOIN conversations c ON c.id=COALESCE(p.origin_conversation_id,r.conversation_id) \
+        WHERE r.id=? AND r.state='running' AND r.abort_requested=0 AND c.id=? AND c.kind='user' AND c.owner_id='local' \
+        AND (c.source IN ('desktop','mobile') OR (c.source='telegram' AND EXISTS( \
+            SELECT 1 FROM telegram_updates u JOIN telegram_chat_bindings b ON b.bot_id=u.bot_id AND b.chat_id=u.chat_id AND b.user_id=u.user_id AND b.conversation_id=u.conversation_id \
+            WHERE u.conversation_id=c.id AND u.chat_type='private' AND u.chat_id=u.user_id AND (u.run_id IN (r.id,p.root_run_id) OR (u.run_id IS NULL AND r.session_id='telegram:'||u.bot_id||':'||u.update_id)))))")
+        .bind(project).bind(run).bind(claimed).fetch_optional(&mut **tx).await?)
+}
+
+/// Store one message and notification for each meaningful Task state transition.
+pub(super) async fn publish_task_outcome(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    task: &str,
+    state: &str,
+    detail: &str,
+    now: &str,
+) -> Result<()> {
+    let row = sqlx::query(
+        "SELECT origin_conversation_id,title,version FROM tasks WHERE owner_id=? AND task_id=?",
+    )
+    .bind(owner)
+    .bind(task)
+    .fetch_one(&mut **tx)
+    .await?;
+    let Some(conversation) = row.get::<Option<String>, _>("origin_conversation_id") else {
+        return Ok(());
+    };
+    let id = if state == "needs_attention" {
+        format!("task-attention-{task}-{}", row.get::<i64, _>("version"))
+    } else {
+        format!("task-result-{task}")
+    };
+    let title: String = row.get("title");
+    let status = match state {
+        "completed" => "completed",
+        "cancelled" => "was cancelled",
+        "needs_attention" => "needs attention",
+        _ => return Err(AppError::Validation("invalid Task outcome".into())),
+    };
+    let content = format!("Task {title} {status}.\n\n{detail}");
+    sqlx::query("INSERT OR IGNORE INTO messages(id,conversation_id,role,content,created_at) VALUES(?,?,'assistant',?,?)")
+        .bind(&id).bind(&conversation).bind(&content).bind(now).execute(&mut **tx).await?;
+    rushdino_common::user_notifications::record_outcome(tx, &id).await?;
+    sqlx::query("UPDATE conversations SET updated_at=? WHERE id=?")
+        .bind(now)
+        .bind(conversation)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 

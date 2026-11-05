@@ -44,13 +44,14 @@ impl ServerServices {
         credentials_path: PathBuf,
         pool: Arc<SqlitePool>,
         orchestration: Arc<crate::orchestration::OrchestrationService>,
+        api_endpoint: (String, u16),
     ) -> Result<Self> {
         let chat_broadcast = Arc::new(ChatBroadcastHub::new());
         let runtime_logs = Arc::new(RuntimeLogStore::new(
             pool.clone(),
             Some(chat_broadcast.clone()),
         ));
-        let input_gate = InputRequestGate::new();
+        let input_gate = InputRequestGate::with_durable_store(pool.clone());
         let runtime = Arc::new(AgentRuntime::new(pool.clone()));
         let commands = Arc::new(crate::commands::CommandService::new(
             crate::commands::RuntimeFacts {
@@ -99,10 +100,13 @@ impl ServerServices {
                 input_gate.clone(),
                 runtime.clone(),
                 orchestration.safety.clone(),
+                api_endpoint.0,
+                api_endpoint.1,
             )
             .with_workflow(orchestration.clone())
             .with_commands(commands.clone())
             .with_codex_images(config_path.clone(), credentials_path.clone())
+            .with_user_messages(config_path.clone(), credentials_path.clone())
             .with_local_clis(crate::local_cli::LocalCliProbe::from_config(
                 &config.local_clis,
             )),
@@ -142,7 +146,7 @@ impl ServerServices {
 
     /// Starts legacy workers once for this application. Keep the launch order:
     /// recovery, cron, engine, MCP/session setup.
-    /// Recovery remains asynchronous; this does not add a recovery barrier.
+    /// Reconcile interrupted runs before restoring approval workers or accepting traffic.
     pub(crate) async fn start(self) -> Result<AppState> {
         let Self {
             orchestration,
@@ -189,14 +193,9 @@ impl ServerServices {
         {
             tracing::warn!(%error, "questions left waiting for the user not withdrawn");
         }
-        // Reconcile stale runs in the background so it doesn't block server startup.
         let runtime_bg = runtime_state.agent_runtime();
         let booted_at = booted_at.to_rfc3339();
-        tokio::spawn(async move {
-            if let Err(e) = runtime_bg.reconcile_incomplete_runs(&booted_at).await {
-                tracing::warn!("background run reconciliation failed: {e}");
-            }
-        });
+        runtime_bg.reconcile_incomplete_runs(&booted_at).await?;
         // Clear abandoned claims before the router or scheduler can start a run.
         let cron = rushdino_agent::cron_manager::CronManager::new(runtime_state.pool());
         if let Err(error) = cron.recover_claims().await {
@@ -225,6 +224,46 @@ impl ServerServices {
         // they are activated when the user enables them via config update.
         if let Err(err) = refresh_runtime_from_disk(runtime_state.as_ref(), None).await {
             tracing::error!("failed to perform initial runtime refresh: {err}");
+        }
+        rushdino_agent::durable_shell::DurableShellStore::restore_tokens(
+            runtime_state.pool(),
+            runtime_state.agent_runtime().caller_tokens(),
+        )
+        .await?;
+        if let Some(engine) = runtime_state.engine_opt() {
+            let store = rushdino_agent::approval_checkpoint::ApprovalCheckpointStore::new(
+                runtime_state.pool(),
+            );
+            let mut providers = std::collections::HashMap::new();
+            for (run_id, _, _) in store.resumable().await? {
+                let run = engine.get_run(&run_id).await?;
+                if let Some(profile) = run.fallback_profile_id.as_deref() {
+                    let resolved = crate::run_overrides::resolve_profile_override(
+                        config.as_ref(),
+                        runtime_state.credentials_path(),
+                        profile,
+                        Some(&run.model),
+                        None,
+                    )
+                    .await;
+                    let provider = resolved
+                        .and_then(|resolved| {
+                            if resolved.provider_name.as_deref() != Some(run.provider.as_str()) {
+                                return Err(rushdino_common::AppError::Validation(
+                                    "saved provider profile changed kind".into(),
+                                ));
+                            }
+                            resolved.provider.ok_or_else(|| {
+                                rushdino_common::AppError::Validation(
+                                    "saved provider is unavailable".into(),
+                                )
+                            })
+                        })
+                        .map_err(|error| error.to_string());
+                    providers.insert(run_id, provider);
+                }
+            }
+            engine.recover_shell_approvals(providers).await?;
         }
         if let Some(unavailable_error) = runtime_state.status().unavailable_error.clone() {
             let _ = log_runtime(

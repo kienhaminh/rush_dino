@@ -10,8 +10,8 @@
 //! - the CLI bypasses a running server, leaving its in-memory switch stale.
 use std::{path::Path, process::Command, sync::Arc};
 
-use rushdino_common::{db, init, AppConfig, CredentialsConfig};
-use serde_json::{json, Value};
+use rushdino_common::{AppConfig, CredentialsConfig, db, init};
+use serde_json::{Value, json};
 
 const SECRET: &str = "kill-switch-cli-secret";
 

@@ -153,6 +153,20 @@ async fn spawn_server(
 }
 
 impl ServerProcess {
+    /// Bound graceful shutdown even when a durable approval is still waiting.
+    pub async fn stop_for_restart(&mut self) {
+        #[cfg(unix)]
+        if let Some(pid) = self.child.id() {
+            // SAFETY: this is the test-owned child process, not an arbitrary process group.
+            assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGTERM) }, 0);
+        }
+        #[cfg(not(unix))]
+        self.child.kill().await.expect("stop test server");
+        tokio::time::timeout(Duration::from_secs(10), self.child.wait())
+            .await
+            .expect("server shutdown is bounded")
+            .expect("wait for server");
+    }
     /// Kills the server as a crash would, leaving this handle to be replaced.
     pub async fn crash(&mut self) {
         self.child.kill().await.expect("kill server");

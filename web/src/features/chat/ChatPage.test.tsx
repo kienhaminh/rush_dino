@@ -5,7 +5,7 @@ GlobalRegistrator.register();
 const realFetch = globalThis.fetch;
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { QueryClient, QueryClientProvider } =
+const { QueryClient, QueryClientProvider, onlineManager } =
   await import("@tanstack/react-query");
 const { MemoryRouter } = await import("react-router-dom");
 const { ChatPage } = await import("./ChatPage");
@@ -99,26 +99,7 @@ for (const state of ["failed", "aborted"] as const) {
       const sendButton = () =>
         host.querySelector<HTMLButtonElement>('[aria-label="Send message"]');
       await waitFor(() => !!sendButton() && !sendButton()!.disabled);
-      const security = host.querySelector<HTMLButtonElement>(
-        '[aria-label="Security level"]',
-      );
-      expect(security?.textContent).toContain("Standard");
-      await act(async () => security!.click());
-      await waitFor(
-        () => document.body.textContent?.includes("shell sandbox") === true,
-      );
-      expect(document.body.textContent).toContain("approvals");
-      expect(document.body.textContent).toContain("your account");
-      const level = state === "failed" ? "Auto Review" : "Full Access";
-      await waitFor(() =>
-        [...document.querySelectorAll('[role="option"]')].some((option) =>
-          option.textContent?.includes(level),
-        ),
-      );
-      const option = [
-        ...document.querySelectorAll<HTMLElement>('[role="option"]'),
-      ].find((item) => item.textContent?.includes(level))!;
-      await act(async () => option.click());
+      expect(host.querySelector('[aria-label="Security level"]')).toBeNull();
       await act(async () => sendButton()!.click());
       await waitFor(
         () =>
@@ -127,9 +108,11 @@ for (const state of ["failed", "aborted"] as const) {
           !!host.querySelector('[aria-label="You: Try this"]'),
       );
       await waitFor(() => !!host.textContent?.includes("Sending…"));
-      expect((sent[0] as { permissionPolicy: string }).permissionPolicy).toBe(
-        state === "failed" ? "auto_review" : "full_access",
-      );
+      expect(sent[0]).toEqual({
+        message: "Try this",
+        skillNames: [],
+        conversationId: "desktop",
+      });
       expect(host.textContent).not.toContain("Not sent · Old failure");
       activeRun = submitted;
       await act(async () => {
@@ -182,3 +165,98 @@ for (const state of ["failed", "aborted"] as const) {
     }
   });
 }
+
+test("connection recovery keeps the draft and retries failed chat dependencies", async () => {
+  sessionStorage.clear();
+  sessionStorage.setItem(
+    "rushdino-web-draft-v2",
+    JSON.stringify({
+      version: 2,
+      text: "Keep my draft",
+      selectedSkills: [],
+    }),
+  );
+  let unavailable = false;
+  const reads = new Map<string, number>();
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = String(input);
+    reads.set(path, (reads.get(path) ?? 0) + 1);
+    if (unavailable) throw new TypeError("Failed to fetch");
+    const body =
+      path === "/api/conversations/desktop"
+        ? {
+            id: "desktop",
+            messages: [],
+            activeRun: null,
+            pendingInputRequests: [],
+          }
+        : path === "/api/profiles"
+          ? [{ id: "profile", name: "Profile", provider: "openai" }]
+          : path === "/api/config"
+            ? { agent: {} }
+            : path === "/api/mcp/status"
+              ? []
+              : { items: [] };
+    return new Response(JSON.stringify(body), { status: 200 });
+  }) as typeof fetch;
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <QueryClientProvider client={client}>
+            <ChatPage />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      ),
+    );
+    const send = () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="Send message"]');
+    await waitFor(() => !!send() && !send()!.disabled);
+    await act(async () => onlineManager.setOnline(false));
+    await waitFor(
+      () => !!host.textContent?.includes("Chat is temporarily offline"),
+    );
+    expect(send()!.disabled).toBe(true);
+    expect(host.querySelector("textarea")?.value).toBe("Keep my draft");
+    await act(async () => onlineManager.setOnline(true));
+    unavailable = true;
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(
+      () => !!host.textContent?.includes("Chat is temporarily offline"),
+    );
+    expect(host.textContent).not.toContain("Something went wrong");
+    expect(send()!.disabled).toBe(true);
+    expect(host.querySelector("textarea")?.value).toBe("Keep my draft");
+    const counts = new Map(reads);
+    unavailable = false;
+    const retry = [...host.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Reconnect"),
+    );
+    expect(retry).toBeDefined();
+    await act(async () => retry!.click());
+    await waitFor(
+      () =>
+        !host.textContent?.includes("Chat is temporarily offline") &&
+        !send()!.disabled,
+    );
+    for (const path of [
+      "/api/conversations/desktop",
+      "/api/config",
+      "/api/profiles",
+    ])
+      expect(reads.get(path)!).toBeGreaterThan(counts.get(path)!);
+    expect(host.querySelector("textarea")?.value).toBe("Keep my draft");
+  } finally {
+    await act(async () => root.unmount());
+    onlineManager.setOnline(true);
+    client.clear();
+    host.remove();
+  }
+});

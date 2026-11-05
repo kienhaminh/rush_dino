@@ -96,7 +96,14 @@ async fn guidance_reaches_the_pm_by_scope() {
     let (borealis, _) = h.create_project("Borealis").await;
     guide(&h, "global", "global", "main", GLOBAL).await;
     guide(&h, &atlas, &format!("project:{atlas}"), "project", ATLAS).await;
-    guide(&h, &borealis, &format!("project:{borealis}"), "project", OTHER).await;
+    guide(
+        &h,
+        &borealis,
+        &format!("project:{borealis}"),
+        "project",
+        OTHER,
+    )
+    .await;
 
     // The PM: its Project's Guidance only, in the system prompt.
     let (_, _, run, message) = seed_legacy_request(&h, &atlas, "atlas").await;

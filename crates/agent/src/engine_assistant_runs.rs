@@ -29,6 +29,13 @@ use crate::{
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
 };
 
+#[derive(Clone, Copy)]
+enum AdmissionOrigin {
+    DirectOperator,
+    Untrusted,
+    Background,
+}
+
 /// Assistant runs queued in a conversation lane and not yet executing, by run ID.
 #[derive(Default)]
 pub(crate) struct PendingAssistantRuns(Mutex<HashMap<String, AssistantRunJob>>);
@@ -129,7 +136,121 @@ struct PreparedTurn {
     turn: Turn,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RecoveryMetadata {
+    messages: Vec<Message>,
+    user_msg_id: String,
+    epoch_id: Option<String>,
+    is_telegram_group: bool,
+    turn: Turn,
+    session_id: String,
+    conversation_id: String,
+    user_input: String,
+    provider_name: String,
+    model: String,
+    thinking_level: Option<rushdino_providers::types::ThinkingLevel>,
+    permission_task: Option<String>,
+}
+
 impl crate::engine::AgentEngine {
+    async fn fail_saved_approval(
+        &self,
+        root: &str,
+        checkpoint: &serde_json::Value,
+        reason: &str,
+    ) -> Result<()> {
+        let mut frames = vec![checkpoint];
+        let mut ids = std::collections::HashSet::from([root]);
+        while let Some(frame) = frames.pop() {
+            if let Some(id) = frame["metadata"]["child_run_id"].as_str() {
+                ids.insert(id);
+            }
+            if let Some(children) = frame["react"]["children"].as_object() {
+                frames.extend(children.values());
+            }
+        }
+        for id in ids {
+            if let Ok(run) = self.runtime.get_run(id).await {
+                if !matches!(
+                    run.state,
+                    crate::runtime::RunState::Completed
+                        | crate::runtime::RunState::Failed
+                        | crate::runtime::RunState::Aborted
+                ) {
+                    self.runtime.mark_failed(id, reason).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn recover_shell_approvals(
+        self: &Arc<Self>,
+        mut providers: HashMap<String, std::result::Result<Arc<Provider>, String>>,
+    ) -> Result<()> {
+        let store = crate::approval_checkpoint::ApprovalCheckpointStore::new(self.pool.clone());
+        for (run_id, checkpoint, _) in store.resumable().await? {
+            let recovered = serde_json::from_value::<RecoveryMetadata>(
+                checkpoint.get("engine").cloned().unwrap_or_default(),
+            );
+            let metadata = match recovered {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    self.fail_saved_approval(
+                        &run_id,
+                        &checkpoint,
+                        &format!("Invalid saved approval context: {error}"),
+                    )
+                    .await?;
+                    continue;
+                }
+            };
+            let provider_override = match providers.remove(&run_id) {
+                Some(Ok(provider)) if provider.model() == metadata.model => Some(provider),
+                None if metadata.provider_name == self.provider_name
+                    && metadata.model == self.provider.model() =>
+                {
+                    None
+                }
+                failure => {
+                    let reason = match failure {
+                        Some(Err(error)) => error,
+                        _ => "original provider and model are unavailable".into(),
+                    };
+                    self.fail_saved_approval(
+                        &run_id,
+                        &checkpoint,
+                        &format!("Approval recovery: {reason}"),
+                    )
+                    .await?;
+                    continue;
+                }
+            };
+            let job = AssistantRunJob {
+                run_id: run_id.clone(),
+                session_id: metadata.session_id,
+                conversation_id: metadata.conversation_id,
+                user_input: metadata.user_input,
+                provider_override,
+                provider_name: metadata.provider_name,
+                model: metadata.model,
+                thinking_level_override: metadata.thinking_level,
+                permission_policy: crate::caller::PermissionPolicy::Standard,
+                permission_task: metadata.permission_task,
+                ws_event_tx: None,
+                completion_tx: None,
+                task_id: None,
+                source: None,
+            };
+            if let Err(error) = self.admit_held_run(job).await {
+                tracing::error!(%run_id, %error, "failed to recover approval run");
+                self.fail_saved_approval(&run_id, &checkpoint, &error.to_string())
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     /// The provider, model and effort for an unattended run on `input`.
     pub async fn background_overrides(&self, _input: &str) -> AssistantRunOverrides {
         let choice = self.background.runtime().await;
@@ -156,8 +277,14 @@ impl crate::engine::AgentEngine {
         oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
     )> {
         let overrides = self.background_overrides(user_input).await;
-        self.submit_http_run_selected(session_id, conversation_id, user_input, true, overrides)
-            .await
+        self.submit_http_run_selected(
+            session_id,
+            conversation_id,
+            user_input,
+            AdmissionOrigin::Background,
+            overrides,
+        )
+        .await
     }
 
     pub async fn submit_http_run_with_overrides(
@@ -171,8 +298,36 @@ impl crate::engine::AgentEngine {
         oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
     )> {
         overrides.permission_task = Some(user_input.to_owned());
-        self.submit_http_run_selected(session_id, conversation_id, user_input, false, overrides)
-            .await
+        self.submit_http_run_selected(
+            session_id,
+            conversation_id,
+            user_input,
+            AdmissionOrigin::DirectOperator,
+            overrides,
+        )
+        .await
+    }
+
+    /// Starts a turn whose text is not an operator authorization for automatic review.
+    pub async fn submit_untrusted_http_run_with_overrides(
+        self: &Arc<Self>,
+        session_id: &str,
+        conversation_id: &str,
+        user_input: &str,
+        mut overrides: AssistantRunOverrides,
+    ) -> Result<(
+        RunSnapshot,
+        oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
+    )> {
+        overrides.permission_task = None;
+        self.submit_http_run_selected(
+            session_id,
+            conversation_id,
+            user_input,
+            AdmissionOrigin::Untrusted,
+            overrides,
+        )
+        .await
     }
 
     /// Starts a turn for `caller` (`None`: the operator): a Project request when `project` is
@@ -222,9 +377,19 @@ impl crate::engine::AgentEngine {
             .await?;
         caller::may_start_turn(caller, conversation.project_id.as_deref())?;
         let input = caller::turn_input(caller, message);
-        self.submit_http_run_selected(session_id, conversation_id, &input, false, overrides)
-            .await
-            .map(|(run, _)| run)
+        self.submit_http_run_selected(
+            session_id,
+            conversation_id,
+            &input,
+            if caller.is_none() {
+                AdmissionOrigin::DirectOperator
+            } else {
+                AdmissionOrigin::Untrusted
+            },
+            overrides,
+        )
+        .await
+        .map(|(run, _)| run)
     }
 
     async fn submit_http_run_selected(
@@ -232,7 +397,7 @@ impl crate::engine::AgentEngine {
         session_id: &str,
         conversation_id: &str,
         user_input: &str,
-        background: bool,
+        origin: AdmissionOrigin,
         overrides: AssistantRunOverrides,
     ) -> Result<(
         RunSnapshot,
@@ -244,7 +409,7 @@ impl crate::engine::AgentEngine {
                 session_id,
                 conversation_id,
                 user_input,
-                background,
+                origin,
                 overrides,
                 RunReply::Completion(result_tx),
             )
@@ -268,9 +433,15 @@ impl crate::engine::AgentEngine {
                 .await;
         }
         let conversation = &session.conversation_id;
-        self.submit_http_run_with_overrides(conversation, conversation, message, overrides)
-            .await
-            .map(|(run, _)| run)
+        self.submit_http_run_selected(
+            conversation,
+            conversation,
+            message,
+            AdmissionOrigin::Untrusted,
+            overrides,
+        )
+        .await
+        .map(|(run, _)| run)
     }
 
     pub async fn submit_ws_run(
@@ -286,7 +457,7 @@ impl crate::engine::AgentEngine {
             session_id,
             conversation_id,
             user_input,
-            false,
+            AdmissionOrigin::DirectOperator,
             overrides,
             RunReply::Stream(event_tx),
         )
@@ -300,14 +471,18 @@ impl crate::engine::AgentEngine {
         session_id: &str,
         conversation_id: &str,
         user_input: &str,
-        background: bool,
-        overrides: AssistantRunOverrides,
+        origin: AdmissionOrigin,
+        mut overrides: AssistantRunOverrides,
         reply: RunReply,
     ) -> Result<RunSnapshot> {
+        let background = matches!(origin, AdmissionOrigin::Background);
         let conversation = self
             .conversation
             .get_owned_conversation("local", conversation_id)
             .await?;
+        if conversation.source == crate::studios::STUDIO_SESSION_SOURCE {
+            overrides.permission_task = None;
+        }
         // A Project-bound Studio session works through `submit_studio_message`.
         if !accepts_new_work(
             &conversation.source,
@@ -333,32 +508,61 @@ impl crate::engine::AgentEngine {
         let thinking_level_override = overrides.thinking_level;
         let run_id = Uuid::new_v4().to_string();
         let source: Option<String> = background.then(|| "ui_action".into());
-        self.runtime
-            .insert_assistant_run(
-                &run_id,
-                AssistantRunParams {
-                    session_id,
-                    conversation_id,
-                    title: if background {
-                        &conversation.title
-                    } else {
-                        title_from(
-                            caller::agent_turn(user_input).map_or(user_input, |(_, words)| words),
-                        )
-                    },
-                    input_text: user_input,
-                    provider: &provider_name,
-                    model: &model,
-                    fallback_profile_id: overrides.profile_id.as_deref(),
-                    origin: RunOriginMetadata {
-                        source: source.clone(),
-                    },
-                    parent_session_id: conversation.parent_id.as_deref(),
-                    parent_run_id: None,
-                    selected_skills: &overrides.selected_skills,
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let reference = if matches!(origin, AdmissionOrigin::DirectOperator)
+            && conversation.kind.as_str() == "user"
+            && (conversation.source == "desktop" || conversation.source == "mobile")
+            && conversation.project_id.is_none()
+            && conversation.parent_id.is_none()
+            && caller::agent_turn(user_input).is_none()
+        {
+            let reference = crate::approval_reference::capture(&mut tx, conversation_id).await?;
+            let unchanged = crate::tracing::redact::json_strings_unchanged(&reference, &|text| {
+                let (safe, truncated) = self.tracer.redact_with_limit(text, 9000);
+                !truncated && safe == text
+            });
+            Some(if !unchanged {
+                serde_json::json!({"status":"unavailable", "reference_only":true, "reason":"redacted_context"})
+            } else {
+                reference
+            })
+        } else {
+            None
+        };
+        AgentRuntime::insert_assistant_run_in(
+            &mut tx,
+            &run_id,
+            AssistantRunParams {
+                session_id,
+                conversation_id,
+                title: if background {
+                    &conversation.title
+                } else {
+                    title_from(
+                        caller::agent_turn(user_input).map_or(user_input, |(_, words)| words),
+                    )
                 },
-            )
-            .await?;
+                input_text: user_input,
+                provider: &provider_name,
+                model: &model,
+                fallback_profile_id: overrides.profile_id.as_deref(),
+                origin: RunOriginMetadata {
+                    source: source.clone(),
+                },
+                parent_session_id: conversation.parent_id.as_deref(),
+                parent_run_id: None,
+                selected_skills: &overrides.selected_skills,
+            },
+        )
+        .await?;
+        if let Some(reference) = reference {
+            sqlx::query("UPDATE runtime_runs SET review_reference_json = ? WHERE id = ?")
+                .bind(reference.to_string())
+                .bind(&run_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
 
         let (ws_event_tx, completion_tx) = match reply {
             RunReply::Completion(tx) => (None, Some(tx)),
@@ -531,6 +735,7 @@ impl crate::engine::AgentEngine {
                         thinking_level_override,
                         job.permission_policy,
                         job.permission_task.clone(),
+                        job.task_id.is_none() && !internal,
                         ws_event_tx.clone(),
                     )),
                 );
@@ -662,6 +867,7 @@ impl crate::engine::AgentEngine {
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
         permission_policy: crate::caller::PermissionPolicy,
         permission_task: Option<String>,
+        recoverable: bool,
         ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     ) -> Result<(ChatResponse, Option<String>)> {
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
@@ -691,19 +897,40 @@ impl crate::engine::AgentEngine {
             identity.auth_method.clone(),
             Some(user_input),
         );
-        let prepared = crate::tracing::scope::within(Some(&trace), async {
-            let selected_skills = self.runtime.get_selected_skills(run_id).await?;
-            self.prepare_assistant_turn(
-                run_id,
-                conversation_id,
-                user_input,
-                provider_name,
-                model,
-                &selected_skills,
-            )
+        let recovered = crate::approval_checkpoint::ApprovalCheckpointStore::new(self.pool.clone())
+            .for_run(run_id)
+            .await?;
+        let prepared = if let Some((checkpoint, _)) = &recovered {
+            let metadata: RecoveryMetadata =
+                serde_json::from_value(checkpoint.get("engine").cloned().unwrap_or_default())
+                    .map_err(|error| {
+                        rushdino_common::AppError::Agent(format!(
+                            "invalid approval recovery: {error}"
+                        ))
+                    })?;
+            Ok(PreparedTurn {
+                messages: metadata.messages,
+                user_msg_id: metadata.user_msg_id,
+                epoch_id: metadata.epoch_id,
+                is_telegram_group: metadata.is_telegram_group,
+                background: None,
+                turn: metadata.turn,
+            })
+        } else {
+            crate::tracing::scope::within(Some(&trace), async {
+                let selected_skills = self.runtime.get_selected_skills(run_id).await?;
+                self.prepare_assistant_turn(
+                    run_id,
+                    conversation_id,
+                    user_input,
+                    provider_name,
+                    model,
+                    &selected_skills,
+                )
+                .await
+            })
             .await
-        })
-        .await;
+        };
         let PreparedTurn {
             messages,
             user_msg_id,
@@ -721,6 +948,33 @@ impl crate::engine::AgentEngine {
         if let Some(epoch_id) = epoch_id.as_deref() {
             trace.bind_epoch(epoch_id);
         }
+        let checkpoint = if let Some((mut checkpoint, request)) = recovered {
+            checkpoint["resume_request"] = serde_json::to_value(request)
+                .map_err(|error| rushdino_common::AppError::Agent(error.to_string()))?;
+            Some(checkpoint)
+        } else if recoverable
+            && turn == Turn::Main
+            && background.is_none()
+            && permission_policy != crate::caller::PermissionPolicy::FullAccess
+        {
+            let metadata = RecoveryMetadata {
+                messages: messages.clone(),
+                user_msg_id: user_msg_id.clone(),
+                epoch_id: epoch_id.clone(),
+                is_telegram_group,
+                turn,
+                session_id: session_id.to_owned(),
+                conversation_id: conversation_id.to_owned(),
+                user_input: user_input.to_owned(),
+                provider_name: provider_name.to_owned(),
+                model: model.to_owned(),
+                thinking_level: thinking_level_override.clone(),
+                permission_task: permission_task.clone(),
+            };
+            Some(serde_json::json!({"engine": metadata}))
+        } else {
+            None
+        };
         let history_ids = crate::epoch::history_ids(&messages);
 
         let (internal_tx, internal_rx) = mpsc::channel(128);
@@ -769,6 +1023,15 @@ impl crate::engine::AgentEngine {
         .bind(&run_id)
         .fetch_optional(self.pool.as_ref())
         .await?;
+        let private_telegram = !is_telegram_group
+            && background.is_none()
+            && turn == Turn::Main
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND source='telegram')",
+            )
+            .bind(&conversation_id)
+            .fetch_one(self.pool.as_ref())
+            .await?;
         let (tool_registry, session_ctx) = if synthesis.is_some() {
             (
                 Arc::new(crate::tool_registry::ToolRegistry::new()),
@@ -781,6 +1044,16 @@ impl crate::engine::AgentEngine {
                 self.tool_registry.clone(),
                 Arc::new(self.background_tooling(kind)),
             )
+        } else if private_telegram {
+            let main = self.session_ctx.for_main();
+            let mut tools = main.pool_tools().to_vec();
+            tools.extend(self.tool_registry.enabled_external_tools());
+            if let Some(tool) = self.tool_registry.get("send_message") {
+                tools.push(tool);
+            }
+            let context =
+                crate::tool_registry::SessionToolContext::new(tools).inherit_tool_metrics(&main);
+            (self.tool_registry.clone(), Arc::new(context))
         } else if conversation_id == DESKTOP_CONVERSATION_ID {
             (
                 self.tool_registry.clone(),
@@ -849,6 +1122,13 @@ impl crate::engine::AgentEngine {
         );
         // A Telegram group's members read the answer: tools reading Memory refuse (ADR 0050).
         let model_call = crate::audience::within(is_telegram_group, model_call);
+        let model_call = async {
+            if let Some(checkpoint) = checkpoint {
+                crate::approval_checkpoint::scope(checkpoint, model_call).await
+            } else {
+                model_call.await
+            }
+        };
         let result = if synthesis.is_some() {
             self.safety.kill_switch.guard(model_call).await
         } else if let Some(ack) = &ack {
@@ -886,6 +1166,7 @@ impl crate::engine::AgentEngine {
             .complete_conversation_turn(
                 &conversation_id,
                 TurnCompletion {
+                    notification_run: Some(&run_id),
                     opening_ids: &history_ids,
                     messages: &all_messages,
                     transcript: if queue_ingestion {
@@ -1014,6 +1295,17 @@ impl crate::engine::AgentEngine {
         {
             push_system_layer(&mut system_message, hint.to_owned());
         }
+        // Upgrade current approval guidance without rewriting the frozen Epoch or history.
+        let approval_policy = crate::system_prompt::CURRENT_APPROVAL_REVIEW_POLICY;
+        if !system_message.content.contains(approval_policy) {
+            push_system_layer(&mut system_message, approval_policy.to_owned());
+        }
+        let security_mode = match self.process_launcher.guard.policy() {
+            crate::caller::PermissionPolicy::Standard => "Standard",
+            crate::caller::PermissionPolicy::AutoReview => "Auto Review",
+            crate::caller::PermissionPolicy::FullAccess => "Full Access",
+        };
+        push_system_layer(&mut system_message, format!("Current system-wide shell security mode: {security_mode}. This host setting selects the approval behavior; it does not grant authority for unrelated work."));
         if let Some(prompt) = selected_skills_prompt(selected_skills) {
             push_system_layer(&mut system_message, prompt);
         }

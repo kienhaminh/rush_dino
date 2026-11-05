@@ -110,11 +110,12 @@ export function ProviderSignIn({
       onClose={onClose}
       footer={
         <div className="flex justify-end gap-2">
-          <Button variant="outline" disabled={busy} onClick={onClose}>
+          <Button size="lg" variant="outline" disabled={busy} onClick={onClose}>
             {connected ? "Done" : "Cancel"}
           </Button>
           {start.data && !connected ? (
             <Button
+              size="lg"
               disabled={busy || !redirect.trim()}
               onClick={() => complete.mutate()}
             >
@@ -132,7 +133,7 @@ export function ProviderSignIn({
             : "Sign in with your subscription account to replace this profile's saved sign-in."}
         </p>
         {connected ? null : !start.data ? (
-          <Button disabled={busy} onClick={signIn}>
+          <Button size="lg" disabled={busy} onClick={signIn}>
             {start.isPending ? <Spinner data-icon="inline-start" /> : null}
             {start.isPending ? "Preparing…" : "Sign in"}
           </Button>
@@ -167,7 +168,7 @@ export function ProviderSignIn({
         )}
         <ErrorNotice error={start.error ?? complete.error ?? callbackFailed} />
         {start.data && (complete.error || callbackFailed) ? (
-          <Button variant="ghost" size="sm" disabled={busy} onClick={signIn}>
+          <Button variant="ghost" size="lg" disabled={busy} onClick={signIn}>
             Sign in
           </Button>
         ) : null}

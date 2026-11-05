@@ -64,6 +64,14 @@ impl ToolFailure {
                 code: None,
                 blocked: true,
             },
+            AppError::Refused {
+                code: crate::danger::REVIEW_FAILED,
+                ..
+            } => Self {
+                kind: "review_failed",
+                code: Some(crate::danger::REVIEW_FAILED.to_owned()),
+                blocked: true,
+            },
             AppError::Refused { code, .. } => Self {
                 kind: "policy_refusal",
                 code: Some((*code).to_owned()),
@@ -143,8 +151,9 @@ pub(crate) fn next_step(kind: &str) -> Option<&'static str> {
             "The call took too long. Retry once with a smaller request, or use another tool."
         }
         "crashed" => "The tool failed inside RushDino. Do not retry with the same arguments.",
+        "review_failed" => "Automatic review could not finish. The action did not run. Resolve the review failure or ask the user for guidance; do not bypass the approval check.",
         "policy_refusal" | "security_block" | "halted" => {
-            "This call is not allowed. Do not retry it; tell the user if it blocks the task."
+            "The runtime refused this attempt. Do not bypass it; tell the user what blocked the task. Only a review_rejected or approval_rejected refusal may be submitted through its normal approval gate again after the operator explicitly grants new authorization. A later grant does not override hard security restrictions or automatically allow execution."
         }
         _ => return None,
     })

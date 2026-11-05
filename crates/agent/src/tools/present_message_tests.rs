@@ -176,6 +176,11 @@ async fn binds_only_scoped_rows_and_generates_row_actions() {
     )
     .await;
     insert_task(pool.as_ref(), "task-b", "project-b", "Beta").await;
+    insert_task(pool.as_ref(), "task-deleted", "project-a", "Deleted").await;
+    sqlx::query("UPDATE tasks SET deleted_at='2026-10-17' WHERE task_id='task-deleted'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
     let tool = PresentMessageTool::with_pool(pool.clone());
     let args = panel_args(
         "root = Panel([Text(\"Tasks\"), DataTable(\"tasks\")])",
