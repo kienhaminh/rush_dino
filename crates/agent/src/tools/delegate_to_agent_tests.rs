@@ -45,7 +45,11 @@ async fn delegation_fixture() -> (
                     guidance: String::new(),
                     pinned_instructions: String::new(),
                 },
-                agents: vec![],
+                agents: vec![crate::epoch::EpochAgent {
+                    name: "parasaur".into(),
+                    system_prompt: "Help".into(),
+                    tools: None,
+                }],
                 tool_digest: String::new(),
             },
         )
@@ -156,69 +160,6 @@ impl Tool for ScopeTool {
 }
 
 #[tokio::test]
-async fn legacy_delegation_policy_is_resolved_and_scoped() {
-    let (_temp, tool, _registry, _session_ctx) = delegation_fixture().await;
-    let mut template = tool.agent_manager.get("parasaur").unwrap();
-    template.model = Some("specialist-model".into());
-    let context = SessionToolContext::new(
-        [
-            "read",
-            "bash",
-            "skill_search",
-            "skill_load",
-            "delegate",
-            "write",
-            "edit",
-            "web_fetch",
-        ]
-        .into_iter()
-        .map(|name| Arc::new(ScopeTool(name)) as Arc<dyn Tool>)
-        .collect(),
-    );
-    for (saved_tools, current_tools, expected) in [
-        (
-            json!([]),
-            Some("read"),
-            vec!["bash", "delegate", "read", "skill_load", "skill_search"],
-        ),
-        (
-            json!(["read", "delegate", "message"]),
-            Some("read,write"),
-            vec!["bash", "delegate", "read", "skill_load", "skill_search"],
-        ),
-        (
-            json!(["read", "delegate", "message"]),
-            None,
-            vec!["bash", "delegate", "read", "skill_load", "skill_search"],
-        ),
-        (json!(["write"]), Some("edit"), vec![]),
-    ] {
-        template.tools = current_tools.map(str::to_owned);
-        let mut old = old_continuation();
-        old["allowed_tools"] = saved_tools;
-        let saved: Continuation = serde_json::from_value(old).unwrap();
-        let (allowed, model, _) = delegation_policy(
-            &template,
-            Some(&saved),
-            &tool.provider,
-            &tool.config,
-            false,
-            None,
-        );
-        assert_eq!(model.as_deref(), Some("specialist-model"));
-        let refs: Vec<_> = allowed.iter().map(String::as_str).collect();
-        let scoped = context.for_teammate(&refs);
-        let mut names: Vec<_> = scoped
-            .active_definitions()
-            .into_iter()
-            .map(|def| def.name)
-            .collect();
-        names.sort();
-        assert_eq!(names, expected);
-    }
-}
-
-#[tokio::test]
 async fn legacy_delegation_with_unresolved_teammate_is_not_resumed() {
     let (temp, tool, _registry, _session_ctx) = delegation_fixture().await;
     // A missing, malformed or renamed definition must fail before any child setup.
@@ -242,48 +183,176 @@ async fn legacy_delegation_with_unresolved_teammate_is_not_resumed() {
     }
 }
 
+async fn resume(tool: &DelegateToAgentTool, saved: Value) -> (Result<String>, Value) {
+    let ctx = ToolExecutionContext {
+        actor_id: "main".into(),
+        session_id: Some("desktop".into()),
+        conversation_id: Some("desktop".into()),
+        run_id: None,
+        delegation_depth: 0,
+        turn: crate::caller::Turn::Agent,
+        permission_policy: crate::caller::PermissionPolicy::default(),
+        permission_task: None,
+        workspace_override: None,
+        root_run_id: None,
+        root_chat: None,
+        parent_context: None,
+        ws_event_tx: None,
+    };
+    crate::approval_checkpoint::scope(
+        json!({}),
+        crate::approval_checkpoint::with_call_key("0", async {
+            crate::approval_checkpoint::ensure_child_metadata(saved);
+            let result = with_tool_execution_context(
+                ctx,
+                tool.execute(json!({"agent_name":"parasaur", "task":"help"})),
+            )
+            .await;
+            (
+                result,
+                crate::approval_checkpoint::child_metadata().unwrap(),
+            )
+        }),
+    )
+    .await
+}
+
+async fn serve_scope(
+    tool: &mut DelegateToAgentTool,
+) -> (
+    mpsc::Receiver<Value>,
+    tokio::task::JoinHandle<()>,
+    Arc<SessionToolContext>,
+) {
+    use axum::{extract::State, routing::post, Json, Router};
+    let (sender, receiver) = mpsc::channel(8);
+    let app = Router::new().route("/chat/completions", post(
+        |State(sender): State<mpsc::Sender<Value>>, Json(request): Json<Value>| async move {
+            sender.send(request).await.unwrap();
+            ([ ("content-type", "text/event-stream") ],
+             "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+        }
+    )).with_state(sender);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    tool.provider = Arc::new(Provider::Ollama(CompletionsProvider::new(
+        format!("http://{}", listener.local_addr().unwrap()),
+        "noop-model".into(),
+        None,
+        Some("ollama".into()),
+    )));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let context = Arc::new(SessionToolContext::new(
+        [
+            "read",
+            "bash",
+            "skill_search",
+            "skill_load",
+            "delegate",
+            "write",
+            "edit",
+            "web_fetch",
+        ]
+        .into_iter()
+        .map(|name| Arc::new(ScopeTool(name)) as Arc<dyn Tool>)
+        .collect(),
+    ));
+    tool.session_ctx = Arc::downgrade(&context);
+    tool.conversation
+        .create_agent_conversation_with_id("parasaur", "Specialist")
+        .await
+        .unwrap();
+    (receiver, server, context)
+}
+
+fn request_tools(request: &Value) -> Vec<&str> {
+    let mut names: Vec<_> = request["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|tool| tool["function"]["name"].as_str().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
 #[tokio::test]
-async fn versioned_delegation_preserves_saved_policy_scope() {
-    let (_temp, tool, _registry, _session_ctx) = delegation_fixture().await;
-    let template = tool.agent_manager.get("parasaur").unwrap();
-    let context = SessionToolContext::new(
-        ["read", "bash", "delegate", "write", "edit", "web_fetch"]
-            .into_iter()
-            .map(|name| Arc::new(ScopeTool(name)) as Arc<dyn Tool>)
-            .collect(),
-    );
-    for (policy, expected) in [
-        (
-            json!([]),
-            vec!["bash", "edit", "read", "web_fetch", "write"],
-        ),
-        (
-            json!(["read", "edit", "delegate"]),
-            vec!["bash", "delegate", "edit", "read"],
-        ),
+async fn resumed_delegation_intersects_saved_and_current_tool_scope() {
+    for (version, saved_tools, current_tools) in [
+        (1, json!(["read", "edit", "delegate"]), Some("read")),
+        (1, json!([]), Some("read")),
+        (1, json!(["read", "delegate"]), None),
+        (0, json!(["read", "delegate"]), Some("read,edit")),
+        (0, json!(["read", "delegate"]), None),
     ] {
-        let mut value = old_continuation();
-        value["version"] = json!(1);
-        value["allowed_tools"] = policy;
-        value["model_override"] = json!("saved-model");
-        let saved: Continuation = serde_json::from_value(value).unwrap();
-        let (allowed, model, _) = delegation_policy(
-            &template,
-            Some(&saved),
-            &tool.provider,
-            &tool.config,
-            false,
-            None,
+        let (_temp, mut tool, _registry, _session_ctx) = delegation_fixture().await;
+        let mut template = tool.agent_manager.get("parasaur").unwrap();
+        template.tools = current_tools.map(str::to_owned);
+        tool.agent_manager.save(&template).unwrap();
+        let (mut requests, server, _context) = serve_scope(&mut tool).await;
+        let mut saved = old_continuation();
+        saved["version"] = json!(version);
+        saved["allowed_tools"] = saved_tools;
+        let (result, _) = resume(&tool, saved).await;
+        assert_eq!(result.unwrap(), "done");
+        let request = requests.recv().await.unwrap();
+        server.abort();
+        assert_eq!(
+            request_tools(&request),
+            ["bash", "delegate", "read", "skill_load", "skill_search"],
+            "version {version}, current {current_tools:?}"
         );
-        assert_eq!(model.as_deref(), Some("saved-model"));
-        let refs: Vec<_> = allowed.iter().map(String::as_str).collect();
-        let mut names: Vec<_> = context
-            .for_teammate(&refs)
-            .active_definitions()
-            .into_iter()
-            .map(|def| def.name)
-            .collect();
-        names.sort();
-        assert_eq!(names, expected);
     }
+}
+
+#[tokio::test]
+async fn resumed_delegation_with_disjoint_policies_stays_tool_free() {
+    for version in [0, 1] {
+        let (_temp, mut tool, _registry, _session_ctx) = delegation_fixture().await;
+        let (mut requests, server, _context) = serve_scope(&mut tool).await;
+        let mut saved = old_continuation();
+        saved["version"] = json!(version);
+        saved["allowed_tools"] = json!(["edit"]);
+        let (result, saved) = resume(&tool, saved).await;
+        assert_eq!(result.unwrap(), "done");
+        let first = requests.recv().await.unwrap();
+        assert!(request_tools(&first).is_empty(), "{first}");
+
+        // Reconstruct from checkpoint JSON after the current definition becomes unrestricted.
+        let mut template = tool.agent_manager.get("parasaur").unwrap();
+        template.tools = None;
+        tool.agent_manager.save(&template).unwrap();
+        let (result, _) = resume(&tool, saved).await;
+        assert_eq!(result.unwrap(), "done");
+        let second = requests.recv().await.unwrap();
+        server.abort();
+        assert!(request_tools(&second).is_empty(), "{second}");
+    }
+}
+
+#[tokio::test]
+async fn legacy_delegation_without_recorded_tools_is_not_resumed() {
+    let (_temp, mut tool, _registry, _session_ctx) = delegation_fixture().await;
+    let (mut requests, server, _context) = serve_scope(&mut tool).await;
+    let (result, _) = resume(&tool, old_continuation()).await;
+    server.abort();
+    let error = result.unwrap_err();
+    assert!(
+        matches!(error, AppError::Agent(ref message) if message == "saved delegation for teammate parasaur predates tool/model policy recording and has no recorded tool restrictions, so it was not resumed"),
+        "{error}"
+    );
+    assert!(
+        requests.try_recv().is_err(),
+        "a child model request started"
+    );
+    let runs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runtime_runs")
+        .fetch_one(tool.conversation.pool().as_ref())
+        .await
+        .unwrap();
+    assert_eq!(runs, 0, "a child run started");
+    assert!(tool
+        .conversation
+        .get_messages("parasaur")
+        .await
+        .unwrap()
+        .is_empty());
 }
