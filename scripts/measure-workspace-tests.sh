@@ -66,7 +66,10 @@ total_start=time.time()
 for b in bins:
   exe=b["exe"]
   tname=b["target"]
-  log=outdir/f"{label}-bin-{tname}.log"
+  safe=tname.replace("/","_")
+  pkg_short=re.search(r"rushdino-[a-z0-9-]+", b.get("package_id",""))
+  pkg_bit=(pkg_short.group(0) if pkg_short else "pkg")
+  log=outdir/f"{label}-bin-{pkg_bit}-{safe}-{Path(exe).name}.log"
   t0=time.time()
   r=subprocess.run([exe,"--skip",skip], stdout=open(log,"w"), stderr=subprocess.STDOUT)
   dt=time.time()-t0
