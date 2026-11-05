@@ -173,46 +173,31 @@ async fn missing_file_workflow(eval: &Eval, project: &str, objective: &str, path
         catch (error) { throw new Error('cannot read ' + input.path + ': ' + error); } \
         if (read.status !== 'succeeded') throw new Error('cannot read ' + input.path + ': ' + JSON.stringify(read)); \
         return {path: input.path, content: read.data.content};";
-    let created = eval
-        .server
-        .api
-        .post(
-            "/api/workflows",
-            json!({
-                "commandId": format!("eval-{}", uuid::Uuid::new_v4()),
-                "expectedVersion": 0,
-                "projectId": project,
-                "graph": {
-                    "schemaVersion": 4,
-                    "objective": objective,
-                    "criteria": [criterion],
-                    "maxConcurrency": 1,
-                    "nodes": [{
-                        "id": "read",
-                        "capability": "script",
-                        "instructions": format!("Read {path}."),
-                        "dependsOn": [],
-                        "arguments": {"path": path, "workspaceId": workspace},
-                        "inputSchema": object(&["path", "workspaceId"]),
-                        "outputSchema": object(&["path", "content"]),
-                        "script": {"source": source},
-                        "validator": {"source": validator("JSON.stringify(input.value)"), "criteria": [criterion]},
-                        "timeoutSeconds": 60,
-                        "maxAttempts": 2
-                    }],
-                    "edges": [],
-                    "validator": {"source": validator("input.inputs.outputs.read"), "criteria": [criterion]}
-                }
-            }),
-        )
-        .await;
-    let id = created["workflowId"]
-        .as_str()
-        .or(created["workflow"]["workflowId"].as_str())
-        .unwrap_or_else(|| panic!("workflow id in {created}"))
-        .to_owned();
-    eval.workflow_command(&id, "start").await;
-    id
+    eval.launch_script_workflow(
+        project,
+        json!({
+            "schemaVersion": 4,
+            "objective": objective,
+            "criteria": [criterion],
+            "maxConcurrency": 1,
+            "nodes": [{
+                "id": "read",
+                "capability": "script",
+                "instructions": format!("Read {path}."),
+                "dependsOn": [],
+                "arguments": {"path": path, "workspaceId": workspace},
+                "inputSchema": object(&["path", "workspaceId"]),
+                "outputSchema": object(&["path", "content"]),
+                "script": {"source": source},
+                "validator": {"source": validator("JSON.stringify(input.value)"), "criteria": [criterion]},
+                "timeoutSeconds": 60,
+                "maxAttempts": 2
+            }],
+            "edges": [],
+            "validator": {"source": validator("input.inputs.outputs.read"), "criteria": [criterion]}
+        }),
+    )
+    .await
 }
 
 /// A two-step Workflow writes both files and completes.

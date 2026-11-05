@@ -282,7 +282,6 @@ Adapters that still hold rules; move each into the named domain function.
 - **A script Workflow is admitted for a Project with no workspace path.**
 - **A script outside a Task has no `rd.context.workflow`.**
 - **Graph recovery is not isolated per Workflow.**
-- **`fixtures_reach_their_states_and_settle` (eval) fails now and then.**
 - **Required node inputs are not checked at create.**
 - **The tier ceiling knows the caller only roughly.**
 - **Schema 3 node issues the eval found, left to the v2/v3 removal (PR #334).**
