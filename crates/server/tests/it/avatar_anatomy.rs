@@ -90,6 +90,38 @@ fn run(bench: &Bench, file: &Path, args: &[&str]) -> (i32, Value) {
     (code, report)
 }
 
+/// Run independent Node cases with at most four workers, retaining input order.
+fn parallel_cases<T: Sync, R: Send>(cases: &[T], check: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    let chunk_size = cases.len().div_ceil(workers).max(1);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = cases
+            .chunks(chunk_size)
+            .enumerate()
+            .map(|(chunk, cases)| {
+                let check = &check;
+                scope.spawn(move || {
+                    cases
+                        .iter()
+                        .enumerate()
+                        .map(|(offset, case)| check(chunk * chunk_size + offset, case))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    })
+}
+
 fn path_to(node: &Value, name: &str) -> Option<Vec<String>> {
     if node["ty"] == "gr" && node["nm"] == name {
         return Some(Vec::new());
@@ -910,13 +942,15 @@ fn correct_avatars_pass_and_broken_ones_are_named_precisely() {
     let bench = bench("matrix");
     let mut evidence = Vec::new();
 
-    for (id, species, trait_name) in SPECIES {
+    let clean = parallel_cases(&SPECIES, |_, &(id, species, trait_name)| {
         let svg = fixture_path(id, "svg");
         let mut args = vec!["--species", species, "--svg", svg.to_str().unwrap()];
         if let Some(name) = trait_name {
             args.extend(["--trait", name]);
         }
-        let (code, report) = run(&bench, &fixture_path(id, "lottie.json"), &args);
+        run(&bench, &fixture_path(id, "lottie.json"), &args)
+    });
+    for ((_, species, _), (code, report)) in SPECIES.iter().zip(clean) {
         evidence.push(json!({"case": format!("clean {species}"), "exit": code, "errors": issues(&report), "warnings": warnings(&report)}));
         assert_eq!(
             code, 0,
@@ -929,12 +963,15 @@ fn correct_avatars_pass_and_broken_ones_are_named_precisely() {
         );
     }
 
-    for (n, case) in CASES.iter().enumerate() {
+    let broken = parallel_cases(CASES, |n, case| {
         let mut data = fixture(case.id);
         (case.mutate)(&mut data);
         let file = bench.dir.join(format!("case-{n:02}.lottie.json"));
         fs::write(&file, data.to_string()).unwrap();
         let (code, report) = run(&bench, &file, &["--species", case.species]);
+        (file, code, report)
+    });
+    for (case, (file, code, report)) in CASES.iter().zip(broken) {
         let found = issues(&report);
         evidence.push(json!({"case": case.name, "file": file.file_name().unwrap().to_str(), "exit": code, "errors": found}));
         assert_eq!(code, 1, "'{}' should fail the check: {report}", case.name);
@@ -1476,17 +1513,21 @@ fn a_crash_inside_the_check_still_reports_what_it_found() {
     let clean = fixture("01-rex-indigo");
     let mut names = Vec::new();
     collect_group_names(&clean["layers"][0]["shapes"], &mut names);
-    for name in names
+    let names: Vec<_> = names
         .iter()
         .filter(|n| !["canvas-fit", "idle", "body", "pose"].contains(&n.as_str()))
-    {
+        .collect();
+    let reports = parallel_cases(&names, |n, name| {
         let mut data = clean.clone();
         remove_group(&mut data["layers"][0]["shapes"], name);
         let (_, report) = run(
             &bench,
-            &write_json(&bench, "without-part", &data),
+            &write_json(&bench, &format!("without-part-{n:02}"), &data),
             &["--species", "rex"],
         );
+        report
+    });
+    for (name, report) in names.iter().zip(reports) {
         assert!(
             report.get("issues").is_some(),
             "deleting '{name}' crashed the check: {report}"
