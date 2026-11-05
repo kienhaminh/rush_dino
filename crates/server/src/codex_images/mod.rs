@@ -9,6 +9,19 @@ use rushdino_common::{
     AppError, Result,
 };
 
+/// Test harness only: pin the next Codex image scratch under `parent` (or clear with None).
+/// Production image generation never calls this; `Launch.scratch_in` stays `None`.
+pub fn set_scratch_in_for_tests(parent: Option<std::path::PathBuf>) {
+    *SCRATCH_IN_FOR_TESTS.lock().unwrap() = parent;
+}
+
+static SCRATCH_IN_FOR_TESTS: std::sync::Mutex<Option<std::path::PathBuf>> =
+    std::sync::Mutex::new(None);
+
+fn scratch_in_for_tests() -> Option<std::path::PathBuf> {
+    SCRATCH_IN_FOR_TESTS.lock().unwrap().clone()
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) async fn generate(
     binary: &Path,
@@ -55,6 +68,7 @@ pub(crate) async fn generate(
             scratch_prefix: "rushdino-codex-image-",
             features: FEATURES,
             unavailable,
+            scratch_in: scratch_in_for_tests(),
         },
     )
     .await?;

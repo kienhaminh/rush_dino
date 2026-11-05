@@ -65,6 +65,15 @@ pub async fn run_due_dreams_for_tests(
 ) -> rushdino_common::Result<()> {
     dream_schedule::run_due_dreams(state, booted).await
 }
+
+/// Test harness only: pin Codex image worker scratches under `parent` so waits
+/// do not scan the process temp directory. Production never calls this.
+pub fn set_codex_image_scratch_in_for_tests(parent: Option<std::path::PathBuf>) {
+    #[cfg(target_os = "macos")]
+    codex_images::set_scratch_in_for_tests(parent);
+    #[cfg(not(target_os = "macos"))]
+    let _ = parent;
+}
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
