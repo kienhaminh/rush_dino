@@ -5,7 +5,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use rushdino_common::commands::{Audience, Catalog, CommandContract, CommandError, Declared};
+use rushdino_common::commands::{Catalog, CommandContract, CommandError, Declared};
 use serde_json::{json, Value};
 
 use super::{process, ArtifactStore, Caller, RuntimeFacts, TaskBinding, TaskStore};
@@ -83,17 +83,8 @@ pub struct Invocation<'a> {
 }
 
 impl Invocation<'_> {
-    /// Capabilities are the caller's, narrowed by the task grant it runs under.
-    pub(super) fn holds(&self, capability: &str) -> bool {
-        self.caller.holds(capability) && self.task.is_none_or(|task| task.grant.holds(capability))
-    }
-
     pub(super) fn sees(&self, contract: &CommandContract) -> bool {
-        (self.is_administrator() || contract.audience == Audience::Task)
-            && contract
-                .required_capabilities
-                .iter()
-                .all(|capability| self.holds(capability))
+        self.caller.sees(contract, self.task)
     }
 
     /// The operator acting outside any task.

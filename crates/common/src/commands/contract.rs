@@ -309,7 +309,7 @@ impl CommandContract {
         let _ = writeln!(out, "{}\n", self.purpose);
         let _ = writeln!(
             out,
-            "Usage: rushdino {usage} [flags] [--args-file <path>] [--request-id <id>] [--task-id <id>] [--json]\n"
+            "Usage: rushdino {usage} [flags] [--args-file <path> | --args-json <object>] [--request-id <id>] [--task-id <id>] [--json]\n"
         );
         let flags = self.typed_flags();
         if !flags.is_empty() {

@@ -134,6 +134,8 @@ keeps its original ADR number, so code that cites "ADR 00xx" still resolves.
   Telegram gateway are adapters: they parse input, resolve the caller, call one
   domain function and format its result. Adapters hold no rules and never call
   another adapter (ADR 0053).
+  Command tasks parse literal catalog CLI calls without starting a host shell;
+  the catalog enforces their existing grants, scope, limits and receipts (ADR 0045).
 
 ## Direction
 

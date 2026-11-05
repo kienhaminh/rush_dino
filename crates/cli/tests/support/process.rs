@@ -405,3 +405,23 @@ pub fn configure(
         .expect("save config");
     config
 }
+
+/// The basic bash tool's catalog CLI invocation, preserving structured inputs.
+pub fn catalog_tool(command: &str, request_id: &str, arguments: Value) -> Value {
+    let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
+    json!({"tool":"bash", "arguments":{"command":format!(
+        "rushdino {} --args-json {} --request-id {} --json",
+        command.replace('.', " "), quote(&arguments.to_string()), quote(request_id)
+    )}})
+}
+
+pub fn catalog_tool_result(output: &str) -> Value {
+    let (_, rest) = output
+        .split_once("\nstdout:\n")
+        .unwrap_or_else(|| panic!("not a bash result: {output}"));
+    let (stdout, _) = rest
+        .rsplit_once("\nstderr:\n")
+        .expect("bash stderr section");
+    serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|error| panic!("CLI envelope: {error}: {stdout}"))
+}

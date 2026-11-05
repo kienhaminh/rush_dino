@@ -22,6 +22,7 @@ mod script;
 mod service;
 mod system_commands;
 pub mod task;
+mod task_cli;
 mod verify;
 mod workflow;
 mod workflow_agent;

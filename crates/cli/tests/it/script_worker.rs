@@ -376,17 +376,17 @@ async fn scripts_compose_commands_in_a_fresh_bounded_worker() {
     let env = json!({"SDKROOT": sdk, "CC": clang, "LANG": "C"});
 
     // --- A03: one agent tool call composes the whole fix; no reasoning turn per child.
-    let objective = json!([
-        {"tool": "command", "arguments": {"commandId": "exec.script", "contractVersion": 1,
-            "requestId": "agent-fix-1",
-            "arguments": {"source": FIX_JS, "input": {"workspaceId": ws, "env": env}}}},
-    ])
+    let objective = json!([crate::support::process::catalog_tool(
+        "exec.script",
+        "agent-fix-1",
+        json!({"source": FIX_JS, "input": {"workspaceId": ws, "env": env}})
+    ),])
     .to_string();
     let fix = admit(&http, &alpha, &objective).await;
     tokens.push(fix.token.clone());
     assert_eq!(wait_run(&http, &fix.run).await["state"], "completed");
     let (turns, results) = model_turns(&llm, &objective);
-    let accepted: Value = serde_json::from_str(&results[0]).expect("tool envelope");
+    let accepted = crate::support::process::catalog_tool_result(&results[0]);
     ev.record("A03.agent-call", "agent", accepted.clone());
     assert_eq!(accepted["status"], "accepted", "{accepted}");
     assert_eq!(accepted["data"]["kind"], "script", "{accepted}");

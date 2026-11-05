@@ -545,16 +545,15 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     std::fs::write(project.join("canary.txt"), format!("key={PROVIDER_KEY}\n"))
         .expect("controlled output-redaction canary");
     let shell = "cat canary.txt; echo boom >&2; exit 3";
-    let objective = json!([
-        {"tool": "command", "arguments": {"commandId": "exec.script", "contractVersion": 1,
-            "requestId": "agent-a09",
-            "arguments": {"source": A09_JS, "input": {"workspaceId": ws, "shell": shell}}}},
-    ])
+    let objective = json!([crate::support::process::catalog_tool(
+        "exec.script",
+        "agent-a09",
+        json!({"source": A09_JS, "input": {"workspaceId": ws, "shell": shell}})
+    ),])
     .to_string();
     let a09 = admit(&http, &alpha, &objective).await;
     assert_eq!(wait_run(&http, &a09.run).await["state"], "completed");
-    let accepted: Value =
-        serde_json::from_str(&tool_results(&llm, &objective)[0]).expect("tool envelope");
+    let accepted = crate::support::process::catalog_tool_result(&tool_results(&llm, &objective)[0]);
     assert_eq!(accepted["status"], "accepted", "{accepted}");
     let script_id = accepted["executionId"].as_str().unwrap().to_owned();
     let done = settle(&a09.http(port), &script_id).await;

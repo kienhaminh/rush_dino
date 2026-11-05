@@ -107,7 +107,7 @@ fn validate_limits(limits: Option<Limits>) -> Result<(i64, i64), CommandError> {
 fn run_input(task_id: &str, objective: &str) -> String {
     format!(
         "Command task {task_id} (reasoning mode).\nObjective: {objective}\n\
-         Work through the `command` tool; calls are bound to this task's grant and limits."
+         Use bash for one literal `rushdino <catalog action> --args-json '<JSON object>' --request-id <stable id> --json` call. Calls are bound to this task's grant and limits. Shell syntax, argument files and host directory overrides are unavailable; launch processes with exec.process."
     )
 }
 

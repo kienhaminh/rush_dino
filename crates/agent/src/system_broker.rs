@@ -239,6 +239,12 @@ pub struct UserMessageRequest {
 #[async_trait]
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
+    /// Foreground catalog invocation for a directly admitted command task.
+    /// Returning None leaves ordinary shell admission unchanged.
+    async fn execute_task_cli(&self, _request: &ShellExecRequest) -> Result<Option<ShellExecResult>> {
+        Ok(None)
+    }
+
     async fn send_user_message(&self, _request: UserMessageRequest) -> Result<String> {
         Err(rushdino_common::AppError::Agent(
             "sending a user message is unavailable through this broker".into(),

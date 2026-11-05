@@ -1,5 +1,7 @@
 //! Versioned command contracts and the envelope shared by every adapter.
 mod contract;
+mod cli;
+pub use cli::{cli_request, split_cli_words};
 mod envelope;
 
 pub use contract::{

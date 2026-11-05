@@ -1,13 +1,11 @@
 //! `rushdino <scope> <action>`: documented commands generated from the
 //! compiled contract catalog. Stdout carries exactly one result envelope.
-use clap::{Arg, ArgAction, Command};
 use std::path::PathBuf;
 
 use rushdino_common::commands::{
-    kebab, Catalog, CommandContract, CommandError, CommandRequest, CommandResult, ErrorCode,
-    PROTOCOL_VERSION,
+    Catalog, CommandContract, CommandError, CommandRequest, CommandResult, ErrorCode,
 };
-use serde_json::{json, Map, Value};
+use serde_json::Value;
 
 use rushdino_supervisor::channel::CHANNEL_ENV;
 #[cfg(unix)]
@@ -19,8 +17,6 @@ use crate::{
 };
 
 const TASK_STATE_ENV: &str = "RUSHDINO_TASK_STATE_DIR";
-
-const RESERVED_FLAGS: [&str; 4] = ["args-file", "request-id", "task-id", "json"];
 
 /// True when the arguments name a documented command, or a scope no other command owns.
 /// `rushdino project` and `rushdino agent` are shared: their catalog actions (`project list`,
@@ -112,7 +108,7 @@ pub async fn run(args: Vec<String>) -> i32 {
                     invalid(format!(
                         "task mode needs {TASK_STATE_ENV} for its private request journal"
                     )),
-                ))
+                ));
             }
         },
         None => rushdino_common::init::default_home_dir(),
@@ -137,7 +133,7 @@ pub async fn run(args: Vec<String>) -> i32 {
                 Some(contract.contract_version),
                 Some(request_id),
                 error,
-            ))
+            ));
         }
     }
     emit(send(contract, &request, route, task_channel).await)
@@ -147,79 +143,16 @@ fn invalid(message: impl Into<String>) -> CommandError {
     CommandError::invalid(message)
 }
 
-fn parser(contract: &CommandContract) -> Command {
-    let mut command = Command::new(contract.id.clone())
-        .no_binary_name(true)
-        .disable_help_flag(true)
-        .disable_version_flag(true)
-        .arg(Arg::new("args-file").long("args-file").num_args(1))
-        .arg(Arg::new("request-id").long("request-id").num_args(1))
-        .arg(Arg::new("task-id").long("task-id").num_args(1))
-        .arg(Arg::new("json").long("json").action(ArgAction::SetTrue));
-    for (name, _, _) in contract.typed_flags() {
-        let flag = kebab(&name);
-        if !RESERVED_FLAGS.contains(&flag.as_str()) {
-            command = command.arg(Arg::new(name).long(flag).num_args(1));
-        }
-    }
-    command
-}
-
 fn build_request(contract: &CommandContract, flags: &[String]) -> Result<Value, CommandError> {
-    let matches = parser(contract)
-        .try_get_matches_from(flags)
-        .map_err(|error| invalid(error.render().to_string().trim().to_owned()))?;
-    let mut typed = Map::new();
-    for (name, kind, _) in contract.typed_flags() {
-        let Some(raw) = matches.try_get_one::<String>(&name).ok().flatten() else {
-            continue;
-        };
-        let value = match kind.as_str() {
-            "integer" => raw
-                .parse::<i64>()
-                .map(Value::from)
-                .map_err(|_| invalid(format!("--{} expects an integer", kebab(&name))))?,
-            "boolean" => raw
-                .parse::<bool>()
-                .map(Value::from)
-                .map_err(|_| invalid(format!("--{} expects true or false", kebab(&name))))?,
-            _ => Value::String(raw.clone()),
-        };
-        typed.insert(name, value);
-    }
-    let arguments = match matches.get_one::<String>("args-file") {
-        Some(_) if !typed.is_empty() => {
-            return Err(invalid(
-                "give arguments either as typed flags or --args-file, not both",
-            ))
-        }
-        Some(path) => {
-            let text = std::fs::read_to_string(path)
-                .map_err(|error| invalid(format!("cannot read --args-file: {error}")))?;
-            let value: Value = serde_json::from_str(&text)
-                .map_err(|error| invalid(format!("--args-file is not JSON: {error}")))?;
-            if !value.is_object() {
-                return Err(invalid("--args-file must contain a JSON object"));
-            }
-            value
-        }
-        None => Value::Object(typed),
-    };
-    let request_id = matches
-        .get_one::<String>("request-id")
-        .cloned()
-        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let mut request = json!({
-        "protocolVersion": PROTOCOL_VERSION,
-        "commandId": contract.id,
-        "contractVersion": contract.contract_version,
-        "requestId": request_id,
-        "arguments": arguments,
-    });
-    if let Some(task_id) = matches.get_one::<String>("task-id") {
-        request["taskId"] = Value::String(task_id.clone());
-    }
-    Ok(request)
+    rushdino_common::commands::cli_request(
+        contract,
+        flags,
+        |path| {
+            std::fs::read_to_string(path)
+                .map_err(|error| invalid(format!("cannot read --args-file: {error}")))
+        },
+        Some(&uuid::Uuid::new_v4().to_string()),
+    )
 }
 
 fn local_failure(contract: Option<&CommandContract>, error: CommandError) -> CommandResult {
@@ -281,7 +214,7 @@ async fn send(
             return failure(CommandError::new(
                 ErrorCode::TransportUnavailable,
                 format!("cannot reach the runtime: {error}"),
-            ))
+            ));
         }
     };
     let body = serde_json::to_vec(request).expect("request serializes");

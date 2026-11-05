@@ -533,15 +533,16 @@ async fn processes_launch_contained_once_with_durable_handles() {
     );
     assert_eq!(status, 202, "{via_http}");
     let http_settled = settle(&th, via_http["executionId"].as_str().unwrap()).await;
-    let objective = json!([
-        {"tool": "command", "arguments": {"commandId": "exec.process", "contractVersion": 1, "requestId": "agent-check-1", "arguments": http_args.clone()}},
-    ])
+    let objective = json!([crate::support::process::catalog_tool(
+        "exec.process",
+        "agent-check-1",
+        http_args.clone()
+    ),])
     .to_string();
     let agent_task = admit(&http, &alpha, &objective).await;
     assert_eq!(wait_run(&http, &agent_task.run).await["state"], "completed");
     let results = tool_results(&llm, &objective);
-    let via_agent: Value = serde_json::from_str(&results[0])
-        .unwrap_or_else(|error| panic!("tool envelope: {error}: {}", results[0]));
+    let via_agent = crate::support::process::catalog_tool_result(&results[0]);
     ev.record("A01.check.agent", "agent", via_agent.clone());
     assert_eq!(via_agent["status"], "accepted", "{via_agent}");
     let agent_settled = settle(
@@ -549,6 +550,93 @@ async fn processes_launch_contained_once_with_durable_handles() {
         via_agent["executionId"].as_str().unwrap(),
     )
     .await;
+    // The foreground CLI bridge cannot become a host shell or an argument-file reader.
+    let sentinel = root.join("bridge-must-not-write");
+    let argument_file = home.join("bridge-arguments.json");
+    std::fs::write(&argument_file, serde_json::to_vec(&http_args).unwrap()).unwrap();
+    let safe =
+        crate::support::process::catalog_tool("exec.process", "bridge-probe", http_args.clone());
+    let safe_command = safe["arguments"]["command"].as_str().unwrap();
+    let forbidden = [
+        format!("{safe_command}; touch '{}'", sentinel.display()),
+        format!("{safe_command} > '{}'", sentinel.display()),
+        format!(
+            "rushdino exec process --request-id \"$(touch '{}')\" --json",
+            sentinel.display()
+        ),
+        format!(
+            "rushdino exec process --args-file '{}' --request-id bridge-file --json",
+            argument_file.display()
+        ),
+        format!(
+            "rushdino exec process --args-file='{}' --request-id bridge-file-equal --json",
+            argument_file.display()
+        ),
+        "/tmp/rushdino exec process --request-id bridge-path --json".to_owned(),
+    ];
+    let probe_objective = Value::Array(
+        forbidden
+            .iter()
+            .map(|command| json!({"tool":"bash","arguments":{"command":command}}))
+            .collect(),
+    )
+    .to_string();
+    let probe = admit(&http, &alpha, &probe_objective).await;
+    assert_eq!(wait_run(&http, &probe.run).await["state"], "completed");
+    let refused = tool_results(&llm, &probe_objective);
+    assert_eq!(refused.len(), forbidden.len());
+    assert!(
+        refused
+            .iter()
+            .all(|result| result.starts_with("[tool_error:bash]")),
+        "{refused:?}"
+    );
+    assert!(
+        !sentinel.exists(),
+        "shell syntax escaped the task CLI adapter"
+    );
+    let foreign_objective = json!([{"tool":"bash","arguments":{"command":format!("{safe_command} --task-id '{}'", b.id)}}]).to_string();
+    let foreign = admit(&http, &alpha, &foreign_objective).await;
+    assert_eq!(wait_run(&http, &foreign.run).await["state"], "completed");
+    let result =
+        crate::support::process::catalog_tool_result(&tool_results(&llm, &foreign_objective)[0]);
+    assert_error(&result, "task_not_found");
+
+    let limited_objective = json!([
+        crate::support::process::catalog_tool("exec.process", "bridge-limited", http_args.clone()),
+        crate::support::process::catalog_tool("exec.not_a_command", "bridge-unknown", json!({}))
+    ])
+    .to_string();
+    let (status, limited) = http.post("/api/commands/v1/tasks", &json!({
+        "protocolVersion":1,"commandId":"exec.task","contractVersion":1,"requestId":rid(),
+        "arguments":{"projectId":alpha,"conversationId":"desktop","objective":limited_objective,"mode":"reasoning","grant":{"capabilities":["catalog.read"]}}
+    })).await;
+    assert_eq!(status, 202, "{limited}");
+    assert_eq!(
+        wait_run(&http, limited["data"]["runId"].as_str().unwrap()).await["state"],
+        "completed"
+    );
+    let limited_results = tool_results(&llm, &limited_objective);
+    assert_eq!(limited_results.len(), 2);
+    let result = crate::support::process::catalog_tool_result(&limited_results[0]);
+    // Catalog visibility conceals commands outside the task grant.
+    assert_error(&result, "unknown_command");
+    assert!(result["executionId"].is_null());
+    let unknown = crate::support::process::catalog_tool_result(&limited_results[1]);
+    assert_error(&unknown, "unknown_command");
+    for key in [
+        "status",
+        "contractVersion",
+        "requestId",
+        "invocationId",
+        "executionId",
+    ] {
+        assert_eq!(
+            result[key], unknown[key],
+            "hidden and unknown commands: {key}"
+        );
+    }
+
     let canonical = |v: &Value| {
         let d = &v["data"];
         json!({

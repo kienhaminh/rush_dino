@@ -1,6 +1,7 @@
 //! CLI fixtures (ADR 0055): what a Trial answers for a `rushdino` command instead of the
 //! server, and the record of every such call. The Trial's `bash` tool and the CLI's trial
 //! mode are adapters over [`TrialCli::answer`]; a call no fixture matches fails closed.
+use rushdino_common::commands::split_cli_words as split_words;
 use std::{
     fs,
     io::Write,
@@ -367,52 +368,6 @@ pub fn direct_invocation(command: &str) -> Option<Vec<String>> {
     (Path::new(bin).file_name()? == BIN).then(|| rest.to_vec())
 }
 
-/// Shell words of `command`, or `None` when it uses anything beyond words and quotes.
-fn split_words(command: &str) -> Option<Vec<String>> {
-    const SPECIAL: &str = "|&;<>()$`*?[]{}~#!\n";
-    let mut words = Vec::new();
-    let mut word: Option<String> = None;
-    let mut chars = command.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            ' ' | '\t' => words.extend(word.take()),
-            '\'' => {
-                let current = word.get_or_insert_with(String::new);
-                loop {
-                    match chars.next()? {
-                        '\'' => break,
-                        c => current.push(c),
-                    }
-                }
-            }
-            '"' => {
-                let current = word.get_or_insert_with(String::new);
-                loop {
-                    match chars.next()? {
-                        '"' => break,
-                        '$' | '`' => return None,
-                        '\\' => match chars.next()? {
-                            c @ ('"' | '\\') => current.push(c),
-                            c => {
-                                current.push('\\');
-                                current.push(c);
-                            }
-                        },
-                        c => current.push(c),
-                    }
-                }
-            }
-            '\\' => match chars.next()? {
-                '\n' => return None,
-                c => word.get_or_insert_with(String::new).push(c),
-            },
-            c if SPECIAL.contains(c) => return None,
-            c => word.get_or_insert_with(String::new).push(c),
-        }
-    }
-    words.extend(word);
-    Some(words)
-}
 
 fn normalize(words: &[String]) -> Vec<String> {
     words

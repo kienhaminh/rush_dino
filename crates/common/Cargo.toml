@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+clap = { workspace = true, features = ["string"] }
 axum.workspace = true
 self_update = { workspace = true }
 semver.workspace = true

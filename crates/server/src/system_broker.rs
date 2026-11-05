@@ -172,6 +172,45 @@ impl SystemBroker for LocalSystemBroker {
             None => Ok(false),
         }
     }
+    async fn execute_task_cli(
+        &self,
+        request: &ShellExecRequest,
+    ) -> Result<Option<ShellExecResult>> {
+        let Some(commands) = &self.commands else {
+            return Ok(None);
+        };
+        let caller = request.caller.as_ref();
+        let mut command_task = false;
+        for run in [
+            request.run_id.as_deref(),
+            caller.and_then(|c| c.root_run.as_deref()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            command_task |= commands.run_is_command_task(run).await?;
+        }
+        if !command_task {
+            return Ok(None);
+        }
+        let caller = caller
+            .ok_or_else(|| AppError::Validation("command-task CLI requires its caller".into()))?;
+        if caller.run != request.run_id || request.host_cwd.is_some() {
+            return Err(AppError::Validation(
+                "command-task CLI cannot change caller or host directory".into(),
+            ));
+        }
+        let result = commands.invoke_task_cli(caller, &request.command).await?;
+        Ok(Some(ShellExecResult {
+            exit_status: result.exit_code().to_string(),
+            stdout: serde_json::to_string(&result)
+                .map_err(|error| AppError::Agent(error.to_string()))?,
+            stderr: String::new(),
+            cwd: request.workspace.clone(),
+            source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
+        }))
+    }
+
     async fn prepare_shell(&self, request: &ShellExecRequest) -> Result<ShellLaunch> {
         self.refuse_command_task(request.run_id.as_deref(), "bash")
             .await?;

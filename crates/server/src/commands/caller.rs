@@ -43,6 +43,18 @@ pub enum Caller {
 }
 
 impl Caller {
+    pub(super) fn sees(
+        &self,
+        contract: &rushdino_common::commands::CommandContract,
+        task: Option<&TaskBinding>,
+    ) -> bool {
+        (matches!(self, Self::Operator) && task.is_none()
+            || contract.audience == rushdino_common::commands::Audience::Task)
+            && contract.required_capabilities.iter().all(|capability| {
+                self.holds(capability) && task.is_none_or(|task| task.grant.holds(capability))
+            })
+    }
+
     pub(super) fn holds(&self, capability: &str) -> bool {
         match self {
             Self::Operator | Self::Task(_) => true,

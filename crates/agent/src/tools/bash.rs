@@ -187,16 +187,6 @@ impl Tool for ShellExecTool {
         } else {
             self.guard.policy()
         };
-        if references_sensitive_file(command)
-            && permission_policy != crate::caller::PermissionPolicy::FullAccess
-        {
-            return Err(AppError::Validation(
-                "Access denied: bash commands may not reference credential files. \
-                 Enter keys in Settings → API Keys instead."
-                    .to_owned(),
-            ));
-        }
-
         let timeout_secs = match args.get("timeoutSeconds") {
             None => self.timeout_secs,
             Some(value) => value
@@ -232,6 +222,7 @@ impl Tool for ShellExecTool {
         let result = if let Some(id) = crate::approval_checkpoint::current()
             .and_then(|frame| frame["active_shell"]["id"].as_str().map(str::to_owned))
         {
+            guard_sensitive_file(command, permission_policy)?;
             let result = self.broker.resume_shell(&id).await?;
             if let Some(mut frame) = crate::approval_checkpoint::current() {
                 frame
@@ -249,6 +240,10 @@ impl Tool for ShellExecTool {
             safety
                 .kill_switch
                 .guard(async {
+                    if let Some(result) = self.broker.execute_task_cli(&request).await? {
+                        return Ok(result);
+                    }
+                    guard_sensitive_file(command, permission_policy)?;
                     let launch = self.broker.prepare_shell(&request).await?;
                     let policy = crate::danger::GuardPolicy::from_snapshot(
                         permission_policy,
@@ -296,6 +291,22 @@ impl Tool for ShellExecTool {
             clip_output(&result.stderr, OUTPUT_MAX_CHARS)
         ))
     }
+}
+
+fn guard_sensitive_file(
+    command: &str,
+    permission_policy: crate::caller::PermissionPolicy,
+) -> Result<()> {
+    if references_sensitive_file(command)
+        && permission_policy != crate::caller::PermissionPolicy::FullAccess
+    {
+        return Err(AppError::Validation(
+            "Access denied: bash commands may not reference credential files. \
+             Enter keys in Settings → API Keys instead."
+                .to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Returns `true` if the command appears to reference a credential file.
