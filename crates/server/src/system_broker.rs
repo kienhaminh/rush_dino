@@ -302,9 +302,12 @@ impl SystemBroker for LocalSystemBroker {
     ) -> Result<ShellExecResult> {
         let launch = self.activate_shell(&request, launch).await?;
         if rushdino_agent::approval_checkpoint::current().is_some()
-            && std::env::current_exe()?
-                .file_stem()
-                .is_some_and(|name| name == "rushdino-server")
+            && std::env::current_exe()?.file_stem().is_some_and(|name| {
+                let server = name == "rushdino-server";
+                #[cfg(feature = "test-support")]
+                let server = server || name == "rushdino-server-it";
+                server
+            })
         {
             let pool = self.runtime.database_pool();
             let id = rushdino_agent::durable_shell::DurableShellStore::start(
