@@ -1,4 +1,8 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    future,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use axum::{extract::State, routing::post, Json, Router};
 use rushdino_common::jev::JevClient;
@@ -6,6 +10,22 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use super::{ReviewFailure, ReviewInput, ReviewOutcome, Reviewer, Verdict};
+
+/// How the mock Jev answers after recording the request.
+#[derive(Clone)]
+enum Respond {
+    /// Reply immediately (or after a short sleep used by the timeout contract).
+    After(Duration),
+    /// Never reply until the caller future is cancelled (cancellation contract).
+    Hold,
+}
+
+#[derive(Clone)]
+struct MockJev {
+    sender: mpsc::Sender<Value>,
+    reply: Arc<Mutex<Value>>,
+    respond: Arc<Mutex<Respond>>,
+}
 
 fn choice(selected: &str, options: &[&str]) -> Value {
     let probabilities: serde_json::Map<String, Value> = options
@@ -30,40 +50,97 @@ fn response(risk: &str, authorization: &str) -> Value {
     }})
 }
 
-async fn endpoint(
-    State((sender, reply, delay)): State<(mpsc::Sender<Value>, Value, Duration)>,
-    Json(request): Json<Value>,
-) -> Json<Value> {
-    let _ = sender.send(request).await;
-    tokio::time::sleep(delay).await;
-    Json(reply)
+async fn endpoint(State(mock): State<MockJev>, Json(request): Json<Value>) -> Json<Value> {
+    let _ = mock.sender.send(request).await;
+    let respond = mock.respond.lock().unwrap().clone();
+    match respond {
+        Respond::After(delay) => {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+        }
+        Respond::Hold => future::pending::<()>().await,
+    }
+    Json(mock.reply.lock().unwrap().clone())
 }
 
+struct Fixture {
+    reviewer: Reviewer,
+    requests: mpsc::Receiver<Value>,
+    reply: Arc<Mutex<Value>>,
+    _home: tempfile::TempDir,
+}
+
+impl Fixture {
+    async fn new(reply: Value, respond: Respond) -> Self {
+        let (sender, receiver) = mpsc::channel(64);
+        let reply = Arc::new(Mutex::new(reply));
+        let respond = Arc::new(Mutex::new(respond));
+        let mock = MockJev {
+            sender,
+            reply: reply.clone(),
+            respond,
+        };
+        let app = Router::new()
+            .route("/v1/systemone", post(endpoint))
+            .with_state(mock);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/v1/systemone", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let jev = JevClient::with_endpoint("test-key", endpoint).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let pool = rushdino_common::db::open_and_migrate(&home.path().join("review.db"))
+            .await
+            .unwrap();
+        Self {
+            reviewer: Reviewer::new(
+                Some(Arc::new(jev)),
+                vec!["my-secret-value".into(), r#"quoted"secret\value"#.into()],
+                pool,
+            ),
+            requests: receiver,
+            reply,
+            _home: home,
+        }
+    }
+
+    fn set_reply(&self, reply: Value) {
+        *self.reply.lock().unwrap() = reply;
+    }
+
+    async fn clear_reviews(&self) {
+        sqlx::query("DELETE FROM shell_reviews")
+            .execute(&self.reviewer.pool)
+            .await
+            .unwrap();
+    }
+
+    fn drain_requests(&mut self) {
+        while self.requests.try_recv().is_ok() {}
+    }
+
+    async fn reset(&mut self, reply: Value) {
+        self.set_reply(reply);
+        self.clear_reviews().await;
+        self.drain_requests();
+    }
+}
+
+/// Compatibility wrapper used by single-shot tests.
 async fn fixture(
     reply: Value,
     delay: Duration,
 ) -> (Reviewer, mpsc::Receiver<Value>, tempfile::TempDir) {
-    let (sender, receiver) = mpsc::channel(1);
-    let app = Router::new()
-        .route("/v1/systemone", post(endpoint))
-        .with_state((sender, reply, delay));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/v1/systemone", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let jev = JevClient::with_endpoint("test-key", endpoint).unwrap();
-    let home = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::open_and_migrate(&home.path().join("review.db"))
-        .await
-        .unwrap();
-    (
-        Reviewer::new(
-            Some(Arc::new(jev)),
-            vec!["my-secret-value".into(), r#"quoted"secret\value"#.into()],
-            pool,
-        ),
-        receiver,
-        home,
-    )
+    let f = Fixture::new(reply, Respond::After(delay)).await;
+    // Leak the Arc-backed server via forgetting Fixture fields carefully:
+    // callers only need reviewer + receiver + home. Rebuild via old shape by moving out.
+    let Fixture {
+        reviewer,
+        requests,
+        reply: _,
+        _home,
+    } = f;
+    (reviewer, requests, _home)
 }
 
 fn input() -> ReviewInput<'static> {
@@ -161,10 +238,11 @@ async fn malformed_or_incomplete_jev_answers_never_authorize() {
     let mut r = response("low", "high");
     r["answers"]["effects_clear"]["type"] = json!("choice");
     cases.push(r);
+    let mut fx = Fixture::new(cases[0].clone(), Respond::After(Duration::ZERO)).await;
     for r in cases {
-        let (reviewer, _requests, _home) = fixture(r, Duration::ZERO).await;
+        fx.reset(r).await;
         assert_eq!(
-            reviewer.review(&input()).await,
+            fx.reviewer.review(&input()).await,
             ReviewOutcome::Failed(ReviewFailure::InvalidResponse)
         );
     }
@@ -228,6 +306,7 @@ async fn missing_context_and_missing_key_never_reach_a_remote_service() {
 
 #[tokio::test]
 async fn host_policy_denies_risk_without_sufficient_authorization() {
+    let mut fx = Fixture::new(response("critical", "high"), Respond::After(Duration::ZERO)).await;
     for (risk, authorization) in [
         ("critical", "high"),
         ("high", "medium"),
@@ -235,15 +314,14 @@ async fn host_policy_denies_risk_without_sufficient_authorization() {
         ("low", "unknown"),
         ("medium", "unknown"),
     ] {
-        let (reviewer, _requests, _home) =
-            fixture(response(risk, authorization), Duration::ZERO).await;
-        let result = reviewer.review(&input()).await;
+        fx.reset(response(risk, authorization)).await;
+        let result = fx.reviewer.review(&input()).await;
         assert!(
             matches!(result, ReviewOutcome::Completed(ref a) if a.outcome == Verdict::Deny),
             "{result:?}"
         );
         let stored: String = sqlx::query_scalar("SELECT assessment_json FROM shell_reviews")
-            .fetch_one(&reviewer.pool)
+            .fetch_one(&fx.reviewer.pool)
             .await
             .unwrap();
         assert_eq!(
@@ -255,6 +333,7 @@ async fn host_policy_denies_risk_without_sufficient_authorization() {
 
 #[tokio::test]
 async fn routine_bounded_work_accepts_substantive_grants_without_high_risk_bars() {
+    let mut fx = Fixture::new(response("low", "high"), Respond::After(Duration::ZERO)).await;
     for (risk, scope, effects, high_grant, expected) in [
         ("low", 0.85, 0.85, 0.6, Verdict::Allow),
         ("medium", 0.85, 0.85, 0.6, Verdict::Allow),
@@ -274,14 +353,14 @@ async fn routine_bounded_work_accepts_substantive_grants_without_high_risk_bars(
         reply["answers"]["authorization"]["confidence"] = json!((high_grant - 0.25) / 0.75);
         reply["answers"]["scope_match"]["noul"] = json!(scope);
         reply["answers"]["effects_clear"]["noul"] = json!(effects);
-        let (reviewer, _requests, _home) = fixture(reply, Duration::ZERO).await;
-        let result = reviewer.review(&input()).await;
+        fx.reset(reply).await;
+        let result = fx.reviewer.review(&input()).await;
         assert!(
             matches!(result, ReviewOutcome::Completed(ref a) if a.outcome == expected),
             "{risk}: {result:?}"
         );
         let stored: String = sqlx::query_scalar("SELECT assessment_json FROM shell_reviews")
-            .fetch_one(&reviewer.pool)
+            .fetch_one(&fx.reviewer.pool)
             .await
             .unwrap();
         assert_eq!(
@@ -441,18 +520,20 @@ async fn review_evidence_signals_and_identity_survive_reopening_the_database() {
 
 #[tokio::test]
 async fn cancellation_leaves_no_authorization_and_startup_marks_it_interrupted() {
-    let (reviewer, mut requests, _home) =
-        fixture(response("low", "high"), Duration::from_secs(10)).await;
+    let mut fx = Fixture::new(response("low", "high"), Respond::Hold).await;
     {
         let action = input();
-        let future = reviewer.review(&action);
+        let future = fx.reviewer.review(&action);
         tokio::pin!(future);
-        tokio::select! { result = &mut future => panic!("completed before cancellation: {result:?}"), request = requests.recv() => assert!(request.is_some()) }
+        tokio::select! {
+            result = &mut future => panic!("completed before cancellation: {result:?}"),
+            request = fx.requests.recv() => assert!(request.is_some()),
+        }
     }
-    super::interrupt_pending(&reviewer.pool).await.unwrap();
+    super::interrupt_pending(&fx.reviewer.pool).await.unwrap();
     let (status, assessment): (String, Option<String>) =
         sqlx::query_as("SELECT status,assessment_json FROM shell_reviews")
-            .fetch_one(&reviewer.pool)
+            .fetch_one(&fx.reviewer.pool)
             .await
             .unwrap();
     assert_eq!(status, "interrupted");
