@@ -32,11 +32,11 @@ pub fn normalize_responses_tool_call_id(id: &str, allowed: bool) -> String {
     let call_id = parts.next().unwrap_or("");
     let item_id = parts.next().unwrap_or("");
 
-    // Sanitise: only alphanumeric, dash, underscore
+    // Sanitise: only ASCII alphanumeric, dash, underscore
     let sanitize = |s: &str| -> String {
         s.chars()
             .map(|c| {
-                if c.is_alphanumeric() || c == '-' || c == '_' {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
                     c
                 } else {
                     '_'
@@ -45,7 +45,7 @@ pub fn normalize_responses_tool_call_id(id: &str, allowed: bool) -> String {
             .collect()
     };
 
-    let mut sanitized_call = sanitize(call_id);
+    let sanitized_call = sanitize(call_id);
     let item_sanitized = sanitize(item_id);
 
     // Responses API requires item_id to start with "fc_"
@@ -55,17 +55,26 @@ pub fn normalize_responses_tool_call_id(id: &str, allowed: bool) -> String {
         item_sanitized
     };
 
-    // Truncate to 64 chars and strip trailing underscores
-    if sanitized_call.len() > 64 {
-        sanitized_call.truncate(64);
-    }
+    // Keep IDs within the Responses API's 64-character limit without making
+    // long IDs that share a prefix collide after truncation.
     if sanitized_item.len() > 64 {
-        sanitized_item.truncate(64);
+        let item_hash = rushdino_common::digest::sha256_hex(item_id.as_bytes());
+        let prefix = sanitized_item[..47].trim_end_matches('_');
+        sanitized_item = format!("{prefix}_{}", &item_hash[..16]);
     }
-    let sanitized_call = sanitized_call.trim_end_matches('_').to_owned();
     let sanitized_item = sanitized_item.trim_end_matches('_').to_owned();
 
-    format!("{}|{}", sanitized_call, sanitized_item)
+    // The Responses API correlates function_call_output entries by call_id.
+    // Keep that ID unique when a provider repeats its call_id across output
+    // items, while retaining item_id separately for continued Responses input.
+    let composite_hash = rushdino_common::digest::sha256_hex(id.as_bytes());
+    let mut call_prefix = sanitized_call.trim_end_matches('_').to_owned();
+    if call_prefix.is_empty() {
+        call_prefix = "call".to_owned();
+    }
+    call_prefix.truncate(call_prefix.len().min(39));
+    let unique_call = format!("{call_prefix}_{}", &composite_hash[..24]);
+    format!("{}|{}", unique_call, sanitized_item)
 }
 
 // ---------------------------------------------------------------------------
@@ -171,8 +180,9 @@ pub fn convert_responses_messages(
             }
 
             Role::Tool => {
-                // id is a plain String — split on pipe to extract call_id
-                let call_id = msg.id.split('|').next().unwrap_or(&msg.id);
+                // Use the same canonical call_id as its assistant function_call.
+                let normalized = normalize_responses_tool_call_id(&msg.id, allowed);
+                let call_id = normalized.split('|').next().unwrap_or(&normalized);
 
                 result.push(json!({
                     "type": "function_call_output",
@@ -568,3 +578,7 @@ mod tests {
 #[cfg(test)]
 #[path = "responses_timing_tests.rs"]
 mod timing_tests;
+
+#[cfg(test)]
+#[path = "responses_shared_tests.rs"]
+mod id_tests;
