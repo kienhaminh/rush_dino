@@ -243,12 +243,16 @@ async fn a_dangerous_command_asks_in_mains_chat_and_obeys_the_answer() {
     let results = scout_results(&h);
     assert!(ran(&results, "safe-one"), "{results:?}");
     assert!(!ran(&results, "chained-ok"), "{results:?}");
-    assert!(
-        failed_with(&results, "The user did not allow this command."),
-        "{results:?}"
+    assert_eq!(
+        results
+            .iter()
+            .filter(|result| result.starts_with("[tool_error"))
+            .count(),
+        4,
+        "every denied risky command must fail: {results:?}"
     );
     assert!(
-        failed_with(&results, "It did not run. Tell the user they declined it"),
+        failed_with(&results, "The user did not allow this command."),
         "{results:?}"
     );
     assert!(failed_with(&results, "use mv instead"), "{results:?}");

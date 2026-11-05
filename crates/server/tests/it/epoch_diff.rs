@@ -52,7 +52,8 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
 }
 
 async fn start(home: &Path) -> Signed {
-    let mock = serve(Router::new().route("/v1/chat/completions", post(mock_completions))).await;
+    let mock =
+        serve(Router::new().merge(support::responses_mock::routes(post(mock_completions)))).await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
     config.capabilities.disabled_tools = vec!["skill_search".into(), "skill_load".into()];

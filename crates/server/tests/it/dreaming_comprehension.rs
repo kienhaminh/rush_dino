@@ -288,7 +288,7 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
     assert_eq!(kept.len(), 2, "{kept:#?}");
     for (case, applies) in kept.iter().zip([true, false]) {
         assert_eq!(case["applies"], applies, "{case}");
-        assert_eq!(case["model"], "recorded", "{case}");
+        assert_eq!(case["model"], "gpt-6.1-terra", "{case}");
         assert_eq!(case["changeId"], proposal["id"], "{case}");
     }
     assert_eq!(kept[1]["episode"], NEAR_MISS);

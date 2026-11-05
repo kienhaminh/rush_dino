@@ -143,8 +143,9 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 
 ## Agent runs
 
+- **Delegations within one recoverable turn run in call order** (ADR 0088). Concurrent sibling effects need a consistent checkpoint across branches and detached shells before their approvals can survive restart without replay.
+
 - **Some former tool actions have an HTTP route but no CLI command** (ADR 0045): Workflow nodes, attempts, events (`/api/workflows/:id/nodes`, `.../nodes/:node_id/attempts`, `.../events`), start, revise and delete; cron update; Task update; agent resume.
-- **A reasoning command task's agent cannot act** (ADR 0045): it acted only through the removed `command` tool, and `bash` and the file tools refuse a command task; its admission and the operator's catalog routes still work.
 - **Project coordinators cannot ask the operator a question**: `request_user_input` is Main's alone under the basic harness.
 - **Background sessions are read-only by instruction, not by tool** (ADR 0013): every kind holds `bash` and `read`, so only the danger detector and the fence stand before a file write; only their `rushdino` calls are held to reads (ADR 0064).
 - **A background session reads every agent `GET`** (ADR 0013): Tasks, Workflows, cron jobs, Projects, agents and the processes it may see, beyond what its kind of UI action needs; a per-kind list of reading routes would narrow it.
@@ -368,5 +369,3 @@ Decisions in `docs/adr/` that the code does not yet follow.
 - **Native Windows service installation and execution parity.** Native x64 CLI/server, filesystem adapter, installer and user-login Scheduled Task are implemented. Windows CI has verified filesystem/ACL contracts and foreground start/stop/restart. Scheduled Task lifecycle and installer replacement under a running executable still need Windows-host validation. Confined process/script execution, Seatbelt-dependent providers, whole-disk scanning, cache cleanup and automatic native updates remain unavailable. WSL2 retains Linux execution limitations.
 
 - Approval recovery can retain multiple request roots after repeated restarts. Trace reads use an unambiguous terminal runtime record to stop stale root status/timers; raw historical attempts remain separate.
-
-- Command-task admission still names the removed `command` tool. Its agent-invocation integration cases need migration to the current CLI surface; direct CLI/HTTP coverage does not resolve that agent path, and the broad integration suite is not green.

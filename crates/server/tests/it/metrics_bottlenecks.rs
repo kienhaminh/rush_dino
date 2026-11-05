@@ -109,7 +109,7 @@ async fn start(home: &Path) -> Signed {
     let pages = serve_pages().await;
     let mock = serve(
         Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
+            .merge(support::responses_mock::routes(post(mock_completions)))
             .with_state(pages),
     )
     .await;

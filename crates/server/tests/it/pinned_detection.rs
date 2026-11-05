@@ -31,17 +31,17 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::Semaphore;
 
-use axum::{extract::State, routing::post, Json, Router};
+use axum::{Json, Router, extract::State, routing::post};
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::support::{
-    server::{open_db, start_server_with_env, wait_until, write_artifact, ServerProcess},
+    server::{ServerProcess, open_db, start_server_with_env, wait_until, write_artifact},
     signed::{OwnedServer, Signed},
-    tool_llm::{serve_llm, Llm},
+    tool_llm::{Llm, serve_llm},
 };
 
 const SECRET: &str = "pinned-detection-secret";
@@ -133,9 +133,9 @@ async fn start(home: &std::path::Path) -> Env {
     config.profiles = vec![ProviderProfile {
         id: "recorded".to_owned(),
         name: "recorded".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some(llm_server.base.clone()),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{}/v1", llm_server.base)),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "recorded".to_owned(),
@@ -153,13 +153,21 @@ async fn start(home: &std::path::Path) -> Env {
     config
         .save_to_path(&home.join("config.toml"))
         .expect("save config");
-    CredentialsConfig {
+    let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
         typesafe_api_key: Some(JEV_KEY.to_owned()),
         ..Default::default()
-    }
-    .save_to_path(&home.join("credentials.toml"))
-    .expect("save credentials");
+    };
+    credentials.profiles.insert(
+        "recorded".to_owned(),
+        ProfileSecrets {
+            api_key: Some("recorded-test-key".to_owned()),
+            ..Default::default()
+        },
+    );
+    credentials
+        .save_to_path(&home.join("credentials.toml"))
+        .expect("save credentials");
     let endpoint = format!("{}/jev", jev_server.base);
     let server =
         start_server_with_env(home, port, SECRET, &[("TYPESAFE_ENDPOINT", &endpoint)]).await;

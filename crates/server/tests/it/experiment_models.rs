@@ -1,5 +1,5 @@
 //! Experiments and the models they compare over the HTTP API, with an offline Ollama profile:
-//! - a model with no profile or name resolves to Main chat's pick, and listed twice is kept once;
+//! - an omitted model resolves to Main's default and repeated models are kept once;
 //! - an Experiment without models, an unknown profile or an unlisted catalog model is refused
 //!   with stable codes;
 //! - the model list can be replaced until the Experiment is archived;
@@ -16,15 +16,22 @@ use crate::support;
 use std::path::Path;
 
 use axum::{
-    body::{to_bytes, Body},
+    Json, Router,
+    body::{Body, to_bytes},
     http::{Method, Request, StatusCode},
+    routing::post,
 };
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tower::util::ServiceExt;
+
+async fn main_reply(Json(body): Json<Value>) -> String {
+    let chunk = json!({"choices": [{"index": 0, "delta": {"content": format!("main:{}", body["model"])}, "finish_reason": "stop"}]});
+    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+}
 
 async fn send(app: &axum::Router, method: Method, uri: &str, body: Value) -> (StatusCode, Value) {
     let response = app
@@ -55,7 +62,18 @@ async fn experiments_list_distinct_resolved_models_until_archived() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("default config");
+    let main_upstream = crate::support::signed::serve(
+        Router::new().merge(crate::support::responses_mock::routes(post(main_reply))),
+    )
+    .await;
     config.profiles = vec![
+        ProviderProfile {
+            id: "main-openai".to_owned(),
+            name: "Main OpenAI".to_owned(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: Some(format!("{main_upstream}/v1")),
+        },
         ProviderProfile {
             id: "offline-ollama".to_owned(),
             name: "Offline Ollama".to_owned(),
@@ -73,10 +91,18 @@ async fn experiments_list_distinct_resolved_models_until_archived() {
         },
     ];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
-        profile_id: "offline-ollama".to_owned(),
-        model: "llama3.2".to_owned(),
+        profile_id: "main-openai".to_owned(),
+        model: "gpt-6.1-terra".to_owned(),
     });
-    let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "main-openai".to_owned(),
+        ProfileSecrets {
+            api_key: Some("main-openai-test-key".to_owned()),
+            ..Default::default()
+        },
+    );
+    let app = support::build_test_app(home.path(), config, credentials).await;
     let mut artifact = serde_json::Map::new();
 
     let (status, experiment) = send(
@@ -84,10 +110,11 @@ async fn experiments_list_distinct_resolved_models_until_archived() {
         Method::POST,
         "/api/experiments",
         json!({
-            "name": "Two models",
+            "name": "Three models",
             "description": "Which model handles the release notes?",
             "models": [
                 {},
+                {"profileId": "offline-ollama", "model": "llama3.2"},
                 {"profileId": "offline-ollama", "model": "qwen3"},
                 {"profileId": "offline-ollama", "model": "llama3.2"},
             ],
@@ -98,6 +125,7 @@ async fn experiments_list_distinct_resolved_models_until_archived() {
     assert_eq!(
         experiment["models"],
         json!([
+            {"profileId": "main-openai", "model": "gpt-6.1-terra"},
             {"profileId": "offline-ollama", "model": "llama3.2"},
             {"profileId": "offline-ollama", "model": "qwen3"},
         ])

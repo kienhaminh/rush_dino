@@ -34,12 +34,12 @@ use std::{
     time::Duration,
 };
 
-use axum::{extract::State, http::header, routing::get, routing::post, Json, Router};
+use axum::{Json, Router, extract::State, http::header, routing::get, routing::post};
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::Row;
 
 const PAGE_HTML: &str =
@@ -205,7 +205,9 @@ async fn serve_pages(big_chars: usize) -> String {
 async fn start(home: &Path, mock: Mock, configure: impl FnOnce(&mut AppConfig)) -> String {
     let mock_base = serve(
         Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
+            .merge(crate::support::responses_mock::routes(post(
+                mock_completions,
+            )))
             .with_state(mock),
     )
     .await;
@@ -216,16 +218,24 @@ async fn start(home: &Path, mock: Mock, configure: impl FnOnce(&mut AppConfig)) 
     config.profiles = vec![ProviderProfile {
         id: "analytics-mock".to_owned(),
         name: "analytics-mock".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some(mock_base),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{mock_base}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "analytics-mock".to_owned(),
-        model: "gpt-5.4".to_owned(),
+        model: "gpt-6.1-terra".to_owned(),
     });
     configure(&mut config);
-    let app = support::build_test_app(home, config, CredentialsConfig::default()).await;
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "analytics-mock".to_owned(),
+        ProfileSecrets {
+            api_key: Some("test-key".to_owned()),
+            ..Default::default()
+        },
+    );
+    let app = support::build_test_app(home, config, credentials).await;
     serve(app).await
 }
 
@@ -486,13 +496,13 @@ async fn prompt_breakdown_sums_to_reported_tokens_and_tracks_changes() {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().expect("tool name"))
             .collect();
-        let mut recorded: Vec<&str> = span.attributes["promptBreakdown"]["toolDefinitions"]
-            ["loaded"]
-            .as_array()
-            .expect("complete sent-tool inventory")
-            .iter()
-            .map(|tool| tool["name"].as_str().expect("recorded tool name"))
-            .collect();
+        let mut recorded: Vec<&str> =
+            span.attributes["promptBreakdown"]["toolDefinitions"]["loaded"]
+                .as_array()
+                .expect("complete sent-tool inventory")
+                .iter()
+                .map(|tool| tool["name"].as_str().expect("recorded tool name"))
+                .collect();
         sent.sort_unstable();
         recorded.sort_unstable();
         assert_eq!(

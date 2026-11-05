@@ -16,6 +16,8 @@
 //! - an item retired for failing the regression suite returns untested when its Issue recurs.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_measurement.json`.
+use std::path::Path;
+
 use serde_json::{json, Value};
 
 use crate::support::{
@@ -27,6 +29,23 @@ use crate::support::{
 const ENGLISH: &str = "When writing summaries, write them in English.";
 const TITLE: &str = "When writing summaries, start them with a title.";
 const NEAR_MISS: &str = "Translate the note into French";
+const RUNTIME_MODEL: &str = "gpt-6.1-terra";
+const PREVIOUS_RUNTIME_MODEL: &str = "recorded";
+
+/// Makes persisted regression cases look like measurements from the prior runtime model.
+async fn mark_regressions_from_previous_model(home: &Path, record_id: &str) {
+    let pool = rushdino_common::db::init_pool(&home.join("data.db"))
+        .await
+        .expect("open test database");
+    let updated = sqlx::query("UPDATE dream_regression_cases SET model=? WHERE record_id=?")
+        .bind(PREVIOUS_RUNTIME_MODEL)
+        .bind(record_id)
+        .execute(&pool)
+        .await
+        .expect("mark historical regression cases");
+    assert!(updated.rows_affected() > 0, "regression cases were seeded");
+    pool.close().await;
+}
 
 /// Jev selects follow-ups starting with "Actually", passes every meaning check and judges
 /// Guidance use with `judge(item, request)`: (opportunity, complied).
@@ -558,7 +577,7 @@ async fn one_new_item_per_issue_enters_an_epoch() {
 }
 
 #[tokio::test]
-async fn changing_the_runtime_model_reruns_the_regression_suite() {
+async fn historical_regressions_rerun_under_the_fixed_runtime_model() {
     let home = tempfile::tempdir().expect("temp home");
     let mut env = DreamEnv::start(home.path(), |_| {}).await;
     evaluate(&env, |_, _| (false, false));
@@ -573,20 +592,12 @@ async fn changing_the_runtime_model_reruns_the_regression_suite() {
             .await,
     );
     assert!(
-        !tested.is_empty() && tested.iter().all(|case| case["model"] == "recorded"),
+        !tested.is_empty() && tested.iter().all(|case| case["model"] == RUNTIME_MODEL),
         "{tested:#?}"
     );
-
-    let path = home.path().join("config.toml");
-    let mut config = rushdino_common::AppConfig::load_from_path(&path).expect("config");
-    let profile_id = config.profiles[0].id.clone();
-    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
-        profile_id,
-        model: "recorded-next".to_owned(),
-    });
-    config.save_to_path(&path).expect("save config");
+    mark_regressions_from_previous_model(home.path(), &id).await;
     env.restart(home.path()).await;
-    // Nothing new was said: the model change alone starts the dream's work.
+    // The next binary's fixed Main model makes prior-model measurements stale.
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
 
@@ -597,7 +608,7 @@ async fn changing_the_runtime_model_reruns_the_regression_suite() {
     );
     let next: Vec<&Value> = rerun
         .iter()
-        .filter(|case| case["model"] == "recorded-next")
+        .filter(|case| case["model"] == RUNTIME_MODEL)
         .collect();
     assert_eq!(next.len(), tested.len(), "every case reruns: {rerun:#?}");
     assert!(next.iter().all(|case| case["passed"] == true), "{rerun:#?}");
@@ -618,10 +629,15 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
     let home = tempfile::tempdir().expect("temp home");
     let mut env = DreamEnv::start(home.path(), |_| {}).await;
     evaluate(&env, |_, _| (false, false));
-    // The next runtime model misreads the English wording; the rephrase reads correctly.
+    // An updated runtime can misread an older Guidance item; its rephrase reads correctly.
+    env.respond_with(summaries(OWN_ISSUES));
+    two_items_in_a_new_epoch(&env).await;
+    let records = env.records().await;
+    let english_id = record(&records, ENGLISH)["id"].as_str().unwrap().to_owned();
+    mark_regressions_from_previous_model(home.path(), &english_id).await;
     let base = summaries(OWN_ISSUES);
     env.respond_with(move |body| {
-        let misread = body["model"] == "recorded-next"
+        let misread = body["model"] == RUNTIME_MODEL
             && is_stage(body, "comprehend")
             && text_of(&body["messages"][1]).contains(&format!("reads: \"{ENGLISH}\""));
         if misread {
@@ -632,18 +648,20 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
         }
         base(body)
     });
-    two_items_in_a_new_epoch(&env).await;
-    let path = home.path().join("config.toml");
-    let mut config = rushdino_common::AppConfig::load_from_path(&path).expect("config");
-    let profile_id = config.profiles[0].id.clone();
-    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
-        profile_id,
-        model: "recorded-next".to_owned(),
-    });
-    config.save_to_path(&path).expect("save config");
     env.restart(home.path()).await;
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let rerun = env
+        .api()
+        .get(&format!("/api/dreams/records/{english_id}/cases"))
+        .await;
+    let rerun_cases = rerun["cases"].as_array().expect("rerun cases");
+    assert!(
+        rerun_cases
+            .iter()
+            .any(|case| { case["model"] == RUNTIME_MODEL && case["passed"] == false }),
+        "the failed case is saved under the current model: {rerun:#}"
+    );
     let records = env.records().await;
     let english = record(&records, ENGLISH).clone();
     let journal = env.journal().await;

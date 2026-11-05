@@ -9,9 +9,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use axum::{extract::State, routing::post, Json, Router};
-use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
-use serde_json::{json, Value};
+use axum::{Json, Router, extract::State, routing::post};
+use rushdino_common::{
+    AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+};
+use serde_json::{Value, json};
 
 type Captured = Arc<Mutex<Vec<Value>>>;
 
@@ -86,16 +89,33 @@ async fn run(home: &Path) -> Value {
     let captured: Captured = Arc::default();
     let mock = serve(
         Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
+            .merge(support::responses_mock::routes(post(mock_completions)))
             .with_state(captured.clone()),
     )
     .await;
-    let app = support::create_test_app(
-        home,
-        vec![profile("model-a", &mock), profile("model-b", &mock)],
-        "model-a",
-    )
-    .await;
+    rushdino_common::init::ensure_rushdino_dir_at(home).expect("create test home");
+    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
+    config.profiles = vec![
+        ProviderProfile {
+            id: "main-openai".into(),
+            name: "Main OpenAI".into(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: Some(format!("{mock}/v1")),
+        },
+        profile("model-a", &mock),
+        profile("model-b", &mock),
+    ];
+    config.chat_model_choice = Some(support::chat_on("main-openai", "gpt-6.1-terra"));
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "main-openai".into(),
+        ProfileSecrets {
+            api_key: Some("main-openai-test-key".into()),
+            ..Default::default()
+        },
+    );
+    let app = support::build_test_app(home, config, credentials).await;
     let base = serve(app).await;
     let client = reqwest::Client::new();
 

@@ -9,33 +9,12 @@
 //! - a request to a Project that does not exist is a server error instead
 //!   of not found.
 use reqwest::{Method, StatusCode};
-use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider};
 use serde_json::json;
 
 use crate::support::{server::write_artifact, tool_llm::ToolHarness};
 
 async fn start(home: &std::path::Path) -> ToolHarness {
-    ToolHarness::start_with_credentials(
-        home,
-        |config| {
-            config.profiles[0].provider_kind = Provider::OpenAI;
-            config.profiles[0].auth_method = AuthMethod::ApiKey;
-            config.profiles[0].base_url = config.profiles[0]
-                .base_url
-                .as_ref()
-                .map(|url| format!("{url}/v1"));
-        },
-        |credentials| {
-            credentials.profiles.insert(
-                "recorded".into(),
-                ProfileSecrets {
-                    api_key: Some("recorded-test-key".into()),
-                    ..Default::default()
-                },
-            );
-        },
-    )
-    .await
+    ToolHarness::start(home, |_| {}).await
 }
 
 /// Sends `message` from Main to the Project and returns its run id.

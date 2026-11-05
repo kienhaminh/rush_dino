@@ -302,7 +302,9 @@ async fn settled_turn_trace(client: &reqwest::Client, base: &str) -> Value {
                     let open = children_of(&tree["root"])
                         .iter()
                         .any(|child| child["span"]["status"] == "running");
-                    if !open {
+                    // Runtime completion can project a terminal root before the
+                    // queued trace finish writes its final output and attributes.
+                    if !open && tree["root"]["span"]["outputExcerpt"].is_string() {
                         return tree;
                     }
                 }

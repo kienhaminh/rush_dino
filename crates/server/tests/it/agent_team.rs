@@ -1,15 +1,16 @@
 use std::{path::Path, sync::Arc};
 
 use axum::{
-    body::{to_bytes, Body},
+    body::{Body, to_bytes},
     http::{Method, Request, StatusCode},
 };
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
-    db, init, AppConfig, CredentialsConfig,
+    AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    db, init,
 };
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tower::util::ServiceExt;
 
 async fn create_test_app(home: &Path) -> axum::Router {
@@ -33,18 +34,34 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
     let credentials_path = home.join("credentials.toml");
 
     let mut config = AppConfig::load_from_path(&config_path).expect("load default config");
+    let mock = crate::support::signed::serve(
+        axum::Router::new().merge(crate::support::responses_mock::routes(
+            axum::routing::post(|axum::Json(_body): axum::Json<Value>| async {
+                let chunk = json!({"choices":[{"index":0,"delta":{"content":"Done."},"finish_reason":"stop"}]});
+                format!("data: {chunk}\n\ndata: [DONE]\n\n")
+            }),
+        )),
+    ).await;
     let profile = ProviderProfile {
         id: "offline-ollama".to_owned(),
-        name: "Offline Ollama".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some("http://127.0.0.1:11434".to_owned()),
+        name: "OpenAI test mock".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{mock}/v1")),
     };
     config.profiles = vec![profile];
-    config.chat_model_choice = Some(crate::support::chat_on("offline-ollama", "llama3.2"));
+    config.chat_model_choice = Some(crate::support::chat_on("offline-ollama", "gpt-6.1-terra"));
     config.save_to_path(&config_path).expect("save config");
 
-    CredentialsConfig::default()
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "offline-ollama".to_owned(),
+        ProfileSecrets {
+            api_key: Some("test-key".to_owned()),
+            ..Default::default()
+        },
+    );
+    credentials
         .save_to_path(&credentials_path)
         .expect("save credentials");
 
@@ -59,7 +76,7 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
 
     let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),
-        Arc::new(CredentialsConfig::default()),
+        Arc::new(credentials),
         config_path,
         credentials_path,
         pool,
@@ -242,9 +259,11 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
     assert_eq!(status, StatusCode::OK);
     assert_eq!(created["modelTier"], "deep");
     assert_eq!(created["modelSource"], "tier");
-    assert!(created["resolvedModel"]
-        .as_str()
-        .is_some_and(|m| !m.is_empty()));
+    assert!(
+        created["resolvedModel"]
+            .as_str()
+            .is_some_and(|m| !m.is_empty())
+    );
 
     let (_, kept) = post(json!({"name": "thinker", "description": "Reasons harder"})).await;
     assert_eq!(
@@ -603,9 +622,11 @@ async fn assign_records_chosen_agent_identity() {
     assert_eq!(assigned["to"], "data-analyst");
     assert_eq!(assigned["from"], "operator");
     assert_eq!(assigned["message"], "Count rows in ./sales.csv");
-    assert!(assigned["assignmentId"]
-        .as_str()
-        .is_some_and(|id| !id.is_empty()));
+    assert!(
+        assigned["assignmentId"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+    );
     assert_eq!(assigned["conversationId"], "data-analyst");
 
     let items = inbox(&home, "data-analyst").await;
@@ -759,6 +780,7 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     let (status, body) = send(TOKEN, full_access.secret().to_owned()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("cli-receiver"), "{body}");
+    // The process-wide Standard policy is authoritative; a caller token cannot override it.
     for (method, path) in [
         (Method::POST, "/api/processes"),
         (Method::POST, "/api/chat"),
@@ -872,7 +894,7 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
         (
             "cli-sender".into(),
             "cli-receiver@desktop".into(),
-            "full_access".into()
+            "standard".into()
         )
     );
     assert_eq!(

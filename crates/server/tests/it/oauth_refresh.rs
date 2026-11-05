@@ -14,16 +14,16 @@
 //! Writes `oauth_refresh.json` to `$CARGO_TARGET_TMPDIR`.
 use std::sync::{Arc, Mutex};
 
-use axum::{body::Bytes, extract::State, http::StatusCode, routing::post, Json, Router};
+use axum::{Json, Router, body::Bytes, extract::State, http::StatusCode, routing::post};
 use reqwest::Method;
 use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::support::{
-    server::{start_server_with_env, write_artifact, ServerProcess},
+    server::{ServerProcess, start_server_with_env, write_artifact},
     signed::OwnedServer,
 };
 
@@ -59,6 +59,11 @@ async fn token(State(seen): State<Seen>, body: Bytes) -> (StatusCode, Json<Value
     )
 }
 
+async fn main_reply(Json(body): Json<Value>) -> String {
+    let chunk = json!({"choices": [{"index": 0, "delta": {"content": format!("main:{}", body["model"])}, "finish_reason": "stop"}]});
+    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+}
+
 fn oauth_profile(id: &str, kind: Provider) -> ProviderProfile {
     ProviderProfile {
         id: id.into(),
@@ -82,15 +87,8 @@ async fn start(
     home: &std::path::Path,
     profiles: Vec<(ProviderProfile, ProfileSecrets)>,
     token_base: &str,
+    main_base: &str,
 ) -> ServerProcess {
-    // Main chat runs the first profile's model.
-    let picked = profiles.first().map(|(profile, _)| {
-        let model = match profile.provider_kind {
-            Provider::Anthropic => "claude-sonnet-5",
-            _ => "gpt-5.3-codex",
-        };
-        crate::support::chat_on(&profile.id, model)
-    });
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -101,11 +99,25 @@ async fn start(
     config.host = "127.0.0.1".into();
     config.port = port;
     config.knowledge_graph.enabled = false;
-    config.chat_model_choice = picked;
+    config.profiles.push(ProviderProfile {
+        id: "main-openai".into(),
+        name: "Main OpenAI".into(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{main_base}/v1")),
+    });
+    config.chat_model_choice = Some(crate::support::chat_on("main-openai", "gpt-6.1-terra"));
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.into()),
         ..Default::default()
     };
+    credentials.profiles.insert(
+        "main-openai".into(),
+        ProfileSecrets {
+            api_key: Some("main-openai-test-key".into()),
+            ..Default::default()
+        },
+    );
     for (profile, secrets) in profiles {
         credentials.profiles.insert(profile.id.clone(), secrets);
         config.profiles.push(profile);
@@ -148,6 +160,10 @@ async fn refused_refresh_asks_to_sign_in_again_and_a_good_one_is_stored() {
             .with_state(seen.clone()),
     )
     .await;
+    let main = OwnedServer::start(
+        Router::new().merge(crate::support::responses_mock::routes(post(main_reply))),
+    )
+    .await;
 
     let revoked_home = tempfile::tempdir().unwrap();
     let revoked = start(
@@ -163,12 +179,12 @@ async fn refused_refresh_asks_to_sign_in_again_and_a_good_one_is_stored() {
             ),
         ],
         &tokens.base,
+        &main.base,
     )
     .await;
     let health = revoked.api.get("/healthz").await;
-    assert_eq!(health["chat_ready"], false, "{health}");
-    let unavailable = health["runtime_unavailable_error"].as_str().unwrap_or("");
-    assert!(unavailable.contains("Sign in again"), "{health}");
+    assert_eq!(health["chat_ready"], true, "{health}");
+    assert_eq!(health["provider"], "openai", "{health}");
     let mut refusals = Vec::new();
     for (profile, model) in [
         ("openai-oauth", "gpt-5.3-codex"),
@@ -214,6 +230,7 @@ async fn refused_refresh_asks_to_sign_in_again_and_a_good_one_is_stored() {
             expired("good-anthropic"),
         )],
         &tokens.base,
+        &main.base,
     )
     .await;
     let good_health = good.api.get("/healthz").await;

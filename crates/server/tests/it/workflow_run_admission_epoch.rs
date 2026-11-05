@@ -12,11 +12,13 @@ use crate::support::{
     signed::{OwnedServer, Signed},
 };
 
+use axum::{Json, Router, routing::post};
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
-    init, AppConfig, CredentialsConfig,
+    AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    init,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const SECRET: &str = "workflow-admission-epoch-secret";
 const CRITERION: &str = "The output is written";
@@ -147,26 +149,40 @@ async fn workflow_runs_bind_their_epoch_at_admission() {
     init::ensure_rushdino_dir_at(home.path()).expect("create home");
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("load config");
-    // The Epoch is captured from the agent engine, which needs a provider profile;
-    // script nodes never call it.
+    // The Epoch is captured from Main's initialized agent engine; script nodes never call it.
+    async fn main_reply(Json(body): Json<Value>) -> String {
+        let chunk = json!({"choices": [{"index": 0, "delta": {"content": format!("mock:{}", body["model"])}, "finish_reason": "stop"}]});
+        format!("data: {chunk}\n\ndata: [DONE]\n\n")
+    }
+    let upstream = crate::support::signed::serve(
+        Router::new().merge(crate::support::responses_mock::routes(post(main_reply))),
+    )
+    .await;
     config.profiles = vec![ProviderProfile {
-        id: "unused".to_owned(),
-        name: "unused".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some("http://127.0.0.1:9".to_owned()),
+        id: "main-openai".to_owned(),
+        name: "Main OpenAI".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{upstream}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
-        profile_id: "unused".to_owned(),
-        model: "unused".to_owned(),
+        profile_id: "main-openai".to_owned(),
+        model: "gpt-6.1-terra".to_owned(),
     });
     config.commands.process.enabled = true;
     let supervisor = crate::support::supervisor_helper();
     config.commands.process.supervisor_path = Some(supervisor);
-    let credentials = CredentialsConfig {
+    let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
         ..Default::default()
     };
+    credentials.profiles.insert(
+        "main-openai".into(),
+        ProfileSecrets {
+            api_key: Some("main-openai-test-key".into()),
+            ..Default::default()
+        },
+    );
     let (app, state) =
         crate::support::build_test_app_with_state(home.path(), config, credentials).await;
     let mut server = OwnedServer::start(app).await;

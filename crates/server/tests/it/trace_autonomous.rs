@@ -612,7 +612,10 @@ async fn cron_started_workflow_run_is_found_by_its_cron_job() {
                 format!("{base}/api/traces?cronJobId={cron_id}&limit=10"),
             )
             .await;
-            if list["total"].as_i64().unwrap_or(0) >= 2 {
+            if list["items"]
+                .as_array()
+                .is_some_and(|items| items.len() >= 2)
+            {
                 return list;
             }
             tokio::time::sleep(Duration::from_millis(200)).await;

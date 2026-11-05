@@ -4,21 +4,21 @@ use std::{
 };
 
 use axum::{
-    body::{to_bytes, Body},
+    Json, Router,
+    body::{Body, to_bytes},
     extract::State,
     http::{Method, Request, StatusCode},
     routing::post,
-    Json, Router,
 };
 use rushdino_agent::memory::MemoryManager;
 use rushdino_common::{
-    config::{AuthMethod, KnowledgeGraphConfig, Provider, ProviderProfile},
-    jev::JevClient,
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, KnowledgeGraphConfig, ProfileSecrets, Provider, ProviderProfile},
+    jev::JevClient,
 };
 use rushdino_knowledge_graph::KnowledgeGraphService;
-use rushdino_providers::{types::ProviderConfig, ProviderService};
-use serde_json::{json, Value};
+use rushdino_providers::{ProviderService, types::ProviderConfig};
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tower::util::ServiceExt;
 
@@ -297,7 +297,9 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
     );
     let captured: CapturedRequests = Arc::default();
     let provider_app = Router::new()
-        .route("/v1/chat/completions", post(mock_completions))
+        .merge(crate::support::responses_mock::routes(post(
+            mock_completions,
+        )))
         .with_state(captured.clone());
     let provider_server = tokio::spawn(async move {
         axum::serve(provider_listener, provider_app)
@@ -312,25 +314,32 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
     )
     .expect("memory file");
     let profile = ProviderProfile {
-        id: "offline-ollama".to_owned(),
-        name: "Offline Ollama".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some(provider_url),
+        id: "memory-mock".to_owned(),
+        name: "OpenAI test mock".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{provider_url}/v1")),
     };
     let config = AppConfig {
         profiles: vec![profile],
-        chat_model_choice: Some(support::chat_on("offline-ollama", "llama3.2")),
+        chat_model_choice: Some(support::chat_on("memory-mock", "gpt-6.1-terra")),
         agent: rushdino_common::config::AgentSection {
             jev: true,
             ..Default::default()
         },
         ..AppConfig::default()
     };
-    let credentials = CredentialsConfig {
+    let mut credentials = CredentialsConfig {
         typesafe_api_key: Some("jev-test-key".to_owned()),
         ..CredentialsConfig::default()
     };
+    credentials.profiles.insert(
+        "memory-mock".to_owned(),
+        ProfileSecrets {
+            api_key: Some("test-key".to_owned()),
+            ..Default::default()
+        },
+    );
     let previous_endpoint = std::env::var_os("TYPESAFE_ENDPOINT");
     std::env::set_var("TYPESAFE_ENDPOINT", &jev_endpoint);
     let app = support::build_test_app(home.path(), config, credentials).await;

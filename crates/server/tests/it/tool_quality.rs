@@ -11,10 +11,10 @@ use std::{
     time::Duration,
 };
 
-use axum::{extract::State, http::header, response::IntoResponse, routing::post, Json, Router};
+use axum::{Json, Router, extract::State, http::header, response::IntoResponse, routing::post};
 use futures::{SinkExt, StreamExt};
-use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
-use serde_json::{json, Value};
+use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
+use serde_json::{Value, json};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 type Captured = Arc<Mutex<Vec<Value>>>;
@@ -47,9 +47,9 @@ fn profile(base_url: &str) -> ProviderProfile {
     ProviderProfile {
         id: "tool-quality-mock".to_owned(),
         name: "tool-quality-mock".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some(base_url.to_owned()),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{base_url}/v1")),
     }
 }
 
@@ -105,13 +105,27 @@ async fn tool_quality_metrics_cover_nonstream_and_websocket_calls_once() {
     let captured: Captured = Arc::default();
     let provider = serve(
         Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
+            .merge(crate::support::responses_mock::routes(post(
+                mock_completions,
+            )))
             .with_state(captured.clone()),
     )
     .await;
     let home = tempfile::tempdir().expect("temp home");
-    let app =
-        support::create_test_app(home.path(), vec![profile(&provider)], "tool-quality-model").await;
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
+    let mut config = rushdino_common::AppConfig::load_from_path(&home.path().join("config.toml"))
+        .expect("config");
+    config.profiles = vec![profile(&provider)];
+    config.chat_model_choice = Some(support::chat_on("tool-quality-mock", "tool-quality-model"));
+    let mut credentials = rushdino_common::CredentialsConfig::default();
+    credentials.profiles.insert(
+        "tool-quality-mock".to_owned(),
+        ProfileSecrets {
+            api_key: Some("test-key".into()),
+            ..Default::default()
+        },
+    );
+    let app = support::build_test_app(home.path(), config, credentials).await;
     let base = serve(app).await;
 
     let http = reqwest::Client::new()
@@ -144,15 +158,21 @@ async fn tool_quality_metrics_cover_nonstream_and_websocket_calls_once() {
     );
     assert!(calls.iter().all(|call| call["toolName"] == "read"));
     assert!(calls.iter().all(|call| call["status"] == "failed"));
-    assert!(calls
-        .iter()
-        .all(|call| call["failureKind"] == "invalid_arguments"));
-    assert!(calls
-        .iter()
-        .all(|call| call["judgeStatus"] == "unavailable"));
-    assert!(calls
-        .iter()
-        .all(|call| call["relevance"].is_null() && call["usefulness"].is_null()));
+    assert!(
+        calls
+            .iter()
+            .all(|call| call["failureKind"] == "invalid_arguments")
+    );
+    assert!(
+        calls
+            .iter()
+            .all(|call| call["judgeStatus"] == "unavailable")
+    );
+    assert!(
+        calls
+            .iter()
+            .all(|call| call["relevance"].is_null() && call["usefulness"].is_null())
+    );
     assert_eq!(
         quality["recordedCalls"], 2,
         "quality total must deduplicate calls"

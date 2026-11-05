@@ -16,32 +16,48 @@ use crate::support;
 use std::path::Path;
 
 use axum::{
-    body::{to_bytes, Body},
+    body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     init,
     starter_team::{PROJECT_MANAGER, STARTER_TEAM},
-    AppConfig, CredentialsConfig,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tower::util::ServiceExt;
 
 async fn app(home: &Path) -> axum::Router {
+    let mock = crate::support::signed::serve(
+        axum::Router::new().merge(crate::support::responses_mock::routes(
+            axum::routing::post(|axum::Json(_body): axum::Json<Value>| async {
+                let chunk = json!({"choices":[{"index":0,"delta":{"content":"Queued."},"finish_reason":"stop"}]});
+                format!("data: {chunk}\n\ndata: [DONE]\n\n")
+            }),
+        )),
+    ).await;
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     config.profiles = vec![ProviderProfile {
         id: "offline-ollama".to_owned(),
-        name: "Offline Ollama".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some("http://127.0.0.1:11434".to_owned()),
+        name: "OpenAI test mock".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{mock}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "offline-ollama".to_owned(),
-        model: "llama3.2".to_owned(),
+        model: "gpt-6.1-terra".to_owned(),
     });
-    let app = support::build_test_app(home, config, CredentialsConfig::default()).await;
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "offline-ollama".to_owned(),
+        ProfileSecrets {
+            api_key: Some("test-key".to_owned()),
+            ..Default::default()
+        },
+    );
+    let app = support::build_test_app(home, config, credentials).await;
     std::fs::remove_file(home.join("agents/software-engineer.md"))
         .expect("remove the unrelated Workflow smoke fixture");
     app
@@ -153,13 +169,14 @@ async fn a_new_home_starts_with_six_teammates_and_their_avatars() {
         let lottie: Value = serde_json::from_slice(&body).expect("the avatar is Lottie JSON");
         assert_eq!(lottie["fr"], 24, "{}", starter.name);
         assert!(lottie["layers"].as_array().is_some_and(|l| !l.is_empty()));
-        assert!(home
-            .path()
-            .join("agents")
-            .join(starter.name)
-            .join("avatars")
-            .join(format!("{}.svg", starter.name))
-            .exists());
+        assert!(
+            home.path()
+                .join("agents")
+                .join(starter.name)
+                .join("avatars")
+                .join(format!("{}.svg", starter.name))
+                .exists()
+        );
         evidence.push(json!({
             "agent": starter.name,
             "temperament": starter.temperament,

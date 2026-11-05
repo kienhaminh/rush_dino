@@ -4,14 +4,17 @@ use std::{
 };
 
 use axum::{
+    Json, Router,
     extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
 };
-use rushdino_common::{AppConfig, CredentialsConfig};
-use serde_json::{json, Value};
+use rushdino_common::{
+    AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+};
+use serde_json::{Value, json};
 
 use crate::support::{self, signed::serve};
 
@@ -25,6 +28,11 @@ async fn models(State(state): State<Catalog>) -> Response {
 
 fn fixture(id: &str) -> Value {
     json!({"data": [{"id": id, "name": "Fixture reasoning model", "description": "Catalog fixture", "context_length": 131072, "supported_parameters": ["tools", "reasoning"], "architecture": {"output_modalities": ["text"]}}, {"id": "image/only", "architecture": {"output_modalities": ["image"]}}]})
+}
+
+async fn main_reply(Json(body): Json<Value>) -> String {
+    let chunk = json!({"choices": [{"index": 0, "delta": {"content": format!("main:{}", body["model"])}, "finish_reason": "stop"}]});
+    format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
 async fn chat(headers: HeaderMap, Json(body): Json<Value>) -> Response {
@@ -64,21 +72,37 @@ async fn sync_catalog_select_model_and_keep_last_good_snapshot() {
             .with_state(catalog.clone()),
     )
     .await;
-    let base = serve(
-        support::build_test_app(
-            home.path(),
-            AppConfig::default(),
-            CredentialsConfig::default(),
-        )
-        .await,
-    )
-    .await;
+    let main_upstream =
+        serve(Router::new().merge(crate::support::responses_mock::routes(post(main_reply)))).await;
+    let main_profile = ProviderProfile {
+        id: "main-openai".into(),
+        name: "Main OpenAI".into(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{main_upstream}/v1")),
+    };
+    let config = AppConfig {
+        profiles: vec![main_profile],
+        chat_model_choice: Some(support::chat_on("main-openai", "gpt-6.1-terra")),
+        ..Default::default()
+    };
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "main-openai".into(),
+        ProfileSecrets {
+            api_key: Some("main-openai-test-key".into()),
+            ..Default::default()
+        },
+    );
+    let base = serve(support::build_test_app(home.path(), config, credentials).await).await;
     let client = reqwest::Client::new();
     for auth in ["oauth", "none"] {
-        assert!(!create(&client, &base, &upstream, auth)
-            .await
-            .status()
-            .is_success());
+        assert!(
+            !create(&client, &base, &upstream, auth)
+                .await
+                .status()
+                .is_success()
+        );
     }
     let response = create(&client, &base, &upstream, "apikey").await;
     assert!(
@@ -100,10 +124,10 @@ async fn sync_catalog_select_model_and_keep_last_good_snapshot() {
         .unwrap();
     assert_eq!(
         listed.as_array().unwrap().len(),
-        1,
+        2,
         "OpenRouter keys must not produce an OpenAI profile: {listed}"
     );
-    assert_eq!(listed[0]["id"], id);
+    assert!(listed.as_array().unwrap().iter().any(|p| p["id"] == id));
     let models_url = format!("{base}/api/providers/{id}/models");
     let response = client.get(&models_url).send().await.unwrap();
     assert!(response.status().is_success());
@@ -125,7 +149,6 @@ async fn sync_catalog_select_model_and_keep_last_good_snapshot() {
         .error_for_status()
         .unwrap();
     assert_eq!(catalog.lock().unwrap().2, 1);
-    support::pick_chat_model(&client, &base, id, "vendor/model-a").await;
     let reply: Value = client.post(format!("{base}/api/chat")).json(&json!({"profile_id": id, "model": "vendor/model-a", "message": "Reply with the model name"})).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     assert_eq!(reply["content"], "vendor/model-a");
     let invalid = client

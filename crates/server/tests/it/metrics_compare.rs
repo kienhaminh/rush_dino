@@ -1,8 +1,8 @@
 //! Cohort comparison of token usage through `GET /api/metrics/compare`.
 //!
 //! Against a mock OpenAI-compatible endpoint serving two models:
-//! - two turns on `alpha` (one call each) and two on `beta` (a `memory_search`
-//!   call, then the answer) return per-turn figures and deltas equal to the mock
+//! - two turns on `alpha` (one call each) and two on `beta` (a `rushdino memory search`
+//!   command through bash, then the answer) return per-turn figures and deltas equal to the mock
 //!   usage; `groupBy=model` returns the same figures; after retention rolls the
 //!   days up and deletes the spans, the figures are unchanged;
 //! - two Epochs of one conversation, the second with an added skill, return a
@@ -74,7 +74,7 @@ async fn mock_completions(State(usage): State<Usage>, Json(body): Json<Value>) -
     let delta = if search {
         json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
             "index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()), "type": "function",
-            "function": {"name": "memory_search", "arguments": json!({"query": "release"}).to_string()},
+            "function": {"name": "bash", "arguments": json!({"command": "rushdino memory search release --layer global --json"}).to_string()},
         }]}, "finish_reason": "tool_calls"}]})
     } else if has_tools {
         json!({"choices": [{"index": 0, "delta": {"content": "Done."}, "finish_reason": "stop"}]})
@@ -110,7 +110,7 @@ fn profile(id: &str, base: &str) -> ProviderProfile {
 async fn start(home: &Path, usage: Usage) -> Signed {
     let mock = serve(
         Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
+            .merge(support::responses_mock::routes(post(mock_completions)))
             .with_state(usage),
     )
     .await;

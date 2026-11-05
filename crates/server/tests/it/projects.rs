@@ -3,22 +3,46 @@ use crate::support;
 use std::path::Path;
 
 use axum::{
-    body::{to_bytes, Body},
+    Json, Router,
+    body::{Body, to_bytes},
     http::{Method, Request, StatusCode},
+    routing::post,
 };
-use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
-use serde_json::{json, Value};
+use rushdino_common::{
+    AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+};
+use serde_json::{Value, json};
 use tower::util::ServiceExt;
 
 async fn create_test_app(home: &Path) -> axum::Router {
-    let profile = ProviderProfile {
-        id: "offline-ollama".to_owned(),
-        name: "Offline Ollama".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some("http://127.0.0.1:11434".to_owned()),
-    };
-    support::create_test_app(home, vec![profile], "llama3.2").await
+    async fn reply(Json(body): Json<Value>) -> String {
+        let chunk = json!({"choices": [{"index": 0, "delta": {"content": format!("mock:{}", body["model"])}, "finish_reason": "stop"}]});
+        format!("data: {chunk}\n\ndata: [DONE]\n\n")
+    }
+    let upstream = crate::support::signed::serve(
+        Router::new().merge(crate::support::responses_mock::routes(post(reply))),
+    )
+    .await;
+    rushdino_common::init::ensure_rushdino_dir_at(home).expect("create test home");
+    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
+    config.profiles = vec![ProviderProfile {
+        id: "main-openai".into(),
+        name: "Main OpenAI".into(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{upstream}/v1")),
+    }];
+    config.chat_model_choice = Some(support::chat_on("main-openai", "gpt-6.1-terra"));
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "main-openai".into(),
+        ProfileSecrets {
+            api_key: Some("main-openai-test-key".into()),
+            ..Default::default()
+        },
+    );
+    support::build_test_app(home, config, credentials).await
 }
 
 async fn send_json(

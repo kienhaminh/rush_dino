@@ -78,7 +78,7 @@ mod openrouter_discovery;
 mod openrouter_oauth;
 mod openui_panels;
 mod operator_auth;
-mod parallel_delegation;
+mod delegation_order;
 mod pause_deadline;
 mod per_run_models;
 mod permission_policy_e2e;

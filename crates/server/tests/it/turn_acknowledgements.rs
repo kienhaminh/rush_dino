@@ -19,27 +19,9 @@ async fn acknowledged_steps(h: &ToolHarness) -> Vec<(String, Option<String>)> {
 #[tokio::test]
 async fn main_waits_for_its_final_answer_and_does_not_offer_the_message_tool() {
     let home = tempfile::tempdir().expect("home");
-    let h = ToolHarness::start_with_credentials(
-        home.path(),
-        |config| {
-            config.agent.acknowledge_tool_work = true;
-            config.profiles[0].provider_kind = rushdino_common::config::Provider::OpenAI;
-            config.profiles[0].auth_method = rushdino_common::config::AuthMethod::ApiKey;
-            config.profiles[0].base_url = config.profiles[0]
-                .base_url
-                .as_ref()
-                .map(|base| format!("{base}/v1"));
-        },
-        |credentials| {
-            credentials.profiles.insert(
-                "recorded".into(),
-                rushdino_common::config::ProfileSecrets {
-                    api_key: Some("test-key".into()),
-                    ..Default::default()
-                },
-            );
-        },
-    )
+    let h = ToolHarness::start(home.path(), |config| {
+        config.agent.acknowledge_tool_work = true;
+    })
     .await;
     *h.llm.no_tools_reply.lock().unwrap() = Some(ACK.to_owned());
     *h.llm.call_id.lock().unwrap() = Some("call_ack_probe".to_owned());

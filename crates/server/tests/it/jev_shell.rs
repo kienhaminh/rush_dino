@@ -13,12 +13,12 @@
 //! Writes `jev_shell.json` to `$CARGO_TARGET_TMPDIR`.
 use std::sync::{Arc, Mutex};
 
-use axum::{extract::State, http::HeaderMap, routing::post, Json, Router};
+use axum::{Json, Router, extract::State, http::HeaderMap, routing::post};
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::support::{
     server::{start_server_with_env, write_artifact},
@@ -91,9 +91,9 @@ async fn the_server_asks_when_jev_rates_a_command_risky() {
     config.profiles = vec![ProviderProfile {
         id: "recorded".to_owned(),
         name: "recorded".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some(llm_server.base.clone()),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{}/v1", llm_server.base)),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "recorded".to_owned(),
@@ -111,13 +111,21 @@ async fn the_server_asks_when_jev_rates_a_command_risky() {
     config
         .save_to_path(&home.path().join("config.toml"))
         .expect("save config");
-    CredentialsConfig {
+    let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
         typesafe_api_key: Some(JEV_KEY.to_owned()),
         ..Default::default()
-    }
-    .save_to_path(&home.path().join("credentials.toml"))
-    .expect("save credentials");
+    };
+    credentials.profiles.insert(
+        "recorded".to_owned(),
+        ProfileSecrets {
+            api_key: Some("recorded-test-key".to_owned()),
+            ..Default::default()
+        },
+    );
+    credentials
+        .save_to_path(&home.path().join("credentials.toml"))
+        .expect("save credentials");
     std::fs::write(
         home.path().join("agents").join("software-engineer.md"),
         "---\nname: software-engineer\ndescription: Offline agent\n---\n\nYou are the offline test agent.\n",

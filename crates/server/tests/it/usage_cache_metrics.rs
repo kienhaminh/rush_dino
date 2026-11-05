@@ -7,10 +7,10 @@ use crate::support::signed::serve;
 
 use std::{path::Path, time::Duration};
 
-use axum::{routing::post, Json, Router};
+use axum::{Json, Router, routing::post};
 use futures::{SinkExt, StreamExt};
-use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
-use serde_json::{json, Value};
+use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
+use serde_json::{Value, json};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 async fn mock_completions(Json(_body): Json<Value>) -> String {
@@ -60,19 +60,32 @@ async fn chat_over_socket(base: &str, conversation_id: &str) {
 }
 
 async fn run(home: &Path) -> Value {
-    let mock = serve(Router::new().route("/v1/chat/completions", post(mock_completions))).await;
-    let app = support::create_test_app(
-        home,
-        vec![ProviderProfile {
-            id: "cache-mock".to_owned(),
-            name: "cache-mock".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            base_url: Some(mock),
-        }],
-        "gpt-5.4",
+    let mock = serve(
+        Router::new().merge(crate::support::responses_mock::routes(post(
+            mock_completions,
+        ))),
     )
     .await;
+    rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
+    let mut config =
+        rushdino_common::AppConfig::load_from_path(&home.join("config.toml")).expect("config");
+    config.profiles = vec![ProviderProfile {
+        id: "cache-mock".to_owned(),
+        name: "cache-mock".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{mock}/v1")),
+    }];
+    config.chat_model_choice = Some(support::chat_on("cache-mock", "gpt-6.1-terra"));
+    let mut credentials = rushdino_common::CredentialsConfig::default();
+    credentials.profiles.insert(
+        "cache-mock".to_owned(),
+        ProfileSecrets {
+            api_key: Some("test-key".into()),
+            ..Default::default()
+        },
+    );
+    let app = support::build_test_app(home, config, credentials).await;
     let base = serve(app).await;
 
     let updated: Value = reqwest::Client::new()

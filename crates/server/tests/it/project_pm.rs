@@ -1371,12 +1371,21 @@ async fn failed_or_cancelled_synthesis_never_forwards_the_project_report() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn project_relay_recovers_server_issued_full_access_policy() {
+async fn project_relay_recovers_configured_full_access_policy() {
     use rushdino_agent::caller::{Caller, PermissionPolicy, Turn};
 
     let mut evidence = Evidence::new("project_relay_policy_recovery", "project_pm::");
     let home = tempfile::tempdir().unwrap();
-    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let h = ToolHarness::start(home.path(), |config| {
+        config.security.permission_policy = rushdino_common::config::PermissionPolicy::FullAccess;
+    })
+    .await;
+    let config = h.api.get("/api/config").await;
+    assert_eq!(config["security"]["permission_policy"], "full_access");
+    evidence.record(
+        "configured_policy",
+        config["security"]["permission_policy"].clone(),
+    );
     let (project, _) = h.create_project("Policy recovery").await;
     let marker = "policy-recovery-shell-probe";
     let command = format!(
@@ -1389,7 +1398,7 @@ async fn project_relay_recovers_server_issued_full_access_policy() {
         actor: "main".into(),
         conversation: Some("desktop".into()),
         turn: Turn::Main,
-        permission_policy: PermissionPolicy::FullAccess,
+        permission_policy: PermissionPolicy::Standard,
         ..Default::default()
     };
     let token = crate::support::caller_token(&h.state, caller.clone());
@@ -1429,12 +1438,14 @@ async fn project_relay_recovers_server_issued_full_access_policy() {
     )
     .await
     .expect("project request reaches the provider");
-    let persisted: String = sqlx::query_scalar("SELECT m.permission_policy FROM agent_messages m JOIN project_requests q ON q.message_id=m.id WHERE q.run_id=?")
-        .bind(&run_id).fetch_one(h.state.pool().as_ref()).await.unwrap();
-    assert_eq!(persisted, "full_access");
     h.stop().await;
 
     let reopened = ToolHarness::start(home.path(), |_| {}).await;
+    let restored_config = reopened.api.get("/api/config").await;
+    assert_eq!(
+        restored_config["security"]["permission_policy"],
+        "full_access"
+    );
     let restored = reopened
         .api
         .get(&format!(
@@ -1443,18 +1454,22 @@ async fn project_relay_recovers_server_issued_full_access_policy() {
         .await;
     assert_eq!(restored["state"], "completed", "{restored}");
     let requests = reopened.requests.lock().unwrap().clone();
-    let ran = requests
+    let shell_runs = requests
         .iter()
         .flat_map(|request| request["messages"].as_array().into_iter().flatten())
-        .any(|message| {
+        .filter(|message| {
             message["role"] == "tool"
                 && message["content"]
                     .as_str()
                     .is_some_and(|text| text.contains(marker))
-        });
-    assert!(ran, "recovered shell must retain Full Access: {requests:?}");
+        })
+        .count();
+    assert_eq!(
+        shell_runs, 1,
+        "recovered shell should run exactly once: {requests:?}"
+    );
     evidence.record("recovered", restored);
-    evidence.record("shell_ran", json!(ran));
+    evidence.record("shell_runs", json!(shell_runs));
     evidence.snapshot(reopened.state.pool().as_ref()).await;
     reopened.stop().await;
 }

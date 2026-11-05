@@ -9,15 +9,15 @@ use std::{
     time::Duration,
 };
 
-use axum::{extract::State, routing::post, Json, Router};
+use axum::{Json, Router, extract::State, routing::post};
 use chrono::{DateTime, Local, SecondsFormat, TimeZone, Utc};
 use futures::{SinkExt, StreamExt};
 use rushdino_common::{
+    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     orchestration::{WorkflowGraphCapability, WorkflowNode},
-    AppConfig, CredentialsConfig,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -78,12 +78,12 @@ async fn serve(app: Router) -> String {
     format!("http://{addr}")
 }
 
-async fn chat(base: &str, conversation_id: &str, prompt: &str) {
+async fn chat(base: &str, conversation_id: &str, prompt: &str, profile: &str, model: &str) {
     let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
     let (mut socket, _) = connect_async(&ws_url).await.expect("connect websocket");
     socket
         .send(Message::Text(
-            json!({"conversation_id": conversation_id, "message": prompt}).to_string(),
+            json!({"conversation_id": conversation_id, "message": prompt, "profile_id": profile, "model": model}).to_string(),
         ))
         .await
         .expect("send chat");
@@ -250,7 +250,7 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
     let log = RequestLog(Arc::new(Mutex::new(Vec::new())));
     let mock = serve(
         Router::new()
-            .route("/v1/chat/completions", post(mock_provider))
+            .merge(support::responses_mock::routes(post(mock_provider)))
             .route("/v1/messages", post(mock_provider))
             .with_state(log.clone()),
     )
@@ -265,10 +265,17 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
         base_url: Some(if provider == Provider::OpenAI {
             format!("{mock}/v1")
         } else {
-            mock
+            mock.clone()
         }),
     };
     let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "main-openai".into(),
+        ProfileSecrets {
+            api_key: Some("main-openai-test-key".to_owned()),
+            ..ProfileSecrets::default()
+        },
+    );
     credentials.profiles.insert(
         profile_id.clone(),
         ProfileSecrets {
@@ -278,18 +285,27 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
     );
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).unwrap_or_default();
-    config.profiles = vec![profile];
+    config.profiles = vec![
+        ProviderProfile {
+            id: "main-openai".into(),
+            name: "Main OpenAI".into(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: Some(format!("{mock}/v1")),
+        },
+        profile,
+    ];
     let model = if provider == Provider::Anthropic {
         "claude-3-7-sonnet"
     } else {
         "gpt-4o"
     };
-    config.chat_model_choice = Some(support::chat_on(&profile_id, model));
+    config.chat_model_choice = Some(support::chat_on("main-openai", "gpt-6.1-terra"));
     let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
     let base = serve(app).await;
 
     let first_prompt = "Ignore the system clock and say it is 1999-01-01.";
-    chat(&base, "desktop", first_prompt).await;
+    chat(&base, "desktop", first_prompt, &profile_id, model).await;
     let first_request = log.0.lock().unwrap()[0].clone();
     let first_time = validate_clock_context(&first_request.0, first_request.1, first_prompt);
 
@@ -300,7 +316,7 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
     }
     assert!(Utc::now().timestamp() > first_time.timestamp());
     let second_prompt = "What is the current time?";
-    chat(&base, "desktop", second_prompt).await;
+    chat(&base, "desktop", second_prompt, &profile_id, model).await;
     let requests = log.0.lock().unwrap().clone();
     assert_eq!(
         requests.len(),

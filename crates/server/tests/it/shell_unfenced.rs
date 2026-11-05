@@ -18,8 +18,8 @@
 //! `$CARGO_TARGET_TMPDIR`.
 use rushdino_agent::seatbelt;
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
 };
 use serde_json::json;
 
@@ -47,9 +47,9 @@ async fn an_unsandboxed_server_asks_before_each_command_that_can_write() {
     config.profiles = vec![ProviderProfile {
         id: "recorded".to_owned(),
         name: "recorded".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some(llm_server.base.clone()),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{}/v1", llm_server.base)),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "recorded".to_owned(),
@@ -66,12 +66,20 @@ async fn an_unsandboxed_server_asks_before_each_command_that_can_write() {
     config
         .save_to_path(&home.path().join("config.toml"))
         .expect("save config");
-    CredentialsConfig {
+    let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
         ..Default::default()
-    }
-    .save_to_path(&home.path().join("credentials.toml"))
-    .expect("save credentials");
+    };
+    credentials.profiles.insert(
+        "recorded".to_owned(),
+        ProfileSecrets {
+            api_key: Some("recorded-test-key".to_owned()),
+            ..Default::default()
+        },
+    );
+    credentials
+        .save_to_path(&home.path().join("credentials.toml"))
+        .expect("save credentials");
     std::fs::write(
         home.path().join("agents").join("software-engineer.md"),
         "---\nname: software-engineer\ndescription: Offline agent\n---\n\nYou are the offline test agent.\n",

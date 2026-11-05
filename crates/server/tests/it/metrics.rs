@@ -6,10 +6,10 @@ use crate::support::signed::serve;
 
 use std::{path::Path, time::Duration};
 
-use axum::{routing::post, Json, Router};
+use axum::{Json, Router, routing::post};
 use futures::{SinkExt, StreamExt};
-use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
-use serde_json::{json, Value};
+use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
+use serde_json::{Value, json};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 async fn mock_completions(Json(_body): Json<Value>) -> String {
@@ -65,19 +65,31 @@ async fn metrics(base: &str, query: &str) -> reqwest::Response {
 }
 
 async fn run(home: &Path) -> Value {
-    let mock = serve(Router::new().route("/v1/chat/completions", post(mock_completions))).await;
-    let app = support::create_test_app(
-        home,
-        vec![ProviderProfile {
-            id: "metrics-mock".to_owned(),
-            name: "metrics-mock".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            base_url: Some(mock),
-        }],
-        "gpt-5.4",
+    let mock = serve(
+        Router::new().merge(crate::support::responses_mock::routes(post(
+            mock_completions,
+        ))),
     )
     .await;
+    let mut config =
+        rushdino_common::AppConfig::load_from_path(&home.join("config.toml")).expect("config");
+    config.profiles = vec![ProviderProfile {
+        id: "metrics-mock".to_owned(),
+        name: "metrics-mock".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{mock}/v1")),
+    }];
+    config.chat_model_choice = Some(support::chat_on("metrics-mock", "gpt-6.1-terra"));
+    let mut credentials = rushdino_common::CredentialsConfig::default();
+    credentials.profiles.insert(
+        "metrics-mock".to_owned(),
+        ProfileSecrets {
+            api_key: Some("test-key".into()),
+            ..Default::default()
+        },
+    );
+    let app = support::build_test_app(home, config, credentials).await;
     let base = serve(app).await;
 
     chat_over_socket(&base, "desktop").await;
@@ -132,7 +144,7 @@ async fn run(home: &Path) -> Value {
     assert_eq!(last["promptTokens"], 1000, "{last}");
 
     let model = &day["models"][0];
-    assert_eq!(model["model"], "gpt-5.4", "{day}");
+    assert_eq!(model["model"], "gpt-6.1-terra", "{day}");
     assert_eq!(model["totalTokens"], 1080, "{model}");
 
     for (range, buckets) in [("7d", 7), ("30d", 30)] {

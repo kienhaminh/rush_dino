@@ -1,17 +1,25 @@
 use std::path::Path;
 
 use axum::{
+    Json, Router,
     http::HeaderMap,
     response::{IntoResponse, Response},
     routing::post,
-    Json, Router,
 };
-use rushdino_common::{AppConfig, CredentialsConfig};
-use serde_json::{json, Value};
+use rushdino_common::{
+    AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+};
+use serde_json::{Value, json};
 
 use crate::support::{self, signed::serve};
 
 const KEY: &str = "sk-opencode-fixture-key";
+
+async fn main_completions(Json(body): Json<Value>) -> String {
+    let chunk = json!({"choices": [{"index": 0, "delta": {"content": format!("main:{}", body["model"])}, "finish_reason": "stop"}]});
+    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+}
 
 async fn completions(headers: HeaderMap, Json(body): Json<Value>) -> Response {
     assert_eq!(headers["authorization"], format!("Bearer {KEY}"));
@@ -62,6 +70,32 @@ fn profile(name: &str, auth: &str, base_url: String) -> Value {
     json!({"name": name, "provider_kind": "opencode", "auth_method": auth, "base_url": base_url, "api_key": KEY})
 }
 
+async fn build_app_with_main(home: &Path, mut config: AppConfig) -> Router {
+    let main_upstream = serve(
+        Router::new().merge(crate::support::responses_mock::routes(post(
+            main_completions,
+        ))),
+    )
+    .await;
+    config.profiles.push(ProviderProfile {
+        id: "main-openai".into(),
+        name: "Main OpenAI".into(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{main_upstream}/v1")),
+    });
+    config.chat_model_choice = Some(support::chat_on("main-openai", "gpt-6.1-terra"));
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "main-openai".into(),
+        ProfileSecrets {
+            api_key: Some("main-openai-test-key".into()),
+            ..Default::default()
+        },
+    );
+    support::build_test_app(home, config, credentials).await
+}
+
 async fn model_ids(client: &reqwest::Client, base: &str, id: &str) -> Vec<String> {
     let models: Value = client
         .get(format!("{base}/api/providers/{id}/models"))
@@ -102,15 +136,7 @@ async fn zen_and_go_profiles_route_each_model_to_its_wire_api() {
             .route("/inference/go/anthropic/v1/messages", post(messages)),
     )
     .await;
-    let base = serve(
-        support::build_test_app(
-            home.path(),
-            AppConfig::default(),
-            CredentialsConfig::default(),
-        )
-        .await,
-    )
-    .await;
+    let base = serve(build_app_with_main(home.path(), AppConfig::default()).await).await;
     let client = reqwest::Client::new();
 
     for (auth, base_url) in [
@@ -156,7 +182,6 @@ async fn zen_and_go_profiles_route_each_model_to_its_wire_api() {
         assert!(!models.iter().any(|id| id.starts_with("gemini")));
     }
 
-    support::pick_chat_model(&client, &base, zen_id, "glm-5.3").await;
     let zen_reply: Value = chat(&client, &base, zen_id, "glm-5.3")
         .await
         .error_for_status()
@@ -174,10 +199,12 @@ async fn zen_and_go_profiles_route_each_model_to_its_wire_api() {
     let go_reply: Value = go_response.json().await.unwrap();
     assert_eq!(go_reply["content"], "messages:minimax-m3");
     for model in ["gemini-3.1-pro", "no-such-model"] {
-        assert!(!chat(&client, &base, zen_id, model)
-            .await
-            .status()
-            .is_success());
+        assert!(
+            !chat(&client, &base, zen_id, model)
+                .await
+                .status()
+                .is_success()
+        );
     }
 
     let bad_auth = client
@@ -282,9 +309,7 @@ async fn live_catalog_lists_routes_and_marks_free_models() {
         opencode_metadata_url: format!("{upstream}/api.json"),
         ..AppConfig::default()
     };
-    let base =
-        serve(support::build_test_app(home.path(), config, CredentialsConfig::default()).await)
-            .await;
+    let base = serve(build_app_with_main(home.path(), config).await).await;
     let client = reqwest::Client::new();
     let zen: Value = create(
         &client,

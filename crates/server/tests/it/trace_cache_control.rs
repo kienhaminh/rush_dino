@@ -26,19 +26,19 @@ use crate::support;
 
 use std::{path::Path, time::Duration};
 
-use axum::{routing::post, Json, Router};
+use axum::{Json, Router, routing::post};
 use rushdino_common::{
-    config::{AuthMethod, LimitsConfig, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, LimitsConfig, ProfileSecrets, Provider, ProviderProfile},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use support::{
-    signed::{serve, Signed},
+    signed::{Signed, serve},
     text_of,
 };
 
 // This fixture speaks Chat Completions; Responses streaming has separate coverage.
-const MODEL: &str = "gpt-4o";
+const MODEL: &str = "gpt-6.1-terra";
 const SECRET: &str = "trace-cache-control-secret";
 
 async fn mock_completions(Json(body): Json<Value>) -> String {
@@ -84,7 +84,9 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
 async fn start(home: &Path) -> Signed {
     let mock = serve(
         Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
+            .merge(crate::support::responses_mock::routes(post(
+                mock_completions,
+            )))
             .fallback(
                 |method: axum::http::Method, uri: axum::http::Uri| async move {
                     (
@@ -200,14 +202,16 @@ async fn run(home: &Path) -> Value {
         selected["spanId"].as_str().unwrap()
     );
     let context = api.get(&context_path).await;
-    assert!(context["sections"]
-        .as_array()
-        .is_some_and(
-            |sections| sections.iter().any(|section| section["label"] == "Messages"
-                && section["content"]
-                    .as_str()
-                    .is_some_and(|text| text.contains("list workflows")))
-        ));
+    assert!(
+        context["sections"]
+            .as_array()
+            .is_some_and(
+                |sections| sections.iter().any(|section| section["label"] == "Messages"
+                    && section["content"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("list workflows")))
+            )
+    );
     let digest = stable[0]["attributes"]["prefixDigest"]
         .as_str()
         .expect("prefix digest")

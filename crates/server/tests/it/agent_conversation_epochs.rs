@@ -20,12 +20,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use axum::{extract::State, routing::post, Json, Router};
+use axum::{Json, Router, extract::State, routing::post};
 use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const SECRET: &str = "agent-conversation-epochs-secret";
 const USER_CONTEXT_MARKER: &str = "AGENT_EPOCH_USER_CONTEXT_MARKER";
@@ -113,7 +113,7 @@ impl Harness {
         let mock = Mock::default();
         let mock_base = serve(
             Router::new()
-                .route("/v1/chat/completions", post(completions))
+                .merge(crate::support::responses_mock::routes(post(completions)))
                 .with_state(mock.clone()),
         )
         .await;

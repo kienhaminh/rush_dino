@@ -16,9 +16,10 @@ use crate::support::signed::serve;
 
 use std::sync::{Arc, Mutex};
 
-use axum::{extract::State, http::header, response::IntoResponse, routing::post, Json, Router};
-use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
-use serde_json::{json, Value};
+use axum::{Json, Router, extract::State, http::header, response::IntoResponse, routing::post};
+use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
+use rushdino_common::{AppConfig, CredentialsConfig};
+use serde_json::{Value, json};
 
 type Captured = Arc<Mutex<Vec<Value>>>;
 
@@ -59,7 +60,7 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
     let captured: Captured = Arc::default();
     let mock = serve(
         Router::new()
-            .route("/v1/chat/completions", post(reply))
+            .merge(crate::support::responses_mock::routes(post(reply)))
             .with_state(captured.clone()),
     )
     .await;
@@ -67,11 +68,23 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
     let profile = ProviderProfile {
         id: "basic-mock".to_owned(),
         name: "basic-mock".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some(mock.clone()),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{mock}/v1")),
     };
-    let app = support::create_test_app(home.path(), vec![profile], "basic-model").await;
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
+    let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
+    config.profiles = vec![profile];
+    config.chat_model_choice = Some(support::chat_on("basic-mock", "basic-model"));
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "basic-mock".to_owned(),
+        ProfileSecrets {
+            api_key: Some("test-key".to_owned()),
+            ..Default::default()
+        },
+    );
+    let app = support::build_test_app(home.path(), config, credentials).await;
     std::fs::write(
         home.path().join("MEMORY.md"),
         "The price page lists every plan in euros. PRIVATE_TAIL_MARKER\n",

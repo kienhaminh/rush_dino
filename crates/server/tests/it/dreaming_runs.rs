@@ -99,7 +99,7 @@ async fn a_dream_without_a_provider_is_refused_once_prefixed() {
         .await;
     assert_eq!(status, 502, "{refused}");
     assert_eq!(
-        refused["error"], "provider error: Connect a provider to start",
+        refused["error"], "provider error: Connect an OpenAI provider to use the default model",
         "{refused}"
     );
     write_artifact("dreaming_no_provider.json", &json!({"refused": refused}));

@@ -10,15 +10,15 @@ use std::{
     time::Duration,
 };
 
-use axum::{extract::State, routing::post, Json, Router};
+use axum::{Json, Router, extract::State, routing::post};
 use futures::{SinkExt, StreamExt};
 use rushdino_common::{
+    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     models::Role,
     orchestration::WorkflowNode,
-    AppConfig, CredentialsConfig,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -31,13 +31,21 @@ async fn serve(app: Router) -> String {
     format!("http://{addr}")
 }
 
-async fn chat_over_socket(base: &str, conversation_id: &str, text: &str) {
+async fn chat_over_socket(
+    base: &str,
+    conversation_id: &str,
+    text: &str,
+    override_model: Option<(&str, &str)>,
+) {
     let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
     let (mut socket, _) = connect_async(&ws_url).await.expect("connect websocket");
+    let mut request = json!({"conversation_id": conversation_id, "message": text});
+    if let Some((profile, model)) = override_model {
+        request["profile_id"] = json!(profile);
+        request["model"] = json!(model);
+    }
     socket
-        .send(Message::Text(
-            json!({"conversation_id": conversation_id, "message": text}).to_string(),
-        ))
+        .send(Message::Text(request.to_string()))
         .await
         .expect("send chat");
 
@@ -134,6 +142,15 @@ async fn prompt_caching_e2e_full_verification() {
 
     // 2. Setup RushDino test app with Anthropic profile
     let profile_id = "mock-anthropic".to_owned();
+    let main_upstream = serve(
+        Router::new().merge(support::responses_mock::routes(post(
+            |Json(body): Json<Value>| async move {
+                let text = json!({"choices": [{"index": 0, "delta": {"content": format!("main:{}", body["model"])}, "finish_reason": "stop"}]});
+                format!("data: {text}\n\ndata: [DONE]\n\n")
+            },
+        ))),
+    )
+    .await;
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
         profile_id.clone(),
@@ -148,22 +165,56 @@ async fn prompt_caching_e2e_full_verification() {
         name: "Mock Anthropic".to_owned(),
         provider_kind: Provider::Anthropic,
         auth_method: AuthMethod::ApiKey,
-        base_url: Some(mock_anthropic_base),
+        base_url: Some(mock_anthropic_base.clone()),
     };
 
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("load config");
-    config.profiles = vec![profile];
-    config.chat_model_choice = Some(crate::support::chat_on(&profile_id, "claude-3-7-sonnet"));
+    config.profiles = vec![
+        ProviderProfile {
+            id: "main-openai".to_owned(),
+            name: "Main OpenAI".to_owned(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: Some(format!("{main_upstream}/v1")),
+        },
+        profile,
+    ];
+    config.chat_model_choice = Some(crate::support::chat_on("main-openai", "gpt-6.1-terra"));
+    credentials.profiles.insert(
+        "main-openai".to_owned(),
+        ProfileSecrets {
+            api_key: Some("main-openai-test-key".to_owned()),
+            ..Default::default()
+        },
+    );
 
     let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
     let base = serve(app).await;
 
     // 3. Execute 3 consecutive chat turns
-    chat_over_socket(&base, "desktop", "Turn 1 request").await;
-    chat_over_socket(&base, "desktop", "Turn 2 request").await;
-    chat_over_socket(&base, "desktop", "Turn 3 request").await;
+    chat_over_socket(
+        &base,
+        "desktop",
+        "Turn 1 request",
+        Some((&profile_id, "claude-3-7-sonnet")),
+    )
+    .await;
+    chat_over_socket(
+        &base,
+        "desktop",
+        "Turn 2 request",
+        Some((&profile_id, "claude-3-7-sonnet")),
+    )
+    .await;
+    chat_over_socket(
+        &base,
+        "desktop",
+        "Turn 3 request",
+        Some((&profile_id, "claude-3-7-sonnet")),
+    )
+    .await;
 
     let requests = recorded_anthropic.lock().unwrap().clone();
     assert_eq!(requests.len(), 3, "expected 3 recorded requests");
@@ -182,11 +233,13 @@ async fn prompt_caching_e2e_full_verification() {
     );
 
     // System prompt has breakpoint on last layer >= 1024 tokens
-    assert!(sys_turn1
-        .as_array()
-        .expect("system blocks")
-        .iter()
-        .any(|b| b.get("cache_control").is_some()));
+    assert!(
+        sys_turn1
+            .as_array()
+            .expect("system blocks")
+            .iter()
+            .any(|b| b.get("cache_control").is_some())
+    );
 
     // Verification 2: Total breakpoints never exceed 4 in any turn
     let bp_turn1 = count_breakpoints(&requests[0]);
@@ -308,11 +361,16 @@ async fn prompt_caching_e2e_full_verification() {
     );
 
     let initial_requests_count = recorded_anthropic.lock().unwrap().len();
-    let provider = engine
-        .background_overrides("execute node step")
-        .await
-        .provider
-        .expect("background provider");
+    let provider = rushdino_providers::Provider::from_config(
+        &rushdino_providers::types::ProviderConfig::Anthropic {
+            auth: rushdino_providers::types::AnthropicAuth::ApiKey {
+                api_key: "test-anthropic-key".into(),
+            },
+            model: "claude-3-7-sonnet".into(),
+            base_url: Some(mock_anthropic_base),
+        },
+    )
+    .expect("Anthropic provider under test");
     let exec_reply = engine
         .execute_prepared_workflow_node(workflow_req, &provider, None)
         .await
@@ -421,9 +479,8 @@ async fn openai_prompt_cache_key_e2e() {
 
     // Mock OpenAI completions endpoint
     let recorded_clone = recorded_openai.clone();
-    let mock_app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |Json(body): Json<Value>| {
+    let mock_app = Router::new().merge(support::responses_mock::routes(post(
+        move |Json(body): Json<Value>| {
             let recorded = recorded_clone.clone();
             async move {
                 recorded.lock().unwrap().push(body);
@@ -445,17 +502,17 @@ async fn openai_prompt_cache_key_e2e() {
                 });
                 format!("data: {text}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
             }
-        }),
-    );
+        },
+    )));
     let mock_openai_base = serve(mock_app).await;
 
     let profile_id = "mock-openai".to_owned();
     let profile = ProviderProfile {
         id: profile_id.clone(),
         name: "Mock OpenAI".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some(mock_openai_base),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{mock_openai_base}/v1")),
     };
 
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
@@ -464,10 +521,18 @@ async fn openai_prompt_cache_key_e2e() {
     config.profiles = vec![profile];
     config.chat_model_choice = Some(crate::support::chat_on(&profile_id, "gpt-4o"));
 
-    let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        profile_id,
+        ProfileSecrets {
+            api_key: Some("prompt-cache-test-key".to_owned()),
+            ..Default::default()
+        },
+    );
+    let app = support::build_test_app(home.path(), config, credentials).await;
     let base = serve(app).await;
 
-    chat_over_socket(&base, "desktop", "Hello OpenAI").await;
+    chat_over_socket(&base, "desktop", "Hello OpenAI", None).await;
 
     let requests = recorded_openai.lock().unwrap().clone();
     assert_eq!(requests.len(), 1, "expected 1 recorded OpenAI request");

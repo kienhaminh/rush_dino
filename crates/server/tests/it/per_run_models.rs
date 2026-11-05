@@ -4,17 +4,17 @@ use std::{
 };
 
 use axum::{
+    Json, Router,
     extract::State,
     response::{IntoResponse, Response},
     routing::post,
-    Json, Router,
 };
 use futures::{SinkExt, StreamExt};
 use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::support::{self, signed::serve};
@@ -350,11 +350,13 @@ async fn chat_model_choice_is_durable_shared_and_always_names_a_model() {
         .await
         .unwrap();
     assert_eq!(unpicked.status(), reqwest::StatusCode::BAD_REQUEST);
-    assert!(unpicked
-        .text()
-        .await
-        .unwrap()
-        .contains("Choose a chat model"));
+    assert!(
+        unpicked
+            .text()
+            .await
+            .unwrap()
+            .contains("Choose a chat model")
+    );
     let on_disk: Value =
         serde_json::to_value(AppConfig::load_from_path(&home.path().join("config.toml")).unwrap())
             .unwrap();
@@ -381,15 +383,15 @@ async fn chat_model_choice_is_durable_shared_and_always_names_a_model() {
     reopened.stop().await;
 }
 
-/// Without a TypeSafe key, `auto` runs as `manual`, and a run that names no model uses the
-/// model picked in Main chat; a new pick applies to the next run without a restart.
+/// Without a TypeSafe key, `auto` runs as `manual`; Main uses its default model unless a request
+/// supplies an explicit override, which does not change later requests.
 #[tokio::test]
-async fn runs_without_a_model_use_the_main_chat_pick_and_auto_needs_a_key() {
+async fn runs_without_a_model_use_main_default_and_auto_needs_a_key() {
     let home = tempfile::tempdir().unwrap();
     let captured: Captured = Arc::default();
     let openai_base = serve(
         Router::new()
-            .route("/v1/chat/completions", post(openai))
+            .merge(support::responses_mock::routes(post(openai)))
             .with_state(captured.clone()),
     )
     .await;
@@ -401,7 +403,7 @@ async fn runs_without_a_model_use_the_main_chat_pick_and_auto_needs_a_key() {
         )],
         chat_model_choice: Some(rushdino_common::config::ChatModelChoice {
             profile_id: "openai-chat".into(),
-            model: "gpt-4.1".into(),
+            model: "gpt-6.1-terra".into(),
         }),
         ..Default::default()
     };
@@ -440,11 +442,15 @@ async fn runs_without_a_model_use_the_main_chat_pick_and_auto_needs_a_key() {
     assert!(refused.text().await.unwrap().contains("TypeSafe"));
 
     for (case, body, expected) in [
-        ("no profile, no model", json!({"message": "hi"}), "gpt-4.1"),
+        (
+            "no profile, no model",
+            json!({"message": "hi"}),
+            "gpt-6.1-terra",
+        ),
         (
             "profile only",
             json!({"message": "hi", "profile_id": "openai-chat"}),
-            "gpt-4.1",
+            "gpt-6.1-terra",
         ),
         (
             "explicit model",
@@ -465,14 +471,6 @@ async fn runs_without_a_model_use_the_main_chat_pick_and_auto_needs_a_key() {
     }
 
     client
-        .patch(format!("{base}/api/config"))
-        .json(&json!({"chat_model_choice": {"profile_id": "openai-chat", "model": "gpt-4.1-mini"}}))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-    client
         .post(format!("{base}/api/chat"))
         .json(&json!({"message": "hi"}))
         .send()
@@ -481,10 +479,10 @@ async fn runs_without_a_model_use_the_main_chat_pick_and_auto_needs_a_key() {
         .error_for_status()
         .unwrap();
     let model = captured.lock().unwrap().last().unwrap()["model"].clone();
-    evidence.push(json!({"case": "after a new pick", "model": model}));
-    assert_eq!(model, "gpt-4.1-mini");
+    evidence.push(json!({"case": "after explicit request override", "model": model}));
+    assert_eq!(model, "gpt-6.1-terra");
 
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("main_chat_model_pick.json");
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("main_model_resolution.json");
     std::fs::write(path, serde_json::to_vec_pretty(&evidence).unwrap()).unwrap();
 }
 

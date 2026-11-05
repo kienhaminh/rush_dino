@@ -11,28 +11,7 @@ use serde_json::{json, Value};
 const CRITERION: &str = "The scheduled check returns its evidence";
 
 async fn start(home: &std::path::Path) -> ToolHarness {
-    ToolHarness::start_with_credentials(
-        home,
-        |config| {
-            enable_scripts(config);
-            config.profiles[0].provider_kind = rushdino_common::config::Provider::OpenAI;
-            config.profiles[0].auth_method = rushdino_common::config::AuthMethod::ApiKey;
-            config.profiles[0].base_url = config.profiles[0]
-                .base_url
-                .as_ref()
-                .map(|base| format!("{base}/v1"));
-        },
-        |credentials| {
-            credentials.profiles.insert(
-                "recorded".into(),
-                rushdino_common::config::ProfileSecrets {
-                    api_key: Some("test-key".into()),
-                    ..Default::default()
-                },
-            );
-        },
-    )
-    .await
+    ToolHarness::start(home, enable_scripts).await
 }
 
 async fn create_project(h: &ToolHarness, home: &std::path::Path, name: &str) -> (String, String) {

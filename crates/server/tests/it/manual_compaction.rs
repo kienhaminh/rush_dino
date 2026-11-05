@@ -3,9 +3,9 @@ use crate::support::{self, mock_provider, signed::Signed};
 use chrono::{Duration, Utc};
 use reqwest::{Method, StatusCode};
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
-    models::Role,
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    models::Role,
 };
 use serde_json::json;
 use sqlx::SqlitePool;
@@ -105,7 +105,7 @@ async fn manual_compaction_persists_context_without_changing_the_transcript() {
         .expect("read compacted context");
     assert_eq!(summary.as_deref(), Some("summary of the earlier exchanges"));
     assert_eq!(cursor.as_deref(), before.get(4).map(String::as_str));
-    assert_eq!(model.as_deref(), Some("openai/gpt-6-astra"));
+    assert_eq!(model.as_deref(), Some("openai/gpt-6.1-terra"));
     assert_eq!(mock_requests.lock().unwrap().len(), 1, "one summary call");
     let pool = state.pool();
     let compaction_spans = support::eventually(
@@ -142,15 +142,23 @@ async fn manual_compaction_persists_context_without_changing_the_transcript() {
                 .any(|message| support::text_of(message) == "follow-up question")
         })
         .expect("follow-up provider request with the actual user message");
-    assert!(prompt
-        .iter()
-        .any(|message| { support::text_of(message).contains("summary of the earlier exchanges") }));
-    assert!(prompt
-        .iter()
-        .any(|message| support::text_of(message).contains("question 2: details worth preserving")));
-    assert!(prompt
-        .iter()
-        .any(|message| support::text_of(message).contains("answer 2: result of the earlier work")));
+    assert!(
+        prompt.iter().any(|message| {
+            support::text_of(message).contains("summary of the earlier exchanges")
+        })
+    );
+    assert!(
+        prompt
+            .iter()
+            .any(|message| support::text_of(message)
+                .contains("question 2: details worth preserving"))
+    );
+    assert!(
+        prompt
+            .iter()
+            .any(|message| support::text_of(message)
+                .contains("answer 2: result of the earlier work"))
+    );
     support::server::write_artifact(
         "manual_compaction.json",
         &json!({
@@ -247,7 +255,7 @@ async fn model_switch_compaction_uses_only_the_new_models_effective_history() {
         .fetch_one(state.pool().as_ref())
         .await
         .expect("read new model context");
-    assert_eq!(model.as_deref(), Some("openai/gpt-6-astra"));
+    assert_eq!(model.as_deref(), Some("openai/gpt-6.1-terra"));
     assert_eq!(summary.as_deref(), Some("summary of the new model window"));
     assert_eq!(cursor.as_deref(), ids.get(14).map(String::as_str));
 }
@@ -329,30 +337,32 @@ async fn failing_completion() -> (StatusCode, String) {
 async fn a_provider_failure_leaves_the_context_cursor_and_transcript_unchanged() {
     let home = tempfile::tempdir().expect("temp home");
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("initialize test home");
-    let mock_base = support::signed::serve(axum::Router::new().route(
-        "/v1/chat/completions",
-        axum::routing::post(failing_completion),
-    ))
+    let mock_base = support::signed::serve(
+        axum::Router::new().route("/v1/responses", axum::routing::post(failing_completion)),
+    )
     .await;
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("load test config");
     config.profiles = vec![ProviderProfile {
         id: "failure-mock".to_owned(),
         name: "failure-mock".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
         base_url: Some(format!("{mock_base}/v1")),
     }];
-    config.chat_model_choice = Some(support::chat_on("failure-mock", "fixture-model"));
-    let (app, state) = support::build_test_app_with_state(
-        home.path(),
-        config,
-        CredentialsConfig {
-            api_secret: Some(OPERATOR_SECRET.to_owned()),
+    config.chat_model_choice = Some(support::chat_on("failure-mock", "gpt-6.1-terra"));
+    let mut credentials = CredentialsConfig {
+        api_secret: Some(OPERATOR_SECRET.to_owned()),
+        ..Default::default()
+    };
+    credentials.profiles.insert(
+        "failure-mock".into(),
+        ProfileSecrets {
+            api_key: Some("test-key".into()),
             ..Default::default()
         },
-    )
-    .await;
+    );
+    let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
     let api = Signed::new(support::signed::serve(app).await, OPERATOR_SECRET);
     let conversation_id = create_conversation(&api, "Failure").await;
     let pool = state.pool();

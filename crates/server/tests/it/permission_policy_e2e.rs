@@ -15,25 +15,7 @@ use serde_json::{json, Value};
 use crate::support::{self, server::write_artifact, tool_llm::ToolHarness};
 
 async fn harness(home: &Path) -> ToolHarness {
-    ToolHarness::start_with_credentials(
-        home,
-        |config| {
-            let profile = &mut config.profiles[0];
-            profile.provider_kind = rushdino_common::config::Provider::OpenAI;
-            profile.auth_method = rushdino_common::config::AuthMethod::ApiKey;
-            profile.base_url = profile.base_url.as_ref().map(|url| format!("{url}/v1"));
-        },
-        |credentials| {
-            credentials.profiles.insert(
-                "recorded".to_owned(),
-                rushdino_common::config::ProfileSecrets {
-                    api_key: Some("test-key".to_owned()),
-                    ..Default::default()
-                },
-            );
-        },
-    )
-    .await
+    ToolHarness::start(home, |_| {}).await
 }
 
 async fn run(api: &support::signed::Signed, message: &str, policy: &str) -> Value {

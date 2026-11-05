@@ -281,11 +281,11 @@ fn assert_killed_blocker(blocker: &Value, reason: &str) {
 fn mock_config(home: &Path, kind: Provider, base_url: String) -> (AppConfig, CredentialsConfig) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
-    // The OpenAI mock implements chat completions, not the Responses API.
+    // Keep each profile's model in the provider family selected by its profile.
     let model = if matches!(kind, Provider::OpenAI) {
-        "gpt-4o"
+        "gpt-6.1-terra"
     } else {
-        "gpt-6-astra"
+        "claude-3-7-sonnet"
     };
     config.profiles = vec![ProviderProfile {
         id: "mock".to_owned(),
@@ -636,11 +636,12 @@ async fn failing_cron_jobs_and_agents_are_auto_paused_and_resume_resets_them() {
     let mock = Arc::new(Mock::default());
     let provider = serve(
         Router::new()
-            .route("/v1/messages", post(always_failing))
+            .route("/v1/responses", post(always_failing))
             .with_state(mock.clone()),
     )
     .await;
-    let (config, credentials) = mock_config(home.path(), Provider::Anthropic, provider);
+    let (config, credentials) =
+        mock_config(home.path(), Provider::OpenAI, format!("{provider}/v1"));
     assert_eq!(config.limits.consecutive_failures_before_pause, 3);
     let app = support::build_test_app(home.path(), config, credentials).await;
     let api = Api::new(serve(app).await, SECRET);

@@ -4,7 +4,10 @@ use axum::{
     body::{to_bytes, Body},
     http::{Method, Request, StatusCode},
 };
-use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
+use rushdino_common::{
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
+};
 use serde_json::{json, Value};
 use tower::util::ServiceExt;
 
@@ -34,14 +37,32 @@ async fn send(app: &axum::Router, method: Method, uri: &str, body: Value) -> (St
 #[tokio::test]
 async fn brain_memory_and_fact_management_e2e() {
     let home = tempfile::tempdir().expect("temp home");
+    let mock = support::signed::serve(axum::Router::new().merge(support::responses_mock::routes(
+        axum::routing::post(|| async { "data: [DONE]\n\n" }),
+    )))
+    .await;
     let profile = ProviderProfile {
-        id: "offline-ollama".to_owned(),
-        name: "Offline Ollama".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some("http://127.0.0.1:11434".to_owned()),
+        id: "recorded".to_owned(),
+        name: "Recorded OpenAI".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{mock}/v1")),
     };
-    let app = support::create_test_app(home.path(), vec![profile], "llama3.2").await;
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
+    let config_path = home.path().join("config.toml");
+    let mut config = AppConfig::load_from_path(&config_path).expect("config");
+    config.profiles = vec![profile];
+    config.chat_model_choice = Some(support::chat_on("recorded", "gpt-6.1-terra"));
+    config.knowledge_graph.enabled = true;
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "recorded".into(),
+        ProfileSecrets {
+            api_key: Some("test-key".into()),
+            ..Default::default()
+        },
+    );
+    let app = support::build_test_app(home.path(), config, credentials).await;
 
     let (status, saved) = send(
         &app,
@@ -98,20 +119,13 @@ async fn brain_memory_and_fact_management_e2e() {
         state["memory"]["content"],
         "# Preferences\nConcise answers\n"
     );
-    assert!(state["dailyFiles"]
-        .as_array()
-        .expect("daily files")
-        .iter()
-        .any(|file| file["content"] == "Updated note"));
-
-    let (status, _) = send(
-        &app,
-        Method::PATCH,
-        "/api/config",
-        json!({"knowledge_graph": {"enabled": true}}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    assert!(
+        state["dailyFiles"]
+            .as_array()
+            .expect("daily files")
+            .iter()
+            .any(|file| file["content"] == "Updated note")
+    );
 
     let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
         .await

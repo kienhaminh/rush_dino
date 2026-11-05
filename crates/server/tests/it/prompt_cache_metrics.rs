@@ -3,15 +3,15 @@ use crate::support;
 use std::{
     path::Path,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
-use axum::{extract::State, routing::post, Json, Router};
-use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
-use serde_json::{json, Value};
+use axum::{Json, Router, extract::State, routing::post};
+use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
 #[derive(Clone)]
@@ -99,7 +99,7 @@ async fn seed_capped_history(pool: &SqlitePool, conversation_id: &str) {
              (span_id, trace_id, kind, name, status, conversation_id, attributes_json, \
               provider, model, prompt_tokens, cache_read_tokens, started_at, created_at) \
              VALUES (?1, 'cap-trace', 'llm_call', 'llm_call', 'ok', ?2, \
-                     '{\"breakdownScaled\":true}', 'openai', 'fixture-model', 1, 0, ?3, ?3)",
+                     '{\"breakdownScaled\":true}', 'openai', 'gpt-6.1-terra', 1, 0, ?3, ?3)",
         )
         .bind(span_id)
         .bind(conversation_id)
@@ -122,7 +122,7 @@ async fn seed_invalid_and_old_history(pool: &SqlitePool, conversation_id: &str) 
              (span_id, trace_id, kind, name, status, conversation_id, attributes_json, \
               provider, model, prompt_tokens, cache_read_tokens, started_at, created_at) \
              VALUES (?1, 'invalid-trace', 'llm_call', 'llm_call', 'ok', ?2, \
-                     '{\"breakdownScaled\":true}', 'openai', 'fixture-model', 100, ?3, ?4, ?4)",
+                     '{\"breakdownScaled\":true}', 'openai', 'gpt-6.1-terra', 100, ?3, ?4, ?4)",
         )
         .bind(span_id)
         .bind(conversation_id)
@@ -142,22 +142,30 @@ async fn prompt_cache_history_uses_reported_per_call_usage_and_caps_points() {
     };
     let mock_base = support::signed::serve(
         Router::new()
-            .route("/v1/chat/completions", post(completions))
+            .merge(crate::support::responses_mock::routes(post(completions)))
             .with_state(mock.clone()),
     )
     .await;
-    let app = support::create_test_app(
-        home.path(),
-        vec![ProviderProfile {
-            id: "cache-history-mock".to_owned(),
-            name: "cache-history-mock".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            base_url: Some(mock_base),
-        }],
-        "fixture-model",
-    )
-    .await;
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
+    let mut config = rushdino_common::AppConfig::load_from_path(&home.path().join("config.toml"))
+        .expect("config");
+    config.profiles = vec![ProviderProfile {
+        id: "cache-history-mock".to_owned(),
+        name: "cache-history-mock".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{mock_base}/v1")),
+    }];
+    config.chat_model_choice = Some(support::chat_on("cache-history-mock", "gpt-6.1-terra"));
+    let mut credentials = rushdino_common::CredentialsConfig::default();
+    credentials.profiles.insert(
+        "cache-history-mock".to_owned(),
+        ProfileSecrets {
+            api_key: Some("test-key".into()),
+            ..Default::default()
+        },
+    );
+    let app = support::build_test_app(home.path(), config, credentials).await;
     let base = support::signed::serve(app).await;
     let api = support::signed::Signed::new(base.clone(), "unused");
     let pool = support::server::open_db(home.path()).await;
@@ -223,8 +231,8 @@ async fn prompt_cache_history_uses_reported_per_call_usage_and_caps_points() {
     assert!(points.windows(2).all(|pair| {
         pair[0]["createdAt"].as_str().unwrap() <= pair[1]["createdAt"].as_str().unwrap()
     }));
-    assert!(points.iter().all(|point| point["provider"] == "ollama"));
-    assert!(points.iter().all(|point| point["model"] == "fixture-model"));
+    assert!(points.iter().all(|point| point["provider"] == "openai"));
+    assert!(points.iter().all(|point| point["model"] == "gpt-6.1-terra"));
     let zero = points
         .iter()
         .find(|point| point["promptTokens"] == 1200)
@@ -243,9 +251,11 @@ async fn prompt_cache_history_uses_reported_per_call_usage_and_caps_points() {
         .unwrap();
     assert!(unknown["cacheReadTokens"].is_null(), "{unknown}");
     assert!(unknown["uncachedTokens"].is_null(), "{unknown}");
-    assert!(points
-        .iter()
-        .all(|point| point["callIndex"].as_i64().is_some()));
+    assert!(
+        points
+            .iter()
+            .all(|point| point["callIndex"].as_i64().is_some())
+    );
     assert_eq!(
         desktop["summary"],
         json!({
@@ -288,11 +298,13 @@ async fn prompt_cache_history_uses_reported_per_call_usage_and_caps_points() {
         empty_selection["selectedConversationId"], empty_id,
         "{empty_selection}"
     );
-    assert!(empty_selection["conversations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|conversation| conversation["id"] == empty_id && conversation["calls"] == 0));
+    assert!(
+        empty_selection["conversations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|conversation| conversation["id"] == empty_id && conversation["calls"] == 0)
+    );
     assert!(empty_selection["points"].as_array().unwrap().is_empty());
     assert_eq!(empty_selection["summary"]["calls"], 0, "{empty_selection}");
     assert!(empty_selection["summary"]["hitRate"].is_null());
@@ -355,11 +367,15 @@ async fn prompt_cache_history_uses_reported_per_call_usage_and_caps_points() {
         2,
         "{invalid_cache}"
     );
-    assert!(invalid_cache["points"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|point| { point["cacheReadTokens"].is_null() && point["uncachedTokens"].is_null() }));
+    assert!(
+        invalid_cache["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|point| {
+                point["cacheReadTokens"].is_null() && point["uncachedTokens"].is_null()
+            })
+    );
 
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prompt-cache-metrics.json");
     std::fs::write(&path, serde_json::to_string_pretty(&desktop).unwrap())

@@ -114,9 +114,9 @@ impl DreamEnv {
         config.profiles = vec![ProviderProfile {
             id: "recorded".to_owned(),
             name: "recorded".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            base_url: Some(llm_server.base.clone()),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: Some(format!("{}/v1", llm_server.base)),
         }];
         config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
             profile_id: "recorded".to_owned(),
@@ -137,13 +137,21 @@ impl DreamEnv {
         config
             .save_to_path(&home.join("config.toml"))
             .expect("save config");
-        CredentialsConfig {
+        let mut credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
             typesafe_api_key: Some(JEV_KEY.to_owned()),
             ..Default::default()
-        }
-        .save_to_path(&home.join("credentials.toml"))
-        .expect("save credentials");
+        };
+        credentials.profiles.insert(
+            "recorded".to_owned(),
+            rushdino_common::config::ProfileSecrets {
+                api_key: Some("recorded-test-key".to_owned()),
+                ..Default::default()
+            },
+        );
+        credentials
+            .save_to_path(&home.join("credentials.toml"))
+            .expect("save credentials");
         let jev_endpoint = format!("{}/jev", jev_server.base);
         let server =
             start_server_with_env(home, port, SECRET, &[("TYPESAFE_ENDPOINT", &jev_endpoint)])

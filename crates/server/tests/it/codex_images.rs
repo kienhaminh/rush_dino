@@ -4,13 +4,15 @@
 
 use std::path::Path;
 
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use axum::{Json, Router, routing::post};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rushdino_agent::images::GeneratedImage;
 use rushdino_common::{
+    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
-    init, AppConfig, CredentialsConfig,
+    init,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::support;
 
@@ -43,13 +45,21 @@ async fn fixture(mode: &str, expired: bool) -> (tempfile::TempDir, rushdino_serv
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
     config.local_clis.bin_dirs = vec![bin];
     config.agent.tool_evaluation = false;
+    async fn main_reply(Json(body): Json<Value>) -> String {
+        let chunk = json!({"choices": [{"index": 0, "delta": {"content": format!("mock:{}", body["model"])}, "finish_reason": "stop"}]});
+        format!("data: {chunk}\n\ndata: [DONE]\n\n")
+    }
+    let main_upstream = support::signed::serve(
+        Router::new().merge(support::responses_mock::routes(post(main_reply))),
+    )
+    .await;
     config.profiles = vec![
         ProviderProfile {
-            id: "offline".into(),
-            name: "Offline".into(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            base_url: Some("http://127.0.0.1:1".into()),
+            id: "main-openai".into(),
+            name: "Main OpenAI".into(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: Some(format!("{main_upstream}/v1")),
         },
         ProviderProfile {
             id: "image-oauth".into(),
@@ -60,10 +70,17 @@ async fn fixture(mode: &str, expired: bool) -> (tempfile::TempDir, rushdino_serv
         },
     ];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
-        profile_id: "offline".into(),
-        model: "fixture".into(),
+        profile_id: "main-openai".into(),
+        model: "gpt-6.1-terra".into(),
     });
     let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "main-openai".into(),
+        ProfileSecrets {
+            api_key: Some("main-openai-test-key".into()),
+            ..Default::default()
+        },
+    );
     credentials.profiles.insert(
         "image-oauth".into(),
         ProfileSecrets {
@@ -131,16 +148,19 @@ async fn image_generation_uses_rushdino_oauth_in_an_isolated_codex_worker() {
     assert_eq!(observed["credentialInEnvironment"], false);
     assert_eq!(observed["readDenied"], true);
     assert_eq!(observed["writeDenied"], true);
-    assert!(observed["prompt"]
-        .as_str()
-        .unwrap()
-        .contains("orange dinosaur"));
+    assert!(
+        observed["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("orange dinosaur")
+    );
     assert!(observed["prompt"].as_str().unwrap().contains("16:9"));
     assert!(observed["prompt"].as_str().unwrap().contains("2K"));
     assert!(!Path::new(observed["codexHome"].as_str().unwrap()).exists());
-    assert!(!png
-        .windows(oauth_token().len())
-        .any(|chunk| chunk == oauth_token().as_bytes()));
+    assert!(
+        !png.windows(oauth_token().len())
+            .any(|chunk| chunk == oauth_token().as_bytes())
+    );
     let artifact_dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     std::fs::create_dir_all(artifact_dir).unwrap();
     std::fs::write(artifact_dir.join("codex_image_generation.png"), png).unwrap();
