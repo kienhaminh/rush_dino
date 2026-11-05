@@ -309,6 +309,7 @@ async fn drive(
                 "iteration": iteration, "calls": response.tool_calls, "completed": {},
             });
             crate::approval_checkpoint::update(checkpoint);
+            let _ = crate::approval_checkpoint::flush().await;
         }
         let (outcome, changed) = dispatch_recording_changes(
             response.tool_calls,

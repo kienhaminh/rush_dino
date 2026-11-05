@@ -305,7 +305,7 @@ impl crate::AgentEngine {
             });
         } else {
             return Err(AppError::Conflict(
-                "workflow session attempt has an incomplete transcript; refusing to replay tool effects".into(),
+                "The session was not resumed. Its transcript was incomplete, so its steps were not run again.".into(),
             ));
         }
 

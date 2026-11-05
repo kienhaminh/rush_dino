@@ -151,7 +151,16 @@ impl WorkflowStore {
                     )
                 }
                 "unknown" => {
-                    let body = "The workflow outcome is uncertain. Open the workflow to review the latest state.";
+                    let session_note: Option<String> = sqlx::query_scalar(
+                        "SELECT error FROM workflow_attempts WHERE work_id=? AND status='unknown' AND error LIKE 'The session was not resumed%' ORDER BY completed_at DESC LIMIT 1",
+                    )
+                    .bind(&work)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                    let body = session_note.unwrap_or_else(|| {
+                        "The workflow outcome is uncertain. Open the workflow to review the latest state."
+                            .to_owned()
+                    });
                     (
                         WorkflowOutcome::Uncertain,
                         format!("{link}\n\n{body}"),

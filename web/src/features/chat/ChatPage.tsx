@@ -38,6 +38,7 @@ import { isOutgoingRecorded, type OutgoingMessage } from "./outgoingMessage";
 import { useTurnTrace } from "./useTurnTrace";
 import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
+import { dinoStatus, liveTeammateCount } from "./dinoStatus";
 import type { Message } from "./api";
 import { type ChatComposerHandle, ChatComposer } from "./ChatComposer";
 import "./chat-layout.css";
@@ -79,6 +80,8 @@ export function ChatPage() {
   const data = conversation.data;
   const activeRun = data?.activeRun;
   const activeTrace = useTurnTrace(activeRun?.traceId, { live: true });
+  const liveTeammates = liveTeammateCount(activeTrace);
+  const runStatus = dinoStatus(activeRun, liveTeammates);
   const messages = useMemo(
     () =>
       data?.messages.filter(
@@ -160,7 +163,7 @@ export function ChatPage() {
               : submit.isPending
                 ? "Submitting…"
                 : activeRun
-                  ? activeRun.state.replaceAll("_", " ")
+                  ? runStatus.label
                   : "Ready"}
         </Badge>
         <PageActions at="controls">
@@ -338,6 +341,7 @@ export function ChatPage() {
         open={inspectorVisible}
         isMobile={isMobile}
         conversation={data}
+        liveTeammates={liveTeammates}
         onClose={closeInspector}
       />
     </div>

@@ -492,6 +492,65 @@ async fn kill_switch_recovery_preserves_legacy_agent_session_uncertainty() {
 }
 
 #[tokio::test]
+async fn an_incomplete_agent_session_says_it_was_not_resumed_and_why() {
+    let (_home, pool, store) = setup().await;
+    let work = start_graph(&store, graph()).await;
+    let legacy = json!({
+        "schemaVersion": 3,
+        "objective": "Legacy session",
+        "criteria": ["Complete the session"],
+        "maxConcurrency": 1,
+        "nodes": [{
+            "id": "collect", "capability": "agent_session", "instructions": "Work",
+            "dependsOn": [], "inputs": [], "outputs": [],
+            "timeoutSeconds": 60, "maxAttempts": 1
+        }]
+    });
+    let legacy_graph: WorkflowGraph = serde_json::from_value(legacy.clone()).unwrap();
+    let revision = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO workflow_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES (?,'owner-a',?,2,?,?,?)")
+        .bind(&revision)
+        .bind(&work)
+        .bind(legacy.to_string())
+        .bind(rushdino_common::orchestration::workflow_graph_digest(&legacy_graph).unwrap())
+        .bind(now_rfc3339_millis())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE works SET revision_id=? WHERE work_id=?")
+        .bind(&revision)
+        .bind(&work)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let attempt = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO workflow_attempts (attempt_id,owner_id,work_id,revision_id,node_id,ordinal,status,input_json,started_at) VALUES (?,'owner-a',?,?,'collect',1,'running','{}',?)")
+        .bind(&attempt).bind(&work).bind(&revision).bind(now_rfc3339_millis())
+        .execute(&pool).await.unwrap();
+
+    store.graph_recover().await.unwrap();
+
+    let error: String =
+        sqlx::query_scalar("SELECT error FROM workflow_attempts WHERE attempt_id=?")
+            .bind(&attempt)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(error.starts_with("The session was not resumed."), "{error}");
+    assert!(
+        error.contains("not run again"),
+        "the message does not say why: {error}"
+    );
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM workflow_attempts WHERE attempt_id=?")
+            .bind(&attempt)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "unknown");
+}
+
+#[tokio::test]
 async fn kill_switch_recovery_keeps_interrupted_script_effects_unknown() {
     let (_home, pool, store) = setup().await;
     let work = start_graph(&store, script_graph()).await;

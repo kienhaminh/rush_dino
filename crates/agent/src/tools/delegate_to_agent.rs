@@ -104,6 +104,12 @@ fn session_lock(session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
     lock
 }
 
+/// Serializes delegations that would write the same workspace, so each effect
+/// belongs to one teammate (ADR 0093).
+fn write_scope_lock(workspace: &str) -> Arc<tokio::sync::Mutex<()>> {
+    session_lock(&format!("write-scope:{workspace}"))
+}
+
 pub struct DelegateToAgentTool {
     pub project_team: Arc<crate::project_team::ProjectTeam>,
     pub agent_manager: Arc<AgentManager>,
@@ -519,6 +525,41 @@ impl Tool for DelegateToAgentTool {
                     .map(|member| member.session_id.clone())
             })
             .unwrap_or_else(|| agent_name.to_lowercase().replace(' ', "-"));
+        let child_run_id = continuation
+            .as_ref()
+            .map(|saved| saved.child_run_id.clone())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        // The repository is known before any worktree exists, so a crash during
+        // creation still points recovery at that checkout and the same assignment.
+        let repository = if let Some(saved) = &continuation {
+            saved.repository.clone()
+        } else {
+            delegation_repository(
+                &self.conversation.pool(),
+                project.as_deref(),
+                &parent_ctx,
+                requested_repository,
+            )
+            .await?
+        };
+        if crate::approval_checkpoint::current().is_some() && continuation.is_none() {
+            let reserved = serde_json::to_value(Continuation {
+                agent: agent_name.to_owned(),
+                task: task.to_owned(),
+                conversation_id: conv_id_str.clone(),
+                child_run_id: child_run_id.clone(),
+                repository: repository.clone(),
+                worktree: None,
+                opening_ids: Vec::new(),
+                model_override: None,
+                allowed_tools: Vec::new(),
+            })
+            .map_err(|error| {
+                AppError::Agent(format!("invalid delegation continuation: {error}"))
+            })?;
+            crate::approval_checkpoint::ensure_child_metadata(reserved);
+            crate::approval_checkpoint::flush().await?;
+        }
         if continuation.is_some() && project.is_some() {
             epoch = self
                 .epochs
@@ -580,21 +621,6 @@ impl Tool for DelegateToAgentTool {
             let _ = hook.on_session_created(&conv_id_str, parent_session).await;
         }
 
-        let child_run_id = continuation
-            .as_ref()
-            .map(|saved| saved.child_run_id.clone())
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
-        let repository = if let Some(saved) = &continuation {
-            saved.repository.clone()
-        } else {
-            delegation_repository(
-                &self.conversation.pool(),
-                project.as_deref(),
-                &parent_ctx,
-                requested_repository,
-            )
-            .await?
-        };
         let worktree = if let Some(saved) = &continuation {
             match (&repository, &saved.worktree) {
                 (Some(repo), Some(worktree)) => {
@@ -603,6 +629,17 @@ impl Tool for DelegateToAgentTool {
                     Some(
                         crate::workspace_fork::blocking(move || {
                             crate::delegation_worktrees::resume(&repo, &worktree)
+                        })
+                        .await?,
+                    )
+                }
+                (Some(repo), None) => {
+                    let repo = repo.clone();
+                    let assignment = child_run_id.clone();
+                    Some(
+                        crate::workspace_fork::blocking(move || {
+                            let limit = worktree_limit(&repo)?;
+                            crate::delegation_worktrees::claim(&repo, &assignment, limit)
                         })
                         .await?,
                     )
@@ -620,13 +657,39 @@ impl Tool for DelegateToAgentTool {
             Some(
                 crate::workspace_fork::blocking(move || {
                     let limit = worktree_limit(&repo)?;
-                    crate::delegation_worktrees::create(&repo, &assignment, limit)
+                    crate::delegation_worktrees::claim(&repo, &assignment, limit)
                 })
                 .await?,
             )
         } else {
             None
         };
+        if crate::approval_checkpoint::current().is_some() {
+            let reserved = serde_json::to_value(Continuation {
+                agent: agent_name.to_owned(),
+                task: task.to_owned(),
+                conversation_id: conv_id_str.clone(),
+                child_run_id: child_run_id.clone(),
+                repository: repository.clone(),
+                worktree: worktree.clone(),
+                opening_ids: continuation
+                    .as_ref()
+                    .map(|saved| saved.opening_ids.clone())
+                    .unwrap_or_default(),
+                model_override: continuation
+                    .as_ref()
+                    .and_then(|saved| saved.model_override.clone()),
+                allowed_tools: continuation
+                    .as_ref()
+                    .map(|saved| saved.allowed_tools.clone())
+                    .unwrap_or_default(),
+            })
+            .map_err(|error| {
+                AppError::Agent(format!("invalid delegation continuation: {error}"))
+            })?;
+            crate::approval_checkpoint::set_child_metadata(reserved, true);
+            crate::approval_checkpoint::flush().await?;
+        }
         if let Some(hook) = self
             .session_hook
             .as_ref()
@@ -644,6 +707,20 @@ impl Tool for DelegateToAgentTool {
                     source: "tool:delegate",
                 })
                 .await;
+        } else {
+            let now = chrono::Utc::now().to_rfc3339();
+            sqlx::query(
+                "INSERT OR IGNORE INTO runtime_runs (id, kind, state, source, session_id, conversation_id, title, input_text, provider, model, policy_decision, approval_state, sandbox_state, effective_scope, abort_requested, parent_session_id, parent_run_id, created_at, started_at, updated_at) VALUES (?1, 'assistant', 'running', 'tool:delegate', ?2, ?2, ?3, ?4, 'internal', 'agent', 'allow', 'not_required', 'unknown', 'workspace', 0, ?5, ?6, ?7, ?7, ?7)",
+            )
+            .bind(&child_run_id)
+            .bind(&conv_id_str)
+            .bind(format!("{agent_name}: {}", title_from(task)))
+            .bind(task)
+            .bind(parent_session)
+            .bind(parent_run)
+            .bind(&now)
+            .execute(self.conversation.pool().as_ref())
+            .await?;
         }
         let setup = async {
             if continuation.is_none() && project.is_some() && epoch.agent_prompt(agent_name).is_none() {
@@ -771,18 +848,38 @@ impl Tool for DelegateToAgentTool {
                 .await?; }
 
             messages.push(Message::new(
-                Uuid::new_v4().to_string(),
+                format!("{child_run_id}:open:user"),
                 Role::User,
                 task.to_owned(),
             ));
-            // Persist the opening messages before the loop so they are visible
-            // even if the react loop errors out.
-            let mut persisted: std::collections::HashSet<_> = continuation.as_ref()
-                .map(|saved| saved.opening_ids.iter().cloned().collect()).unwrap_or_default();
-            for message in messages.iter().filter(|m| continuation.is_none() && m.is_ephemeral != Some(true)) {
-                self.conversation
-                    .save_message(&conv_id_str, message)
-                    .await?;
+            // Stable ids so a resumed delegation does not append the opening again.
+            let mut open_index = 0usize;
+            for message in messages.iter_mut() {
+                if message.is_ephemeral == Some(true) || message.role == Role::System {
+                    continue;
+                }
+                if message.id != format!("{child_run_id}:open:user") {
+                    message.id = format!("{child_run_id}:open:{open_index}");
+                    open_index += 1;
+                }
+            }
+            let mut persisted: std::collections::HashSet<_> = std::collections::HashSet::new();
+            for message in messages
+                .iter()
+                .filter(|message| message.is_ephemeral != Some(true) && message.role != Role::System)
+            {
+                let exists: i64 = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND conversation_id=?)",
+                )
+                .bind(&message.id)
+                .bind(&conv_id_str)
+                .fetch_one(self.conversation.pool().as_ref())
+                .await?;
+                if exists == 0 {
+                    self.conversation
+                        .save_message(&conv_id_str, message)
+                        .await?;
+                }
                 persisted.insert(message.id.clone());
             }
 
@@ -848,6 +945,14 @@ impl Tool for DelegateToAgentTool {
                 return Err(error);
             }
         };
+        let _write_scope = child_ctx
+            .workspace_override
+            .as_ref()
+            .map(|path| write_scope_lock(&path.to_string_lossy()));
+        let _write_scope = match _write_scope {
+            Some(lock) => Some(lock.lock_owned().await),
+            None => None,
+        };
 
         let metadata = serde_json::to_value(Continuation {
             agent: agent_name.to_owned(),
@@ -864,6 +969,8 @@ impl Tool for DelegateToAgentTool {
                 .unwrap_or_else(|| parse_tool_list(&template.tools)),
         })
         .map_err(|error| AppError::Agent(format!("invalid delegation continuation: {error}")))?;
+        crate::approval_checkpoint::set_child_metadata(metadata.clone(), true);
+        crate::approval_checkpoint::flush().await?;
 
         // Create a streaming channel for the delegate's react loop. If the
         // parent has a ws_event_tx, spawn a forwarder task that wraps each
@@ -934,6 +1041,7 @@ impl Tool for DelegateToAgentTool {
                 attributes: Some(serde_json::json!({
                     "agentName": agent_name,
                     "delegationDepth": current_depth + 1,
+                    "resumed": continuation.is_some(),
                     "model": child_config.model_override.as_deref().unwrap_or(&choice.model),
                     "modelSource": choice.source,
                     "modelReason": choice.reason,
@@ -1173,6 +1281,32 @@ mod tests {
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("unknown agent"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_same_write_scope_is_serialized_and_another_scope_is_not() {
+        let shared = write_scope_lock("/tmp/rushdino-shared-write-scope");
+        let held = shared.clone().lock_owned().await;
+        let again = write_scope_lock("/tmp/rushdino-shared-write-scope");
+        let other = write_scope_lock("/tmp/rushdino-other-write-scope");
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), other.lock())
+                .await
+                .is_ok(),
+            "a different write scope waited"
+        );
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), again.lock())
+                .await
+                .is_err(),
+            "the same write scope ran beside the holder"
+        );
+        drop(held);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), again.lock())
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]

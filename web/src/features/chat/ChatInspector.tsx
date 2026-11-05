@@ -64,11 +64,13 @@ export function ChatInspector({
   open,
   isMobile,
   conversation,
+  liveTeammates = 0,
   onClose,
 }: {
   open: boolean;
   isMobile: boolean;
   conversation?: Conversation;
+  liveTeammates?: number;
   onClose: () => void;
 }) {
   const [expanded, setExpanded] = useState<string[]>(["context"]);
@@ -113,7 +115,11 @@ export function ChatInspector({
       className="min-h-0 flex-1 overflow-hidden"
       viewportProps={{ "aria-label": "Runtime status sections" }}
     >
-      <DinoStatusCard conversation={conversation} enabled={open} />
+      <DinoStatusCard
+        conversation={conversation}
+        enabled={open}
+        liveTeammates={liveTeammates}
+      />
       <div className="runtime-status-stacks">
         <Accordion multiple value={expanded} onValueChange={setExpanded}>
           <Stack

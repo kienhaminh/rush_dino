@@ -267,7 +267,24 @@ impl Tool for ShellExecTool {
                     if safety.kill_switch.engaged() {
                         return Err(crate::safety::halted());
                     }
-                    self.broker.execute_prepared_shell(request, launch).await
+                    let shell_id = crate::shell_inflight::new_id();
+                    let pool = crate::approval_checkpoint::bound_pool();
+                    if let Some(pool) = &pool {
+                        crate::shell_inflight::note_running(
+                            pool,
+                            &shell_id,
+                            request.run_id.as_deref(),
+                            request.conversation_id.as_deref(),
+                            &request.command,
+                            launch.cwd.to_str().unwrap_or(""),
+                        )
+                        .await?;
+                    }
+                    let result = self.broker.execute_prepared_shell(request, launch).await;
+                    if let Some(pool) = &pool {
+                        let _ = crate::shell_inflight::note_done(pool, &shell_id).await;
+                    }
+                    result
                 })
                 .await?
         };

@@ -280,11 +280,7 @@ impl AgentEngine {
                     serde_json::to_value(input).map_err(|e| AppError::Agent(e.to_string()))?;
                 Some(checkpoint)
             }
-            Some(_) => {
-                return Err(AppError::Conflict(
-                    "another approval is already pending for this run".into(),
-                ));
-            }
+            Some(_) => None,
             None => {
                 crate::durable_shell::DurableShellStore::checkpoint_for_caller(
                     self.pool.clone(),
@@ -346,10 +342,7 @@ fn contains_operation(frame: &serde_json::Value, id: &str) -> bool {
 }
 
 fn active_leaf(mut frame: serde_json::Value) -> serde_json::Value {
-    loop {
-        let Some(key) = frame["active_call"].as_str().map(str::to_owned) else {
-            break;
-        };
+    while let Some(key) = frame["active_call"].as_str().map(str::to_owned) {
         let Some(mut child) = frame["react"]["children"].get(&key).cloned() else {
             break;
         };

@@ -11,11 +11,13 @@ import "./DinoStatusCard.css";
 export function DinoStatusCard({
   conversation,
   enabled,
+  liveTeammates = 0,
 }: {
   conversation?: Conversation;
   enabled: boolean;
+  liveTeammates?: number;
 }) {
-  const status = dinoStatus(conversation?.activeRun);
+  const status = dinoStatus(conversation?.activeRun, liveTeammates);
   // Runs whose title failed are not asked again, so a failing model is not
   // called on every refresh.
   const untitled = useRef(new Set<string>());

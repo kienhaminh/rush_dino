@@ -27,6 +27,9 @@ _Avoid_: Project manager agent, lead
 A workspace-wide definition (prompt, model tier, tools, claim tags) reused through isolated sessions. Creating a Project does not create new Agent definitions.
 _Avoid_: Employee, worker
 
+**Write scope**:
+The workspace a delegated teammate may change. Teammates that run together in one turn do not write the same workspace at the same time (ADR 0093).
+
 **Model tier**:
 A capability level (`fast`, `balanced`, `deep`) Main selects for delegated team work, defaulting to `fast`.
 _Avoid_: Model level, model size

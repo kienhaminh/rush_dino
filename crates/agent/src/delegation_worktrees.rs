@@ -313,6 +313,47 @@ pub fn resume(repo: &Path, saved: &DelegationWorktree) -> Result<DelegationWorkt
     Ok(resumed)
 }
 
+/// Reuses the worktree already created for `assignment_id`. An unfinished
+/// record is not replaced with a second branch.
+pub fn claim(
+    repo: &Path,
+    assignment_id: &str,
+    max_linked_worktrees: Option<usize>,
+) -> Result<DelegationWorktree> {
+    if let Some(existing) = find_assignment(repo, assignment_id)? {
+        if !existing.ready {
+            return Err(AppError::Conflict(
+                "delegation worktree creation did not finish; it was not retried".into(),
+            ));
+        }
+        return resume(repo, &existing.worktree);
+    }
+    create(repo, assignment_id, max_linked_worktrees)
+}
+
+fn find_assignment(repo: &Path, assignment_id: &str) -> Result<Option<Record>> {
+    let common = common(repo)?;
+    let _lock = Lock::acquire(&common)?;
+    let dir = common.join("rushdino-delegations");
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension() != Some(OsStr::new("json")) {
+            continue;
+        }
+        let record: Record =
+            serde_json::from_slice(&fs::read(path)?).map_err(|parse| error(parse.to_string()))?;
+        if record.worktree.assignment_id == assignment_id {
+            return Ok(Some(record));
+        }
+    }
+    Ok(None)
+}
+
 pub fn create(
     repo: &Path,
     assignment_id: &str,

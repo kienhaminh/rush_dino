@@ -121,6 +121,17 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
             history["pendingChanges"], false,
             "{name} Epoch drifts from its own tools: {history}"
         );
+        let notice: String =
+            sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id=? AND id=?")
+                .bind(session)
+                .bind(format!("delegation-unavailable-{session}"))
+                .fetch_one(h.state.pool().as_ref())
+                .await
+                .expect("delegation notice");
+        assert_eq!(
+            notice, "Delegation was not available.",
+            "{name} did not tell the operator"
+        );
         artifact[name] =
             json!({"advertised": advertised(&requests[0]), "epochId": history["epochId"]});
     }

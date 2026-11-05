@@ -1,8 +1,8 @@
-//! Recoverable turns serialize delegations so their approval checkpoints have one active path.
+//! Recoverable turns run delegations to different teammates side by side.
 //!
 //! Failure modes this guards:
-//! - a later delegation starts before the earlier checkpoint continuation is complete;
-//! - serial dispatch drops a teammate's work or result.
+//! - the second teammate waits until the first has left the provider;
+//! - parallel dispatch drops a teammate's work or result.
 
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use serde_json::json;
 use crate::support::tool_llm::ToolHarness;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn recoverable_delegations_keep_checkpoint_order_and_both_results() {
+async fn recoverable_delegations_overlap_and_keep_both_results() {
     let home = tempfile::tempdir().expect("disposable home");
     rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
     let h = ToolHarness::start(home.path(), |_| {}).await;
@@ -49,7 +49,7 @@ async fn recoverable_delegations_keep_checkpoint_order_and_both_results() {
         .await
         .expect("Stego's turn reached the provider");
 
-    // Stego is held at the provider; the durable parent must not start its next tool.
+    // Stego is held at the provider; Parasaur still starts.
     let writer_reached = tokio::time::timeout(Duration::from_secs(1), async {
         loop {
             let seen = {
@@ -78,8 +78,8 @@ async fn recoverable_delegations_keep_checkpoint_order_and_both_results() {
     .await;
     paused.release();
     assert!(
-        writer_reached.is_err(),
-        "Parasaur started before the prior recoverable delegation settled: {:?}",
+        writer_reached.is_ok(),
+        "Parasaur did not start while Stego was still at the provider: {:?}",
         h.requests
             .lock()
             .unwrap()
@@ -97,6 +97,35 @@ async fn recoverable_delegations_keep_checkpoint_order_and_both_results() {
         ))
         .await;
     assert_eq!(completed["state"], "completed", "{completed}");
+    assert_eq!(
+        completed["outputText"], "Both teammates answered.",
+        "Main's one answer: {completed}"
+    );
+    let assistants: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE conversation_id='desktop' AND role='assistant'",
+    )
+    .fetch_all(h.state.pool().as_ref())
+    .await
+    .unwrap();
+    assert_eq!(
+        assistants
+            .iter()
+            .filter(|content| content.contains("Both teammates answered."))
+            .count(),
+        1,
+        "one operator-facing reply: {assistants:?}"
+    );
+    assert!(
+        assistants
+            .iter()
+            .all(|content| !content.contains("done: market notes")
+                && !content.contains("done: tagline")),
+        "teammate reports are not extra operator messages: {assistants:?}"
+    );
+    let stego = home.path().join("agents/stego/workspace");
+    let parasaur = home.path().join("agents/parasaur/workspace");
+    assert!(stego.is_dir() && parasaur.is_dir());
+    assert_ne!(stego, parasaur, "teammates share a write scope");
     let requests = h.requests.lock().unwrap().clone();
     for report in ["done: market notes", "done: tagline"] {
         assert!(
@@ -117,5 +146,192 @@ async fn recoverable_delegations_keep_checkpoint_order_and_both_results() {
             "run": completed, "requests": requests,
         }),
     );
+    h.stop().await;
+}
+
+fn teammate_user_tasks(requests: &[serde_json::Value], marker: &str) -> Vec<String> {
+    requests
+        .iter()
+        .filter_map(|request| {
+            let messages = request["messages"].as_array()?;
+            let is_teammate = messages.iter().any(|message| {
+                matches!(message["role"].as_str(), Some("system" | "developer"))
+                    && crate::support::text_of(message).contains(marker)
+            });
+            if !is_teammate {
+                return None;
+            }
+            messages
+                .iter()
+                .rev()
+                .find(|message| message["role"] == "user")
+                .map(crate::support::text_of)
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_delegations_to_one_teammate_do_not_overlap() {
+    let home = tempfile::tempdir().expect("disposable home");
+    rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let first = "First Stego task: list the tea stalls.";
+    let second = "Second Stego task: name the best stall.";
+    let input = json!({"steps": [[
+        {"tool": "delegate", "args": {"agent_name": "stego", "task": first}},
+        {"tool": "delegate", "args": {"agent_name": "stego", "task": second}}
+    ]]});
+    h.llm
+        .final_replies
+        .lock()
+        .unwrap()
+        .insert(input.to_string(), "Stego did both.".into());
+    for task in [first, second] {
+        h.llm
+            .final_replies
+            .lock()
+            .unwrap()
+            .insert(task.into(), format!("done: {task}"));
+    }
+    let paused = h.llm.pause_every_request_containing("teal stegosaurus");
+    let run = h
+        .api
+        .post(
+            "/api/runs",
+            json!({"message": input.to_string(), "conversationId": "desktop"}),
+        )
+        .await;
+    let run_id = run["id"].as_str().expect("run id").to_owned();
+    tokio::time::timeout(Duration::from_secs(20), paused.wait_for_request())
+        .await
+        .expect("a Stego turn reached the provider");
+    let overlapped = tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let tasks = teammate_user_tasks(&h.requests.lock().unwrap(), "teal stegosaurus");
+            if tasks.len() > 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    let tasks = teammate_user_tasks(&h.requests.lock().unwrap(), "teal stegosaurus");
+    assert!(
+        overlapped.is_err(),
+        "Stego's session had two provider calls at once: {tasks:?}"
+    );
+    assert_eq!(tasks.len(), 1, "one Stego turn at a time: {tasks:?}");
+    paused.release();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let tasks = teammate_user_tasks(&h.requests.lock().unwrap(), "teal stegosaurus");
+            if tasks.len() >= 2 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the other Stego task should start after the first leaves the provider");
+    paused.release_all();
+    let completed = h
+        .api
+        .get(&format!(
+            "/api/runs/{run_id}/wait?timeoutMs=30000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(completed["state"], "completed", "{completed}");
+    let tasks = teammate_user_tasks(&h.requests.lock().unwrap(), "teal stegosaurus");
+    assert!(tasks.iter().any(|task| task == first) && tasks.iter().any(|task| task == second));
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fifth_top_level_delegation_waits_for_a_slot() {
+    let home = tempfile::tempdir().expect("disposable home");
+    rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let tasks = [
+        ("stego", "Slot task for Stego."),
+        ("parasaur", "Slot task for Parasaur."),
+        ("ankylo", "Slot task for Ankylo."),
+        ("bronto", "Slot task for Bronto."),
+        ("rex", "Slot task for Rex."),
+    ];
+    let calls: Vec<_> = tasks
+        .iter()
+        .map(|(agent, task)| json!({"tool": "delegate", "args": {"agent_name": agent, "task": task}}))
+        .collect();
+    let input = json!({"steps": [calls]});
+    h.llm
+        .final_replies
+        .lock()
+        .unwrap()
+        .insert(input.to_string(), "All five answered.".into());
+    for (_, task) in tasks {
+        h.llm
+            .final_replies
+            .lock()
+            .unwrap()
+            .insert((*task).to_owned(), format!("done: {task}"));
+    }
+    let paused = h.llm.pause_every_request_containing("on the RushDino team");
+    let run = h
+        .api
+        .post(
+            "/api/runs",
+            json!({"message": input.to_string(), "conversationId": "desktop"}),
+        )
+        .await;
+    let run_id = run["id"].as_str().expect("run id").to_owned();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let count =
+                teammate_user_tasks(&h.requests.lock().unwrap(), "on the RushDino team").len();
+            if count >= 4 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("four teammates should reach the provider");
+    let fifth_early = tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let count =
+                teammate_user_tasks(&h.requests.lock().unwrap(), "on the RushDino team").len();
+            if count >= 5 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(
+        fifth_early.is_err(),
+        "a fifth teammate started before a slot freed: {:?}",
+        teammate_user_tasks(&h.requests.lock().unwrap(), "on the RushDino team")
+    );
+    paused.release();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let count =
+                teammate_user_tasks(&h.requests.lock().unwrap(), "on the RushDino team").len();
+            if count >= 5 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the fifth teammate starts after a slot frees");
+    paused.release_all();
+    let completed = h
+        .api
+        .get(&format!(
+            "/api/runs/{run_id}/wait?timeoutMs=30000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(completed["state"], "completed", "{completed}");
     h.stop().await;
 }
