@@ -56,10 +56,11 @@ remain blocked. The operator approves the full pending command and working direc
 not a general grant.
 
 Main and delegated approvals suspend a durable call chain at its pending tool boundary.
+One recoverable turn may run several delegations together; the chain keeps every sibling.
 Recovery reserves the original conversation lane and reuses completed tool results.
 Detached shell owners preserve pending CLI calls across server replacement; idempotent
 process-start receipts prevent duplicate launches. A claimed execution with an uncertain
-outcome is never automatically replayed.
+outcome is never automatically replayed. Full Access shells stay outside that chain.
 
 | Boundary | Owns |
 | --- | --- |

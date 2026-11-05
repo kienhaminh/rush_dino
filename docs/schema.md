@@ -12,6 +12,8 @@ remain readable; current provider responses must supply the action-reference
 Choice, and the host derives target-comparison signals before authorization.
 No saved assessment is replayed as a grant.
 
+A recoverable turn stores one call chain in `turn_checkpoints`. Each suspended shell command is its own `approval_requests` row, so one sibling's approval does not replace another's. `shell_inflight` records a shell before it launches; a row still running after restart is an unknown outcome, not a second launch (ADR 0093).
+
 `runtime_runs.review_reference_json` holds a bounded, immutable reference window
 captured in the direct operator run's admission transaction. It is private review
 evidence, including an optional reference to the prior denied command, not another grant.

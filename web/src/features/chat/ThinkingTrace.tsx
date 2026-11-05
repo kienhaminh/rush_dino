@@ -26,7 +26,16 @@ type Step = {
   team: Teammate | null;
 };
 
-type TeammateState = "starting" | "working" | "waiting" | "done" | "failed";
+type TeammateState =
+  | "starting"
+  | "working"
+  | "continuing"
+  | "waiting"
+  | "approval"
+  | "done"
+  | "failed"
+  | "unknown"
+  | "stopped";
 
 type Teammate = {
   agent: string;
@@ -383,23 +392,47 @@ function teammateOf(trace: Trace, call: Span): Teammate | null {
       )
     : [];
   const current = steps.filter((step) => step.status === "running").at(-1);
+  const excerpt = run?.outputExcerpt ?? call.outputExcerpt ?? "";
+  const unknown =
+    excerpt.includes("Outcome unknown") ||
+    excerpt.includes("Couldn't confirm whether this finished") ||
+    excerpt.includes("This shell was in flight when RushDino stopped");
+  const resumed = call.attributes?.resumed === true || run?.attributes?.resumed === true;
   const state: TeammateState =
-    call.status === "error"
-      ? "failed"
-      : !live
-        ? "done"
-        : current?.tool === "request_user_input"
-          ? "waiting"
-          : current || steps.length > 0
-            ? "working"
-            : "starting";
-  const reason = (run?.outputExcerpt ?? call.outputExcerpt)?.split("\n")[0];
+    call.status === "cancelled"
+      ? "stopped"
+      : unknown
+        ? "unknown"
+        : excerpt.includes("max delegation depth")
+          ? "failed"
+          : call.status === "error"
+            ? "failed"
+            : !live
+              ? "done"
+              : current?.tool === "request_user_input"
+                ? "waiting"
+                : current?.tool === "bash" && excerpt.includes("Needs your OK")
+                  ? "approval"
+                  : current || steps.length > 0
+                    ? "working"
+                    : resumed
+                      ? "continuing"
+                      : "starting";
+  const reason = excerpt.split("\n")[0];
   const status = {
     starting: "Starting",
+    continuing: "Continuing",
     working: `Working · ${current?.label ?? "Thinking"}`,
     waiting: "Waiting for your answer",
+    approval: "Waiting for your approval",
     done: `Done · ${plural(steps.length, "step")}`,
-    failed: `Failed${reason ? ` · ${reason}` : ""}`,
+    failed: excerpt.includes("max delegation depth")
+      ? "Not started · nested too deep"
+      : `Failed${reason ? ` · ${reason}` : ""}`,
+    unknown: excerpt.includes("This shell was in flight")
+      ? "Interrupted · Outcome unknown"
+      : "Outcome unknown",
+    stopped: "Stopped",
   }[state];
   return {
     agent,
@@ -521,7 +554,11 @@ function useNow(live: boolean, now: number | undefined): number {
  */
 function TeammateCard({ team, now }: { team: Teammate; now: number }) {
   const [toggled, setToggled] = useState<boolean | null>(null);
-  const settled = team.state === "done" || team.state === "failed";
+  const settled =
+    team.state === "done" ||
+    team.state === "failed" ||
+    team.state === "unknown" ||
+    team.state === "stopped";
   const open = toggled ?? !settled;
   const elapsed = settled
     ? (team.durationMs ?? 0)

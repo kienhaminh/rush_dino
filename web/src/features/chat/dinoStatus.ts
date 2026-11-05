@@ -50,8 +50,20 @@ function toolLabel(tool: string): string {
   return `Using ${tool.replaceAll("_", " ")}`;
 }
 
+export function liveTeammateCount(
+  trace: { spans: { kind: string; status: string }[] } | undefined,
+): number {
+  if (!trace) return 0;
+  return trace.spans.filter(
+    (span) => span.kind === "delegation" && span.status === "running",
+  ).length;
+}
+
 /** What Dino is doing now, from the conversation's active run. */
-export function dinoStatus(run: RunLike | null | undefined): DinoStatus {
+export function dinoStatus(
+  run: RunLike | null | undefined,
+  liveTeammates = 0,
+): DinoStatus {
   if (!run) return { label: "Active", tone: "idle" };
   if (run.abortRequested) return { label: "Stopping", tone: "working" };
   switch (run.state) {
@@ -63,6 +75,12 @@ export function dinoStatus(run: RunLike | null | undefined): DinoStatus {
       return { label: "Waiting for you", tone: "waiting" };
     case "blocked":
       return { label: "Blocked", tone: "waiting" };
+  }
+  if (liveTeammates > 1) {
+    return {
+      label: `Working with ${liveTeammates} teammates`,
+      tone: "working",
+    };
   }
   const tool = run.activeTool;
   if (!tool) return { label: "Thinking", tone: "working" };

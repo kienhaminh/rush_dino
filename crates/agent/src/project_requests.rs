@@ -422,6 +422,8 @@ impl ProjectRequests {
             .conversation
             .create_owned_conversation("local", "background", &title)
             .await?;
+        crate::engine_background::say_delegation_unavailable(&self.conversation, &conversation.id)
+            .await?;
         let mut cleanup = BackgroundConversationCleanup::new(
             self.pool.clone(),
             conversation.id.clone(),

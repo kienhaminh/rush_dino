@@ -1,8 +1,8 @@
-//! Recoverable turns serialize delegations so their approval checkpoints have one active path.
+//! Recoverable turns run delegations to different teammates side by side.
 //!
 //! Failure modes this guards:
-//! - a later delegation starts before the earlier checkpoint continuation is complete;
-//! - serial dispatch drops a teammate's work or result.
+//! - the second teammate waits until the first has left the provider;
+//! - parallel dispatch drops a teammate's work or result.
 
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use serde_json::json;
 use crate::support::tool_llm::ToolHarness;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn recoverable_delegations_keep_checkpoint_order_and_both_results() {
+async fn recoverable_delegations_overlap_and_keep_both_results() {
     let home = tempfile::tempdir().expect("disposable home");
     rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
     let h = ToolHarness::start(home.path(), |_| {}).await;
@@ -49,7 +49,7 @@ async fn recoverable_delegations_keep_checkpoint_order_and_both_results() {
         .await
         .expect("Stego's turn reached the provider");
 
-    // Stego is held at the provider; the durable parent must not start its next tool.
+    // Stego is held at the provider; Parasaur still starts.
     let writer_reached = tokio::time::timeout(Duration::from_secs(1), async {
         loop {
             let seen = {
@@ -78,8 +78,8 @@ async fn recoverable_delegations_keep_checkpoint_order_and_both_results() {
     .await;
     paused.release();
     assert!(
-        writer_reached.is_err(),
-        "Parasaur started before the prior recoverable delegation settled: {:?}",
+        writer_reached.is_ok(),
+        "Parasaur did not start while Stego was still at the provider: {:?}",
         h.requests
             .lock()
             .unwrap()

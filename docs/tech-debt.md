@@ -143,7 +143,7 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 
 ## Agent runs
 
-- **Delegations within one recoverable turn run in call order** (ADR 0088). Concurrent sibling effects need a consistent checkpoint across branches and detached shells before their approvals can survive restart without replay.
+- **An incomplete Workflow session is not resumed** (ADR 0093). It fails closed and tells the operator the session was not resumed. Resuming it from a durable transcript boundary, without replaying tool effects, is still open.
 
 - **Some former tool actions have an HTTP route but no CLI command** (ADR 0045): Workflow nodes, attempts, events (`/api/workflows/:id/nodes`, `.../nodes/:node_id/attempts`, `.../events`), start, revise and delete; cron update; Task update; agent resume.
 - **Project coordinators cannot ask the operator a question**: `request_user_input` is Main's alone under the basic harness.

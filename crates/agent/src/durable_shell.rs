@@ -144,10 +144,7 @@ impl DurableShellStore {
             let pool = pool.clone();
             let registry = Arc::downgrade(tokens);
             tokio::spawn(async move {
-                loop {
-                    let Some(tokens) = registry.upgrade() else {
-                        break;
-                    };
+                while let Some(tokens) = registry.upgrade() {
                     let valid = sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM durable_shells d JOIN runtime_runs r ON r.id=d.run_id WHERE d.id=? AND d.state='running' AND r.abort_requested=0 AND r.state NOT IN ('completed','failed','aborted') AND d.heartbeat > (CAST(strftime('%s','now') AS INTEGER)*1000-30000) AND COALESCE(json_extract(d.spec_json,'$.generation'),0)=COALESCE((SELECT generation FROM kill_switch WHERE singleton=1),0) AND NOT EXISTS(SELECT 1 FROM kill_switch WHERE engaged=1))")
                         .bind(&id).fetch_one(&*pool).await.unwrap_or(false);
                     if !valid {
@@ -224,7 +221,7 @@ pub async fn run_worker(id: &str, database: PathBuf) -> Result<()> {
                 sqlx::query("UPDATE durable_shells SET heartbeat=? WHERE id=?").bind(chrono::Utc::now().timestamp_millis()).bind(id).execute(&pool).await?;
                 let stopped:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM runtime_runs WHERE id=? AND abort_requested=0 AND state NOT IN ('failed','aborted','completed')) OR EXISTS(SELECT 1 FROM kill_switch WHERE engaged=1 OR generation<>?)").bind(&run).bind(generation).fetch_one(&pool).await?;
                 if stopped { break Err(AppError::Agent("shell stopped by run cancellation or kill switch".into())); }
-                let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM approval_checkpoints WHERE run_id=? AND state IN ('pending','answered'))").bind(&run).fetch_one(&pool).await?;
+                let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM approval_requests WHERE run_id=? AND state IN ('pending','answered')) OR EXISTS(SELECT 1 FROM approval_checkpoints WHERE run_id=? AND state IN ('pending','answered'))").bind(&run).bind(&run).fetch_one(&pool).await?;
                 let now=tokio::time::Instant::now(); if !waiting { active+=now-last; } last=now;
                 if active>Duration::from_secs(spec.timeout) { break Err(AppError::Agent("shell_exec timed out".into())); }
             }
