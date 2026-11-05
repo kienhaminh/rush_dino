@@ -10,7 +10,9 @@ implementation reference, so this file keeps only the shape and the rules.
 
 SQLite owns durable run, policy, approval and delivery state; workspace files own
 instructions and Documents. Derived indexes, Knowledge and trace projections never
-replace those sources of truth. Model-context inspection reads a bounded, redacted
+replace those sources of truth. A terminal assistant run settles an unfinished request-root
+status and timer when the trace/run identity is unambiguous; child evidence stays intact.
+Model-context inspection reads a bounded, redacted
 request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
 Main and Telegram share default model resolution and agent runtime configuration.

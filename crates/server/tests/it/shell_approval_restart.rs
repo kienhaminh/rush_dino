@@ -144,9 +144,20 @@ async fn approval_survives_restart_and_completed_siblings_do_not_repeat() {
     })
     .await;
     assert_eq!(std::fs::read_to_string(&effect).unwrap(), "first\nsecond\n");
+    let trace_id = done["snapshot"]["traceId"].as_str().unwrap();
+    let trace = server.api.get(&format!("/api/traces/{trace_id}")).await;
+    assert_eq!(
+        trace["root"]["span"]["status"], "ok",
+        "completed recovery must stop its trace: {trace}"
+    );
+    assert_eq!(
+        trace["root"]["span"]["endedAt"],
+        done["snapshot"]["completedAt"]
+    );
+    assert!(trace["root"]["span"]["durationMs"].as_i64().is_some());
     write_artifact(
         "shell_approval_restart.json",
-        &json!({"run":done,"approval":restored}),
+        &json!({"run":done,"approval":restored,"trace":trace}),
     );
     let message =
         json!({"tool":"bash","args":{"command":format!("echo denied >> {}",effect.display())}})

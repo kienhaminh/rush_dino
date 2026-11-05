@@ -366,3 +366,5 @@ Decisions in `docs/adr/` that the code does not yet follow.
 ## Windows
 
 - **Native Windows service installation and execution parity.** Native x64 CLI/server, filesystem adapter, installer and user-login Scheduled Task are implemented. Windows CI has verified filesystem/ACL contracts and foreground start/stop/restart. Scheduled Task lifecycle and installer replacement under a running executable still need Windows-host validation. Confined process/script execution, Seatbelt-dependent providers, whole-disk scanning, cache cleanup and automatic native updates remain unavailable. WSL2 retains Linux execution limitations.
+
+- Approval recovery can retain multiple request roots after repeated restarts. Trace reads use an unambiguous terminal runtime record to stop stale root status/timers; raw historical attempts remain separate.
