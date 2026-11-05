@@ -221,11 +221,30 @@ fn reread(tool: &str) -> bool {
 }
 
 /// Whether a durable tool call may run again. A recorded result is reused by the dispatcher.
-pub fn resume_tool(tool: &str, key: &str) -> bool {
+pub async fn resume_tool(tool: &str, key: &str) -> bool {
     if !started(key) || tool == "delegate" || reread(tool) {
         return true;
     }
     let frame = current().unwrap_or_else(|| serde_json::json!({}));
+    if tool == "bash" {
+        if let Some(shell) = frame.get("active_shell") {
+            let Some(id) = shell["id"].as_str() else {
+                return false;
+            };
+            let Some(pool) = bound_pool() else {
+                return false;
+            };
+            // A launch claim is resumable only through its detached owner's receipt.
+            return sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM durable_shells WHERE id=?)",
+            )
+            .bind(id)
+            .fetch_one(&*pool)
+            .await
+            .unwrap_or(false);
+        }
+        return frame.get("resume_request").is_some() || frame.get("external_process").is_some();
+    }
     let child = frame["react"]["children"].get(key);
     frame.get("active_shell").is_some()
         || frame.get("resume_request").is_some()
@@ -315,7 +334,7 @@ pub async fn flush() -> Result<()> {
         .await
 }
 
-/// Merges two call chains. A higher `gen` wins; sibling keys the loser still holds are kept.
+/// A higher `gen` wins; sibling effects are kept only within the same tool batch.
 pub fn merge_chains(existing: &mut Value, incoming: &Value) {
     if !existing.is_object() {
         *existing = incoming.clone();
@@ -354,6 +373,17 @@ fn merge_react(existing: &mut Value, incoming: &Value) {
     if !existing.is_object() {
         *existing = incoming.clone();
         return;
+    }
+    if let (Some(saved), Some(next)) = (
+        existing["iteration"].as_u64(),
+        incoming["iteration"].as_u64(),
+    ) {
+        if next != saved {
+            if next > saved {
+                *existing = incoming.clone();
+            }
+            return;
+        }
     }
     let newer = incoming["gen"].as_u64().unwrap_or(0) >= existing["gen"].as_u64().unwrap_or(0);
     if newer {

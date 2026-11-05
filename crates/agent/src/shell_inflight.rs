@@ -17,6 +17,11 @@ pub async fn note_running(
     command: &str,
     cwd: &str,
 ) -> Result<()> {
+    if let Some(mut frame) = crate::approval_checkpoint::current() {
+        frame["active_shell"] = serde_json::json!({"id": id});
+        crate::approval_checkpoint::update(frame);
+        crate::approval_checkpoint::flush().await?;
+    }
     sqlx::query(
         "INSERT INTO shell_inflight (id, run_id, conversation_id, command, cwd, state, created_at) VALUES (?, ?, ?, ?, ?, 'running', ?)",
     )
@@ -36,13 +41,22 @@ pub async fn note_done(pool: &SqlitePool, id: &str) -> Result<()> {
         .bind(id)
         .execute(pool)
         .await?;
+    if let Some(mut frame) = crate::approval_checkpoint::current() {
+        if frame["active_shell"]["id"].as_str() == Some(id) {
+            frame
+                .as_object_mut()
+                .expect("shell frame")
+                .remove("active_shell");
+            crate::approval_checkpoint::update(frame);
+        }
+    }
     Ok(())
 }
 
 /// Marks every shell that was still running as unknown and tells the operator.
 pub async fn surface_unknown(pool: Arc<SqlitePool>) -> Result<()> {
     let rows = sqlx::query(
-        "SELECT id, run_id, conversation_id, command FROM shell_inflight WHERE state='running'",
+        "SELECT id, run_id, conversation_id, command FROM shell_inflight s WHERE state='running' AND NOT EXISTS(SELECT 1 FROM durable_shells d WHERE d.id=s.id)",
     )
     .fetch_all(&*pool)
     .await?;
