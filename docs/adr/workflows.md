@@ -229,6 +229,9 @@ recorded elsewhere.
   not reconciled.
 - The dispatcher fails a Workflow whose stored graph is retired or unreadable and
   keeps dispatching the others.
+- Execution, deadlines and the kill switch remain responsive while a state check
+  waits for database capacity. A failed state check still stops the attempt with
+  an uncertain outcome; it never authorizes replay.
 - Accepted losses: Workflow nodes no longer call a model directly or run a
   RushDino teammate, Library functions and per-node model routing are gone.
   Scripts can still hand a task to RushDino's agent with `agent.run`. Gaps are

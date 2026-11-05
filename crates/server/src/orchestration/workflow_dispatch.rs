@@ -400,30 +400,40 @@ impl GraphDispatcher {
     {
         let execution = tokio::time::timeout(Duration::from_secs(launch.node.timeout_seconds), run);
         tokio::pin!(execution);
-        let mut changes = tokio::time::interval(Duration::from_millis(250));
-        loop {
-            tokio::select! {
-                biased;
-                () = self.safety.kill_switch.until_engaged() => return Execution::Killed,
-                outcome = &mut execution => {
-                    return match outcome {
-                        Ok(Ok(value)) => Execution::Finished { result:Ok(value), uncertain:false },
-                        Ok(Err(error)) => Execution::Finished { result:Err(error.to_string()), uncertain:!matches!(error,AppError::Validation(_)) },
-                        Err(_) => Execution::Finished { result:Err("node deadline exceeded; inspect interrupted session before retry".into()), uncertain:true },
-                    };
-                }
-                _ = changes.tick() => {
-                    let state = sqlx::query_scalar::<_,String>("SELECT state FROM works WHERE work_id=?")
-                        .bind(&launch.workflow_id).fetch_optional(self.store.pool()).await;
-                    match state {
-                        Ok(Some(state)) if matches!(state.as_str(), "cancelling" | "cancelled" | "failed" | "unknown") => {
-                            return Execution::Finished {result:Err("workflow stopped; inspect any completed tool effects before retry".into()),uncertain:true};
-                        }
-                        Ok(None) | Err(_) => return Execution::Finished {result:Err("workflow state unavailable".into()),uncertain:true},
-                        _ => {}
+        let stopped = async {
+            let mut changes = tokio::time::interval(Duration::from_millis(250));
+            loop {
+                changes.tick().await;
+                let state =
+                    sqlx::query_scalar::<_, String>("SELECT state FROM works WHERE work_id=?")
+                        .bind(&launch.workflow_id)
+                        .fetch_optional(self.store.pool())
+                        .await;
+                match state {
+                    Ok(Some(state))
+                        if matches!(
+                            state.as_str(),
+                            "cancelling" | "cancelled" | "failed" | "unknown"
+                        ) =>
+                    {
+                        return "workflow stopped; inspect any completed tool effects before retry";
                     }
+                    Ok(None) | Err(_) => return "workflow state unavailable",
+                    _ => {}
                 }
             }
+        };
+        tokio::pin!(stopped);
+        // A pool wait must not stop polling an execution that can release a connection.
+        tokio::select! {
+            biased;
+            () = self.safety.kill_switch.until_engaged() => Execution::Killed,
+            outcome = &mut execution => match outcome {
+                Ok(Ok(value)) => Execution::Finished { result: Ok(value), uncertain: false },
+                Ok(Err(error)) => Execution::Finished { result: Err(error.to_string()), uncertain: !matches!(error, AppError::Validation(_)) },
+                Err(_) => Execution::Finished { result: Err("node deadline exceeded; inspect interrupted session before retry".into()), uncertain: true },
+            },
+            reason = &mut stopped => Execution::Finished { result: Err(reason.into()), uncertain: true },
         }
     }
 
