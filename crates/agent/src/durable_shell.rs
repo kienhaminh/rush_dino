@@ -57,9 +57,12 @@ impl DurableShellStore {
             .as_ref()
             .or(caller.run.as_ref())
             .ok_or_else(|| AppError::Validation("durable shell requires a run".into()))?;
-        let id = uuid::Uuid::new_v4().to_string();
         let mut frame = crate::approval_checkpoint::current()
             .ok_or_else(|| AppError::Validation("missing shell continuation".into()))?;
+        let id = frame["active_shell"]["id"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         frame["active_shell"] = json!({"id":id});
         crate::approval_checkpoint::update(frame);
         let checkpoint = crate::approval_checkpoint::snapshot().expect("shell checkpoint scope");
