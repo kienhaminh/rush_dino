@@ -569,7 +569,15 @@ async fn legacy_durable_shell_approval_recovers_full_action_and_fails_closed_wit
     old_answer.request_id = "old-answer".into();
     store.publish(&old_answer, &checkpoint).await.unwrap();
     assert!(store.answer("old-answer", &allow).await.unwrap());
-    let (_, recovered) = store.for_run("run-legacy").await.unwrap().unwrap();
+    // ADR 0093 retains sibling approvals; resume this request, not the first open sibling.
+    let recovered = store
+        .open_approvals("run-legacy")
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|approval| approval.request.request_id == "old-answer")
+        .unwrap()
+        .request;
     let result = approval_checkpoint::scope(
         json!({"resume_request":recovered}),
         restarted.request_approval_as(
