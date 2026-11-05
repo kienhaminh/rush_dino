@@ -25,7 +25,9 @@ pub(crate) fn spawn_dream_scheduler(state: AppState) {
     });
 }
 
-async fn run_due_dreams(state: &AppState, booted: DateTime<Utc>) -> Result<()> {
+/// One scheduler pass. The overnight loop calls this; tests drive it through
+/// [`crate::run_due_dreams_for_tests`] so they never wait on the production tick.
+pub(crate) async fn run_due_dreams(state: &AppState, booted: DateTime<Utc>) -> Result<()> {
     let projects: Vec<String> =
         sqlx::query_scalar("SELECT id FROM projects ORDER BY created_at, id")
             .fetch_all(state.pool().as_ref())
