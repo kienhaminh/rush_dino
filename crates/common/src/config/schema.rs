@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CredentialsConfig, OllamaConfig, ProviderModelConfig, ProviderProfile, TelegramConfig,
+    AutoCompactionConfig, CredentialsConfig, OllamaConfig, ProviderModelConfig, ProviderProfile,
+    TelegramConfig,
 };
 use crate::init;
 
@@ -311,7 +312,7 @@ pub struct CompactionConfig {
 impl Default for CompactionConfig {
     fn default() -> Self {
         Self {
-            threshold: 0.75,
+            threshold: 0.85,
             keep_recent: 0.40,
         }
     }
@@ -542,6 +543,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub compaction: CompactionConfig,
     #[serde(default)]
+    pub auto_compaction: AutoCompactionConfig,
+    #[serde(default)]
     pub commands: CommandsConfig,
     #[serde(default)]
     pub telegram: TelegramConfig,
@@ -593,6 +596,7 @@ impl Default for AppConfig {
             experiments: ExperimentsConfig::default(),
             capabilities: CapabilitiesConfig::default(),
             compaction: CompactionConfig::default(),
+            auto_compaction: AutoCompactionConfig::default(),
             commands: CommandsConfig::default(),
             web: WebConfig::default(),
             environments: EnvironmentsConfig::default(),

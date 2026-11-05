@@ -295,7 +295,7 @@ async fn start_fixture(api: TelegramApi) -> (String, tokio::task::JoinHandle<()>
             )
             .route(&format!("/bot{token}/sendMessage"), post(send_message));
     }
-    router = router.route("/v1/chat/completions", post(completions));
+    router = router.merge(crate::support::responses_mock::routes(post(completions)));
     let router = router.with_state(FixtureState { telegram: api });
     let listener = TcpListener::bind("127.0.0.1:0")
         .await

@@ -1,3 +1,5 @@
+import { AutoCompactionSettings } from "./AutoCompactionSettings";
+import { ChannelsSettings } from "../channels/ChannelsSettings";
 import { TypeSafeCredential } from "./ModelSelectionControl";
 import { useState } from "react";
 import type { ReactNode } from "react";
@@ -45,11 +47,12 @@ function SettingsGroup({
 export function SettingsPage() {
   const [params] = useSearchParams();
   const providersView = params.get("section") === "providers";
+  const channelsView = params.get("section") === "channels";
   const metricsView = params.get("section") === "metrics";
   const config = useQuery({
     queryKey: settingsKeys.config,
     queryFn: ({ signal }) => settingsApi.config(signal),
-    enabled: !providersView && !metricsView,
+    enabled: !providersView && !metricsView && !channelsView,
   });
   const profiles = useQuery({
     queryKey: settingsKeys.profiles,
@@ -107,6 +110,7 @@ export function SettingsPage() {
     return <Navigate to="/settings?section=providers" replace />;
   }
   if (metricsView) return <MetricsPage />;
+  if (channelsView) return <ChannelsSettings />;
 
   return (
     <ScrollArea
@@ -267,6 +271,9 @@ export function SettingsPage() {
               <SettingsGroup title="TypeSafe">
                 <TypeSafeCredential config={config.data} />
               </SettingsGroup>
+              <div className="settings-group">
+                <AutoCompactionSettings />
+              </div>
               <SettingsGroup title="Runtime">
                 <SettingsForm config={config.data} />
               </SettingsGroup>

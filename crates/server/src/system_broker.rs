@@ -21,6 +21,7 @@ pub struct LocalSystemBroker {
     local_clis: LocalCliProbe,
     antigravity_active: tokio::sync::Mutex<()>,
     codex_images: Option<Arc<crate::codex_image_service::CodexImageService>>,
+    user_message_paths: Option<(PathBuf, PathBuf)>,
 }
 
 impl LocalSystemBroker {
@@ -37,12 +38,18 @@ impl LocalSystemBroker {
             safety,
             local_clis: LocalCliProbe::from_config(&Default::default()),
             codex_images: None,
+            user_message_paths: None,
             antigravity_active: tokio::sync::Mutex::new(()),
         }
     }
 
     pub(crate) fn with_local_clis(mut self, probe: LocalCliProbe) -> Self {
         self.local_clis = probe;
+        self
+    }
+
+    pub(crate) fn with_user_messages(mut self, config: PathBuf, credentials: PathBuf) -> Self {
+        self.user_message_paths = Some((config, credentials));
         self
     }
 
@@ -323,6 +330,23 @@ impl SystemBroker for LocalSystemBroker {
                 crate::antigravity_images::generate(&binary, &auth, &request).await
             })
             .await
+    }
+
+    async fn send_user_message(
+        &self,
+        request: rushdino_agent::system_broker::UserMessageRequest,
+    ) -> Result<String> {
+        let (config, credentials) = self
+            .user_message_paths
+            .as_ref()
+            .ok_or_else(|| AppError::Agent("User messaging is unavailable.".into()))?;
+        crate::telegram::notifications::publish_progress(
+            self.runtime.database_pool().as_ref(),
+            config,
+            credentials,
+            request,
+        )
+        .await
     }
 
     async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult> {

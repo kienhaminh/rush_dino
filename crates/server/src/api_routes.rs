@@ -649,6 +649,9 @@ api_routes! {
     "/api/mcp/status" {
         GET routes::mcp::get_mcp_status => "MCP server status",
     }
+    "/api/telegram/mtproto/test" {
+        POST telegram::mtproto::test_connection => "Test saved Telegram MTProto credentials",
+    }
     "/api/telegram/status" {
         GET telegram::status => "Telegram connection status",
     }

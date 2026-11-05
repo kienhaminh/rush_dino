@@ -25,6 +25,7 @@ pub struct RuntimeConfigPaths {
 
 pub struct RuntimeState {
     pub(crate) refresh_lock: tokio::sync::Mutex<()>,
+    pub(crate) config_write_lock: tokio::sync::Mutex<()>,
     // Held by every background owner, so dispatch ownership outlives the HTTP router.
     orchestration: Arc<crate::orchestration::OrchestrationService>,
     engine: Arc<ArcSwapOption<AgentEngine>>,
@@ -76,6 +77,7 @@ impl RuntimeState {
         Self {
             background_processes,
             refresh_lock: tokio::sync::Mutex::new(()),
+            config_write_lock: tokio::sync::Mutex::new(()),
             orchestration,
             engine: Arc::new(ArcSwapOption::new(None)),
             config,
@@ -188,6 +190,13 @@ impl RuntimeState {
     /// picked model, so the next run that names no model sees it.
     pub(crate) fn update_config(&self, config: Arc<AppConfig>) {
         self.config.store(config);
+    }
+
+    pub(crate) async fn lock_config_file(&self) -> Result<rushdino_common::config::ConfigLock> {
+        let path = self.config_path.clone();
+        tokio::task::spawn_blocking(move || rushdino_common::config::lock_config(&path))
+            .await
+            .map_err(|error| AppError::Agent(format!("configuration lock failed: {error}")))?
     }
 
     pub(crate) fn update_unavailable(&self, config: Arc<AppConfig>, status: RuntimeStatus) {

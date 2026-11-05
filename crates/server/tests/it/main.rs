@@ -21,6 +21,7 @@ mod caller_tokens;
 mod channel_metrics;
 #[cfg(target_os = "macos")]
 mod codex_images;
+mod config_concurrency;
 mod cron_reconcile;
 mod cron_task_automation;
 mod cron_tool_auto_pause;

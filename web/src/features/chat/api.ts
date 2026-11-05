@@ -107,6 +107,7 @@ export type Conversation = {
     contextTokens?: number | null;
     cacheReadTokens?: number | null;
     measuredAt?: string;
+    compactedAt?: string | null;
   } | null;
 };
 export const chatKeys = {
@@ -117,7 +118,10 @@ export const chatKeys = {
 };
 export const chatApi = {
   compact: (id: string) =>
-    request<{ status: "compacted" | "unchanged" }>(`/api/conversations/${segment(id)}/compact`, { method: "POST", body: {} }),
+    request<{ status: "compacted" | "unchanged" }>(
+      `/api/conversations/${segment(id)}/compact`,
+      { method: "POST", body: {} },
+    ),
   skills: (signal?: AbortSignal) =>
     request<{ items: ChatSkill[] }>("/api/skill-catalog", { signal }),
   conversation: (signal?: AbortSignal) =>

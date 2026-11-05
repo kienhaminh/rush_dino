@@ -1,0 +1,59 @@
+//! User-visible delivery intents, committed with their authoritative source.
+use chrono::Utc;
+use sqlx::SqliteConnection;
+
+use crate::{AppError, Result};
+
+pub async fn publish_progress(
+    connection: &mut SqliteConnection,
+    conversation_id: &str,
+    run_id: &str,
+    text: &str,
+) -> Result<String> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > 2000 {
+        return Err(AppError::Validation(
+            "Updates must contain 1 to 2000 characters.".into(),
+        ));
+    }
+    let id = format!("progress:{run_id}:{}", crate::digest::sha256_hex(text));
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_notifications WHERE id=?)")
+            .bind(&id)
+            .fetch_one(&mut *connection)
+            .await?;
+    if exists {
+        return Ok(id);
+    }
+    let (count, recent): (i64, bool) = sqlx::query_as("SELECT count(*),COALESCE(MAX(julianday(created_at))>julianday('now','-15 seconds'),0) FROM user_notifications WHERE run_id=? AND kind='progress'")
+        .bind(run_id).fetch_one(&mut *connection).await?;
+    if count >= 3 || recent {
+        return Err(AppError::Conflict("Keep updates for meaningful milestones: at most 3 per run and 15 seconds apart. Continue working instead of retrying this update.".into()));
+    }
+    sqlx::query("INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) VALUES(?,?,?,'progress',?,?)")
+        .bind(&id).bind(conversation_id).bind(run_id).bind(text).bind(Utc::now().to_rfc3339())
+        .execute(connection).await?;
+    Ok(id)
+}
+
+pub async fn record_outcome(connection: &mut SqliteConnection, message_id: &str) -> Result<()> {
+    sqlx::query("INSERT OR IGNORE INTO user_notifications(id,conversation_id,message_id,kind,text,created_at) SELECT 'outcome:'||id,conversation_id,id,'outcome',content,created_at FROM messages WHERE id=? AND role='assistant' AND trim(content)<>''")
+        .bind(message_id).execute(connection).await?;
+    Ok(())
+}
+
+pub async fn link_progress_final(
+    connection: &mut SqliteConnection,
+    conversation_id: &str,
+    run_id: &str,
+    message_id: &str,
+    text: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE user_notifications SET final_message_id=? WHERE id=(SELECT id FROM user_notifications WHERE conversation_id=? AND run_id=? AND kind='progress' ORDER BY julianday(created_at) DESC,id DESC LIMIT 1) AND text=?")
+        .bind(message_id).bind(conversation_id).bind(run_id).bind(text.trim()).execute(connection).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "user_notifications_tests.rs"]
+mod tests;

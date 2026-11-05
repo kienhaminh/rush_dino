@@ -26,7 +26,6 @@ impl TelegramGateway {
         self: &Arc<Self>,
         update: &InboxRecord,
         run_id: &str,
-        acknowledge: bool,
     ) -> Option<FeedbackTask> {
         if update.is_group() && !update.direct_addressed {
             return None;
@@ -38,9 +37,6 @@ impl TelegramGateway {
             return None;
         }
         let client = TelegramClient::new(&config.telegram.api_base_url, token).ok()?;
-        if acknowledge {
-            self.spawn_acknowledgement(update, &client, &fingerprint);
-        }
         let gateway = self.clone();
         let update = update.clone();
         let run_id = run_id.to_owned();
@@ -80,7 +76,7 @@ impl TelegramGateway {
         })))
     }
 
-    /// Reacts 👍 to `update` when the destination still allows feedback.
+    /// Confirms an accepted input reply when the destination still allows feedback.
     pub(super) async fn acknowledge(self: &Arc<Self>, update: &InboxRecord) {
         let Ok((config, credentials)) = self.load_settings() else {
             return;

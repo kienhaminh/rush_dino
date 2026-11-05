@@ -941,6 +941,7 @@ impl Tool for DelegateToAgentTool {
             .complete_turn(
                 &conv_id_str,
                 TurnCompletion {
+                    notification_run: None,
                     opening_ids: &opening_ids,
                     messages: &all_messages,
                     transcript: TranscriptPolicy::Append,

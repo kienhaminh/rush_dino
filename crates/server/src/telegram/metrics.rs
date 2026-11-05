@@ -39,6 +39,7 @@ pub(super) struct Totals {
     pub pending_replies: i64,
     pub retrying_replies: i64,
     pub cancelled_replies: i64,
+    pub unconfirmed_replies: i64,
     pub running_runs: i64,
     pub awaiting_approval: i64,
     pub awaiting_input: i64,

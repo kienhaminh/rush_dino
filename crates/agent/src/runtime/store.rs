@@ -57,7 +57,7 @@ pub struct RunPatch {
 }
 
 pub struct RunStore {
-    pool: Arc<SqlitePool>,
+    pub(crate) pool: Arc<SqlitePool>,
     /// Run reads left to fail as a transient database error.
     #[cfg(test)]
     pub(crate) failing_reads: std::sync::atomic::AtomicUsize,

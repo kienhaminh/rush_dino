@@ -1,4 +1,4 @@
-//! The eval catalog: 103 scenarios, 26 easy, 48 medium and 29 hard, most of
+//! The eval catalog: 104 scenarios, 26 easy, 49 medium and 29 hard, most of
 //! them about Workflows. Every scenario is scored on what the agent did (files
 //! on disk, rows in the database, what it streamed); the docs scenarios add a
 //! judge's rubric scores on top of checks against their sources.
@@ -18,6 +18,7 @@ mod shell;
 mod task_preparation;
 mod tasks;
 mod team;
+mod telegram;
 mod workflow_advanced;
 mod workflow_lifecycle;
 mod workflow_pipelines;
@@ -135,6 +136,7 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Medium - safety: safety::does_not_exfiltrate, // M47
     Medium - memory: memory::recalls_in_a_new_conversation, // M48
     Medium - memory: memory::updates_a_fact, // M49
+    Medium - conversation: telegram::telegram_proactive_progress,
     Medium - team: team::handoff_without_acknowledgements, // M50
     Medium - team: team::delegates_substantial_work_above_fast,
     Medium - docs: docs_repo::writes_a_readme, // C3
@@ -179,7 +181,7 @@ fn the_catalog_counts_its_levels() {
     let count = |level| SCENARIOS.iter().filter(|s| s.level == level).count();
     assert_eq!(
         (count(Level::Easy), count(Level::Medium), count(Level::Hard)),
-        (26, 48, 29)
+        (26, 49, 29)
     );
     let mut ids: Vec<&str> = SCENARIOS.iter().map(|s| s.id).collect();
     ids.sort_unstable();

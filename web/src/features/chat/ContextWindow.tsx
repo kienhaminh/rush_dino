@@ -65,7 +65,12 @@ export function ContextWindow({
   enabled: boolean;
   compact?: boolean;
 }) {
-  const metrics = conversation?.latestMetrics;
+  const recorded = conversation?.latestMetrics;
+  const compacted =
+    !!recorded?.compactedAt &&
+    (!recorded.measuredAt ||
+      Date.parse(recorded.compactedAt) >= Date.parse(recorded.measuredAt));
+  const metrics = compacted ? null : recorded;
   const turnInput = tokens(metrics?.promptTokens);
   const cacheRead = tokens(metrics?.cacheReadTokens);
   const cacheRate =
@@ -168,7 +173,9 @@ export function ContextWindow({
     return (
       <div>
         <p className="runtime-note">
-          Context not measured yet. Send a message to collect usage.
+          {compacted
+            ? "Context refreshed. Usage updates after the next reply."
+            : "Context not measured yet. Send a message to collect usage."}
         </p>
         {conversation && (
           <ContextActions key={conversation.id} conversation={conversation} />

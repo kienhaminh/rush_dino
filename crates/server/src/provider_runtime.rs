@@ -38,6 +38,8 @@ pub fn collect_trace_secrets(credentials: &CredentialsConfig) -> Vec<String> {
         credentials.gemini_api_key.as_ref(),
         credentials.api_secret.as_ref(),
         credentials.telegram_bot_token.as_ref(),
+        credentials.telegram_api_hash.as_ref(),
+        credentials.telegram_mtproto_session.as_ref(),
     ] {
         if let Some(value) = key.map(|s| s.trim()).filter(|v| !v.is_empty()) {
             secrets.push(value.to_owned());
@@ -63,6 +65,8 @@ pub async fn refresh_runtime_from_disk(
     mcp_manager: Option<&McpManager>,
 ) -> Result<()> {
     let _refresh = runtime.refresh_lock.lock().await;
+    let _config = runtime.config_write_lock.lock().await;
+    let _file_lock = runtime.lock_config_file().await?;
     let config = Arc::new(AppConfig::load_from_path(runtime.config_path())?);
     let credentials =
         CredentialsConfig::load_from_path(runtime.credentials_path())?.with_env_fallbacks();

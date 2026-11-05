@@ -103,6 +103,7 @@ impl ServerServices {
             .with_workflow(orchestration.clone())
             .with_commands(commands.clone())
             .with_codex_images(config_path.clone(), credentials_path.clone())
+            .with_user_messages(config_path.clone(), credentials_path.clone())
             .with_local_clis(crate::local_cli::LocalCliProbe::from_config(
                 &config.local_clis,
             )),

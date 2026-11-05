@@ -168,11 +168,19 @@ Adapters that still hold rules; move each into the named domain function.
 - **SQL runs in handlers** in `routes/panels.rs`, `routes/metrics*.rs`, `routes/conversations.rs`, `routes/pinned_instructions.rs`, `routes/trials.rs` and `routes/agent_view.rs`; move each query into its store.
 - **Catalog handlers query tables directly** (`commands/project.rs` `project.list`) instead of `project_store`.
 - **`routes/library.rs` refreshes Documents and swallows the error in the handler**; move into `Library`.
-- **The Telegram gateway (`crates/server/src/telegram/`) and the WebSocket handler (`ws.rs`) were audited only for authentication** (ADR 0063): the chat WebSocket sits behind the same middleware (signed, or a browser session on the web listener; a caller token gets `operator_only`), and the Telegram gateway has no local listener (it long-polls Telegram, which authenticates with the bot token, and admits only paired users). Their domain rules were not reviewed.
+- **The Telegram gateway (`crates/server/src/telegram/`) and the WebSocket handler (`ws.rs`) were audited only for authentication** (ADR 0063): the chat WebSocket sits behind the same middleware (signed, or a browser session on the web listener; a caller token gets `operator_only`), and the Telegram gateway has no local listener (it long-polls Telegram, which authenticates with the bot token, and admits only paired users). Their remaining domain rules were not reviewed beyond Telegram delivery and conversation provenance.
 
 ## Telegram
 
-- **The Telegram agent can't orchestrate parallel sessions or report progress.**
+- **OAuth token refresh does not yet share the cross-process credentials lock.** A concurrent refresh can overwrite a newly saved MTProto session; token refresh must join the lock without re-entering it during runtime reload.
+
+- **Live MTProto coexistence and peer delivery need operator credentials.** Local tests cover durable IDs, restart recovery, protocol acknowledgements and secret handling; controlled Telegram checks for private/group/topic delivery alongside Bot API polling await API ID/API Hash. The pinned sender initialization patch must be maintained until upstream offers outbound-only initialization (ADR 0092).
+
+- **Legacy Bot API unconfirmed delivery has no per-message reconciliation control.** Settings → Channels exposes unconfirmed counts and the canonical reply remains in the conversation. There is no in-app action to mark an uncertain send as received or explicitly resend it; automatic recovery never guesses (ADR 0091). Optional MTProto recovers new MTProto-bound sends with durable random IDs; it cannot reconcile an earlier Bot API send.
+
+- **Legacy Main turns may lack channel provenance.** Main has no stored Telegram source, chat binding or update for those turns, and conversation-level usage cannot be safely divided by channel. Recover only from an attributable historical database/export or operator-confirmed turn evidence; do not move all Main messages or infer a channel from text mentioning Telegram.
+
+- **Telegram has no agent tool for orchestrating independent parallel conversations.** Private Telegram now has explicit progress updates and origin-linked Task/Workflow outcome delivery (ADR 0090); independent session orchestration remains unavailable.
 - **A message sent mid-run can't steer the run.**
 
 ## Memory (ADR 0035)
@@ -245,7 +253,7 @@ Adapters that still hold rules; move each into the named domain function.
 - **`Theme.swift` still uses the old type and motion scale** (11/13/15/17/20/28 pt; 120/160/200/320 ms), not DESIGN.md's Tailwind scale (12/14/16/18/20/24/30; 150/200/300 ms). Loop durations and the `--corner-*` names exist only in the web tokens; `landing/app/globals.css` has no motion tokens and no `xs` or `pill` radius yet.
 
 - **Legacy tool logs lack outcome detail and are excluded from tool activity charts.**
-- **Web has not ported the native Machine and Channels screens.**
+- **Web has not ported the native Machine screen or all Telegram access controls.** Settings → Channels supports bot setup, account pairing and metrics; Home shows separate Telegram histories. Group allowlists and paired-user revocation still use native settings or the operator API.
 - **Web Automations cannot edit or delete a cron job:** cron fields take no ranges, so "Weekdays" cannot be stored.
 - **Web Brain saves are last-write-wins:** the soul-memory and skill routes take no version, and saving a skill resets its `metadata`, `license` and `compatibility` frontmatter.
 - **The web Knowledge graph has no type groups, legend or 3D view:** facts carry no entity type. Only the selected entity and its neighbours are labelled; the rest show their name on hover.

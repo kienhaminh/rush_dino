@@ -61,7 +61,15 @@ export type ProviderInput = {
   api_key?: string;
 };
 export type ModelSelection = "auto" | "manual";
+export type AutoCompactionConfig = {
+  enabled: boolean;
+  idle_minutes: number;
+  context_threshold_percent: number;
+};
+export type AgentCompactionConfig = { threshold: number; keep_recent: number };
 export type Config = {
+  auto_compaction?: AutoCompactionConfig;
+  compaction?: AgentCompactionConfig;
   chat_model_choice?: { profile_id: string; model: string } | null;
   agent?: {
     model_selection: ModelSelection;
@@ -105,6 +113,14 @@ export const settingsApi = {
   config: (signal?: AbortSignal) => request<Config>("/api/config", { signal }),
   saveConfig: (body: Pick<Config, "log_level" | "limits">) =>
     request<Config>("/api/config", { method: "PATCH", body }),
+  saveAutoCompaction: (body: {
+    auto_compaction: AutoCompactionConfig;
+    compaction: AgentCompactionConfig;
+  }) =>
+    request<Config>("/api/config", {
+      method: "PATCH",
+      body,
+    }),
   saveTypeSafeKey: (key: string) =>
     request("/api/credentials", {
       method: "PATCH",

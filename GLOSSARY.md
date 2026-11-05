@@ -32,14 +32,14 @@ A capability level (`fast`, `balanced`, `deep`) Main selects for delegated team 
 _Avoid_: Model level, model size
 
 **Model selection**:
-Main uses OpenAI `gpt-6.1-terra` by default and selects a Model tier when delegating to the team. Chat and Settings do not offer a model choice; routing does not require TypeSafe or Jev.
+Main uses OpenAI `gpt-6.1-terra` by default and selects a Model tier when delegating to the team. Telegram shares Main's default provider/model resolution and agent runtime settings, with its own history and context. Chat and Settings do not offer a model choice; routing does not require TypeSafe or Jev.
 _Avoid_: Model routing mode
 
 **Security level**:
 The operator's per-run choice of shell authorization: Standard asks when needed, Auto Review independently reviews those requests, and Full Access removes shell approval and confinement. Delegated work inherits it (ADR 0066).
 
 **Background provider**:
-The connected provider used for unattended work (cron, inbox, Project turns, Workflows, Telegram and Background sessions). A Workflow keeps the provider it pinned.
+The connected provider used for unattended work (cron, inbox, Project turns, Workflows and Background sessions). A Workflow keeps the provider it pinned.
 _Avoid_: Background model
 
 **Temperament**:
@@ -260,7 +260,7 @@ _Avoid_: Bug, incident
 A proposed/applied skill, prompt, Memory, Guidance or preference change with evidence and revert.
 
 **Epoch**:
-A conversation's snapshot of instructions, skill/agent indexes and Project context. It is created when the conversation starts and refreshed after successful compaction or context reset; the running turn keeps its snapshot. Memory retrieval reads current data independently.
+A conversation's snapshot of instructions, skill/agent indexes and Project context. It is created when the conversation starts and refreshed at an owner-controlled compaction or context reset; idle maintenance preserves agent-owned and frozen bindings, and the running turn keeps its snapshot. Memory retrieval reads current data independently.
 
 ### Experiments
 
@@ -317,3 +317,21 @@ _Avoid_: Hook point, slot
 
 **Contribution**:
 One addition at exactly one Extension point (planned).
+
+
+**Context compaction**:
+Summarizing older model context while retaining the full stored chat transcript and the latest exchange. Compaction invalidates earlier context-window measurements while keeping the owner's prompt contract: interactive chats refresh their Epoch, and agent-owned or frozen Workflow bindings stay intact during idle maintenance. Idle sessions throughout the system use Settings → General's enabled state, inactivity period and context threshold (default: enabled, 45 minutes, no minimum context occupancy); active or waiting work postpones it.
+
+
+**User notification**:
+A durable intent to deliver a progress update or a canonical outcome to its originating conversation. A private Telegram binding determines where it is delivered; it does not select another chat or merge model history.
+
+
+**Unconfirmed delivery**:
+A Bot API send whose remote acceptance is not confirmed. It may already have arrived and is excluded from automatic retry; the canonical reply remains available in RushDino (ADR 0091). MTProto instead retries with its persisted Telegram random ID (ADR 0092).
+
+
+**Telegram delivery identity**:
+The immutable bot, peer, topic, payload, transport and (for MTProto) random ID bound
+before an outgoing send. Retries preserve this identity across process restarts;
+changing transports does not create a second attempt through another protocol (ADR 0092).

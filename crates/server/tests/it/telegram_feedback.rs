@@ -2,7 +2,7 @@
 //! Writes a repeatable observation record to `$CARGO_TARGET_TMPDIR/telegram_feedback.json`.
 //!
 //! Failure modes covered:
-//! - accepted duplicate updates send duplicate or malformed reactions;
+//! - ordinary and duplicate messages receive unsolicited reactions, or input acknowledgements are malformed;
 //! - typing omits the destination topic, fails to refresh for a held run, or continues after it stops;
 //! - best-effort effect failures prevent normal Telegram reply delivery;
 //! - revoked destinations keep receiving effects while a run is active;
@@ -62,7 +62,7 @@ struct TelegramApi {
     feedback: Arc<Mutex<Vec<FeedbackCall>>>,
     feedback_changed: Arc<Notify>,
     reject_feedback: Arc<AtomicBool>,
-    rate_limit_reaction_for: Arc<AtomicI64>,
+    rate_limit_typing_for: Arc<AtomicI64>,
     hold_next_action: Arc<AtomicBool>,
     action_entered: Arc<Notify>,
     action_release: Arc<Notify>,
@@ -106,11 +106,11 @@ impl TelegramApi {
     }
 
     fn record_feedback(&self, method: &'static str, body: Value) -> FeedbackCall {
-        let rate_limited = method == "setMessageReaction"
+        let rate_limited = method == "sendChatAction"
             && self
-                .rate_limit_reaction_for
+                .rate_limit_typing_for
                 .compare_exchange(
-                    body["message_id"].as_i64().unwrap_or_default(),
+                    body["chat_id"].as_i64().unwrap_or_default(),
                     0,
                     Ordering::SeqCst,
                     Ordering::SeqCst,
@@ -401,7 +401,7 @@ async fn start_fixture_servers(
             &format!("/bot{BOT_TOKEN}/sendChatAction"),
             post(telegram_chat_action),
         )
-        .route("/v1/chat/completions", post(recorded_completions))
+        .merge(support::responses_mock::routes(post(recorded_completions)))
         .with_state(FixtureState { telegram, provider });
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -600,44 +600,29 @@ async fn telegram_feedback_tracks_accepted_runs_without_blocking_replies() {
     let connected = wait_for_status(&server.api, "connected").await;
     assert_eq!(connected["bot_username"], "rushdino_fixture_bot");
 
-    let first_reaction_message = 10;
+    let first_message = 10;
     telegram
-        .rate_limit_reaction_for
-        .store(first_reaction_message, Ordering::SeqCst);
+        .rate_limit_typing_for
+        .store(OWNER_ID, Ordering::SeqCst);
     provider.block_next.store(true, Ordering::SeqCst);
     let duplicate = private_update(1, "FEEDBACK_PRIVATE_HOLD_MARKER");
     telegram.push_duplicate_update(duplicate);
     wait_for_provider_entry(&provider).await;
 
-    let reaction_calls = wait_for_feedback(&telegram, "rate-limited reaction", |call| {
-        call.method == "setMessageReaction" && call.body["message_id"] == first_reaction_message
+    let limited_calls = wait_for_feedback(&telegram, "rate-limited typing", |call| {
+        call.method == "sendChatAction" && call.status == StatusCode::TOO_MANY_REQUESTS
     })
     .await;
-    assert_eq!(
-        reaction_calls
-            .iter()
-            .filter(|call| {
-                call.method == "setMessageReaction"
-                    && call.body["message_id"] == first_reaction_message
-            })
-            .count(),
-        1,
-        "a duplicate update gets one best-effort acknowledgement"
-    );
-    let rate_limited_reaction = reaction_calls
+    let rate_limited_action = limited_calls
         .iter()
-        .find(|call| call.method == "setMessageReaction")
-        .unwrap();
-    assert_eq!(rate_limited_reaction.status, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(rate_limited_reaction.retry_after, Some(6));
-    assert_eq!(
-        rate_limited_reaction.body,
-        json!({
-            "chat_id": OWNER_ID,
-            "message_id": first_reaction_message,
-            "reaction": [{"type": "emoji", "emoji": "👍"}],
-            "is_big": false
+        .find(|call| {
+            call.method == "sendChatAction" && call.status == StatusCode::TOO_MANY_REQUESTS
         })
+        .unwrap();
+    assert_eq!(rate_limited_action.retry_after, Some(6));
+    assert_eq!(
+        rate_limited_action.body,
+        json!({"chat_id":OWNER_ID,"action":"typing"})
     );
 
     let first_action = wait_for_feedback(&telegram, "typing for held private run", |call| {
@@ -651,15 +636,15 @@ async fn telegram_feedback_tracks_accepted_runs_without_blocking_replies() {
                 .into_iter()
                 .filter(|call| call.method == "sendChatAction" && call.body["chat_id"] == OWNER_ID)
                 .collect();
-            (actions.len() >= 2).then_some(actions)
+            (actions.len() >= 3).then_some(actions)
         })
         .await;
     let rate_limit_delay = actions_while_held[1]
         .at
-        .duration_since(rate_limited_reaction.at);
-    let refresh_interval = actions_while_held[1]
+        .duration_since(rate_limited_action.at);
+    let refresh_interval = actions_while_held[2]
         .at
-        .duration_since(actions_while_held[0].at);
+        .duration_since(actions_while_held[1].at);
     assert!(
         rate_limit_delay >= Duration::from_millis(5_500),
         "typing refreshed before retry_after expired: {rate_limit_delay:?}"
@@ -684,12 +669,11 @@ async fn telegram_feedback_tracks_accepted_runs_without_blocking_replies() {
             .feedback_calls()
             .iter()
             .filter(|call| {
-                call.method == "setMessageReaction"
-                    && call.body["message_id"] == first_reaction_message
+                call.method == "setMessageReaction" && call.body["message_id"] == first_message
             })
             .count(),
-        1,
-        "duplicate update does not replay its acknowledgement"
+        0,
+        "ordinary and duplicate messages receive no automatic reaction"
     );
 
     provider.release.notify_one();
@@ -711,28 +695,10 @@ async fn telegram_feedback_tracks_accepted_runs_without_blocking_replies() {
         true,
     ));
     wait_for_provider_entry(&provider).await;
-    let group_reaction = wait_for_feedback(&telegram, "topic reaction", |call| {
-        call.method == "setMessageReaction" && call.body["message_id"] == 30
-    })
-    .await;
     let group_action = wait_for_feedback(&telegram, "topic typing", |call| {
         call.method == "sendChatAction" && call.body["chat_id"] == GROUP_ID
     })
     .await;
-    let reaction = group_reaction
-        .iter()
-        .find(|call| call.method == "setMessageReaction" && call.body["message_id"] == 30)
-        .unwrap();
-    assert_eq!(reaction.status, StatusCode::OK);
-    assert_eq!(
-        reaction.body,
-        json!({
-            "chat_id": GROUP_ID,
-            "message_id": 30,
-            "reaction": [{"type": "emoji", "emoji": "👍"}],
-            "is_big": false
-        })
-    );
     let action = group_action
         .iter()
         .find(|call| call.method == "sendChatAction" && call.body["chat_id"] == GROUP_ID)
@@ -792,10 +758,6 @@ async fn telegram_feedback_tracks_accepted_runs_without_blocking_replies() {
         true,
     ));
     wait_for_provider_entry(&provider).await;
-    wait_for_feedback(&telegram, "second topic reaction", |call| {
-        call.method == "setMessageReaction" && call.body["message_id"] == 40
-    })
-    .await;
     support::server::wait_until("typing for group run before revocation", || async {
         let count = telegram
             .feedback_calls()
@@ -856,15 +818,6 @@ async fn telegram_feedback_tracks_accepted_runs_without_blocking_replies() {
     provider.block_next.store(true, Ordering::SeqCst);
     telegram.push_update(private_update(7, "FEEDBACK_INPUT_WAIT_MARKER"));
     wait_for_provider_entry(&provider).await;
-    let input_reaction = wait_for_feedback(&telegram, "input-run acknowledgement", |call| {
-        call.method == "setMessageReaction" && call.body["message_id"] == 70
-    })
-    .await;
-    assert!(input_reaction.iter().any(|call| {
-        call.method == "setMessageReaction"
-            && call.body["message_id"] == 70
-            && call.status == StatusCode::OK
-    }));
     let first_input_typing =
         support::server::wait_until("typing before operator input", || async {
             let actions: Vec<_> = telegram
@@ -893,21 +846,26 @@ async fn telegram_feedback_tracks_accepted_runs_without_blocking_replies() {
     .await;
 
     provider.block_next.store(true, Ordering::SeqCst);
-    let input_id = input_request["requestId"]
-        .as_str()
-        .expect("input request id");
-    let (input_status, input_result) = server
-        .api
-        .call(
-            reqwest::Method::POST,
-            &format!("/api/input-requests/{input_id}"),
-            Some(json!({
-                "status": "submitted",
-                "values": {"answer": "feedback fixture input"}
-            })),
-        )
-        .await;
-    assert_eq!(input_status, StatusCode::OK, "{input_result}");
+    telegram.push_duplicate_update(private_update(8, "feedback fixture input"));
+    let receipt = wait_for_feedback(&telegram, "accepted input reply acknowledgement", |call| {
+        call.method == "setMessageReaction" && call.body["message_id"] == 80
+    })
+    .await;
+    assert_eq!(
+        receipt
+            .iter()
+            .filter(|call| call.method == "setMessageReaction")
+            .count(),
+        1
+    );
+    assert_eq!(
+        receipt
+            .iter()
+            .find(|call| call.method == "setMessageReaction")
+            .unwrap()
+            .body,
+        json!({"chat_id":OWNER_ID,"message_id":80,"reaction":[{"type":"emoji","emoji":"👍"}],"is_big":false})
+    );
     wait_for_provider_entry(&provider).await;
     let actions_before_resume = telegram
         .feedback_calls()
@@ -951,6 +909,14 @@ async fn telegram_feedback_tracks_accepted_runs_without_blocking_replies() {
     assert_eq!(input_reply[3]["chat_id"], OWNER_ID);
     assert_eq!(input_reply[3]["text"], "Feedback fixture answer.");
 
+    assert!(
+        telegram
+            .feedback_calls()
+            .iter()
+            .filter(|call| call.method == "setMessageReaction")
+            .all(|call| call.body["message_id"] == 80),
+        "only the accepted input reply receives a reaction"
+    );
     let reaction_calls: Vec<_> = telegram
         .feedback_calls()
         .iter()
@@ -960,10 +926,15 @@ async fn telegram_feedback_tracks_accepted_runs_without_blocking_replies() {
                 "body": call.body,
                 "status": call.status.as_u16(),
                 "retryAfter": call.retry_after,
-                "elapsedMs": call.at.duration_since(rate_limited_reaction.at).as_millis()
+                "elapsedMs": call.at.duration_since(rate_limited_action.at).as_millis()
             })
         })
         .collect();
+    assert_eq!(
+        reaction_calls.len(),
+        1,
+        "duplicate input replies do not repeat the receipt reaction"
+    );
     let action_calls: Vec<_> = telegram
         .feedback_calls()
         .iter()
@@ -972,7 +943,7 @@ async fn telegram_feedback_tracks_accepted_runs_without_blocking_replies() {
             json!({
                 "body": call.body,
                 "status": call.status.as_u16(),
-                "elapsedMs": call.at.duration_since(rate_limited_reaction.at).as_millis()
+                "elapsedMs": call.at.duration_since(rate_limited_action.at).as_millis()
             })
         })
         .collect();
@@ -988,7 +959,7 @@ async fn telegram_feedback_tracks_accepted_runs_without_blocking_replies() {
             "gateway": "connected",
             "privateDuplicate": {
                 "providerRunCount": 1,
-                "reactionAttemptsForMessage10": 1,
+                "reactionAttemptsForMessage10": 0,
                 "typingDelayAfterRateLimitMs": rate_limit_delay.as_millis(),
                 "typingRefreshMs": refresh_interval.as_millis(),
                 "replyDelivered": true

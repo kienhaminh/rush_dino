@@ -47,10 +47,13 @@ impl InboxRecord {
 #[derive(Debug, Clone)]
 pub(super) struct OutboxRecord {
     pub id: String,
+    pub delivery_transport: Option<String>,
+    pub mtproto_random_id: Option<i64>,
     pub bot_id: i64,
     pub chat_id: i64,
     pub user_id: i64,
     pub text: String,
+    pub kind: String,
     pub message_thread_id: Option<i64>,
     pub reply_to_message_id: Option<i64>,
     pub is_group: bool,
@@ -418,12 +421,14 @@ pub(super) async fn group_cooldown_active(
 ) -> Result<bool> {
     let pending_proactive: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM telegram_outbox \
-         WHERE bot_id=?1 AND chat_id=?2 AND state='pending' AND is_proactive=1 \
-           AND COALESCE(message_thread_id,0)=?3)",
+         WHERE bot_id=?1 AND chat_id=?2 AND is_proactive=1 \
+           AND COALESCE(message_thread_id,0)=?3 \
+           AND (state IN ('pending','sending') OR (state='uncertain' AND julianday(updated_at)>julianday('now')-CAST(?4 AS REAL)/86400)))",
     )
     .bind(bot_id)
     .bind(chat_id)
     .bind(thread_id)
+    .bind(cooldown_secs.min(i64::MAX as u64) as i64)
     .fetch_one(pool)
     .await?;
     if pending_proactive {
@@ -570,10 +575,24 @@ pub(super) async fn enqueue_text(pool: &SqlitePool, entry: OutboxEntry<'_>) -> R
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) async fn list_pending_outbox(
     pool: &SqlitePool,
     bot_id: i64,
 ) -> Result<Vec<OutboxRecord>> {
+    list_pending_outbox_for_transport(pool, bot_id, "bot_api").await
+}
+
+pub(super) async fn list_pending_outbox_for_transport(
+    pool: &SqlitePool,
+    bot_id: i64,
+    transport: &str,
+) -> Result<Vec<OutboxRecord>> {
+    if !matches!(transport, "bot_api" | "mtproto") {
+        return Err(rushdino_common::AppError::Validation(
+            "Unknown Telegram delivery transport".into(),
+        ));
+    }
     let rows = sqlx::query_as::<
         _,
         (
@@ -587,25 +606,37 @@ pub(super) async fn list_pending_outbox(
             i64,
             i64,
             String,
+            String,
+            Option<String>,
+            Option<i64>,
         ),
     >(
-        "SELECT current.id,current.bot_id,current.chat_id,current.user_id, \
-         current.text,current.message_thread_id,current.reply_to_message_id, \
-         current.chat_id < 0,current.attempts,current.next_attempt_at FROM telegram_outbox current \
-         WHERE current.state='pending' AND current.bot_id=?1 AND NOT EXISTS ( \
-           SELECT 1 FROM telegram_outbox earlier WHERE earlier.state='pending' \
+        "WITH ready AS (SELECT current.* FROM telegram_outbox current \
+         WHERE current.state='pending' AND current.bot_id=?1 AND (current.delivery_transport IS NULL OR current.delivery_transport=?2) AND NOT EXISTS ( \
+           SELECT 1 FROM telegram_outbox earlier WHERE (earlier.state IN ('uncertain','sending') OR (earlier.state='pending' AND earlier.delivery_transport IS NOT NULL AND earlier.delivery_transport<>?2)) \
              AND earlier.bot_id=current.bot_id AND earlier.chat_id=current.chat_id \
              AND COALESCE(earlier.message_thread_id,0)=COALESCE(current.message_thread_id,0) \
-             AND earlier.sequence < current.sequence) \
+             AND earlier.kind=current.kind AND earlier.update_id IS current.update_id \
+             AND earlier.sequence<current.sequence)) \
+         SELECT current.id,current.bot_id,current.chat_id,current.user_id, \
+         current.text,current.message_thread_id,current.reply_to_message_id, \
+         current.chat_id < 0,current.attempts,current.next_attempt_at,current.kind,current.delivery_transport,current.mtproto_random_id FROM ready current \
+         WHERE NOT EXISTS (SELECT 1 FROM ready earlier \
+             WHERE earlier.bot_id=current.bot_id AND earlier.chat_id=current.chat_id \
+             AND COALESCE(earlier.message_thread_id,0)=COALESCE(current.message_thread_id,0) \
+             AND earlier.sequence<current.sequence) \
          ORDER BY current.sequence LIMIT 50",
     )
     .bind(bot_id)
+    .bind(transport)
     .fetch_all(pool)
     .await?;
     Ok(rows
         .into_iter()
         .map(|row| OutboxRecord {
             id: row.0,
+            delivery_transport: row.11,
+            mtproto_random_id: row.12,
             bot_id: row.1,
             chat_id: row.2,
             user_id: row.3,
@@ -615,13 +646,14 @@ pub(super) async fn list_pending_outbox(
             is_group: row.7 != 0,
             attempts: row.8,
             next_attempt_at: row.9,
+            kind: row.10,
         })
         .collect())
 }
 
 pub(super) async fn cancel_outbox(pool: &SqlitePool, id: &str, reason: &str) -> Result<()> {
     sqlx::query(
-        "UPDATE telegram_outbox SET state='cancelled', last_error=?2, updated_at=?3 WHERE id=?1",
+        "UPDATE telegram_outbox SET state='cancelled', last_error=?2, updated_at=?3 WHERE id=?1 AND state='pending'",
     )
     .bind(id)
     .bind(reason)
@@ -631,12 +663,48 @@ pub(super) async fn cancel_outbox(pool: &SqlitePool, id: &str, reason: &str) -> 
     Ok(())
 }
 
+pub(super) const UNCONFIRMED_DELIVERY: &str = "Telegram delivery could not be confirmed. Automatic resend is stopped to avoid duplicates; check Telegram or view the reply in RushDino.";
+
+/// Commit before HTTP; a crash must never turn a potentially delivered chunk back into pending.
+pub(super) async fn claim_outbox(
+    pool: &SqlitePool,
+    id: &str,
+    expected_attempts: i64,
+) -> Result<bool> {
+    let now = Utc::now().to_rfc3339();
+    Ok(sqlx::query("UPDATE telegram_outbox SET state='uncertain',delivery_transport='bot_api',attempts=attempts+1,last_error=?1,updated_at=?2 WHERE id=?3 AND state='pending' AND (delivery_transport IS NULL OR delivery_transport='bot_api') AND attempts=?4 AND julianday(next_attempt_at)<=julianday(?2)")
+        .bind(UNCONFIRMED_DELIVERY).bind(now).bind(id).bind(expected_attempts).execute(pool).await?.rows_affected()==1)
+}
+
+/// Claim an MTProto chunk and preserve its random ID across every retry.
+pub(super) async fn claim_mtproto_outbox(
+    pool: &SqlitePool,
+    id: &str,
+    expected_attempts: i64,
+) -> Result<Option<i64>> {
+    let bytes = *uuid::Uuid::new_v4().as_bytes();
+    let mut candidate = i64::from_le_bytes(bytes[..8].try_into().expect("eight UUID bytes"));
+    if candidate == 0 {
+        candidate = 1;
+    }
+    let now = Utc::now().to_rfc3339();
+    Ok(sqlx::query_scalar("UPDATE telegram_outbox SET state='sending',delivery_transport='mtproto',mtproto_random_id=COALESCE(mtproto_random_id,?),attempts=attempts+1,last_error=NULL,updated_at=? WHERE id=? AND state='pending' AND (delivery_transport IS NULL OR delivery_transport='mtproto') AND attempts=? AND julianday(next_attempt_at)<=julianday(?) RETURNING mtproto_random_id")
+        .bind(candidate).bind(&now).bind(id).bind(expected_attempts).bind(&now).fetch_optional(pool).await?)
+}
+
+/// On gateway startup, retry in-flight MTProto work with its original random ID.
+pub(super) async fn recover_mtproto_outbox(pool: &SqlitePool) -> Result<()> {
+    sqlx::query("UPDATE telegram_outbox SET state='pending',next_attempt_at=?,updated_at=? WHERE state='sending' AND delivery_transport='mtproto' AND mtproto_random_id IS NOT NULL")
+        .bind(Utc::now().to_rfc3339()).bind(Utc::now().to_rfc3339()).execute(pool).await?;
+    Ok(())
+}
+
 pub(super) async fn mark_outbox_sent(pool: &SqlitePool, id: &str) -> Result<()> {
     let mut tx = pool.begin().await?;
     let now = Utc::now().to_rfc3339();
     let sent = sqlx::query(
         "UPDATE telegram_outbox SET state='sent', last_error=NULL, updated_at=?2, sent_at=?2 \
-         WHERE id=?1 AND state='pending'",
+         WHERE id=?1 AND state IN ('uncertain','sending')",
     )
     .bind(id)
     .bind(&now)
@@ -667,12 +735,14 @@ pub(super) async fn retry_outbox(
     retry_after_secs: Option<u64>,
 ) -> Result<()> {
     let exponential = 2_u64.saturating_pow(attempts.min(8) as u32).min(300);
-    let delay = retry_after_secs.unwrap_or(exponential).clamp(1, 3600);
+    let delay = retry_after_secs
+        .unwrap_or(exponential)
+        .clamp(1, u32::MAX as u64);
     let now = Utc::now();
     let next_attempt = now + Duration::seconds(delay as i64);
     sqlx::query(
-        "UPDATE telegram_outbox SET attempts=?2, last_error=?3, next_attempt_at=?4, \
-         updated_at=?5 WHERE id=?1",
+        "UPDATE telegram_outbox SET state='pending',attempts=?2, last_error=?3, next_attempt_at=?4, \
+         updated_at=?5 WHERE id=?1 AND state IN ('uncertain','sending') AND attempts=?2",
     )
     .bind(id)
     .bind(attempts)
@@ -711,3 +781,7 @@ pub(super) fn split_telegram_text(text: &str) -> Vec<String> {
     }
     chunks
 }
+
+#[cfg(test)]
+#[path = "storage_tests.rs"]
+mod tests;

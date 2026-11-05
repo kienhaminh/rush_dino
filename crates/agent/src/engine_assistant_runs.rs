@@ -175,6 +175,22 @@ impl crate::engine::AgentEngine {
             .await
     }
 
+    /// Starts a Telegram group turn without treating its text as operator authorization.
+    pub async fn submit_untrusted_http_run_with_overrides(
+        self: &Arc<Self>,
+        session_id: &str,
+        conversation_id: &str,
+        user_input: &str,
+        mut overrides: AssistantRunOverrides,
+    ) -> Result<(
+        RunSnapshot,
+        oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
+    )> {
+        overrides.permission_task = None;
+        self.submit_http_run_selected(session_id, conversation_id, user_input, false, overrides)
+            .await
+    }
+
     /// Starts a turn for `caller` (`None`: the operator): a Project request when `project` is
     /// named, which Main's token makes Main's relay, else a run in `conversation_id`'s lane whose
     /// input an agent's token marks as that agent's. Who may start which turn is
@@ -769,6 +785,15 @@ impl crate::engine::AgentEngine {
         .bind(&run_id)
         .fetch_optional(self.pool.as_ref())
         .await?;
+        let private_telegram = !is_telegram_group
+            && background.is_none()
+            && turn == Turn::Main
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND source='telegram')",
+            )
+            .bind(&conversation_id)
+            .fetch_one(self.pool.as_ref())
+            .await?;
         let (tool_registry, session_ctx) = if synthesis.is_some() {
             (
                 Arc::new(crate::tool_registry::ToolRegistry::new()),
@@ -781,6 +806,16 @@ impl crate::engine::AgentEngine {
                 self.tool_registry.clone(),
                 Arc::new(self.background_tooling(kind)),
             )
+        } else if private_telegram {
+            let main = self.session_ctx.for_main();
+            let mut tools = main.pool_tools().to_vec();
+            tools.extend(self.tool_registry.enabled_external_tools());
+            if let Some(tool) = self.tool_registry.get("send_message") {
+                tools.push(tool);
+            }
+            let context =
+                crate::tool_registry::SessionToolContext::new(tools).inherit_tool_metrics(&main);
+            (self.tool_registry.clone(), Arc::new(context))
         } else if conversation_id == DESKTOP_CONVERSATION_ID {
             (
                 self.tool_registry.clone(),
@@ -886,6 +921,7 @@ impl crate::engine::AgentEngine {
             .complete_conversation_turn(
                 &conversation_id,
                 TurnCompletion {
+                    notification_run: Some(&run_id),
                     opening_ids: &history_ids,
                     messages: &all_messages,
                     transcript: if queue_ingestion {

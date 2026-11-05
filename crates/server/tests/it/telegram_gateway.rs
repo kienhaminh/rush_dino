@@ -56,6 +56,9 @@ struct TelegramApi {
     failed_polls: Arc<AtomicUsize>,
     fail_polls_left: Arc<AtomicUsize>,
     block_next_send: Arc<std::sync::atomic::AtomicBool>,
+    lost_ack_mode: Arc<AtomicUsize>,
+    accepted: Arc<Notify>,
+    release_ack: Arc<Notify>,
     hold_all_sends: Arc<std::sync::atomic::AtomicBool>,
     send_started: Arc<Notify>,
     release_send: Arc<Notify>,
@@ -77,6 +80,9 @@ impl TelegramApi {
             failed_polls: Arc::default(),
             fail_polls_left: Arc::new(AtomicUsize::new(1)),
             block_next_send: Arc::default(),
+            lost_ack_mode: Arc::default(),
+            accepted: Arc::new(Notify::new()),
+            release_ack: Arc::new(Notify::new()),
             hold_all_sends: Arc::default(),
             send_started: Arc::new(Notify::new()),
             release_send: Arc::new(Notify::new()),
@@ -124,6 +130,9 @@ impl TelegramApi {
 #[derive(Clone, Default)]
 struct ProviderApi {
     requests: Arc<Mutex<Vec<Value>>>,
+    progress_ready: Arc<Notify>,
+    progress_release: Arc<Notify>,
+    async_task_command: Arc<Mutex<Option<String>>>,
 }
 
 impl ProviderApi {
@@ -264,9 +273,18 @@ async fn telegram_send_message(
                 "description": "fixture send failure",
                 "parameters": if rate_limit { json!({"retry_after": 0}) } else { Value::Null }
             })),
-        );
+        )
+            .into_response();
     }
     api.sent.lock().unwrap().push(body.clone());
+    match api.lost_ack_mode.swap(0, Ordering::SeqCst) {
+        1 => return (StatusCode::OK, "{").into_response(),
+        2 => {
+            api.accepted.notify_one();
+            api.release_ack.notified().await;
+        }
+        _ => {}
+    }
     (
         StatusCode::OK,
         Json(json!({
@@ -278,6 +296,7 @@ async fn telegram_send_message(
             }
         })),
     )
+        .into_response()
 }
 
 fn message_text(message: &Value) -> String {
@@ -321,7 +340,39 @@ async fn recorded_completions(
             .ok()
             .is_some_and(|result| result["status"] == "submitted")
     });
-    let chunk = if latest_user_text.contains("ASK_OPERATOR_INPUT_MARKER") && !input_submitted {
+    let chunk = if latest_user_text == "LOST_ACK_LONG" {
+        json!({"choices":[{"index":0,"delta":{"content":format!("LONG_CHUNK_START_{}", "x".repeat(5000))},"finish_reason":"stop"}]})
+    } else if latest_user_text == "ASYNC_TASK_CREATE_MARKER" && tool_outputs.is_empty() {
+        let command = fixture
+            .provider
+            .async_task_command
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("Task fixture command");
+        tool_call("bash", json!({"command":command,"timeoutSeconds":30}))
+    } else if latest_user_text.starts_with("PROACTIVE_") {
+        let notified = tool_outputs.iter().any(|output| {
+            serde_json::from_str::<Value>(output)
+                .ok()
+                .is_some_and(|value| value["message_id"].is_string())
+        });
+        if !notified {
+            tool_call(
+                "send_message",
+                json!({"text":"Checked the first milestone; waiting for the last result."}),
+            )
+        } else {
+            fixture.provider.progress_ready.notify_one();
+            fixture.provider.progress_release.notified().await;
+            let text = if latest_user_text == "PROACTIVE_REPEAT_MARKER" {
+                "Checked the first milestone; waiting for the last result."
+            } else {
+                "Final distinct result."
+            };
+            json!({"choices":[{"index":0,"delta":{"content":text},"finish_reason":"stop"}]})
+        }
+    } else if latest_user_text.contains("ASK_OPERATOR_INPUT_MARKER") && !input_submitted {
         tool_call(
             "request_user_input",
             json!({
@@ -383,7 +434,15 @@ async fn start_fixture_servers(
             &format!("/bot{BOT_TOKEN}/sendMessage"),
             post(telegram_send_message),
         )
-        .route("/v1/chat/completions", post(recorded_completions))
+        .route("/bot987654321:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi1234567890/getMe", any(|| async {
+            Json(json!({"ok":true,"result":{"id":987654321,"is_bot":true,"first_name":"Replacement fixture","username":"replacement_fixture_bot"}}))
+        }))
+        .route("/bot987654321:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi1234567890/getUpdates", any(|| async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Json(json!({"ok":true,"result":[]}))
+        }))
+        .route("/bot987654321:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi1234567890/sendMessage", post(telegram_send_message))
+        .merge(support::responses_mock::routes(post(recorded_completions)))
         .with_state(FixtureState { telegram, provider });
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -403,6 +462,7 @@ async fn write_process_config(home: &Path, port: u16, api_base: &str) {
     config.host = "127.0.0.1".to_owned();
     config.port = port;
     config.data_dir = home.to_path_buf();
+    config.agent.thinking_level = Some("high".to_owned());
     config.db_path = home.join("data.db");
     config.profiles = vec![ProviderProfile {
         id: "telegram-e2e-provider".to_owned(),
@@ -647,6 +707,31 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
     );
 
     server.api.turn("desktop", DESKTOP_MARKER).await;
+    let requests_after_seed = provider.requests();
+    let telegram_request = &requests_after_seed[0];
+    let desktop_request = requests_after_seed
+        .iter()
+        .find(|request| {
+            request["messages"].as_array().is_some_and(|messages| {
+                messages.iter().any(|message| {
+                    message["role"] == "user" && message_text(message).contains(DESKTOP_MARKER)
+                })
+            })
+        })
+        .expect("find Main provider request");
+    assert_eq!(telegram_request["model"], "gpt-6.1-terra");
+    assert_eq!(desktop_request["model"], telegram_request["model"]);
+    assert_eq!(telegram_request["reasoning_effort"], "high");
+    assert_eq!(
+        desktop_request["reasoning_effort"],
+        telegram_request["reasoning_effort"]
+    );
+    assert!(
+        !desktop_request["messages"]
+            .to_string()
+            .contains(TELEGRAM_MARKER),
+        "Main's provider request must not contain Telegram conversation history"
+    );
     let desktop_after_seed = server.api.get("/api/conversations/desktop").await;
     assert!(desktop_after_seed["messages"]
         .to_string()
@@ -660,6 +745,31 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
         "RECALL_DESKTOP_SEED_MARKER",
     ));
     let _ = wait_for_sent_count(&telegram, 2).await;
+    let recall_request = provider
+        .requests()
+        .into_iter()
+        .find(|request| {
+            request["messages"].as_array().is_some_and(|messages| {
+                messages.iter().any(|message| {
+                    message["role"] == "user"
+                        && message_text(message).contains("RECALL_DESKTOP_SEED_MARKER")
+                })
+            })
+        })
+        .expect("find Telegram recall provider request");
+    assert_eq!(recall_request["model"], "gpt-6.1-terra");
+    assert_eq!(recall_request["reasoning_effort"], "high");
+    assert!(recall_request["messages"]
+        .to_string()
+        .contains(TELEGRAM_MARKER));
+    assert!(
+        !recall_request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| message["role"] == "user" && message_text(message) == DESKTOP_MARKER),
+        "Telegram's provider request must not contain Main conversation history"
+    );
     // A caller token lives only inside the server process, so this child-process test cannot
     // search as Main in the Telegram chat; `caller_tokens` runs that search through the route
     // with a linked chat. Here: the gateway linked the chat, which is what lets it recall desktop.
@@ -1029,6 +1139,9 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
         "sendAttemptsAfterRateLimit": telegram.send_attempts.load(Ordering::SeqCst),
         "pollRecoveredAfterRateLimit": telegram.failed_polls.load(Ordering::SeqCst) == 1 && telegram.poll_attempts.load(Ordering::SeqCst) >= 2,
         "desktopHistoryUnchangedByTelegram": desktop_after_telegram["messages"] == desktop_before_telegram["messages"],
+        "mainAndTelegramModel": telegram_request["model"],
+        "mainAndTelegramEffort": telegram_request["reasoning_effort"],
+        "providerRequestHistoriesSeparate": true,
         "telegramChatLinked": linked,
         "desktopCanRecallTelegram": desktop_to_telegram["items"].as_array().is_some_and(|items| items.iter().any(|item| item["conversationId"] == telegram_conversation_id && item["source"] == "telegram" && item["content"].as_str().is_some_and(|text| text.contains(TELEGRAM_MARKER)))),
         "desktopTranscriptUnchangedByTelegramRecall": !desktop_after_telegram_recall["messages"].as_array().unwrap().iter().any(|message| message["role"] == "user" && message["content"].as_str() == Some(TELEGRAM_MARKER)),
@@ -1044,9 +1157,898 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
         "tokenMasked": credential_response["telegram_bot_token"] == "***"
     });
     artifact["telemetry"] = telemetry_evidence;
+    // The running engine still has its provider, but new runs must resolve current credentials.
+    let credential_path = home.path().join("credentials.toml");
+    let saved_credentials = std::fs::read(&credential_path).expect("read fixture credentials");
+    let mut missing_provider =
+        CredentialsConfig::load_from_path(&credential_path).expect("load fixture credentials");
+    missing_provider.profiles.remove("telegram-e2e-provider");
+    missing_provider.openai_api_key = None;
+    missing_provider
+        .save_to_path(&credential_path)
+        .expect("remove fixture provider key");
+    let requests_before_failure = provider.requests().len();
+    let (main_failure, _) = restarted
+        .api
+        .call(
+            reqwest::Method::POST,
+            "/api/runs",
+            Some(json!({"conversationId":"desktop", "message":"UNAVAILABLE_PROVIDER_MAIN_MARKER"})),
+        )
+        .await;
+    assert!(
+        !main_failure.is_success(),
+        "Main must reject the unavailable provider too"
+    );
+    telegram.push_update(telegram_update(
+        10,
+        AUTHORIZED_USER,
+        AUTHORIZED_USER,
+        "private",
+        "UNAVAILABLE_PROVIDER_MARKER",
+    ));
+    let failure_messages = wait_for_sent_count(&telegram, sent_before_restart + 1).await;
+    assert_eq!(
+        failure_messages.last().unwrap()["text"],
+        "The request could not be started. Check RushDino desktop for details."
+    );
+    let failure_state: String =
+        support::server::wait_until("terminal provider failure receipt", || async {
+            let state: String = sqlx::query_scalar(
+                "SELECT state FROM telegram_updates WHERE bot_id=? AND update_id=10",
+            )
+            .bind(123_456_789_i64)
+            .fetch_one(&telemetry_db)
+            .await
+            .expect("read failed Telegram receipt");
+            (state == "failed").then_some(state)
+        })
+        .await;
+    assert_eq!(failure_state, "failed");
+    assert_eq!(
+        provider.requests().len(),
+        requests_before_failure,
+        "failed provider resolution must not reuse the engine's old provider"
+    );
+    std::fs::write(&credential_path, saved_credentials).expect("restore fixture credentials");
+    artifact["unavailableProviderFailedWithoutRequest"] = json!(true);
+    let (thinking_status, thinking) = restarted
+        .api
+        .call(
+            reqwest::Method::PATCH,
+            "/api/system/thinking-level",
+            Some(json!({"level":"low"})),
+        )
+        .await;
+    assert_eq!(thinking_status, StatusCode::OK);
+    assert_eq!(thinking["level"], "low");
+    restarted
+        .api
+        .turn("desktop", "SHARED_MAIN_LOW_EFFORT")
+        .await;
+    telegram.push_update(telegram_update(
+        11,
+        AUTHORIZED_USER,
+        AUTHORIZED_USER,
+        "private",
+        "PROVIDER_RECOVERED_MARKER",
+    ));
+    let _ = wait_for_sent_count(&telegram, sent_before_restart + 2).await;
+    let recovered_requests = provider.requests();
+    assert_eq!(recovered_requests.len(), requests_before_failure + 2);
+    for request in &recovered_requests[requests_before_failure..] {
+        assert_eq!(request["model"], "gpt-6.1-terra");
+        assert_eq!(
+            request["reasoning_effort"], "low",
+            "new turns on both channels must inherit updated agent settings"
+        );
+    }
+    artifact["mainAndTelegramUpdatedEffort"] = json!("low");
+    artifact["providerRecoveredWithoutRestart"] = json!(true);
     support::server::write_artifact("telegram_gateway.json", &artifact);
 
     telemetry_db.close().await;
+    restarted.kill().await;
+    fixture_server.abort();
+}
+
+#[tokio::test]
+async fn telegram_proactive_updates_and_origin_outcomes_survive_restart() {
+    const PROGRESS: &str = "Checked the first milestone; waiting for the last result.";
+    let telegram = TelegramApi::new(
+        vec![telegram_update(
+            1,
+            AUTHORIZED_USER,
+            AUTHORIZED_USER,
+            "private",
+            "PROACTIVE_REPEAT_MARKER",
+        )],
+        0,
+    );
+    telegram.fail_polls_left.store(0, Ordering::SeqCst);
+    let provider = ProviderApi::default();
+    let (fixture_base, fixture_server) =
+        start_fixture_servers(telegram.clone(), provider.clone()).await;
+    let home = tempfile::tempdir().unwrap();
+    let port = free_port().await;
+    write_process_config(home.path(), port, &fixture_base).await;
+    let mut server = support::server::start_server(home.path(), port, API_SECRET).await;
+    patch_config(&server.api, json!({"telegram":{"enabled":true}})).await;
+    wait_for_status(&server.api, "connected").await;
+    tokio::time::timeout(Duration::from_secs(30), provider.progress_ready.notified())
+        .await
+        .expect("model must reach the work after sending progress");
+    let sent = wait_for_sent_count(&telegram, 1).await;
+    assert_eq!(sent[0]["text"], PROGRESS);
+    let db = support::server::open_db(home.path()).await;
+    let conversation: String =
+        sqlx::query_scalar("SELECT conversation_id FROM telegram_chat_bindings WHERE chat_id=?")
+            .bind(AUTHORIZED_USER)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let detail = server
+        .api
+        .get(&format!("/api/conversations/{conversation}"))
+        .await;
+    assert_eq!(
+        detail["activeRun"]["state"], "running",
+        "progress must arrive before completion"
+    );
+    assert!(detail["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|message| message["content"] == PROGRESS));
+    let requests = provider.requests();
+    let in_flight = &requests.last().unwrap()["messages"];
+    assert!(
+        !in_flight
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| message["role"] == "assistant" && message["content"] == PROGRESS),
+        "delivery events must not split model tool-call groups"
+    );
+    provider.progress_release.notify_one();
+    support::server::wait_until("first proactive turn completed", || async {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT state='completed' FROM telegram_updates WHERE bot_id=123456789 AND update_id=1",
+        )
+        .fetch_optional(&db)
+        .await
+        .unwrap()
+        .filter(|done| *done)
+    })
+    .await;
+    // Trace data is a lossy projection; clearing it must not duplicate a delivered answer.
+    sqlx::query("DELETE FROM trace_message_links WHERE conversation_id=?")
+        .bind(&conversation)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE runtime_runs SET trace_id=NULL WHERE conversation_id=?")
+        .bind(&conversation)
+        .execute(&db)
+        .await
+        .unwrap();
+    let duplicate_results: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM telegram_outbox WHERE update_id=1 AND kind='result'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        duplicate_results, 0,
+        "an identical final must not be sent twice"
+    );
+    let detail = server
+        .api
+        .get(&format!("/api/conversations/{conversation}"))
+        .await;
+    assert_eq!(
+        detail["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| message["role"] == "assistant" && message["content"] == PROGRESS)
+            .count(),
+        1,
+        "the channel transcript must not show progress and identical final twice"
+    );
+
+    telegram.push_update(telegram_update(
+        2,
+        AUTHORIZED_USER,
+        AUTHORIZED_USER,
+        "private",
+        "PROACTIVE_DIFFERENT_MARKER",
+    ));
+    tokio::time::timeout(Duration::from_secs(30), provider.progress_ready.notified())
+        .await
+        .unwrap();
+    let sent = wait_for_sent_count(&telegram, 2).await;
+    assert_eq!(sent[1]["text"], PROGRESS);
+    provider.progress_release.notify_one();
+    let sent = wait_for_sent_count(&telegram, 3).await;
+    assert_eq!(sent[2]["text"], "Final distinct result.");
+    let requests_before_outcome = provider.requests().len();
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    for (id, destination) in [
+        ("telegram-late-outcome", conversation.as_str()),
+        ("desktop-only-outcome", "desktop"),
+    ] {
+        sqlx::query("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES(?,?,'assistant','Linked work completed after the chat turn.',?)")
+            .bind(id).bind(destination).bind(chrono::Utc::now().to_rfc3339()).execute(&mut *tx).await.unwrap();
+        rushdino_common::user_notifications::record_outcome(&mut tx, id)
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let sent = wait_for_sent_count(&telegram, 4).await;
+    assert_eq!(
+        sent[3]["text"],
+        "Linked work completed after the chat turn."
+    );
+    assert_eq!(
+        provider.requests().len(),
+        requests_before_outcome,
+        "an origin-linked outcome needs no additional user message or model run"
+    );
+    let main_routed: i64 = sqlx::query_scalar("SELECT count(*) FROM telegram_outbox WHERE kind='notification:outcome:desktop-only-outcome'").fetch_one(&db).await.unwrap();
+    assert_eq!(
+        main_routed, 0,
+        "Main-origin work must not be broadcast to a Telegram chat"
+    );
+    patch_config(&server.api, json!({"telegram":{"allowed_user_ids":[]}})).await;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    sqlx::query("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES('revoked-outcome',?,'assistant','Must not be sent after revocation.',?)")
+        .bind(&conversation).bind(chrono::Utc::now().to_rfc3339()).execute(&mut *tx).await.unwrap();
+    rushdino_common::user_notifications::record_outcome(&mut tx, "revoked-outcome")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    support::server::wait_until("revoked outcome cancelled", || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT state FROM telegram_outbox WHERE kind='notification:outcome:revoked-outcome'",
+        )
+        .fetch_optional(&db)
+        .await
+        .unwrap()
+        .filter(|state| state == "cancelled")
+    })
+    .await;
+    patch_config(
+        &server.api,
+        json!({"telegram":{"allowed_user_ids":[AUTHORIZED_USER]}}),
+    )
+    .await;
+    let polls = telegram.poll_attempts.load(Ordering::SeqCst);
+    server.stop_for_restart().await;
+    let restarted = support::server::start_server(home.path(), port, API_SECRET).await;
+    wait_for_status(&restarted.api, "connected").await;
+    support::server::wait_until("resumed polling", || async {
+        (telegram.poll_attempts.load(Ordering::SeqCst) > polls).then_some(())
+    })
+    .await;
+    assert_eq!(
+        telegram.sent_messages().len(),
+        4,
+        "restart must not replay delivered or cancelled notifications"
+    );
+    assert!(telegram
+        .sent_messages()
+        .iter()
+        .all(|message| message["chat_id"] == AUTHORIZED_USER));
+    let metrics = restarted
+        .api
+        .get("/api/channels/telegram/metrics?range=24h&tzOffsetMinutes=0")
+        .await;
+    assert_eq!(
+        metrics["totals"]["proactiveReplies"], 3,
+        "progress and origin-linked outcomes must appear in channel metrics"
+    );
+    assert_eq!(metrics["totals"]["replies"], 4);
+    telegram.failed_sends_left.store(100, Ordering::SeqCst);
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('reset-pending-run','assistant','completed',?,'Reset delivery fixture','openai','gpt-6.1-terra',?,?)")
+        .bind(&conversation).bind(chrono::Utc::now().to_rfc3339()).bind(chrono::Utc::now().to_rfc3339()).execute(&mut *tx).await.unwrap();
+    let reset_intent = rushdino_common::user_notifications::publish_progress(
+        &mut tx,
+        &conversation,
+        "reset-pending-run",
+        "Reset must retract this unsent update.",
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    support::server::wait_until("queued progress rejected before reset", || async {
+        (telegram.failed_sends.load(Ordering::SeqCst) > 0).then_some(())
+    })
+    .await;
+    patch_config(&restarted.api, json!({"telegram":{"enabled":false}})).await;
+    restarted
+        .api
+        .post(&format!("/api/sessions/{conversation}/reset"), json!({}))
+        .await;
+    let detail = restarted
+        .api
+        .get(&format!("/api/conversations/{conversation}"))
+        .await;
+    assert!(
+        detail["messages"].as_array().unwrap().is_empty(),
+        "reset must clear progress projections as well as model messages"
+    );
+    telegram.failed_sends_left.store(0, Ordering::SeqCst);
+    patch_config(&restarted.api, json!({"telegram":{"enabled":true}})).await;
+    support::server::wait_until("reset notification cancelled", || async {
+        sqlx::query_scalar::<_, String>("SELECT state FROM telegram_outbox WHERE id=?")
+            .bind(format!("notification:{reset_intent}:0"))
+            .fetch_optional(&db)
+            .await
+            .unwrap()
+            .filter(|state| state == "cancelled")
+    })
+    .await;
+    assert_eq!(
+        telegram.sent_messages().len(),
+        4,
+        "a reset must not leak old queued updates later"
+    );
+    support::server::write_artifact(
+        "telegram_proactive.json",
+        &json!({
+            "progressArrivedWhileRunActive":true,"identicalFinalSuppressed":true,
+            "differentFinalDelivered":true,"backgroundOutcomeDelivered":true,
+            "mainHistoryNotBroadcast":true,"revocationHonored":true,"restartDidNotReplay":true,
+            "messageCount":4,"resetRetractedPendingProgress":true,"dedupIndependentOfTrace":true
+        }),
+    );
+    db.close().await;
+    restarted.kill().await;
+    fixture_server.abort();
+}
+
+#[tokio::test]
+async fn telegram_pending_progress_stays_with_its_bot_and_final_waits_for_reconnection() {
+    const OTHER_TOKEN: &str = "987654321:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi1234567890";
+    let telegram = TelegramApi::new(
+        vec![telegram_update(
+            1,
+            AUTHORIZED_USER,
+            AUTHORIZED_USER,
+            "private",
+            "PROACTIVE_REPEAT_MARKER",
+        )],
+        100,
+    );
+    telegram.fail_polls_left.store(0, Ordering::SeqCst);
+    let provider = ProviderApi::default();
+    let (base, fixture) = start_fixture_servers(telegram.clone(), provider.clone()).await;
+    let home = tempfile::tempdir().unwrap();
+    let port = free_port().await;
+    write_process_config(home.path(), port, &base).await;
+    let server = support::server::start_server(home.path(), port, API_SECRET).await;
+    patch_config(&server.api, json!({"telegram":{"enabled":true}})).await;
+    tokio::time::timeout(Duration::from_secs(30), provider.progress_ready.notified())
+        .await
+        .unwrap();
+    support::server::wait_until("unsent progress after rejected Telegram send", || async {
+        (telegram.failed_sends.load(Ordering::SeqCst) > 0).then_some(())
+    })
+    .await;
+    let db = support::server::open_db(home.path()).await;
+    let (status, _) = server
+        .api
+        .call(
+            reqwest::Method::PATCH,
+            "/api/credentials",
+            Some(json!({"telegram_bot_token":OTHER_TOKEN})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    support::server::wait_until("replacement bot connected", || async {
+        let status = server.api.get("/api/telegram/status").await;
+        (status["state"] == "connected" && status["bot_username"] == "replacement_fixture_bot")
+            .then_some(())
+    })
+    .await;
+    provider.progress_release.notify_one();
+    support::server::wait_until("model turn completed on its original bot", || async {
+        sqlx::query_scalar::<_,bool>("SELECT r.state='completed' FROM runtime_runs r JOIN telegram_updates u ON u.run_id=r.id WHERE u.bot_id=123456789 AND u.update_id=1")
+            .fetch_optional(&db).await.unwrap().filter(|done|*done)
+    }).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM telegram_updates WHERE bot_id=123456789 AND update_id=1",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        state, "running",
+        "a paused original connection must retain a recoverable delivery receipt"
+    );
+    let rerouted: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM telegram_outbox WHERE bot_id=987654321")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(rerouted, 0);
+    assert!(telegram.sent_messages().is_empty());
+    telegram.failed_sends_left.store(0, Ordering::SeqCst);
+    let (status, _) = server
+        .api
+        .call(
+            reqwest::Method::PATCH,
+            "/api/credentials",
+            Some(json!({"telegram_bot_token":BOT_TOKEN})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    support::server::wait_until("original bot completion recovered", || async {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT state='completed' FROM telegram_updates WHERE bot_id=123456789 AND update_id=1",
+        )
+        .fetch_optional(&db)
+        .await
+        .unwrap()
+        .filter(|done| *done)
+    })
+    .await;
+    let sent = wait_for_sent_count(&telegram, 1).await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["chat_id"], AUTHORIZED_USER);
+    let result: i64 = sqlx::query_scalar("SELECT count(*) FROM telegram_outbox WHERE bot_id=123456789 AND update_id=1 AND kind='result'").fetch_one(&db).await.unwrap();
+    assert_eq!(
+        result, 0,
+        "the original queued progress delivers the identical final once"
+    );
+    support::server::write_artifact(
+        "telegram_proactive_bot_rotation.json",
+        &json!({"notRerouted":true,"receiptHeldWhilePaused":true,"reconnectedOriginalBotDeliveredOnce":true}),
+    );
+    db.close().await;
+    server.kill().await;
+    fixture.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn telegram_task_workflow_reports_once_after_the_originating_turn_ends() {
+    verify_late_task_delivery(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn telegram_task_workflow_recovers_pending_result_without_replaying_it() {
+    verify_late_task_delivery(true).await;
+}
+
+/// Exercise real inbound chat, authenticated Task admission, script Workflow and HTTP delivery.
+/// The second chat catches accidental routing to the most recently used Telegram destination.
+async fn verify_late_task_delivery(restart_pending: bool) {
+    use super::script_workflows::{fixed_graph, process_body, FIXED_CRITERION};
+    use reqwest::Method;
+    const OTHER_USER: i64 = AUTHORIZED_USER + 1;
+    const TITLE: &str = "Telegram asynchronous result";
+    let telegram = TelegramApi::new(Vec::new(), 0);
+    let provider = ProviderApi::default();
+    let (base, fixture) = start_fixture_servers(telegram.clone(), provider.clone()).await;
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let port = free_port().await;
+    write_process_config(home.path(), port, &base).await;
+    let path = home.path().join("config.toml");
+    let mut config = AppConfig::load_from_path(&path).unwrap();
+    config.commands.process.enabled = true;
+    config.commands.process.supervisor_path = Some(support::supervisor_helper());
+    config.agent.acknowledge_tool_work = false;
+    config.save_to_path(&path).unwrap();
+    let mut server = support::server::start_server(home.path(), port, API_SECRET).await;
+    let db = support::server::open_db(home.path()).await;
+    let project = server
+        .api
+        .post(
+            "/api/projects",
+            json!({"name":"Telegram late outcome", "path":workspace.path()}),
+        )
+        .await;
+    let project_id = project["id"].as_str().unwrap();
+    let process = server
+        .api
+        .post(
+            "/api/processes",
+            process_body(0, fixed_graph("fixed-source-proof"), FIXED_CRITERION),
+        )
+        .await;
+    let process_id = process["id"].as_str().unwrap();
+    server
+        .api
+        .post(
+            &format!("/api/processes/{process_id}/approve"),
+            json!({"expectedVersion":1}),
+        )
+        .await;
+    let request = home.path().join("create-task.json");
+    std::fs::write(&request, json!({"commandId":"telegram-late-create", "expectedVersion":0, "title":TITLE,
+        "request":"Run the approved script chain and preserve its verified output.", "criteria":[FIXED_CRITERION],
+        "projectId":project_id,"workflowSelection":"pinned","preferredProcessId":process_id}).to_string()).unwrap();
+    let quoted_request = format!("'{}'", request.to_string_lossy().replace('\'', "'\\''"));
+    *provider.async_task_command.lock().unwrap() = Some(format!(
+        "curl -fsS -X POST -H \"x-rushdino-caller-token: $RUSHDINO_CALLER_TOKEN\" -H 'content-type: application/json' --data-binary @{quoted_request} {}/api/tasks",
+        server.api.base
+    ));
+    patch_config(
+        &server.api,
+        json!({"telegram":{"enabled":true,"allowed_user_ids":[AUTHORIZED_USER,OTHER_USER]}}),
+    )
+    .await;
+    wait_for_status(&server.api, "connected").await;
+    telegram.push_update(telegram_update(
+        1,
+        AUTHORIZED_USER,
+        AUTHORIZED_USER,
+        "private",
+        "ASYNC_TASK_CREATE_MARKER",
+    ));
+    let (run, origin): (String,String) = support::server::wait_until("originating Telegram turn completed", || async {
+        let completed = sqlx::query_as("SELECT run_id,conversation_id FROM telegram_updates WHERE update_id=1 AND state='completed'")
+            .fetch_optional(&db).await.unwrap();
+        if completed.is_none() {
+            let pending = server.api.get("/api/input-requests").await;
+            for request in pending["items"].as_array().unwrap() {
+                let spec = &request["payload"]["spec"];
+                if spec["title"].as_str().is_some_and(|title| title.ends_with("wants to run a risky command"))
+                    && spec["description"].as_str().is_some_and(|description| description.contains("/api/tasks")) {
+                    let (status, answer) = server.api.call(Method::POST, &format!("/api/input-requests/{}", request["requestId"].as_str().unwrap()), Some(json!({"status":"submitted","values":{"decision":"allow"}}))).await;
+                    assert!(status.is_success(), "{answer}");
+                }
+            }
+        }
+        completed
+    }).await;
+    let tasks = server
+        .api
+        .get(&format!("/api/tasks?projectId={project_id}"))
+        .await;
+    let items = tasks["items"].as_array().expect("Task list");
+    assert_eq!(
+        items.len(),
+        1,
+        "authenticated Telegram shell must create exactly one Task: {tasks}"
+    );
+    let task_id = items[0]["id"].as_str().unwrap().to_owned();
+    let recorded_origin: Option<String> =
+        sqlx::query_scalar("SELECT origin_conversation_id FROM tasks WHERE task_id=?")
+            .bind(&task_id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(recorded_origin.as_deref(), Some(origin.as_str()));
+    assert_eq!(
+        server.api.get(&format!("/api/runs/{run}")).await["snapshot"]["state"],
+        "completed"
+    );
+    telegram.push_update(telegram_update(
+        2,
+        OTHER_USER,
+        OTHER_USER,
+        "private",
+        "SECOND_CHAT_AFTER_TASK_CREATION",
+    ));
+    let other: String = support::server::wait_until("other Telegram chat completed", || async {
+        sqlx::query_scalar(
+            "SELECT conversation_id FROM telegram_updates WHERE update_id=2 AND state='completed'",
+        )
+        .fetch_optional(&db)
+        .await
+        .unwrap()
+    })
+    .await;
+    assert_ne!(origin, other);
+    wait_for_sent_count(&telegram, 2).await;
+    support::server::wait_until(
+        "ordinary replies and any approval notice delivered",
+        || async {
+            let pending: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM telegram_outbox WHERE state!='sent' AND state!='cancelled'",
+            )
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            (pending == 0).then_some(())
+        },
+    )
+    .await;
+    let initial_delivery_count = telegram.sent_messages().len();
+    let requests_before_work = provider.requests().len();
+    let failed_before = telegram.failed_sends.load(Ordering::SeqCst);
+    telegram
+        .hold_all_sends
+        .store(restart_pending, Ordering::SeqCst);
+    let start = json!({"commandId":"telegram-late-start","expectedVersion":0,"action":"start"});
+    let (status, started) = server
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/tasks/{task_id}/commands"),
+            Some(start.clone()),
+        )
+        .await;
+    assert!(status.is_success(), "{started}");
+    let terminal =
+        support::server::wait_until("Task and child Workflow completed after chat", || async {
+            let task = server.api.get(&format!("/api/tasks/{task_id}")).await;
+            (task["state"] == "completed").then_some(task)
+        })
+        .await;
+    let workflow_id = terminal["phases"][0]["workflowId"].as_str().unwrap();
+    let workflow = server
+        .api
+        .get(&format!("/api/workflows/{workflow_id}"))
+        .await;
+    assert_eq!(workflow["state"], "completed", "{workflow}");
+    let workflow_origin: String =
+        sqlx::query_scalar("SELECT conversation_id FROM works WHERE work_id=?")
+            .bind(workflow_id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(workflow_origin, origin);
+    let original_completed: bool =
+        sqlx::query_scalar("SELECT state='completed' FROM runtime_runs WHERE id=?")
+            .bind(&run)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert!(original_completed);
+    let task_message = format!("task-result-{task_id}");
+    let event_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM user_notifications WHERE message_id=? AND conversation_id=?",
+    )
+    .bind(&task_message)
+    .bind(&origin)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(event_count, 1);
+    support::server::wait_until("child Workflow result publication completed", || async {
+        let published: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM workflow_result_messages WHERE work_id=?)",
+        )
+        .bind(workflow_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        published.then_some(())
+    })
+    .await;
+    let child_events:i64=sqlx::query_scalar("SELECT count(*) FROM user_notifications n JOIN workflow_result_messages w ON w.message_id=n.message_id WHERE w.work_id=?")
+        .bind(workflow_id).fetch_one(&db).await.unwrap();
+    assert_eq!(
+        child_events, 0,
+        "Task-owned Workflows must not send a second result"
+    );
+    let kind = format!("notification:outcome:{task_message}");
+    let requests_after_completion = provider.requests().len();
+    if restart_pending {
+        support::server::wait_until("failed Task delivery persisted before restart", || async {
+            let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM telegram_outbox WHERE kind=? AND state='pending' AND attempts>0)")
+                .bind(&kind).fetch_one(&db).await.unwrap();
+            (pending && telegram.failed_sends.load(Ordering::SeqCst)>failed_before).then_some(())
+        }).await;
+        assert_eq!(telegram.sent_messages().len(), initial_delivery_count);
+        server.stop_for_restart().await;
+        telegram.hold_all_sends.store(false, Ordering::SeqCst);
+        server = support::server::start_server(home.path(), port, API_SECRET).await;
+        wait_for_status(&server.api, "connected").await;
+    }
+    let delivered = wait_for_sent_count(&telegram, initial_delivery_count + 1).await;
+    let results: Vec<_> = delivered
+        .iter()
+        .filter(|message| {
+            message["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(TITLE))
+        })
+        .collect();
+    assert_eq!(results.len(), 1, "{delivered:?}");
+    assert_eq!(results[0]["chat_id"], AUTHORIZED_USER);
+    assert_eq!(
+        delivered
+            .iter()
+            .filter(|message| message["chat_id"] == OTHER_USER)
+            .count(),
+        1,
+        "other chat must only have its own ordinary reply"
+    );
+    support::server::wait_until("Task notification acknowledged in outbox", || async {
+        let rows: Vec<(i64, String)> =
+            sqlx::query_as("SELECT chat_id,state FROM telegram_outbox WHERE kind=?")
+                .bind(&kind)
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        (rows == vec![(AUTHORIZED_USER, "sent".into())]).then_some(())
+    })
+    .await;
+    assert_eq!(
+        provider.requests().len(),
+        requests_after_completion,
+        "pending delivery recovery must not rerun the model"
+    );
+    // Replay the original command receipt, then restart after a persisted acknowledgement.
+    let (replay_status, replay) = server
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/tasks/{task_id}/commands"),
+            Some(start),
+        )
+        .await;
+    assert!(replay_status.is_success(), "{replay}");
+    let polls_before = telegram.poll_attempts.load(Ordering::SeqCst);
+    let requests_before_restart = provider.requests().len();
+    server.stop_for_restart().await;
+    server = support::server::start_server(home.path(), port, API_SECRET).await;
+    wait_for_status(&server.api, "connected").await;
+    support::server::wait_until("Telegram polling resumed after restart", || async {
+        (telegram.poll_attempts.load(Ordering::SeqCst) > polls_before + 1).then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(
+        telegram.sent_messages().len(),
+        initial_delivery_count + 1,
+        "replay and restart must not resend Task or Workflow results"
+    );
+    assert_eq!(
+        provider.requests().len(),
+        requests_before_restart,
+        "delivery recovery must not rerun the model"
+    );
+    let delivered_rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM telegram_outbox WHERE kind=? AND state='sent'")
+            .bind(&kind)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(delivered_rows, 1);
+    let main_events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM user_notifications WHERE message_id=? AND conversation_id='desktop'",
+    )
+    .bind(&task_message)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(main_events, 0);
+    support::server::write_artifact(
+        if restart_pending {
+            "telegram_task_workflow_pending_restart.json"
+        } else {
+            "telegram_task_workflow_late_result.json"
+        },
+        &json!({"taskId":task_id,"workflowId":workflow_id,"originConversation":origin,"otherConversation":other,
+            "originalTurnCompletedBeforeWork":original_completed,"taskCompleted":terminal["state"]=="completed",
+            "workflowCompleted":workflow["state"]=="completed","resultDeliveredToOrigin":true,"resultDeliveryCount":delivered_rows,
+            "childWorkflowNotificationCount":child_events,"replayedCommandWithoutDuplicate":true,"restartWithoutDuplicate":true,
+            "recoveredPendingDelivery":restart_pending,"noModelRerunOnRestart":true,"modelCallsDuringWork":requests_before_restart-requests_before_work}),
+    );
+    server.kill().await;
+    db.close().await;
+    fixture.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn telegram_unconfirmed_delivery_is_not_replayed_and_does_not_block_other_replies() {
+    let telegram = TelegramApi::new(vec![], 0);
+    telegram.fail_polls_left.store(0, Ordering::SeqCst);
+    let provider = ProviderApi::default();
+    let (fixture_base, fixture_server) = start_fixture_servers(telegram.clone(), provider).await;
+    let home = tempfile::tempdir().unwrap();
+    let port = free_port().await;
+    write_process_config(home.path(), port, &fixture_base).await;
+    let server = support::server::start_server(home.path(), port, API_SECRET).await;
+    patch_config(&server.api, json!({"telegram":{"enabled":true}})).await;
+    wait_for_status(&server.api, "connected").await;
+    let db = support::server::open_db(home.path()).await;
+
+    // Telegram accepted chunk 0, but the HTTP success body is not an acknowledgement.
+    telegram.lost_ack_mode.store(1, Ordering::SeqCst);
+    telegram.push_update(telegram_update(
+        1,
+        AUTHORIZED_USER,
+        AUTHORIZED_USER,
+        "private",
+        "LOST_ACK_LONG",
+    ));
+    wait_for_sent_count(&telegram, 1).await;
+    let first_error = support::server::wait_until("malformed acknowledgement becomes unconfirmed", || async {
+        sqlx::query_scalar::<_, Option<String>>("SELECT last_error FROM telegram_outbox WHERE bot_id=123456789 AND update_id=1 AND kind='result' AND chunk_index=0 AND state='uncertain'")
+            .fetch_optional(&db).await.unwrap().flatten().filter(|message| !message.is_empty())
+    }).await;
+    assert!(
+        first_error.to_lowercase().contains("confirm"),
+        "{first_error}"
+    );
+    assert!(!first_error.contains(BOT_TOKEN));
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM telegram_outbox WHERE bot_id=123456789 AND update_id=1 AND kind='result' AND chunk_index>0 AND state='pending'")
+        .fetch_one(&db).await.unwrap();
+    assert!(remaining > 0, "the fixture reply must span multiple chunks");
+    server.kill().await;
+    let server = support::server::start_server(home.path(), port, API_SECRET).await;
+    wait_for_status(&server.api, "connected").await;
+    telegram.push_update(telegram_update(
+        2,
+        AUTHORIZED_USER,
+        AUTHORIZED_USER,
+        "private",
+        "INDEPENDENT_AFTER_LOST_ACK",
+    ));
+    let sent = wait_for_sent_count(&telegram, 2).await;
+    assert_eq!(sent[1]["text"], "Fixture answer.");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        telegram.sent_messages().len(),
+        2,
+        "neither the uncertain chunk nor its later chunks may be resent"
+    );
+    let chunks: Vec<(i64,String)> = sqlx::query_as("SELECT chunk_index,state FROM telegram_outbox WHERE bot_id=123456789 AND update_id=1 AND kind='result' ORDER BY chunk_index")
+        .fetch_all(&db).await.unwrap();
+    assert_eq!(chunks[0], (0, "uncertain".into()));
+    assert!(chunks.iter().skip(1).all(|(_, state)| state == "pending"));
+
+    // A crash after remote acceptance but before any HTTP response is also ambiguous.
+    telegram.lost_ack_mode.store(2, Ordering::SeqCst);
+    let accepted = telegram.accepted.notified();
+    telegram.push_update(telegram_update(
+        3,
+        AUTHORIZED_USER,
+        AUTHORIZED_USER,
+        "private",
+        "CRASH_AFTER_ACCEPTANCE",
+    ));
+    tokio::time::timeout(Duration::from_secs(30), accepted)
+        .await
+        .expect("remote accepted the reply");
+    assert_eq!(telegram.sent_messages().len(), 3);
+    server.kill().await;
+    telegram.release_ack.notify_one();
+    let restarted = support::server::start_server(home.path(), port, API_SECRET).await;
+    wait_for_status(&restarted.api, "connected").await;
+    telegram.push_update(telegram_update(
+        4,
+        AUTHORIZED_USER,
+        AUTHORIZED_USER,
+        "private",
+        "INDEPENDENT_AFTER_CRASH",
+    ));
+    let sent = wait_for_sent_count(&telegram, 4).await;
+    assert_eq!(sent[3]["text"], "Fixture answer.");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        telegram.sent_messages().len(),
+        4,
+        "a crash must not replay an accepted reply"
+    );
+    let crash_state: String = sqlx::query_scalar("SELECT state FROM telegram_outbox WHERE bot_id=123456789 AND update_id=3 AND kind='result' AND chunk_index=0").fetch_one(&db).await.unwrap();
+    assert_eq!(crash_state, "uncertain");
+    let metrics = restarted
+        .api
+        .get("/api/channels/telegram/metrics?range=24h&tzOffsetMinutes=0")
+        .await;
+    assert_eq!(metrics["totals"]["unconfirmedReplies"], 2);
+    assert!(metrics["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|conversation| conversation["lastError"]
+            .as_str()
+            .is_some_and(|error| error.to_lowercase().contains("confirm"))));
+    support::server::write_artifact(
+        "telegram_unconfirmed_delivery.json",
+        &json!({"malformedAckAcceptedOnce":true,"crashAfterAcceptanceAcceptedOnce":true,"laterChunksHeld":true,"independentRepliesDelivered":2,"unconfirmedReplies":metrics["totals"]["unconfirmedReplies"]}),
+    );
+    db.close().await;
     restarted.kill().await;
     fixture_server.abort();
 }

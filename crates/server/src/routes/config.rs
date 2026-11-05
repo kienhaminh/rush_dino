@@ -59,6 +59,11 @@ pub async fn patch_config(
     if agent.caller().is_some() {
         agent_access::check_agent_patch(&patch)?;
     }
+    if patch.pointer("/telegram/auto_compaction").is_some() {
+        return Err(AppError::Validation(
+            "Auto compaction is a global setting; use auto_compaction.".into(),
+        ));
+    }
     if patch.get("default_profile_id").is_some() {
         return Err(AppError::Validation(
             "Select the chat model per request".into(),
@@ -79,6 +84,8 @@ pub async fn patch_config(
         }
     }
     let chooses_auto = patch["agent"]["model_selection"] == "auto";
+    let config_guard = state.runtime.config_write_lock.lock().await;
+    let config_file_guard = state.runtime.lock_config_file().await?;
     // Load the current config from disk, then merge the patch on top.
     let current = AppConfig::load_from_path(&state.config_path)?;
     let mut current_value = serde_json::to_value(&current)
@@ -116,6 +123,8 @@ pub async fn patch_config(
     if chooses_auto {
         updated.agent.jev = true;
     }
+    updated.auto_compaction.validate()?;
+    updated.compaction.validate()?;
     validate_telegram_configuration(&updated, &credentials)?;
     updated.save_to_path(&state.config_path)?;
     state
@@ -124,17 +133,20 @@ pub async fn patch_config(
         .auto_pause
         .set_threshold(updated.limits.consecutive_failures_before_pause);
     // With no model chosen nothing could start the engine, so a first choice starts it.
-    if execution_runtime_reload_required_from_config(&current, &updated)
-        || (changes_chat_choice && state.engine_opt().is_none())
-    {
-        crate::refresh_engine_provider(&state).await?;
-    } else if changes_chat_choice || current.dreaming != updated.dreaming {
+    let reload = execution_runtime_reload_required_from_config(&current, &updated)
+        || (changes_chat_choice && state.engine_opt().is_none());
+    if !reload && (changes_chat_choice || current.dreaming != updated.dreaming) {
         let mut live = (*state.config()).clone();
         if changes_chat_choice {
             live.chat_model_choice = updated.chat_model_choice.clone();
         }
         live.dreaming = updated.dreaming.clone();
         state.runtime.update_config(Arc::new(live));
+    }
+    drop(config_file_guard);
+    drop(config_guard);
+    if reload {
+        crate::refresh_engine_provider(&state).await?;
     }
     if mcp_reload_required(&current, &updated) {
         if let Some(engine) = state.engine_opt() {
@@ -179,6 +191,8 @@ pub(super) fn mask_credentials_for_response(creds: &CredentialsConfig) -> serde_
         "gemini_api_key",
         "api_secret",
         "telegram_bot_token",
+        "telegram_api_hash",
+        "telegram_mtproto_session",
     ];
     // Per-profile secret fields inside ProfileSecrets.
     let profile_secret_fields = ["api_key", "access_token", "refresh_token"];
@@ -222,6 +236,16 @@ pub async fn patch_credentials(
     State(state): State<AppState>,
     Json(patch): Json<Value>,
 ) -> Result<Json<Value>> {
+    if patch
+        .get("telegram_mtproto_session")
+        .is_some_and(|session| session != REDACTED)
+    {
+        return Err(AppError::Validation(
+            "Telegram session is managed by RushDino.".into(),
+        ));
+    }
+    let config_guard = state.runtime.config_write_lock.lock().await;
+    let config_file_guard = state.runtime.lock_config_file().await?;
     let current = CredentialsConfig::load_from_path(&state.credentials_path)?;
     let mut current_value = serde_json::to_value(&current)
         .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
@@ -233,8 +257,14 @@ pub async fn patch_credentials(
     }
     json_merge(&mut current_value, patch);
 
-    let updated: CredentialsConfig = serde_json::from_value(current_value)
+    let mut updated: CredentialsConfig = serde_json::from_value(current_value)
         .map_err(|e| AppError::Validation(format!("invalid credentials: {e}")))?;
+    if current.telegram_api_id != updated.telegram_api_id
+        || current.telegram_api_hash != updated.telegram_api_hash
+        || current.telegram_bot_token != updated.telegram_bot_token
+    {
+        updated.telegram_mtproto_session = None;
+    }
     let config = AppConfig::load_from_path(&state.config_path)?;
     validate_telegram_configuration(&config, &updated)?;
     tracing::info!(
@@ -242,6 +272,8 @@ pub async fn patch_credentials(
         "saving credentials to disk"
     );
     updated.save_to_path(&state.credentials_path)?;
+    drop(config_file_guard);
+    drop(config_guard);
     if execution_runtime_reload_required_from_credentials(&current, &updated) {
         crate::refresh_engine_provider(&state).await?;
     }
@@ -289,7 +321,8 @@ fn json_merge(base: &mut Value, patch: Value) {
 }
 
 fn execution_runtime_reload_required_from_config(current: &AppConfig, updated: &AppConfig) -> bool {
-    current.agent.max_context_tokens != updated.agent.max_context_tokens
+    current.compaction != updated.compaction
+        || current.agent.max_context_tokens != updated.agent.max_context_tokens
         || current.agent.tool_evaluation != updated.agent.tool_evaluation
         || current.agent.jev != updated.agent.jev
         || current.agent.model_selection != updated.agent.model_selection
@@ -320,6 +353,11 @@ fn validate_telegram_configuration(
     credentials: &CredentialsConfig,
 ) -> Result<()> {
     config.telegram.validate()?;
+    match (credentials.telegram_api_id, credentials.telegram_api_hash.as_deref()) {
+        (None, None) if config.telegram.delivery_transport == rushdino_common::config::TelegramDeliveryTransport::BotApi => {}
+        (Some(id), Some(hash)) if id > 0 && hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()) => {}
+        _ => return Err(AppError::Validation("Telegram API ID must be positive and API hash must contain 32 hexadecimal characters; provide both.".into())),
+    }
     if config.telegram.enabled {
         let effective_credentials = credentials.clone().with_env_fallbacks();
         let token = effective_credentials

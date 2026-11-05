@@ -211,9 +211,21 @@ pub struct ImageGenerationRequest {
     pub run_id: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserMessageRequest {
+    pub conversation_id: String,
+    pub run_id: String,
+    pub text: String,
+}
+
 #[async_trait]
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
+    async fn send_user_message(&self, _request: UserMessageRequest) -> Result<String> {
+        Err(rushdino_common::AppError::Agent(
+            "sending a user message is unavailable through this broker".into(),
+        ))
+    }
     /// Resolves where and how `request`'s command would start, with the same refusals, directory
     /// and fence as `execute_shell`, without running it.
     async fn prepare_shell(&self, _request: &ShellExecRequest) -> Result<ShellLaunch> {

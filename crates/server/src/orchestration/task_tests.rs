@@ -163,3 +163,100 @@ async fn unsupported_policy_cannot_start_or_resume_task_work() {
         );
     }
 }
+
+#[tokio::test]
+async fn task_cancel_reports_once_to_its_authenticated_telegram_origin() {
+    let (_home, service, owner) = setup().await;
+    let pool = service.store.pool();
+    sqlx::query("INSERT INTO conversations(id,title,kind,owner_id,source,created_at,updated_at) VALUES('tg-origin','Telegram','user','local','telegram','now','now')").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('root-run','assistant','running','tg-origin','test','test','test','now','now')").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO telegram_chat_bindings(bot_id,chat_id,user_id,conversation_id,created_at) VALUES(123,42,42,'tg-origin','now')").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO telegram_updates(bot_id,update_id,chat_id,user_id,conversation_id,state,run_id,created_at,updated_at,chat_type) VALUES(123,1,42,42,'tg-origin','running','root-run','now','now','private')").execute(pool).await.unwrap();
+    let caller = Caller {
+        actor: "main".into(),
+        turn: rushdino_agent::caller::Turn::Main,
+        run: Some("root-run".into()),
+        conversation: Some("tg-origin".into()),
+        ..Default::default()
+    };
+    let created = service
+        .create_task(&owner, Some(&caller), input("telegram-task", "p-a"))
+        .await
+        .unwrap();
+    let id = created["id"].as_str().unwrap();
+    let origin: Option<String> =
+        sqlx::query_scalar("SELECT origin_conversation_id FROM tasks WHERE task_id=?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(origin.as_deref(), Some("tg-origin"));
+    let cancel = TaskCommand {
+        command_id: "cancel-telegram".into(),
+        expected_version: 0,
+        action: "cancel".into(),
+        ..Default::default()
+    };
+    service
+        .command_task(&owner, Some(&caller), id, &cancel)
+        .await
+        .unwrap();
+    service
+        .command_task(&owner, Some(&caller), id, &cancel)
+        .await
+        .unwrap();
+    let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT n.conversation_id,n.kind,m.content FROM user_notifications n JOIN messages m ON m.id=n.message_id WHERE m.id=?")
+        .bind(format!("task-result-{id}")).fetch_all(pool).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, "tg-origin");
+    assert_eq!(rows[0].1, "outcome");
+    assert!(rows[0].2.contains("cancel"));
+    sqlx::query("UPDATE telegram_updates SET run_id=NULL WHERE bot_id=123 AND update_id=1")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE runtime_runs SET session_id='telegram:123:1' WHERE id='root-run'")
+        .execute(pool)
+        .await
+        .unwrap();
+    let first_run = service
+        .create_task(&owner, Some(&caller), input("early", "p-a"))
+        .await
+        .unwrap();
+    assert_eq!(first_run["originConversationId"], "tg-origin");
+    sqlx::query("UPDATE telegram_updates SET run_id='root-run' WHERE bot_id=123 AND update_id=1")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO conversations(id,title,kind,owner_id,source,project_id,created_at,updated_at) VALUES('project-chat','Project','agent','local','project','p-a','now','now')").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,source,title,provider,model,created_at,updated_at) VALUES('project-run','assistant','running','project-chat','project_main','test','test','test','now','now')").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO runtime_run_projects(run_id,project_id,agent_id,origin_conversation_id,root_run_id) VALUES('project-run','p-a','main','tg-origin','root-run')").execute(pool).await.unwrap();
+    let project_caller = Caller {
+        run: Some("project-run".into()),
+        root_run: Some("project-run".into()),
+        conversation: Some("project-chat".into()),
+        root_conversation: Some("tg-origin".into()),
+        project: Some("p-a".into()),
+        ..caller.clone()
+    };
+    let relayed = service
+        .create_task(&owner, Some(&project_caller), input("relay", "p-a"))
+        .await
+        .unwrap();
+    assert_eq!(relayed["originConversationId"], "tg-origin");
+    let forged = Caller {
+        conversation: Some("elsewhere".into()),
+        ..caller
+    };
+    let other = service
+        .create_task(&owner, Some(&forged), input("forged", "p-a"))
+        .await
+        .unwrap();
+    let origin: Option<String> =
+        sqlx::query_scalar("SELECT origin_conversation_id FROM tasks WHERE task_id=?")
+            .bind(other["id"].as_str())
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(origin.is_none());
+}

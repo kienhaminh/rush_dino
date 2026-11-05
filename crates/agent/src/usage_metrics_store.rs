@@ -21,6 +21,7 @@ pub struct UsageMetricRow {
 
 #[derive(Debug, Clone)]
 pub struct UsageMetricSnapshot {
+    pub compacted_at: Option<String>,
     pub provider: String,
     pub model: String,
     pub prompt_tokens: i64,
@@ -130,10 +131,11 @@ impl UsageMetricsStore {
     ) -> Result<Option<UsageMetricSnapshot>> {
         let row = sqlx::query(
             "SELECT provider, model, prompt_tokens, completion_tokens, total_tokens, \
-                    cache_read_tokens, cache_write_tokens, context_tokens, created_at \
+                    cache_read_tokens, cache_write_tokens, context_tokens, created_at, \
+                    (SELECT context_compacted_at FROM conversations WHERE id=?1) AS compacted_at \
              FROM usage_metrics \
              WHERE conversation_id = ?1 \
-             ORDER BY created_at DESC \
+             ORDER BY created_at DESC, id DESC \
              LIMIT 1",
         )
         .bind(conversation_id)
@@ -141,6 +143,7 @@ impl UsageMetricsStore {
         .await?;
 
         Ok(row.map(|row| UsageMetricSnapshot {
+            compacted_at: row.get("compacted_at"),
             provider: row.get("provider"),
             model: row.get("model"),
             prompt_tokens: row.get("prompt_tokens"),

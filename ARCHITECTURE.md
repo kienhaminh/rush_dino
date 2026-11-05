@@ -14,10 +14,31 @@ replace those sources of truth. Model-context inspection reads a bounded, redact
 request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
 
+Main and Telegram share default model resolution and agent runtime configuration.
+Each channel owns its conversation context and delivery; group access rules remain
+separate from model selection. A failed shared model resolution never selects a
+stale Telegram-only fallback.
+User-directed Telegram progress crosses the SystemBroker with its current run,
+never a model-selected destination. Canonical outcome publication and notification
+intents commit together; the gateway owns origin routing, authorization and durable
+outbox delivery. Progress events project into channel history without entering the
+model's assistant/tool-result sequence. Telegram binds each outgoing attempt to its transport.
+Bot API persists uncertainty before HTTP and requeues only verified non-delivery (ADR 0091).
+Optional outbound-only MTProto persists a stable random ID before sending, retries missing
+acknowledgements with that ID, and recovers interrupted sends after restart (ADR 0092).
+The Bot API gateway remains the sole inbound owner; changing transports never replays
+a previously bound message through the other protocol.
+The server schedules system-wide idle context maintenance; the agent runtime owns
+eligibility, conversation serialization and atomic context persistence. Reusable context owners share a runtime-owned context lock with maintenance;
+agent prompt bindings and single-use Workflow recovery stay with their execution owner.
+Idle maintenance defaults to 45 minutes without a minimum context occupancy.
+A successful compaction durably invalidates older occupancy measurements.
+
+
 | Boundary | Owns |
 | --- | --- |
 | Web app (`web/`) | Primary operator surface; the server's web listener or the loopback dev gateway admits same-origin requests that carry a browser session, started by a one-time launch link, as the operator without exposing credentials to browser code |
-| macOS app (`macos/`) | Optional native client; launches its own server and manages Telegram |
+| macOS app (`macos/`) | Optional native client; launches its own server and shares Telegram setup with the web app |
 | Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch, Telegram gateway, runnable environments |
 | Agent runtime | Turns, conversation completion, queues, cron, Epochs, kill switch, tools, Library, Specs, Trials, Dreaming |
 | Providers | LLM transports, model catalog/tiers and subscription quotas |

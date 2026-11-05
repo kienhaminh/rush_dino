@@ -11,6 +11,7 @@ members = [
   "crates/knowledge-graph",
   "crates/workspace-hack",
 ]
+exclude = ["vendor/grammers-mtsender"]
 resolver = "2"
 
 [workspace.package]
@@ -74,3 +75,6 @@ codegen-units = 1     # Maximize LTO impact
 panic = "abort"       # Remove unwinding infrastructure
 strip = true          # Remove symbols from final binary
 debug = false         # Skip generating debug info — strip = true would discard it anyway
+
+[patch.crates-io]
+grammers-mtsender = { path = "vendor/grammers-mtsender" }

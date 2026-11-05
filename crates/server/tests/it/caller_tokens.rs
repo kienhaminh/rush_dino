@@ -24,7 +24,7 @@ use rushdino_agent::{
     caller_tokens::{CallerToken, CALLER_TOKEN_HEADER},
 };
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
@@ -51,14 +51,23 @@ impl Env {
         config.profiles = vec![ProviderProfile {
             id: "offline".to_owned(),
             name: "offline".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            base_url: Some(llm.base.clone()),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: Some(format!("{}/v1", llm.base)),
         }];
         config.knowledge_graph.enabled = false;
         config.chat_model_choice = Some(support::chat_on("offline", "unused"));
         let credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
+            profiles: [(
+                "offline".to_owned(),
+                ProfileSecrets {
+                    api_key: Some("offline-test-key".to_owned()),
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
             ..Default::default()
         };
         let (app, state) = support::build_test_app_with_state(home, config, credentials).await;

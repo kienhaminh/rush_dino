@@ -101,6 +101,39 @@ impl TelegramGateway {
             }
             return;
         }
+        match self.dispatch_admission(update).await {
+            Admission::Allowed => {}
+            Admission::Paused => return,
+            Admission::Revoked => {
+                if let Err(error) = UpdateReceipt::new(self.pool.as_ref(), update)
+                    .finish_with_reason("ignored", Some("filtered"))
+                    .await
+                {
+                    tracing::warn!(%error, "failed to retire revoked Telegram result");
+                }
+                return;
+            }
+        }
+        if !update.is_group() {
+            if let Err(error) = self.enqueue_notifications().await {
+                tracing::warn!(%error, "failed to queue explicit Telegram updates before final reply");
+                return;
+            }
+        }
+        if !update.is_group()
+            && self
+                .final_already_notified(update, run_id, &response)
+                .await
+                .unwrap_or(false)
+        {
+            if let Err(error) = UpdateReceipt::new(self.pool.as_ref(), update)
+                .finish(state)
+                .await
+            {
+                tracing::warn!(%error, "failed to finish Telegram run after explicit message");
+            }
+            return;
+        }
         let enqueue_result = if update.is_group() {
             self.enqueue_group_response(
                 update,
@@ -152,7 +185,7 @@ impl TelegramGateway {
         let _feedback = if initial.state.is_terminal() {
             None
         } else {
-            self.start_feedback(&update, &run_id, false).await
+            self.start_feedback(&update, &run_id).await
         };
         if initial.state == rushdino_agent::RunState::AwaitingInput {
             let token = self.current_token();

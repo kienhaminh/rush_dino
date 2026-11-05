@@ -29,6 +29,7 @@ async fn compacted_turn(
         .complete_turn(
             id,
             TurnCompletion {
+                notification_run: None,
                 opening_ids,
                 messages: &messages,
                 transcript: TranscriptPolicy::Preserve {
@@ -89,4 +90,69 @@ async fn a_long_transcript_still_finds_its_opening_messages() {
         compacted_turn(&manager, "long", &opening).await.as_deref(),
         Some("summary of the old turn")
     );
+}
+
+#[tokio::test]
+async fn completion_links_matching_progress_atomically_without_trace() {
+    let manager = manager().await;
+    let pool = manager.pool();
+    for rollback in [false, true] {
+        let id = format!("progress-{rollback}");
+        let run = format!("run-{rollback}");
+        manager
+            .create_conversation_with_id(&id, "Example")
+            .await
+            .unwrap();
+        let mut connection = pool.acquire().await.unwrap();
+        let notification = rushdino_common::user_notifications::publish_progress(
+            &mut connection,
+            &id,
+            &run,
+            "Done.",
+        )
+        .await
+        .unwrap();
+        drop(connection);
+        if rollback {
+            sqlx::query("CREATE TRIGGER reject_completion BEFORE UPDATE ON conversations BEGIN SELECT RAISE(ABORT, 'rejected'); END")
+                .execute(pool.as_ref()).await.unwrap();
+        }
+        let final_message = Message::new(format!("final-{rollback}"), Role::Assistant, "  Done.  ");
+        assert!(final_message.trace_id.is_none());
+        let result = manager
+            .complete_turn(
+                &id,
+                TurnCompletion {
+                    opening_ids: &[],
+                    messages: std::slice::from_ref(&final_message),
+                    transcript: TranscriptPolicy::Append,
+                    notification_run: Some(&run),
+                },
+                async { Ok(None) },
+            )
+            .await;
+        assert_eq!(result.is_err(), rollback);
+        let linked: Option<String> =
+            sqlx::query_scalar("SELECT final_message_id FROM user_notifications WHERE id=?")
+                .bind(&notification)
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap();
+        assert_eq!(
+            linked.as_deref(),
+            (!rollback).then_some(final_message.id.as_str())
+        );
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM messages WHERE id=?)")
+            .bind(&final_message.id)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+        assert_eq!(exists, !rollback);
+        if rollback {
+            sqlx::query("DROP TRIGGER reject_completion")
+                .execute(pool.as_ref())
+                .await
+                .unwrap();
+        }
+    }
 }

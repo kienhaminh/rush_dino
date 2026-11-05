@@ -538,7 +538,9 @@ async fn start_fixture_servers(
             &format!("/bot{BOT_TOKEN}/sendMessage"),
             post(telegram_send_message),
         )
-        .route("/v1/chat/completions", post(recorded_completions))
+        .merge(crate::support::responses_mock::routes(post(
+            recorded_completions,
+        )))
         .with_state(FixtureState { telegram, provider });
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -653,7 +655,12 @@ async fn wait_for_update_terminal(pool: &SqlitePool, update_id: i64) -> String {
             .fetch_optional(pool)
             .await
             .expect("read Telegram update state");
-            state.filter(|state| !matches!(state.as_str(), "received" | "dispatching" | "running"))
+            state.filter(|state| {
+                !matches!(
+                    state.as_str(),
+                    "received" | "observing" | "dispatching" | "running"
+                )
+            })
         },
     )
     .await

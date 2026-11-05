@@ -18,7 +18,7 @@ use std::{path::PathBuf, time::Duration};
 use tempfile::TempDir;
 
 const SECRET: &str = "script-workflows-test-secret";
-const FIXED_CRITERION: &str = "The fixed script chain produces verified output.";
+pub(super) const FIXED_CRITERION: &str = "The fixed script chain produces verified output.";
 const AGENT_CRITERION: &str = "The agent session writes verified workspace evidence.";
 const AGENT_PROOF: &str = "workflow-agent-proof";
 const AGENT_PROOF_FILE: &str = "agent-proof.txt";
@@ -260,7 +260,7 @@ fn node_validator(node_id: &str, criterion: &str, condition: &str, evidence: &st
     })
 }
 
-fn fixed_graph(seed_value: &str) -> Value {
+pub(super) fn fixed_graph(seed_value: &str) -> Value {
     let seed_schema = closed_object(
         json!({
             "token": {"type": "string"},
@@ -373,7 +373,7 @@ fn agent_graph() -> Value {
     })
 }
 
-fn process_body(expected_version: u64, graph: Value, criterion: &str) -> Value {
+pub(super) fn process_body(expected_version: u64, graph: Value, criterion: &str) -> Value {
     json!({
         "expectedVersion": expected_version,
         "name": "Fixed script chain",
@@ -965,7 +965,36 @@ async fn approved_fixed_process_runs_its_pinned_script_chain_without_a_provider(
     assert_eq!(approved["reviewState"], "approved", "{approved}");
     evidence.record("fixed_process_approved", approved.clone());
 
-    let task = create_task(&h.api, &project_id, &process_id, "fixed-v1").await;
+    // An authenticated Telegram Main starts this Task; completion must return to that chat.
+    let pool = h.state.pool();
+    sqlx::query("INSERT INTO conversations(id,title,source,created_at,updated_at) VALUES('telegram-task-origin','Telegram','telegram','now','now')").execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO telegram_chat_bindings(bot_id,chat_id,user_id,conversation_id,created_at) VALUES(123,456,456,'telegram-task-origin','now')").execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,session_id,conversation_id,title,provider,model,created_at,updated_at) VALUES('telegram-task-run','assistant','running','telegram:123:1','telegram-task-origin','Task origin','openai','gpt-6.1-terra','now','now')").execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO telegram_updates(bot_id,update_id,chat_id,user_id,conversation_id,state,run_id,chat_type,created_at,updated_at) VALUES(123,1,456,456,'telegram-task-origin','running','telegram-task-run','private','now','now')").execute(pool.as_ref()).await.unwrap();
+    let token = support::caller_token(
+        &h.state,
+        rushdino_agent::caller::Caller {
+            actor: "main".into(),
+            turn: rushdino_agent::caller::Turn::Main,
+            run: Some("telegram-task-run".into()),
+            conversation: Some("telegram-task-origin".into()),
+            session: Some("telegram:123:1".into()),
+            ..Default::default()
+        },
+    );
+    let response = reqwest::Client::new().post(format!("{}/api/tasks",h.api.base))
+        .header(rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER,token.secret())
+        .json(&json!({"commandId":"fixed-v1-create","expectedVersion":0,"title":"Run approved fixed script chain",
+            "request":"Run the fixed process and preserve the exact validated output.","criteria":[FIXED_CRITERION],
+            "projectId":project_id,"workflowSelection":"pinned","preferredProcessId":process_id}))
+        .send().await.unwrap();
+    let status = response.status();
+    let task: Value = response.json().await.unwrap();
+    assert!(status.is_success(), "{task}");
+    sqlx::query("UPDATE runtime_runs SET state='completed' WHERE id='telegram-task-run'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
     let task_id = task["id"].as_str().expect("Task ID").to_owned();
     let (start_status, started) = h
         .api
@@ -1033,6 +1062,21 @@ async fn approved_fixed_process_runs_its_pinned_script_chain_without_a_provider(
     evidence.snapshot(h.state.pool().as_ref()).await;
     assert_eq!(terminal["state"], "completed", "{terminal}");
     assert_eq!(workflow["state"], "completed", "{workflow}");
+    let origin: String = sqlx::query_scalar("SELECT conversation_id FROM works WHERE work_id=?")
+        .bind(workflow_id)
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(origin, "telegram-task-origin");
+    let outcomes:Vec<(String,String)>=sqlx::query_as("SELECT n.conversation_id,n.text FROM user_notifications n JOIN messages m ON m.id=n.message_id WHERE m.id=?")
+        .bind(format!("task-result-{task_id}")).fetch_all(pool.as_ref()).await.unwrap();
+    assert_eq!(outcomes.len(), 1, "{outcomes:?}");
+    assert_eq!(outcomes[0].0, "telegram-task-origin");
+    assert!(outcomes[0].1.contains("completed"), "{outcomes:?}");
+    let child_notifications:i64=sqlx::query_scalar("SELECT count(*) FROM user_notifications n JOIN workflow_result_messages w ON w.message_id=n.message_id WHERE w.work_id=?")
+        .bind(workflow_id).fetch_one(pool.as_ref()).await.unwrap();
+    assert_eq!(child_notifications, 0);
+
     assert_eq!(workflow["graph"]["schemaVersion"], 4, "{workflow}");
     assert_eq!(
         workflow["graph"]["nodes"][0]["script"]["source"], graph_v1["nodes"][0]["script"]["source"],

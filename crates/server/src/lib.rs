@@ -14,6 +14,7 @@ mod dream_schedule;
 pub mod environments;
 mod epoch_retention;
 mod host_metrics;
+mod idle_compaction;
 #[cfg(target_os = "macos")]
 mod image_artifacts;
 pub mod input_request_gate;
@@ -192,6 +193,7 @@ pub async fn run_server(api_secret: Option<String>) -> Result<()> {
         }
     });
 
+    let idle_compaction = tokio::spawn(crate::idle_compaction::run(state.runtime.clone()));
     let api = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
     let served = match web {
         Some((web_listener, web_app)) => {
@@ -212,6 +214,8 @@ pub async fn run_server(api_secret: Option<String>) -> Result<()> {
         let marker = init::default_home_dir().join("service/stop-request");
         let _ = tokio::fs::remove_file(marker).await;
     }
+    idle_compaction.abort();
+    let _ = idle_compaction.await;
     state.environments.stop_all().await;
     state.runtime.background_processes().shutdown().await;
     served.map_err(|e| AppError::Agent(format!("server error: {e}")))

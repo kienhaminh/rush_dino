@@ -300,6 +300,12 @@ async fn completed_verification_summary_is_delivered_once_without_mutating_event
     assert_eq!(event_count, after_count);
     assert_eq!(receipts, 1);
     assert_eq!(transcript_count, 1);
+    let notifications: i64 = sqlx::query_scalar("SELECT count(*) FROM user_notifications n JOIN workflow_result_messages d ON d.message_id=n.message_id WHERE d.work_id=? AND n.kind='outcome'")
+        .bind(&work).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        notifications, 1,
+        "replayed publication must keep one origin-linked notification"
+    );
 }
 
 #[tokio::test]
@@ -649,4 +655,17 @@ fn long_results_are_cut_and_point_to_the_workflow() {
     assert!(bounded.chars().count() < RESULT_LIMIT + 80);
     assert!(bounded.ends_with("Open the workflow for the full result."));
     assert_eq!(bounded_result("short"), "short");
+}
+
+#[tokio::test]
+async fn task_child_outcomes_do_not_create_independent_notifications() {
+    let (_home, pool, store) = setup().await;
+    let work = completed_workflow(&store).await;
+    sqlx::query("INSERT INTO tasks(task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,state,created_at,updated_at) VALUES('task-child',?,'child-create','digest',0,'Task','Task','[]','project','running','now','now')").bind(OWNER).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO task_phases(phase_id,owner_id,task_id,ordinal,state,created_at,updated_at) VALUES('phase-child',?,'task-child',0,'running','now','now')").bind(OWNER).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO task_script_batches(phase_id,owner_id,task_id,ordinal,workflow_id,graph_json,created_at) VALUES('phase-child',?,'task-child',0,?,'{}','now')").bind(OWNER).bind(&work).execute(&pool).await.unwrap();
+    store.graph_publish().await.unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM user_notifications n JOIN workflow_result_messages d ON d.message_id=n.message_id WHERE d.work_id=?").bind(&work).fetch_one(&pool).await.unwrap();
+    assert_eq!(count, 0);
+    assert!(store.graph_publish().await.unwrap().is_empty());
 }

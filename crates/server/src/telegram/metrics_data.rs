@@ -177,23 +177,37 @@ pub(super) async fn replies(
     total: &mut Accumulator,
     buckets: &mut BTreeMap<String, Bucket>,
 ) -> Result<()> {
-    let rows = sqlx::query(
+    let mut rows = sqlx::query(
         "SELECT u.conversation_id,u.created_at AS received_at,u.dispatched_at, \
          MIN(o.created_at) AS enqueued_at,MAX(o.sent_at) AS sent_at, \
          MAX(COALESCE(o.sent_at,o.updated_at)) AS finished_at, \
-         SUM(o.state='pending') AS pending,SUM(o.state='cancelled') AS cancelled, \
+         SUM(o.state IN ('pending','sending')) AS pending,SUM(o.state='cancelled') AS cancelled,SUM(o.state='uncertain') AS unconfirmed, \
          SUM(o.state='sent')=COUNT(*) AS all_sent,MAX(o.is_proactive) AS proactive, \
-         MAX(CASE WHEN o.state='pending' THEN o.attempts ELSE 0 END) AS attempts, \
+         MAX(CASE WHEN o.state IN ('pending','sending') THEN o.attempts ELSE 0 END) AS attempts, \
          MAX(o.updated_at) AS error_at, \
          (SELECT e.last_error FROM telegram_outbox e WHERE e.bot_id=o.bot_id \
            AND e.update_id=o.update_id AND e.kind=o.kind AND e.last_error IS NOT NULL \
            ORDER BY julianday(e.updated_at) DESC,e.sequence DESC LIMIT 1) AS last_error, \
          SUM(o.sent_at IS NOT NULL)=COUNT(*) AS measured \
          FROM telegram_outbox o JOIN telegram_updates u ON u.bot_id=o.bot_id AND u.update_id=o.update_id \
-         WHERE o.kind='result' AND (?1 IS NULL OR u.conversation_id=?1) \
+         WHERE (o.kind='result' OR (o.state='uncertain' AND o.kind NOT LIKE 'notification:%')) AND (?1 IS NULL OR u.conversation_id=?1) \
          GROUP BY o.bot_id,o.update_id,o.kind \
-         HAVING julianday(MAX(COALESCE(o.sent_at,o.updated_at)))>=julianday(?2) OR SUM(o.state='pending')>0"
+         HAVING julianday(MAX(COALESCE(o.sent_at,o.updated_at)))>=julianday(?2) OR SUM(o.state IN ('pending','sending','uncertain'))>0"
     ).bind(scope_filter(conversations)).bind(window.since.to_rfc3339()).fetch_all(&mut **tx).await?;
+    rows.extend(sqlx::query(
+        "SELECT n.conversation_id,n.created_at AS received_at,NULL AS dispatched_at, \
+         MIN(o.created_at) AS enqueued_at,MAX(o.sent_at) AS sent_at, \
+         MAX(COALESCE(o.sent_at,o.updated_at)) AS finished_at, \
+         SUM(o.state IN ('pending','sending')) AS pending,SUM(o.state='cancelled') AS cancelled,SUM(o.state='uncertain') AS unconfirmed, \
+         SUM(o.state='sent')=COUNT(*) AS all_sent,1 AS proactive, \
+         MAX(CASE WHEN o.state IN ('pending','sending') THEN o.attempts ELSE 0 END) AS attempts,MAX(o.updated_at) AS error_at, \
+         (SELECT e.last_error FROM telegram_outbox e WHERE e.bot_id=o.bot_id AND e.kind=o.kind \
+          AND e.last_error IS NOT NULL ORDER BY julianday(e.updated_at) DESC,e.sequence DESC LIMIT 1) AS last_error, \
+         SUM(o.sent_at IS NOT NULL)=COUNT(*) AS measured \
+         FROM telegram_outbox o JOIN user_notifications n ON o.kind='notification:'||n.id \
+         WHERE (?1 IS NULL OR n.conversation_id=?1) GROUP BY o.bot_id,n.id \
+         HAVING julianday(MAX(COALESCE(o.sent_at,o.updated_at)))>=julianday(?2) OR SUM(o.state IN ('pending','sending','uncertain'))>0"
+    ).bind(scope_filter(conversations)).bind(window.since.to_rfc3339()).fetch_all(&mut **tx).await?);
     for row in rows {
         let Some(id) = row.get::<Option<String>, _>("conversation_id") else {
             continue;
@@ -203,6 +217,7 @@ pub(super) async fn replies(
         };
         let pending: i64 = row.get("pending");
         let cancelled: i64 = row.get("cancelled");
+        let unconfirmed: i64 = row.get("unconfirmed");
         let sent: bool = row.get("all_sent");
         let proactive: bool = row.get("proactive");
         let attempts: i64 = row.get("attempts");
@@ -222,8 +237,10 @@ pub(super) async fn replies(
         let enqueued: String = row.get("enqueued_at");
         let sent_at: Option<String> = row.get("sent_at");
         for metrics in [&mut *total, &mut conversation.metrics] {
-            metrics.totals.pending_replies += i64::from(pending > 0);
-            metrics.totals.retrying_replies += i64::from(pending > 0 && attempts > 0);
+            metrics.totals.unconfirmed_replies += i64::from(unconfirmed > 0);
+            metrics.totals.pending_replies += i64::from(pending > 0 && unconfirmed == 0);
+            metrics.totals.retrying_replies +=
+                i64::from(pending > 0 && unconfirmed == 0 && attempts > 0);
             if in_window {
                 metrics.totals.cancelled_replies += i64::from(cancelled > 0);
                 if sent {

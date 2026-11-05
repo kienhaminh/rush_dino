@@ -79,6 +79,10 @@ pub(crate) fn policy_from_db(value: &str) -> Result<crate::caller::PermissionPol
 
 const INBOX_PREFIX: &str = "inbox-";
 
+pub(crate) fn is_inbox_conversation(id: &str) -> bool {
+    id.starts_with(INBOX_PREFIX)
+}
+
 /// A teammate's queue for messages from one conversation, so work for the same teammate from
 /// different conversations runs side by side. Without an origin the teammate keeps one queue.
 pub(crate) fn inbox_queue_key(to: &str, origin: Option<&str>) -> String {

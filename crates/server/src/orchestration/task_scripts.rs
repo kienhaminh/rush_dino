@@ -109,7 +109,16 @@ impl OrchestrationService {
                     let now = chrono::Utc::now().to_rfc3339();
                     let changed=sqlx::query("UPDATE tasks SET state='completed',result=?,reason=NULL,version=version+1,updated_at=? WHERE owner_id=? AND task_id=? AND state IN ('planning','running')").bind(&summary).bind(&now).bind(owner).bind(task["id"].as_str()).execute(&mut *tx).await?.rows_affected();
                     if changed > 0 {
-                        sqlx::query("UPDATE task_phases SET state='completed',summary=?,reason=NULL,updated_at=? WHERE phase_id=?").bind(summary).bind(now).bind(&phase_id).execute(&mut *tx).await?;
+                        sqlx::query("UPDATE task_phases SET state='completed',summary=?,reason=NULL,updated_at=? WHERE phase_id=?").bind(&summary).bind(&now).bind(&phase_id).execute(&mut *tx).await?;
+                        super::task::publish_task_outcome(
+                            &mut tx,
+                            owner,
+                            task["id"].as_str().unwrap_or_default(),
+                            "completed",
+                            &summary,
+                            &now,
+                        )
+                        .await?;
                     }
                     tx.commit().await?;
                     return Ok(());
@@ -377,7 +386,9 @@ impl OrchestrationService {
                         graph: Some(graph),
                         reason: None,
                     },
-                    DESKTOP_CONVERSATION_ID,
+                    task["originConversationId"]
+                        .as_str()
+                        .unwrap_or(DESKTOP_CONVERSATION_ID),
                     None,
                     task["projectId"].as_str().unwrap_or_default(),
                     None,

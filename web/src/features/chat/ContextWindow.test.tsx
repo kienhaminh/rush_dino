@@ -360,7 +360,7 @@ test("manual compaction shows pending and completion without replacing recorded 
     });
     expect(button.textContent).toContain("Compacted");
     expect(button.disabled).toBe(true);
-    expect(view.host.textContent).not.toContain("Session compacted");
+    expect(view.host.textContent).not.toContain("Context refreshed");
     expect(view.host.textContent).toContain("System prompt");
   } finally {
     globalThis.fetch = originalFetch;
@@ -420,3 +420,20 @@ test.each([0, 750, 751])(
     await view.close();
   },
 );
+
+test("compacted sessions do not present the previous turn's occupancy as current", async () => {
+  const view = await render([root, call()], {
+    ...conversation,
+    latestMetrics: {
+      ...conversation.latestMetrics!,
+      compactedAt: "2026-10-22T00:01:00Z",
+      limitTokens: 2000,
+    },
+  });
+  try {
+    expect(view.text).toContain("Context refreshed");
+    expect(view.host.querySelector('[role="meter"]')).toBeNull();
+  } finally {
+    await view.close();
+  }
+});

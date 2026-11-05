@@ -35,6 +35,8 @@ pub mod engine_bootstrap;
 mod engine_chat;
 mod engine_command_tasks;
 mod engine_conversations;
+mod idle_compaction;
+pub use idle_compaction::ContextMeasurement;
 mod engine_cron;
 pub mod engine_deps;
 mod engine_epoch;

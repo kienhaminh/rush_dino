@@ -10,6 +10,7 @@ pub mod grep_search;
 pub mod library_guard;
 pub mod present_message;
 pub mod request_user_input;
+pub mod send_message;
 pub mod skill_load;
 pub mod skill_search;
 pub mod web_fetch;

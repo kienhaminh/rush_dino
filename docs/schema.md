@@ -3,6 +3,12 @@
 The migrations in `crates/common/migrations/` are the schema; SQLx applies them in
 timestamp order through [`db::open_and_migrate`](../crates/common/src/db.rs).
 
+Successful context compaction or reset records its boundary time on the conversation so
+idle maintenance cannot reuse a pre-compaction measurement after restart.
+
+Tasks retain the validated origin conversation captured at admission, so asynchronous results return to the requesting conversation. User notification intents preserve channel provenance and delivery identity. Progress is separate from model history; outcome intents commit with their canonical transcript message. Delivery replays an eligible intent through the outbox rather than synthesizing notifications from historical transcripts. `telegram_outbox` pins each claimed message to its bot, destination, payload and transport. Bot API persists an unconfirmed claim before HTTP; only verified non-delivery requeues it (ADR 0091). MTProto persists a unique nonzero random ID per bot before its RPC, reuses it for retries and recovers interrupted sends on startup. Migration pins legacy rows to Bot API so a switch cannot replay their uncertain effects (ADR 0092).
+
+
 ## Rules
 
 - Put each semantic change in a new `crates/common/migrations/<UTC YYYYMMDDHHMMSS>_description.sql`

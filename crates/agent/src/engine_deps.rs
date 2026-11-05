@@ -26,8 +26,9 @@ use crate::{
         delegate_to_agent::DelegateToAgentTool, file_edit::FileEditTool, file_read::FileReadTool,
         file_write::FileWriteTool, glob_search::GlobSearchTool, grep_search::GrepSearchTool,
         library_guard::LibraryGuard, present_message::PresentMessageTool,
-        request_user_input::RequestUserInputTool, skill_load::SkillLoadTool,
-        skill_search::SkillSearchTool, web_fetch::WebFetchTool, web_search::WebSearchTool,
+        request_user_input::RequestUserInputTool, send_message::SendMessageTool,
+        skill_load::SkillLoadTool, skill_search::SkillSearchTool, web_fetch::WebFetchTool,
+        web_search::WebSearchTool,
     },
     tracing::{ModelIdentity, SpanOpener, TraceStore},
 };
@@ -256,6 +257,7 @@ pub fn build_engine_deps(
         r.register(shell_exec);
         r.register(PresentMessageTool::with_pool(pool_c.clone()));
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
+        r.register(SendMessageTool::new(system_broker_c.clone()));
         r.register(SkillSearchTool::new(skills.clone()));
         r.register(SkillLoadTool::new(skills.clone()));
         r
