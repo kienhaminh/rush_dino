@@ -322,7 +322,7 @@ async fn processes_launch_contained_once_with_durable_handles() {
     let llm = Llm::default();
     let llm_base = serve(
         Router::new()
-            .route("/v1/chat/completions", post(recorded_llm))
+            .merge(crate::support::responses_mock::routes(post(recorded_llm)))
             .with_state(llm.clone()),
     )
     .await;
@@ -539,8 +539,9 @@ async fn processes_launch_contained_once_with_durable_handles() {
     .to_string();
     let agent_task = admit(&http, &alpha, &objective).await;
     assert_eq!(wait_run(&http, &agent_task.run).await["state"], "completed");
-    let via_agent: Value =
-        serde_json::from_str(&tool_results(&llm, &objective)[0]).expect("tool envelope");
+    let results = tool_results(&llm, &objective);
+    let via_agent: Value = serde_json::from_str(&results[0])
+        .unwrap_or_else(|error| panic!("tool envelope: {error}: {}", results[0]));
     ev.record("A01.check.agent", "agent", via_agent.clone());
     assert_eq!(via_agent["status"], "accepted", "{via_agent}");
     let agent_settled = settle(

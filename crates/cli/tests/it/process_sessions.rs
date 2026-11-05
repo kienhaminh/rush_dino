@@ -291,9 +291,9 @@ fn journal(home: &Path, task: &str, kind: &str, execution: &str) -> Vec<Value> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     let mut ev = Evidence::default();
-    let llm_base = support::serve(
-        axum::Router::new().route("/v1/chat/completions", axum::routing::post(idle_llm)),
-    )
+    let llm_base = support::serve(axum::Router::new().merge(
+        crate::support::responses_mock::routes(axum::routing::post(idle_llm)),
+    ))
     .await;
     let root_dir = tempfile::tempdir().expect("root");
     let root = root_dir.path().canonicalize().unwrap();

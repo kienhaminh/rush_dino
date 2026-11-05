@@ -71,8 +71,10 @@ impl Setup {
         if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             return None;
         }
-        let llm_base =
-            support::serve(Router::new().route("/v1/chat/completions", post(recorded_llm))).await;
+        let llm_base = support::serve(
+            Router::new().merge(crate::support::responses_mock::routes(post(recorded_llm))),
+        )
+        .await;
         let root_dir = tempfile::tempdir().expect("root");
         let root = root_dir.path().canonicalize().unwrap();
         let home = root.join(".rushdino");

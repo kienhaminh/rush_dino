@@ -240,7 +240,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let llm = Llm::default();
     let llm_base = serve(
         Router::new()
-            .route("/v1/chat/completions", post(recorded_llm))
+            .merge(crate::support::responses_mock::routes(post(recorded_llm)))
             .with_state(llm.clone()),
     )
     .await;

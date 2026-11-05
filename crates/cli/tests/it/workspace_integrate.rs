@@ -430,7 +430,9 @@ fn unchanged(repo: &Path, before: &[Value], case: &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn recorded_diffs_integrate_without_overwriting_user_edits() {
     let mut ev = Evidence::default();
-    let llm_base = serve(Router::new().route("/v1/chat/completions", post(recorded_llm))).await;
+    let llm_base =
+        serve(Router::new().merge(crate::support::responses_mock::routes(post(recorded_llm))))
+            .await;
     let base_dir = tempfile::tempdir().expect("fixture base");
     let base = base_dir.path().canonicalize().unwrap();
     let home = base.join("home");

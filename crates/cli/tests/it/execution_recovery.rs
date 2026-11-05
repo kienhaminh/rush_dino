@@ -521,7 +521,9 @@ async fn interrupted_executions_recover_and_reconcile_without_replay() {
     let recorded = Llm::default();
     let llm_base = support::serve(
         axum::Router::new()
-            .route("/v1/chat/completions", axum::routing::post(llm))
+            .merge(crate::support::responses_mock::routes(axum::routing::post(
+                llm,
+            )))
             .with_state(recorded.clone()),
     )
     .await;

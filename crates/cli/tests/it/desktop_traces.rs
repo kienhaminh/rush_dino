@@ -494,7 +494,7 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     let llm = Llm::default();
     let llm_base = support::serve(
         Router::new()
-            .route("/v1/chat/completions", post(recorded_llm))
+            .merge(crate::support::responses_mock::routes(post(recorded_llm)))
             .with_state(llm.clone()),
     )
     .await;

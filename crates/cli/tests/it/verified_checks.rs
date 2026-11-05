@@ -189,8 +189,10 @@ fn write_fixture(project: &Path) {
 #[allow(clippy::too_many_lines)]
 async fn pinned_checks_verify_an_immutable_final_snapshot() {
     let mut ev = Evidence::default();
-    let llm_base =
-        support::serve(Router::new().route("/v1/chat/completions", post(recorded_llm))).await;
+    let llm_base = support::serve(
+        Router::new().merge(crate::support::responses_mock::routes(post(recorded_llm))),
+    )
+    .await;
     let root_dir = tempfile::tempdir().expect("root");
     let root = root_dir.path().canonicalize().unwrap();
     let home = root.join(".rushdino");

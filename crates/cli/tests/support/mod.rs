@@ -5,6 +5,9 @@
 pub mod fake_cli;
 pub mod process;
 
+#[path = "../../../server/tests/support/responses_mock.rs"]
+pub mod responses_mock;
+
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -108,25 +111,36 @@ pub fn write_home(home: &Path, port: u16, secret: &str, llm: Option<&str>) -> Ap
         config.profiles = vec![ProviderProfile {
             id: "recorded".to_owned(),
             name: "recorded".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            base_url: Some(base.to_owned()),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: Some(format!(
+                "{}/v1",
+                base.trim_end_matches('/').trim_end_matches("/v1")
+            )),
         }];
         config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
             profile_id: "recorded".to_owned(),
-            model: "recorded".to_owned(),
+            model: "gpt-6.1-terra".to_owned(),
         });
     }
     config
         .save_to_path(&home.join("config.toml"))
         .expect("save config");
-    CredentialsConfig {
+    let mut credentials = CredentialsConfig {
         api_secret: Some(secret.to_owned()),
         openai_api_key: Some(PROVIDER_KEY.to_owned()),
         ..Default::default()
-    }
-    .save_to_path(&home.join("credentials.toml"))
-    .expect("save credentials");
+    };
+    credentials.profiles.insert(
+        "recorded".to_owned(),
+        rushdino_common::config::ProfileSecrets {
+            api_key: Some(PROVIDER_KEY.to_owned()),
+            ..Default::default()
+        },
+    );
+    credentials
+        .save_to_path(&home.join("credentials.toml"))
+        .expect("save credentials");
     config
 }
 

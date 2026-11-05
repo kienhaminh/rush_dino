@@ -24,7 +24,7 @@ use std::{
     time::Duration,
 };
 
-use rushdino_common::{AppConfig, CredentialsConfig, db, init};
+use rushdino_common::{CredentialsConfig, db, init};
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::{Value, json};
 
@@ -143,42 +143,15 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
         listener.local_addr().expect("addr").port()
     };
-    // Starting needs the engine, which needs a provider; this one is never called.
-    let setup = rushdino(
-        home,
-        &[
-            "configure",
-            "--provider",
-            "ollama",
-            "--model",
-            "unused",
-            "--base-url",
-            "http://127.0.0.1:9",
-        ],
-        None,
-    )
-    .await;
-    assert_eq!(setup.code, 0, "{}", setup.stderr);
-    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
-    config.host = "127.0.0.1".to_owned();
-    config.port = port;
-    config.data_dir = home.to_path_buf();
-    config.db_path = home.join("data.db");
-    config
-        .save_to_path(&home.join("config.toml"))
-        .expect("save config");
+    // The engine needs a configured provider, though this process test never calls it.
+    let config = crate::support::write_home(home, port, SECRET, Some("http://127.0.0.1:9"));
     let pool = Arc::new(
         db::open_and_migrate(&config.db_path)
             .await
             .expect("open db"),
     );
-    let credentials = CredentialsConfig {
-        api_secret: Some(SECRET.to_owned()),
-        ..Default::default()
-    };
-    credentials
-        .save_to_path(&home.join("credentials.toml"))
-        .expect("save credentials");
+    let credentials = CredentialsConfig::load_from_path(&home.join("credentials.toml"))
+        .expect("configured provider credentials");
     let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),
         Arc::new(credentials),
@@ -307,8 +280,8 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
         "echo \"token=$RUSHDINO_CALLER_TOKEN\"; \
          if RUSHDINO_HOME='{home}' '{bin}' process list --json >/dev/null; \
          then echo own-token-ok; else echo own-token-refused; fi; \
-         env -u RUSHDINO_CALLER_TOKEN RUSHDINO_HOME='{home}' '{bin}' process list --json 2>&1 \
-         | grep -q \"cannot read the operator's credentials\" && echo operator-refused; \
+         operator_output=$(env -u RUSHDINO_CALLER_TOKEN RUSHDINO_HOME='{home}' '{bin}' process list --json 2>&1); \
+         echo \"$operator_output\"; echo \"$operator_output\" | grep -q \"cannot read the operator's credentials\" && echo operator-refused; \
          cat '{home}'/cred* >/dev/null 2>&1 || echo secret-closed; \
          echo agent-ready; sleep 30",
         home = home.display(),

@@ -366,7 +366,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
     let llm = Llm::default();
     let llm_base = serve(
         Router::new()
-            .route("/v1/chat/completions", post(recorded_llm))
+            .merge(crate::support::responses_mock::routes(post(recorded_llm)))
             .with_state(llm.clone()),
     )
     .await;

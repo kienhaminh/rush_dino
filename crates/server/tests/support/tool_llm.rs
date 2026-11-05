@@ -322,13 +322,13 @@ impl ToolHarness {
         config.profiles = vec![ProviderProfile {
             id: "recorded".to_owned(),
             name: "recorded".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            base_url: Some(llm_server.base.clone()),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: Some(format!("{}/v1", llm_server.base)),
         }];
         config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
             profile_id: "recorded".to_owned(),
-            model: "recorded".to_owned(),
+            model: "gpt-6.1-terra".to_owned(),
         });
         config.agent.acknowledge_tool_work = false;
         configure(&mut config);
@@ -336,6 +336,13 @@ impl ToolHarness {
             api_secret: Some(SECRET.to_owned()),
             ..Default::default()
         };
+        secrets.profiles.insert(
+            "recorded".to_owned(),
+            rushdino_common::config::ProfileSecrets {
+                api_key: Some("recorded-test-key".to_owned()),
+                ..Default::default()
+            },
+        );
         credentials(&mut secrets);
         let (app, state) = super::build_configured_test_app(home, config, secrets).await;
         let app_server = OwnedServer::start(app).await;
