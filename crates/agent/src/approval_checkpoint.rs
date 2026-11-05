@@ -21,16 +21,20 @@ pub async fn scope<F: Future>(checkpoint: Value, future: F) -> F::Output {
     CHECKPOINT.scope(Mutex::new(checkpoint), future).await
 }
 
-pub async fn bind_pool<F: Future>(pool: Arc<SqlitePool>, future: F) -> F::Output {
-    CHECKPOINT_POOL.scope(pool, future).await
+pub fn bind_pool<F: Future>(pool: Arc<SqlitePool>, future: F) -> impl Future<Output = F::Output> {
+    CHECKPOINT_POOL.scope(pool, Box::pin(future))
 }
 
 pub fn bound_pool() -> Option<Arc<SqlitePool>> {
     CHECKPOINT_POOL.try_with(Arc::clone).ok()
 }
 
-pub async fn with_call_key<F: Future>(key: impl Into<String>, future: F) -> F::Output {
-    CALL_KEY.scope(key.into(), future).await
+pub fn with_call_key<F: Future>(
+    key: impl Into<String>,
+    future: F,
+) -> impl Future<Output = F::Output> {
+    // Dispatch repeats at every delegation depth; keep the call body off its frame.
+    CALL_KEY.scope(key.into(), Box::pin(future))
 }
 
 pub fn call_key() -> Option<String> {
