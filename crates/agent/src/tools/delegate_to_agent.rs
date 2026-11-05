@@ -529,13 +529,26 @@ impl Tool for DelegateToAgentTool {
             .as_ref()
             .map(|saved| saved.child_run_id.clone())
             .unwrap_or_else(|| Uuid::new_v4().to_string());
+        // The repository is known before any worktree exists, so a crash during
+        // creation still points recovery at that checkout and the same assignment.
+        let repository = if let Some(saved) = &continuation {
+            saved.repository.clone()
+        } else {
+            delegation_repository(
+                &self.conversation.pool(),
+                project.as_deref(),
+                &parent_ctx,
+                requested_repository,
+            )
+            .await?
+        };
         if crate::approval_checkpoint::current().is_some() && continuation.is_none() {
             let reserved = serde_json::to_value(Continuation {
                 agent: agent_name.to_owned(),
                 task: task.to_owned(),
                 conversation_id: conv_id_str.clone(),
                 child_run_id: child_run_id.clone(),
-                repository: None,
+                repository: repository.clone(),
                 worktree: None,
                 opening_ids: Vec::new(),
                 model_override: None,
@@ -608,17 +621,6 @@ impl Tool for DelegateToAgentTool {
             let _ = hook.on_session_created(&conv_id_str, parent_session).await;
         }
 
-        let repository = if let Some(saved) = &continuation {
-            saved.repository.clone()
-        } else {
-            delegation_repository(
-                &self.conversation.pool(),
-                project.as_deref(),
-                &parent_ctx,
-                requested_repository,
-            )
-            .await?
-        };
         let worktree = if let Some(saved) = &continuation {
             match (&repository, &saved.worktree) {
                 (Some(repo), Some(worktree)) => {
@@ -662,6 +664,32 @@ impl Tool for DelegateToAgentTool {
         } else {
             None
         };
+        if crate::approval_checkpoint::current().is_some() {
+            let reserved = serde_json::to_value(Continuation {
+                agent: agent_name.to_owned(),
+                task: task.to_owned(),
+                conversation_id: conv_id_str.clone(),
+                child_run_id: child_run_id.clone(),
+                repository: repository.clone(),
+                worktree: worktree.clone(),
+                opening_ids: continuation
+                    .as_ref()
+                    .map(|saved| saved.opening_ids.clone())
+                    .unwrap_or_default(),
+                model_override: continuation
+                    .as_ref()
+                    .and_then(|saved| saved.model_override.clone()),
+                allowed_tools: continuation
+                    .as_ref()
+                    .map(|saved| saved.allowed_tools.clone())
+                    .unwrap_or_default(),
+            })
+            .map_err(|error| {
+                AppError::Agent(format!("invalid delegation continuation: {error}"))
+            })?;
+            crate::approval_checkpoint::set_child_metadata(reserved, true);
+            crate::approval_checkpoint::flush().await?;
+        }
         if let Some(hook) = self
             .session_hook
             .as_ref()
