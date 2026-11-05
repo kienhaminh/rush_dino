@@ -537,7 +537,10 @@ async fn delegation_is_a_child_span_of_the_delegating_turn() {
             if let Some(root) = list["items"].as_array().and_then(|items| items.first()) {
                 if root["status"] != "running" {
                     let trace_id = root["traceId"].as_str().expect("traceId");
-                    return get(&client, format!("{base}/api/traces/{trace_id}")).await;
+                    let tree = get(&client, format!("{base}/api/traces/{trace_id}")).await;
+                    if tree["root"]["span"]["outputExcerpt"].is_string() {
+                        return tree;
+                    }
                 }
             }
             tokio::time::sleep(Duration::from_millis(200)).await;

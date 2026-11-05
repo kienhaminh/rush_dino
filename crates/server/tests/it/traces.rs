@@ -130,9 +130,10 @@ async fn post_chat(base: &str, message: &str) -> Value {
     response.json().await.expect("chat json")
 }
 
-/// With `settled`, waits until the newest root is closed.
+/// With `settled`, waits for the root's final trace write before reading aggregates.
 async fn poll_list(base: &str, query: &str, settled: bool) -> Value {
     tokio::time::timeout(Duration::from_secs(25), async {
+        let mut finished_root = None;
         loop {
             let list: Value = reqwest::get(format!("{base}/api/traces{query}"))
                 .await
@@ -140,10 +141,24 @@ async fn poll_list(base: &str, query: &str, settled: bool) -> Value {
                 .json()
                 .await
                 .expect("traces json");
-            if list["total"].as_i64().unwrap_or(0) > 0
-                && (!settled || list["items"][0]["status"] != "running")
-            {
-                return list;
+            if let Some(root) = list["items"].as_array().and_then(|items| items.first()) {
+                let root_id = root["rootSpanId"].as_str().expect("root span id");
+                if !settled || finished_root.as_deref() == Some(root_id) {
+                    return list;
+                }
+                if root["status"] != "running" {
+                    let trace_id = root["traceId"].as_str().expect("trace id");
+                    let detail: Value = reqwest::get(format!("{base}/api/traces/{trace_id}"))
+                        .await
+                        .expect("trace detail")
+                        .json()
+                        .await
+                        .expect("trace JSON");
+                    // Runtime-backed status may close before the asynchronous span writer.
+                    if detail["root"]["span"]["outputExcerpt"].is_string() {
+                        finished_root = Some(root_id.to_owned());
+                    }
+                }
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
