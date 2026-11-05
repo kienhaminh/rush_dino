@@ -11,9 +11,6 @@ test("reset countdown uses at most two units", () => {
   expect(quotaReset(after(5), now)).toBe("Resets in 5m");
   expect(quotaReset(after(1440), now)).toBe("Resets in 1d");
   expect(quotaReset(after(60), now)).toBe("Resets in 1h");
-});
-
-test("reset countdown distinguishes imminent, elapsed and invalid timestamps", () => {
   expect(quotaReset(after(0.5), now)).toBe("Resets in <1m");
   expect(quotaReset(after(0), now)).toBe("Reset pending");
   expect(quotaReset(after(-10), now)).toBe("Reset pending");

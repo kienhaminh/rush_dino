@@ -117,6 +117,48 @@ test("shows each model's trials with status, output and figures", () => {
   );
   expect(text).not.toContain("multiple Epochs");
   expect(text).not.toContain("Stop trials");
+
+  const completed = results({ durationMs: null });
+  const completedGroup = completed.inputs[0].models[0];
+  completedGroup.statusCounts = { completed: 2 };
+  completedGroup.spread = {
+    costMicroUsd: {
+      n: 2,
+      mean: 28_400,
+      min: 12_300,
+      max: 44_500,
+      stddev: 16_100,
+    },
+  };
+  completedGroup.trials[0].figures = { costMicroUsd: 44_500 };
+  completedGroup.trials.push(
+    trial({
+      id: "t3",
+      repeatIndex: 1,
+      durationMs: null,
+      figures: { costMicroUsd: 12_300 },
+    }),
+  );
+  const completedText = render(experiment(), completed);
+  expect(completedText).toContain("2 of 2 completed · mean $0.0284");
+  expect(completedText).toContain("$0.0123");
+  expect(completedText).not.toContain("$0.0123 ·");
+
+  const pending = results({
+    status: "failed",
+    output: null,
+    error: "timed out",
+  });
+  const pendingGroup = pending.inputs[0].models[0];
+  pendingGroup.statusCounts = { running: 1, failed: 1 };
+  pendingGroup.spread = {};
+  pendingGroup.trials = [
+    trial({ status: "running", output: null }),
+    trial({ id: "t3", status: "failed", output: null, error: "timed out" }),
+  ];
+  const pendingText = render(experiment(), pending);
+  expect(pendingText).toContain("0 of 2 completed");
+  expect(pendingText).not.toContain("mean $");
 });
 
 test("offers Stop while a trial is running", () => {

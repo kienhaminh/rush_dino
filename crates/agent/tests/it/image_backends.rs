@@ -319,38 +319,36 @@ async fn invalid_arguments_do_not_attempt_a_backend_and_exhaustion_reports_conne
         assert!(fixture.generate(args).await.is_err());
     }
     fixture.assert_calls(&[]);
-    let error = fixture.execute(None).await.unwrap_err().to_string();
+    let failure = fixture.execute(None).await.unwrap_err();
+    let error = failure.to_string();
     for text in ["Codex", "Antigravity", "Gemini", "key"] {
         assert!(error.contains(text), "{error}");
     }
-    fixture.assert_calls(&["codex", "antigravity"]);
-    fixture.assert_no_image();
-}
-
-#[tokio::test]
-async fn exhausted_backends_say_whether_to_wait_or_connect_one() {
-    let limited = Fixture::new(true, Outcome::Auth, Outcome::Quota, false).await;
-    match limited.execute(None).await {
-        Err(AppError::ProviderFailed(failure)) => {
+    match failure {
+        AppError::ProviderFailed(failure) => {
             assert_eq!(failure.kind, ProviderErrorKind::RateLimited);
             assert!(failure.message.contains("No image backend succeeded"));
         }
         other => panic!("a rate-limited backend makes the whole call rate-limited: {other:?}"),
     }
+    fixture.assert_calls(&["codex", "antigravity"]);
+    fixture.assert_no_image();
 
-    let unconnected = Fixture::new(false, Outcome::Missing, Outcome::Missing, false).await;
-    match unconnected.execute(None).await {
-        Err(AppError::Refused { code, message, .. }) => {
-            assert_eq!(code, "not_configured");
-            assert!(message.contains("set a Gemini API key"), "{message}");
+    {
+        let unconnected = Fixture::new(false, Outcome::Missing, Outcome::Missing, false).await;
+        match unconnected.execute(None).await {
+            Err(AppError::Refused { code, message, .. }) => {
+                assert_eq!(code, "not_configured");
+                assert!(message.contains("set a Gemini API key"), "{message}");
+            }
+            other => panic!("no connected backend is not_configured: {other:?}"),
         }
-        other => panic!("no connected backend is not_configured: {other:?}"),
+        match unconnected.execute(Some("gemini")).await {
+            Err(AppError::Refused { code, .. }) => assert_eq!(code, "not_configured"),
+            other => panic!("gemini without a key is not_configured: {other:?}"),
+        }
+        unconnected.assert_no_image();
     }
-    match unconnected.execute(Some("gemini")).await {
-        Err(AppError::Refused { code, .. }) => assert_eq!(code, "not_configured"),
-        other => panic!("gemini without a key is not_configured: {other:?}"),
-    }
-    unconnected.assert_no_image();
 }
 
 #[tokio::test]
