@@ -6,10 +6,20 @@ failed=''
 check() {
   local name=$1 package=$2 target=$3 exact=$4 log
   log=$(mktemp)
-  if cargo test -p "$package" "$target" "$exact" -- --exact >"$log" 2>&1 && grep -q '^test result: ok\. 1 passed; 0 failed;' "$log"; then echo "PASS $name" >&2; else echo "FAIL $name" >&2; [[ -n $failed ]] || failed=$name; fi
+  if cargo test -p "$package" "$target" "$exact" -- --exact >"$log" 2>&1 && grep -q '^test result: ok\. 1 passed; 0 failed;' "$log"; then
+    echo "PASS $name" >&2
+  else
+    echo "FAIL $name" >&2
+    [[ -n $failed ]] || failed=$name
+  fi
   rm -f "$log"
 }
 case "$1" in
+  s1)
+    check claimed_approval_merged_into_checkpoint_is_not_left_resumable rushdino-agent --lib approval_checkpoint::tests::claimed_approval_merged_into_checkpoint_is_not_left_resumable
+    check restart_after_claimed_approval_settles_run rushdino-server '--test=it' claimed_approval_recovery::restart_after_claimed_approval_settles_run
+    check claimed_plus_pending_approval_still_resumes rushdino-agent --lib approval_checkpoint::tests::claimed_plus_pending_approval_still_resumes
+    ;;
   s2)
     check unrecorded_shell_runs_once_across_restart rushdino-agent --lib approval_checkpoint::tests::unrecorded_shell_runs_once_across_restart
     check in_flight_shell_without_receipt_is_unknown_and_not_rerun rushdino-agent --lib approval_checkpoint::tests::in_flight_shell_without_receipt_is_unknown_and_not_rerun

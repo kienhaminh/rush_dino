@@ -375,3 +375,7 @@ relaxed builder and test entry point are absent from ordinary builds; keeping th
 entry points separate prevents a test build from changing production defaults.
 Real WebSocket tests retain the five-connection burst and sixth-connection HTTP
 429, including a production child with the obsolete test environment key set.
+
+## Claimed approval snapshots settle on restart (ADR 0095)
+
+A turn whose only claimed approval still exactly accounts for its merged checkpoint, with no open approval, durable shell receipt, or other in-flight framed work, is failed as outcome unknown at startup. Recovery retains checkpoints with later progress, shell or external-process markers, unfinished delegated frames, or a durable shell, and retains turns with open approvals. A consumed approval marker alone does not establish separate work. This closes the stale run left by the claim-to-launch crash window without replaying the uncertain action. Multiple claimed snapshots remain conservative until their merged provenance can be distinguished from independent in-flight work.
