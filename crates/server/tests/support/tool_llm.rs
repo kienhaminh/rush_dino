@@ -5,7 +5,7 @@
 use std::{
     path::Path,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
 };
@@ -41,11 +41,22 @@ pub struct ProviderBarrier {
     consumed: AtomicBool,
     /// When set, every matching request waits, not only the first.
     hold_all: AtomicBool,
+    matching: AtomicUsize,
 }
 
 impl ProviderBarrier {
+    pub async fn wait_for_matching(&self, n: usize) {
+        while self.matching.load(Ordering::SeqCst) < n {
+            let notified = self.started.notified();
+            if self.matching.load(Ordering::SeqCst) >= n {
+                break;
+            }
+            notified.await;
+        }
+    }
+
     pub async fn wait_for_request(&self) {
-        self.started.notified().await;
+        self.wait_for_matching(1).await;
     }
 
     pub fn release(&self) {
@@ -187,7 +198,8 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
             .then(|| barrier.clone())
         });
     if let Some(barrier) = barrier {
-        barrier.started.notify_one();
+        barrier.matching.fetch_add(1, Ordering::SeqCst);
+        barrier.started.notify_waiters();
         barrier.wait_until_released().await;
     }
     let responder = llm.responder.lock().unwrap().clone();
