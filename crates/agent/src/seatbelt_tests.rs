@@ -5,6 +5,26 @@ use std::time::Duration;
 
 #[cfg(unix)]
 #[tokio::test]
+async fn a_shell_finds_the_cli_beside_the_test_binary() {
+    let temp = tempfile::tempdir().expect("temporary directory");
+    let output = run_unconfined(
+        "command -v rushdino",
+        temp.path(),
+        &[],
+        Duration::from_secs(5),
+    )
+    .await
+    .expect("shell");
+    assert_eq!(output.status, "exit status: 0", "{}", output.stderr);
+    assert!(
+        output.stdout.contains("rushdino"),
+        "shell PATH did not include the CLI: {}",
+        output.stdout
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn cancelling_shell_run_kills_its_process_group() {
     let temp = tempfile::tempdir().expect("temporary directory");
     let cwd = temp.path().to_path_buf();

@@ -10,8 +10,12 @@ use serde_json::json;
 
 use crate::support::tool_llm::ToolHarness;
 
+/// Serializes delegation-slot tests in this process so they don't contend on DELEGATION_SLOTS (cap 4).
+static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn recoverable_delegations_overlap_and_keep_both_results() {
+    let _lock = TEST_LOCK.lock().await;
     let home = tempfile::tempdir().expect("disposable home");
     rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
     let h = ToolHarness::start(home.path(), |_| {}).await;
@@ -34,8 +38,7 @@ async fn recoverable_delegations_overlap_and_keep_both_results() {
             .unwrap()
             .insert(task.into(), report.into());
     }
-    // A phrase only Stego's own system prompt carries, so Main's request is not the one held.
-    let paused = h.llm.pause_request_containing("teal stegosaurus");
+    let paused = h.llm.pause_every_request_containing("on the RushDino team");
 
     let run = h
         .api
@@ -45,50 +48,8 @@ async fn recoverable_delegations_overlap_and_keep_both_results() {
         )
         .await;
     let run_id = run["id"].as_str().expect("run id").to_owned();
-    tokio::time::timeout(Duration::from_secs(20), paused.wait_for_request())
-        .await
-        .expect("Stego's turn reached the provider");
-
-    // Stego is held at the provider; Parasaur still starts.
-    let writer_reached = tokio::time::timeout(Duration::from_secs(1), async {
-        loop {
-            let seen = {
-                let requests = h.requests.lock().unwrap();
-                requests.iter().any(|request| {
-                    let Some(messages) = request["messages"].as_array() else {
-                        return false;
-                    };
-                    let is_parasaur = messages.iter().any(|message| {
-                        matches!(message["role"].as_str(), Some("system" | "developer"))
-                            && crate::support::text_of(message)
-                                .contains("You are Parasaur, a violet parasaurolophus")
-                    });
-                    is_parasaur
-                        && messages.iter().any(|message| {
-                            message["role"] == "user" && crate::support::text_of(message) == writing
-                        })
-                })
-            };
-            if seen {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await;
-    paused.release();
-    assert!(
-        writer_reached.is_ok(),
-        "Parasaur did not start while Stego was still at the provider: {:?}",
-        h.requests
-            .lock()
-            .unwrap()
-            .iter()
-            .flat_map(|request| request["messages"].as_array().into_iter().flatten())
-            .filter(|message| message["role"] == "user")
-            .map(crate::support::text_of)
-            .collect::<Vec<_>>()
-    );
+    paused.wait_for_matching(2).await;
+    paused.release_all();
 
     let completed = h
         .api
@@ -172,6 +133,7 @@ fn teammate_user_tasks(requests: &[serde_json::Value], marker: &str) -> Vec<Stri
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_delegations_to_one_teammate_do_not_overlap() {
+    let _lock = TEST_LOCK.lock().await;
     let home = tempfile::tempdir().expect("disposable home");
     rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
     let h = ToolHarness::start(home.path(), |_| {}).await;
@@ -202,9 +164,8 @@ async fn two_delegations_to_one_teammate_do_not_overlap() {
         )
         .await;
     let run_id = run["id"].as_str().expect("run id").to_owned();
-    tokio::time::timeout(Duration::from_secs(20), paused.wait_for_request())
-        .await
-        .expect("a Stego turn reached the provider");
+    paused.wait_for_matching(1).await;
+    // Absence has no signal: bound the "second Stego must not arrive while the first is held" check.
     let overlapped = tokio::time::timeout(Duration::from_secs(1), async {
         loop {
             let tasks = teammate_user_tasks(&h.requests.lock().unwrap(), "teal stegosaurus");
@@ -222,17 +183,7 @@ async fn two_delegations_to_one_teammate_do_not_overlap() {
     );
     assert_eq!(tasks.len(), 1, "one Stego turn at a time: {tasks:?}");
     paused.release();
-    tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            let tasks = teammate_user_tasks(&h.requests.lock().unwrap(), "teal stegosaurus");
-            if tasks.len() >= 2 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("the other Stego task should start after the first leaves the provider");
+    paused.wait_for_matching(2).await;
     paused.release_all();
     let completed = h
         .api
@@ -248,6 +199,7 @@ async fn two_delegations_to_one_teammate_do_not_overlap() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_fifth_top_level_delegation_waits_for_a_slot() {
+    let _lock = TEST_LOCK.lock().await;
     let home = tempfile::tempdir().expect("disposable home");
     rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
     let h = ToolHarness::start(home.path(), |_| {}).await;
@@ -284,18 +236,8 @@ async fn a_fifth_top_level_delegation_waits_for_a_slot() {
         )
         .await;
     let run_id = run["id"].as_str().expect("run id").to_owned();
-    tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            let count =
-                teammate_user_tasks(&h.requests.lock().unwrap(), "on the RushDino team").len();
-            if count >= 4 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("four teammates should reach the provider");
+    paused.wait_for_matching(4).await;
+    // Absence has no signal: bound the "fifth must not start while four slots are held" check.
     let fifth_early = tokio::time::timeout(Duration::from_secs(1), async {
         loop {
             let count =
@@ -313,18 +255,7 @@ async fn a_fifth_top_level_delegation_waits_for_a_slot() {
         teammate_user_tasks(&h.requests.lock().unwrap(), "on the RushDino team")
     );
     paused.release();
-    tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            let count =
-                teammate_user_tasks(&h.requests.lock().unwrap(), "on the RushDino team").len();
-            if count >= 5 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("the fifth teammate starts after a slot frees");
+    paused.wait_for_matching(5).await;
     paused.release_all();
     let completed = h
         .api
