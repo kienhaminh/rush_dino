@@ -46,12 +46,23 @@ pub struct ProviderBarrier {
 
 impl ProviderBarrier {
     pub async fn wait_for_matching(&self, n: usize) {
-        while self.matching.load(Ordering::SeqCst) < n {
-            let notified = self.started.notified();
-            if self.matching.load(Ordering::SeqCst) >= n {
-                break;
+        let arrived = async {
+            while self.matching.load(Ordering::SeqCst) < n {
+                let notified = self.started.notified();
+                if self.matching.load(Ordering::SeqCst) >= n {
+                    break;
+                }
+                notified.await;
             }
-            notified.await;
+        };
+        if tokio::time::timeout(std::time::Duration::from_secs(120), arrived)
+            .await
+            .is_err()
+        {
+            panic!(
+                "expected {n} matching provider requests, saw {}",
+                self.matching.load(Ordering::SeqCst)
+            );
         }
     }
 
