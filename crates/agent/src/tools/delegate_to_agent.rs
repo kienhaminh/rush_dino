@@ -167,6 +167,23 @@ fn write_scope_lock(workspace: &str) -> Arc<tokio::sync::Mutex<()>> {
     session_lock(&format!("write-scope:{workspace}"))
 }
 
+#[cfg(any(test, feature = "test-support"))]
+static SESSION_WAITS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, u64>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Test seam: how many delegations have queued behind another on this teammate session.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn session_waits(session: &str) -> u64 {
+    SESSION_WAITS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(session)
+        .copied()
+        .unwrap_or_default()
+}
+
 /// Teammate sessions wanted by nested delegations, keyed by the session their caller holds.
 static SESSION_WANTS: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
@@ -737,7 +754,16 @@ impl Tool for DelegateToAgentTool {
         } else {
             None
         };
-        let _session = session_lock(&conv_id_str).lock_owned().await;
+        let session = session_lock(&conv_id_str);
+        #[cfg(any(test, feature = "test-support"))]
+        if session.try_lock().is_err() {
+            *SESSION_WAITS
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .entry(conv_id_str.clone())
+                .or_default() += 1;
+        }
+        let _session = session.lock().await;
         if continuation.is_none() {
             self.conversation
                 .create_agent_conversation_with_id(

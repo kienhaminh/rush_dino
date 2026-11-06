@@ -93,7 +93,7 @@ Why: approving every tool call made the operator an inbox. Shell checks remain s
 
 ## Parallel delegations share one recoverable chain (ADR 0093)
 
-- In one recoverable Main turn, only `delegate` calls to different teammates in the same tool batch run at the same time. Four top-level slots and depth 3 stay. The same teammate stays serialized on its one session. Every other tool stays in call order.
+- In one recoverable Main turn, only `delegate` calls to different teammates in the same tool batch run at the same time. Four top-level slots and depth 3 stay. The same teammate stays serialized on its one session, at every depth; a delegation whose wait would come back to its own caller (a teammate delegating to itself, A → B → A, or two chains each waiting on the other) is refused at once. Every other tool stays in call order.
 - Checkpoint call-key and pool bindings heap-allocate their inner futures so recovery does not multiply inline tool-call state at each delegation depth; the maximum chain must fit the standard 2 MiB worker stack.
 - Teammates in that batch do not write the same workspace at the same time. Overlapping write scopes take turns, so recovery can attribute each effect to one teammate.
 - Tool ordinals belong to one ReAct iteration. A newer batch replaces the previous batch’s effect records; late snapshots from older batches cannot restore them. Siblings in the same batch still merge.
