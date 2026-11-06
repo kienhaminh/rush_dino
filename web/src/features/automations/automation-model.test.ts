@@ -86,9 +86,6 @@ describe("describeSchedule", () => {
     expect(describeSchedule({ kind: "cron", expr: "0 */6 * * *" })).toBe(
       "Every 6 hours",
     );
-  });
-
-  test("falls back to the expression when it has no plain reading", () => {
     expect(describeSchedule({ kind: "cron", expr: "0 9 1 6 *" })).toBe(
       "Cron 0 9 1 6 *",
     );
@@ -103,43 +100,25 @@ describe("describeSchedule", () => {
 
 describe("automationStatus", () => {
   test("an auto-pause outranks every other state", () => {
-    expect(
-      automationStatus(
+    const cases = [
+      [
         job({ pausedReason: "auto_paused_failures", enabled: false }),
         true,
-      ),
-    ).toEqual({ label: "Auto-paused", tone: "destructive" });
-  });
-
-  test("a running job says so before its pause", () => {
-    expect(automationStatus(job({ state: "running" }), false)).toEqual({
-      label: "Running",
-      tone: "default",
-    });
-  });
-
-  test("a paused job reads Paused", () => {
-    expect(
-      automationStatus(job({ enabled: false, state: "paused" }), false),
-    ).toEqual({ label: "Paused", tone: "outline" });
-  });
-
-  test("an active job waits on the master switch when it is off", () => {
-    expect(automationStatus(job(), true)).toEqual({
-      label: "Master switch off",
-      tone: "attention",
-    });
-  });
-
-  test("an errored job reads Error", () => {
-    expect(automationStatus(job({ state: "error" }), false)).toEqual({
-      label: "Error",
-      tone: "destructive",
-    });
-  });
-
-  test("an active job with nothing to flag shows its next run instead", () => {
-    expect(automationStatus(job(), false)).toBeNull();
+        { label: "Auto-paused", tone: "destructive" },
+      ],
+      [job({ state: "running" }), false, { label: "Running", tone: "default" }],
+      [
+        job({ enabled: false, state: "paused" }),
+        false,
+        { label: "Paused", tone: "outline" },
+      ],
+      [job(), true, { label: "Master switch off", tone: "attention" }],
+      [job({ state: "error" }), false, { label: "Error", tone: "destructive" }],
+      [job(), false, null],
+    ] as const;
+    for (const [item, masterOff, expected] of cases) {
+      expect(automationStatus(item, masterOff)).toEqual(expected);
+    }
   });
 });
 
@@ -169,13 +148,7 @@ describe("nextRunText", () => {
     expect(nextRunText("2026-11-01T13:00:00Z", now)).toBe("in 1 hour");
     expect(nextRunText("2026-11-01T20:00:00Z", now)).toBe("in 8 hours");
     expect(nextRunText("2026-11-03T12:00:00Z", now)).toBe("in 2 days");
-  });
-
-  test("a time already passed is due", () => {
     expect(nextRunText("2026-11-01T11:00:00Z", now)).toBe("Due now");
-  });
-
-  test("no next run says so", () => {
     expect(nextRunText(null, now)).toBe("Not scheduled");
   });
 });

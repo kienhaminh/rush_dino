@@ -2,7 +2,7 @@
 //! roots and denies the network; a `Fence` keeps reads and the network open and confines writes.
 //! On Linux a `Fence` is applied with Landlock instead (ADR 0018).
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, OnceLock},
@@ -272,6 +272,34 @@ fn fence_profile(fence: &Fence) -> std::result::Result<String, String> {
     Ok(rules.join("\n") + "\n")
 }
 
+/// `PATH` for an agent shell. The CLI next to the running server (or, under
+/// `cargo test`, next to the `deps` directory) is first, so a plain `rushdino`
+/// command resolves without an absolute path.
+fn shell_path() -> OsString {
+    let mut dirs: Vec<PathBuf> =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    if let Some(dir) = cli_directory() {
+        if dirs.first() != Some(&dir) {
+            dirs.insert(0, dir);
+        }
+    }
+    std::env::join_paths(&dirs).unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
+}
+
+fn cli_directory() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let mut candidates = vec![dir.to_path_buf()];
+    if dir.file_name().is_some_and(|name| name == "deps") {
+        if let Some(parent) = dir.parent() {
+            candidates.push(parent.to_path_buf());
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|dir| dir.join("rushdino").is_file())
+}
+
 fn subpaths(roots: &[PathBuf]) -> std::result::Result<String, String> {
     roots
         .iter()
@@ -350,7 +378,8 @@ pub async fn run_fenced(
     child
         .args(["-c", command])
         .current_dir(cwd)
-        .envs(env.iter().copied());
+        .envs(env.iter().copied())
+        .env("PATH", shell_path());
     run_process_group(child, timeout, "fenced shell failed").await
 }
 
@@ -367,7 +396,8 @@ pub async fn run_unconfined(
         .args(["-c", command])
         .current_dir(cwd)
         .env_remove(rushdino_common::config::API_SECRET_ENV)
-        .envs(env.iter().copied());
+        .envs(env.iter().copied())
+        .env("PATH", shell_path());
     run_process_group(child, timeout, "shell_exec failed").await
 }
 

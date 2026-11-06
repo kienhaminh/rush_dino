@@ -1,4 +1,4 @@
-//! A `rushdino-server` child process and polling/artifact helpers for E2E tests.
+//! An isolated server child process and polling/artifact helpers for E2E tests.
 use std::{path::Path, time::Duration};
 
 use serde_json::Value;
@@ -47,6 +47,17 @@ pub async fn start_server_with_env(
     secret: &str,
     envs: &[(&str, &str)],
 ) -> ServerProcess {
+    let command = tokio::process::Command::new(env!("CARGO_BIN_EXE_rushdino-server-it"));
+    spawn_server(command, home, port, secret, envs).await
+}
+
+/// Runs the real production executable, without harness admission overrides.
+pub async fn start_production_server_with_env(
+    home: &Path,
+    port: u16,
+    secret: &str,
+    envs: &[(&str, &str)],
+) -> ServerProcess {
     let command = tokio::process::Command::new(env!("CARGO_BIN_EXE_rushdino-server"));
     spawn_server(command, home, port, secret, envs).await
 }
@@ -67,14 +78,14 @@ pub async fn start_server_without_shell_fence(
         command.args([
             "-p",
             "(version 1)(allow default)(deny process-exec* (literal \"/usr/bin/sandbox-exec\"))",
-            env!("CARGO_BIN_EXE_rushdino-server"),
+            env!("CARGO_BIN_EXE_rushdino-server-it"),
         ]);
         command
     };
     #[cfg(not(target_os = "macos"))]
     let command = {
         #[allow(unused_mut)]
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_rushdino-server"));
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_rushdino-server-it"));
         #[cfg(target_os = "linux")]
         // SAFETY: the child only builds a stack array and makes two system calls.
         unsafe {

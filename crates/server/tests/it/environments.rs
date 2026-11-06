@@ -481,7 +481,10 @@ async fn a_restart_reaps_services_a_crashed_server_left_running() {
     let repo = work.path().join("slow");
     repository(
         &repo,
-        Some(&SPEC.replace("echo built > built.txt", "sleep 3")),
+        Some(&SPEC.replace(
+            "echo built > built.txt",
+            "touch setup-ready; while [ ! -f setup-release ]; do sleep 0.02; done",
+        )),
     );
     let project_id = project(&app, "Slow", &repo).await;
 
@@ -512,6 +515,13 @@ async fn a_restart_reaps_services_a_crashed_server_left_running() {
     .await;
     assert_eq!(listed["items"][0]["state"], "provisioning");
     let id = listed["items"][0]["id"].as_str().unwrap().to_owned();
+
+    let worktree = repo.join(".rushdino/worktrees").join(&id);
+    support::server::wait_until("setup gate ready", || async {
+        worktree.join("setup-ready").exists().then_some(())
+    })
+    .await;
+    std::fs::write(worktree.join("setup-release"), "").expect("release setup");
 
     let (status, created) = creating.await.expect("create task");
     assert_eq!(status, StatusCode::OK, "{created}");

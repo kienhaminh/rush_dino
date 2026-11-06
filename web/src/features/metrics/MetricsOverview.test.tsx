@@ -134,15 +134,14 @@ test("shows no cache hit rate when the range has no measured cache calls", () =>
   });
 
   expect(markup).toContain("Cache hit —");
-});
+  {
+    const markup = render({
+      ...emptyMetrics,
+      cache: { calls: 4, promptTokens: 0, cacheReadTokens: 0, hitRate: 0 },
+    });
 
-test("shows the reported cache hit rate when cache calls were measured", () => {
-  const markup = render({
-    ...emptyMetrics,
-    cache: { calls: 4, promptTokens: 0, cacheReadTokens: 0, hitRate: 0 },
-  });
-
-  expect(markup).toContain("Cache hit 0%");
+    expect(markup).toContain("Cache hit 0%");
+  }
 });
 
 test("labels new conversations and omits an error rate without tool calls", () => {
@@ -150,12 +149,11 @@ test("labels new conversations and omits an error rate without tool calls", () =
   expect(markup).toContain("New conversations");
   expect(markup).not.toContain("— errors");
   expect(markup).not.toContain("0% errors");
-});
-
-test("shows the error rate when tool calls exist", () => {
-  const markup = render({
-    ...emptyMetrics,
-    totals: { ...emptyMetrics.totals, toolCalls: 4, toolErrors: 1 },
-  });
-  expect(markup).toContain("25% errors");
+  {
+    const markup = render({
+      ...emptyMetrics,
+      totals: { ...emptyMetrics.totals, toolCalls: 4, toolErrors: 1 },
+    });
+    expect(markup).toContain("25% errors");
+  }
 });

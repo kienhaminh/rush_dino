@@ -10,13 +10,7 @@ describe("panelExplanation", () => {
     expect(
       panelExplanation(`Here is the overview.\n\n${panel.fallbackText}`, panel),
     ).toBe("Here is the overview.");
-  });
-
-  test("returns nothing when the text is only the snapshot", () => {
     expect(panelExplanation(panel.fallbackText, panel)).toBe("");
-  });
-
-  test("keeps text that does not end with the snapshot", () => {
     expect(panelExplanation("An unrelated reply.", panel)).toBe(
       "An unrelated reply.",
     );

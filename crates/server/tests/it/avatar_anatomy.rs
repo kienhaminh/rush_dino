@@ -909,14 +909,52 @@ fn the_mascot_passes_the_avatar_check_and_ships_in_the_app() {
 fn correct_avatars_pass_and_broken_ones_are_named_precisely() {
     let bench = bench("matrix");
     let mut evidence = Vec::new();
+    let mut jobs = Vec::new();
 
     for (id, species, trait_name) in SPECIES {
         let svg = fixture_path(id, "svg");
-        let mut args = vec!["--species", species, "--svg", svg.to_str().unwrap()];
+        let mut args = vec![
+            "--species".to_owned(),
+            species.to_owned(),
+            "--svg".to_owned(),
+            svg.to_str().unwrap().to_owned(),
+        ];
         if let Some(name) = trait_name {
-            args.extend(["--trait", name]);
+            args.extend(["--trait".to_owned(), name.to_owned()]);
         }
-        let (code, report) = run(&bench, &fixture_path(id, "lottie.json"), &args);
+        jobs.push((fixture_path(id, "lottie.json"), args));
+    }
+    for (n, case) in CASES.iter().enumerate() {
+        let mut data = fixture(case.id);
+        (case.mutate)(&mut data);
+        let file = bench.dir.join(format!("case-{n:02}.lottie.json"));
+        fs::write(&file, data.to_string()).unwrap();
+        jobs.push((file, vec!["--species".to_owned(), case.species.to_owned()]));
+    }
+
+    let mut results = Vec::with_capacity(jobs.len());
+    for batch in jobs.chunks(4) {
+        results.extend(std::thread::scope(|scope| {
+            let handles: Vec<_> = batch
+                .iter()
+                .map(|(file, args)| {
+                    let bench = &bench;
+                    scope.spawn(move || {
+                        let args: Vec<_> = args.iter().map(String::as_str).collect();
+                        run(bench, file, &args)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect::<Vec<_>>()
+        }));
+    }
+    let mut results = results.into_iter();
+
+    for (_, species, _) in SPECIES {
+        let (code, report) = results.next().unwrap();
         evidence.push(json!({"case": format!("clean {species}"), "exit": code, "errors": issues(&report), "warnings": warnings(&report)}));
         assert_eq!(
             code, 0,
@@ -930,11 +968,8 @@ fn correct_avatars_pass_and_broken_ones_are_named_precisely() {
     }
 
     for (n, case) in CASES.iter().enumerate() {
-        let mut data = fixture(case.id);
-        (case.mutate)(&mut data);
         let file = bench.dir.join(format!("case-{n:02}.lottie.json"));
-        fs::write(&file, data.to_string()).unwrap();
-        let (code, report) = run(&bench, &file, &["--species", case.species]);
+        let (code, report) = results.next().unwrap();
         let found = issues(&report);
         evidence.push(json!({"case": case.name, "file": file.file_name().unwrap().to_str(), "exit": code, "errors": found}));
         assert_eq!(code, 1, "'{}' should fail the check: {report}", case.name);

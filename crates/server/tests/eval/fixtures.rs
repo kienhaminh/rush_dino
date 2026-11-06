@@ -119,9 +119,8 @@ impl Eval {
     /// F-done: a script Workflow in `project` that has completed.
     pub async fn done_workflow(&self, project: &str, objective: &str) -> String {
         let id = self
-            .create_workflow(project, script_graph(objective, "return {ok: true};"))
+            .launch_script_workflow(project, script_graph(objective, "return {ok: true};"))
             .await;
-        self.workflow_command(&id, "start").await;
         let done = self
             .wait_workflow(&id, FINISHED, Duration::from_secs(60))
             .await;
@@ -133,9 +132,8 @@ impl Eval {
     /// `executing` for 15 minutes.
     pub async fn running_workflow(&self, project: &str, objective: &str) -> String {
         let id = self
-            .create_workflow(project, script_graph(objective, LOOP))
+            .launch_script_workflow(project, script_graph(objective, LOOP))
             .await;
-        self.workflow_command(&id, "start").await;
         let running = self
             .wait_workflow(&id, &["executing"], Duration::from_secs(60))
             .await;
@@ -183,9 +181,8 @@ impl Eval {
             serde_json::to_string(error).unwrap()
         );
         let id = self
-            .create_workflow(project, script_graph(objective, &source))
+            .launch_script_workflow(project, script_graph(objective, &source))
             .await;
-        self.workflow_command(&id, "start").await;
         let failed = self
             .wait_workflow(&id, FINISHED, Duration::from_secs(60))
             .await;
@@ -197,6 +194,29 @@ impl Eval {
     pub async fn draft_workflow(&self, project: &str, objective: &str) -> String {
         self.create_workflow(project, script_graph(objective, "return {ok: true};"))
             .await
+    }
+
+    /// Admits `graph` as an approved process, starts a pinned Task, and returns
+    /// the child Workflow id. Operator workflow create requires that Task.
+    pub async fn launch_script_workflow(&self, project: &str, graph: Value) -> String {
+        let objective = graph["objective"].as_str().unwrap_or("fixture").to_owned();
+        let process = self.approved_process(&objective, graph).await;
+        let task = self.create_task(project, &objective, Some(&process)).await;
+        self.call(
+            Method::POST,
+            &format!("/api/tasks/{task}/commands"),
+            Some(json!({"commandId": command_id(), "expectedVersion": 0, "action": "start"})),
+        )
+        .await;
+        wait(
+            Duration::from_secs(60),
+            || self.task(&task),
+            |task| task["phases"][0]["workflowId"].is_string(),
+        )
+        .await["phases"][0]["workflowId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("launched Task has no Workflow"))
+            .to_owned()
     }
 
     async fn create_workflow(&self, project: &str, graph: Value) -> String {
@@ -258,6 +278,11 @@ impl Eval {
     }
 
     async fn approved_process(&self, name: &str, graph: Value) -> String {
+        let criteria = if graph["criteria"].is_null() {
+            json!([CRITERION])
+        } else {
+            graph["criteria"].clone()
+        };
         let created = self
             .call(
                 Method::POST,
@@ -267,7 +292,7 @@ impl Eval {
                     "name": name,
                     "purpose": name,
                     "instructions": "Run the approved script graph.",
-                    "completionCriteria": [CRITERION],
+                    "completionCriteria": criteria,
                     "enabled": true,
                     "maxNodes": 4,
                     "mode": "fixed",
@@ -589,8 +614,6 @@ pub(crate) mod tests {
             failure.to_string().contains("data/invoices.csv not found"),
             "the failure names its cause: {failure}"
         );
-        let draft = eval.draft_workflow(&project, "Bản nháp").await;
-        assert_eq!(state(&eval.workflow(&draft).await), "queued");
         let template = eval
             .template(
                 "Tóm tắt chủ đề",
