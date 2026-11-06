@@ -50,6 +50,17 @@ fn an_ambiguous_edit_names_its_index_count_and_candidate_lines() {
     assert!(error.contains("matches 2 times (at lines 2, 4)"), "{error}");
     assert!(error.contains("replaceAll"), "{error}");
     assert!(error.contains("No edits were applied"), "{error}");
+
+    let error = apply_edits(
+        "alpha beta\n",
+        &[edit("alpha beta", "gamma"), edit("beta", "delta")],
+    )
+    .unwrap_err();
+    assert!(error.contains("edit 2 of 2"), "{error}");
+    assert!(
+        error.contains("earlier edit in this call changed"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -60,20 +71,6 @@ fn a_miss_points_at_the_whitespace_insensitive_match() {
     assert!(error.contains("apart from whitespace at line 2"), "{error}");
     assert!(
         error.contains("2:     let x = 1;\n3:     let y = 2;"),
-        "{error}"
-    );
-}
-
-#[test]
-fn a_miss_after_an_earlier_edit_says_the_earlier_edit_changed_it() {
-    let error = apply_edits(
-        "alpha beta\n",
-        &[edit("alpha beta", "gamma"), edit("beta", "delta")],
-    )
-    .unwrap_err();
-    assert!(error.contains("edit 2 of 2"), "{error}");
-    assert!(
-        error.contains("earlier edit in this call changed"),
         "{error}"
     );
 }
@@ -112,16 +109,6 @@ fn the_diff_has_line_numbers_and_is_bounded() {
 }
 
 #[test]
-fn binary_and_non_utf8_content_is_refused() {
-    assert!(TextFile::decode(b"PNG\0\x01\x02")
-        .unwrap_err()
-        .contains("binary"));
-    assert!(TextFile::decode(&[0xff, 0xfe, 0x41])
-        .unwrap_err()
-        .contains("UTF-8"));
-}
-
-#[test]
 fn write_keeps_crlf_bom_and_final_newline_of_the_file_it_replaces() {
     let existing = TextFile::decode("\u{feff}a\r\nb\r\n".as_bytes()).unwrap();
     assert_eq!(existing.ending, LineEnding::Crlf);
@@ -139,6 +126,16 @@ async fn edit_without_a_read_is_refused_and_after_a_read_succeeds() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("has not been read"), "{error}");
+
+    read_file(&states, "other|1|conv", &path, 0, 10)
+        .await
+        .unwrap();
+    let error = edit_file(&states, SESSION, &path, "file.txt", &[edit("8080", "9090")])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("has not been read"), "{error}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "port = 8080\n");
 
     read(&states, &path).await;
     let changed = edit_file(&states, SESSION, &path, "file.txt", &[edit("8080", "9090")])
@@ -186,20 +183,6 @@ async fn an_external_change_after_the_read_refuses_edit_and_write() {
     write_file(&states, SESSION, &path, "file.txt", "mine\n")
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn another_session_s_read_does_not_count() {
-    let (_dir, path) = fixture(b"one\n");
-    let states = FileStateStore::default();
-    read_file(&states, "other|1|conv", &path, 0, 10)
-        .await
-        .unwrap();
-    let error = edit_file(&states, SESSION, &path, "file.txt", &[edit("one", "1")])
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("has not been read"), "{error}");
 }
 
 #[tokio::test]
@@ -286,23 +269,33 @@ async fn edit_keeps_crlf_bom_and_permissions() {
 
 #[tokio::test]
 async fn binary_files_are_refused_by_read_edit_and_write() {
-    let (_dir, path) = fixture(b"\x89PNG\r\n\x1a\n\0\0\0");
-    let states = FileStateStore::default();
-    let read_error = read_file(&states, SESSION, &path, 0, 10)
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(read_error.contains("is a binary file"), "{read_error}");
-    let edit_error = edit_file(&states, SESSION, &path, "f", &[edit("PNG", "JPG")])
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(edit_error.contains("binary"), "{edit_error}");
-    let write_error = write_file(&states, SESSION, &path, "f", "text")
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(write_error.contains("binary"), "{write_error}");
+    for (bytes, diagnostic) in [
+        (b"\x89PNG\r\n\x1a\n\0\0\0".as_slice(), "binary"),
+        (b"PNG\0\x01\x02".as_slice(), "binary"),
+        ([0xff, 0xfe, 0x41].as_slice(), "UTF-8"),
+    ] {
+        let (_dir, path) = fixture(bytes);
+        let states = FileStateStore::default();
+        let read_error = read_file(&states, SESSION, &path, 0, 10)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(read_error.contains(diagnostic), "{read_error}");
+        if bytes.starts_with(b"\x89PNG") {
+            assert!(read_error.contains("is a binary file"), "{read_error}");
+        }
+        let edit_error = edit_file(&states, SESSION, &path, "f", &[edit("PNG", "JPG")])
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(edit_error.contains(diagnostic), "{edit_error}");
+        let write_error = write_file(&states, SESSION, &path, "f", "text")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(write_error.contains(diagnostic), "{write_error}");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
 }
 
 #[tokio::test]

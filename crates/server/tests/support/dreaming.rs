@@ -278,10 +278,7 @@ impl DreamEnv {
             .lock()
             .unwrap()
             .insert(message.to_owned(), reply.to_owned());
-        let answer = self.api().turn(conversation, message).await;
-        // The server limits WebSocket connects per second.
-        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
-        answer
+        self.api().turn(conversation, message).await
     }
 
     /// Kills the server mid-work, as a crash would, and starts it again on the same home.

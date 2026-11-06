@@ -118,6 +118,7 @@ impl TelegramApi {
                 .is_ok();
         let rejected = self.reject_feedback.load(Ordering::SeqCst);
         let (status, retry_after) = if rate_limited {
+            // Honor retry_after beyond the normal four-second typing refresh.
             (StatusCode::TOO_MANY_REQUESTS, Some(6))
         } else if rejected {
             (StatusCode::SERVICE_UNAVAILABLE, None)

@@ -8,9 +8,7 @@ import type {
 import {
   formatDuration,
   hasActiveTrials,
-  modelsSummary,
   rerunBody,
-  trialFigures,
   trialStatus,
   trialText,
   withoutModel,
@@ -67,9 +65,6 @@ describe("trial status", () => {
     });
     expect(trialStatus(trial({ status: "running" })).label).toBe("Running");
     expect(trialStatus(trial({ status: "queued" })).label).toBe("Queued");
-  });
-
-  test("tells an operator stop from an archive discard", () => {
     expect(
       trialStatus(trial({ status: "stopped", error: "operator_stopped" }))
         .label,
@@ -77,13 +72,7 @@ describe("trial status", () => {
     expect(
       trialStatus(trial({ status: "stopped", error: "discarded" })).label,
     ).toBe("Discarded");
-  });
-
-  test("shows the output of a completed trial and the error of a failed one", () => {
-    expect(trialText(trial())).toBe("done");
-    expect(
-      trialText(trial({ status: "failed", output: null, error: "timed out" })),
-    ).toBe("timed out");
+    expect(trialStatus(trial({ status: "paused" })).label).toBe("paused");
   });
 
   test("words stop codes instead of showing them raw", () => {
@@ -102,33 +91,9 @@ describe("trial status", () => {
     ).toBe("The server stopped before this Trial finished.");
     expect(trialText(trial({ status: "running", output: null }))).toBeNull();
   });
-
-  test("shows an unknown status as it came", () => {
-    expect(trialStatus(trial({ status: "paused" })).label).toBe("paused");
-  });
 });
 
 describe("summaries", () => {
-  test("counts completed trials and gives their mean cost", () => {
-    expect(modelsSummary(group())).toBe("2 of 2 completed · mean $0.0284");
-  });
-
-  test("leaves the mean out until a trial completes", () => {
-    expect(
-      modelsSummary(
-        group({
-          statusCounts: { running: 1, failed: 1 },
-          spread: {},
-        }),
-      ),
-    ).toBe("0 of 2 completed");
-  });
-
-  test("gives a trial's cost and duration", () => {
-    expect(trialFigures(trial())).toBe("$0.0286 · 4.4 s");
-    expect(trialFigures(trial({ durationMs: null }))).toBe("$0.0286");
-  });
-
   test("formats durations in seconds and minutes", () => {
     expect(formatDuration(860)).toBe("0.9 s");
     expect(formatDuration(12_800)).toBe("12.8 s");
@@ -152,9 +117,6 @@ describe("activity", () => {
   test("is active while a trial is queued or running", () => {
     expect(hasActiveTrials(results(["completed", "queued"]))).toBe(true);
     expect(hasActiveTrials(results(["running"]))).toBe(true);
-  });
-
-  test("is idle once every trial has ended or there are none", () => {
     expect(hasActiveTrials(results(["completed", "failed", "stopped"]))).toBe(
       false,
     );

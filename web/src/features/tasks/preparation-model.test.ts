@@ -22,15 +22,9 @@ describe("approvedText", () => {
     expect(approvedText(proposal)).toBe(
       "Approved. The planner chooses a Workflow.",
     );
-  });
-
-  test("names the pinned Workflow", () => {
     expect(
       approvedText({ ...proposal, processId: "proc_notes" }, [process]),
     ).toBe("Approved. The Task uses Release notes.");
-  });
-
-  test("falls back when nothing was approved", () => {
     expect(approvedText(null)).toBe("Approved.");
   });
 });

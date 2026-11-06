@@ -18,7 +18,17 @@ name = "rushdino-supervisor-test"
 path = "src/bin/supervisor_test.rs"
 required-features = ["test-backend"]
 
+# Separate executable for child-process integration fixtures; never the production entry point.
+[[bin]]
+name = "rushdino-server-it"
+path = "tests/support/server_main.rs"
+required-features = ["test-support"]
+test = false
+bench = false
+
 [features]
+# Integration-only state builders, enabled through the self dev-dependency.
+test-support = []
 # Lets integration tests run the Supervisor without OS confinement on Linux
 # (ADR 0062). Enabled only by dev-dependencies, so no release build has it.
 test-backend = ["rushdino-supervisor/test-backend"]
@@ -75,7 +85,7 @@ tower.workspace = true
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
-rushdino-server = { path = ".", features = ["test-backend"] }
+rushdino-server = { path = ".", features = ["test-backend", "test-support"] }
 # The script worker's engine, to check the lint's globals against it.
 rquickjs.workspace = true
 walkdir.workspace = true
