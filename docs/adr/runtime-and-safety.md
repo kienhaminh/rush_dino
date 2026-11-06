@@ -357,3 +357,21 @@ Why: native installation and the shared workspace can ship independently of a
 Windows process confinement backend, while retaining the filesystem and execution
 contracts. Windows CI validates the native filesystem and startup lifecycle;
 cross-compilation alone does not establish runtime support.
+
+## Isolated E2E servers opt into finite relaxed endpoint limits (ADR 0094)
+
+E2E child processes use a separate `rushdino-server-it` executable, gated by the
+`test-support` Cargo feature enabled through the server's self dev-dependency.
+It explicitly applies an AppState builder with higher, finite endpoint quotas
+before constructing the router. The child retains production secret handoff and
+durable-shell worker/restart behavior; its executable identity is recognized only
+under test-support. Ordinary in-process fixtures keep production
+quotas unless they explicitly apply that builder.
+
+Production startup always constructs the fixed production quotas, including when
+Cargo unifies test-support features during integration builds. The production
+executable has no environment or argument selector for relaxed admission. The
+relaxed builder and test entry point are absent from ordinary builds; keeping the
+entry points separate prevents a test build from changing production defaults.
+Real WebSocket tests retain the five-connection burst and sixth-connection HTTP
+429, including a production child with the obsolete test environment key set.

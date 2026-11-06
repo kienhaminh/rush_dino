@@ -120,6 +120,10 @@ keeps its original ADR number, so code that cites "ADR 00xx" still resolves.
 
 ## Architectural rules
 
+Production startup fixes endpoint admission quotas. Relaxed integration quotas
+require a Cargo-gated AppState builder called by a separate test executable;
+production entry points cannot select them (ADR 0094).
+
 - **Coherence over fragmentation.** Route team results through Main so the
   operator receives one coherent voice.
 - **Runtime first.** Make important behavior visible in durable runtime state and

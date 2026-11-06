@@ -302,6 +302,18 @@ impl AppState {
         }
     }
 
+    /// Only the integration-test executable opts in; production startup keeps its quotas.
+    #[cfg(feature = "test-support")]
+    pub fn with_relaxed_limits_for_tests(mut self) -> Self {
+        use rushdino_security::rate_limit::IpRateLimiter;
+        self.rate_limiters = Some(Arc::new(EndpointLimiters {
+            chat: IpRateLimiter::new(100, 200),
+            ws_chat: IpRateLimiter::new(100, 200),
+            conversations: IpRateLimiter::new(200, 200),
+        }));
+        self
+    }
+
     /// Points the sign-in callback at `port` instead of the provider's registered one.
     pub fn set_oauth_callback_port_for_tests(&self, port: u16) {
         self.oauth_callback.set_port_for_tests(port);

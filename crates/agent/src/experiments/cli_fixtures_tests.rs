@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::{direct_invocation, record, reply, CliFixture, CliMatch, TrialCli, NO_FIXTURE_EXIT};
+use super::{direct_invocation, CliFixture, TrialCli, NO_FIXTURE_EXIT};
 
 fn fixture(value: serde_json::Value) -> CliFixture {
     serde_json::from_value(value).expect("valid fixture")
@@ -11,151 +11,6 @@ fn argv(words: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn exact_prefix_and_args_compare_words_differently() {
-    let exact =
-        fixture(json!({"command": "rushdino project spec list --project p1", "match": "exact"}));
-    let prefix = fixture(json!({"command": "rushdino project spec", "match": "prefix"}));
-    let args = fixture(json!({"command": "rushdino project spec get login"}));
-    assert_eq!(args.mode, CliMatch::Args);
-
-    let list = argv(&["project", "spec", "list", "--project", "p1"]);
-    assert!(exact.matches(&list));
-    assert!(exact.matches(&argv(&["project", "spec", "list", "--project=p1"])));
-    assert!(!exact.matches(&argv(&[
-        "project",
-        "spec",
-        "list",
-        "--project",
-        "p1",
-        "--json"
-    ])));
-
-    assert!(prefix.matches(&list));
-    assert!(!prefix.matches(&argv(&["knowledge", "search", "project", "spec"])));
-
-    let get = argv(&[
-        "project",
-        "spec",
-        "get",
-        "--project",
-        "p1",
-        "login",
-        "--json",
-    ]);
-    assert!(args.matches(&get));
-    assert!(!args.matches(&argv(&[
-        "project",
-        "spec",
-        "get",
-        "--project",
-        "p1",
-        "exports"
-    ])));
-    assert!(
-        !args.matches(&argv(&["project", "spec", "login", "get"])),
-        "order counts"
-    );
-}
-
-#[test]
-fn the_first_matching_fixture_answers_with_its_output_and_exit_code() {
-    let fixtures = vec![
-        fixture(
-            json!({"command": "rushdino project spec submit", "stderr": "draft has an unchecked open question", "exitCode": 4}),
-        ),
-        fixture(json!({"command": "rushdino project spec get", "stdout": {"slug": "login"}})),
-        fixture(
-            json!({"command": "rushdino project spec", "match": "prefix", "stdout": "fallback"}),
-        ),
-    ];
-    let (answer, call) = reply(
-        &fixtures,
-        &[],
-        &argv(&["project", "spec", "get", "login", "--json"]),
-    );
-    assert_eq!(answer.stdout, "{\"slug\":\"login\"}\n");
-    assert_eq!(answer.exit_code, 0);
-    assert_eq!(call.fixture, Some(1));
-    assert_eq!(call.command, "rushdino project spec get login --json");
-
-    let (answer, call) = reply(
-        &fixtures,
-        &[],
-        &argv(&["project", "spec", "submit", "--project", "p1", "login"]),
-    );
-    assert_eq!((answer.stdout.as_str(), answer.exit_code), ("", 4));
-    assert_eq!(answer.stderr, "draft has an unchecked open question");
-    assert_eq!(call.exit_code, 4);
-
-    let (answer, call) = reply(&fixtures, &[], &argv(&["project", "spec", "list"]));
-    assert_eq!(answer.stdout, "fallback\n");
-    assert_eq!(call.fixture, Some(2));
-}
-
-#[test]
-fn an_unmatched_call_fails_closed_and_is_recorded_as_a_miss() {
-    let fixtures = vec![fixture(
-        json!({"command": "rushdino knowledge search", "stdout": "hit"}),
-    )];
-    let (answer, call) = reply(
-        &fixtures,
-        &[],
-        &argv(&["project", "spec", "draft", "--title", "Two words"]),
-    );
-    assert_eq!(answer.exit_code, NO_FIXTURE_EXIT);
-    assert!(answer.stdout.is_empty());
-    assert!(
-        answer.stderr.contains("no CLI fixture of this Trial matches `rushdino project spec draft --title 'Two words'`"),
-        "{}",
-        answer.stderr
-    );
-    assert!(answer.stderr.contains("never reaches the RushDino server"));
-    assert_eq!(call.fixture, None);
-    assert_eq!(call.exit_code, NO_FIXTURE_EXIT);
-    let (_, none) = reply(&[], &[], &argv(&["status"]));
-    assert_eq!(none.fixture, None);
-}
-
-#[test]
-fn a_fixture_with_times_answers_that_many_calls_then_falls_through() {
-    let fixtures = vec![
-        fixture(
-            json!({"command": "rushdino workflow create", "stderr": "spec_cover_invalid: login AC-3 covered by no node", "exitCode": 1, "times": 1}),
-        ),
-        fixture(json!({"command": "rushdino workflow create", "stdout": {"id": "wf_1"}})),
-    ];
-    let create = argv(&["workflow", "create", "--file", "wf.json"]);
-    let (first, call) = reply(&fixtures, &[], &create);
-    assert_eq!(first.exit_code, 1);
-    let (second, again) = reply(&fixtures, &[call], &create);
-    assert_eq!((second.exit_code, again.fixture), (0, Some(1)));
-    assert!(serde_json::from_value::<CliFixture>(
-        json!({"command": "rushdino status", "times": 0})
-    )
-    .is_err());
-}
-
-#[test]
-fn expected_fixtures_no_call_matched_are_missed() {
-    let fixtures = vec![
-        fixture(json!({"command": "rushdino knowledge search", "expect": true})),
-        fixture(json!({"command": "rushdino project spec draft", "expect": true})),
-        fixture(json!({"command": "rushdino session search"})),
-    ];
-    let (_, call) = reply(
-        &fixtures,
-        &[],
-        &argv(&["knowledge", "search", "login", "--json"]),
-    );
-    let recorded = record(&fixtures, vec![call.clone()]);
-    assert_eq!(recorded.calls, vec![call]);
-    assert_eq!(
-        recorded.missed,
-        vec!["rushdino project spec draft".to_owned()]
-    );
-}
-
-#[test]
 fn fixtures_are_validated_and_round_trip_minimally() {
     for bad in [
         json!({"command": "rushdino"}),
@@ -163,6 +18,7 @@ fn fixtures_are_validated_and_round_trip_minimally() {
         json!({"command": "rushdino project spec list | jq ."}),
         json!({"command": "rushdino status", "exitCode": 300}),
         json!({"command": "rushdino status", "match": "regex"}),
+        json!({"command": "rushdino status", "times": 0}),
         json!({"command": "rushdino status", "output": "x"}),
     ] {
         assert!(
@@ -203,26 +59,196 @@ fn only_a_plain_rushdino_call_is_a_direct_invocation() {
 #[test]
 fn a_trial_cli_answers_records_and_reports_its_calls() {
     let home = tempfile::tempdir().unwrap();
-    let fixtures = vec![fixture(
-        json!({"command": "rushdino project spec get", "stdout": {"slug": "login"}, "expect": true}),
-    )];
+    let fixtures = vec![
+        fixture(
+            json!({"command": "rushdino project spec get", "stdout": {"slug": "login"}, "expect": true}),
+        ),
+        fixture(json!({"command": "rushdino knowledge search", "expect": true})),
+        fixture(
+            json!({"command": "rushdino project spec submit", "stderr": "draft has an unchecked open question", "exitCode": 4}),
+        ),
+        fixture(
+            json!({"command": "rushdino project spec", "match": "prefix", "stdout": "fallback"}),
+        ),
+        fixture(
+            json!({"command": "rushdino workflow create", "stderr": "spec_cover_invalid: login AC-3 covered by no node", "exitCode": 1, "times": 1}),
+        ),
+        fixture(json!({"command": "rushdino workflow create", "stdout": {"id": "wf_1"}})),
+    ];
     let cli = TrialCli::prepare(home.path(), &fixtures, None).unwrap();
     assert_eq!(cli.dir(), TrialCli::dir_in(home.path()));
     assert!(cli.bin_dir().join("rushdino").is_file());
     assert_eq!(
         cli.record().unwrap().missed,
-        vec!["rushdino project spec get".to_owned()]
+        vec!["rushdino project spec get", "rushdino knowledge search"]
     );
 
-    let hit = cli.answer(&argv(&["project", "spec", "get", "login"]));
+    let hit = cli.answer(&argv(&["project", "spec", "get", "login", "--json"]));
     assert_eq!(hit.stdout, "{\"slug\":\"login\"}\n");
-    let miss = TrialCli::open(cli.dir()).answer(&argv(&["project", "spec", "draft"]));
-    assert_eq!(miss.exit_code, NO_FIXTURE_EXIT);
+    assert_eq!(hit.exit_code, 0);
+    assert_eq!(
+        cli.record().unwrap().missed,
+        vec!["rushdino knowledge search"]
+    );
+    let call = cli.record().unwrap().calls.remove(0);
+    assert_eq!(call.fixture, Some(0));
+    assert_eq!(call.command, "rushdino project spec get login --json");
 
+    let refused = cli.answer(&argv(&[
+        "project",
+        "spec",
+        "submit",
+        "--project",
+        "p1",
+        "login",
+    ]));
+    assert_eq!((refused.stdout.as_str(), refused.exit_code), ("", 4));
+    assert_eq!(refused.stderr, "draft has an unchecked open question");
+    let fallback = cli.answer(&argv(&["project", "spec", "list"]));
+    assert_eq!(fallback.stdout, "fallback\n");
+    let create = argv(&["workflow", "create", "--file", "wf.json"]);
+    let first = cli.answer(&create);
+    assert_eq!(first.exit_code, 1);
+    assert_eq!(
+        first.stderr,
+        "spec_cover_invalid: login AC-3 covered by no node"
+    );
+    let second = TrialCli::open(cli.dir()).answer(&create);
+    assert_eq!(second.exit_code, 0);
+    assert_eq!(second.stdout, "{\"id\":\"wf_1\"}\n");
+
+    let miss = TrialCli::open(cli.dir()).answer(&argv(&[
+        "project",
+        "other",
+        "draft",
+        "--title",
+        "Two words",
+    ]));
+    assert_eq!(miss.exit_code, NO_FIXTURE_EXIT);
+    assert!(miss.stdout.is_empty());
+    assert!(miss.stderr.contains("no CLI fixture of this Trial matches `rushdino project other draft --title 'Two words'`"), "{}", miss.stderr);
+    assert!(miss.stderr.contains("never reaches the RushDino server"));
     let recorded = cli.record().unwrap();
-    assert!(recorded.missed.is_empty());
-    let fixtures: Vec<_> = recorded.calls.iter().map(|c| c.fixture).collect();
-    assert_eq!(fixtures, vec![Some(0), None]);
+    assert_eq!(recorded.missed, vec!["rushdino knowledge search"]);
+    assert_eq!(
+        recorded.calls.iter().map(|c| c.fixture).collect::<Vec<_>>(),
+        vec![Some(0), Some(2), Some(3), Some(4), Some(5), None]
+    );
+    assert_eq!(
+        recorded
+            .calls
+            .iter()
+            .map(|c| c.exit_code)
+            .collect::<Vec<_>>(),
+        vec![0, 4, 0, 1, 0, NO_FIXTURE_EXIT]
+    );
+    cli.answer(&argv(&["knowledge", "search"]));
+    assert!(cli.record().unwrap().missed.is_empty());
+
+    // Each matching mode answers through the persisted Trial boundary.
+    for (fixture_json, cases) in [
+        (
+            json!({"command": "rushdino project spec list --project p1", "match": "exact", "stdout": "matched"}),
+            vec![
+                (vec!["project", "spec", "list", "--project", "p1"], true),
+                (vec!["project", "spec", "list", "--project=p1"], true),
+                (
+                    vec!["project", "spec", "list", "--project", "p1", "--json"],
+                    false,
+                ),
+            ],
+        ),
+        (
+            json!({"command": "rushdino project spec", "match": "prefix", "stdout": "matched"}),
+            vec![
+                (vec!["project", "spec", "list", "--project", "p1"], true),
+                (vec!["knowledge", "search", "project", "spec"], false),
+            ],
+        ),
+        (
+            json!({"command": "rushdino project spec get login", "stdout": "matched"}),
+            vec![
+                (
+                    vec![
+                        "project",
+                        "spec",
+                        "get",
+                        "--project",
+                        "p1",
+                        "login",
+                        "--json",
+                    ],
+                    true,
+                ),
+                (
+                    vec!["project", "spec", "get", "--project", "p1", "exports"],
+                    false,
+                ),
+                (vec!["project", "spec", "login", "get"], false),
+            ],
+        ),
+    ] {
+        let case_home = tempfile::tempdir().unwrap();
+        let cli = TrialCli::prepare(case_home.path(), &[fixture(fixture_json)], None).unwrap();
+        for (words, matches) in cases {
+            let answer = cli.answer(&argv(&words));
+            assert_eq!(
+                answer.stdout,
+                if matches { "matched\n" } else { "" },
+                "{words:?}"
+            );
+            assert_eq!(
+                answer.exit_code,
+                if matches { 0 } else { NO_FIXTURE_EXIT },
+                "{words:?}"
+            );
+            let call = cli.record().unwrap().calls.pop().unwrap();
+            assert_eq!(call.fixture, matches.then_some(0), "{words:?}");
+            assert_eq!(call.exit_code, answer.exit_code);
+        }
+    }
+    let unmatched_home = tempfile::tempdir().unwrap();
+    let unmatched = TrialCli::prepare(
+        unmatched_home.path(),
+        &[
+            fixture(json!({"command": "rushdino knowledge search", "expect": true})),
+            fixture(json!({"command": "rushdino project spec draft", "expect": true})),
+            fixture(json!({"command": "rushdino session search"})),
+        ],
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        unmatched.record().unwrap().missed,
+        vec!["rushdino knowledge search", "rushdino project spec draft"]
+    );
+    unmatched.answer(&argv(&["knowledge", "search", "login", "--json"]));
+    assert_eq!(
+        unmatched.record().unwrap().missed,
+        vec!["rushdino project spec draft"]
+    );
+    // An independent fixture set preserves the quoted unmatched-call diagnostic.
+    let missing_home = tempfile::tempdir().unwrap();
+    let missing = TrialCli::prepare(
+        missing_home.path(),
+        &[fixture(
+            json!({"command": "rushdino knowledge search", "stdout": "hit"}),
+        )],
+        None,
+    )
+    .unwrap();
+    let miss = missing.answer(&argv(&["project", "spec", "draft", "--title", "Two words"]));
+    assert_eq!(miss.exit_code, NO_FIXTURE_EXIT);
+    assert!(miss.stdout.is_empty());
+    assert!(miss.stderr.contains("no CLI fixture of this Trial matches `rushdino project spec draft --title 'Two words'`"), "{}", miss.stderr);
+    assert!(miss.stderr.contains("never reaches the RushDino server"));
+    let call = missing.record().unwrap().calls.remove(0);
+    assert_eq!(call.fixture, None);
+    assert_eq!(call.exit_code, NO_FIXTURE_EXIT);
+    let empty_home = tempfile::tempdir().unwrap();
+    let empty = TrialCli::prepare(empty_home.path(), &[], None).unwrap();
+    assert_eq!(empty.answer(&argv(&["status"])).exit_code, NO_FIXTURE_EXIT);
+    assert_eq!(empty.record().unwrap().calls[0].fixture, None);
 
     let broken = TrialCli::open(&home.path().join("absent"));
     let answer = broken.answer(&argv(&["status"]));
