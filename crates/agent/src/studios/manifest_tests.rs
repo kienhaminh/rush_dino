@@ -10,6 +10,17 @@ fn accepts_minimal_manifest_without_permissions() {
     assert_eq!(parsed.name, "Music studio");
     assert_eq!(parsed.entry, "index.html");
     assert_eq!(parsed.permissions, Permissions::default());
+
+    {
+        let parsed = manifest(
+            r#"{"schema":1,"name":"A","entry":"index.html","permissions":{"network":["CDN.jsdelivr.net","cdn.jsdelivr.net","api.example.com"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.permissions.network,
+            vec!["api.example.com", "cdn.jsdelivr.net"]
+        );
+    }
 }
 
 #[test]
@@ -56,18 +67,6 @@ fn rejects_unknown_schema_fields_and_permissions() {
             other => panic!("{json} should be refused, got {other:?}"),
         }
     }
-}
-
-#[test]
-fn normalizes_network_domains() {
-    let parsed = manifest(
-        r#"{"schema":1,"name":"A","entry":"index.html","permissions":{"network":["CDN.jsdelivr.net","cdn.jsdelivr.net","api.example.com"]}}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        parsed.permissions.network,
-        vec!["api.example.com", "cdn.jsdelivr.net"]
-    );
 }
 
 #[test]
@@ -123,14 +122,13 @@ fn bridge_permissions_default_off_and_widen_when_asked() {
     let both = storage.union(&agent);
     assert!(both.storage && both.agent);
     assert!(storage.within(&both) && agent.within(&both));
-}
 
-#[test]
-fn approved_sets_stored_before_bridge_fields_still_parse() {
-    let stored: Permissions = serde_json::from_str(r#"{"network":["a.example.com"]}"#).unwrap();
-    assert!(!stored.storage && !stored.agent);
-    let empty: Permissions = serde_json::from_str("{}").unwrap();
-    assert_eq!(empty, Permissions::default());
+    {
+        let stored: Permissions = serde_json::from_str(r#"{"network":["a.example.com"]}"#).unwrap();
+        assert!(!stored.storage && !stored.agent);
+        let empty: Permissions = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty, Permissions::default());
+    }
 }
 
 #[test]
@@ -186,17 +184,16 @@ fn policy_is_sandboxed_and_offline_without_network() {
     assert!(policy.contains("frame-src 'none'"));
     assert!(policy.contains("form-action 'none'"));
     assert!(!policy.contains("https://"));
-}
 
-#[test]
-fn policy_admits_only_approved_domains() {
-    let policy = Permissions {
-        network: vec!["cdn.jsdelivr.net".into()],
-        ..Permissions::default()
+    {
+        let policy = Permissions {
+            network: vec!["cdn.jsdelivr.net".into()],
+            ..Permissions::default()
+        }
+        .content_security_policy();
+        assert!(policy.contains("connect-src https://cdn.jsdelivr.net;"));
+        assert!(policy.contains("script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net;"));
     }
-    .content_security_policy();
-    assert!(policy.contains("connect-src https://cdn.jsdelivr.net;"));
-    assert!(policy.contains("script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net;"));
 }
 
 #[test]
@@ -245,32 +242,31 @@ fn project_files_is_read_or_readwrite() {
             .project_files,
         None
     );
-}
 
-#[test]
-fn project_files_widens_from_none_to_read_to_readwrite() {
-    let at = |access| Permissions {
-        project_files: access,
-        ..Permissions::default()
-    };
-    let none = at(None);
-    let read = at(Some(ProjectFiles::Read));
-    let readwrite = at(Some(ProjectFiles::ReadWrite));
-    assert!(!read.within(&none), "read widens");
-    assert!(!readwrite.within(&read), "readwrite widens read");
-    assert!(read.within(&readwrite), "read narrows readwrite");
-    assert!(none.within(&read));
-    assert_eq!(
-        read.union(&readwrite).project_files,
-        readwrite.project_files
-    );
-    assert_eq!(none.union(&read).project_files, read.project_files);
-    assert_eq!(
-        serde_json::to_value(&readwrite).unwrap()["projectFiles"],
-        "readwrite"
-    );
-    assert!(serde_json::to_value(&none)
-        .unwrap()
-        .get("projectFiles")
-        .is_none());
+    {
+        let at = |access| Permissions {
+            project_files: access,
+            ..Permissions::default()
+        };
+        let none = at(None);
+        let read = at(Some(ProjectFiles::Read));
+        let readwrite = at(Some(ProjectFiles::ReadWrite));
+        assert!(!read.within(&none), "read widens");
+        assert!(!readwrite.within(&read), "readwrite widens read");
+        assert!(read.within(&readwrite), "read narrows readwrite");
+        assert!(none.within(&read));
+        assert_eq!(
+            read.union(&readwrite).project_files,
+            readwrite.project_files
+        );
+        assert_eq!(none.union(&read).project_files, read.project_files);
+        assert_eq!(
+            serde_json::to_value(&readwrite).unwrap()["projectFiles"],
+            "readwrite"
+        );
+        assert!(serde_json::to_value(&none)
+            .unwrap()
+            .get("projectFiles")
+            .is_none());
+    }
 }

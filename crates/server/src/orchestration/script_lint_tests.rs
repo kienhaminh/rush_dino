@@ -16,13 +16,22 @@ fn a_script_using_only_its_parameters_and_built_ins_is_clean() {
         rd.emit({count: files.length, arity: arguments.length});\n\
         return {listing: snapshot.data.output.stdout, at: Math.max(0, parseInt('1', 10))};";
     assert_eq!(lint(source), Vec::<String>::new());
-}
 
-#[test]
-fn a_validator_reading_inputs_through_input_is_clean() {
-    let source = "const out = JSON.parse(input.inputs.outputs.inspect); \
-        return {passed: true, summary: 'ok', criteria: input.criteria.map(criterion => ({criterion, passed: true, evidence: []}))};";
-    assert_eq!(lint(source), Vec::<String>::new());
+    {
+        let source = "const out = JSON.parse(input.inputs.outputs.inspect); \
+            return {passed: true, summary: 'ok', criteria: input.criteria.map(criterion => ({criterion, passed: true, evidence: []}))};";
+        assert_eq!(lint(source), Vec::<String>::new());
+    }
+
+    {
+        let found = lint(
+            "const args = {workspaceId: 'w', path: input.path};\n\
+             await rd.call('files.read', args);\n\
+             await rd.call('files.read', {...args, maxBytes: 10});\n\
+             await rd.call(input.command, {anything: true});",
+        );
+        assert_eq!(found, Vec::<String>::new());
+    }
 }
 
 #[test]
@@ -38,13 +47,12 @@ fn a_name_the_worker_does_not_bind_is_reported_on_its_line() {
         found[1].starts_with("line 3: `console` is not defined"),
         "{found:?}"
     );
-}
 
-#[test]
-fn a_syntax_error_is_reported_instead_of_names() {
-    let found = lint("const a = ;\nreturn missing;");
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].starts_with("line 1: syntax error"), "{found:?}");
+    {
+        let found = lint("const a = ;\nreturn missing;");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].starts_with("line 1: syntax error"), "{found:?}");
+    }
 }
 
 #[test]
@@ -71,41 +79,29 @@ fn literal_arguments_the_command_refuses_are_reported() {
             "{found} does not start with {expected}"
         );
     }
-}
 
-#[test]
-fn arguments_built_at_runtime_are_left_to_the_command() {
-    let found = lint(
-        "const args = {workspaceId: 'w', path: input.path};\n\
-         await rd.call('files.read', args);\n\
-         await rd.call('files.read', {...args, maxBytes: 10});\n\
-         await rd.call(input.command, {anything: true});",
-    );
-    assert_eq!(found, Vec::<String>::new());
-}
-
-#[test]
-fn null_unsets_an_optional_argument_but_not_a_required_one() {
-    let found = lint(
-        "await rd.call('exec.process', {workspaceId: 'w', argv: ['ls'], cwd: null, env: null, timeoutMs: null, mode: 'oneshot'});\n\
-         await rd.call('execution.wait', {executionId: 'e', cursor: null, stdoutOffset: null, stderrOffset: null});\n\
-         await rd.call('execution.get', {executionId: 'e', stdoutOffset: null, stderrOffset: null});\n\
-         await rd.call('execution.input', {executionId: 'e', sessionId: 's', data: null, encoding: null, closeInput: null});\n\
-         await rd.call('exec.script', {source: 'return 1;', input: null, limits: null});\n\
-         await rd.call('execution.wait', {executionId: null});\n\
-         await rd.call('execution.wait', {executionId: 'e', curser: null});",
-    );
-    assert_eq!(found.len(), 2, "{found:?}");
-    assert!(
-        found[0].starts_with(
-            "line 6: rd.call('execution.wait'): `executionId` must be string, not null"
-        ),
-        "{found:?}"
-    );
-    assert!(
-        found[1].starts_with("line 7: rd.call('execution.wait'): unknown argument `curser`"),
-        "{found:?}"
-    );
+    {
+        let found = lint(
+            "await rd.call('exec.process', {workspaceId: 'w', argv: ['ls'], cwd: null, env: null, timeoutMs: null, mode: 'oneshot'});\n\
+             await rd.call('execution.wait', {executionId: 'e', cursor: null, stdoutOffset: null, stderrOffset: null});\n\
+             await rd.call('execution.get', {executionId: 'e', stdoutOffset: null, stderrOffset: null});\n\
+             await rd.call('execution.input', {executionId: 'e', sessionId: 's', data: null, encoding: null, closeInput: null});\n\
+             await rd.call('exec.script', {source: 'return 1;', input: null, limits: null});\n\
+             await rd.call('execution.wait', {executionId: null});\n\
+             await rd.call('execution.wait', {executionId: 'e', curser: null});",
+        );
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(
+            found[0].starts_with(
+                "line 6: rd.call('execution.wait'): `executionId` must be string, not null"
+            ),
+            "{found:?}"
+        );
+        assert!(
+            found[1].starts_with("line 7: rd.call('execution.wait'): unknown argument `curser`"),
+            "{found:?}"
+        );
+    }
 }
 
 /// The worker runs scripts in `Context::full` of the same `rquickjs`, and its

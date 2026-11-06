@@ -226,7 +226,6 @@ impl ServerServices {
         commands.recover_verifications().await;
         commands.start_event_feed();
 
-        // Always enable rate limiting
         let rate_limiters = Some(Arc::new(EndpointLimiters::new()));
 
         // MCP: McpManager::new() is now instant (reqwest::Client is lazy).

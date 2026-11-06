@@ -266,7 +266,7 @@ pub struct LimitsConfig {
 }
 
 fn default_consecutive_failures_before_pause() -> u32 {
-    3
+    6
 }
 
 impl Default for LimitsConfig {

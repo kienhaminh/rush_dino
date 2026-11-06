@@ -7,7 +7,8 @@ afterAll(() => GlobalRegistrator.unregister());
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
-const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+const { QueryClient, QueryClientProvider } =
+  await import("@tanstack/react-query");
 const { settingsKeys } = await import("@/features/settings/api");
 const { SidebarToggle, WorkspaceRail } = await import("./WorkspaceRail");
 type Props = React.ComponentProps<typeof WorkspaceRail>;
@@ -59,6 +60,10 @@ test("every destination is an icon link named for screen readers", async () => {
   expect(byLabel("Tasks")?.getAttribute("aria-current")).toBe("page");
   expect(byLabel("Agents")?.getAttribute("aria-current")).toBeNull();
   expect(byLabel("Settings")?.getAttribute("href")).toBe("/settings");
+  expect(byLabel("RushDino home")?.getAttribute("href")).toBe("/chat");
+  expect(byLabel("RushDino home")?.querySelector("img")).not.toBeNull();
+  expect(byLabel("Show sidebar")).toBeNull();
+  expect(byLabel("Hide sidebar")).toBeNull();
 });
 
 test("Projects sits right under Home", async () => {
@@ -83,24 +88,15 @@ test("hovering Projects peeks at the sidebar while it is closed", async () => {
     projects.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
   });
   expect(calls).toEqual(["peek", "unpeek"]);
-});
-
-test("hovering Projects does nothing while the sidebar is pinned open", async () => {
-  const { byLabel, calls } = await render({ open: true });
-  await act(async () => {
-    byLabel("Projects")!.dispatchEvent(
-      new MouseEvent("mouseover", { bubbles: true }),
-    );
-  });
-  expect(calls).toEqual([]);
-});
-
-test("the rail opens on the RushDino logo, with no sidebar toggle", async () => {
-  const { byLabel } = await render();
-  expect(byLabel("RushDino home")?.getAttribute("href")).toBe("/chat");
-  expect(byLabel("RushDino home")?.querySelector("img")).not.toBeNull();
-  expect(byLabel("Show sidebar")).toBeNull();
-  expect(byLabel("Hide sidebar")).toBeNull();
+  {
+    const { byLabel, calls } = await render({ open: true });
+    await act(async () => {
+      byLabel("Projects")!.dispatchEvent(
+        new MouseEvent("mouseover", { bubbles: true }),
+      );
+    });
+    expect(calls).toEqual([]);
+  }
 });
 
 test("the sidebar toggle pins the sidebar and reports its state", async () => {
