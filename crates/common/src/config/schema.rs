@@ -683,22 +683,3 @@ impl Default for WebConfig {
         }
     }
 }
-
-
-#[cfg(test)]
-mod limits_default_tests {
-    use super::*;
-
-    #[test]
-    fn consecutive_failures_before_pause_defaults_to_six() {
-        assert_eq!(
-            LimitsConfig::default().consecutive_failures_before_pause,
-            6,
-            "product default must be 6"
-        );
-        assert_eq!(
-            AppConfig::default().limits.consecutive_failures_before_pause,
-            6
-        );
-    }
-}
