@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 set -uo pipefail
-if [[ ${1:-} != s1 || $# != 1 ]]; then
-  echo 'usage: scripts/check-always-on.sh s1' >&2
-  exit 2
-fi
+if [[ $# != 1 ]]; then echo 'usage: scripts/check-always-on.sh <slice>' >&2; exit 2; fi
 export PATH="$PWD/target/debug:$PATH"
 failed=''
 check() {
@@ -17,11 +14,17 @@ check() {
   fi
   rm -f "$log"
 }
-check claimed_approval_merged_into_checkpoint_is_not_left_resumable rushdino-agent --lib approval_checkpoint::tests::claimed_approval_merged_into_checkpoint_is_not_left_resumable
-check restart_after_claimed_approval_settles_run rushdino-server '--test=it' claimed_approval_recovery::restart_after_claimed_approval_settles_run
-check claimed_plus_pending_approval_still_resumes rushdino-agent --lib approval_checkpoint::tests::claimed_plus_pending_approval_still_resumes
-if [[ -n $failed ]]; then
-  echo "FAIL s1: $failed"
-  exit 1
-fi
-echo 'PASS s1'
+case "$1" in
+  s1)
+    check claimed_approval_merged_into_checkpoint_is_not_left_resumable rushdino-agent --lib approval_checkpoint::tests::claimed_approval_merged_into_checkpoint_is_not_left_resumable
+    check restart_after_claimed_approval_settles_run rushdino-server '--test=it' claimed_approval_recovery::restart_after_claimed_approval_settles_run
+    check claimed_plus_pending_approval_still_resumes rushdino-agent --lib approval_checkpoint::tests::claimed_plus_pending_approval_still_resumes
+    ;;
+  s2)
+    check unrecorded_shell_runs_once_across_restart rushdino-agent --lib approval_checkpoint::tests::unrecorded_shell_runs_once_across_restart
+    check in_flight_shell_without_receipt_is_unknown_and_not_rerun rushdino-agent --lib approval_checkpoint::tests::in_flight_shell_without_receipt_is_unknown_and_not_rerun
+    ;;
+  *) echo 'usage: scripts/check-always-on.sh <slice>' >&2; exit 2 ;;
+esac
+if [[ -n $failed ]]; then echo "FAIL $1: $failed"; exit 1; fi
+echo "PASS $1"
