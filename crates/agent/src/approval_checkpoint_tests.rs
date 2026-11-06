@@ -183,3 +183,169 @@ async fn interrogate_in_flight_shell_is_run_again() {
     assert_eq!(messages.len(), 1);
     assert!(messages[0].contains(crate::shell_inflight::INTERRUPTED_SHELL));
 }
+
+async fn claimed_fixture(with_pending: bool) -> ApprovalCheckpointStore {
+    let (_runtime, pool) = crate::runtime::AgentRuntime::in_memory().await;
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,title,provider,model,created_at,updated_at) VALUES('claimed-root','assistant','awaiting_input','test','test','test','2020-01-01T00:00:00Z','2020-01-01T00:00:00Z')")
+        .execute(&*pool).await.unwrap();
+    let store = ApprovalCheckpointStore::new(pool);
+    let request: InputRequest = serde_json::from_value(json!({
+        "requestId": "claimed", "sessionId": "s", "conversationId": "c",
+        "runId": "claimed-root", "createdAt": "t",
+        "payload": {"spec": {"kind": "question", "title": "approval", "fields": []}}
+    }))
+    .unwrap();
+    let checkpoint = json!({"run_id":"claimed-root", "resume_request":{}, "react":{"started":{"0":true}}});
+    store.publish(&request, &checkpoint).await.unwrap();
+    assert!(store
+        .answer(
+            "claimed",
+            &crate::system_broker::InputRequestResult::cancelled()
+        )
+        .await
+        .unwrap());
+    assert!(store.claim("claimed").await.unwrap().is_some());
+    assert!(store.claim("claimed").await.unwrap().is_none());
+    store.save_chain("claimed-root", &checkpoint).await.unwrap();
+    if with_pending {
+        let mut pending = request;
+        pending.request_id = "pending".into();
+        store.publish(&pending, &checkpoint).await.unwrap();
+    }
+    store
+}
+
+#[tokio::test]
+async fn claimed_approval_merged_into_checkpoint_is_not_left_resumable() {
+    let store = claimed_fixture(false).await;
+    assert!(store
+        .open_approvals("claimed-root")
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(
+        store.resumable().await.unwrap().is_empty(),
+        "claimed approval without open work must not leave a ghost resumable run"
+    );
+}
+
+#[tokio::test]
+async fn claimed_plus_pending_approval_still_resumes() {
+    let store = claimed_fixture(true).await;
+    let resumed = store.resumable().await.unwrap();
+    assert_eq!(resumed.len(), 1);
+    assert_eq!(resumed[0].2.as_ref().unwrap().request_id, "pending");
+}
+
+#[tokio::test]
+async fn checkpoint_with_progress_after_claim_remains_resumable() {
+    let store = claimed_fixture(false).await;
+    store.save_chain("claimed-root", &json!({"run_id":"claimed-root", "gen":2, "react":{"started":{"0":true}, "completed":{"0":["executed",false,0,null,null]}}})).await.unwrap();
+    assert_eq!(
+        store.resumable().await.unwrap().len(),
+        1,
+        "a later tool result is unfinished turn work"
+    );
+}
+
+#[tokio::test]
+async fn unchanged_claimed_snapshots_keep_inflight_frames_recoverable() {
+    let mut lost = Vec::new();
+    for kind in [
+        "shell",
+        "nested shell",
+        "external",
+        "nested external",
+        "delegated",
+    ] {
+        let (_runtime, pool) = crate::runtime::AgentRuntime::in_memory().await;
+        sqlx::query("INSERT INTO runtime_runs(id,kind,state,title,provider,model,created_at,updated_at) VALUES('root','assistant','running','test','test','test','now','now')")
+            .execute(&*pool).await.unwrap();
+        let store = ApprovalCheckpointStore::new(pool.clone());
+        let request: InputRequest = serde_json::from_value(json!({
+            "requestId":"claim", "sessionId":"s", "conversationId":"c", "runId":"root", "createdAt":"t",
+            "payload":{"spec":{"kind":"question", "title":"approval", "fields":[]}}
+        })).unwrap();
+        let mut frame = json!({"run_id":"root", "react":{"started":{"0":true}}});
+        if kind == "shell" || kind == "nested shell" {
+            let nested = kind == "nested shell";
+            frame = scope(
+                frame,
+                super::bind_pool(pool.clone(), async {
+                    if nested {
+                        super::with_call_key(
+                            "0",
+                            super::child_scope(json!({"child_run_id":"child"}), async {
+                                crate::shell_inflight::note_running(
+                                    &pool,
+                                    "shell",
+                                    Some("root"),
+                                    None,
+                                    "echo once",
+                                    "/tmp",
+                                )
+                                .await
+                                .unwrap();
+                            }),
+                        )
+                        .await;
+                    } else {
+                        crate::shell_inflight::note_running(
+                            &pool,
+                            "shell",
+                            Some("root"),
+                            None,
+                            "echo once",
+                            "/tmp",
+                        )
+                        .await
+                        .unwrap();
+                    }
+                    super::snapshot().unwrap()
+                }),
+            )
+            .await;
+        } else if kind == "external" {
+            frame["external_process"] =
+                json!({"operation_id":"process", "caller":{}, "request":{}});
+        } else {
+            frame["react"]["children"]["0"] = if kind == "nested external" {
+                json!({"metadata":{"child_run_id":"child"}, "external_process":{"operation_id":"process", "caller":{}, "request":{}}})
+            } else {
+                json!({"metadata":{"child_run_id":"child"}, "react":{"started":{"0":true}, "completed":null}})
+            };
+        }
+        store.publish(&request, &frame).await.unwrap();
+        assert!(store
+            .answer(
+                "claim",
+                &crate::system_broker::InputRequestResult::cancelled()
+            )
+            .await
+            .unwrap());
+        assert!(store.claim("claim").await.unwrap().is_some());
+        store.save_chain("root", &frame).await.unwrap();
+        let mut claimed_snapshot = json!({});
+        merge_chains(&mut claimed_snapshot, &frame);
+        assert_eq!(
+            store.chain_for_run("root").await.unwrap().unwrap(),
+            claimed_snapshot,
+            "{kind}: fixture must retain the unchanged claimed snapshot"
+        );
+        if store.resumable().await.unwrap().is_empty() {
+            lost.push(kind);
+        }
+        if kind.contains("shell") {
+            crate::shell_inflight::surface_unknown(pool.clone())
+                .await
+                .unwrap();
+            let state: String =
+                sqlx::query_scalar("SELECT state FROM shell_inflight WHERE id='shell'")
+                    .fetch_one(&*pool)
+                    .await
+                    .unwrap();
+            assert_eq!(state, "unknown");
+        }
+    }
+    assert!(lost.is_empty(), "recoverable frames abandoned: {lost:?}");
+}

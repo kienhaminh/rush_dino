@@ -580,6 +580,30 @@ impl ApprovalCheckpointStore {
             .collect()
     }
 
+    /// Only settle a claim when no other framed work can require recovery.
+    pub async fn abandoned_claims(&self) -> Result<Vec<String>> {
+        let rows = sqlx::query("SELECT r.id, t.checkpoint_json FROM runtime_runs r JOIN turn_checkpoints t ON t.run_id=r.id WHERE r.state NOT IN ('completed','failed','aborted') AND r.abort_requested=0 AND NOT EXISTS (SELECT 1 FROM approval_requests a WHERE a.run_id=r.id AND a.state IN ('pending','answered')) AND NOT EXISTS (SELECT 1 FROM durable_shells d WHERE d.run_id=r.id OR d.id IN (SELECT value FROM json_tree(t.checkpoint_json) WHERE key='id' AND path LIKE '%active_shell%'))")
+            .fetch_all(&*self.pool).await?;
+        let mut abandoned = Vec::new();
+        for row in rows {
+            let id: String = row.get("id");
+            let claims: Vec<String> = sqlx::query_scalar("SELECT checkpoint_json FROM approval_requests WHERE run_id=? AND state='claimed' ORDER BY request_id")
+                .bind(&id).fetch_all(&*self.pool).await?;
+            if claims.len() != 1 {
+                continue;
+            }
+            let claim: Value = serde_json::from_str(&claims[0]).map_err(json_error)?;
+            let saved: Value =
+                serde_json::from_str(row.get("checkpoint_json")).map_err(json_error)?;
+            let mut merged = serde_json::json!({});
+            merge_chains(&mut merged, &claim);
+            if merged == saved && !has_inflight_frame(&saved) {
+                abandoned.push(id);
+            }
+        }
+        Ok(abandoned)
+    }
+
     pub async fn resumable(&self) -> Result<Vec<(String, Value, Option<InputRequest>)>> {
         let rows = sqlx::query(
             "SELECT r.id AS run_id, COALESCE(t.checkpoint_json, a.checkpoint_json) AS checkpoint_json, a.request_json \
@@ -592,11 +616,13 @@ impl ApprovalCheckpointStore {
         )
         .fetch_all(&*self.pool)
         .await?;
+        let abandoned: std::collections::HashSet<_> =
+            self.abandoned_claims().await?.into_iter().collect();
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for row in &rows {
             let run_id: String = row.get("run_id");
-            if !seen.insert(run_id.clone()) {
+            if abandoned.contains(&run_id) || !seen.insert(run_id.clone()) {
                 continue;
             }
             let raw: Option<String> = row.try_get("checkpoint_json")?;
@@ -684,6 +710,21 @@ impl ApprovalCheckpointStore {
         tx.commit().await?;
         Ok(Some(claimed))
     }
+}
+
+fn has_inflight_frame(frame: &Value) -> bool {
+    if frame.get("active_shell").is_some() || frame.get("external_process").is_some() {
+        return true;
+    }
+    let react = &frame["react"];
+    react["children"].as_object().is_some_and(|children| {
+        children.iter().any(|(key, child)| {
+            has_inflight_frame(child)
+                || (child.get("metadata").is_some()
+                    && react["started"].get(key).is_some()
+                    && react["completed"].get(key).is_none())
+        })
+    })
 }
 
 /// Puts each open approval on the frame that asked, so one sibling's answer does not release another.

@@ -156,3 +156,5 @@ mod ws_chat_overrides;
 mod telegram_feedback;
 
 mod script_workflows;
+
+mod claimed_approval_recovery;

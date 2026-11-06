@@ -357,3 +357,7 @@ Why: native installation and the shared workspace can ship independently of a
 Windows process confinement backend, while retaining the filesystem and execution
 contracts. Windows CI validates the native filesystem and startup lifecycle;
 cross-compilation alone does not establish runtime support.
+
+## Claimed approval snapshots settle on restart (ADR 0094)
+
+A turn whose only claimed approval still exactly accounts for its merged checkpoint, with no open approval, durable shell receipt, or other in-flight framed work, is failed as outcome unknown at startup. Recovery retains checkpoints with later progress, shell or external-process markers, unfinished delegated frames, or a durable shell, and retains turns with open approvals. A consumed approval marker alone does not establish separate work. This closes the stale run left by the claim-to-launch crash window without replaying the uncertain action. Multiple claimed snapshots remain conservative until their merged provenance can be distinguished from independent in-flight work.
