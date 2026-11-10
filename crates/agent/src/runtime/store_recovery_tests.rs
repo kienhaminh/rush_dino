@@ -7,6 +7,7 @@ async fn only_saved_delegate_frames_preserve_child_runs_during_reconciliation() 
         ("root", None),
         ("child", Some("tool:delegate")),
         ("unrelated", None),
+        ("orphan", Some("tool:delegate")),
     ] {
         sqlx::query("INSERT INTO runtime_runs(id,kind,state,source,title,provider,model,created_at,updated_at) VALUES(?,'assistant','running',?,'test','test','test','2020-01-01T00:00:00Z','2020-01-01T00:00:00Z')")
             .bind(id).bind(source).execute(&*pool).await.unwrap();
@@ -23,8 +24,9 @@ async fn only_saved_delegate_frames_preserve_child_runs_during_reconciliation() 
         .unwrap();
     for (id, expected) in [
         ("root", "running"),
-        ("child", "failed"),
+        ("child", "running"),
         ("unrelated", "failed"),
+        ("orphan", "failed"),
     ] {
         let actual: String = sqlx::query_scalar("SELECT state FROM runtime_runs WHERE id=?")
             .bind(id)
