@@ -297,14 +297,14 @@ async fn wait_for_named_process(
     api: &Signed,
     parent_id: &str,
     name: &str,
+    require_alive: bool,
 ) -> Value {
     for _ in 0..300 {
         if let Some(item) = process_named(api, name).await {
-            if item["pid"]
-                .as_u64()
-                .is_some_and(|pid| os_process_is_alive(pid as u32))
-            {
-                return item;
+            if let Some(pid) = item["pid"].as_u64() {
+                if !require_alive || os_process_is_alive(pid as u32) {
+                    return item;
+                }
             }
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -539,8 +539,14 @@ async fn delegate_processes_stop_when_delegation_ends() {
             }),
         )
         .await;
-    let done_proc =
-        wait_for_named_process(&done, &done_server.api, &done_parent, "delegate-done-sleep").await;
+    let done_proc = wait_for_named_process(
+        &done,
+        &done_server.api,
+        &done_parent,
+        "delegate-done-sleep",
+        false,
+    )
+    .await;
     let done_pid = done_proc["pid"].as_u64().expect("done pid") as u32;
     leftover.track(done_pid);
     let done_proc_id = done_proc["id"]
@@ -585,8 +591,14 @@ async fn delegate_processes_stop_when_delegation_ends() {
         .await
         .expect("error fixture child reached the provider");
     paused_err.release();
-    let err_proc =
-        wait_for_named_process(&err, &err_server.api, &err_parent, "delegate-error-sleep").await;
+    let err_proc = wait_for_named_process(
+        &err,
+        &err_server.api,
+        &err_parent,
+        "delegate-error-sleep",
+        true,
+    )
+    .await;
     let err_pid = err_proc["pid"].as_u64().expect("error pid") as u32;
     leftover.track(err_pid);
     let err_proc_id = err_proc["id"]
@@ -643,6 +655,7 @@ async fn delegate_processes_stop_when_delegation_ends() {
         &cancel_server.api,
         &cancel_parent,
         "delegate-cancel-sleep",
+        true,
     )
     .await;
     let cancel_pid = cancel_proc["pid"].as_u64().expect("cancel pid") as u32;
@@ -719,6 +732,7 @@ async fn delegate_processes_stop_when_delegation_ends() {
         &project_server.api,
         &parent_owned_run,
         "parent-owned-sleep",
+        true,
     )
     .await;
     let parent_pid = parent_proc["pid"].as_u64().expect("parent pid") as u32;
@@ -750,6 +764,7 @@ async fn delegate_processes_stop_when_delegation_ends() {
         &project_server.api,
         &project_parent,
         "project-child-sleep",
+        false,
     )
     .await;
     let child_pid = child_proc["pid"].as_u64().expect("project child pid") as u32;
