@@ -27,48 +27,45 @@ COMPILE_SECS=$((END-START))
 echo "COMPILE rc=$CRC secs=$COMPILE_SECS"
 
 # Discover test executables from the compile log / target
-python3 - <<PY
-import json, os, re, shutil, subprocess, time
+export MEASURE_OUTDIR="$OUTDIR"
+export MEASURE_LABEL="$LABEL"
+export MEASURE_SKIP_TEST="$SKIP_TEST"
+export MEASURE_BINLIST="$BINLIST"
+export MEASURE_SUMMARY="$SUMMARY"
+export MEASURE_COMPILE_SECS="$COMPILE_SECS"
+export MEASURE_COMPILE_RC="$CRC"
+python3 - <<'PY'
+import json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
-outdir=Path("$OUTDIR")
-label="$LABEL"
-skip="$SKIP_TEST"
+outdir=Path(os.environ["MEASURE_OUTDIR"])
+label=os.environ["MEASURE_LABEL"]
+skip=os.environ["MEASURE_SKIP_TEST"]
+binlist=Path(os.environ["MEASURE_BINLIST"])
+summary_path=Path(os.environ["MEASURE_SUMMARY"])
+compile_secs=int(os.environ["MEASURE_COMPILE_SECS"])
+compile_rc=int(os.environ["MEASURE_COMPILE_RC"])
 pkgs={
   m["id"]: m
   for m in json.loads(
     subprocess.check_output(["cargo","metadata","--no-deps","--format-version","1"], text=True)
   )["packages"]
 }
-# Prefer cargo json message for executables
-p=subprocess.run(
-  ["cargo","test","--workspace","--no-run","--message-format=json"],
-  capture_output=True, text=True
-)
-bins=[]
-out_dirs={}
-seen=set()
-for line in p.stdout.splitlines():
-  try: o=json.loads(line)
-  except Exception: continue
-  if o.get("reason")=="build-script-executed" and o.get("package_id") and o.get("out_dir"):
-    out_dirs[o["package_id"]]=o["out_dir"]
-    continue
-  if o.get("reason")!="compiler-artifact": continue
-  if not o.get("profile",{}).get("test"): continue
-  exe=o.get("executable")
-  if not exe: continue
-  pkg=o.get("package_id","?").split(" ")[0].split("/")[-1] if "/" in o.get("package_id","") else o.get("package_id","?")
-  # package_id like path+rushdino-agent@0.1.3
-  pkg_id=o.get("package_id","")
-  m=re.search(r'rushdino-[a-z0-9-]+|path\+file://.*/([^@#]+)', pkg_id)
-  name=o.get("target",{}).get("name") or "unknown"
-  key=(exe,name)
-  if key in seen: continue
-  seen.add(key)
-  bins.append({"exe":exe,"target":name,"package_id":pkg_id})
-Path("$BINLIST").write_text("\n".join(b["exe"] for b in bins)+"\n")
-Path(outdir/f"{label}-bins.json").write_text(json.dumps(bins, indent=2))
-print(f"BINS={len(bins)}")
+
+def write_summary(bins, runs, run_secs):
+  summary={
+    "label": label,
+    "skip": skip,
+    "compile_secs": compile_secs,
+    "compile_rc": compile_rc,
+    "bin_count": len(bins),
+    "sequential_run_secs": round(run_secs,3),
+    "bins": sorted(runs, key=lambda x: -x["secs"]),
+  }
+  summary_path.write_text(json.dumps(summary, indent=2))
+  print(f"SUMMARY compile={summary['compile_secs']}s sequential_run={summary['sequential_run_secs']}s")
+  print("TOP_BINS:")
+  for b in summary["bins"][:12]:
+    print(f"  {b['secs']:8.2f}s  {b['target']}  pass={b['pass']} fail={b['fail']}")
 
 def cargo_test_env(pkg_id):
   if not pkg_id or pkg_id not in pkgs:
@@ -110,6 +107,48 @@ def cargo_test_env(pkg_id):
     env["OUT_DIR"]=out_dirs[pkg_id]
   return env, manifest.parent
 
+bins=[]
+out_dirs={}
+if compile_rc != 0:
+  binlist.write_text("")
+  Path(outdir/f"{label}-bins.json").write_text("[]\n")
+  print("BINS=0")
+  write_summary(bins, [], 0)
+  sys.exit(1)
+
+# Prefer cargo json message for executables
+p=subprocess.run(
+  ["cargo","test","--workspace","--no-run","--message-format=json"],
+  capture_output=True, text=True
+)
+seen=set()
+for line in p.stdout.splitlines():
+  try: o=json.loads(line)
+  except Exception: continue
+  if o.get("reason")=="build-script-executed" and o.get("package_id") and o.get("out_dir"):
+    out_dirs[o["package_id"]]=o["out_dir"]
+    continue
+  if o.get("reason")!="compiler-artifact": continue
+  if not o.get("profile",{}).get("test"): continue
+  exe=o.get("executable")
+  if not exe: continue
+  pkg_id=o.get("package_id","")
+  name=o.get("target",{}).get("name") or "unknown"
+  key=(exe,name)
+  if key in seen: continue
+  seen.add(key)
+  bins.append({"exe":exe,"target":name,"package_id":pkg_id})
+binlist.write_text("\n".join(b["exe"] for b in bins)+"\n")
+Path(outdir/f"{label}-bins.json").write_text(json.dumps(bins, indent=2))
+print(f"BINS={len(bins)}")
+if p.returncode != 0:
+  write_summary(bins, [], 0)
+  sys.exit(1)
+
+# Validate every artifact before launching any test binary.
+for b in bins:
+  cargo_test_env(b.get("package_id",""))
+
 # --- run each binary ---
 runs=[]
 total_start=time.time()
@@ -123,7 +162,7 @@ for b in bins:
   run_env,run_cwd=cargo_test_env(b.get("package_id",""))
   t0=time.time()
   with open(log,"w") as log_f:
-    r=subprocess.run([exe,"--skip",skip], env=run_env, cwd=run_cwd, stdout=log_f, stderr=subprocess.STDOUT)
+    r=subprocess.run([exe,"--skip",skip], env=run_env, cwd=str(run_cwd), stdout=log_f, stderr=subprocess.STDOUT)
   dt=time.time()-t0
   text=log.read_text(errors="replace")
   # parse last test result line
@@ -140,20 +179,8 @@ for b in bins:
   print(f"RUN {tname}: secs={dt:.2f} rc={r.returncode} pass={pass_n} fail={fail_n}")
 total_run=time.time()-total_start
 # Wall of sequential bin runs (not parallelized)
-summary={
-  "label": label,
-  "skip": skip,
-  "compile_secs": $COMPILE_SECS,
-  "compile_rc": $CRC,
-  "bin_count": len(bins),
-  "sequential_run_secs": round(total_run,3),
-  "bins": sorted(runs, key=lambda x: -x["secs"]),
-}
-Path("$SUMMARY").write_text(json.dumps(summary, indent=2))
-print(f"SUMMARY compile={summary['compile_secs']}s sequential_run={summary['sequential_run_secs']}s")
-# Print top 10 slowest binaries
-print("TOP_BINS:")
-for b in summary["bins"][:12]:
-  print(f"  {b['secs']:8.2f}s  {b['target']}  pass={b['pass']} fail={b['fail']}")
+write_summary(bins, runs, total_run)
+if any(item["rc"] != 0 or item["fail"] > 0 for item in runs):
+  sys.exit(1)
 PY
-echo DONE_MEASURE_$LABEL
+echo "DONE_MEASURE_${LABEL}"
