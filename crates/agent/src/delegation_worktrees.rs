@@ -16,8 +16,11 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DelegationWorktree {
     pub assignment_id: String,
+    #[serde(default)]
+    pub owner: String,
     pub path: PathBuf,
     pub branch: String,
+    #[serde(default)]
     pub baseline_commit: String,
     #[serde(skip)]
     _lease: Option<Arc<File>>,
@@ -26,12 +29,17 @@ pub struct DelegationWorktree {
 pub struct DelegationWorktreeStatus {
     pub worktree: DelegationWorktree,
     pub dirty: bool,
+    pub merged: bool,
+    #[serde(default)]
     pub ready: bool,
+    #[serde(default)]
     pub active: bool,
 }
 #[derive(Serialize, Deserialize)]
 struct Record {
     worktree: DelegationWorktree,
+    #[serde(default)]
+    source_commit: String,
     files: BTreeMap<PathBuf, String>,
     baseline_dirty_paths: BTreeSet<PathBuf>,
     #[serde(default = "ready_default")]
@@ -284,6 +292,50 @@ pub fn eligible(repo: &Path) -> Result<bool> {
     Ok(fs::canonicalize(root)? == canonical)
 }
 
+pub fn worktree_limit(repo: &Path) -> Result<Option<usize>> {
+    let path = repo.join(".rushdino/delegation-worktrees.toml");
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let value: toml::Value = toml::from_str(&text).map_err(|error| {
+        AppError::Validation(format!("invalid delegation worktree policy: {error}"))
+    })?;
+    let limit = value
+        .get("max_linked_worktrees")
+        .and_then(toml::Value::as_integer)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or_else(|| {
+            AppError::Validation("max_linked_worktrees must be a non-negative integer".into())
+        })?;
+    Ok(Some(limit))
+}
+
+pub fn format_list_line(item: &DelegationWorktreeStatus) -> String {
+    let owner = if item.worktree.owner.is_empty() {
+        "-"
+    } else {
+        &item.worktree.owner
+    };
+    let assignment_id = if item.worktree.assignment_id.is_empty() {
+        "-"
+    } else {
+        &item.worktree.assignment_id
+    };
+    let branch = if item.worktree.branch.is_empty() {
+        "-"
+    } else {
+        &item.worktree.branch
+    };
+    let dirty = if item.dirty { "dirty" } else { "clean" };
+    let merged = if item.merged { "merged" } else { "unmerged" };
+    format!(
+        "{owner}  {assignment_id}  {branch}  {dirty}  {merged}  {}",
+        item.worktree.path.display()
+    )
+}
+
 /// Reclaim a retained assignment after its owning process stopped.
 pub fn resume(repo: &Path, saved: &DelegationWorktree) -> Result<DelegationWorktree> {
     let common = common(repo)?;
@@ -309,7 +361,10 @@ pub fn resume(repo: &Path, saved: &DelegationWorktree) -> Result<DelegationWorkt
         ));
     }
     let mut resumed = record.worktree;
-    resumed._lease = Some(assignment_lease(&common, name)?);
+    let lease = assignment_lease(&common, name)?;
+    lease.set_len(0)?;
+    (&*lease).write_all(resumed.assignment_id.as_bytes())?;
+    resumed._lease = Some(lease);
     Ok(resumed)
 }
 
@@ -319,6 +374,7 @@ pub fn claim(
     repo: &Path,
     assignment_id: &str,
     max_linked_worktrees: Option<usize>,
+    owner: &str,
 ) -> Result<DelegationWorktree> {
     if let Some(existing) = find_assignment(repo, assignment_id)? {
         if !existing.ready {
@@ -328,7 +384,7 @@ pub fn claim(
         }
         return resume(repo, &existing.worktree);
     }
-    create(repo, assignment_id, max_linked_worktrees)
+    create(repo, assignment_id, max_linked_worktrees, owner)
 }
 
 fn find_assignment(repo: &Path, assignment_id: &str) -> Result<Option<Record>> {
@@ -358,6 +414,7 @@ pub fn create(
     repo: &Path,
     assignment_id: &str,
     max_linked_worktrees: Option<usize>,
+    owner: &str,
 ) -> Result<DelegationWorktree> {
     if assignment_id.trim().is_empty() {
         return Err(error("assignment ID is empty"));
@@ -405,12 +462,16 @@ pub fn create(
     let path = dir.join(&name);
     let branch = format!("delegation/{id}");
     let baseline_commit = string(run(&root, &["rev-parse", "HEAD^{commit}"])?)?;
+    let lease = assignment_lease(&common, &name)?;
+    lease.set_len(0)?;
+    (&*lease).write_all(assignment_id.as_bytes())?;
     let worktree = DelegationWorktree {
         assignment_id: assignment_id.to_owned(),
+        owner: owner.to_owned(),
         path: path.clone(),
         branch: branch.clone(),
         baseline_commit,
-        _lease: Some(assignment_lease(&common, &name)?),
+        _lease: Some(lease),
     };
     let source_manifest = manifest(&root)?;
     let diff = bounded_git(
@@ -465,6 +526,7 @@ pub fn create(
         .filter(|p| !p.starts_with(".rushdino/worktrees"))
         .collect();
     let mut record = Record {
+        source_commit: worktree.baseline_commit.clone(),
         worktree: worktree.clone(),
         files: source_manifest.clone(),
         baseline_dirty_paths,
@@ -574,6 +636,11 @@ pub fn list(repo: &Path) -> Result<Vec<DelegationWorktreeStatus>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e.into()),
     };
+    let linked = worktrees(repo)?;
+    let main = linked
+        .first()
+        .ok_or_else(|| error("repository has no main checkout"))?;
+    let main_head = string(run(main, &["rev-parse", "HEAD"])?)?;
     let mut result = Vec::new();
     for entry in entries {
         let path = entry?.path();
@@ -586,6 +653,16 @@ pub fn list(repo: &Path) -> Result<Vec<DelegationWorktreeStatus>> {
             || string(run(&record.worktree.path, &["rev-parse", "HEAD"])?)?
                 != record.worktree.baseline_commit
             || manifest(&record.worktree.path)? != record.files;
+        // Merged iff the assignment made commits beyond the original source snapshot and that HEAD is an ancestor of the main checkout HEAD.
+        let merged = !record.source_commit.is_empty()
+            && run(&record.worktree.path, &["rev-parse", "HEAD"])
+                .and_then(string)
+                .is_ok_and(|head| head != record.source_commit)
+            && run(
+                &record.worktree.path,
+                &["merge-base", "--is-ancestor", "HEAD", &main_head],
+            )
+            .is_ok();
         let name = record
             .worktree
             .path
@@ -600,12 +677,24 @@ pub fn list(repo: &Path) -> Result<Vec<DelegationWorktreeStatus>> {
         result.push(DelegationWorktreeStatus {
             worktree: record.worktree,
             dirty,
+            merged,
             ready: record.ready,
             active,
         });
     }
     result.sort_by(|a, b| a.worktree.path.cmp(&b.worktree.path));
     Ok(result)
+}
+
+pub fn gc(repo: &Path) -> Result<Vec<DelegationWorktree>> {
+    let mut removed = Vec::new();
+    for item in list(repo)? {
+        if !item.dirty && !item.active && item.ready && item.merged {
+            remove(repo, &item.worktree.path)?;
+            removed.push(item.worktree);
+        }
+    }
+    Ok(removed)
 }
 
 struct TemporaryIndex(PathBuf);

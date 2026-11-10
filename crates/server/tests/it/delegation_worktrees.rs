@@ -6,6 +6,9 @@ use std::{
 };
 
 use crate::support::{server::write_artifact, tool_llm::ToolHarness};
+use rushdino_agent::delegation_worktrees::{
+    claim, create, finish, format_list_line, gc, list, worktree_limit,
+};
 use serde_json::json;
 
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -28,6 +31,359 @@ fn worktrees(repo: &Path) -> Vec<PathBuf> {
         .lines()
         .filter_map(|line| line.strip_prefix("worktree ").map(PathBuf::from))
         .collect()
+}
+
+#[test]
+fn worktree_list_shows_owner_branch_and_state() {
+    let repo = tempfile::tempdir_in(Path::new(env!("CARGO_TARGET_TMPDIR"))).expect("repository");
+    git(repo.path(), &["init", "-q"]);
+    git(repo.path(), &["config", "user.name", "Test"]);
+    git(
+        repo.path(),
+        &["config", "user.email", "test@example.invalid"],
+    );
+    git(repo.path(), &["commit", "-qm", "initial", "--allow-empty"]);
+    let worktree = claim(repo.path(), "assignment-one", None, "teammate-a").unwrap();
+    let lease_file = repo
+        .path()
+        .join(".git/rushdino-delegations/leases")
+        .join(worktree.path.file_name().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(&lease_file).unwrap(),
+        "assignment-one"
+    );
+
+    let entries = list(repo.path()).unwrap();
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry.worktree.owner, "teammate-a");
+    assert_eq!(entry.worktree.assignment_id, "assignment-one");
+    assert_eq!(entry.worktree.branch, worktree.branch);
+    assert_eq!(
+        entry.worktree.branch,
+        git(&worktree.path, &["branch", "--show-current"]).trim()
+    );
+    assert!(!entry.dirty);
+    assert!(
+        !entry.merged,
+        "a fresh unused worktree has no commits beyond the source snapshot"
+    );
+    assert_eq!(
+        format_list_line(entry),
+        format!(
+            "teammate-a  assignment-one  {}  clean  unmerged  {}",
+            worktree.branch,
+            worktree.path.display()
+        )
+    );
+
+    std::fs::write(worktree.path.join("change.txt"), "assignment change\n").unwrap();
+    let dirty = list(repo.path()).unwrap();
+    assert!(dirty[0].dirty);
+    assert!(
+        !dirty[0].merged,
+        "uncommitted changes on a fresh worktree remain unmerged"
+    );
+    assert_eq!(
+        format_list_line(&dirty[0]),
+        format!(
+            "teammate-a  assignment-one  {}  dirty  unmerged  {}",
+            worktree.branch,
+            worktree.path.display()
+        )
+    );
+    finish(repo.path(), &worktree.path, "assignment change")
+        .unwrap()
+        .expect("committed assignment change");
+    let unmerged = list(&worktree.path).unwrap();
+    assert!(!unmerged[0].dirty);
+    assert!(
+        !unmerged[0].merged,
+        "compare against the main checkout's HEAD"
+    );
+    assert_eq!(
+        format_list_line(&unmerged[0]),
+        format!(
+            "teammate-a  assignment-one  {}  clean  unmerged  {}",
+            worktree.branch,
+            worktree.path.display()
+        )
+    );
+    git(repo.path(), &["merge", "--ff-only", &worktree.branch]);
+    let merged = list(&worktree.path).unwrap();
+    assert!(!merged[0].dirty);
+    assert!(merged[0].merged);
+    let merged_line = format_list_line(&merged[0]);
+    assert_eq!(
+        merged_line,
+        format!(
+            "teammate-a  assignment-one  {}  clean  merged  {}",
+            worktree.branch,
+            worktree.path.display()
+        )
+    );
+    std::fs::write(worktree.path.join("later.txt"), "uncommitted\n").unwrap();
+    let dirty_merged = list(&worktree.path).unwrap();
+    assert!(dirty_merged[0].dirty);
+    assert!(dirty_merged[0].merged);
+    assert_eq!(
+        format_list_line(&dirty_merged[0]),
+        format!(
+            "teammate-a  assignment-one  {}  dirty  merged  {}",
+            worktree.branch,
+            worktree.path.display()
+        )
+    );
+    write_artifact(
+        "delegation_worktrees_list.json",
+        &json!({
+            "fresh": entries,
+            "dirty": dirty,
+            "unmerged": unmerged,
+            "merged": merged,
+            "dirtyMerged": dirty_merged,
+            "line": merged_line
+        }),
+    );
+}
+
+#[test]
+fn delegation_worktree_cap_is_enforced() {
+    let repo = tempfile::tempdir_in(Path::new(env!("CARGO_TARGET_TMPDIR"))).expect("repository");
+    git(repo.path(), &["init", "-q"]);
+    git(repo.path(), &["config", "user.name", "Test"]);
+    git(
+        repo.path(),
+        &["config", "user.email", "test@example.invalid"],
+    );
+    git(repo.path(), &["commit", "-qm", "initial", "--allow-empty"]);
+    std::fs::create_dir_all(repo.path().join(".rushdino")).unwrap();
+    std::fs::write(
+        repo.path().join(".rushdino/delegation-worktrees.toml"),
+        "max_linked_worktrees = 2\n",
+    )
+    .unwrap();
+    let limit = worktree_limit(repo.path()).unwrap();
+    let first = claim(repo.path(), "first", limit, "teammate-a").unwrap();
+    let second = claim(repo.path(), "second", limit, "teammate-b").unwrap();
+    let paths = worktrees(repo.path());
+    assert_eq!(paths.len(), 3, "main checkout and two linked worktrees");
+    assert!(paths.contains(&first.path));
+    assert!(paths.contains(&second.path));
+    let branches = git(repo.path(), &["branch", "--list", "delegation/*"]);
+    assert_eq!(branches.lines().count(), 2);
+
+    let error = claim(
+        repo.path(),
+        "third",
+        worktree_limit(repo.path()).unwrap(),
+        "teammate-c",
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("linked worktree limit"),
+        "{error}"
+    );
+    assert_eq!(
+        worktrees(repo.path()),
+        paths,
+        "no third registered worktree"
+    );
+    assert_eq!(
+        git(repo.path(), &["branch", "--list", "delegation/*"]),
+        branches,
+        "no third delegation branch"
+    );
+    assert_eq!(
+        std::fs::read_dir(repo.path().join(".rushdino/worktrees"))
+            .unwrap()
+            .count(),
+        2,
+        "no third worktree directory"
+    );
+    write_artifact(
+        "delegation_worktrees_cap.json",
+        &json!({"worktrees": paths, "branches": branches, "error": error.to_string()}),
+    );
+}
+
+#[test]
+fn gc_removes_only_clean_merged_delegation_worktrees() {
+    let repo = tempfile::tempdir_in(Path::new(env!("CARGO_TARGET_TMPDIR"))).expect("repository");
+    git(repo.path(), &["init", "-q"]);
+    git(repo.path(), &["config", "user.name", "Test"]);
+    git(
+        repo.path(),
+        &["config", "user.email", "test@example.invalid"],
+    );
+    git(repo.path(), &["commit", "-qm", "initial", "--allow-empty"]);
+
+    let merged_wt = create(repo.path(), "merged-assignment", None, "teammate-a").unwrap();
+    std::fs::write(merged_wt.path.join("merged.txt"), "merged\n").unwrap();
+    finish(repo.path(), &merged_wt.path, "merged work")
+        .unwrap()
+        .expect("merged commit");
+    git(repo.path(), &["merge", "--ff-only", &merged_wt.branch]);
+
+    let dirty_wt = create(repo.path(), "dirty-assignment", None, "teammate-b").unwrap();
+    std::fs::write(dirty_wt.path.join("dirty.txt"), "uncommitted\n").unwrap();
+
+    let unmerged_wt = create(repo.path(), "unmerged-assignment", None, "teammate-c").unwrap();
+    std::fs::write(unmerged_wt.path.join("unmerged.txt"), "unmerged\n").unwrap();
+    finish(repo.path(), &unmerged_wt.path, "unmerged work")
+        .unwrap()
+        .expect("unmerged commit");
+
+    let fresh_wt = create(repo.path(), "fresh-assignment", None, "teammate-d").unwrap();
+
+    let merged_path = merged_wt.path.clone();
+    let merged_branch = merged_wt.branch.clone();
+    let dirty_path = dirty_wt.path.clone();
+    let dirty_branch = dirty_wt.branch.clone();
+    let unmerged_path = unmerged_wt.path.clone();
+    let unmerged_branch = unmerged_wt.branch.clone();
+    let fresh_path = fresh_wt.path.clone();
+    let fresh_branch = fresh_wt.branch.clone();
+
+    drop((merged_wt, dirty_wt, unmerged_wt, fresh_wt));
+
+    let removed = gc(repo.path()).unwrap();
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].assignment_id, "merged-assignment");
+    assert_eq!(removed[0].path, merged_path);
+    assert!(!merged_path.exists(), "clean merged worktree is removed");
+    assert!(dirty_path.exists(), "dirty uncommitted worktree is kept");
+    assert!(unmerged_path.exists(), "clean unmerged worktree is kept");
+    assert!(fresh_path.exists(), "fresh unused worktree is kept");
+
+    for branch in [
+        &merged_branch,
+        &dirty_branch,
+        &unmerged_branch,
+        &fresh_branch,
+    ] {
+        assert_eq!(
+            git(
+                repo.path(),
+                &["branch", "--format=%(refname:short)", "--list", branch]
+            )
+            .trim(),
+            branch,
+            "delegation branch {branch} must never be deleted by gc"
+        );
+    }
+    write_artifact(
+        "delegation_worktrees_gc.json",
+        &json!({
+            "removed": removed,
+            "kept": [dirty_path, unmerged_path, fresh_path],
+            "branches": [merged_branch, dirty_branch, unmerged_branch, fresh_branch]
+        }),
+    );
+}
+
+#[tokio::test]
+async fn parallel_delegations_get_separate_worktrees_and_branches() {
+    let home = tempfile::tempdir().expect("home");
+    let repo = tempfile::tempdir_in(Path::new(env!("CARGO_TARGET_TMPDIR"))).expect("repository");
+    git(repo.path(), &["init", "-q"]);
+    git(repo.path(), &["config", "user.name", "Test"]);
+    git(
+        repo.path(),
+        &["config", "user.email", "test@example.invalid"],
+    );
+    std::fs::write(repo.path().join("tracked.txt"), "committed\n").unwrap();
+    git(repo.path(), &["add", "tracked.txt"]);
+    git(repo.path(), &["commit", "-qm", "initial"]);
+    let root = repo.path().canonicalize().unwrap();
+
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    for name in ["scout", "scribe"] {
+        h.api
+            .post(
+                "/api/agents",
+                json!({
+                    "name": name,
+                    "description": "writes files",
+                    "systemPrompt": format!("You are {name}, a project worker."),
+                    "tools": "read, bash",
+                    "create": true
+                }),
+            )
+            .await;
+    }
+    let (project, pm) = h.create_project("parallel-worktrees-test").await;
+    h.api
+        .post(
+            &format!("/api/projects/{project}/folders"),
+            json!({"path": &root}),
+        )
+        .await;
+    let calls = [("scout", "first"), ("scribe", "second")]
+        .into_iter()
+        .map(|(name, marker)| {
+            let command = format!("echo {marker} > assignment.txt");
+            let task =
+                json!({"steps": [[{"tool": "bash", "args": {"command": command}}]]}).to_string();
+            ("delegate", json!({"agent_name": name, "task": task}))
+        })
+        .collect();
+    let (_, messages) = h.tools(&pm, calls).await;
+    let results: Vec<String> = messages
+        .iter()
+        .filter_map(|message| message["content"].as_str().map(str::to_owned))
+        .collect();
+
+    let entries = list(&root).unwrap();
+    assert_eq!(
+        entries.len(),
+        2,
+        "two separate delegation worktrees: {results:?}"
+    );
+    assert_ne!(entries[0].worktree.path, entries[1].worktree.path);
+    assert_ne!(entries[0].worktree.branch, entries[1].worktree.branch);
+    assert_ne!(
+        entries[0].worktree.assignment_id,
+        entries[1].worktree.assignment_id
+    );
+
+    for entry in &entries {
+        let name = entry
+            .worktree
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("worktree directory name");
+        let id = name
+            .strip_prefix("delegation-")
+            .expect("delegation-<uuid> directory name");
+        assert!(uuid::Uuid::parse_str(id).is_ok(), "expected UUID: {id}");
+        assert_eq!(
+            entry.worktree.path,
+            root.join(".rushdino/worktrees")
+                .join(format!("delegation-{id}"))
+        );
+        assert_eq!(entry.worktree.branch, format!("delegation/{id}"));
+        assert_eq!(
+            git(&entry.worktree.path, &["branch", "--show-current"]).trim(),
+            entry.worktree.branch
+        );
+        let lease_path = root.join(".git/rushdino-delegations/leases").join(name);
+        assert_eq!(
+            std::fs::read_to_string(&lease_path).unwrap(),
+            entry.worktree.assignment_id
+        );
+    }
+
+    let mut owners: Vec<_> = entries.iter().map(|e| e.worktree.owner.as_str()).collect();
+    owners.sort();
+    assert_eq!(owners, ["scout", "scribe"]);
+
+    write_artifact(
+        "parallel_delegations_worktrees.json",
+        &json!({"entries": entries, "results": results}),
+    );
+    h.stop().await;
 }
 
 #[tokio::test]

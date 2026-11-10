@@ -1,6 +1,7 @@
 use super::{client, print_json};
 use clap::Subcommand;
 use rushdino_common::Result;
+use serde_json::Value;
 
 #[derive(clap::Args, Debug)]
 pub struct WorktreeArgs {
@@ -29,6 +30,15 @@ enum WorktreeAction {
         #[arg(long)]
         json: bool,
     },
+    /// Remove merged, clean, inactive delegation worktrees; their branches stay
+    Gc {
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        folder: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub async fn run(args: WorktreeArgs) -> Result<()> {
@@ -47,28 +57,15 @@ pub async fn run(args: WorktreeArgs) -> Result<()> {
             if json {
                 return print_json(&data);
             }
-            let items = data["items"].as_array().into_iter().flatten();
-            if data["items"].as_array().is_some_and(Vec::is_empty) {
+            let items: Vec<rushdino_agent::delegation_worktrees::DelegationWorktreeStatus> =
+                serde_json::from_value(data["items"].clone()).unwrap_or_default();
+            if items.is_empty() {
                 println!("No delegation worktrees.");
             }
-            for item in items {
+            for item in &items {
                 println!(
-                    "{}  {}  {}  {}  {}",
-                    item["worktree"]["assignment_id"].as_str().unwrap_or("-"),
-                    if item["active"].as_bool() == Some(true) {
-                        "active"
-                    } else {
-                        "inactive"
-                    },
-                    if item["ready"].as_bool() != Some(true) {
-                        "incomplete"
-                    } else if item["dirty"].as_bool() == Some(true) {
-                        "changed"
-                    } else {
-                        "unchanged"
-                    },
-                    item["worktree"]["branch"].as_str().unwrap_or("-"),
-                    item["worktree"]["path"].as_str().unwrap_or("-")
+                    "{}",
+                    rushdino_agent::delegation_worktrees::format_list_line(item)
                 );
             }
         }
@@ -87,6 +84,33 @@ pub async fn run(args: WorktreeArgs) -> Result<()> {
                 return print_json(&data);
             }
             println!("Removed worktree for assignment {assignment}; branch kept.");
+        }
+        WorktreeAction::Gc {
+            project,
+            folder,
+            json,
+        } => {
+            let data = client
+                .post(
+                    &format!("/api/projects/{project}/folders/{folder}/delegation-worktrees/gc"),
+                    Value::Null,
+                )
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            let removed = data["removed"].as_array().into_iter().flatten();
+            if data["removed"].as_array().is_some_and(Vec::is_empty) {
+                println!("No delegation worktrees to remove.");
+            }
+            for item in removed {
+                println!(
+                    "Removed worktree for assignment {} ({}) at {}; branch kept.",
+                    item["assignment_id"].as_str().unwrap_or("-"),
+                    item["branch"].as_str().unwrap_or("-"),
+                    item["path"].as_str().unwrap_or("-")
+                );
+            }
         }
     }
     Ok(())
