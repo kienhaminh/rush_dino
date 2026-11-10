@@ -28,21 +28,31 @@ echo "COMPILE rc=$CRC secs=$COMPILE_SECS"
 
 # Discover test executables from the compile log / target
 python3 - <<PY
-import json, os, re, subprocess, time
+import json, os, re, shutil, subprocess, time
 from pathlib import Path
 outdir=Path("$OUTDIR")
 label="$LABEL"
 skip="$SKIP_TEST"
+pkgs={
+  m["id"]: m
+  for m in json.loads(
+    subprocess.check_output(["cargo","metadata","--no-deps","--format-version","1"], text=True)
+  )["packages"]
+}
 # Prefer cargo json message for executables
 p=subprocess.run(
   ["cargo","test","--workspace","--no-run","--message-format=json"],
   capture_output=True, text=True
 )
 bins=[]
+out_dirs={}
 seen=set()
 for line in p.stdout.splitlines():
   try: o=json.loads(line)
   except Exception: continue
+  if o.get("reason")=="build-script-executed" and o.get("package_id") and o.get("out_dir"):
+    out_dirs[o["package_id"]]=o["out_dir"]
+    continue
   if o.get("reason")!="compiler-artifact": continue
   if not o.get("profile",{}).get("test"): continue
   exe=o.get("executable")
@@ -60,6 +70,46 @@ Path("$BINLIST").write_text("\n".join(b["exe"] for b in bins)+"\n")
 Path(outdir/f"{label}-bins.json").write_text(json.dumps(bins, indent=2))
 print(f"BINS={len(bins)}")
 
+def cargo_test_env(pkg_id):
+  if not pkg_id or pkg_id not in pkgs:
+    raise RuntimeError(f"compiler-artifact package_id {pkg_id!r} not found in cargo metadata packages")
+  pkg=pkgs[pkg_id]
+  if not pkg.get("manifest_path"):
+    raise RuntimeError(f"package {pkg_id!r} is missing manifest_path in cargo metadata")
+  manifest=Path(pkg["manifest_path"]).resolve()
+  ver=pkg.get("version","")
+  vmain,_,vpre=ver.partition("+")[0].partition("-")
+  vp=(vmain.split(".")+["0","0","0"])[:3]
+  base_env={
+    k: v
+    for k, v in os.environ.items()
+    if k not in ("CARGO_MANIFEST_DIR", "CARGO_MANIFEST_PATH", "OUT_DIR")
+    and not k.startswith("CARGO_PKG_")
+  }
+  env={
+    **base_env,
+    "CARGO": os.environ.get("CARGO") or shutil.which("cargo") or "cargo",
+    "CARGO_MANIFEST_DIR": str(manifest.parent),
+    "CARGO_MANIFEST_PATH": str(manifest),
+    "CARGO_PKG_NAME": pkg.get("name",""),
+    "CARGO_PKG_VERSION": ver,
+    "CARGO_PKG_VERSION_MAJOR": vp[0],
+    "CARGO_PKG_VERSION_MINOR": vp[1],
+    "CARGO_PKG_VERSION_PATCH": vp[2],
+    "CARGO_PKG_VERSION_PRE": vpre,
+    "CARGO_PKG_AUTHORS": ":".join(pkg.get("authors") or []),
+    "CARGO_PKG_DESCRIPTION": pkg.get("description") or "",
+    "CARGO_PKG_HOMEPAGE": pkg.get("homepage") or "",
+    "CARGO_PKG_REPOSITORY": pkg.get("repository") or "",
+    "CARGO_PKG_LICENSE": pkg.get("license") or "",
+    "CARGO_PKG_LICENSE_FILE": pkg.get("license_file") or "",
+    "CARGO_PKG_README": pkg.get("readme") or "",
+    "CARGO_PKG_RUST_VERSION": pkg.get("rust_version") or "",
+  }
+  if pkg_id in out_dirs:
+    env["OUT_DIR"]=out_dirs[pkg_id]
+  return env, manifest.parent
+
 # --- run each binary ---
 runs=[]
 total_start=time.time()
@@ -70,8 +120,10 @@ for b in bins:
   pkg_short=re.search(r"rushdino-[a-z0-9-]+", b.get("package_id",""))
   pkg_bit=(pkg_short.group(0) if pkg_short else "pkg")
   log=outdir/f"{label}-bin-{pkg_bit}-{safe}-{Path(exe).name}.log"
+  run_env,run_cwd=cargo_test_env(b.get("package_id",""))
   t0=time.time()
-  r=subprocess.run([exe,"--skip",skip], stdout=open(log,"w"), stderr=subprocess.STDOUT)
+  with open(log,"w") as log_f:
+    r=subprocess.run([exe,"--skip",skip], env=run_env, cwd=run_cwd, stdout=log_f, stderr=subprocess.STDOUT)
   dt=time.time()-t0
   text=log.read_text(errors="replace")
   # parse last test result line
