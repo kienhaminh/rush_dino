@@ -281,7 +281,7 @@ impl Tool for ShellExecTool {
                         .await?;
                     }
                     let result = self.broker.execute_prepared_shell(request, launch).await;
-                    if let Some(pool) = &pool {
+                    if let (Ok(_), Some(pool)) = (&result, &pool) {
                         let _ = crate::shell_inflight::note_done(pool, &shell_id).await;
                     }
                     result

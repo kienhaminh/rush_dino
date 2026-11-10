@@ -587,17 +587,44 @@ impl ApprovalCheckpointStore {
         let mut abandoned = Vec::new();
         for row in rows {
             let id: String = row.get("id");
-            let claims: Vec<String> = sqlx::query_scalar("SELECT checkpoint_json FROM approval_requests WHERE run_id=? AND state='claimed' ORDER BY request_id")
+            let claims = sqlx::query("SELECT request_id, checkpoint_json, call_path FROM approval_requests WHERE run_id=? AND state='claimed' ORDER BY request_id")
                 .bind(&id).fetch_all(&*self.pool).await?;
             if claims.len() != 1 {
                 continue;
             }
-            let claim: Value = serde_json::from_str(&claims[0]).map_err(json_error)?;
-            let saved: Value =
+            let claim_id: String = claims[0].get("request_id");
+            let call_path: String = claims[0].get("call_path");
+            let claim: Value =
+                serde_json::from_str(claims[0].get("checkpoint_json")).map_err(json_error)?;
+            let mut saved: Value =
                 serde_json::from_str(row.get("checkpoint_json")).map_err(json_error)?;
             let mut merged = serde_json::json!({});
             merge_chains(&mut merged, &claim);
-            if merged == saved && !has_inflight_frame(&saved) {
+            if merged == saved && !has_other_inflight_frame(&saved, &claim_id) {
+                if settle_claimed_frame(&mut saved, &call_path, &claim_id) {
+                    let json = serde_json::to_string(&saved).map_err(json_error)?;
+                    let now = chrono::Utc::now().to_rfc3339();
+                    sqlx::query("UPDATE turn_checkpoints SET checkpoint_json=?, updated_at=? WHERE run_id=?")
+                        .bind(&json)
+                        .bind(&now)
+                        .bind(&id)
+                        .execute(&*self.pool)
+                        .await?;
+                    sqlx::query(
+                        "UPDATE approval_requests SET checkpoint_json=? WHERE request_id=?",
+                    )
+                    .bind(&json)
+                    .bind(&claim_id)
+                    .execute(&*self.pool)
+                    .await?;
+                    sqlx::query(
+                        "UPDATE approval_checkpoints SET checkpoint_json=? WHERE request_id=?",
+                    )
+                    .bind(&json)
+                    .bind(&claim_id)
+                    .execute(&*self.pool)
+                    .await?;
+                }
                 abandoned.push(id);
             }
         }
@@ -698,33 +725,176 @@ impl ApprovalCheckpointStore {
         }
         sqlx::query("UPDATE approval_checkpoints SET state='claimed' WHERE request_id=? AND state='answered'")
             .bind(request_id).execute(&mut *tx).await?;
-        let row = sqlx::query("SELECT run_id, request_json, checkpoint_json, answer_json FROM approval_requests WHERE request_id=?").bind(request_id).fetch_one(&mut *tx).await?;
+        let row = sqlx::query("SELECT run_id, request_json, checkpoint_json, answer_json, call_path FROM approval_requests WHERE request_id=?").bind(request_id).fetch_one(&mut *tx).await?;
+        let call_path: String = row.get("call_path");
         let checkpoint: Value =
             serde_json::from_str(row.get("checkpoint_json")).map_err(json_error)?;
-        let claimed = ClaimedApproval {
+        let mut claimed = ClaimedApproval {
             run_id: row.get("run_id"),
             request: read_request(row.get("request_json"), Some(&checkpoint))?,
             checkpoint,
             answer: serde_json::from_str(row.get("answer_json")).map_err(json_error)?,
         };
+        if claimed.answer.status == crate::system_broker::InputRequestStatus::Submitted
+            && claimed
+                .answer
+                .values
+                .as_ref()
+                .and_then(|values| values["decision"].as_str())
+                == Some("allow")
+        {
+            if let Some(approval) = claimed
+                .request
+                .payload
+                .approval
+                .as_ref()
+                .filter(|approval| !approval.command.is_empty())
+            {
+                let now = chrono::Utc::now().to_rfc3339();
+                sqlx::query("INSERT INTO shell_inflight (id, run_id, conversation_id, command, cwd, state, created_at) VALUES (?, ?, ?, ?, ?, 'running', ?) ON CONFLICT(id) DO NOTHING")
+                    .bind(request_id)
+                    .bind(&claimed.run_id)
+                    .bind(&claimed.request.conversation_id)
+                    .bind(&approval.command)
+                    .bind(&approval.cwd)
+                    .bind(&now)
+                    .execute(&mut *tx)
+                    .await?;
+                let existing: Option<String> = sqlx::query_scalar(
+                    "SELECT checkpoint_json FROM turn_checkpoints WHERE run_id=?",
+                )
+                .bind(&claimed.run_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                let mut merged = existing
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str(raw).ok())
+                    .unwrap_or_else(|| serde_json::json!({}));
+                merge_chains(&mut merged, &claimed.checkpoint);
+                let path: Vec<String> = call_path
+                    .split('/')
+                    .filter(|key| !key.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                let frame = frame_mut(&mut merged, &path);
+                if let Some(object) = frame.as_object_mut() {
+                    object.remove("resume_request");
+                    object.insert(
+                        "active_shell".to_owned(),
+                        serde_json::json!({"id": request_id}),
+                    );
+                }
+                bump(frame);
+                if !path.is_empty() {
+                    bump(&mut merged);
+                }
+                let json = serde_json::to_string(&merged).map_err(json_error)?;
+                sqlx::query("INSERT INTO turn_checkpoints (run_id, checkpoint_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET checkpoint_json=excluded.checkpoint_json, updated_at=excluded.updated_at")
+                    .bind(&claimed.run_id)
+                    .bind(&json)
+                    .bind(&now)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("UPDATE approval_requests SET checkpoint_json=? WHERE request_id=?")
+                    .bind(&json)
+                    .bind(request_id)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("UPDATE approval_checkpoints SET checkpoint_json=? WHERE request_id=?")
+                    .bind(&json)
+                    .bind(request_id)
+                    .execute(&mut *tx)
+                    .await?;
+                claimed.checkpoint = merged;
+            }
+        }
         tx.commit().await?;
+        if claimed.answer.status == crate::system_broker::InputRequestStatus::Submitted
+            && claimed
+                .answer
+                .values
+                .as_ref()
+                .and_then(|values| values["decision"].as_str())
+                == Some("allow")
+            && claimed
+                .request
+                .payload
+                .approval
+                .as_ref()
+                .is_some_and(|approval| !approval.command.is_empty())
+        {
+            if let Some(mut frame) = current() {
+                if let Some(object) = frame.as_object_mut() {
+                    object.remove("resume_request");
+                    object.insert(
+                        "active_shell".to_owned(),
+                        serde_json::json!({"id": request_id}),
+                    );
+                }
+                update(frame);
+            }
+        }
         Ok(Some(claimed))
     }
 }
 
-fn has_inflight_frame(frame: &Value) -> bool {
-    if frame.get("active_shell").is_some() || frame.get("external_process").is_some() {
+fn has_other_inflight_frame(frame: &Value, claim_id: &str) -> bool {
+    if frame
+        .get("active_shell")
+        .is_some_and(|shell| shell["id"].as_str() != Some(claim_id))
+        || frame.get("external_process").is_some()
+    {
         return true;
     }
     let react = &frame["react"];
     react["children"].as_object().is_some_and(|children| {
         children.iter().any(|(key, child)| {
-            has_inflight_frame(child)
+            has_other_inflight_frame(child, claim_id)
                 || (child.get("metadata").is_some()
                     && react["started"].get(key).is_some()
                     && react["completed"].get(key).is_none())
         })
     })
+}
+
+fn settle_claimed_frame(root: &mut Value, call_path: &str, claim_id: &str) -> bool {
+    let path: Vec<String> = call_path
+        .split('/')
+        .filter(|key| !key.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let frame = frame_mut(root, &path);
+    if frame["active_shell"]["id"].as_str() != Some(claim_id) {
+        return false;
+    }
+    let key = frame["active_call"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| {
+            let completed = &frame["react"]["completed"];
+            frame["react"]["started"]
+                .as_object()?
+                .keys()
+                .find(|key| completed.get(*key).is_none())
+                .cloned()
+        });
+    if let Some(object) = frame.as_object_mut() {
+        object.remove("active_shell");
+        object.remove("resume_request");
+    }
+    if let Some(key) = key {
+        let react = object_entry(frame, "react");
+        let completed = object_entry(react, "completed");
+        completed.as_object_mut().expect("completed").insert(
+            key,
+            serde_json::json!([UNKNOWN_EFFECT, true, 0, null, "unknown"]),
+        );
+    }
+    bump(frame);
+    if !path.is_empty() {
+        bump(root);
+    }
+    true
 }
 
 /// Puts each open approval on the frame that asked, so one sibling's answer does not release another.

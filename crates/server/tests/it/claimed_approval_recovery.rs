@@ -1,16 +1,23 @@
 //! Recovery of a claimed approval across an actual server restart.
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
+use reqwest::Method;
 use rushdino_agent::{
-    approval_checkpoint::ApprovalCheckpointStore, system_broker::InputRequestResult, InputRequest,
+    approval_checkpoint::{ApprovalCheckpointStore, UNKNOWN_EFFECT},
+    system_broker::InputRequestResult,
+    InputRequest,
 };
 use rushdino_common::{
     config::{AuthMethod, ChatModelChoice, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
-use crate::support;
+use crate::support::{
+    self,
+    server::{open_db, start_server_without_shell_fence, wait_until},
+    tool_llm::serve_llm,
+};
 
 #[tokio::test]
 async fn restart_after_claimed_approval_settles_run() {
@@ -97,5 +104,296 @@ async fn restart_after_claimed_approval_settles_run() {
         again["snapshot"]["state"], run["snapshot"]["state"],
         "restarting again must not change settlement"
     );
+    server.kill().await;
+}
+
+fn configure_recorded_home(home: &Path, llm_base: &str, secret: &str) -> u16 {
+    rushdino_common::init::ensure_rushdino_dir_at(home).unwrap();
+    let port = support::free_port();
+    let mut config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
+    config.profiles = vec![ProviderProfile {
+        id: "recorded".into(),
+        name: "recorded".into(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{llm_base}/v1")),
+    }];
+    config.agent.acknowledge_tool_work = false;
+    config.chat_model_choice = Some(ChatModelChoice {
+        profile_id: "recorded".into(),
+        model: "gpt-6.1-terra".into(),
+    });
+    config.knowledge_graph.enabled = false;
+    config.host = "127.0.0.1".into();
+    config.port = port;
+    config.save_to_path(&home.join("config.toml")).unwrap();
+    let mut credentials = CredentialsConfig {
+        api_secret: Some(secret.into()),
+        ..Default::default()
+    };
+    credentials.profiles.insert(
+        "recorded".into(),
+        ProfileSecrets {
+            api_key: Some("test-key".into()),
+            ..Default::default()
+        },
+    );
+    credentials
+        .save_to_path(&home.join("credentials.toml"))
+        .unwrap();
+    port
+}
+
+#[tokio::test]
+async fn crash_between_claim_and_durable_launch_is_unknown_not_lost() {
+    let home = tempfile::tempdir().unwrap();
+    let (llm, llm_server) = serve_llm().await;
+    let secret = "claim-crash-window-secret";
+    let port = configure_recorded_home(home.path(), &llm_server.base, secret);
+    let effect = home.path().join("claimed-crash-effect.txt");
+    let mut server = start_server_without_shell_fence(home.path(), port, secret, &[]).await;
+    let message = json!({
+        "calls": [{
+            "tool": "bash",
+            "args": {"command": format!("echo never-after-claim >> {}", effect.display())}
+        }]
+    })
+    .to_string();
+    let (status, run) = server
+        .api
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(json!({
+                "conversationId": "desktop",
+                "message": message,
+                "profileId": "recorded",
+                "model": "gpt-6.1-sol"
+            })),
+        )
+        .await;
+    assert!(status.is_success(), "{run}");
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let approval: Value = wait_until("pending shell approval", || async {
+        server.api.get("/api/input-requests").await["items"]
+            .as_array()?
+            .first()
+            .cloned()
+    })
+    .await;
+    let request_id = approval["requestId"].as_str().unwrap().to_owned();
+    assert_eq!(approval["runId"], run_id);
+
+    let barrier = llm.pause_request_containing("[tool_error:bash]");
+    let pool = open_db(home.path()).await;
+    sqlx::query(
+        "CREATE TRIGGER hold_before_durable_launch BEFORE INSERT ON durable_shells BEGIN SELECT RAISE(ABORT, 'crash before durable shell launch'); END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, answer) = server
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/input-requests/{request_id}"),
+            Some(json!({"status": "submitted", "values": {"decision": "allow"}})),
+        )
+        .await;
+    assert!(status.is_success(), "{answer}");
+    barrier.wait_for_request().await;
+
+    let claim_state: String =
+        sqlx::query_scalar("SELECT state FROM approval_requests WHERE request_id=?")
+            .bind(&request_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(claim_state, "claimed");
+    let durable_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM durable_shells")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(durable_count, 0);
+    assert!(!effect.exists(), "shell must not run before durable launch");
+
+    sqlx::query("DROP TRIGGER hold_before_durable_launch")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    server.crash().await;
+
+    let server = start_server_without_shell_fence(home.path(), port, secret, &[]).await;
+    let settled = wait_until("claimed run settlement", || async {
+        let run = server.api.get(&format!("/api/runs/{run_id}")).await;
+        matches!(
+            run["snapshot"]["state"].as_str(),
+            Some("completed" | "failed" | "aborted")
+        )
+        .then_some(run)
+    })
+    .await;
+    assert_eq!(settled["snapshot"]["state"], "failed", "{settled}");
+    assert!(
+        settled["snapshot"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("outcome is unknown"),
+        "settled run must explain unknown outcome: {settled}"
+    );
+    let pending = server.api.get("/api/input-requests").await;
+    assert!(
+        pending["items"].as_array().unwrap().is_empty(),
+        "no second approval card may be published: {pending}"
+    );
+    assert!(
+        !effect.exists(),
+        "claimed shell without durable launch must not run across restart"
+    );
+
+    let pool = Arc::new(open_db(home.path()).await);
+    let inflight_state: String =
+        sqlx::query_scalar("SELECT state FROM shell_inflight WHERE id=? AND run_id=?")
+            .bind(&request_id)
+            .bind(&run_id)
+            .fetch_one(&*pool)
+            .await
+            .unwrap();
+    assert_eq!(inflight_state, "unknown");
+    let request_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM approval_requests WHERE run_id=?")
+            .bind(&run_id)
+            .fetch_one(&*pool)
+            .await
+            .unwrap();
+    assert_eq!(request_count, 1);
+    let durable_after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM durable_shells")
+        .fetch_one(&*pool)
+        .await
+        .unwrap();
+    assert_eq!(durable_after, 0);
+    let chain = ApprovalCheckpointStore::new(pool.clone())
+        .chain_for_run(&run_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(chain["react"]["completed"]["0"][0], UNKNOWN_EFFECT);
+    assert_eq!(chain["react"]["completed"]["0"][4], "unknown");
+    pool.close().await;
+    server.kill().await;
+}
+
+#[tokio::test]
+async fn repeated_restarts_keep_one_approval_root() {
+    let home = tempfile::tempdir().unwrap();
+    let (_llm, llm_server) = serve_llm().await;
+    let secret = "repeated-restarts-secret";
+    let port = configure_recorded_home(home.path(), &llm_server.base, secret);
+    let effect = home.path().join("repeated-restarts-effect.txt");
+    let mut server = start_server_without_shell_fence(home.path(), port, secret, &[]).await;
+    let message = json!({
+        "calls": [{
+            "tool": "bash",
+            "args": {"command": format!("echo approved-after-three-restarts >> {}", effect.display())}
+        }]
+    })
+    .to_string();
+    let (status, run) = server
+        .api
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(json!({
+                "conversationId": "desktop",
+                "message": message,
+                "profileId": "recorded",
+                "model": "gpt-6.1-sol"
+            })),
+        )
+        .await;
+    assert!(status.is_success(), "{run}");
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let initial: Value = wait_until("initial pending approval", || async {
+        server.api.get("/api/input-requests").await["items"]
+            .as_array()?
+            .first()
+            .cloned()
+    })
+    .await;
+    let request_id = initial["requestId"].as_str().unwrap().to_owned();
+    assert_eq!(initial["runId"], run_id);
+
+    for restart in 1..=3 {
+        server.crash().await;
+        server = start_server_without_shell_fence(home.path(), port, secret, &[]).await;
+        let items = wait_until(
+            &format!("pending approval after restart {restart}"),
+            || async {
+                let state = server.api.get(&format!("/api/runs/{run_id}")).await;
+                assert_ne!(
+                    state["snapshot"]["state"], "failed",
+                    "recovery failed on restart {restart}: {state}"
+                );
+                let items = server.api.get("/api/input-requests").await["items"]
+                    .as_array()?
+                    .clone();
+                (!items.is_empty()).then_some(items)
+            },
+        )
+        .await;
+        assert_eq!(
+            items.len(),
+            1,
+            "restart {restart} must keep one card: {items:?}"
+        );
+        assert_eq!(items[0]["requestId"], request_id);
+        assert_eq!(items[0]["runId"], run_id);
+    }
+
+    let pool = open_db(home.path()).await;
+    let request_roots: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT request_id, run_id, state FROM approval_requests ORDER BY request_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        request_roots,
+        vec![(request_id.clone(), run_id.clone(), "pending".into())]
+    );
+    let run_roots: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM runtime_runs WHERE kind='assistant'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(run_roots, vec![run_id.clone()]);
+    pool.close().await;
+    assert!(!effect.exists());
+
+    let (status, answer) = server
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/input-requests/{request_id}"),
+            Some(json!({"status": "submitted", "values": {"decision": "allow"}})),
+        )
+        .await;
+    assert!(status.is_success(), "{answer}");
+    let done = wait_until("run completion after third restart", || async {
+        let run = server.api.get(&format!("/api/runs/{run_id}")).await;
+        (run["snapshot"]["state"] == "completed").then_some(run)
+    })
+    .await;
+    assert_eq!(done["snapshot"]["id"], run_id);
+    assert_eq!(
+        std::fs::read_to_string(&effect).unwrap(),
+        "approved-after-three-restarts\n"
+    );
+    assert!(server.api.get("/api/input-requests").await["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
     server.kill().await;
 }

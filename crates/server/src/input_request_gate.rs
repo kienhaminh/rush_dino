@@ -233,6 +233,11 @@ impl InputRequestGate {
         };
 
         drop(durable_guard);
+        let has_shell_approval = request
+            .payload
+            .approval
+            .as_ref()
+            .is_some_and(|approval| !approval.command.is_empty());
 
         if let Some(sender) = self.sessions.lock().await.get(session_id).cloned() {
             if sender.send(request).await.is_err() {
@@ -254,9 +259,30 @@ impl InputRequestGate {
                 })?,
             None => response_rx.await,
         };
-        response.map_err(|_| {
+        let response = response.map_err(|_| {
             AppError::Agent("input request failed: response channel dropped".to_owned())
-        })
+        })?;
+        if self.durable.is_some()
+            && has_shell_approval
+            && response.status == InputRequestStatus::Submitted
+            && response
+                .values
+                .as_ref()
+                .and_then(|values| values["decision"].as_str())
+                == Some("allow")
+        {
+            if let Some(mut frame) = approval_checkpoint::current() {
+                if let Some(object) = frame.as_object_mut() {
+                    object.remove("resume_request");
+                    object.insert(
+                        "active_shell".to_owned(),
+                        serde_json::json!({"id": request_id}),
+                    );
+                }
+                approval_checkpoint::update(frame);
+            }
+        }
+        Ok(response)
     }
 
     pub async fn has_pending(&self, request_id: &str) -> bool {

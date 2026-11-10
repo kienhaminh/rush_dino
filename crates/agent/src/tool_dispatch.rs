@@ -128,7 +128,9 @@ pub(crate) async fn dispatch_tool_calls(
                 let _ = crate::approval_checkpoint::flush().await;
                 return (call, unknown, true, 0, Some("unknown".to_owned()), None, None);
             }
-            if crate::approval_checkpoint::current().is_some() {
+            if crate::approval_checkpoint::current()
+                .is_some_and(|frame| frame["react"]["started"].get(&key).is_none())
+            {
                 crate::approval_checkpoint::note_started(&key);
                 if !crate::approval_checkpoint::is_reread(&call.name) {
                     let _ = crate::approval_checkpoint::flush().await;
@@ -353,7 +355,9 @@ pub(crate) async fn dispatch_tool_calls(
                 None
             };
             let kind = outcome.4.map(|failure| failure.kind.to_owned());
-            if crate::approval_checkpoint::current().is_some() {
+            if crate::approval_checkpoint::current()
+                .is_some_and(|frame| frame.get("active_shell").is_none())
+            {
                 crate::approval_checkpoint::note_completed(
                     &key,
                     serde_json::json!([outcome.1, outcome.2, outcome.3, outcome.5, kind]),
