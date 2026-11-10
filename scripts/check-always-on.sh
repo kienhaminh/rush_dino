@@ -30,6 +30,8 @@ case "$1" in
     check the_same_write_scope_is_serialized_and_another_scope_is_not rushdino-agent --lib tools::delegate_to_agent::tests::the_same_write_scope_is_serialized_and_another_scope_is_not
     ;;
   h3)
+    # The H3 tests run the `rushdino` CLI, which `cargo test -p rushdino-server` does not build.
+    cargo build -q -p rushdino-cli --bin rushdino
     check child_runs_reach_terminal_state_after_parent_abort_or_restart rushdino-server '--test=it' delegate_child_run_lifecycle::child_runs_reach_terminal_state_after_parent_abort_or_restart
     check delegate_processes_stop_when_delegation_ends rushdino-server '--test=it' delegate_child_run_lifecycle::delegate_processes_stop_when_delegation_ends
     ;;
