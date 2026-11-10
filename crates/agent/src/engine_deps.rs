@@ -323,6 +323,7 @@ pub fn build_engine_deps(
             home_dir: home_dir.clone(),
             safety: safety.clone(),
             epochs: epochs.clone(),
+            background_processes: background_processes.clone(),
             session_hook: Some(session_hook.clone()),
         });
         registry.set_disabled(capabilities.disabled_tools);

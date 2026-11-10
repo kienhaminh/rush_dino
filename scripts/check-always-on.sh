@@ -29,6 +29,10 @@ case "$1" in
     check temp_lock_released_after_shell_failure rushdino-agent --lib tools::delegate_to_agent::tests::temp_lock_released_after_shell_failure
     check the_same_write_scope_is_serialized_and_another_scope_is_not rushdino-agent --lib tools::delegate_to_agent::tests::the_same_write_scope_is_serialized_and_another_scope_is_not
     ;;
+  h3)
+    check child_runs_reach_terminal_state_after_parent_abort_or_restart rushdino-server '--test=it' delegate_child_run_lifecycle::child_runs_reach_terminal_state_after_parent_abort_or_restart
+    check delegate_processes_stop_when_delegation_ends rushdino-server '--test=it' delegate_child_run_lifecycle::delegate_processes_stop_when_delegation_ends
+    ;;
   h6)
     check parallel_delegations_get_separate_worktrees_and_branches rushdino-server '--test=it' delegation_worktrees::parallel_delegations_get_separate_worktrees_and_branches
     check worktree_list_shows_owner_branch_and_state rushdino-server '--test=it' delegation_worktrees::worktree_list_shows_owner_branch_and_state
