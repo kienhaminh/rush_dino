@@ -509,12 +509,49 @@ async fn child_runs_reach_terminal_state_after_parent_abort_or_restart() {
     );
 
     let restart_child_state = query_run_state(recorded.home_path(), &restart_child_id).await;
-    server.kill().await;
-
     assert_eq!(
         restart_child_state, "running",
         "resumable delegate child {restart_child_id} must stay running after hard crash, got {restart_child_state}"
     );
+
+    let approval_path = format!("/api/input-requests/{approval_id}");
+    let decision = json!({
+        "status": "submitted",
+        "values": {"decision": "allow"},
+        "displayedCommand": restored["payload"]["approval"]["command"]
+    });
+    let (first_submit, second_submit) = tokio::join!(
+        server
+            .api
+            .call(Method::POST, &approval_path, Some(decision.clone())),
+        server
+            .api
+            .call(Method::POST, &approval_path, Some(decision))
+    );
+    assert_ne!(
+        first_submit.0.is_success(),
+        second_submit.0.is_success(),
+        "restored approval must be accepted once"
+    );
+
+    wait_until("resumed parent run completion after approval", || async {
+        let run = server
+            .api
+            .get(&format!("/api/runs/{restart_parent_id}"))
+            .await;
+        (run["snapshot"]["state"] == "completed").then_some(run)
+    })
+    .await;
+    let completed_child_state = query_run_state(recorded.home_path(), &restart_child_id).await;
+    assert_eq!(
+        completed_child_state, "completed",
+        "resumed delegate child {restart_child_id} should complete after approval, got {completed_child_state}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&effect).expect("read effects.txt after approval"),
+        "crash-approval\n"
+    );
+    server.kill().await;
 }
 
 #[tokio::test]
@@ -608,6 +645,7 @@ async fn delegate_processes_stop_when_delegation_ends() {
     tokio::time::timeout(Duration::from_secs(30), paused_err.wait_for_matching(2))
         .await
         .expect("error fixture follow-up reached the provider");
+    *err.llm.rate_limit_system_with.lock().unwrap() = Some(err_prompt.to_owned());
     err.llm
         .fail_next_reply
         .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -627,6 +665,11 @@ async fn delegate_processes_stop_when_delegation_ends() {
             err.dump(&err_server.api, &err_parent).await
         );
     }
+    let (err_child, err_child_state) = query_delegate_child_run(err.home_path(), &err_parent).await;
+    assert_eq!(
+        err_child_state, "failed",
+        "error child {err_child} should be failed, got {err_child_state}"
+    );
     wait_until_os_dead(err_pid, &err_proc_id).await;
     stop_process(&err_server.api, &err_proc_id).await;
     err_cards.abort();
@@ -635,9 +678,11 @@ async fn delegate_processes_stop_when_delegation_ends() {
 
     // --- Cancel: abort the parent after the delegate-opened process is running ---
     let cancel = RecordedServer::start("process-cancel-secret", false).await;
-    cancel.write_scout("You are Scout process cancel fixture.");
+    let cancel_prompt = "You are Scout process cancel fixture.";
+    cancel.write_scout(cancel_prompt);
     let cancel_server = cancel.boot().await;
     let cancel_cards = allow_every_card(cancel_server.api.clone());
+    let paused_cancel = cancel.llm.pause_every_request_containing(cancel_prompt);
     let cancel_task = cli_task(&cancel, "delegate-cancel-sleep");
     let cancel_parent = cancel
         .post_run(
@@ -650,6 +695,10 @@ async fn delegate_processes_stop_when_delegation_ends() {
             }),
         )
         .await;
+    tokio::time::timeout(Duration::from_secs(30), paused_cancel.wait_for_matching(1))
+        .await
+        .expect("cancel fixture child reached the provider");
+    paused_cancel.release();
     let cancel_proc = wait_for_named_process(
         &cancel,
         &cancel_server.api,
@@ -664,6 +713,9 @@ async fn delegate_processes_stop_when_delegation_ends() {
         .as_str()
         .expect("cancel process id")
         .to_string();
+    tokio::time::timeout(Duration::from_secs(30), paused_cancel.wait_for_matching(2))
+        .await
+        .expect("cancel fixture follow-up reached the provider");
     let (cancel_child, cancel_child_initial) =
         query_delegate_child_run(cancel.home_path(), &cancel_parent).await;
     assert_eq!(cancel_child_initial, "running");
@@ -671,6 +723,9 @@ async fn delegate_processes_stop_when_delegation_ends() {
         .api
         .post(&format!("/api/runs/{cancel_parent}/abort"), json!({}))
         .await;
+    paused_cancel.release();
+    paused_cancel.release_all();
+    let _ = cancel.llm.pause_request_containing("__no_further_hold__");
     let cancel_wait = cancel_server
         .api
         .get(&format!(
@@ -689,6 +744,7 @@ async fn delegate_processes_stop_when_delegation_ends() {
     wait_until_os_dead(cancel_pid, &cancel_proc_id).await;
     stop_process(&cancel_server.api, &cancel_proc_id).await;
     cancel_cards.abort();
+    paused_cancel.release_all();
     cancel_server.kill().await;
 
     // --- Project specialist: child process stops; parent-owned process stays alive ---
@@ -709,28 +765,29 @@ async fn delegate_processes_stop_when_delegation_ends() {
         "{} process start --name parent-owned-sleep -- sleep 300",
         shell_quote(&project.cli.to_string_lossy())
     );
-    let parent_owned_run = project
+    let child_task = cli_task(&project, "project-child-sleep");
+    let project_message = json!({
+        "steps": [
+            [{"tool": "bash", "args": {"command": parent_cmd}}],
+            [{"tool": "delegate", "args": {"agent_name": "scout", "task": child_task.to_string()}}],
+        ]
+    });
+    let project_parent = project
         .post_run(
             &project_server.api,
             json!({
                 "conversationId": "desktop",
-                "message": json!({"tool":"bash","args":{"command":parent_cmd}}).to_string(),
+                "projectId": project_id,
+                "message": project_message.to_string(),
                 "profileId": "recorded",
                 "model": "gpt-6.1-terra",
             }),
         )
         .await;
-    let parent_wait = project_server
-        .api
-        .get(&format!(
-            "/api/runs/{parent_owned_run}/wait?timeoutMs=30000&requireTerminal=true"
-        ))
-        .await;
-    assert_eq!(parent_wait["state"], "completed", "{parent_wait}");
     let parent_proc = wait_for_named_process(
         &project,
         &project_server.api,
-        &parent_owned_run,
+        &project_parent,
         "parent-owned-sleep",
         true,
     )
@@ -741,24 +798,15 @@ async fn delegate_processes_stop_when_delegation_ends() {
         .as_str()
         .expect("parent process id")
         .to_string();
+    assert_eq!(
+        parent_proc["owner"]["run"].as_str(),
+        Some(project_parent.as_str()),
+        "parent-owned process must belong to the project-delegating parent run: {parent_proc}"
+    );
     assert!(
         os_process_is_alive(parent_pid),
-        "parent-owned process {parent_proc_id} must be running before the project delegation"
+        "parent-owned process {parent_proc_id} must be running before the project delegation ends"
     );
-
-    let child_task = cli_task(&project, "project-child-sleep");
-    let project_parent = project
-        .post_run(
-            &project_server.api,
-            json!({
-                "conversationId": "desktop",
-                "projectId": project_id,
-                "message": json!({"tool":"delegate","args":{"agent_name":"scout","task":child_task.to_string()}}).to_string(),
-                "profileId": "recorded",
-                "model": "gpt-6.1-terra",
-            }),
-        )
-        .await;
     let child_proc = wait_for_named_process(
         &project,
         &project_server.api,
