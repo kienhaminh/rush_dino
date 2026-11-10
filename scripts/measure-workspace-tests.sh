@@ -44,28 +44,38 @@ binlist=Path(os.environ["MEASURE_BINLIST"])
 summary_path=Path(os.environ["MEASURE_SUMMARY"])
 compile_secs=int(os.environ["MEASURE_COMPILE_SECS"])
 compile_rc=int(os.environ["MEASURE_COMPILE_RC"])
-pkgs={
-  m["id"]: m
-  for m in json.loads(
-    subprocess.check_output(["cargo","metadata","--no-deps","--format-version","1"], text=True)
-  )["packages"]
-}
+pkgs={}
+bins=[]
+out_dirs={}
 
-def write_summary(bins, runs, run_secs):
+def write_summary(bins, runs, run_secs, stage, error):
   summary={
     "label": label,
     "skip": skip,
+    "stage": stage,
+    "error": error,
     "compile_secs": compile_secs,
     "compile_rc": compile_rc,
     "bin_count": len(bins),
+    "run_count": len(runs),
     "sequential_run_secs": round(run_secs,3),
     "bins": sorted(runs, key=lambda x: -x["secs"]),
   }
   summary_path.write_text(json.dumps(summary, indent=2))
-  print(f"SUMMARY compile={summary['compile_secs']}s sequential_run={summary['sequential_run_secs']}s")
+  print(f"SUMMARY stage={stage} compile={summary['compile_secs']}s sequential_run={summary['sequential_run_secs']}s bin_count={len(bins)}")
+  if error:
+    print(f"ERROR {stage}: {error}")
   print("TOP_BINS:")
   for b in summary["bins"][:12]:
     print(f"  {b['secs']:8.2f}s  {b['target']}  pass={b['pass']} fail={b['fail']}")
+
+def fail(stage, error, bins=None, runs=None, run_secs=0):
+  bins=[] if bins is None else bins
+  runs=[] if runs is None else runs
+  binlist.write_text("\n".join(b.get("exe","") for b in bins)+"\n")
+  Path(outdir/f"{label}-bins.json").write_text(json.dumps(bins, indent=2))
+  write_summary(bins, runs, run_secs, stage, error)
+  sys.exit(1)
 
 def cargo_test_env(pkg_id):
   if not pkg_id or pkg_id not in pkgs:
@@ -107,14 +117,29 @@ def cargo_test_env(pkg_id):
     env["OUT_DIR"]=out_dirs[pkg_id]
   return env, manifest.parent
 
-bins=[]
-out_dirs={}
+# Compile failure is already known; do not require metadata to report it.
 if compile_rc != 0:
-  binlist.write_text("")
-  Path(outdir/f"{label}-bins.json").write_text("[]\n")
   print("BINS=0")
-  write_summary(bins, [], 0)
-  sys.exit(1)
+  fail("compile", f"cargo test --workspace --no-run exited {compile_rc}", bins)
+
+try:
+  meta_raw=subprocess.check_output(
+    ["cargo","metadata","--no-deps","--format-version","1"],
+    text=True,
+  )
+except subprocess.CalledProcessError as exc:
+  fail("metadata", f"cargo metadata exited {exc.returncode}")
+try:
+  meta=json.loads(meta_raw)
+except json.JSONDecodeError as exc:
+  fail("metadata", f"cargo metadata JSON is malformed: {exc}")
+packages=meta.get("packages") if isinstance(meta, dict) else None
+if not isinstance(packages, list):
+  fail("metadata", "cargo metadata is missing a packages list")
+for item in packages:
+  if not isinstance(item, dict) or not item.get("id"):
+    fail("metadata", "cargo metadata package entry is invalid")
+  pkgs[item["id"]]=item
 
 # Prefer cargo json message for executables
 p=subprocess.run(
@@ -142,12 +167,16 @@ binlist.write_text("\n".join(b["exe"] for b in bins)+"\n")
 Path(outdir/f"{label}-bins.json").write_text(json.dumps(bins, indent=2))
 print(f"BINS={len(bins)}")
 if p.returncode != 0:
-  write_summary(bins, [], 0)
-  sys.exit(1)
+  fail("discovery", f"cargo test --no-run --message-format=json exited {p.returncode}", bins)
+if not bins:
+  fail("discovery", "no runnable test binaries discovered", bins)
 
 # Validate every artifact before launching any test binary.
-for b in bins:
-  cargo_test_env(b.get("package_id",""))
+try:
+  for b in bins:
+    cargo_test_env(b.get("package_id",""))
+except RuntimeError as exc:
+  fail("validation", str(exc), bins)
 
 # --- run each binary ---
 runs=[]
@@ -179,8 +208,8 @@ for b in bins:
   print(f"RUN {tname}: secs={dt:.2f} rc={r.returncode} pass={pass_n} fail={fail_n}")
 total_run=time.time()-total_start
 # Wall of sequential bin runs (not parallelized)
-write_summary(bins, runs, total_run)
 if any(item["rc"] != 0 or item["fail"] > 0 for item in runs):
-  sys.exit(1)
+  fail("test", "one or more test binaries failed", bins, runs, total_run)
+write_summary(bins, runs, total_run, "ok", "")
 PY
 echo "DONE_MEASURE_${LABEL}"
