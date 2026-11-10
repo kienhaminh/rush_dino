@@ -151,7 +151,17 @@ async fn crash_between_claim_and_durable_launch_is_unknown_not_lost() {
     let secret = "claim-crash-window-secret";
     let port = configure_recorded_home(home.path(), &llm_server.base, secret);
     let effect = home.path().join("claimed-crash-effect.txt");
-    let mut server = start_server_without_shell_fence(home.path(), port, secret, &[]).await;
+    let hold_marker = home.path().join("durable-launch-held.marker");
+    let mut server = start_server_without_shell_fence(
+        home.path(),
+        port,
+        secret,
+        &[(
+            "RUSHDINO_IT_HOLD_DURABLE_LAUNCH",
+            hold_marker.to_str().unwrap(),
+        )],
+    )
+    .await;
     let message = json!({
         "calls": [{
             "tool": "bash",
@@ -184,15 +194,6 @@ async fn crash_between_claim_and_durable_launch_is_unknown_not_lost() {
     let request_id = approval["requestId"].as_str().unwrap().to_owned();
     assert_eq!(approval["runId"], run_id);
 
-    let barrier = llm.pause_request_containing("[tool_error:bash]");
-    let pool = open_db(home.path()).await;
-    sqlx::query(
-        "CREATE TRIGGER hold_before_durable_launch BEFORE INSERT ON durable_shells BEGIN SELECT RAISE(ABORT, 'crash before durable shell launch'); END",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-
     let (status, answer) = server
         .api
         .call(
@@ -202,8 +203,12 @@ async fn crash_between_claim_and_durable_launch_is_unknown_not_lost() {
         )
         .await;
     assert!(status.is_success(), "{answer}");
-    barrier.wait_for_request().await;
+    wait_until("durable launch hold after claim", || async {
+        hold_marker.exists().then_some(())
+    })
+    .await;
 
+    let pool = open_db(home.path()).await;
     let claim_state: String =
         sqlx::query_scalar("SELECT state FROM approval_requests WHERE request_id=?")
             .bind(&request_id)
@@ -211,17 +216,29 @@ async fn crash_between_claim_and_durable_launch_is_unknown_not_lost() {
             .await
             .unwrap();
     assert_eq!(claim_state, "claimed");
+    let inflight_before: String =
+        sqlx::query_scalar("SELECT state FROM shell_inflight WHERE id=? AND run_id=?")
+            .bind(&request_id)
+            .bind(&run_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(inflight_before, "running");
     let durable_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM durable_shells")
         .fetch_one(&pool)
         .await
         .unwrap();
     assert_eq!(durable_count, 0);
     assert!(!effect.exists(), "shell must not run before durable launch");
+    assert!(
+        !llm.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request.to_string().contains("[tool_error:bash]")),
+        "durable launch must still be pending, not reported as a tool error to the model"
+    );
 
-    sqlx::query("DROP TRIGGER hold_before_durable_launch")
-        .execute(&pool)
-        .await
-        .unwrap();
     pool.close().await;
     server.crash().await;
 
@@ -395,5 +412,134 @@ async fn repeated_restarts_keep_one_approval_root() {
         .as_array()
         .unwrap()
         .is_empty());
+    server.kill().await;
+}
+
+#[tokio::test]
+async fn durable_bash_error_does_not_block_next_bash() {
+    let home = tempfile::tempdir().unwrap();
+    let (llm, llm_server) = serve_llm().await;
+    let secret = "durable-bash-error-recovery-secret";
+    let port = configure_recorded_home(home.path(), &llm_server.base, secret);
+    let effect = home.path().join("second-bash-effect.txt");
+    let server = start_server_without_shell_fence(home.path(), port, secret, &[]).await;
+    let message = json!({
+        "steps": [
+            [{
+                "tool": "bash",
+                "args": {"command": "sleep 30", "timeoutSeconds": 1}
+            }],
+            [{
+                "tool": "bash",
+                "args": {
+                    "command": format!(
+                        "printf 'second-bash-after-timeout\\n' > {} && cat {}",
+                        effect.display(),
+                        effect.display()
+                    )
+                }
+            }]
+        ]
+    })
+    .to_string();
+    let (status, run) = server
+        .api
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(json!({
+                "conversationId": "desktop",
+                "message": message,
+                "profileId": "recorded",
+                "model": "gpt-6.1-sol"
+            })),
+        )
+        .await;
+    assert!(status.is_success(), "{run}");
+    let run_id = run["id"].as_str().unwrap().to_owned();
+
+    let first_approval: Value = wait_until("first shell approval", || async {
+        server.api.get("/api/input-requests").await["items"]
+            .as_array()?
+            .first()
+            .cloned()
+    })
+    .await;
+    let first_request_id = first_approval["requestId"].as_str().unwrap().to_owned();
+    let (status, answer) = server
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/input-requests/{first_request_id}"),
+            Some(json!({"status": "submitted", "values": {"decision": "allow"}})),
+        )
+        .await;
+    assert!(status.is_success(), "{answer}");
+
+    let second_approval: Value = wait_until("second shell approval", || async {
+        let state = server.api.get(&format!("/api/runs/{run_id}")).await;
+        assert_ne!(
+            state["snapshot"]["state"], "completed",
+            "run completed without executing second bash: {state}"
+        );
+        server.api.get("/api/input-requests").await["items"]
+            .as_array()?
+            .iter()
+            .find(|item| item["requestId"].as_str() != Some(first_request_id.as_str()))
+            .cloned()
+    })
+    .await;
+    let second_request_id = second_approval["requestId"].as_str().unwrap().to_owned();
+    let (status, answer) = server
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/input-requests/{second_request_id}"),
+            Some(json!({"status": "submitted", "values": {"decision": "allow"}})),
+        )
+        .await;
+    assert!(status.is_success(), "{answer}");
+
+    let done = wait_until("run completion after second bash", || async {
+        let run = server.api.get(&format!("/api/runs/{run_id}")).await;
+        matches!(
+            run["snapshot"]["state"].as_str(),
+            Some("completed" | "failed" | "aborted")
+        )
+        .then_some(run)
+    })
+    .await;
+    assert_eq!(done["snapshot"]["state"], "completed", "{done}");
+    assert_eq!(
+        std::fs::read_to_string(&effect).unwrap(),
+        "second-bash-after-timeout\n"
+    );
+
+    let final_request = llm
+        .requests
+        .lock()
+        .unwrap()
+        .last()
+        .cloned()
+        .expect("provider request after step 2");
+    let tool_messages: Vec<&str> = final_request["messages"]
+        .as_array()
+        .expect("messages in final provider request")
+        .iter()
+        .filter(|msg| msg["role"] == "tool")
+        .filter_map(|msg| msg["content"].as_str())
+        .collect();
+    assert_eq!(tool_messages.len(), 2, "{tool_messages:?}");
+    assert!(
+        tool_messages[0].contains("shell_exec timed out"),
+        "step 1 must report timeout: {:?}",
+        tool_messages[0]
+    );
+    assert!(
+        tool_messages[1].contains("second-bash-after-timeout")
+            && !tool_messages[1].contains("shell_exec timed out"),
+        "step 2 must report real stdout, not stale step-1 timeout: {:?}",
+        tool_messages[1]
+    );
     server.kill().await;
 }

@@ -355,9 +355,7 @@ pub(crate) async fn dispatch_tool_calls(
                 None
             };
             let kind = outcome.4.map(|failure| failure.kind.to_owned());
-            if crate::approval_checkpoint::current()
-                .is_some_and(|frame| frame.get("active_shell").is_none())
-            {
+            if crate::approval_checkpoint::current().is_some() {
                 crate::approval_checkpoint::note_completed(
                     &key,
                     serde_json::json!([outcome.1, outcome.2, outcome.3, outcome.5, kind]),
