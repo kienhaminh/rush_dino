@@ -99,12 +99,30 @@ impl RunStore {
         .map(|row| row.get::<String, _>("id"))
         .collect();
 
-        if stale_ids.is_empty() {
-            return Ok(());
+        if !stale_ids.is_empty() {
+            // Single batch UPDATE — no per-row round-trips.
+            sqlx::query(
+                r#"
+                UPDATE runtime_runs
+                SET state        = 'failed',
+                    error        = 'server restarted before the run reached a terminal state',
+                    reason       = 'server restarted before the run reached a terminal state',
+                    started_at   = COALESCE(started_at, ?1),
+                    completed_at = ?1,
+                    updated_at   = ?1
+                WHERE state NOT IN ('completed', 'failed', 'aborted') AND created_at < ?2
+                  AND COALESCE(source,'') != ?3 AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id)
+                  AND NOT EXISTS (SELECT 1 FROM approval_checkpoints a WHERE a.run_id=runtime_runs.id AND a.state IN ('pending','answered')) AND NOT EXISTS (SELECT 1 FROM approval_requests q WHERE q.run_id=runtime_runs.id AND q.state IN ('pending','answered')) AND NOT EXISTS (SELECT 1 FROM turn_checkpoints t WHERE t.run_id=runtime_runs.id) AND NOT EXISTS (WITH RECURSIVE frames(frame) AS (SELECT a.checkpoint_json FROM approval_checkpoints a JOIN runtime_runs r ON r.id=a.run_id WHERE a.state IN ('pending','answered') AND r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT t.checkpoint_json FROM turn_checkpoints t JOIN runtime_runs r ON r.id=t.run_id WHERE r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT child.value FROM frames,json_each(frames.frame,'$.react.children') child WHERE child.type='object') SELECT 1 FROM frames WHERE json_extract(frame,'$.metadata.child_run_id')=runtime_runs.id)
+                "#,
+            )
+            .bind(&now)
+            .bind(booted_at)
+            .bind(PROJECT_SYNTHESIS_SOURCE)
+            .execute(self.pool.as_ref())
+            .await?;
         }
 
-        // Single batch UPDATE — no per-row round-trips.
-        sqlx::query(
+        let delegate_ids: Vec<String> = sqlx::query_scalar(
             r#"
             UPDATE runtime_runs
             SET state        = 'failed',
@@ -113,20 +131,20 @@ impl RunStore {
                 started_at   = COALESCE(started_at, ?1),
                 completed_at = ?1,
                 updated_at   = ?1
-            WHERE state NOT IN ('completed', 'failed', 'aborted') AND created_at < ?2
-              AND COALESCE(source,'') != ?3 AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id)
-              AND NOT EXISTS (SELECT 1 FROM approval_checkpoints a WHERE a.run_id=runtime_runs.id AND a.state IN ('pending','answered')) AND NOT EXISTS (SELECT 1 FROM approval_requests q WHERE q.run_id=runtime_runs.id AND q.state IN ('pending','answered')) AND NOT EXISTS (SELECT 1 FROM turn_checkpoints t WHERE t.run_id=runtime_runs.id) AND NOT EXISTS (WITH RECURSIVE frames(frame) AS (SELECT a.checkpoint_json FROM approval_checkpoints a JOIN runtime_runs r ON r.id=a.run_id WHERE a.state IN ('pending','answered') AND r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT t.checkpoint_json FROM turn_checkpoints t JOIN runtime_runs r ON r.id=t.run_id WHERE r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT child.value FROM frames,json_each(frames.frame,'$.react.children') child WHERE child.type='object') SELECT 1 FROM frames WHERE json_extract(frame,'$.metadata.child_run_id')=runtime_runs.id)
+            WHERE state NOT IN ('completed', 'failed', 'aborted')
+              AND created_at < ?2
+              AND source = 'tool:delegate'
+            RETURNING id
             "#,
         )
         .bind(&now)
         .bind(booted_at)
-        .bind(PROJECT_SYNTHESIS_SOURCE)
-        .execute(self.pool.as_ref())
+        .fetch_all(self.pool.as_ref())
         .await?;
 
         // Insert reconciliation events (one per stale run).
         let policy = RunPolicySnapshot::default();
-        for id in &stale_ids {
+        for id in stale_ids.iter().chain(&delegate_ids) {
             self.insert_event(
                 id,
                 "reconciled_after_restart",

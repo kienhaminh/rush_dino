@@ -59,6 +59,7 @@ pub mod reason {
     pub const RESET: &str = "conversation_reset";
     pub const SHUTDOWN: &str = "server_shutdown";
     pub const SIGNAL: &str = "signal";
+    pub const DELEGATION_ENDED: &str = "delegation_ended";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -82,6 +83,8 @@ pub struct Owner {
     pub root_conversation: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
+    #[serde(skip)]
+    caller_run: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
 }
@@ -93,6 +96,7 @@ impl Owner {
             conversation: caller.conversation.clone(),
             root_conversation: caller.root_conversation.clone(),
             run: caller.root_run.clone().or_else(|| caller.run.clone()),
+            caller_run: caller.run.clone(),
             project: caller.project.clone(),
         }
     }
@@ -594,6 +598,14 @@ impl BackgroundProcesses {
                 owner.conversation.as_deref() == Some(conversation)
                     || owner.root_conversation.as_deref() == Some(conversation)
             })
+        })
+        .await
+    }
+
+    /// Stops the processes started by `run`.
+    pub async fn stop_run(&self, run: &str, why: &'static str) -> usize {
+        self.stop_where(why, |owner| {
+            owner.is_some_and(|owner| owner.caller_run.as_deref() == Some(run))
         })
         .await
     }

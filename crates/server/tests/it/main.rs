@@ -27,6 +27,7 @@ mod cron_reconcile;
 mod cron_task_automation;
 mod cron_tool_auto_pause;
 mod dangerous_commands;
+mod delegate_child_run_lifecycle;
 mod delegate_failures;
 mod delegated_approval_restart;
 mod delegation_epochs;

@@ -1,6 +1,7 @@
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Weak},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -167,6 +168,142 @@ fn write_scope_lock(workspace: &str) -> Arc<tokio::sync::Mutex<()>> {
     session_lock(&format!("write-scope:{workspace}"))
 }
 
+const ABORT_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const DELEGATION_ABORTED_REASON: &str = "Delegation aborted.";
+
+async fn abort_child_run_if_live(pool: &sqlx::SqlitePool, run_id: &str) -> Result<()> {
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        r#"
+        UPDATE runtime_runs
+        SET state = 'aborted',
+            abort_requested = 1,
+            active_tool = NULL,
+            reason = COALESCE(reason, ?2),
+            error = COALESCE(error, ?2),
+            started_at = COALESCE(started_at, ?3),
+            completed_at = COALESCE(completed_at, ?3),
+            updated_at = ?3
+        WHERE id = ?1 AND state NOT IN ('completed', 'failed', 'aborted')
+        "#,
+    )
+    .bind(run_id)
+    .bind(DELEGATION_ABORTED_REASON)
+    .bind(&now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn wait_for_delegation_abort(
+    pool: Arc<sqlx::SqlitePool>,
+    child_run_id: String,
+    parent_run_id: Option<String>,
+) {
+    loop {
+        let aborted: bool = match parent_run_id.as_deref() {
+            Some(parent_id) => sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE id IN (?1, ?2) AND (abort_requested != 0 OR state = 'aborted'))",
+            )
+            .bind(&child_run_id)
+            .bind(parent_id)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap_or(false),
+            None => sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE id = ?1 AND (abort_requested != 0 OR state = 'aborted'))",
+            )
+            .bind(&child_run_id)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap_or(false),
+        };
+        if aborted {
+            return;
+        }
+        tokio::time::sleep(ABORT_POLL_INTERVAL).await;
+    }
+}
+
+struct ChildRunLifecycleGuard {
+    pool: Arc<sqlx::SqlitePool>,
+    background_processes: Arc<crate::background_processes::BackgroundProcesses>,
+    child_run_id: String,
+    finalized: bool,
+}
+
+impl ChildRunLifecycleGuard {
+    fn new(
+        pool: Arc<sqlx::SqlitePool>,
+        background_processes: Arc<crate::background_processes::BackgroundProcesses>,
+        child_run_id: String,
+    ) -> Self {
+        Self {
+            pool,
+            background_processes,
+            child_run_id,
+            finalized: false,
+        }
+    }
+
+    async fn disarm(&mut self) {
+        self.finalized = true;
+        self.background_processes
+            .stop_run(
+                &self.child_run_id,
+                crate::background_processes::reason::DELEGATION_ENDED,
+            )
+            .await;
+    }
+
+    async fn abort_now(&mut self) {
+        self.finalized = true;
+        let stop = self.background_processes.stop_run(
+            &self.child_run_id,
+            crate::background_processes::reason::DELEGATION_ENDED,
+        );
+        let abort = abort_child_run_if_live(&self.pool, &self.child_run_id);
+        let (_, abort_res) = tokio::join!(stop, abort);
+        if let Err(error) = abort_res {
+            tracing::warn!(
+                run_id = %self.child_run_id,
+                %error,
+                "failed to finalize aborted delegated child run"
+            );
+        }
+    }
+}
+
+impl Drop for ChildRunLifecycleGuard {
+    fn drop(&mut self) {
+        if self.finalized {
+            return;
+        }
+        self.finalized = true;
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let pool = self.pool.clone();
+        let background_processes = self.background_processes.clone();
+        let child_run_id = self.child_run_id.clone();
+        handle.spawn(async move {
+            let stop = background_processes.stop_run(
+                &child_run_id,
+                crate::background_processes::reason::DELEGATION_ENDED,
+            );
+            let abort = abort_child_run_if_live(&pool, &child_run_id);
+            let (_, abort_res) = tokio::join!(stop, abort);
+            if let Err(error) = abort_res {
+                tracing::warn!(
+                    run_id = %child_run_id,
+                    %error,
+                    "failed to finalize dropped delegated child run"
+                );
+            }
+        });
+    }
+}
+
 pub struct DelegateToAgentTool {
     pub project_team: Arc<crate::project_team::ProjectTeam>,
     pub agent_manager: Arc<AgentManager>,
@@ -184,6 +321,7 @@ pub struct DelegateToAgentTool {
     pub home_dir: PathBuf,
     pub safety: Arc<crate::safety::Safety>,
     pub epochs: Arc<EpochStore>,
+    pub background_processes: Arc<crate::background_processes::BackgroundProcesses>,
     pub session_hook: Option<Arc<dyn crate::session_hook::ToolSessionHook>>,
 }
 
@@ -792,6 +930,11 @@ impl Tool for DelegateToAgentTool {
             .execute(self.conversation.pool().as_ref())
             .await?;
         }
+        let mut child_run_guard = ChildRunLifecycleGuard::new(
+            self.conversation.pool().clone(),
+            self.background_processes.clone(),
+            child_run_id.clone(),
+        );
         let setup = async {
             if continuation.is_none() && project.is_some() && epoch.agent_prompt(agent_name).is_none() {
                 let mut snapshot = epoch.snapshot.clone();
@@ -947,11 +1090,7 @@ impl Tool for DelegateToAgentTool {
                 } else {
                     Some(conv_id_str.clone())
                 },
-                run_id: if project.is_some() {
-                    parent_ctx.run_id.clone()
-                } else {
-                    Some(child_run_id.clone())
-                },
+                run_id: Some(child_run_id.clone()),
                 delegation_depth: current_depth + 1,
                 turn: crate::caller::Turn::Agent,
                 permission_policy: parent_ctx.permission_policy,
@@ -988,6 +1127,7 @@ impl Tool for DelegateToAgentTool {
                         .on_child_run_completed(&child_run_id, None, Some(&error.to_string()))
                         .await;
                 }
+                child_run_guard.disarm().await;
                 return Err(error);
             }
         };
@@ -1129,12 +1269,28 @@ impl Tool for DelegateToAgentTool {
             }
         };
         let delegation = crate::safety::guarded::nested_killable(delegation);
-        let result = self
-            .safety
-            .kill_switch
-            .guard(delegation)
-            .await
-            .map_err(|error| retain_worktree_error(error, worktree.as_ref()));
+        let abort_watch = wait_for_delegation_abort(
+            self.conversation.pool().clone(),
+            child_run_id.clone(),
+            parent_ctx.run_id.clone(),
+        );
+        let outcome = tokio::select! {
+            biased;
+            () = abort_watch => None,
+            outcome = self.safety.kill_switch.guard(delegation) => Some(outcome),
+        };
+        let Some(outcome) = outcome else {
+            child_run_guard.abort_now().await;
+            let error = retain_worktree_error(
+                AppError::Agent(DELEGATION_ABORTED_REASON.to_owned()),
+                worktree.as_ref(),
+            );
+            if let Some(trace) = &trace {
+                trace.finish_error(Some(&error.to_string()));
+            }
+            return Err(error);
+        };
+        let result = outcome.map_err(|error| retain_worktree_error(error, worktree.as_ref()));
         self.safety
             .record_agent_outcome(agent_name, &conv_id_str, &result)
             .await;
@@ -1149,6 +1305,7 @@ impl Tool for DelegateToAgentTool {
                     .on_child_run_completed(&child_run_id, None, Some(&error.to_string()))
                     .await;
             }
+            child_run_guard.disarm().await;
         }
         let (response, all_messages, _timing) = result.map_err(|err| match err {
             AppError::ProviderFailed(failure) => {
@@ -1218,6 +1375,7 @@ impl Tool for DelegateToAgentTool {
                     .on_child_run_completed(&child_run_id, None, Some(&error.to_string()))
                     .await;
             }
+            child_run_guard.disarm().await;
             return Err(error);
         }
 
@@ -1226,6 +1384,7 @@ impl Tool for DelegateToAgentTool {
                 .on_child_run_completed(&child_run_id, Some(&reported), handoff_error.as_deref())
                 .await;
         }
+        child_run_guard.disarm().await;
         if let Some(trace) = &trace {
             trace.finish_ok(Some(&response.content));
         }
@@ -1306,6 +1465,9 @@ mod tests {
             home_dir: dir.to_owned(),
             safety: crate::safety::test_safety().await,
             epochs: Arc::new(EpochStore::new(pool)),
+            background_processes: crate::background_processes::BackgroundProcesses::new(
+                dir.join("bg"),
+            ),
             session_hook: None,
         }
     }
@@ -1397,6 +1559,9 @@ mod tests {
             home_dir: dir.clone(),
             safety: crate::safety::test_safety().await,
             epochs: Arc::new(EpochStore::new(pool)),
+            background_processes: crate::background_processes::BackgroundProcesses::new(
+                dir.join("bg"),
+            ),
             session_hook: None,
         };
 
