@@ -727,10 +727,11 @@ impl Tool for DelegateToAgentTool {
                 (Some(repo), None) => {
                     let repo = repo.clone();
                     let assignment = child_run_id.clone();
+                    let owner = agent_name.to_owned();
                     Some(
                         crate::workspace_fork::blocking(move || {
                             let limit = worktree_limit(&repo)?;
-                            crate::delegation_worktrees::claim(&repo, &assignment, limit)
+                            crate::delegation_worktrees::claim(&repo, &assignment, limit, &owner)
                         })
                         .await?,
                     )
@@ -745,10 +746,11 @@ impl Tool for DelegateToAgentTool {
         } else if let Some(repo) = &repository {
             let repo = repo.clone();
             let assignment = child_run_id.clone();
+            let owner = agent_name.to_owned();
             Some(
                 crate::workspace_fork::blocking(move || {
                     let limit = worktree_limit(&repo)?;
-                    crate::delegation_worktrees::claim(&repo, &assignment, limit)
+                    crate::delegation_worktrees::claim(&repo, &assignment, limit, &owner)
                 })
                 .await?,
             )

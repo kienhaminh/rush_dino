@@ -16,6 +16,8 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DelegationWorktree {
     pub assignment_id: String,
+    #[serde(default)]
+    pub owner: String,
     pub path: PathBuf,
     pub branch: String,
     pub baseline_commit: String,
@@ -26,6 +28,7 @@ pub struct DelegationWorktree {
 pub struct DelegationWorktreeStatus {
     pub worktree: DelegationWorktree,
     pub dirty: bool,
+    pub merged: bool,
     pub ready: bool,
     pub active: bool,
 }
@@ -319,6 +322,7 @@ pub fn claim(
     repo: &Path,
     assignment_id: &str,
     max_linked_worktrees: Option<usize>,
+    owner: &str,
 ) -> Result<DelegationWorktree> {
     if let Some(existing) = find_assignment(repo, assignment_id)? {
         if !existing.ready {
@@ -328,7 +332,7 @@ pub fn claim(
         }
         return resume(repo, &existing.worktree);
     }
-    create(repo, assignment_id, max_linked_worktrees)
+    create(repo, assignment_id, max_linked_worktrees, owner)
 }
 
 fn find_assignment(repo: &Path, assignment_id: &str) -> Result<Option<Record>> {
@@ -358,6 +362,7 @@ pub fn create(
     repo: &Path,
     assignment_id: &str,
     max_linked_worktrees: Option<usize>,
+    owner: &str,
 ) -> Result<DelegationWorktree> {
     if assignment_id.trim().is_empty() {
         return Err(error("assignment ID is empty"));
@@ -407,6 +412,7 @@ pub fn create(
     let baseline_commit = string(run(&root, &["rev-parse", "HEAD^{commit}"])?)?;
     let worktree = DelegationWorktree {
         assignment_id: assignment_id.to_owned(),
+        owner: owner.to_owned(),
         path: path.clone(),
         branch: branch.clone(),
         baseline_commit,
@@ -574,6 +580,11 @@ pub fn list(repo: &Path) -> Result<Vec<DelegationWorktreeStatus>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e.into()),
     };
+    let linked = worktrees(repo)?;
+    let main = linked
+        .first()
+        .ok_or_else(|| error("repository has no main checkout"))?;
+    let main_head = string(run(main, &["rev-parse", "HEAD"])?)?;
     let mut result = Vec::new();
     for entry in entries {
         let path = entry?.path();
@@ -586,6 +597,11 @@ pub fn list(repo: &Path) -> Result<Vec<DelegationWorktreeStatus>> {
             || string(run(&record.worktree.path, &["rev-parse", "HEAD"])?)?
                 != record.worktree.baseline_commit
             || manifest(&record.worktree.path)? != record.files;
+        let merged = run(
+            &record.worktree.path,
+            &["merge-base", "--is-ancestor", "HEAD", &main_head],
+        )
+        .is_ok();
         let name = record
             .worktree
             .path
@@ -600,6 +616,7 @@ pub fn list(repo: &Path) -> Result<Vec<DelegationWorktreeStatus>> {
         result.push(DelegationWorktreeStatus {
             worktree: record.worktree,
             dirty,
+            merged,
             ready: record.ready,
             active,
         });

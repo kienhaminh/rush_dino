@@ -53,21 +53,23 @@ pub async fn run(args: WorktreeArgs) -> Result<()> {
             }
             for item in items {
                 println!(
-                    "{}  {}  {}  {}  {}",
+                    "{}  {}  {}  {}  {}  {}",
+                    item["worktree"]["owner"]
+                        .as_str()
+                        .filter(|owner| !owner.is_empty())
+                        .unwrap_or("-"),
                     item["worktree"]["assignment_id"].as_str().unwrap_or("-"),
-                    if item["active"].as_bool() == Some(true) {
-                        "active"
-                    } else {
-                        "inactive"
-                    },
-                    if item["ready"].as_bool() != Some(true) {
-                        "incomplete"
-                    } else if item["dirty"].as_bool() == Some(true) {
-                        "changed"
-                    } else {
-                        "unchanged"
-                    },
                     item["worktree"]["branch"].as_str().unwrap_or("-"),
+                    if item["dirty"].as_bool() == Some(true) {
+                        "dirty"
+                    } else {
+                        "clean"
+                    },
+                    if item["merged"].as_bool() == Some(true) {
+                        "merged"
+                    } else {
+                        "unmerged"
+                    },
                     item["worktree"]["path"].as_str().unwrap_or("-")
                 );
             }

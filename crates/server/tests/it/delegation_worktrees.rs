@@ -6,6 +6,7 @@ use std::{
 };
 
 use crate::support::{server::write_artifact, tool_llm::ToolHarness};
+use rushdino_agent::delegation_worktrees::{create, list};
 use serde_json::json;
 
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -28,6 +29,104 @@ fn worktrees(repo: &Path) -> Vec<PathBuf> {
         .lines()
         .filter_map(|line| line.strip_prefix("worktree ").map(PathBuf::from))
         .collect()
+}
+
+#[test]
+fn worktree_list_shows_owner_branch_and_state() {
+    let repo = tempfile::tempdir_in(Path::new(env!("CARGO_TARGET_TMPDIR"))).expect("repository");
+    git(repo.path(), &["init", "-q"]);
+    git(repo.path(), &["config", "user.name", "Test"]);
+    git(
+        repo.path(),
+        &["config", "user.email", "test@example.invalid"],
+    );
+    git(repo.path(), &["commit", "-qm", "initial", "--allow-empty"]);
+    let worktree = create(repo.path(), "assignment-one", Some(2), "teammate-a").unwrap();
+
+    let entries = list(repo.path()).unwrap();
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry.worktree.owner, "teammate-a");
+    assert_eq!(entry.worktree.assignment_id, "assignment-one");
+    assert_eq!(entry.worktree.branch, worktree.branch);
+    assert_eq!(
+        entry.worktree.branch,
+        git(&worktree.path, &["branch", "--show-current"]).trim()
+    );
+    assert!(!entry.dirty);
+    assert!(
+        entry.merged,
+        "a fresh worktree has the main checkout's HEAD"
+    );
+
+    std::fs::write(worktree.path.join("change.txt"), "assignment change\n").unwrap();
+    let dirty = list(repo.path()).unwrap();
+    assert!(dirty[0].dirty);
+    assert!(
+        dirty[0].merged,
+        "uncommitted changes do not change ancestry"
+    );
+    git(&worktree.path, &["add", "change.txt"]);
+    git(&worktree.path, &["commit", "-qm", "assignment change"]);
+    let unmerged = list(&worktree.path).unwrap();
+    assert!(
+        !unmerged[0].merged,
+        "compare against the main checkout's HEAD"
+    );
+    git(repo.path(), &["merge", "--ff-only", &worktree.branch]);
+    let merged = list(&worktree.path).unwrap();
+    assert!(merged[0].merged);
+    write_artifact(
+        "delegation_worktrees_list.json",
+        &json!({"fresh": entries, "dirty": dirty, "unmerged": unmerged, "merged": merged}),
+    );
+}
+
+#[test]
+fn delegation_worktree_cap_is_enforced() {
+    let repo = tempfile::tempdir_in(Path::new(env!("CARGO_TARGET_TMPDIR"))).expect("repository");
+    git(repo.path(), &["init", "-q"]);
+    git(repo.path(), &["config", "user.name", "Test"]);
+    git(
+        repo.path(),
+        &["config", "user.email", "test@example.invalid"],
+    );
+    git(repo.path(), &["commit", "-qm", "initial", "--allow-empty"]);
+    let first = create(repo.path(), "first", Some(2), "").unwrap();
+    let second = create(repo.path(), "second", Some(2), "").unwrap();
+    let paths = worktrees(repo.path());
+    assert_eq!(paths.len(), 3, "main checkout and two linked worktrees");
+    assert!(paths.contains(&first.path));
+    assert!(paths.contains(&second.path));
+    let branches = git(repo.path(), &["branch", "--list", "delegation/*"]);
+    assert_eq!(branches.lines().count(), 2);
+
+    let error = create(repo.path(), "third", Some(2), "").unwrap_err();
+    assert!(
+        error.to_string().contains("linked worktree limit"),
+        "{error}"
+    );
+    assert_eq!(
+        worktrees(repo.path()),
+        paths,
+        "no third registered worktree"
+    );
+    assert_eq!(
+        git(repo.path(), &["branch", "--list", "delegation/*"]),
+        branches,
+        "no third delegation branch"
+    );
+    assert_eq!(
+        std::fs::read_dir(repo.path().join(".rushdino/worktrees"))
+            .unwrap()
+            .count(),
+        2,
+        "no third worktree directory"
+    );
+    write_artifact(
+        "delegation_worktrees_cap.json",
+        &json!({"worktrees": paths, "branches": branches, "error": error.to_string()}),
+    );
 }
 
 #[tokio::test]
