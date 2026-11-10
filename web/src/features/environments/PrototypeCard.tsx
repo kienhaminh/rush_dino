@@ -137,7 +137,7 @@ function PrototypeCard({
         </div>
         {link && !final ? (
           <a
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground outline-none hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-sm font-medium text-primary-foreground outline-none hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring"
             href={link}
             target="_blank"
             rel="noreferrer"
@@ -362,7 +362,7 @@ function HandoffDialog({
           </Button>
           {compareUrl ? (
             <a
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-sm font-medium text-primary-foreground"
               href={compareUrl}
               target="_blank"
               rel="noreferrer"
@@ -372,7 +372,7 @@ function HandoffDialog({
             </a>
           ) : existingPr ? (
             <a
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-sm font-medium text-primary-foreground"
               href={existingPr}
               target="_blank"
               rel="noreferrer"

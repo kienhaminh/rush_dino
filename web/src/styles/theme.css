@@ -2,7 +2,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-code);
   --font-heading: var(--font-sans);
   /* DESIGN.md §4 type scale; every other text size is unknown to Tailwind.
      xs = micro, sm = secondary, base = body, lg = headline, xl = title,
@@ -11,17 +12,17 @@
   --text-xs: var(--type-micro);
   --text-xs--line-height: 16px;
   --text-sm: var(--type-secondary);
-  --text-sm--line-height: 20px;
+  --text-sm--line-height: 18px;
   --text-base: var(--type-body);
-  --text-base--line-height: 24px;
+  --text-base--line-height: 21px;
   --text-lg: var(--type-headline);
-  --text-lg--line-height: 28px;
+  --text-lg--line-height: 22px;
   --text-xl: var(--type-title);
-  --text-xl--line-height: 28px;
+  --text-xl--line-height: 26px;
   --text-2xl: var(--type-heading);
-  --text-2xl--line-height: 32px;
+  --text-2xl--line-height: 30px;
   --text-3xl: var(--type-display);
-  --text-3xl--line-height: 36px;
+  --text-3xl--line-height: 40px;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -33,6 +34,9 @@
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary-hover: var(--primary-hover);
+  --color-signal: var(--signal);
+  --color-signal-foreground: var(--signal-foreground);
+  --color-signal-hover: var(--signal-hover);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -44,8 +48,10 @@
   --color-attention: var(--attention);
   --color-attention-surface: var(--attention-surface);
   --color-attention-fill: var(--attention-fill);
+  --color-on-attention: var(--on-attention);
   --color-success: var(--success);
   --color-success-fill: var(--success-fill);
+  --color-success-surface: var(--success-surface);
   --color-destructive: var(--destructive);
   --color-danger-surface: var(--danger-surface);
   --color-border: var(--border);
@@ -69,9 +75,10 @@
   --color-sidebar-ring: var(--sidebar-ring);
 
   /* DESIGN.md §5.1 radius. Tailwind names sit one step below the brand
-     names: rounded-sm = xs 4 (tags), rounded-md = sm 6 (rows, chips),
-     rounded-lg = md 8 (cards, inputs, buttons), rounded-xl = lg 12 (sheets,
-     popovers, dialogs, composer). Larger names cap at lg. */
+     names: rounded-sm = xs 4 (tags, tick boxes), rounded-md = sm 6 (icon
+     buttons, menu items), rounded-lg = md 10 (fields, rows, alerts),
+     rounded-xl = lg 14 (cards, menus, the composer, bubbles). Larger names
+     cap at lg; labelled buttons use rounded-full. */
   --radius-*: initial;
   --radius-sm: var(--corner-xs);
   --radius-md: var(--corner-sm);
@@ -81,6 +88,8 @@
   --radius-3xl: var(--corner-lg);
   --radius-4xl: var(--corner-lg);
   --shadow-float: var(--elevation-float);
+  --shadow-composer: var(--elevation-composer);
+  --shadow-control: var(--elevation-control);
   /* DESIGN.md §5.2: focus and invalid rings are 1.5 pt. */
   --default-ring-width: 1.5px;
 

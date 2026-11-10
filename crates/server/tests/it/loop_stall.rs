@@ -125,7 +125,7 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
     }
     if last_user.contains("burst please") {
         return tool_calls(
-            (0..3)
+            (0..4)
                 .map(|n| {
                     (
                         format!("call_{tool_results}_{n}"),
@@ -135,6 +135,15 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
                 })
                 .collect(),
         );
+    }
+    if last_user.contains("pivot please") {
+        if tool_results >= 4 {
+            return text("");
+        }
+        if refused {
+            return tool_call(id, "send_user", json!({"text": "Pivoted after refusal."}));
+        }
+        return tool_call(id, "glob", json!({"pattern": "*.md"}));
     }
     if last_user.contains("delegate loop") {
         if tool_results > 0 {
@@ -316,15 +325,15 @@ async fn settled_turn_trace(client: &reqwest::Client, base: &str) -> Value {
     .expect("turn trace closes")
 }
 
-/// Splits three identical `glob` calls into the one refused as a loop and the two run.
+/// Splits repeated `glob` calls into those refused as a loop and the two that ran.
 fn refused_third_glob(case: &str, node: &Value) -> (Value, Vec<Value>) {
     let globs = tool_calls_named(node, "glob");
-    assert_eq!(globs.len(), 3, "{case}: {node}");
     let (refused, ran): (Vec<_>, Vec<_>) = globs
         .into_iter()
         .map(|glob| glob["span"].clone())
         .partition(|span| span["failureClass"] == "loop_stall");
-    assert_eq!(refused.len(), 1, "{case}: {node}");
+    assert_eq!(ran.len(), 2, "{case}: {node}");
+    assert_eq!(refused.len(), 2, "{case}: {node}");
     let refused = refused.into_iter().next().unwrap_or_default();
     assert_eq!(refused["status"], "error", "{case}: {refused}");
     let output = refused["outputExcerpt"].as_str().unwrap_or_default();
@@ -390,6 +399,29 @@ async fn identical_tool_calls_wrap_up_the_turn() {
             &json!({"case": case, "outcome": outcome, "refused": refused, "trace": tree, "failedRoots": failed}),
         );
     }
+
+    let home = tempfile::tempdir().expect("temp home");
+    let (base, _) = start_app(home.path(), "").await;
+    let client = reqwest::Client::new();
+    let outcome = turn(&base, "pivot please").await;
+    assert_eq!(outcome["type"], "assistant_message", "pivot: {outcome}");
+    assert_eq!(
+        outcome["content"], "Pivoted after refusal.",
+        "pivot: {outcome}"
+    );
+    let tree = settled_turn_trace(&client, &base).await;
+    let root = &tree["root"];
+    assert_eq!(root["span"]["status"], "ok", "pivot: {root}");
+    assert!(
+        root["span"]["attributes"].get("loopStall").is_none(),
+        "pivot after soft refusal should not mark loopStall: {root}"
+    );
+    assert_eq!(tool_calls_named(root, "glob").len(), 3, "pivot: {root}");
+    assert_eq!(
+        tool_calls_named(root, "send_user").len(),
+        1,
+        "pivot: {root}"
+    );
 }
 
 #[tokio::test]

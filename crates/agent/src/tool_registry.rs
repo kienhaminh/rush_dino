@@ -180,7 +180,7 @@ impl Default for ToolRegistry {
 }
 
 /// The built-in tools Main runs with.
-pub const MAIN_TOOLS: [&str; 13] = [
+pub const MAIN_TOOLS: [&str; 14] = [
     "bash",
     "read",
     "write",
@@ -190,6 +190,7 @@ pub const MAIN_TOOLS: [&str; 13] = [
     "web_search",
     "web_fetch",
     "request_user_input",
+    "send_user",
     "skill_search",
     "skill_load",
     "delegate",

@@ -149,7 +149,7 @@ export function SkillProposals({
           if (!value) onSelect(null);
         }}
       >
-        <SheetContent className="max-w-full data-[side=right]:w-full sm:max-w-xl">
+        <SheetContent className="left-2 w-auto max-w-none sm:left-auto sm:w-xl">
           {current ? (
             <>
               <SheetHeader className="flex-none">

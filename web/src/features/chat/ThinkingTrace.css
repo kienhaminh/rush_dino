@@ -248,11 +248,7 @@ code.thinking-detail {
   border-radius: var(--corner-xs);
   background: var(--muted);
   color: var(--foreground);
-  font:
-    var(--type-micro) ui-monospace,
-    "SF Mono",
-    Menlo,
-    monospace;
+  font: var(--type-micro) var(--font-code);
 }
 
 /* Bars grow in one after another; while the step runs they keep breathing. */
@@ -426,11 +422,7 @@ code.thinking-detail {
   border-radius: var(--corner-xs);
   background: var(--muted);
   color: var(--foreground);
-  font:
-    var(--type-micro) ui-monospace,
-    "SF Mono",
-    Menlo,
-    monospace;
+  font: var(--type-micro) var(--font-code);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

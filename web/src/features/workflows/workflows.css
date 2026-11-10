@@ -503,7 +503,7 @@
 
 .wd-panel code,
 .wd-tm {
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: var(--font-code);
 }
 
 .wd-panel code {
@@ -729,7 +729,7 @@
 }
 
 .wd-sec h4 b {
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: var(--font-code);
   font-weight: 400;
 }
 
@@ -831,7 +831,7 @@
 .wd-ask h5 {
   margin: 0 0 4px;
   color: var(--attention);
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: var(--font-code);
   font-size: var(--type-micro);
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -866,7 +866,7 @@
 
 .wd-err pre {
   margin: 0;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: var(--font-code);
   font-size: var(--type-micro);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -897,7 +897,7 @@
   padding: 8px;
   border-radius: var(--corner-md);
   background: var(--surface-sunken);
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: var(--font-code);
   font-size: var(--type-micro);
   white-space: pre-wrap;
 }

@@ -136,7 +136,7 @@ export function MetricsCache({
                 },
                 {
                   name: "Input not read from cache",
-                  color: "var(--primary)",
+                  color: "var(--chart-1)",
                   values: d.points.map((p) => p.uncachedTokens),
                 },
               ]}

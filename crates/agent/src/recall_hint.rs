@@ -142,7 +142,11 @@ async fn memory_line(
             excerpt(&record.text)
         ));
     }
-    let (path, line) = best_file_line(sources.memory.root(), terms)?;
+    let root = sources.memory.root().to_path_buf();
+    let terms_owned = terms.to_vec();
+    let (path, line) = tokio::task::spawn_blocking(move || best_file_line(&root, &terms_owned))
+        .await
+        .ok()??;
     Some(format!(
         "- Memory [global, {path}]: \"{}\" → {command}",
         excerpt(&line)

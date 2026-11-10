@@ -24,13 +24,33 @@ const SUMMARY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120)
 /// Maximum output tokens for the compaction LLM call.
 const SUMMARY_MAX_TOKENS: u32 = 2048;
 
+const SNIPPET_MAX_BYTES: usize = 4_000;
+const SNIPPET_HEAD_BYTES: usize = 2_500;
+const SNIPPET_TAIL_BYTES: usize = 1_500;
+
+/// Estimates tokens for a message, including both `content` and any serialized `tool_calls`.
+pub(crate) fn estimate_message_tokens(message: &Message) -> usize {
+    let content_tokens = estimate_tokens(&message.content);
+    let tool_tokens = message
+        .tool_calls
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|call| {
+            let args = serde_json::to_string(&call.arguments).unwrap_or_default();
+            estimate_tokens(&call.name) + estimate_tokens(&args)
+        })
+        .sum::<usize>();
+    content_tokens + tool_tokens
+}
+
 /// Returns `true` when total estimated tokens exceed the threshold fraction of `max_tokens`.
 pub fn needs_compaction(
     messages: &[Message],
     max_tokens: usize,
     ratios: &CompactionConfig,
 ) -> bool {
-    let total: usize = messages.iter().map(|m| estimate_tokens(&m.content)).sum();
+    let total: usize = messages.iter().map(estimate_message_tokens).sum();
     (total as f64) > (max_tokens as f64 * ratios.threshold)
 }
 
@@ -178,8 +198,7 @@ fn compaction_window(
     let keep_budget = match policy {
         KeepPolicy::Automatic => configured_budget,
         KeepPolicy::Manual => {
-            let transcript_tokens: usize =
-                messages.iter().map(|m| estimate_tokens(&m.content)).sum();
+            let transcript_tokens: usize = messages.iter().map(estimate_message_tokens).sum();
             (transcript_tokens.min(max_tokens) as f64 * ratios.keep_recent.clamp(0.0, 0.95))
                 as usize
         }
@@ -190,7 +209,7 @@ fn compaction_window(
     for &(start, end) in groups[prefix_groups..].iter().rev() {
         let cost: usize = messages[start..end]
             .iter()
-            .map(|m| estimate_tokens(&m.content))
+            .map(estimate_message_tokens)
             .sum();
         if keep_count >= minimum_keep && used + cost > keep_budget {
             break;
@@ -267,24 +286,48 @@ pub fn summary_of(message: &Message) -> Option<&str> {
     message.content.strip_prefix(SUMMARY_PREFIX)
 }
 
+fn format_history_entry(msg: &Message) -> Option<String> {
+    let label = match msg.role {
+        Role::System => return None,
+        Role::User => "User".to_owned(),
+        Role::Assistant => {
+            let tools = msg
+                .tool_calls
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|call| call.name.as_str())
+                .collect::<Vec<_>>();
+            if tools.is_empty() {
+                "Assistant".to_owned()
+            } else {
+                format!("Assistant (tools: {})", tools.join(", "))
+            }
+        }
+        Role::Tool => "Tool result".to_owned(),
+    };
+    let snippet = if msg.content.len() > SNIPPET_MAX_BYTES {
+        let head_end = msg.content.floor_char_boundary(SNIPPET_HEAD_BYTES);
+        let tail_start = msg
+            .content
+            .ceil_char_boundary(msg.content.len().saturating_sub(SNIPPET_TAIL_BYTES));
+        format!(
+            "{}…(truncated)…{}",
+            &msg.content[..head_end],
+            &msg.content[tail_start..]
+        )
+    } else {
+        msg.content.clone()
+    };
+    Some(format!("[{label}]: {snippet}\n\n"))
+}
+
 async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<String> {
     let mut history = String::new();
     for msg in messages {
-        let label = match msg.role {
-            Role::System => continue,
-            Role::User => "User",
-            Role::Assistant => "Assistant",
-            Role::Tool => "Tool result",
-        };
-        let snippet = if msg.content.len() > 2_000 {
-            format!(
-                "{}…(truncated)",
-                &msg.content[..msg.content.floor_char_boundary(2_000)]
-            )
-        } else {
-            msg.content.clone()
-        };
-        history.push_str(&format!("[{label}]: {snippet}\n\n"));
+        if let Some(entry) = format_history_entry(msg) {
+            history.push_str(&entry);
+        }
     }
 
     let prompt = format!(
@@ -320,33 +363,5 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
 }
 
 #[cfg(test)]
-mod tests {
-    use rushdino_common::models::{Message, Role};
-
-    use super::group_indices;
-
-    fn msg(role: Role, content: &str) -> Message {
-        Message::new(uuid::Uuid::new_v4().to_string(), role, content)
-    }
-
-    #[test]
-    fn group_indices_bundles_tool_calls_with_results() {
-        use rushdino_common::models::ToolCall;
-        let mut assistant_msg = msg(Role::Assistant, "thinking");
-        assistant_msg.tool_calls = Some(vec![ToolCall {
-            id: "c1".to_owned(),
-            name: "read".to_owned(),
-            arguments: serde_json::json!({}),
-        }]);
-        let messages = vec![
-            msg(Role::System, "sys"),
-            msg(Role::User, "hello"),
-            assistant_msg,
-            msg(Role::Tool, "file content"),
-            msg(Role::User, "thanks"),
-        ];
-        let groups = group_indices(&messages);
-        // System, User, [Assistant+Tool], User
-        assert_eq!(groups, vec![(0, 1), (1, 2), (2, 4), (4, 5)]);
-    }
-}
+#[path = "compaction_tests.rs"]
+mod tests;

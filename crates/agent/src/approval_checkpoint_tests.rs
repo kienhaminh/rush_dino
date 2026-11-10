@@ -43,6 +43,10 @@ async fn a_started_shell_without_a_receipt_is_not_run_again() {
         assert!(resume_tool("bash", "1").await);
     })
     .await;
+    assert!(super::is_reread("read"));
+    assert!(super::is_reread("grep"));
+    assert!(!super::is_reread("bash"));
+    assert!(!super::is_reread("write"));
     let _ = UNKNOWN_EFFECT;
 }
 
@@ -322,7 +326,8 @@ async fn claimed_fixture(with_pending: bool) -> ApprovalCheckpointStore {
         "payload": {"spec": {"kind": "question", "title": "approval", "fields": []}}
     }))
     .unwrap();
-    let checkpoint = json!({"run_id":"claimed-root", "resume_request":{}, "react":{"started":{"0":true}}});
+    let checkpoint =
+        json!({"run_id":"claimed-root", "resume_request":{}, "react":{"started":{"0":true}}});
     store.publish(&request, &checkpoint).await.unwrap();
     assert!(store
         .answer(

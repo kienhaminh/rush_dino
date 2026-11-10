@@ -1,4 +1,6 @@
-/* Only the acknowledgement surface moves; the standard status glyph stays anchored. */
+/* A newly verified connection: a success-surface pill with "Connected"
+   shrinks back into the success glyph. Only the acknowledgement surface
+   moves; the standard status glyph stays anchored. */
 .connection-indicator {
   position: relative;
   display: inline-flex;
@@ -18,7 +20,7 @@
   width: 96px;
   height: 20px;
   border-radius: var(--corner-pill);
-  background: color-mix(in srgb, var(--success-fill) 10%, transparent);
+  background: var(--success-surface);
   transform-origin: 10px center;
   opacity: 0;
   pointer-events: none;

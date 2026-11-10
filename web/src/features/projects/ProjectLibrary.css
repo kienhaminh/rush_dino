@@ -239,7 +239,7 @@
 }
 
 .project-library-row-subtitle.is-filename {
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-code);
 }
 
 .project-library-empty-pane {

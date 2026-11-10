@@ -51,6 +51,9 @@ async fn main_waits_for_its_final_answer_and_does_not_offer_the_message_tool() {
         assert!(!tools
             .iter()
             .any(|tool| tool["function"]["name"] == "message"));
+        assert!(tools
+            .iter()
+            .any(|tool| tool["function"]["name"] == "send_user"));
     }
     h.stop().await;
 }

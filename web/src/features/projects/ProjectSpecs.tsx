@@ -574,7 +574,7 @@ function RevisionContent({
                     <span
                       className={
                         line.kind === "added"
-                          ? "block bg-primary/10 text-primary"
+                          ? "block bg-success-surface text-success"
                           : line.kind === "removed"
                             ? "block bg-destructive/10 text-destructive"
                             : "block text-muted-foreground"

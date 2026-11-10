@@ -51,7 +51,7 @@ export function DictationWaveform({ stream }: { stream: MediaStream | null }) {
   }, [stream]);
 
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-2 text-primary">
+    <div className="flex min-w-0 flex-1 items-center gap-2 text-signal">
       <span
         className="size-1.5 shrink-0 rounded-full bg-current"
         aria-hidden="true"

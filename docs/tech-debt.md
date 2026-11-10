@@ -259,7 +259,9 @@ Adapters that still hold rules; move each into the named domain function.
 ## Web workspace
 
 - **The rail shell restyles shadcn sidebar slots** with `data-slot` selectors and `!important` in `web/src/styles/shell.css`, outside the component variants `@shadcn/lint` checks.
-- **`Theme.swift` still uses the old type and motion scale** (11/13/15/17/20/28 pt; 120/160/200/320 ms), not DESIGN.md's Tailwind scale (12/14/16/18/20/24/30; 150/200/300 ms). Loop durations and the `--corner-*` names exist only in the web tokens; `landing/app/globals.css` has no motion tokens and no `xs` or `pill` radius yet.
+- **macOS and landing still draw the previous indigo design.** The web moved to the Design System palette, Inter/IBM Plex Mono and the 13/14 px scale; `Theme.swift` and `landing/app/globals.css` keep the old indigo tokens, type and radius until the macOS work resumes. The web's `data-platform="native"` block keeps the old surfaces and accent tint for native embeds, so those embeds mix them with the new inverse-pill primary and blue signal.
+- **`shadcn/no-arbitrary-values` forces small departures from the Design System in `web/src/components/ui/`:** 12 px badges and chart axis labels (DS 11), 15 px command input (DS 16), `xs` buttons kept at 20 px, inset-ring hairlines, Tailwind `ease-out` instead of the DS curve, and no 32 px `lg` input or select.
+- **Web screens are only partly re-laid out to the Mock.** Tokens and the shared components follow the Design System; screen layouts (Chat, Work, Workflows, Agents, Settings) still need porting from their Mock artboards.
 
 - **Legacy tool logs lack outcome detail and are excluded from tool activity charts.**
 - **Web has not ported the native Machine screen or all Telegram access controls.** Settings → Channels supports bot setup, account pairing and metrics; Home shows separate Telegram histories. Group allowlists and paired-user revocation still use native settings or the operator API.
@@ -345,7 +347,7 @@ Decisions in `docs/adr/` that the code does not yet follow.
 - **Studio export/import and tool-scope widening are not built** (surfaces.md, ADR 0035).
 - **Spans are not pinned to open Issues, and no LLM labels quality failures** (runtime-and-safety.md, ADR 0003).
 - **Document versions: ADR 0022 says managed Git, ADR 0011 (proposed) and ADR 0035 say DB-backed.** Decide before building Library merges and splits.
-- **The web app does not follow DESIGN.md type and token names.** It uses the system font with 14px body text instead of Inter/JetBrains Mono at 16px, and shadcn token names instead of the semantic tokens; `Theme.swift` says `raised`/`sunken` and `pink` where DESIGN.md says `surfaceRaised`/`surfaceSunken` and `rose` (DESIGN.md itself names both pink and rose).
+- **`Theme.swift` says `raised`/`sunken` and `pink`** where DESIGN.md says `surfaceRaised`/`surfaceSunken` and `rose`.
 - **`rushdino configure --help` omits `vercel`** although the provider parser accepts it.
 
 - **Gateway catalogs do not report exact reasoning-effort ranges.** OpenRouter, Vercel and OpenCode currently expose a reasoning flag but no verified per-model effort enum. Their chat picker uses the provider default rather than guessing levels; add validated transport-specific metadata before offering overrides. Explicit thinking-off is not yet exposed in the chat picker because the existing unified Off value omits the OpenAI effort parameter rather than sending `none`.

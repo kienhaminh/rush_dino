@@ -1,4 +1,4 @@
-use super::SendMessageTool;
+use super::{SendMessageTool, SendUserTool};
 use crate::{
     caller::{PermissionPolicy, Turn},
     system_broker::{
@@ -6,7 +6,10 @@ use crate::{
         UserMessageRequest,
     },
     tool_registry::Tool,
-    tools::bash::{with_tool_execution_context, ToolExecutionContext},
+    tools::{
+        bash::{with_tool_execution_context, ToolExecutionContext},
+        present_message::PresentMessageResult,
+    },
 };
 use async_trait::async_trait;
 use rushdino_common::{AppError, Result};
@@ -103,4 +106,43 @@ async fn send_uses_execution_context_and_rejects_invalid_requests() {
     }
     assert_eq!(broker.0.lock().unwrap().len(), 1);
     assert_eq!(tool.max_calls_per_turn(), Some(3));
+}
+
+#[tokio::test]
+async fn send_user_records_notification_and_returns_presentation_envelope() {
+    let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = Arc::new(pool);
+
+    let broker = Arc::new(Broker::default());
+    let tool = SendUserTool::with_pool(broker.clone(), pool.clone());
+    let ctx = ToolExecutionContext {
+        conversation_id: Some("desktop".into()),
+        run_id: Some("run-desktop-1".into()),
+        ..context()
+    };
+    let encoded = with_tool_execution_context(
+        ctx,
+        tool.execute(json!({"text": "  Đã kiểm tra xong cấu hình.  "})),
+    )
+    .await
+    .unwrap();
+
+    let decoded = PresentMessageResult::decode(&encoded)
+        .unwrap()
+        .expect("send_user returns a PresentMessageResult envelope");
+    assert_eq!(
+        decoded.rich_content.fallback_text,
+        "Đã kiểm tra xong cấu hình."
+    );
+    assert!(decoded.output.contains("\"status\":\"sent\""));
+
+    let stored_texts: Vec<String> = sqlx::query_scalar(
+        "SELECT text FROM user_notifications WHERE conversation_id='desktop' AND run_id='run-desktop-1'",
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(stored_texts, vec!["Đã kiểm tra xong cấu hình."]);
+    assert!(broker.0.lock().unwrap().is_empty());
 }

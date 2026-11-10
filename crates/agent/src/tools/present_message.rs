@@ -98,6 +98,10 @@ impl PresentMessageResult {
             "structured presentation accepted with {} blocks",
             rich_content.blocks.len()
         );
+        Self::with_output(output, rich_content)
+    }
+
+    pub(crate) fn with_output(output: String, rich_content: RichContent) -> Self {
         Self {
             kind: MESSAGE_RESULT_KIND.to_owned(),
             output,

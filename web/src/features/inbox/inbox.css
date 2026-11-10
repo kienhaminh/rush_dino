@@ -567,7 +567,7 @@
 }
 .aic-row time {
   color: var(--aic-muted);
-  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-family: var(--font-code);
   font-size: var(--type-micro);
   font-variant-numeric: tabular-nums;
 }

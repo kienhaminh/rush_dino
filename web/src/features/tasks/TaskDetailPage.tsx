@@ -766,7 +766,7 @@ function TaskStep({
                 <code>{execution.executionId}</code>
                 {execution.commandTaskId && execution.executionId ? (
                   <a
-                    className="text-primary underline-offset-4 hover:underline"
+                    className="text-accent-foreground underline-offset-4 hover:underline"
                     href={`/api/commands/v1/tasks/${encodeURIComponent(execution.commandTaskId)}/executions/${encodeURIComponent(execution.executionId)}`}
                     target="_blank"
                     rel="noopener"
@@ -781,7 +781,7 @@ function TaskStep({
       ) : null}
       {audit ? (
         <Link
-          className="inline-flex items-center gap-1 rounded-sm text-xs text-primary underline-offset-4 hover:underline outline-none focus-visible:ring-2 focus-visible:ring-ring/65"
+          className="inline-flex items-center gap-1 rounded-sm text-xs text-accent-foreground underline-offset-4 hover:underline outline-none focus-visible:ring-2 focus-visible:ring-ring/65"
           to={audit}
         >
           Open execution audit{" "}
