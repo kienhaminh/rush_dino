@@ -1390,6 +1390,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn temp_paths_share_one_write_lock() {
+        let workspace = tempfile::tempdir().unwrap();
+        let held = lock_temp_scope([workspace.path()])
+            .await
+            .expect("a temp workspace takes the temp lock");
+        let mut others = vec![
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir_in("/tmp").unwrap(),
+            tempfile::tempdir_in("/var/tmp").unwrap(),
+        ];
+        if Path::new("/dev/shm").is_dir() {
+            others.push(tempfile::tempdir_in("/dev/shm").unwrap());
+        }
+        for other in &others {
+            // Not canonical: "/." resolves away, and /tmp is /private/tmp on macOS.
+            let path = other.path().join(".");
+            let waited = tokio::time::timeout(
+                std::time::Duration::from_millis(200),
+                lock_temp_scope([path.as_path()]),
+            )
+            .await;
+            assert!(waited.is_err(), "{} ran beside the holder", path.display());
+        }
+        assert!(
+            lock_temp_scope([Path::new("/rushdino-s3-a"), Path::new("/rushdino-s3-b")])
+                .await
+                .is_none(),
+            "a scope without a temp path waited for the temp lock"
+        );
+        drop(held);
+    }
+
+    #[tokio::test]
+    async fn temp_lock_released_after_shell_failure() {
+        let next = tempfile::tempdir().unwrap();
+        let next_shell_runs = || async {
+            let guard = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                lock_temp_scope([next.path()]),
+            )
+            .await;
+            assert!(guard.expect("the temp lock was released").is_some());
+        };
+
+        let failed = tempfile::tempdir().unwrap();
+        let failed = tokio::spawn(async move {
+            let _held = lock_temp_scope([failed.path()]).await;
+            panic!("shell failed");
+        })
+        .await;
+        assert!(failed.is_err(), "the failing shell panicked");
+        next_shell_runs().await;
+
+        let killed = tokio::time::timeout(std::time::Duration::from_millis(200), async {
+            let _held = lock_temp_scope([next.path()]).await;
+            std::future::pending::<()>().await;
+        })
+        .await;
+        assert!(killed.is_err(), "the hanging shell timed out");
+        next_shell_runs().await;
+    }
+
+    #[tokio::test]
     async fn respects_max_delegation_depth() {
         let dir = std::env::temp_dir().join(format!("test-depth-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
