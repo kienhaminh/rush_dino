@@ -25,10 +25,10 @@ case "$1" in
     check in_flight_shell_without_receipt_is_unknown_and_not_rerun rushdino-agent --lib approval_checkpoint::tests::in_flight_shell_without_receipt_is_unknown_and_not_rerun
     ;;
   h6)
-    check project_delegations_keep_separate_worktrees_with_dirty_caller_state rushdino-server '--test=it' delegation_worktrees::project_delegations_keep_separate_worktrees_with_dirty_caller_state
+    check parallel_delegations_get_separate_worktrees_and_branches rushdino-server '--test=it' delegation_worktrees::parallel_delegations_get_separate_worktrees_and_branches
     check worktree_list_shows_owner_branch_and_state rushdino-server '--test=it' delegation_worktrees::worktree_list_shows_owner_branch_and_state
     check delegation_worktree_cap_is_enforced rushdino-server '--test=it' delegation_worktrees::delegation_worktree_cap_is_enforced
-    check remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches rushdino-server '--test=it' worktree_scripts::remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches
+    check gc_removes_only_clean_merged_delegation_worktrees rushdino-server '--test=it' delegation_worktrees::gc_removes_only_clean_merged_delegation_worktrees
     ;;
   *) echo 'usage: scripts/check-always-on.sh <slice>' >&2; exit 2 ;;
 esac
