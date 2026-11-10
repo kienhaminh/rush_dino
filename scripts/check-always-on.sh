@@ -24,6 +24,10 @@ case "$1" in
     check unrecorded_shell_runs_once_across_restart rushdino-agent --lib approval_checkpoint::tests::unrecorded_shell_runs_once_across_restart
     check in_flight_shell_without_receipt_is_unknown_and_not_rerun rushdino-agent --lib approval_checkpoint::tests::in_flight_shell_without_receipt_is_unknown_and_not_rerun
     ;;
+  h2)
+    check crash_between_claim_and_durable_launch_is_unknown_not_lost rushdino-server '--test=it' claimed_approval_recovery::crash_between_claim_and_durable_launch_is_unknown_not_lost
+    check repeated_restarts_keep_one_approval_root rushdino-server '--test=it' claimed_approval_recovery::repeated_restarts_keep_one_approval_root
+    ;;
   h3)
     check child_runs_reach_terminal_state_after_parent_abort_or_restart rushdino-server '--test=it' delegate_child_run_lifecycle::child_runs_reach_terminal_state_after_parent_abort_or_restart
     check delegate_processes_stop_when_delegation_ends rushdino-server '--test=it' delegate_child_run_lifecycle::delegate_processes_stop_when_delegation_ends
