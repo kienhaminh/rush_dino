@@ -24,6 +24,13 @@ case "$1" in
     check unrecorded_shell_runs_once_across_restart rushdino-agent --lib approval_checkpoint::tests::unrecorded_shell_runs_once_across_restart
     check in_flight_shell_without_receipt_is_unknown_and_not_rerun rushdino-agent --lib approval_checkpoint::tests::in_flight_shell_without_receipt_is_unknown_and_not_rerun
     ;;
+  s3)
+    check shells_in_different_workspaces_serialize_on_temp_scope rushdino-agent --lib tools::bash::tests::shells_in_different_workspaces_serialize_on_temp_scope
+    check temp_paths_share_one_write_lock rushdino-agent --lib tools::bash::tests::temp_paths_share_one_write_lock
+    check temp_lock_released_after_shell_failure rushdino-agent --lib tools::bash::tests::temp_lock_released_after_shell_failure
+    check shells_without_temp_scope_run_in_parallel rushdino-agent --lib tools::bash::tests::shells_without_temp_scope_run_in_parallel
+    check the_same_write_scope_is_serialized_and_another_scope_is_not rushdino-agent --lib tools::delegate_to_agent::tests::the_same_write_scope_is_serialized_and_another_scope_is_not
+    ;;
   *) echo 'usage: scripts/check-always-on.sh <slice>' >&2; exit 2 ;;
 esac
 if [[ -n $failed ]]; then echo "FAIL $1: $failed"; exit 1; fi

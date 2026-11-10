@@ -223,6 +223,11 @@ impl Tool for ShellExecTool {
             .and_then(|frame| frame["active_shell"]["id"].as_str().map(str::to_owned))
         {
             guard_sensitive_file(command, permission_policy)?;
+            let _temp_scope = crate::tools::delegate_to_agent::lock_temp_scope(
+                std::iter::once(request.workspace.as_path())
+                    .chain(request.writable.iter().map(PathBuf::as_path)),
+            )
+            .await;
             let result = self.broker.resume_shell(&id).await?;
             if let Some(mut frame) = crate::approval_checkpoint::current() {
                 frame
@@ -267,6 +272,11 @@ impl Tool for ShellExecTool {
                     if safety.kill_switch.engaged() {
                         return Err(crate::safety::halted());
                     }
+                    let _temp_scope = crate::tools::delegate_to_agent::lock_temp_scope(
+                        std::iter::once(launch.workspace.as_path())
+                            .chain(request.writable.iter().map(PathBuf::as_path)),
+                    )
+                    .await;
                     let shell_id = crate::shell_inflight::new_id();
                     let pool = crate::approval_checkpoint::bound_pool();
                     if let Some(pool) = &pool {

@@ -1,9 +1,14 @@
 use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
 };
 
 use async_trait::async_trait;
+use futures::future::join_all;
 use serde_json::json;
 
 use rushdino_common::Result;
@@ -316,4 +321,194 @@ fn long_output_keeps_its_head_and_tail_and_says_what_was_cut() {
     let vietnamese = "đ".repeat(3_000);
     let clipped = super::clip_output(&vietnamese, 1_000);
     assert!(clipped.starts_with(&"đ".repeat(500)));
+}
+
+/// The temp write scope is process-wide, so the tests that measure it take turns.
+static TEMP_SCOPE_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Counts shells running at once. Each run waits up to 2 s for a second one to start, so shells
+/// that may overlap do; "fail" errors and "hang" never finishes.
+#[derive(Default)]
+struct ConcurrencyBroker {
+    active: AtomicUsize,
+    peak: AtomicUsize,
+}
+
+struct Running<'a>(&'a AtomicUsize);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl SystemBroker for ConcurrencyBroker {
+    async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
+        let launch = self.prepare_shell(&request).await?;
+        self.execute_prepared_shell(request, launch).await
+    }
+
+    async fn prepare_shell(&self, request: &ShellExecRequest) -> Result<ShellLaunch> {
+        Ok(ShellLaunch {
+            workspace: request.workspace.clone(),
+            cwd: request.workspace.clone(),
+            fence: None,
+            env: vec![],
+            caller_token: None,
+        })
+    }
+
+    async fn execute_prepared_shell(
+        &self,
+        request: ShellExecRequest,
+        _: ShellLaunch,
+    ) -> Result<ShellExecResult> {
+        let running = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(running, Ordering::SeqCst);
+        let _running = Running(&self.active);
+        match request.command.as_str() {
+            "hang" => std::future::pending().await,
+            "fail" => Err(rushdino_common::AppError::Validation(
+                "shell failed".to_owned(),
+            )),
+            _ => {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+                while self.active.load(Ordering::SeqCst) < 2
+                    && tokio::time::Instant::now() < deadline
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Ok(ShellExecResult {
+                    exit_status: "exit status: 0".to_owned(),
+                    stdout: "ok".to_owned(),
+                    stderr: String::new(),
+                    cwd: request.workspace,
+                    source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
+                })
+            }
+        }
+    }
+
+    async fn request_user_input(&self, _request: InputRequest) -> Result<InputRequestResult> {
+        Ok(InputRequestResult::cancelled())
+    }
+}
+
+async fn concurrency_tool(broker: Arc<ConcurrencyBroker>) -> super::ShellExecTool {
+    let library = Arc::new(crate::library::Library::new(
+        sqlx::SqlitePool::connect_lazy("sqlite::memory:").expect("lazy pool"),
+        PathBuf::from("/tmp/home"),
+        None,
+    ));
+    super::ShellExecTool::new(
+        30,
+        broker.clone(),
+        PathBuf::from("/tmp/home"),
+        library,
+        crate::danger::Guard::new_with_reviewer_and_policy(
+            broker,
+            None,
+            vec![],
+            PathBuf::from("/tmp"),
+            true,
+            None,
+            Arc::new(std::sync::atomic::AtomicU8::new(2)),
+        ),
+        crate::safety::test_safety().await,
+    )
+}
+
+async fn run_in(tool: &super::ShellExecTool, workspace: &Path, command: &str) -> Result<String> {
+    let context = ToolExecutionContext {
+        actor_id: "main".to_owned(),
+        session_id: None,
+        conversation_id: None,
+        run_id: None,
+        delegation_depth: 0,
+        turn: crate::caller::Turn::Agent,
+        permission_policy: crate::caller::PermissionPolicy::FullAccess,
+        permission_task: None,
+        workspace_override: Some(workspace.to_path_buf()),
+        root_run_id: None,
+        root_chat: None,
+        parent_context: None,
+        ws_event_tx: None,
+    };
+    super::with_tool_execution_context(context, tool.execute(json!({ "command": command }))).await
+}
+
+/// Runs one shell in each workspace at once and returns how many ran at the same time.
+async fn peak_of_shells_in(workspaces: &[PathBuf]) -> usize {
+    let broker = Arc::new(ConcurrencyBroker::default());
+    let tool = concurrency_tool(broker.clone()).await;
+    for result in join_all(
+        workspaces
+            .iter()
+            .map(|workspace| run_in(&tool, workspace, "echo")),
+    )
+    .await
+    {
+        result.expect("shell should succeed");
+    }
+    broker.peak.load(Ordering::SeqCst)
+}
+
+#[tokio::test]
+async fn shells_in_different_workspaces_serialize_on_temp_scope() {
+    let _turn = TEMP_SCOPE_TESTS.lock().await;
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    assert_eq!(
+        peak_of_shells_in(&[a.path().to_path_buf(), b.path().to_path_buf()]).await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn temp_paths_share_one_write_lock() {
+    let _turn = TEMP_SCOPE_TESTS.lock().await;
+    let mut dirs = vec![
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir_in("/tmp").unwrap(),
+        tempfile::tempdir_in("/var/tmp").unwrap(),
+    ];
+    if Path::new("/dev/shm").is_dir() {
+        dirs.push(tempfile::tempdir_in("/dev/shm").unwrap());
+    }
+    let mut workspaces: Vec<PathBuf> = dirs.iter().map(|dir| dir.path().to_path_buf()).collect();
+    // Not canonical: on macOS /tmp is /private/tmp, and "/." is resolved away everywhere.
+    workspaces[1].push(".");
+    assert_eq!(peak_of_shells_in(&workspaces).await, 1);
+}
+
+#[tokio::test]
+async fn temp_lock_released_after_shell_failure() {
+    let _turn = TEMP_SCOPE_TESTS.lock().await;
+    let tool = concurrency_tool(Arc::new(ConcurrencyBroker::default())).await;
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let next_shell =
+        || tokio::time::timeout(Duration::from_secs(10), run_in(&tool, b.path(), "echo"));
+
+    assert!(run_in(&tool, a.path(), "fail").await.is_err());
+    next_shell()
+        .await
+        .expect("the next shell ran after a failed one")
+        .unwrap();
+
+    let killed = tokio::time::timeout(Duration::from_millis(200), run_in(&tool, a.path(), "hang"));
+    assert!(killed.await.is_err(), "the hanging shell timed out");
+    next_shell()
+        .await
+        .expect("the next shell ran after a timed-out one")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn shells_without_temp_scope_run_in_parallel() {
+    let _turn = TEMP_SCOPE_TESTS.lock().await;
+    let workspaces = [
+        PathBuf::from("/rushdino-s3-a"),
+        PathBuf::from("/rushdino-s3-b"),
+    ];
+    assert_eq!(peak_of_shells_in(&workspaces).await, 2);
 }

@@ -167,6 +167,23 @@ fn write_scope_lock(workspace: &str) -> Arc<tokio::sync::Mutex<()>> {
     session_lock(&format!("write-scope:{workspace}"))
 }
 
+/// Shells whose write scope reaches a temp root (`crate::seatbelt::temp_roots`) share one
+/// `temp` write scope whatever their workspace. A delegation takes its workspace lock before
+/// its shells run, and a shell takes `temp` last while holding no other, so the locks never cycle.
+pub(crate) async fn lock_temp_scope(
+    paths: impl IntoIterator<Item = &Path>,
+) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+    let roots = crate::seatbelt::temp_roots();
+    if paths.into_iter().any(|path| {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        roots.iter().any(|root| path.starts_with(root))
+    }) {
+        Some(write_scope_lock("temp").lock_owned().await)
+    } else {
+        None
+    }
+}
+
 pub struct DelegateToAgentTool {
     pub project_team: Arc<crate::project_team::ProjectTeam>,
     pub agent_manager: Arc<AgentManager>,
@@ -1348,10 +1365,10 @@ mod tests {
 
     #[tokio::test]
     async fn the_same_write_scope_is_serialized_and_another_scope_is_not() {
-        let shared = write_scope_lock("/tmp/rushdino-shared-write-scope");
+        let shared = write_scope_lock("/rushdino-shared-write-scope");
         let held = shared.clone().lock_owned().await;
-        let again = write_scope_lock("/tmp/rushdino-shared-write-scope");
-        let other = write_scope_lock("/tmp/rushdino-other-write-scope");
+        let again = write_scope_lock("/rushdino-shared-write-scope");
+        let other = write_scope_lock("/rushdino-other-write-scope");
         assert!(
             tokio::time::timeout(std::time::Duration::from_millis(200), other.lock())
                 .await

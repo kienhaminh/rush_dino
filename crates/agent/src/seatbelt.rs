@@ -114,21 +114,28 @@ const RUNTIME_STATE: [&str; 8] = [
     ".supervisor",
 ];
 
+/// The temp directories every shell may write, canonicalized; together they are one write scope.
+pub(crate) fn temp_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for root in [std::env::temp_dir(), "/tmp".into(), "/var/tmp".into()] {
+        if let Ok(root) = root.canonicalize() {
+            roots.push(root);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(shm) = Path::new("/dev/shm").canonicalize() {
+        roots.push(shm);
+    }
+    roots
+}
+
 impl Fence {
     /// Writes allowed in `workspace`, `folders`, the temp directories and the home caches; the
     /// runtime state under `runtime_home` is closed. `folders` must be canonical.
     pub fn for_workspace(workspace: &Path, runtime_home: &Path, folders: &[PathBuf]) -> Self {
         let mut writable = vec![workspace.to_path_buf()];
         writable.extend_from_slice(folders);
-        for root in [std::env::temp_dir(), "/tmp".into(), "/var/tmp".into()] {
-            if let Ok(root) = root.canonicalize() {
-                writable.push(root);
-            }
-        }
-        #[cfg(target_os = "linux")]
-        if let Ok(shm) = Path::new("/dev/shm").canonicalize() {
-            writable.push(shm);
-        }
+        writable.extend(temp_roots());
         if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
             writable.extend(HOME_CACHES.iter().map(|cache| home.join(cache)));
         }
