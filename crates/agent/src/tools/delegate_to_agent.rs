@@ -273,26 +273,6 @@ async fn delegation_repository(
     .await
 }
 
-fn worktree_limit(repo: &Path) -> Result<Option<usize>> {
-    let path = repo.join(".rushdino/delegation-worktrees.toml");
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    let value: toml::Value = toml::from_str(&text).map_err(|error| {
-        AppError::Validation(format!("invalid delegation worktree policy: {error}"))
-    })?;
-    let limit = value
-        .get("max_linked_worktrees")
-        .and_then(toml::Value::as_integer)
-        .and_then(|value| usize::try_from(value).ok())
-        .ok_or_else(|| {
-            AppError::Validation("max_linked_worktrees must be a non-negative integer".into())
-        })?;
-    Ok(Some(limit))
-}
-
 fn retain_worktree_error(
     error: AppError,
     worktree: Option<&crate::delegation_worktrees::DelegationWorktree>,
@@ -744,10 +724,11 @@ impl Tool for DelegateToAgentTool {
                 (Some(repo), None) => {
                     let repo = repo.clone();
                     let assignment = child_run_id.clone();
+                    let owner = agent_name.to_owned();
                     Some(
                         crate::workspace_fork::blocking(move || {
-                            let limit = worktree_limit(&repo)?;
-                            crate::delegation_worktrees::claim(&repo, &assignment, limit)
+                            let limit = crate::delegation_worktrees::worktree_limit(&repo)?;
+                            crate::delegation_worktrees::claim(&repo, &assignment, limit, &owner)
                         })
                         .await?,
                     )
@@ -762,10 +743,11 @@ impl Tool for DelegateToAgentTool {
         } else if let Some(repo) = &repository {
             let repo = repo.clone();
             let assignment = child_run_id.clone();
+            let owner = agent_name.to_owned();
             Some(
                 crate::workspace_fork::blocking(move || {
-                    let limit = worktree_limit(&repo)?;
-                    crate::delegation_worktrees::claim(&repo, &assignment, limit)
+                    let limit = crate::delegation_worktrees::worktree_limit(&repo)?;
+                    crate::delegation_worktrees::claim(&repo, &assignment, limit, &owner)
                 })
                 .await?,
             )

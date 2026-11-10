@@ -287,6 +287,9 @@ api_routes! {
     "/api/projects/:project/folders/:folder/delegation-worktrees" {
         GET routes::delegation_worktrees::list => "List retained delegation worktrees",
     }
+    "/api/projects/:project/folders/:folder/delegation-worktrees/gc" {
+        POST routes::delegation_worktrees::gc => "Remove merged, clean, inactive delegation worktrees",
+    }
     "/api/projects/:project/folders/:folder/delegation-worktrees/:assignment" {
         DELETE routes::delegation_worktrees::remove => "Remove an unchanged delegation worktree",
     }

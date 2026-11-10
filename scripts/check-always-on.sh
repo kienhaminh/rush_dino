@@ -29,6 +29,12 @@ case "$1" in
     check temp_lock_released_after_shell_failure rushdino-agent --lib tools::delegate_to_agent::tests::temp_lock_released_after_shell_failure
     check the_same_write_scope_is_serialized_and_another_scope_is_not rushdino-agent --lib tools::delegate_to_agent::tests::the_same_write_scope_is_serialized_and_another_scope_is_not
     ;;
+  h6)
+    check parallel_delegations_get_separate_worktrees_and_branches rushdino-server '--test=it' delegation_worktrees::parallel_delegations_get_separate_worktrees_and_branches
+    check worktree_list_shows_owner_branch_and_state rushdino-server '--test=it' delegation_worktrees::worktree_list_shows_owner_branch_and_state
+    check delegation_worktree_cap_is_enforced rushdino-server '--test=it' delegation_worktrees::delegation_worktree_cap_is_enforced
+    check gc_removes_only_clean_merged_delegation_worktrees rushdino-server '--test=it' delegation_worktrees::gc_removes_only_clean_merged_delegation_worktrees
+    ;;
   *) echo 'usage: scripts/check-always-on.sh <slice>' >&2; exit 2 ;;
 esac
 if [[ -n $failed ]]; then echo "FAIL $1: $failed"; exit 1; fi
