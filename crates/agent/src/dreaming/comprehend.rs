@@ -309,7 +309,7 @@ impl Consolidator<'_> {
 }
 
 /// The question from a legacy question-and-answer Observation's text.
-fn question_in_observation(content: &str) -> Option<String> {
+pub(crate) fn question_in_observation(content: &str) -> Option<String> {
     let rest = content.split(" asked Main: ").nth(1)?;
     let question = rest.split(" Answer: ").next()?.trim();
     (!question.is_empty()).then(|| question.to_owned())
@@ -318,3 +318,7 @@ fn question_in_observation(content: &str) -> Option<String> {
 fn object(content: &str) -> Option<Value> {
     serde_json::from_str(super::embedded_json(content)?).ok()
 }
+
+#[cfg(test)]
+#[path = "comprehend_tests.rs"]
+mod tests;
