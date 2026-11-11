@@ -429,6 +429,8 @@ async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only
         (live == 0).then_some(live)
     })
     .await;
+    // Keep the switch engaged across dispatcher ticks before checking resumability.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     let paused = api
         .wait_for_workflow_reason(&killed_plan, "waiting_for_input", "kill_switch")
         .await;
@@ -443,7 +445,6 @@ async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only
     let still_operator_paused = api.workflow(&operator_plan).await;
     assert_eq!(still_operator_paused["reason"], "paused");
 
-    tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(
         cron_runs(&api, &job).await.is_empty(),
         "scheduler fired while engaged"

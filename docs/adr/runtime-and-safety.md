@@ -101,7 +101,7 @@ Why: the operator can choose the tradeoff between interactive approval, an indep
 ## No resource budgets; runaway work is bounded by execution controls (ADR 0033)
 
 - RushDino does not budget spend or tokens: no daily USD caps, spend ledger, Project caps, Workflow reservations, or per-node token ceilings. Checks against a model's context window stay.
-- **The kill switch.** Autonomous provider calls run inside a kill-switch scope: refused while the switch is engaged and dropped when it engages mid-call. Operator-present turns keep answering; delegations and tool-driven turns nested inside them stay killable.
+- **The kill switch.** Autonomous provider calls run inside a kill-switch scope: refused while the switch is engaged and dropped when it engages mid-call. Operator-present turns keep answering; delegations and tool-driven turns nested inside them stay killable. An intentional pause does not move its Task to Needs attention: idle paused Workflows remain resumable on release without operator repair, while uncertain script effects still require reconciliation. Task cancellation remains available while engaged.
 - **What bounds work:** the kill switch, auto-pause after repeated failures, Workflow attempt and node limits, wall-time deadlines, output and artifact size limits, command Task admissions, process deadlines and process admission limits.
 - The attempt limit counts a Workflow's attempts when a node is claimed; reaching it fails the Workflow.
 - End-of-turn usage records carry the provider, model and authentication method used by that turn, including explicit overrides, rather than the engine default.
