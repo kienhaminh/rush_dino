@@ -14,7 +14,12 @@ mod dream_schedule;
 pub mod environments;
 mod epoch_retention;
 mod host_metrics;
+pub mod idle_activity;
 mod idle_compaction;
+mod idle_pending_epochs;
+
+/// Applies pending prompt Epochs when the operator has been idle (integration tests and `run()`).
+pub use idle_pending_epochs::spawn as spawn_idle_pending_epochs;
 #[cfg(target_os = "macos")]
 mod image_artifacts;
 pub mod input_request_gate;
@@ -237,6 +242,7 @@ async fn run_server_with_state(
         }
     });
 
+    crate::idle_pending_epochs::spawn(state.runtime.clone());
     let idle_compaction = tokio::spawn(crate::idle_compaction::run(state.runtime.clone()));
     let api = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
     let serving = async {

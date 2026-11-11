@@ -136,7 +136,6 @@ impl Dreamer {
             tracing::warn!(dream = id, %error, "dream outcome not saved");
         }
         if let Some(engine) = self.post_dream.as_ref() {
-            engine.invalidate_pending_epoch_cache();
             match engine.apply_pending_conversation_epochs().await {
                 Ok(refreshed) if !refreshed.is_empty() => {
                     tracing::info!(count = refreshed.len(), "pending prompt epochs applied after dream");
