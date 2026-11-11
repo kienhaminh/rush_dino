@@ -1,4 +1,4 @@
-"""Behaviour of scripts/dev-build.sh and scripts/sanity/inspect.sh.
+"""Behaviour of the development build, test measurement and database inspection scripts.
 
 Run with `python3 -m unittest discover -s scripts/tests`. dev-build.sh runs
 against stub `git`, `cargo`, `sccache`, `uname` and `codesign`; inspect.sh runs
@@ -12,6 +12,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -121,48 +122,164 @@ class DevBuild(DevBuildCase):
         self.assertEqual(log, ["build wrapper=my-wrapper"])
 
 
-class MeasureFilter(DevBuildCase):
-    def test_preserves_status_and_summary_including_compile_failure(self):
+class MeasureTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="measure 'tests ")
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        self.calls = self.dir / "calls.jsonl"
+        self.out = self.dir / "evidence 'quoted"
+        cargo = self.bin / "cargo"
+        cargo.write_text(f"#!{sys.executable}\n" + '''
+import json, os, sys
+with open(os.environ["CALLS"], "a") as log:
+    log.write(json.dumps({"argv": sys.argv[1:], "wrapper": os.environ.get("RUSTC_WRAPPER"),
+                          "out_dir": os.environ.get("OUT_DIR")}) + "\\n")
+stage = "COMPILE" if "--no-run" in sys.argv else "RUN"
+sys.stdout.write(os.environ.get(stage + "_OUTPUT", ""))
+sys.stdout.flush()
+sys.stderr.write(os.environ.get(stage + "_STDERR", ""))
+sys.exit(int(os.environ.get(stage + "_RC", "0")))
+''')
+        cargo.chmod(0o755)
+
+    def measure(self, *options, cargo_args=None, **env):
+        command = [sys.executable, str(ROOT / "scripts/measure-tests.py"),
+                   "probe 'label", "--out-dir", str(self.out), *options]
+        if cargo_args is not None:
+            command.extend(["--", *cargo_args])
+        result = subprocess.run(
+            command, cwd=self.dir, capture_output=True, text=True,
+            env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}",
+                 "CALLS": str(self.calls), **env},
+        )
+        summary = json.loads((self.out / "probe 'label.json").read_text())
+        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        return result, summary, calls
+
+    def test_counts_only_the_final_summary_per_cargo_target_including_doc_tests(self):
+        output = """    Running unittests src/lib.rs (target/debug/deps/first-123)
+running 1 test
+test result: ok. 99 passed; 0 failed; 8 ignored; 0 measured; 0 filtered out
+test security::cancellation ... ok
+test result: ok. 3 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out
+    Running tests/it/main.rs (target/debug/deps/it-456)
+test result: FAILED. 0 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out
+test cancellation::nested_child ... ok
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out
+   Doc-tests first
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+   Doc-tests second
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+"""
+        result, summary, calls = self.measure(RUN_OUTPUT=output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[0]["argv"], ["test", "--workspace", "--no-fail-fast"])
+        self.assertEqual((summary["pass"], summary["fail"], summary["ignored"]), (10, 0, 3))
+        self.assertEqual(len(summary["targets"]), 4)
+        self.assertEqual(summary["missing_summaries"], [])
+        self.assertEqual((self.out / "probe 'label.log").read_text(), output)
+        self.assertEqual(json.loads(result.stdout), summary)
+        self.assertGreaterEqual(summary["secs"], 0)
+
+    def test_preserves_exact_cargo_status_including_missing_summaries(self):
         for code, output, passed in (
-            (0, "test result: ok. 3 passed; 0 failed; 2 ignored", 3),
-            (17, "test result: FAILED. 3 passed; 1 failed; 2 ignored", 3),
-            (101, "error: could not compile test", 0),
+            (0, "    Running tests/it.rs (target/debug/deps/it)\n"
+                "test result: ok. 3 passed; 0 failed; 2 ignored\n", 3),
+            (17, "    Running tests/it.rs (target/debug/deps/it)\n"
+                 "test security::cancel ... FAILED\n"
+                 "test result: FAILED. 3 passed; 1 failed; 2 ignored\n", 3),
+            (101, "error: could not compile test\n", 0),
+            (23, "    Running tests/it.rs (target/debug/deps/it)\ncrashed\n", 0),
+            (0, "no libtest summary\n", 0),
         ):
-            with self.subTest(code=code):
-                self.stub("cargo", f'echo "{output}"\nexit {code}\n')
-                out = self.dir / f"filter-{code}"
-                result = subprocess.run(
-                    ["/bin/bash", str(ROOT / "scripts/measure-filter.sh"), "probe", "test"],
-                    env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "OUT_DIR": str(out)},
-                    capture_output=True,
-                    text=True,
-                )
+            with self.subTest(code=code, output=output):
+                result, summary, _ = self.measure(RUN_OUTPUT=output, RUN_RC=str(code))
                 self.assertEqual(result.returncode, code, result.stderr)
-                summary = json.loads((out / "probe.json").read_text())
                 self.assertEqual(summary["rc"], code)
                 self.assertEqual(summary["pass"], passed)
-                self.assertEqual((out / "probe.log").read_text().strip(), output)
+                self.assertEqual(summary["fail"], 1 if code == 17 else 0)
+                self.assertEqual(summary["has_test_summary"], passed > 0)
+                if code == 23:
+                    self.assertEqual(len(summary["missing_summaries"]), 1)
+                self.assertEqual((self.out / "probe 'label.log").read_text(), output)
 
+    def test_compile_first_forwards_build_options_but_not_libtest_options(self):
+        args = ["test", "-p", "rushdino-server", "--test", "it", "--manifest-path",
+                "a 'quoted path/Cargo.toml", "--", "security::cancellation",
+                "--exact", "--nocapture", "--test-threads=1"]
+        output = "    Running tests/it.rs (target/debug/deps/it)\n"
+        output += "test result: ok. 1 passed; 0 failed; 0 ignored\n"
+        result, summary, calls = self.measure(
+            "--compile-first", cargo_args=args, RUN_OUTPUT=output,
+            COMPILE_OUTPUT="compiled\n", COMPILE_STDERR="compile stderr\n",
+            RUSTC_WRAPPER="chosen wrapper", OUT_DIR="inherited build output",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([call["argv"] for call in calls], [args[:7] + ["--no-run"], args])
+        self.assertTrue(all(call["wrapper"] == "chosen wrapper" for call in calls))
+        self.assertTrue(all(call["out_dir"] == "inherited build output" for call in calls))
+        self.assertEqual(summary["compile"]["rc"], 0)
+        self.assertGreaterEqual(summary["compile"]["secs"], 0)
+        self.assertEqual(summary["command"], ["cargo", *args])
+        self.assertEqual((self.out / "probe 'label-compile.log").read_text(),
+                         "compiled\ncompile stderr\n")
 
-class MeasureWorkspaceWall(DevBuildCase):
-    def test_preserves_cargo_status_and_writes_the_summary_on_success_and_failure(self):
-        for code in (0, 17):
-            with self.subTest(code=code):
-                self.stub("cargo", f'echo "test result: ok. 3 passed; 0 failed; 2 ignored"\nexit {code}\n')
-                out = self.dir / f"result-{code}"
-                result = subprocess.run(
-                    ["/bin/bash", str(ROOT / "scripts/measure-workspace-wall.sh"), "probe", str(out)],
-                    env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}"},
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(result.returncode, code, result.stderr)
-                summary = json.loads((out / "probe-wall.json").read_text())
-                self.assertEqual(summary["rc"], code)
-                self.assertEqual(summary["pass"], 3)
-                self.assertEqual(summary["ignored"], 2)
-                self.assertIn("DONE_WALL_probe", result.stdout)
-                self.assertIn("3 passed", (out / "probe-wall.log").read_text())
+    def test_compile_first_stops_on_failure_and_retains_its_exact_status(self):
+        result, summary, calls = self.measure(
+            "--compile-first", COMPILE_RC="86", COMPILE_STDERR="compile failed\n",
+        )
+        self.assertEqual(result.returncode, 86, result.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["argv"], ["test", "--workspace", "--no-fail-fast", "--no-run"])
+        self.assertEqual(summary["rc"], 86)
+        self.assertEqual(summary["compile"]["rc"], 86)
+        self.assertIsNone(summary["secs"])
+        self.assertEqual(summary["targets"], [])
+        self.assertFalse((self.out / "probe 'label.log").exists())
+        self.assertEqual((self.out / "probe 'label-compile.log").read_text(), "compile failed\n")
+
+    def test_compile_success_does_not_mask_test_failure(self):
+        result, summary, calls = self.measure("--compile-first", RUN_RC="29", RUN_STDERR="aborted\n")
+        self.assertEqual(result.returncode, 29, result.stderr)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(summary["rc"], 29)
+        self.assertEqual(summary["compile"]["rc"], 0)
+        self.assertEqual((self.out / "probe 'label.log").read_text(), "aborted\n")
+
+    def test_color_and_zero_test_targets_and_explicit_filters_are_preserved(self):
+        output = "\x1b[1m\x1b[32m   Doc-tests\x1b[0m sample\n"
+        output += "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out\n"
+        args = ["test", "--doc", "--", "a 'quoted filter", "--ignored", "--exact"]
+        result, summary, calls = self.measure(cargo_args=args, RUN_STDERR=output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[0]["argv"], args)
+        self.assertTrue(summary["has_test_summary"])
+        self.assertEqual(summary["targets"][0]["target"], "Doc-tests sample")
+        self.assertEqual(summary["targets"][0]["result"], {"pass": 0, "fail": 0, "ignored": 0})
+        self.assertEqual((self.out / "probe 'label.log").read_text(), output)
+
+    def test_missing_target_summary_does_not_reuse_the_previous_target_result(self):
+        output = "    Running tests/first.rs (target/debug/deps/first)\n"
+        output += "test result: ok. 4 passed; 0 failed; 0 ignored\n"
+        output += "    Running tests/second.rs (target/debug/deps/second)\naborted\n"
+        result, summary, _ = self.measure(RUN_OUTPUT=output, RUN_RC="101")
+        self.assertEqual(result.returncode, 101, result.stderr)
+        self.assertEqual(summary["pass"], 4)
+        self.assertIsNone(summary["targets"][1]["result"])
+        self.assertEqual(summary["missing_summaries"], ["Running tests/second.rs (target/debug/deps/second)"])
+
+    def test_quiet_unscoped_summaries_are_flagged_instead_of_double_counted(self):
+        output = "test result: ok. 99 passed; 0 failed; 0 ignored\n"
+        output += "test result: ok. 2 passed; 0 failed; 0 ignored\n"
+        result, summary, calls = self.measure(cargo_args=["test", "-q"], RUN_OUTPUT=output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[0]["argv"], ["test", "-q"])
+        self.assertEqual(summary["unscoped_summaries"], 2)
+        self.assertFalse(summary["has_test_summary"])
+        self.assertEqual(summary["pass"], 0)
 
 
 USED = "a" * 16
