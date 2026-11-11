@@ -107,6 +107,34 @@ impl crate::engine::AgentEngine {
         Ok(messages)
     }
 
+    /// Rebinds the conversation to the current prompt snapshot without clearing history.
+    /// Returns `false` when the bound Epoch already matches the latest snapshot.
+    pub async fn refresh_conversation_prompt(&self, conversation_id: &str) -> Result<bool> {
+        let conversation = self.conversation.get_conversation(conversation_id).await?;
+        if conversation.kind != ConversationKind::User {
+            return Err(rushdino_common::AppError::Validation(
+                "Only user conversations can refresh their prompt.".to_owned(),
+            ));
+        }
+        self.runtime
+            .with_idle_conversation_lane(conversation_id, async {
+                let Some(binding) = self.epochs.conversation_binding(conversation_id).await? else {
+                    return Ok(false);
+                };
+                let fresh = self
+                    .conversation_snapshot(conversation_id, binding.variant)
+                    .await;
+                if binding.epoch.digest == fresh.digest() {
+                    return Ok(false);
+                }
+                self.epochs
+                    .rebind_conversation(conversation_id, binding.variant, fresh)
+                    .await?;
+                Ok(true)
+            })
+            .await
+    }
+
     /// Manually summarize older context while preserving the transcript. Returns `false` when
     /// there is only the latest exchange or no eligible history to summarize.
     pub async fn compact_conversation(

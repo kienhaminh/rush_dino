@@ -86,6 +86,28 @@ public struct ConversationDetail: Decodable, Sendable {
     /// first received them closed.
     public let pendingInputRequests: [InputRequest]?
     public let latestMetrics: ConversationMetrics?
+    public let epochId: String?
+    /// Present when the request asks the server to compare the bound Epoch with the current snapshot.
+    public let pendingChanges: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id, messages, pendingInputRequests, latestMetrics, epochId, pendingChanges
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        messages = try container.decode([ChatMessage].self, forKey: .messages)
+        pendingInputRequests = try container.decodeIfPresent([InputRequest].self, forKey: .pendingInputRequests)
+        latestMetrics = try container.decodeIfPresent(ConversationMetrics.self, forKey: .latestMetrics)
+        epochId = try container.decodeIfPresent(String.self, forKey: .epochId)
+        pendingChanges = try container.decodeIfPresent(Bool.self, forKey: .pendingChanges)
+    }
+}
+
+public struct RefreshConversationPromptResponse: Decodable, Sendable {
+    public let status: String
+    public let epochId: String?
 }
 
 /// Token usage of the conversation's last recorded turn.

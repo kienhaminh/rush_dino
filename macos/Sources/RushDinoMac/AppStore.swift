@@ -250,6 +250,9 @@ final class AppStore {
 
     var killSwitch: KillSwitchState?
     var killSwitchPending = false
+    var conversationEpochId: String?
+    var pendingPromptChanges: Bool?
+    var promptRefreshPending = false
     var cronJobs: [CronJob] = []
     /// Cron job or Agent id with a resume in flight.
     var resumingItemID: String?
@@ -598,12 +601,14 @@ final class AppStore {
         }
         guard let api else { return }
         do {
-            let detail = try await api.getConversation(conversationID)
+            let detail = try await api.getConversation(conversationID, includePendingEpoch: true)
             guard !Task.isCancelled,
                   selectedConversationID == conversationID,
                   conversationSocketRequestID == requestID else { return }
             messages = detail.messages
             latestMetrics = detail.latestMetrics
+            conversationEpochId = detail.epochId
+            pendingPromptChanges = detail.pendingChanges
             for request in detail.pendingInputRequests ?? []
             where !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
                 pendingInputRequests.append(request)

@@ -71,6 +71,17 @@ pub struct CompactConversationResponse {
     pub status: &'static str,
 }
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefreshConversationPromptRequest {}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshConversationPromptResponse {
+    pub status: &'static str,
+    pub epoch_id: Option<String>,
+}
+
 pub async fn list_conversations(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
     let engine = state.engine()?;
     let items = engine
@@ -123,6 +134,23 @@ pub async fn compact_conversation(
         .await?;
     Ok(Json(CompactConversationResponse {
         status: if compacted { "compacted" } else { "unchanged" },
+    }))
+}
+
+pub async fn refresh_conversation_prompt(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(_request): Json<RefreshConversationPromptRequest>,
+) -> Result<Json<RefreshConversationPromptResponse>> {
+    let engine = state.engine()?;
+    engine
+        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
+        .await?;
+    let refreshed = engine.refresh_conversation_prompt(&id).await?;
+    let epoch = engine.conversation_epoch_status(&id, false).await?;
+    Ok(Json(RefreshConversationPromptResponse {
+        status: if refreshed { "refreshed" } else { "unchanged" },
+        epoch_id: epoch.epoch_id,
     }))
 }
 

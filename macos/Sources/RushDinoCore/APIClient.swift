@@ -66,8 +66,20 @@ public final class APIClient: Sendable {
         try await get("/api/conversations")
     }
 
-    public func getConversation(_ conversationID: String) async throws -> ConversationDetail {
-        try await get("/api/conversations/\(Self.pathSegment(conversationID))")
+    public func getConversation(
+        _ conversationID: String,
+        includePendingEpoch: Bool = false
+    ) async throws -> ConversationDetail {
+        let path = includePendingEpoch
+            ? "/api/conversations/\(Self.pathSegment(conversationID))?pending=true"
+            : "/api/conversations/\(Self.pathSegment(conversationID))"
+        return try await get(path)
+    }
+
+    public func refreshConversationPrompt(_ conversationID: String) async throws -> RefreshConversationPromptResponse {
+        let path = "/api/conversations/\(Self.pathSegment(conversationID))/refresh-prompt"
+        let data = try await request("POST", path, body: Data("{}".utf8))
+        return try JSONDecoder().decode(RefreshConversationPromptResponse.self, from: data)
     }
 
     public func getPanelState(conversationID: String, messageID: String, panelID: String) async throws -> PanelStateResponse {

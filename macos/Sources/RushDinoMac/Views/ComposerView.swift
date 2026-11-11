@@ -106,6 +106,9 @@ struct ComposerView: View {
 
             HStack(spacing: 6) {
                 addMenu
+                if store.pendingPromptChanges == true {
+                    PromptChangesChip(store: store)
+                }
                 if let metrics = store.latestMetrics {
                     ContextUsageView(metrics: metrics)
                 }
@@ -226,6 +229,29 @@ struct ComposerView: View {
 
     private func quoted(_ path: String) -> String {
         path.contains(" ") ? "\"\(path)\"" : path
+    }
+}
+
+private struct PromptChangesChip: View {
+    @Bindable var store: AppStore
+
+    var body: some View {
+        Button {
+            Task { await store.applyPendingPromptChanges() }
+        } label: {
+            HeaderChip {
+                HStack(spacing: 6) {
+                    if store.promptRefreshPending {
+                        ProgressView().controlSize(.small)
+                    }
+                    Text(store.promptRefreshPending ? "Applying…" : "Apply prompt changes")
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(!store.canApplyPromptChanges)
+        .help("Skills, memory or preferences changed. Apply them now without clearing chat history.")
+        .accessibilityLabel("Apply prompt changes")
     }
 }
 
