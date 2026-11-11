@@ -41,7 +41,12 @@ impl PendingEpochCache {
         })
     }
 
+    /// Only `pending == true` is cached so a later prompt-input change cannot return a stale
+    /// `false` without rebuilding the snapshot digest.
     pub fn store(&self, conversation_id: &str, bound_epoch_id: &str, pending: bool) {
+        if !pending {
+            return;
+        }
         let generation = self.generation();
         let Ok(mut entries) = self.entries.write() else {
             return;
@@ -73,7 +78,14 @@ mod tests {
     #[test]
     fn cache_misses_when_epoch_changes() {
         let cache = PendingEpochCache::default();
-        cache.store("desktop", "epoch_a", false);
+        cache.store("desktop", "epoch_a", true);
         assert_eq!(cache.read("desktop", "epoch_b"), None);
+    }
+
+    #[test]
+    fn cache_does_not_remember_pending_false() {
+        let cache = PendingEpochCache::default();
+        cache.store("desktop", "epoch_a", false);
+        assert_eq!(cache.read("desktop", "epoch_a"), None);
     }
 }

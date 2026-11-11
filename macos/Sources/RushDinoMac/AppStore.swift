@@ -676,6 +676,8 @@ final class AppStore {
             }
         case .reset:
             removeStreaming()
+            pendingPromptChanges = false
+            Task { await reloadConversationEpoch() }
         case .tool(let step, let runId):
             guard !isRemote(runId) else { return }
             let started = messages.lastIndex { message in

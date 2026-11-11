@@ -23,6 +23,7 @@ const SKILL: &str = "refresh-probe";
 const SHORT: &str = "Refresh probe";
 const LONG: &str = "Refresh probe whose description grew to signal a pending prompt change";
 const SECRET: &str = "refresh-prompt-secret";
+const DISK_MARKER: &str = "DISK_EDIT_PENDING_MARKER";
 
 async fn mock_completions(Json(body): Json<Value>) -> String {
     let prompt = (body.to_string().chars().count() as u64 / 4).max(1);
@@ -52,17 +53,21 @@ async fn start(home: &Path) -> (Signed, String) {
         profile_id: "mock".to_owned(),
         model: "gpt-4.1-mini".to_owned(),
     });
-    let mut credentials = CredentialsConfig::default();
-    credentials.api_secret = Some(SECRET.to_owned());
-    credentials.profiles.insert(
-        "mock".to_owned(),
-        ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
-            access_token: None,
-            refresh_token: None,
-            token_expires_at: None,
-        },
-    );
+    let credentials = CredentialsConfig {
+        api_secret: Some(SECRET.to_owned()),
+        profiles: [(
+            "mock".to_owned(),
+            ProfileSecrets {
+                api_key: Some("test-key".to_owned()),
+                access_token: None,
+                refresh_token: None,
+                token_expires_at: None,
+            },
+        )]
+        .into_iter()
+        .collect(),
+        ..Default::default()
+    };
     let app = support::build_test_app(home, config, credentials).await;
     let base = serve(app).await;
     (Signed::new(base.clone(), SECRET), base)
@@ -127,6 +132,25 @@ async fn refresh_prompt_rebinds_without_clearing_messages() {
             "pendingCleared": after["pendingChanges"] == false,
         }),
     );
+}
+
+#[tokio::test]
+async fn pending_poll_reflects_disk_prompt_edits_without_cache_invalidation() {
+    let home = tempfile::tempdir().expect("temp home");
+    let (api, _) = start(home.path()).await;
+
+    api.turn("desktop", "Warm up.").await;
+    let before = api.get("/api/conversations/desktop?pending=true").await;
+    assert_eq!(before["pendingChanges"], false, "{before}");
+
+    std::fs::write(
+        home.path().join("USER.md"),
+        format!("# User\n\n{DISK_MARKER}\n"),
+    )
+    .expect("user md");
+    let after = api.get("/api/conversations/desktop?pending=true").await;
+    assert_eq!(after["epochId"], before["epochId"], "{after}");
+    assert_eq!(after["pendingChanges"], true, "{after}");
 }
 
 #[tokio::test]
@@ -201,6 +225,57 @@ async fn refresh_prompt_guards_and_side_effects() {
         .await;
     assert_eq!(foreign_status, StatusCode::NOT_FOUND);
 
+    sqlx::query(
+        "INSERT INTO conversations (id, title, owner_id, source, kind, created_at, updated_at) \
+         VALUES ('missing-epoch', 'No binding', 'local', 'mobile', 'user', \
+         '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+    )
+    .execute(&pool)
+    .await
+    .expect("conversation without epoch binding");
+    let (no_binding_status, _) = api
+        .call(
+            reqwest::Method::POST,
+            "/api/conversations/missing-epoch/refresh-prompt",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(
+        no_binding_status,
+        StatusCode::OK,
+        "refresh without binding should be unchanged"
+    );
+
+    sqlx::query(
+        "INSERT INTO conversations (id, title, owner_id, source, kind, created_at, updated_at) \
+         VALUES ('agent-only', 'Agent session', 'local', 'agent', 'agent', \
+         '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+    )
+    .execute(&pool)
+    .await
+    .expect("non-user conversation");
+    let (non_user_status, body) = api
+        .call(
+            reqwest::Method::POST,
+            "/api/conversations/agent-only/refresh-prompt",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(
+        non_user_status,
+        StatusCode::NOT_FOUND,
+        "agent conversations are not listed as owned user chats: {body}"
+    );
+
+    let (unknown_status, _) = api
+        .call(
+            reqwest::Method::GET,
+            "/api/conversations/does-not-exist?pending=true",
+            None,
+        )
+        .await;
+    assert_eq!(unknown_status, StatusCode::NOT_FOUND);
+
     api.post("/api/conversations/desktop/refresh-prompt", json!({}))
         .await;
     assert!(
@@ -221,6 +296,8 @@ async fn refresh_prompt_guards_and_side_effects() {
             "busyStatus": busy_status.as_u16(),
             "unauthStatus": unauth.status().as_u16(),
             "foreignOwnerStatus": foreign_status.as_u16(),
+            "nonUserStatus": non_user_status.as_u16(),
+            "unknownConversationStatus": unknown_status.as_u16(),
             "bootstrapRetired": !home.path().join("BOOTSTRAP.md").exists(),
             "pendingAfterRefresh": first_pending["pendingChanges"],
         }),
