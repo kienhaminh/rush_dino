@@ -53,7 +53,10 @@ async fn a_teammate_memory_search_returns_labelled_sources() {
                 .as_array()
                 .filter(|hits| !hits.is_empty())
         });
-    assert!(files.is_some(), "Memory answered with labelled hits: {parsed}");
+    assert!(
+        files.is_some(),
+        "Memory answered with labelled hits: {parsed}"
+    );
     let first = &files.unwrap()[0];
     assert!(
         first.get("path").is_some() || first.get("text").is_some(),
