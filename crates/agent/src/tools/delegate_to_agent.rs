@@ -168,6 +168,78 @@ fn write_scope_lock(workspace: &str) -> Arc<tokio::sync::Mutex<()>> {
     session_lock(&format!("write-scope:{workspace}"))
 }
 
+#[cfg(any(test, feature = "test-support"))]
+static SESSION_WAITS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, u64>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Test seam: how many delegations have queued behind another on this teammate session.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn session_waits(session: &str) -> u64 {
+    SESSION_WAITS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(session)
+        .copied()
+        .unwrap_or_default()
+}
+
+/// Teammate sessions wanted by nested delegations, keyed by the session their caller holds.
+static SESSION_WANTS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// A nested delegation's claim on a teammate session while it waits for or uses it.
+struct SessionClaim {
+    holder: String,
+    wanted: String,
+}
+
+impl SessionClaim {
+    /// `None` when the holder of `wanted` already waits, directly or through other teammates,
+    /// on `holder`: waiting would never end.
+    fn new(holder: &str, wanted: &str) -> Option<Self> {
+        let mut wants = SESSION_WANTS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut pending = vec![wanted];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(session) = pending.pop() {
+            if session == holder {
+                return None;
+            }
+            if seen.insert(session) {
+                pending.extend(wants.get(session).into_iter().flatten().map(String::as_str));
+            }
+        }
+        wants
+            .entry(holder.to_owned())
+            .or_default()
+            .push(wanted.to_owned());
+        Some(Self {
+            holder: holder.to_owned(),
+            wanted: wanted.to_owned(),
+        })
+    }
+}
+
+impl Drop for SessionClaim {
+    fn drop(&mut self) {
+        let mut wants = SESSION_WANTS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(sessions) = wants.get_mut(&self.holder) {
+            if let Some(index) = sessions.iter().position(|session| *session == self.wanted) {
+                sessions.swap_remove(index);
+            }
+            if sessions.is_empty() {
+                wants.remove(&self.holder);
+            }
+        }
+    }
+}
+
 const ABORT_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const DELEGATION_ABORTED_REASON: &str = "Delegation aborted.";
 
@@ -718,6 +790,17 @@ impl Tool for DelegateToAgentTool {
                     .map(|member| member.session_id.clone())
             })
             .unwrap_or_else(|| agent_name.to_lowercase().replace(' ', "-"));
+        // A nested caller holds its own session, so it may wait only where no wait comes back.
+        let _claim = match parent_ctx.conversation_id.as_deref() {
+            Some(holder) if current_depth > 0 => {
+                Some(SessionClaim::new(holder, &conv_id_str).ok_or_else(|| {
+                    AppError::Agent(format!(
+                        "cannot delegate to {agent_name}: its session is held by a delegation waiting on this one"
+                    ))
+                })?)
+            }
+            _ => None,
+        };
         let child_run_id = continuation
             .as_ref()
             .map(|saved| saved.child_run_id.clone())
@@ -777,8 +860,8 @@ impl Tool for DelegateToAgentTool {
                 .ok_or_else(|| AppError::Agent("delegated conversation lost its epoch".into()))?
                 .epoch;
         }
-        // Only top-level delegations wait: a nested one waiting on a slot or on a session its
-        // own ancestor holds would never be served.
+        // Only top-level delegations take a slot: a nested one waiting on a slot its own
+        // ancestor holds would never be served.
         let _slot = if current_depth == 0 {
             Some(
                 DELEGATION_SLOTS
@@ -789,12 +872,16 @@ impl Tool for DelegateToAgentTool {
         } else {
             None
         };
-        let session_guard = session_lock(&conv_id_str);
-        let _session = if current_depth == 0 {
-            Some(session_guard.lock().await)
-        } else {
-            session_guard.try_lock().ok()
-        };
+        let session = session_lock(&conv_id_str);
+        #[cfg(any(test, feature = "test-support"))]
+        if session.try_lock().is_err() {
+            *SESSION_WAITS
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .entry(conv_id_str.clone())
+                .or_default() += 1;
+        }
+        let _session = session.lock().await;
         if continuation.is_none() {
             self.conversation
                 .create_agent_conversation_with_id(

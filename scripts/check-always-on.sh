@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 if [[ $# != 1 ]]; then echo 'usage: scripts/check-always-on.sh <slice>' >&2; exit 2; fi
-export PATH="$PWD/target/debug:$PATH"
+export PATH="${CARGO_TARGET_DIR:-$PWD/target}/debug:$PATH"
 failed=''
 check() {
   local name=$1 package=$2 target=$3 exact=$4 log
@@ -23,6 +23,12 @@ case "$1" in
   s2)
     check unrecorded_shell_runs_once_across_restart rushdino-agent --lib approval_checkpoint::tests::unrecorded_shell_runs_once_across_restart
     check in_flight_shell_without_receipt_is_unknown_and_not_rerun rushdino-agent --lib approval_checkpoint::tests::in_flight_shell_without_receipt_is_unknown_and_not_rerun
+    ;;
+  s4)
+    check 'AC1 nested same-teammate calls do not overlap' rushdino-server '--test=it' delegation_order::nested_same_teammate_calls_do_not_overlap
+    check 'AC2 nested self-delegation fails fast' rushdino-server '--test=it' delegation_order::self_nested_delegation_fails_fast
+    check 'AC3 existing serialization stays green' rushdino-server '--test=it' delegation_order::two_delegations_to_one_teammate_do_not_overlap
+    check 'AC3 existing depth limit stays green' rushdino-agent --lib tools::delegate_to_agent::tests::respects_max_delegation_depth
     ;;
   h2)
     check crash_between_claim_and_durable_launch_is_unknown_not_lost rushdino-server '--test=it' claimed_approval_recovery::crash_between_claim_and_durable_launch_is_unknown_not_lost

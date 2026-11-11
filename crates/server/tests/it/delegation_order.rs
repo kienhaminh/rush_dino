@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use rushdino_agent::tools::delegate_to_agent::session_waits;
 use serde_json::json;
 
 use crate::support::tool_llm::ToolHarness;
@@ -264,5 +265,253 @@ async fn a_fifth_top_level_delegation_waits_for_a_slot() {
         ))
         .await;
     assert_eq!(completed["state"], "completed", "{completed}");
+    h.stop().await;
+}
+
+/// Parasaur hands Stego two tasks in one batch: Stego's one session serves them in turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nested_same_teammate_calls_do_not_overlap() {
+    let _lock = TEST_LOCK.lock().await;
+    let home = tempfile::tempdir().expect("disposable home");
+    rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let first = "First nested Stego task: list the tea stalls.";
+    let second = "Second nested Stego task: name the best stall.";
+    let parasaur_task = json!({"steps": [[
+        {"tool": "delegate", "args": {"agent_name": "stego", "task": first}},
+        {"tool": "delegate", "args": {"agent_name": "stego", "task": second}}
+    ]]})
+    .to_string();
+    let input = json!({"steps": [[
+        {"tool": "delegate", "args": {"agent_name": "parasaur", "task": parasaur_task}}
+    ]]});
+    {
+        let mut replies = h.llm.final_replies.lock().unwrap();
+        replies.insert(input.to_string(), "Main completed.".into());
+        replies.insert(parasaur_task.clone(), "Parasaur completed.".into());
+    }
+    // Stego answers its task directly instead of replaying the steps in its parent context.
+    *h.llm.responder.lock().unwrap() =
+        Some(std::sync::Arc::new(move |body: &serde_json::Value| {
+            let task = crate::support::text_of(body["messages"].as_array()?.last()?);
+            [first, second]
+                .contains(&task.as_str())
+                .then(|| format!("done: {task}"))
+        }));
+    let paused = h.llm.pause_every_request_containing("teal stegosaurus");
+    let waits_before = session_waits("stego");
+    let run = h
+        .api
+        .post(
+            "/api/runs",
+            json!({"message": input.to_string(), "conversationId": "desktop"}),
+        )
+        .await;
+    let run_id = run["id"].as_str().expect("run id").to_owned();
+    paused.wait_for_matching(1).await;
+    // Hold that turn until the other task either queues for Stego's session or opens it anyway.
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let opened: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM messages WHERE conversation_id='stego' AND role='user' AND content IN (?, ?)",
+            )
+            .bind(first)
+            .bind(second)
+            .fetch_one(h.state.pool().as_ref())
+            .await
+            .unwrap();
+            if opened == 2 || session_waits("stego") > waits_before {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the other Stego task queued for or opened Stego's session");
+    paused.release();
+    paused.wait_for_matching(2).await;
+    paused.release();
+    let completed = h
+        .api
+        .get(&format!(
+            "/api/runs/{run_id}/wait?timeoutMs=30000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(completed["state"], "completed", "{completed}");
+
+    // A Stego turn's task history lists every Stego turn that closed before it opened, so a
+    // turn missing an earlier one from its history was open at the same time.
+    let requests = h.requests.lock().unwrap().clone();
+    let turns: Vec<(String, String)> = requests
+        .iter()
+        .filter_map(|request| {
+            let messages = request["messages"].as_array()?;
+            let is_stego = messages.iter().any(|message| {
+                matches!(message["role"].as_str(), Some("system" | "developer"))
+                    && crate::support::text_of(message).contains("teal stegosaurus")
+            });
+            let said: Vec<String> = messages
+                .iter()
+                .filter(|message| message["role"] == "user")
+                .map(crate::support::text_of)
+                .collect();
+            let (task, context) = said.split_last().filter(|_| is_stego)?;
+            Some((task.clone(), context.join("\n")))
+        })
+        .collect();
+    let tasks: Vec<&str> = turns.iter().map(|(task, _)| task.as_str()).collect();
+    assert!(
+        tasks.len() == 2 && tasks.contains(&first) && tasks.contains(&second),
+        "Stego ran each task once: {tasks:?}"
+    );
+    let nested_peak = 1 + turns
+        .iter()
+        .enumerate()
+        .map(|(index, (_, history))| {
+            turns[..index]
+                .iter()
+                .filter(|(earlier, _)| !history.contains(&format!("**Task**: {earlier}")))
+                .count()
+        })
+        .max()
+        .unwrap_or_default();
+    assert_eq!(nested_peak, 1, "NESTED_PEAK={nested_peak}: {turns:#?}");
+    h.stop().await;
+}
+
+/// Stego delegating to itself would wait on its own session, so it is refused at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn self_nested_delegation_fails_fast() {
+    let _lock = TEST_LOCK.lock().await;
+    let home = tempfile::tempdir().expect("disposable home");
+    rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let nested_task = "Stego nested task for itself.";
+    let stego_task = json!({"steps": [[
+        {"tool": "delegate", "args": {"agent_name": "stego", "task": nested_task}}
+    ]]})
+    .to_string();
+    let input = json!({"steps": [[
+        {"tool": "delegate", "args": {"agent_name": "stego", "task": stego_task}}
+    ]]});
+    {
+        let mut replies = h.llm.final_replies.lock().unwrap();
+        replies.insert(input.to_string(), "Main completed.".into());
+        replies.insert(stego_task.clone(), "Stego completed.".into());
+        replies.insert(nested_task.into(), format!("done: {nested_task}"));
+    }
+    let run = h
+        .api
+        .post(
+            "/api/runs",
+            json!({"message": input.to_string(), "conversationId": "desktop"}),
+        )
+        .await;
+    let run_id = run["id"].as_str().expect("run id").to_owned();
+    let completed = tokio::time::timeout(
+        Duration::from_secs(10),
+        h.api.get(&format!(
+            "/api/runs/{run_id}/wait?timeoutMs=9000&requireTerminal=true"
+        )),
+    )
+    .await
+    .expect("self delegation run wait timed out");
+    assert_eq!(
+        completed["state"], "completed",
+        "the self delegation did not settle within 10s: {completed}"
+    );
+
+    let requests = h.requests.lock().unwrap().clone();
+    let rejection = requests
+        .iter()
+        .flat_map(|request| request["messages"].as_array().into_iter().flatten())
+        .filter(|message| message["role"] == "tool")
+        .map(crate::support::text_of)
+        .find(|text| text.starts_with("[tool_error:delegate]"))
+        .expect("Stego's delegation to itself returned an error");
+    assert!(
+        rejection.contains(
+            "cannot delegate to stego: its session is held by a delegation waiting on this one"
+        ),
+        "{rejection}"
+    );
+    assert!(
+        !teammate_user_tasks(&requests, "teal stegosaurus").contains(&nested_task.to_owned()),
+        "the nested Stego turn never opened"
+    );
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cyclic_delegation_releases_sessions_for_reuse() {
+    let _lock = TEST_LOCK.lock().await;
+    let home = tempfile::tempdir().expect("disposable home");
+    rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+
+    let cycle_leaf = "A cycle must not open this Stego turn.";
+    let parasaur_task = json!({"steps": [[
+        {"tool": "delegate", "args": {"agent_name": "stego", "task": cycle_leaf}}
+    ]]})
+    .to_string();
+    let stego_task = json!({"steps": [[
+        {"tool": "delegate", "args": {"agent_name": "parasaur", "task": parasaur_task}}
+    ]]})
+    .to_string();
+    let cycle = json!({"steps": [[
+        {"tool": "delegate", "args": {"agent_name": "stego", "task": stego_task}}
+    ]]});
+    let reuse_leaf = "Stego answers the later non-cyclic task.";
+    let reuse_task = json!({"steps": [[
+        {"tool": "delegate", "args": {"agent_name": "stego", "task": reuse_leaf}}
+    ]]})
+    .to_string();
+    let reuse = json!({"steps": [[
+        {"tool": "delegate", "args": {"agent_name": "parasaur", "task": reuse_task}}
+    ]]});
+    *h.llm.responder.lock().unwrap() =
+        Some(std::sync::Arc::new(move |body: &serde_json::Value| {
+            let task = crate::support::text_of(body["messages"].as_array()?.last()?);
+            (task == reuse_leaf).then(|| "Stego reuse succeeded.".to_owned())
+        }));
+
+    for (message, is_cycle) in [(cycle, true), (reuse, false)] {
+        let run = h
+            .api
+            .post(
+                "/api/runs",
+                json!({"message": message.to_string(), "conversationId": "desktop"}),
+            )
+            .await;
+        let run_id = run["id"].as_str().expect("run id");
+        let completed = tokio::time::timeout(
+            Duration::from_secs(10),
+            h.api.get(&format!(
+                "/api/runs/{run_id}/wait?timeoutMs=9000&requireTerminal=true"
+            )),
+        )
+        .await
+        .expect("delegation run wait timed out");
+        assert_eq!(completed["state"], "completed", "{completed}");
+        let requests = h.requests.lock().unwrap().clone();
+        let tool_results: Vec<String> = requests
+            .iter()
+            .flat_map(|request| request["messages"].as_array().into_iter().flatten())
+            .filter(|message| message["role"] == "tool")
+            .map(crate::support::text_of)
+            .collect();
+        if is_cycle {
+            assert!(tool_results.iter().any(|text| text.contains("cannot delegate to stego: its session is held by a delegation waiting on this one")), "{tool_results:?}");
+            assert!(!teammate_user_tasks(&requests, "teal stegosaurus")
+                .contains(&cycle_leaf.to_owned()));
+        } else {
+            assert!(
+                tool_results
+                    .iter()
+                    .any(|text| text.contains("Stego reuse succeeded.")),
+                "{tool_results:?}"
+            );
+        }
+    }
     h.stop().await;
 }
