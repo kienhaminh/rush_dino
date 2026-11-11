@@ -160,7 +160,7 @@ A one-time secret, valid for two minutes, that `rushdino open` gets from the sig
 _Avoid_: login link, magic link
 
 **Browser session**:
-The HttpOnly cookie the web listener (or the loopback dev gateway) sets when a Launch token is spent; with it, and only it, a browser's API requests run as the operator. Never a Caller token, never accepted on the API listener (ADR 0063).
+The signed, expiring credential the web listener (or the loopback dev gateway) issues when a Launch token is spent. The browser keeps it in origin-scoped storage and explicitly attaches it to API requests or the dictation WebSocket; cookies grant no authority. Never a Caller token, never accepted on the API listener (ADR 0063).
 
 **Run**:
 One tracked/traced execution: an agent request, delegation or Workflow run. This is the meaning used by runtime runs, `/api/runs` and Project Activity.

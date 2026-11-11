@@ -14,6 +14,7 @@ import { smokeSkills } from "./smoke-skills.mjs";
 import { smokeStudios } from "./smoke-studios.mjs";
 import { createSelectHelpers } from "./select-helpers.mjs";
 import { smokeProjectFiles } from "./smoke-project-files.mjs";
+import { browserExpression } from "./browser-expression.mjs";
 
 const base = process.argv[2];
 const output = resolve(process.argv[3] ?? "../dist/web-smoke/manual");
@@ -159,7 +160,7 @@ try {
     });
   const evaluate = async (expression) => {
     const result = await send("Runtime.evaluate", {
-      expression,
+      expression: browserExpression(expression),
       awaitPromise: true,
       returnByValue: true,
       userGesture: true,
@@ -1387,7 +1388,10 @@ try {
     );
   } else if (process.argv.includes("--scroll")) {
     await send("Page.navigate", { url: base + "/chat" });
-    await wait(`!!document.querySelector('textarea[aria-label="Message RushDino"]')`, "chat ready");
+    await wait(
+      `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
+      "chat ready",
+    );
     const post = async (message) => {
       const run = await evaluate(
         `(async()=>{const r=await fetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conversationId:'desktop',message:${JSON.stringify(message)}})});if(!r.ok)throw new Error(await r.text());return r.json()})()`,
@@ -1536,7 +1540,9 @@ try {
       "chat ready",
     );
     assert.equal(
-      await evaluate(`!!document.querySelector('button[aria-label^="Model: "]')`),
+      await evaluate(
+        `!!document.querySelector('button[aria-label^="Model: "]')`,
+      ),
       false,
       "chat does not require a model choice",
     );
@@ -1563,7 +1569,9 @@ try {
       "automatic model transcript survives reload",
     );
     assert.equal(
-      await evaluate(`!!document.querySelector('button[aria-label^="Model: "]')`),
+      await evaluate(
+        `!!document.querySelector('button[aria-label^="Model: "]')`,
+      ),
       false,
       "model picker remains absent after reload",
     );
@@ -1674,7 +1682,11 @@ try {
       "Header actions stay anchored when stacks open",
     );
     assert.ok(
-      Math.abs(openedLayout.left + openedLayout.width / 2 - (openedLayout.transcriptLeft + openedLayout.panelLeft) / 2) <= 1 &&
+      Math.abs(
+        openedLayout.left +
+          openedLayout.width / 2 -
+          (openedLayout.transcriptLeft + openedLayout.panelLeft) / 2,
+      ) <= 1 &&
         openedLayout.left + openedLayout.width <= openedLayout.panelLeft,
       "Composer stays centered in the space beside runtime status",
     );
@@ -1797,7 +1809,9 @@ try {
     );
 
     assert.equal(
-      await evaluate(`!!document.querySelector('button[aria-label^="Model: "]')`),
+      await evaluate(
+        `!!document.querySelector('button[aria-label^="Model: "]')`,
+      ),
       false,
       "chat does not show a model picker",
     );
@@ -2085,7 +2099,9 @@ try {
       "Answer local test requests briefly.",
     );
     assert.equal(
-      await evaluate(`document.querySelector('[role="dialog"]')?.textContent.includes('Model tier')`),
+      await evaluate(
+        `document.querySelector('[role="dialog"]')?.textContent.includes('Model tier')`,
+      ),
       false,
       "Agent creation does not require a manual model tier",
     );
@@ -2442,7 +2458,9 @@ try {
       "Free models include runtime metadata and exclude paid models",
     );
     assert.equal(
-      await evaluate(`!!document.querySelector('[aria-label="Free models · Web smoke OpenRouter"] button')`),
+      await evaluate(
+        `!!document.querySelector('[aria-label="Free models · Web smoke OpenRouter"] button')`,
+      ),
       false,
       "Free models are browsable without choosing a chat model",
     );

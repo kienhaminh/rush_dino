@@ -37,10 +37,6 @@ fn tool_task_index(messages: &[Message]) -> Option<usize> {
         })
 }
 
-fn turn_request(messages: &[Message]) -> Option<&str> {
-    tool_task_index(messages).map(|index| messages[index].content.as_str())
-}
-
 fn tool_assessment_task(messages: &[Message]) -> String {
     let Some(index) = tool_task_index(messages) else {
         return String::new();
@@ -169,11 +165,13 @@ async fn drive(
     let mut tool_observer =
         session_ctx.tool_observer(&tool_assessment_task(&messages), provider, config, trace);
     let mut last_presented_content: Option<RichContent> = None;
+    let mut last_sent_user_content: Option<RichContent> = None;
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
     let mut archived = Vec::new();
     let mut guard = TurnGuard::new(config.repeated_tool_calls);
     let mut reminders = crate::code_checks::VerifyReminders::default();
     let mut verify_note: Option<String> = None;
+    let turn_time = crate::runtime_context::current_time_message_for(&messages);
 
     let context_budget = rushdino_providers::catalog::context_budget(
         config.model_override.as_deref().unwrap_or(provider.model()),
@@ -201,6 +199,7 @@ async fn drive(
         reminders = restore(&saved, "reminders")?;
         all_timing = restore(&saved, "timing")?;
         last_presented_content = restore(&saved, "presented")?;
+        last_sent_user_content = last_presented_content.clone();
         turns.total_usage = restore(&saved, "usage")?;
         compaction_stuck = restore(&saved, "compaction_stuck")?;
         first_iteration = restore::<usize>(&saved, "iteration")? + 1;
@@ -221,8 +220,11 @@ async fn drive(
         verify_note = reminders.note_for(&changed);
         messages.extend(outcome.messages);
         all_timing.extend(outcome.timing);
-        if outcome.presented.is_some() {
-            last_presented_content = outcome.presented;
+        if let Some(rc) = outcome.presented {
+            last_sent_user_content = Some(rc.clone());
+            last_presented_content = (!outcome.non_presentation_ran_after).then_some(rc);
+        } else {
+            last_presented_content = None;
         }
         crate::project_checkpoint::flush(&messages).await?;
         crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
@@ -259,7 +261,8 @@ async fn drive(
             );
             messages = compacted;
         }
-        let mut request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
+        let mut request =
+            build_chat_request(messages.clone(), &session_ctx, config, &guard, &turn_time);
         if let Some(note) = verify_note.take() {
             request.messages.push(ephemeral_note(note));
         }
@@ -271,9 +274,15 @@ async fn drive(
         let response = turns.call(request, &call, &messages).await?;
 
         if response.tool_calls.is_empty() {
-            let response = turns
-                .conclude(response, last_presented_content.take(), &mut messages)
-                .await?;
+            let presented = last_presented_content.take().or_else(|| {
+                response
+                    .content
+                    .trim()
+                    .is_empty()
+                    .then(|| last_sent_user_content.take())
+                    .flatten()
+            });
+            let response = turns.conclude(response, presented, &mut messages).await?;
             return Ok((
                 response,
                 completion_transcript(messages, archived),
@@ -292,11 +301,6 @@ async fn drive(
         });
         crate::project_checkpoint::flush(&messages).await?;
         crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
-        crate::turn_ack::acknowledge(
-            &messages[messages.len() - 1],
-            turn_request(&messages).unwrap_or_default(),
-        )
-        .await;
 
         if let Some(observer) = tool_observer.as_mut() {
             session_ctx.refresh_tool_observer(observer);
@@ -330,7 +334,10 @@ async fn drive(
         crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
         all_timing.extend(outcome.timing);
         if let Some(rc) = outcome.presented {
-            last_presented_content = Some(rc);
+            last_sent_user_content = Some(rc.clone());
+            last_presented_content = (!outcome.non_presentation_ran_after).then_some(rc);
+        } else {
+            last_presented_content = None;
         }
 
         if guard.stalled() {
@@ -350,7 +357,8 @@ async fn drive(
     }
     note_wrap_up_reason(trace, &guard);
 
-    let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
+    let mut wrap_up_request =
+        build_chat_request(messages.clone(), &session_ctx, config, &guard, &turn_time);
     wrap_up_request.tools = None;
     wrap_up_request
         .messages
@@ -360,9 +368,15 @@ async fn drive(
     let response = turns
         .call(wrap_up_request, &wrap_up_call, &messages)
         .await?;
-    let response = turns
-        .conclude(response, last_presented_content.take(), &mut messages)
-        .await?;
+    let presented = last_presented_content.take().or_else(|| {
+        response
+            .content
+            .trim()
+            .is_empty()
+            .then(|| last_sent_user_content.take())
+            .flatten()
+    });
+    let response = turns.conclude(response, presented, &mut messages).await?;
     Ok((
         response,
         completion_transcript(messages, archived),
@@ -460,6 +474,7 @@ fn build_chat_request(
     session_ctx: &SessionToolContext,
     config: &AgentConfig,
     guard: &TurnGuard,
+    turn_time: &Message,
 ) -> ChatRequest {
     let tools = {
         let mut defs = session_ctx.active_definitions();
@@ -481,7 +496,7 @@ fn build_chat_request(
         system_layers: None,
     };
     crate::prompt_cache::prepare_chat_request(&mut req);
-    crate::runtime_context::add_current_time(&mut req);
+    crate::runtime_context::insert_time_message(&mut req, turn_time.clone());
     req
 }
 

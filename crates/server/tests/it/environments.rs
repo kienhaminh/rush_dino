@@ -711,7 +711,7 @@ async fn shared_environments_route_on_the_web_listener_without_operator_admissio
         web,
         &format!("localhost:{web}"),
         "/api/environments",
-        &[("cookie", &session)],
+        &[("x-rushdino-session", &session)],
     )
     .await;
     assert_eq!(status, 200, "the operator workspace still answers: {body}");

@@ -1,6 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, expect, test } from "bun:test";
-GlobalRegistrator.register();
+GlobalRegistrator.register({ url: "http://localhost:3000/" });
 const realFetch = globalThis.fetch;
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
@@ -176,6 +176,56 @@ async function render() {
   await waitFor(() => host.querySelector('[aria-label="Phase 2"]'));
   return host;
 }
+
+test("execution inspection fetches with explicit session auth instead of navigating to the API", async () => {
+  const saved = task.phases[1].batches[0].attempts;
+  task.phases[1].batches[0].attempts = [
+    {
+      ...saved[0],
+      scriptExecutions: [
+        {
+          stage: "script",
+          commandTaskId: "cmd1",
+          executionId: "exec1",
+          state: "succeeded",
+        },
+      ],
+    } as (typeof saved)[number],
+  ];
+  localStorage.setItem("rushdino.browser-session", "inspection-fixture");
+  try {
+    const host = await render();
+    const inspect = await waitFor(() =>
+      [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+        (button) => button.textContent === "Inspect execution",
+      ),
+    );
+    expect(host.querySelector('a[href^="/api/"]')).toBeNull();
+    let sent: RequestInit | undefined;
+    const previous = globalThis.fetch;
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      if (String(input) === "/api/commands/v1/tasks/cmd1/executions/exec1") {
+        sent = init;
+        return Response.json({
+          state: "succeeded",
+          stdout: "inspection output",
+        });
+      }
+      return previous(input, init);
+    }) as typeof fetch;
+    await act(async () => inspect.click());
+    await waitFor(() => host.textContent?.includes("inspection output"));
+    expect(new Headers(sent?.headers).get("x-rushdino-session")).toBe(
+      "inspection-fixture",
+    );
+  } finally {
+    task.phases[1].batches[0].attempts = saved;
+    localStorage.clear();
+  }
+});
 
 test("the header carries project, phase, request and Done when", async () => {
   const host = await render();

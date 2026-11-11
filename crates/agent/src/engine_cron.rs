@@ -1,25 +1,42 @@
 use chrono::Utc;
-use rushdino_common::Result;
+use rushdino_common::{AppError, Result};
 
+use crate::caller::{self, Caller};
 use crate::cron_manager::{
     CreateCronJobInput, CronJobRecord, CronRunRecord, CronTargetInput, UpdateCronJobInput,
 };
 use crate::cron_runs::CronRuns;
 
 impl crate::engine::AgentEngine {
-    pub async fn lock_cron_authorization(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.cron_manager.lock_authorization().await
+    pub async fn list_cron_jobs(&self, caller: Option<&Caller>) -> Result<Vec<CronJobRecord>> {
+        Ok(self
+            .cron_manager
+            .list_jobs()
+            .await?
+            .into_iter()
+            .filter(|job| ensure_cron_visible(&job.target, caller).is_ok())
+            .collect())
     }
 
-    pub async fn list_cron_jobs(&self) -> Result<Vec<CronJobRecord>> {
-        self.cron_manager.list_jobs().await
+    pub async fn get_cron_job(
+        &self,
+        id: &str,
+        caller: Option<&Caller>,
+    ) -> Result<(CronJobRecord, Vec<CronRunRecord>)> {
+        let _guard = self.cron_manager.lock_authorization().await;
+        let job = self.cron_manager.get_job(id).await?;
+        ensure_cron_visible(&job.target, caller)?;
+        let runs = visible_cron_runs(self.cron_manager.list_runs(id, 20).await?, caller);
+        Ok((job, runs))
     }
 
-    pub async fn get_cron_job(&self, id: &str) -> Result<CronJobRecord> {
-        self.cron_manager.get_job(id).await
-    }
-
-    pub async fn create_cron_job(&self, input: CreateCronJobInput) -> Result<CronJobRecord> {
+    pub async fn create_cron_job(
+        &self,
+        input: CreateCronJobInput,
+        caller: Option<&Caller>,
+    ) -> Result<CronJobRecord> {
+        let _guard = self.cron_manager.lock_authorization().await;
+        self.authorize_cron_target(&input.target, caller).await?;
         self.validate_cron_target(&input.target).await?;
         self.cron_manager.create_job(input).await
     }
@@ -28,11 +45,56 @@ impl crate::engine::AgentEngine {
         &self,
         id: &str,
         input: UpdateCronJobInput,
+        caller: Option<&Caller>,
     ) -> Result<CronJobRecord> {
+        let _guard = self.cron_manager.lock_authorization().await;
+        let existing = self.cron_manager.get_job(id).await?;
+        self.authorize_cron_target(&existing.target, caller).await?;
         if let Some(target) = input.target.as_ref() {
+            self.authorize_cron_target(target, caller).await?;
             self.validate_cron_target(target).await?;
         }
         self.cron_manager.update_job(id, input).await
+    }
+
+    async fn authorize_cron_target(
+        &self,
+        target: &CronTargetInput,
+        caller: Option<&Caller>,
+    ) -> Result<()> {
+        match target {
+            CronTargetInput::Task { project_id, .. } => {
+                caller::may_control(caller, "Tasks")?;
+                if let Some(caller) = caller {
+                    caller.permission_policy.ensure_supported()?;
+                }
+                caller::bind_project(caller, Some(project_id))?;
+            }
+            CronTargetInput::AgentTurn {
+                conversation_id, ..
+            } => {
+                if caller.and_then(|caller| caller.project.as_ref()).is_some() {
+                    let project = match conversation_id {
+                        Some(id) => match self.conversation.get_conversation(id).await {
+                            Ok(conversation) => conversation.project_id,
+                            Err(AppError::NotFound(_)) => None,
+                            Err(error) => return Err(error),
+                        },
+                        None => None,
+                    };
+                    match project.as_deref() {
+                        Some(project) => {
+                            caller::bind_project(caller, Some(project))?;
+                        }
+                        None => caller::outside_project(caller, "controlling a general cron job")?,
+                    }
+                }
+            }
+            CronTargetInput::WorkflowRun { .. } => {
+                caller::outside_project(caller, "controlling a legacy Workflow schedule")?;
+            }
+        }
+        Ok(())
     }
 
     async fn validate_cron_target(&self, target: &CronTargetInput) -> Result<()> {
@@ -47,20 +109,43 @@ impl crate::engine::AgentEngine {
         .await
     }
 
-    pub async fn pause_cron_job(&self, id: &str) -> Result<CronJobRecord> {
+    pub async fn pause_cron_job(&self, id: &str, caller: Option<&Caller>) -> Result<CronJobRecord> {
+        let _guard = self.cron_manager.lock_authorization().await;
+        self.authorize_cron_target(&self.cron_manager.get_job(id).await?.target, caller)
+            .await?;
         self.cron_manager.pause_job(id).await
     }
 
-    pub async fn resume_cron_job(&self, id: &str) -> Result<CronJobRecord> {
+    pub async fn resume_cron_job(
+        &self,
+        id: &str,
+        caller: Option<&Caller>,
+    ) -> Result<CronJobRecord> {
+        let _guard = self.cron_manager.lock_authorization().await;
+        self.authorize_cron_target(&self.cron_manager.get_job(id).await?.target, caller)
+            .await?;
         self.cron_manager.resume_job(id).await
     }
 
-    pub async fn delete_cron_job(&self, id: &str) -> Result<()> {
+    pub async fn delete_cron_job(&self, id: &str, caller: Option<&Caller>) -> Result<()> {
+        let _guard = self.cron_manager.lock_authorization().await;
+        self.authorize_cron_target(&self.cron_manager.get_job(id).await?.target, caller)
+            .await?;
         self.cron_manager.delete_job(id).await
     }
 
-    pub async fn list_cron_runs(&self, id: &str, limit: i64) -> Result<Vec<CronRunRecord>> {
-        self.cron_manager.list_runs(id, limit).await
+    pub async fn list_cron_runs(
+        &self,
+        id: &str,
+        limit: i64,
+        caller: Option<&Caller>,
+    ) -> Result<Vec<CronRunRecord>> {
+        let _guard = self.cron_manager.lock_authorization().await;
+        ensure_cron_visible(&self.cron_manager.get_job(id).await?.target, caller)?;
+        Ok(visible_cron_runs(
+            self.cron_manager.list_runs(id, limit).await?,
+            caller,
+        ))
     }
 
     pub async fn recover_cron_claims(&self) -> Result<()> {
@@ -85,49 +170,25 @@ impl crate::engine::AgentEngine {
         &self,
         job_id: &str,
         trigger_kind: &str,
+        caller: Option<&Caller>,
     ) -> Result<(
         CronJobRecord,
         Option<String>,
         Option<String>,
         Option<String>,
     )> {
-        self.run_cron_job_checked(job_id, trigger_kind, None).await
-    }
-
-    pub async fn run_cron_job_expected(
-        &self,
-        job_id: &str,
-        trigger_kind: &str,
-        expected: &CronTargetInput,
-    ) -> Result<(
-        CronJobRecord,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    )> {
-        self.run_cron_job_checked(job_id, trigger_kind, Some(expected))
-            .await
-    }
-
-    async fn run_cron_job_checked(
-        &self,
-        job_id: &str,
-        trigger_kind: &str,
-        expected: Option<&CronTargetInput>,
-    ) -> Result<(
-        CronJobRecord,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    )> {
-        let mut job = self.cron_manager.get_job(job_id).await?;
-        job.claim_token = None;
-        if expected.is_some_and(|expected| expected != &job.target) {
-            return Err(rushdino_common::AppError::Validation(
-                "cron target changed during admission; retry".into(),
-            ));
-        }
-        self.run_cron_job_record(job, trigger_kind).await
+        let job = {
+            let _guard = self.cron_manager.lock_authorization().await;
+            let mut job = self.cron_manager.get_job(job_id).await?;
+            self.authorize_cron_target(&job.target, caller).await?;
+            job.claim_token = None;
+            job
+        };
+        // Dispatch checks the authorized target atomically at begin_run_expected; do not hold
+        // the admission lock across provider work.
+        let result = self.run_cron_job_record(job, trigger_kind).await?;
+        ensure_cron_visible(&result.0.target, caller)?;
+        Ok(result)
     }
 
     pub async fn run_claimed_cron_job(
@@ -211,4 +272,23 @@ impl crate::engine::AgentEngine {
             Err(error) => Err(error),
         }
     }
+}
+
+fn ensure_cron_visible(target: &CronTargetInput, caller: Option<&Caller>) -> Result<()> {
+    // Non-Task schedule definitions deliberately keep ADR 0063's broad read access.
+    // Reading a definition never grants permission to mutate or dispatch it.
+    if let CronTargetInput::Task { project_id, .. } = target {
+        caller::ensure_sees(caller, Some(project_id), "Cron job")?;
+    }
+    Ok(())
+}
+
+fn visible_cron_runs(runs: Vec<CronRunRecord>, caller: Option<&Caller>) -> Vec<CronRunRecord> {
+    runs.into_iter()
+        .filter(|run| match &run.visibility_project {
+            Some(Some(project)) => caller::sees(caller, Some(project)),
+            Some(None) => true,
+            None => caller.and_then(|caller| caller.project.as_ref()).is_none(),
+        })
+        .collect()
 }

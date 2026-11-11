@@ -309,6 +309,12 @@ impl SystemBroker for LocalSystemBroker {
                 server
             })
         {
+            // Integration-test hold for the claim-to-durable-launch crash window.
+            #[cfg(feature = "test-support")]
+            if let Ok(path) = std::env::var("RUSHDINO_IT_HOLD_DURABLE_LAUNCH") {
+                std::fs::write(path, b"held")?;
+                std::future::pending::<()>().await;
+            }
             let pool = self.runtime.database_pool();
             let id = rushdino_agent::durable_shell::DurableShellStore::start(
                 pool.clone(),

@@ -54,3 +54,14 @@ pub async fn remove(
     .map_err(|e| AppError::Agent(format!("worktree removal failed: {e}")))??;
     Ok(Json(json!({ "assignment_id": removed, "removed": true })))
 }
+
+pub async fn gc(
+    State(state): State<AppState>,
+    Path((project, folder_id)): Path<(String, String)>,
+) -> Result<Json<Value>> {
+    let repo = folder(&state, &project, &folder_id).await?;
+    let removed = tokio::task::spawn_blocking(move || delegation_worktrees::gc(&repo))
+        .await
+        .map_err(|e| AppError::Agent(format!("worktree gc failed: {e}")))??;
+    Ok(Json(json!({ "removed": removed })))
+}

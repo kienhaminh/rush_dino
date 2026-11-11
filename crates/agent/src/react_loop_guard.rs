@@ -5,12 +5,18 @@ use rushdino_common::models::ToolCall;
 use crate::tool_call_metrics::{next_step, shuts_out_for_turn};
 
 /// Refuses a tool call that repeats the same tool with the same arguments
-/// `limit` times in a row; once it refuses one, the turn wraps up.
+/// `limit` times in a row, or alternates the same two calls `limit` pairs in a row.
+/// The first refusal at `limit` returns a tool error so the agent can pivot or
+/// call `send_user`; repeating again past the refusal trips the hard stall.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RepeatGuard {
     limit: usize,
     last: Option<(String, serde_json::Value)>,
     streak: usize,
+    #[serde(default)]
+    recent: Vec<(String, serde_json::Value)>,
+    #[serde(default)]
+    refused_last: bool,
     tripped: bool,
 }
 
@@ -20,11 +26,13 @@ impl RepeatGuard {
             limit,
             last: None,
             streak: 0,
+            recent: Vec::new(),
+            refused_last: false,
             tripped: false,
         }
     }
 
-    /// The refusal for `call`, if it completes a run of identical calls.
+    /// The refusal for `call`, if it completes a run of identical or alternating calls.
     pub(crate) fn refusal(&mut self, call: &ToolCall) -> Option<String> {
         if self.limit == 0 {
             return None;
@@ -33,18 +41,52 @@ impl RepeatGuard {
         if self.last.as_ref() == Some(&signature) {
             self.streak += 1;
         } else {
-            self.last = Some(signature);
+            self.last = Some(signature.clone());
             self.streak = 1;
         }
-        if self.streak < self.limit {
-            return None;
+        let window = self.limit.saturating_mul(2);
+        if window > 0 && self.recent.len() >= window {
+            self.recent.drain(..=self.recent.len() - window);
         }
-        self.tripped = true;
-        Some(format!(
-            "loop detected: `{}` was called {} times in a row with the same arguments, \
-             so this call was not run",
-            call.name, self.streak
-        ))
+        self.recent.push(signature);
+
+        if self.streak >= self.limit {
+            if self.refused_last || self.streak > self.limit {
+                self.tripped = true;
+            }
+            self.refused_last = true;
+            return Some(format!(
+                "loop detected: `{}` was called {} times in a row with the same arguments, \
+                 so this call was not run",
+                call.name, self.streak
+            ));
+        }
+
+        if self.limit >= 2 && self.recent.len() == window {
+            let first = &self.recent[0];
+            let second = &self.recent[1];
+            let alternating = first != second
+                && self.recent.iter().enumerate().all(|(idx, item)| {
+                    if idx % 2 == 0 {
+                        item == first
+                    } else {
+                        item == second
+                    }
+                });
+            if alternating {
+                if self.refused_last {
+                    self.tripped = true;
+                }
+                self.refused_last = true;
+                return Some(format!(
+                    "loop detected: `{}` and `{}` alternated {} times in a row with the same arguments, \
+                     so this call was not run",
+                    first.0, second.0, self.limit
+                ));
+            }
+        }
+        self.refused_last = false;
+        None
     }
 }
 
@@ -135,3 +177,7 @@ impl TurnGuard {
         self.repeats.tripped
     }
 }
+
+#[cfg(test)]
+#[path = "react_loop_guard_tests.rs"]
+mod tests;

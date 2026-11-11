@@ -18,7 +18,7 @@
     @apply text-[1.125em];
   }
   .md-code-block {
-    @apply relative my-3 overflow-hidden rounded-lg border bg-background;
+    @apply relative my-3 overflow-hidden rounded-lg border bg-surface-sunken;
   }
   .md-code-block pre {
     @apply m-0 overflow-x-auto px-3 py-3 text-xs leading-relaxed;
@@ -53,8 +53,12 @@
     @apply font-semibold;
   }
   .md-link {
-    @apply font-medium text-primary underline decoration-1 underline-offset-[3px];
-    text-decoration-color: color-mix(in srgb, var(--primary) 35%, transparent);
+    @apply font-medium text-accent-foreground underline decoration-1 underline-offset-[3px];
+    text-decoration-color: color-mix(
+      in srgb,
+      var(--accent-foreground) 35%,
+      transparent
+    );
   }
   .md-link:hover {
     text-decoration-color: currentColor;

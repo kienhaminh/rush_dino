@@ -41,7 +41,7 @@ pub(crate) fn estimate_turn_usage(
 ) -> Usage {
     let prompt_tokens = messages
         .iter()
-        .map(|message| estimate_tokens(&message.content) as u32)
+        .map(|message| crate::compaction::estimate_message_tokens(message) as u32)
         .sum::<u32>();
     let tool_call_tokens = tool_calls
         .iter()

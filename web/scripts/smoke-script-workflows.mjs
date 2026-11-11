@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { createSelectHelpers } from "./select-helpers.mjs";
+import { browserExpression } from "./browser-expression.mjs";
 
 const base = process.argv[2];
 const output = resolve(process.argv[3] ?? "../dist/web-smoke/script-workflows");
@@ -111,7 +112,7 @@ try {
     });
   evaluate = async (expression) => {
     const result = await send("Runtime.evaluate", {
-      expression,
+      expression: browserExpression(expression),
       awaitPromise: true,
       returnByValue: true,
       userGesture: true,
@@ -646,8 +647,13 @@ return {
     "Task detail links to the Workflow execution audit",
   );
   await wait(
-    `[...document.querySelectorAll('a')].some(link=>link.textContent.trim()==='Inspect execution'&&link.getAttribute('href')===${JSON.stringify(inspectExecutionPath)}&&link.target==='_blank'&&link.rel==='noopener')`,
-    "Task detail links to the terminal child execution inspector",
+    `[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='Inspect execution')`,
+    "Task detail offers the authenticated terminal child execution inspector",
+  );
+  await click("Inspect execution");
+  await wait(
+    `document.body.innerText.includes('Hide execution')&&document.body.innerText.includes('fixed-script-output')`,
+    "Task detail opens execution details without unauthenticated API navigation",
   );
   assert.equal(
     await evaluate("document.body.innerText.includes('Agent task')"),

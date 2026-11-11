@@ -72,8 +72,81 @@ async fn last_present_message_call_wins() {
         .expect("present_message should capture the last rich payload");
 
     assert_eq!(rich_content.fallback_text, "Second");
+    assert!(!outcome.non_presentation_ran_after);
     assert_eq!(messages.len(), 2);
     assert!(messages.iter().all(|message| message.role == Role::Tool));
+}
+
+#[tokio::test]
+async fn non_presentation_tool_after_send_user_is_flagged() {
+    struct NoopBroker;
+    #[async_trait::async_trait]
+    impl crate::system_broker::SystemBroker for NoopBroker {
+        async fn execute_shell(
+            &self,
+            _: crate::system_broker::ShellExecRequest,
+        ) -> rushdino_common::Result<crate::system_broker::ShellExecResult> {
+            unreachable!()
+        }
+        async fn request_user_input(
+            &self,
+            _: crate::system_broker::InputRequest,
+        ) -> rushdino_common::Result<crate::system_broker::InputRequestResult> {
+            unreachable!()
+        }
+        async fn send_user_message(
+            &self,
+            _: crate::system_broker::UserMessageRequest,
+        ) -> rushdino_common::Result<String> {
+            Ok("msg-1".to_owned())
+        }
+    }
+
+    let registry = ToolRegistry::new();
+    registry.register(crate::tools::send_message::SendUserTool::new(Arc::new(
+        NoopBroker,
+    )));
+    registry.register(Scripted {
+        name: "patient",
+        timeout: None,
+    });
+
+    let mut ctx = desktop_context();
+    ctx.turn = crate::caller::Turn::Main;
+    ctx.run_id = Some("run-1".to_owned());
+    let outcome = with_tool_execution_context(ctx, async {
+        dispatch_tool_calls(
+            vec![
+                ToolCall {
+                    id: "call-1".to_owned(),
+                    name: "send_user".to_owned(),
+                    arguments: json!({ "text": "Checking files..." }),
+                },
+                ToolCall {
+                    id: "call-2".to_owned(),
+                    name: "patient".to_owned(),
+                    arguments: json!({}),
+                },
+            ],
+            DispatchContext {
+                registry: Arc::new(registry),
+                base_taint: TaintLevel::Clean,
+                events: None,
+                guard: &mut TurnGuard::new(0),
+                trace: None,
+                observer: None,
+                provider: None,
+            },
+        )
+        .await
+    })
+    .await;
+
+    let rich = outcome
+        .presented
+        .expect("send_user should capture rich content");
+    assert_eq!(rich.fallback_text, "Checking files...");
+    assert!(outcome.non_presentation_ran_after);
 }
 
 #[tokio::test]

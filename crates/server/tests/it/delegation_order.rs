@@ -502,10 +502,8 @@ async fn cyclic_delegation_releases_sessions_for_reuse() {
             .collect();
         if is_cycle {
             assert!(tool_results.iter().any(|text| text.contains("cannot delegate to stego: its session is held by a delegation waiting on this one")), "{tool_results:?}");
-            assert!(
-                !teammate_user_tasks(&requests, "teal stegosaurus")
-                    .contains(&cycle_leaf.to_owned())
-            );
+            assert!(!teammate_user_tasks(&requests, "teal stegosaurus")
+                .contains(&cycle_leaf.to_owned()));
         } else {
             assert!(
                 tool_results

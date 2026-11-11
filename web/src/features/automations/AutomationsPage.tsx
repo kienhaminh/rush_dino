@@ -86,7 +86,7 @@ function RunHistory({ job }: { job: CronJob }) {
       </span>
       {latestTask ? (
         <Link
-          className="text-primary underline"
+          className="text-accent-foreground underline"
           to={`/tasks/${encodeURIComponent(latestTask)}`}
         >
           View task

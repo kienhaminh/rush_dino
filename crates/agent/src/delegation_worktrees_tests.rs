@@ -39,7 +39,7 @@ fn snapshot_preserves_source_and_refuses_to_remove_changes() {
         repo.path(),
         &["status", "--porcelain=v1", "--", "tracked", "new"],
     );
-    let worktree = create(repo.path(), "assignment/one", Some(2)).unwrap();
+    let worktree = create(repo.path(), "assignment/one", Some(2), "").unwrap();
     assert_eq!(
         fs::read_to_string(worktree.path.join("tracked")).unwrap(),
         "working"
@@ -70,16 +70,16 @@ fn snapshot_preserves_source_and_refuses_to_remove_changes() {
 #[test]
 fn cap_counts_other_linked_worktrees_and_clean_removal_preserves_branch() {
     let repo = repo();
-    let first = create(repo.path(), "first", Some(2)).unwrap();
-    let second = create(repo.path(), "second", Some(2)).unwrap();
-    assert!(create(repo.path(), "third", Some(2)).is_err());
+    let first = create(repo.path(), "first", Some(2), "").unwrap();
+    let second = create(repo.path(), "second", Some(2), "").unwrap();
+    assert!(create(repo.path(), "third", Some(2), "").is_err());
     let path = first.path.clone();
     let branch = first.branch.clone();
     drop(first);
     remove(repo.path(), &path).unwrap();
     assert!(!path.exists());
     assert!(!git(repo.path(), &["branch", "--list", &branch]).is_empty());
-    assert!(create(repo.path(), "third", Some(2)).is_ok());
+    assert!(create(repo.path(), "third", Some(2), "").is_ok());
     assert!(second.path.exists());
 }
 
@@ -92,7 +92,7 @@ fn checkout_hooks_are_disabled_and_subdirectories_are_not_eligible() {
     let hook = repo.path().join(".git/hooks/post-checkout");
     fs::write(&hook, "#!/bin/sh\ntouch hook-ran\n").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-    let worktree = create(repo.path(), "hook-check", Some(2)).unwrap();
+    let worktree = create(repo.path(), "hook-check", Some(2), "").unwrap();
     assert!(!worktree.path.join("hook-ran").exists());
 }
 
@@ -107,7 +107,7 @@ fn concurrent_creates_respect_the_limit() {
             let barrier = barrier.clone();
             std::thread::spawn(move || {
                 barrier.wait();
-                create(&root, &format!("assignment-{i}"), Some(1))
+                create(&root, &format!("assignment-{i}"), Some(1), "")
             })
         })
         .collect();
@@ -126,7 +126,7 @@ fn finish_commits_only_assignment_changes_and_preserves_source_snapshot() {
     let repo = repo();
     fs::write(repo.path().join("tracked"), "source edit").unwrap();
     fs::write(repo.path().join("source-new"), "source new").unwrap();
-    let wt = create(repo.path(), "handoff", Some(2)).unwrap();
+    let wt = create(repo.path(), "handoff", Some(2), "").unwrap();
     fs::write(wt.path.join("agent-new"), "agent edit").unwrap();
     let commit = finish(repo.path(), &wt.path, "agent handoff")
         .unwrap()
@@ -155,7 +155,7 @@ fn finish_commits_only_assignment_changes_and_preserves_source_snapshot() {
 fn finish_refuses_preexisting_edits_and_staging_and_skips_empty_changes() {
     let repo = repo();
     fs::write(repo.path().join("tracked"), "source edit").unwrap();
-    let wt = create(repo.path(), "refusal", Some(2)).unwrap();
+    let wt = create(repo.path(), "refusal", Some(2), "").unwrap();
     assert!(finish(repo.path(), &wt.path, "empty").unwrap().is_none());
     fs::write(wt.path.join("tracked"), "agent changed source edit").unwrap();
     fs::write(wt.path.join("other"), "agent").unwrap();
@@ -171,7 +171,7 @@ fn finish_refuses_preexisting_edits_and_staging_and_skips_empty_changes() {
 fn ignored_files_are_not_committed_or_removed() {
     let repo = repo();
     fs::write(repo.path().join(".gitignore"), "secret\n").unwrap();
-    let wt = create(repo.path(), "ignored", Some(2)).unwrap();
+    let wt = create(repo.path(), "ignored", Some(2), "").unwrap();
     fs::write(wt.path.join("secret"), "private").unwrap();
     fs::write(wt.path.join("new"), "deliverable").unwrap();
     assert!(finish(repo.path(), &wt.path, "handoff").unwrap().is_some());
@@ -185,7 +185,7 @@ fn ignored_files_are_not_committed_or_removed() {
 #[test]
 fn finish_respects_an_existing_git_index_lock() {
     let repo = repo();
-    let wt = create(repo.path(), "locked", Some(2)).unwrap();
+    let wt = create(repo.path(), "locked", Some(2), "").unwrap();
     fs::write(wt.path.join("new"), "deliverable").unwrap();
     let index = git(
         &wt.path,
@@ -201,7 +201,7 @@ fn finish_respects_an_existing_git_index_lock() {
 #[test]
 fn committed_clean_worktree_can_be_listed_and_removed() {
     let repo = repo();
-    let wt = create(repo.path(), "clean-handoff", Some(2)).unwrap();
+    let wt = create(repo.path(), "clean-handoff", Some(2), "").unwrap();
     fs::write(wt.path.join("new"), "delivered").unwrap();
     let commit = finish(repo.path(), &wt.path, "handoff").unwrap().unwrap();
     let status = list(repo.path()).unwrap();
@@ -221,7 +221,7 @@ fn failed_snapshot_remains_listed_for_recovery() {
     git(repo.path(), &["add", "tracked"]);
     git(repo.path(), &["commit", "-qm", "text"]);
     git(repo.path(), &["config", "core.autocrlf", "true"]);
-    let failure = create(repo.path(), "failed", Some(2))
+    let failure = create(repo.path(), "failed", Some(2), "")
         .unwrap_err()
         .to_string();
     let entries = list(repo.path()).unwrap();
@@ -245,7 +245,7 @@ fn failed_snapshot_remains_listed_for_recovery() {
 #[test]
 fn active_assignment_lease_blocks_removal_until_all_handles_drop() {
     let repo = repo();
-    let wt = create(repo.path(), "leased", Some(2)).unwrap();
+    let wt = create(repo.path(), "leased", Some(2), "").unwrap();
     let path = wt.path.clone();
     let other = wt.clone();
     assert!(list(repo.path()).unwrap()[0].active);

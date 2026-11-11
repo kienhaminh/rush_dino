@@ -405,7 +405,7 @@ function MetricDetails({ data }: { data: TelegramMetrics }) {
                 <TableRow key={c.id}>
                   <TableCell>
                     <Link
-                      className="text-primary hover:underline"
+                      className="text-accent-foreground hover:underline"
                       to={`/chat/telegram/${encodeURIComponent(c.id)}`}
                     >
                       {c.title}

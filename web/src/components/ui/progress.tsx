@@ -1,6 +1,9 @@
 import { Progress as ProgressPrimitive } from "@base-ui/react/progress";
 import { cn } from "cn";
 
+// Design System Feedback progress: a 4 px pill track on fill, the signal blue
+// fill by default; attention and destructive tones keep their own fills.
+
 type ProgressTone = "default" | "attention" | "destructive";
 
 function Progress({
@@ -26,7 +29,7 @@ function Progress({
       min={min}
       max={max}
       data-slot="progress"
-      className={cn("flex flex-wrap gap-3", className)}
+      className={cn("flex flex-wrap gap-2.5 text-sm", className)}
       {...props}
     >
       {children}
@@ -67,7 +70,7 @@ function ProgressIndicator({
         "h-full rounded-full",
         percentage !== undefined &&
           "w-full origin-left transition-transform duration-200 ease-out motion-reduce:transition-none",
-        tone === "default" && "bg-primary",
+        tone === "default" && "bg-signal",
         tone === "attention" && "bg-attention-fill",
         tone === "destructive" && "bg-destructive",
         className,
@@ -89,7 +92,7 @@ function ProgressIndicator({
 function ProgressLabel({ className, ...props }: ProgressPrimitive.Label.Props) {
   return (
     <ProgressPrimitive.Label
-      className={cn("text-sm font-medium", className)}
+      className={cn("text-sm font-medium text-foreground", className)}
       data-slot="progress-label"
       {...props}
     />

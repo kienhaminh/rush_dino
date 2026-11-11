@@ -63,7 +63,7 @@
 }
 
 .project-path {
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-code);
   overflow: hidden;
   min-width: 0;
   text-overflow: ellipsis;
@@ -249,7 +249,7 @@
 .project-row-subtitle {
   overflow: hidden;
   color: var(--muted-foreground);
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-code);
   font-size: var(--type-micro);
   line-height: 14px;
   text-overflow: ellipsis;
@@ -323,7 +323,7 @@
 
 .project-folder-path {
   color: var(--muted-foreground);
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-code);
   font-size: var(--type-micro);
   line-height: 14px;
 }

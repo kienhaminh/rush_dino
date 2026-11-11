@@ -78,18 +78,17 @@ async fn studio_frames_are_sandboxed_with_their_revision_policy() {
         .send()
         .await
         .expect("launch")
-        .headers()[header::SET_COOKIE]
+        .headers()[header::LOCATION]
         .to_str()
         .unwrap()
-        .split(';')
-        .next()
+        .strip_prefix("/#rushdino-session=")
         .unwrap()
         .to_owned();
     let web = |method: Method, path: &str, headers: &[(&str, &str)], body: Option<Value>| {
         let mut request = client
             .request(method, format!("{web_base}{path}"))
             .header(header::HOST, &host)
-            .header(header::COOKIE, &session);
+            .header("x-rushdino-session", &session);
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
@@ -136,8 +135,17 @@ async fn studio_frames_are_sandboxed_with_their_revision_policy() {
         format!("/studio-frame/music/{revision}/{key}/{file}")
     };
 
-    let (status, headers, body) =
-        web(Method::GET, &frame(1, &key, "index.html"), &opaque, None).await;
+    // A frame's revision capability works without the shell's session credential.
+    let response = client
+        .get(format!("{web_base}{}", frame(1, &key, "index.html")))
+        .header("origin", "null")
+        .header("sec-fetch-site", "cross-site")
+        .send()
+        .await
+        .expect("unauthenticated frame");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = response.text().await.expect("frame body");
     let policy = headers[header::CONTENT_SECURITY_POLICY]
         .to_str()
         .unwrap()

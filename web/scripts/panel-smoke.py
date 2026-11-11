@@ -331,12 +331,40 @@ def wait_chat(page):
     )
 
 
+def authenticated_probe(function_source):
+    """Authenticate only this top-level test probe, never the app or its frames."""
+    return """(...args) => {
+      if (window !== window.top) throw new Error('Authenticated probes require the workspace page');
+      const fetch = (input, init = {}) => {
+        const url = new URL(String(input), location.href);
+        const headers = new Headers(init.headers);
+        if (url.origin === location.origin && url.pathname.startsWith('/api/')) {
+          const session = localStorage.getItem('rushdino.browser-session');
+          if (session) headers.set('x-rushdino-session', session);
+        }
+        return window.fetch(input, {...init, headers, credentials: 'omit', redirect: 'error'});
+      };
+      return (""" + function_source + """)(...args);
+    }"""
+
+
+def browser_session_storage(context, origin):
+    """Transfer one origin's session to the second client without copying cookies."""
+    entries = [
+        entry
+        for item in context.storage_state()["origins"] if item["origin"] == origin
+        for entry in item["localStorage"] if entry["name"] == "rushdino.browser-session"
+    ]
+    assert entries, "The first browser context has no workspace session"
+    return {"cookies": [], "origins": [{"origin": origin, "localStorage": entries}]}
+
+
 def send_panel_prompt(page, marker, expected_panel_count):
     composer = page.locator('textarea[aria-label="Message RushDino"]')
     composer.fill(f"Please show me the project snapshot. panel-case:{marker}")
     page.get_by_role("button", name="Send message").click()
     page.wait_for_function(
-        """async marker => {
+        authenticated_probe("""async marker => {
           const [conversationResponse, runsResponse] = await Promise.all([
             fetch('/api/conversations/desktop'),
             fetch('/api/runs?conversationId=desktop&kind=assistant&limit=1')
@@ -347,7 +375,7 @@ def send_panel_prompt(page, marker, expected_panel_count):
           return conversation.messages.some(message =>
             message.role === 'user' && message.content.includes(marker)
           ) && runs.items?.[0]?.state === 'completed';
-        }""",
+        }"""),
         arg=f"panel-case:{marker}",
         timeout=90_000,
     )
@@ -356,7 +384,7 @@ def send_panel_prompt(page, marker, expected_panel_count):
 
 def panel_metadata(page, marker):
     return page.evaluate(
-        """async marker => {
+        authenticated_probe("""async marker => {
           const response = await fetch('/api/conversations/desktop');
           if (!response.ok) throw new Error(`Conversation read failed: ${response.status}`);
           const conversation = await response.json();
@@ -370,7 +398,7 @@ def panel_metadata(page, marker):
           const rich = message.rich_content ?? message.richContent;
           const block = rich.blocks.find(candidate => candidate.type === 'openui');
           return {messageId: message.id, panel: block.panel};
-        }""",
+        }"""),
         marker,
     )
 
@@ -384,22 +412,22 @@ def state_path(meta):
 
 def read_panel_state(page, meta):
     return page.evaluate(
-        """async path => {
+        authenticated_probe("""async path => {
           const response = await fetch(path);
           return {status: response.status, body: await response.json()};
-        }""",
+        }"""),
         state_path(meta),
     )
 
 
 def wait_panel_values(page, meta, expected, output, diagnostics):
     page.wait_for_function(
-        """async ({path, expected}) => {
+        authenticated_probe("""async ({path, expected}) => {
           const response = await fetch(path);
           if (!response.ok) return false;
           const saved = await response.json();
           return JSON.stringify(saved.values) === JSON.stringify(expected);
-        }""",
+        }"""),
         arg={"path": state_path(meta), "expected": expected},
         timeout=15_000,
     )
@@ -877,14 +905,14 @@ def main():
             filler_turns = 0
             while (
                 page.evaluate(
-                    "async () => (await (await fetch('/api/conversations/desktop')).json()).messages.length"
+                    authenticated_probe("async () => (await (await fetch('/api/conversations/desktop')).json()).messages.length")
                 )
                 < TRANSCRIPT_MESSAGES
             ):
                 send_panel_prompt(page, "valid", page.locator(PANEL).count() + 1)
                 filler_turns += 1
             message_count = page.evaluate(
-                "async () => (await (await fetch('/api/conversations/desktop')).json()).messages.length"
+                authenticated_probe("async () => (await (await fetch('/api/conversations/desktop')).json()).messages.length")
             )
             panel_count = page.locator(PANEL).count()
             scroll_transcript(page, "top")
@@ -958,7 +986,10 @@ def main():
 
             # Place both clients on the same saved version of the first panel.
             page.set_viewport_size({"width": 1280, "height": 850})
-            context2 = browser.new_context(viewport={"width": 1280, "height": 850})
+            context2 = browser.new_context(
+                viewport={"width": 1280, "height": 850},
+                storage_state=browser_session_storage(context, base),
+            )
             context2.add_init_script(
                 """window.__openuiTestMount = null;
                 window.__openuiTestMessages = [];
@@ -1046,13 +1077,13 @@ def main():
                 f"/panels/{quote(panel['panelId'], safe='')}/actions"
             )
             invalid_action = page2.evaluate(
-                """async ({path, sourceHash}) => {
+                authenticated_probe("""async ({path, sourceHash}) => {
                   const response = await fetch(path, {
                     method: 'POST', headers: {'Content-Type':'application/json'},
                     body: JSON.stringify({sourceHash, actionId:'projects:not-admitted'})
                   });
                   return response.status;
-                }""",
+                }"""),
                 {"path": action_path, "sourceHash": panel["sourceHash"]},
             )
             assert invalid_action == 404, f"Unknown action was not rejected: HTTP {invalid_action}"

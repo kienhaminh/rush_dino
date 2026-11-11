@@ -23,10 +23,12 @@ mod cli_approval_restart;
 #[cfg(target_os = "macos")]
 mod codex_images;
 mod config_concurrency;
+mod cron_authorization;
 mod cron_reconcile;
 mod cron_task_automation;
 mod cron_tool_auto_pause;
 mod dangerous_commands;
+mod delegate_child_run_lifecycle;
 mod delegate_failures;
 mod delegated_approval_restart;
 mod delegation_epochs;
@@ -156,3 +158,5 @@ mod ws_chat_overrides;
 mod telegram_feedback;
 
 mod script_workflows;
+
+mod claimed_approval_recovery;

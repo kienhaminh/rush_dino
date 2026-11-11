@@ -5,7 +5,6 @@ use rushdino_common::{
     AppError, Result, RichContent,
 };
 use rushdino_providers::{
-    estimate_tokens,
     types::{ChatChunk, ChatRequest, ChatResponse, Usage},
     Provider,
 };
@@ -46,7 +45,7 @@ impl ModelTurns<'_> {
             trace_id = self.trace_id.unwrap_or("none"),
             context_tokens_estimate = messages
                 .iter()
-                .map(|m| estimate_tokens(&m.content))
+                .map(crate::compaction::estimate_message_tokens)
                 .sum::<usize>(),
             message_count = messages.len(),
             "llm_call_context_size"

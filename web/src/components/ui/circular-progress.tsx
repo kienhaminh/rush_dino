@@ -75,7 +75,7 @@ function CircularProgress({
                 ? "var(--destructive)"
                 : progressTone === "attention"
                   ? "var(--attention-fill)"
-                  : "var(--primary)"
+                  : "var(--signal)"
             }
             strokeWidth="2"
             strokeLinecap="round"

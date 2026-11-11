@@ -1,21 +1,23 @@
-/* Design tokens (DESIGN.md §2, §4, §5). Values match
-   macos/Sources/RushDinoMac/Theme.swift; change both together.
-
-   The web keeps shadcn's variable names, which components already consume.
-   DESIGN.md name → web variable:
+/* Design tokens: the Design System artifact (DESIGN.md) under shadcn's
+   variable names, which components already consume.
+   Design System name → web variable:
      chrome → --sidebar          canvas → --background      surface → --card
-     surfaceRaised → --popover   surfaceSunken → --surface-sunken
+     surface-raised → --popover  surface-sunken → --surface-sunken
      fill → --muted              selection → --sidebar-accent
-     border → --border           borderStrong → --input
-     text → --foreground         textMuted → --muted-foreground
-     textSubtle → --text-subtle  icon → --icon
-     accent → --primary          onAccent → --primary-foreground
-     accentHover → --primary-hover
-     accentSurface → --accent    accentText → --accent-foreground
-     danger → --destructive      dangerSurface → --danger-surface
-   attention, attentionSurface, attentionFill, success and successFill keep
-   their names. Aliases such as --card-foreground resolve on <html>, so the
-   .dark class belongs on the root element only. */
+     border → --border           border-strong → --input
+     text → --foreground         text-muted → --muted-foreground
+     text-subtle → --text-subtle icon → --icon
+     primary → --primary         on-primary → --primary-foreground
+     primary-hover → --primary-hover (the inverse pill)
+     accent → --signal           on-accent → --signal-foreground
+     accent-hover → --signal-hover (blue: focus, on, live, selected)
+     accent-surface → --accent   accent-text → --accent-foreground
+     danger → --destructive      danger-surface → --danger-surface
+     series-1…8 → --chart-1…8
+   attention, attention-surface, attention-fill, on-attention, success,
+   success-fill, success-surface and the shadow-* tokens keep their names.
+   Aliases such as --card-foreground resolve on <html>, so the .dark class
+   belongs on the root element only. */
 :root {
   color-scheme: light;
 
@@ -23,61 +25,75 @@
   --background: #fcfcfc;
   --card: #ffffff;
   --popover: #ffffff;
-  --surface-sunken: #f3f3f3;
-  --muted: #f1f1f2;
+  --surface-sunken: #f5f5f5;
+  --muted: #efefef;
   --secondary: var(--muted);
-  --sidebar-accent: #e8e8ea;
-  --border: #e3e3e5;
+  --sidebar-accent: #e8e8e8;
+  --border: #e1e1e1;
   --sidebar-border: var(--border);
-  --input: #d6d6da;
+  --input: #c6c6c6;
 
-  --foreground: #1d1d20;
+  --foreground: #1c1c1c;
   --card-foreground: var(--foreground);
   --popover-foreground: var(--foreground);
   --sidebar-accent-foreground: var(--foreground);
-  --muted-foreground: #57575b;
+  --muted-foreground: #626262;
   --secondary-foreground: var(--muted-foreground);
   --sidebar-foreground: var(--muted-foreground);
-  --text-subtle: #67686d;
-  --icon: #7e8085;
+  --text-subtle: #6e6e6e;
+  --icon: #7e7e7e;
 
-  --primary: #4749b7;
-  --primary-foreground: #ffffff;
-  --primary-hover: #3c3ca1;
-  --ring: var(--primary);
+  --primary: #1c1c1c;
+  --primary-foreground: #fcfcfc;
+  --primary-hover: #363636;
+  --signal: #126fd4;
+  --signal-foreground: #ffffff;
+  --signal-hover: #0e5cb5;
+  --ring: var(--signal);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-ring: var(--primary);
-  --accent: #e6eaff;
-  --accent-foreground: #3a3b99;
+  --sidebar-ring: var(--ring);
+  --accent: #e5f0fb;
+  --accent-foreground: #0b6dd3;
 
-  --attention: #674103;
-  --attention-surface: #fff5ea;
-  --attention-fill: #c07d05;
-  --success: #025a26;
-  --success-fill: #068e41;
-  --destructive: #ae2228;
-  --danger-surface: #fef4f3;
+  --attention: #aa6300;
+  --on-attention: #ffffff;
+  --attention-surface: #f2eade;
+  --attention-fill: #aa6300;
+  --success: #00854a;
+  --success-fill: #00854a;
+  --success-surface: #deeee7;
+  --destructive: #cd2834;
+  --danger-surface: #f6e3e4;
 
-  /* Chart series in DESIGN.md order: indigo, teal, amber, sky, pink, green,
-     purple, grey. */
-  --chart-1: #5e60e8;
-  --chart-2: #09887d;
-  --chart-3: #c07d05;
-  --chart-4: #0880b1;
-  --chart-5: #c8416f;
-  --chart-6: #4c9a2a;
-  --chart-7: #8a55c7;
-  --chart-8: #80828a;
+  --syntax-keyword: #7547d0;
+  --syntax-string: var(--success);
+  --syntax-number: var(--attention);
 
-  /* Type roles (DESIGN.md §4). */
-  --type-display: 30px;
+  /* Chart series in Design System order: slate blue first. */
+  --chart-1: #4c6d96;
+  --chart-2: #93a7bf;
+  --chart-3: #0b6dd3;
+  --chart-4: #7547d0;
+  --chart-5: #00854a;
+  --chart-6: #aa6300;
+  --chart-7: #cd2834;
+  --chart-8: #7e7e7e;
+
+  /* Type (DESIGN.md §4): Inter for UI and prose, IBM Plex Mono for
+     machine-authored text. */
+  --font-ui:
+    "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
+    sans-serif;
+  --font-code: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --type-display: 32px;
   --type-heading: 24px;
   --type-title: 20px;
-  --type-headline: 18px;
-  --type-body: 16px;
-  --type-secondary: 14px;
+  --type-headline: 15px;
+  --type-body: 14px;
+  --type-secondary: 13px;
   --type-micro: 12px;
+  --type-eyebrow: 11px;
 
   /* Motion durations (DESIGN.md §5.3), always eased out. */
   --motion-press: 150ms;
@@ -93,61 +109,74 @@
      theme.css maps Tailwind's rounded-* onto them. */
   --corner-xs: 4px;
   --corner-sm: 6px;
-  --corner-md: 8px;
+  --corner-md: 10px;
   --corner-lg: var(--radius);
   --corner-pill: 999px;
 
-  --radius: 12px;
-  /* Light only: floating layers get a soft shadow; dark has none. */
-  --elevation-float: 0 4px 16px
-    color-mix(in srgb, var(--foreground) 7%, transparent);
+  --radius: 14px;
+
+  /* Elevation: floating layers, the composer and fields. */
+  --elevation-float: 0 16px 40px rgb(0 0 0 / 12%), 0 0 0 1px rgb(0 0 0 / 6%);
+  --elevation-composer: 0 1px 2px rgb(0 0 0 / 4%), 0 6px 20px rgb(0 0 0 / 7%);
+  --elevation-control: 0 1px 2px rgb(0 0 0 / 5%), 0 2px 6px rgb(0 0 0 / 5%);
 }
 
 .dark {
   color-scheme: dark;
 
-  --sidebar: #141516;
-  --background: #1b1c1e;
-  --card: #222326;
-  --popover: #28292c;
-  --surface-sunken: #090a0e;
-  --muted: #252629;
-  --sidebar-accent: #303134;
-  --border: #303134;
-  --input: #3a3b3f;
+  --sidebar: #0e0e0e;
+  --background: #121212;
+  --card: #1f1f1f;
+  --popover: #1f1f1f;
+  --surface-sunken: #0e0e0e;
+  --muted: #272727;
+  --sidebar-accent: #303030;
+  --border: #292929;
+  --input: #444444;
 
-  --foreground: #fafafa;
-  --muted-foreground: #b0b1b5;
-  --text-subtle: #98999f;
-  --icon: #8b8d93;
+  --foreground: #f5f5f5;
+  --muted-foreground: #a8a8a8;
+  --text-subtle: #8d8d8d;
+  --icon: #8d8d8d;
 
-  --primary: #929efe;
-  --primary-foreground: #090a0e;
-  --primary-hover: #b1bcff;
-  --accent: #23295a;
-  --accent-foreground: #b1bcff;
+  --primary: #f5f5f5;
+  --primary-foreground: #121212;
+  --primary-hover: #dbdbdb;
+  --signal: #116dd2;
+  --signal-foreground: #ffffff;
+  --signal-hover: #1784fb;
+  --accent: #122131;
+  --accent-foreground: #4d9bff;
 
-  --attention: #f2b361;
-  --attention-surface: #312008;
-  --attention-fill: #e19516;
-  --success: #86d797;
-  --success-fill: #59c174;
-  --destructive: #fea69e;
-  --danger-surface: #391917;
+  --attention: #e28600;
+  --on-attention: #121212;
+  --attention-surface: #37270f;
+  --attention-fill: #e28600;
+  --success: #00ba69;
+  --success-fill: #00ba69;
+  --success-surface: #0f3022;
+  --destructive: #ff6463;
+  --danger-surface: #3d2121;
 
-  --chart-1: #929efe;
-  --chart-2: #10c1b2;
-  --chart-3: #e19516;
-  --chart-4: #45b4ed;
-  --chart-5: #f07aa0;
-  --chart-6: #7cc35a;
-  --chart-7: #b592ee;
-  --chart-8: #8b8d93;
+  --syntax-keyword: #a582ff;
 
-  --elevation-float: 0 0 #0000;
+  --chart-1: #8faad0;
+  --chart-2: #50627a;
+  --chart-3: #4d9bff;
+  --chart-4: #a582ff;
+  --chart-5: #00ba69;
+  --chart-6: #e28600;
+  --chart-7: #ff6463;
+  --chart-8: #8d8d8d;
+
+  --elevation-float:
+    0 16px 40px rgb(0 0 0 / 50%), 0 0 0 1px rgb(255 255 255 / 7%);
+  --elevation-composer: 0 1px 2px rgb(0 0 0 / 32%), 0 8px 24px rgb(0 0 0 / 36%);
+  --elevation-control: 0 1px 2px rgb(0 0 0 / 30%), 0 2px 8px rgb(0 0 0 / 30%);
 }
 
-/* Shared content uses the app's semantic palette. Native embeds use Brand's nativeSemantic overrides. */
+/* Native embeds keep the macOS app's palette until Theme.swift moves to the
+   Design System (docs/tech-debt.md). */
 :root[data-platform="native"] {
   --background: #fcfcfc;
   --foreground: #1d1d20;
