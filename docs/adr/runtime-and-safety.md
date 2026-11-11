@@ -398,6 +398,20 @@ mutation is allowed. Image cancellation fixtures scope scratch placement to the
 generation future, not a shared global, so parallel requests cannot inherit a
 directory another test will delete. Both controls are absent from ordinary builds.
 
+Fresh server fixture homes copy an immutable database snapshot built once from
+the real migrations with `VACUUM INTO`, including uncheckpointed WAL pages. Each
+home opens its own pool and validates its migration history through the production
+migrator; existing databases are never replaced. Migration and upgrade tests keep
+their real inputs, and production-executable probes keep unseeded database startup.
+Reusing a live database or sharing a writable pool was rejected
+because either would couple tests and invalidate restart/isolation checks.
+
+Child-server fixtures install embedded skills with a current asset manifest,
+preserving tracked file hashes, rather than downloading optional assets during
+unrelated tests. Production startup and asset-sync tests remain unchanged. Failure
+fixtures may advertise `Retry-After: 0` when they test failure classification, not
+backoff timing; they retain the real transport retries and failure counts.
+
 ## Claimed approval snapshots settle on restart (ADR 0095)
 
 A turn whose only claimed approval still exactly accounts for its merged checkpoint, with no open approval, durable shell receipt, or other in-flight framed work, is failed as outcome unknown at startup. Recovery retains checkpoints with later progress, shell or external-process markers, unfinished delegated frames, or a durable shell, and retains turns with open approvals. A consumed approval marker alone does not establish separate work. This closes the stale run left by the claim-to-launch crash window without replaying the uncertain action. Multiple claimed snapshots remain conservative until their merged provenance can be distinguished from independent in-flight work.

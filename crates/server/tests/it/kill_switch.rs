@@ -119,6 +119,7 @@ async fn always_failing(State(mock): State<Arc<Mock>>) -> Response {
     mock.labels.lock().unwrap().push("failed".to_owned());
     (
         StatusCode::INTERNAL_SERVER_ERROR,
+        [("retry-after", "0")],
         Json(json!({"type": "error", "error": {"type": "api_error", "message": "mock outage"}})),
     )
         .into_response()
@@ -777,6 +778,11 @@ async fn failing_cron_jobs_and_agents_are_auto_paused_and_resume_resets_them() {
     );
     assert_eq!(resumed_agent["consecutiveFailures"], 0, "{resumed_agent}");
 
+    assert_eq!(
+        mock.count("failed"),
+        27,
+        "nine failures retain three attempts each"
+    );
     write_artifact(
         "auto_pause.json",
         &json!({

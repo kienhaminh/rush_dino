@@ -620,20 +620,40 @@ async fn an_interrupted_project_request_recovers_after_server_restart() {
         "restart duplicated or lost the task input"
     );
 
+    let main = wait_for_project_results(&reopened.api, std::slice::from_ref(&run_id)).await;
     let replayed_calls = reopened
         .requests
         .lock()
         .unwrap()
         .iter()
-        .filter(|request| request.to_string().contains(marker))
+        .filter(|request| {
+            request["messages"]
+                .as_array()
+                .and_then(|messages| messages.last())
+                .is_some_and(|message| message["role"] == "user" && message["content"] == marker)
+        })
+        .count();
+    let synthesis_calls = reopened
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| {
+            request["messages"]
+                .as_array()
+                .and_then(|messages| messages.last())
+                .and_then(|message| message["content"].as_str())
+                .and_then(|content| serde_json::from_str::<Value>(content).ok())
+                .is_some_and(|input| input["project_run_id"] == run_id)
+        })
         .count();
     evidence.record(
         "restart_inflight.replayed_provider_call",
-        json!({"calls": replayed_calls}),
+        json!({"calls": replayed_calls, "synthesisCalls": synthesis_calls}),
     );
     assert_eq!(replayed_calls, 1, "interrupted request should resume once");
+    assert_eq!(synthesis_calls, 1, "Main should synthesize the result once");
 
-    let main = wait_for_project_results(&reopened.api, std::slice::from_ref(&run_id)).await;
     let result_id = format!("project-result-{run_id}");
     let results: Vec<&Value> = main["messages"]
         .as_array()
