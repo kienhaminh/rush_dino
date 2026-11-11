@@ -1,3 +1,5 @@
+import { sessionHeaders } from "./browserSession";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -32,7 +34,12 @@ export async function request<T>(
     signal,
     keepalive,
     cache: "no-store",
-    headers: sent && { "Content-Type": sent.type },
+    credentials: "omit",
+    redirect: "error",
+    headers: {
+      ...sessionHeaders(path),
+      ...(sent && { "Content-Type": sent.type }),
+    },
     body: sent?.data,
   });
   const text = await response.text();

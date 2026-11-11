@@ -75,7 +75,7 @@ Why: operators need one place to find Workflows and their execution history with
   or a flag decides.
 - That listener is the gateway and applies the same checks: an allowed `Host`,
   a matching `Origin`, same-origin fetch metadata, and a same-origin `Origin`
-  for writes. An API request also needs the listener's browser session cookie,
+  for writes. An API request also needs an explicit browser session credential,
   which only a one-time launch link from `rushdino open` starts (ADR 0063); a
   request carrying a caller token is refused. Admitted API requests run as the
   operator. The API listener always requires HMAC.
@@ -86,7 +86,7 @@ Why: operators need one place to find Workflows and their execution history with
   a browser there still needs a launch link (`rushdino open --tailnet --print`).
 - All tailnet traffic arrives on loopback and shares one rate-limit bucket.
 - The Bun gateway stays for frontend development and a desktop-launched backend,
-  with the same launch link and its own in-memory sessions (ADR 0063).
+  with the same launch link and signed, restart-persistent sessions (ADR 0063).
 - Local development reuses `~/.rushdino` by default, including config, provider
   credentials and database, so starting dev preserves the operator's setup.
   An explicit `RUSHDINO_HOME` selects a different home; tests use isolated homes.
@@ -230,6 +230,9 @@ Why: operators need one place to find Workflows and their execution history with
   runs remain visible. The diagnostic trace still exposes model calls.
   A subtle divider separates inline steps from the answer in both expanded
   and collapsed states.
+- Chat's welcome screen, transcript and composer share the same horizontal
+  centre in the space outside the desktop runtime panel. Closing the panel
+  returns that space to Chat; the mobile overlay reserves no conversation width.
 - Chat motion follows actual state changes: persistent accordion chevrons and
   panel tracks explain expansion, meters interpolate through transforms, and
   changed status labels and send/stop icons settle in place. Transitions last
@@ -238,7 +241,11 @@ Why: operators need one place to find Workflows and their execution history with
 - Sending a chat message moves the draft into the transcript immediately.
   The outgoing bubble remains until the conversation contains its persisted
   counterpart, not merely until Run admission succeeds. Failed sends retain
-  their retry affordance; polling must not duplicate the outgoing bubble.
+  their text, selected skills and retry affordance across navigation and reload,
+  independently of a newer draft. Only ledger persistence or explicit dismissal
+  clears that recovery record; dismissal unlocks the newer draft without sending
+  it. An uncertain response requires explicit confirmation before resending;
+  polling must not duplicate the outgoing bubble.
 - The skill picker treats the composer textarea as its input: moving focus or
   clicking back into it keeps suggestions open. Escape and interactions outside
   the input and popup dismiss suggestions. The suggestion menu uses compact

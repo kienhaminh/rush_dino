@@ -172,10 +172,7 @@ impl SystemBroker for LocalSystemBroker {
             None => Ok(false),
         }
     }
-    async fn execute_task_cli(
-        &self,
-        request: &ShellExecRequest,
-    ) -> Result<Option<ShellExecResult>> {
+    async fn execute_cli(&self, request: &ShellExecRequest) -> Result<Option<ShellExecResult>> {
         let Some(commands) = &self.commands else {
             return Ok(None);
         };
@@ -191,7 +188,57 @@ impl SystemBroker for LocalSystemBroker {
             command_task |= commands.run_is_command_task(run).await?;
         }
         if !command_task {
-            return Ok(None);
+            let Some(words) = rushdino_common::commands::split_cli_words(&request.command) else {
+                return Ok(None);
+            };
+            if !matches!(words.as_slice(), [program, group, action, ..]
+                if program == "rushdino" && group == "run" && action == "wait")
+            {
+                return Ok(None);
+            }
+            let args = rushdino_common::commands::RunWaitArgs::parse(&words[3..])
+                .map_err(|error| AppError::Validation(error.message))?;
+            let caller = caller
+                .ok_or_else(|| AppError::Validation("run wait requires its caller".into()))?;
+            if caller.run != request.run_id || request.host_cwd.is_some() {
+                return Err(AppError::Validation(
+                    "run wait cannot change caller or host directory".into(),
+                ));
+            }
+            self.runtime.ensure_sees_run(&args.id, Some(caller)).await?;
+            if caller.run.as_deref() == Some(args.id.as_str()) {
+                return Err(AppError::Validation("a run cannot wait for itself".into()));
+            }
+            let snapshot = tokio::time::timeout(
+                std::time::Duration::from_secs(request.timeout_secs),
+                self.runtime.wait_for_run(
+                    &args.id,
+                    std::time::Duration::from_millis(args.timeout_ms),
+                    args.finished,
+                ),
+            )
+            .await
+            .map_err(|_| AppError::Agent("shell_exec timed out".into()))??;
+            let stdout = if args.json {
+                serde_json::to_string_pretty(&snapshot)
+                    .map_err(|error| AppError::Agent(error.to_string()))?
+            } else {
+                format!(
+                    "  {} {} {}\n      {} / {}\n",
+                    snapshot.state.as_str(),
+                    snapshot.title,
+                    snapshot.id,
+                    snapshot.provider,
+                    snapshot.model
+                )
+            };
+            return Ok(Some(ShellExecResult {
+                exit_status: "exit status: 0".into(),
+                stdout,
+                stderr: String::new(),
+                cwd: request.workspace.clone(),
+                source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
+            }));
         }
         let caller = caller
             .ok_or_else(|| AppError::Validation("command-task CLI requires its caller".into()))?;
@@ -309,6 +356,12 @@ impl SystemBroker for LocalSystemBroker {
                 server
             })
         {
+            // Integration-test hold for the claim-to-durable-launch crash window.
+            #[cfg(feature = "test-support")]
+            if let Ok(path) = std::env::var("RUSHDINO_IT_HOLD_DURABLE_LAUNCH") {
+                std::fs::write(path, b"held")?;
+                std::future::pending::<()>().await;
+            }
             let pool = self.runtime.database_pool();
             let id = rushdino_agent::durable_shell::DurableShellStore::start(
                 pool.clone(),
@@ -325,34 +378,29 @@ impl SystemBroker for LocalSystemBroker {
             .map(|(key, value)| (key.as_str(), std::ffi::OsStr::new(value)))
             .collect();
         let cwd = launch.cwd.clone();
-
-        if let Some(fence) = &launch.fence {
-            let output = seatbelt::run_fenced(&request.command, &cwd, fence, &env, timeout).await?;
-            if output.status == "timed out" {
-                return Err(AppError::Agent("shell_exec timed out".to_owned()));
-            }
-            let mut stderr = redact(&launch, &output.stderr);
-            if output.status != "exit status: 0" && refused_by_sandbox(&stderr) {
-                stderr.push_str(&sandbox_note(&launch.workspace, &request.runtime_home));
-            }
-            return Ok(ShellExecResult {
-                exit_status: output.status,
-                stdout: redact(&launch, &output.stdout),
-                stderr,
-                cwd,
-                source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
-            });
-        }
-
-        let output = seatbelt::run_unconfined(&request.command, &cwd, &env, timeout).await?;
+        let output = seatbelt::run_shell(
+            &request.command,
+            &cwd,
+            &request.runtime_home,
+            launch.fence.as_ref(),
+            &env,
+            timeout,
+        )
+        .await?;
         if output.status == "timed out" {
             return Err(AppError::Agent("shell_exec timed out".to_owned()));
         }
-
+        let mut stderr = redact(&launch, &output.stderr);
+        if launch.fence.is_some()
+            && output.status != "exit status: 0"
+            && refused_by_sandbox(&stderr)
+        {
+            stderr.push_str(&sandbox_note(&launch.workspace, &request.runtime_home));
+        }
         Ok(ShellExecResult {
             exit_status: output.status,
             stdout: redact(&launch, &output.stdout),
-            stderr: redact(&launch, &output.stderr),
+            stderr,
             cwd,
             source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
         })

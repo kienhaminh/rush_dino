@@ -23,6 +23,7 @@ mod cli_approval_restart;
 #[cfg(target_os = "macos")]
 mod codex_images;
 mod config_concurrency;
+mod cron_authorization;
 mod cron_reconcile;
 mod cron_task_automation;
 mod cron_tool_auto_pause;
@@ -122,6 +123,7 @@ mod subscription_metrics;
 mod system_smoke;
 mod task_preparation;
 mod task_processes;
+mod temp_write_scope;
 mod telegram_gateway;
 mod telegram_groups;
 mod telegram_input_replies;

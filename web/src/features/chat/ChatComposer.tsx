@@ -18,7 +18,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { messageOf, request } from "@/lib/http";
 import type { useChat } from "./useChat";
 import { maxSelectedSkills, SkillPicker } from "./SkillPicker";
-import type { ChatSkill, Conversation } from "./api";
+import type { ChatSkill, Conversation, Run } from "./api";
 import type { OutgoingMessage } from "./outgoingMessage";
 import { useDictation } from "./useDictation";
 import { DictationWaveform } from "./DictationWaveform";
@@ -96,6 +96,7 @@ export function ChatComposer({
   reconnecting,
   onReconnect,
   awaitingMessage,
+  unresolvedSend = false,
   runError,
   onSend,
 }: {
@@ -109,9 +110,12 @@ export function ChatComposer({
   reconnecting: boolean;
   onReconnect: () => void;
   awaitingMessage: boolean;
+  unresolvedSend?: boolean;
   runError: Error | null;
   /** Called as a message goes out, before the server answers. */
-  onSend: (body: OutgoingMessage["body"]) => void;
+  onSend: (
+    body: OutgoingMessage["body"],
+  ) => ((result: { run: Run } | { error: unknown }) => void) | void;
 }) {
   const [savedDraft] = useState(readComposerDraft);
   const [draft, setDraft] = useState(savedDraft.text);
@@ -224,6 +228,7 @@ export function ChatComposer({
     !config.isPending &&
     !config.isError &&
     !skillPickerOpen &&
+    !unresolvedSend &&
     !busy;
   const stopRun = () => {
     if (activeRun && !abort.isPending) abort.mutate(activeRun.id);
@@ -237,26 +242,28 @@ export function ChatComposer({
       profiles.isPending ||
       dictating ||
       busy ||
+      (text === undefined && unresolvedSend) ||
       config.isPending ||
       config.isError ||
       skillPickerOpen
     )
       return;
-    // The message shows in the conversation at once, so the draft clears now;
-    // a send that fails stays there as a failed message with Retry.
     const skills = skillNames ?? selectedSkills;
-    if (text === undefined) {
-      setDraft("");
-      setSelectedSkills([]);
-    }
     const body = {
       message,
       skillNames: skills,
     };
-    onSend(body);
-    submit.mutateAsync(body).catch(() => {
-      /* The failed message in the conversation shows the error. */
-    });
+    // Persist the recovery copy before clearing the editable draft.
+    const settled = onSend(body);
+    if (text === undefined) {
+      saveComposerDraft("", []);
+      setDraft("");
+      setSelectedSkills([]);
+    }
+    void submit.mutateAsync(body).then(
+      (run) => settled?.({ run }),
+      (error: unknown) => settled?.({ error }),
+    );
   }
   const addSkill = (skill: ChatSkill) => {
     if (!skill.enabled) return;

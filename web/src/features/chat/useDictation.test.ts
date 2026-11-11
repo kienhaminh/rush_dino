@@ -75,7 +75,10 @@ class Socket {
   onmessage: ((event: { data: string }) => void) | null = null;
   onerror: (() => void) | null = null;
   onclose: (() => void) | null = null;
-  constructor() {
+  constructor(
+    readonly url: string,
+    readonly protocols: string[],
+  ) {
     Socket.last = this;
   }
   send(value: string) {
@@ -124,8 +127,12 @@ async function mount() {
   return () => act(async () => root.unmount());
 }
 test("streams replacement transcripts and flushes before finishing", async () => {
+  localStorage.setItem("rushdino.browser-session", "fixture-session");
   const unmount = await mount();
   await act(async () => current.start());
+  expect(Socket.last.url).toBe("ws://localhost:3000/api/ws/dictation");
+  expect(Socket.last.protocols).toEqual(["rushdino-session.fixture-session"]);
+  localStorage.removeItem("rushdino.browser-session");
   await act(async () => Socket.last.open());
   expect(JSON.parse(Socket.last.sent[0])).toEqual({
     type: "start",

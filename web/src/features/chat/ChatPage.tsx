@@ -35,6 +35,11 @@ import {
 } from "./TurnView";
 import { turnLayout } from "./turnLayout";
 import { isOutgoingRecorded, type OutgoingMessage } from "./outgoingMessage";
+import {
+  beginPendingSend,
+  savePendingSend,
+  usePendingSend,
+} from "./usePendingSend";
 import { useTurnTrace } from "./useTurnTrace";
 import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
@@ -95,41 +100,38 @@ export function ChatPage() {
     [messages, activeRun?.traceId],
   );
   const latest = runs.data?.items[0];
-  const [pendingSend, setPendingSend] = useState<OutgoingMessage | null>(null);
-  const currentSubmission = pendingSend?.body === submit.variables;
+  const pendingSend = usePendingSend();
   const outgoing =
     pendingSend &&
-    !isOutgoingRecorded(
-      pendingSend,
-      messages,
-      currentSubmission ? submit.data?.traceId : undefined,
-    )
+    !isOutgoingRecorded(pendingSend, messages, pendingSend.run?.traceId)
       ? pendingSend
       : null;
-  if (pendingSend && !outgoing) {
-    setPendingSend(null);
-  }
-  const submittedRun = currentSubmission ? submit.data : undefined;
+  useEffect(() => {
+    if (pendingSend && !outgoing && !conversation.isFetching)
+      savePendingSend(null);
+  }, [pendingSend, outgoing, conversation.isFetching]);
+  const submittedRun = pendingSend?.run;
   const outgoingRun = latest?.id === submittedRun?.id ? latest : submittedRun;
   const runFailed =
     outgoingRun?.state === "failed" || outgoingRun?.state === "aborted";
   const sendError =
-    (currentSubmission && submit.isError
-      ? submit.error.message || "Message could not be sent"
+    (pendingSend?.state === "failed" || pendingSend?.state === "unconfirmed"
+      ? pendingSend.error || "Delivery could not be confirmed"
       : null) ??
     (runFailed
       ? outgoingRun.error || "Run ended before the message was saved"
       : null);
   const awaitingMessage = !!outgoing && !sendError;
-  const busy = submit.isPending || awaitingMessage || !!activeRun;
+  const busy = submit.isPending || !!outgoing || !!activeRun;
   const onSend = useCallback(
     (body: OutgoingMessage["body"]) => {
-      setPendingSend({
+      const settled = beginPendingSend({
         body,
         createdAt: new Date().toISOString(),
         previousIds: new Set(messages.map((message) => message.id)),
       });
       setSendScrollRequest((request) => request + 1);
+      return settled;
     },
     [messages],
   );
@@ -254,6 +256,7 @@ export function ChatPage() {
                           {outgoing && (
                             <MessageScrollerItem messageId="outgoing">
                               <UserTurn
+                                key={outgoing.id}
                                 message={{
                                   id: "outgoing",
                                   role: "user",
@@ -262,11 +265,17 @@ export function ChatPage() {
                                 }}
                                 sending={awaitingMessage && !activeRun}
                                 error={sendError ?? undefined}
+                                unconfirmed={outgoing.state === "unconfirmed"}
                                 onRetry={() =>
                                   composerRef.current?.send(
                                     outgoing.body.message,
                                     outgoing.body.skillNames,
                                   )
+                                }
+                                onDismiss={
+                                  !submit.isPending && !activeRun
+                                    ? () => savePendingSend(null)
+                                    : undefined
                                 }
                                 onCopyToComposer={
                                   sendError ? pickDraft : undefined
@@ -311,6 +320,7 @@ export function ChatPage() {
                 ref={composerRef}
                 chat={chat}
                 awaitingMessage={awaitingMessage}
+                unresolvedSend={!!outgoing}
                 activeRun={activeRun}
                 connectionLost={connectionLost}
                 reconnecting={

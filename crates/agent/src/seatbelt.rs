@@ -129,6 +129,17 @@ pub(crate) fn temp_roots() -> Vec<PathBuf> {
     roots
 }
 
+/// Whether the effective writable paths overlap any shared temporary root.
+pub fn writes_temp(paths: &[PathBuf]) -> bool {
+    let roots = temp_roots();
+    paths.iter().any(|path| {
+        let path = path.canonicalize().unwrap_or_else(|_| path.clone());
+        roots
+            .iter()
+            .any(|root| path.starts_with(root) || root.starts_with(&path))
+    })
+}
+
 impl Fence {
     /// Writes allowed in `workspace`, `folders`, the temp directories and the home caches; the
     /// runtime state under `runtime_home` is closed. `folders` must be canonical.
@@ -363,6 +374,53 @@ pub async fn run(
 ) -> Result<Output> {
     let env: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
     run_profile(profile(confinement), command, cwd, &env, timeout).await
+}
+
+/// Runs an agent shell, serializing shared temp writes across detached workers as well.
+pub async fn run_shell(
+    command: &str,
+    cwd: &Path,
+    runtime_home: &Path,
+    fence: Option<&Fence>,
+    env: &[(&str, &OsStr)],
+    timeout: Duration,
+) -> Result<Output> {
+    let started = std::time::Instant::now();
+    let writes_temp = fence.is_none_or(|fence| writes_temp(&fence.writable));
+    // The execution owner keeps the descriptor, not the server waiting for a durable shell.
+    let _temp_scope = if writes_temp {
+        let directory = runtime_home.join(".supervisor");
+        std::fs::create_dir_all(&directory)?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(directory.join("temp-write.lock"))?;
+        loop {
+            if started.elapsed() >= timeout {
+                return Ok(Output {
+                    status: "timed out".into(),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                });
+            }
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+            }
+        }
+        Some(file)
+    } else {
+        None
+    };
+    let timeout = timeout.saturating_sub(started.elapsed());
+    match fence {
+        Some(fence) => run_fenced(command, cwd, fence, env, timeout).await,
+        None => run_unconfined(command, cwd, env, timeout).await,
+    }
 }
 
 /// Like `run`, with writes confined to `fence`.

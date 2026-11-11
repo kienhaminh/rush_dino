@@ -76,6 +76,7 @@ export type InputField = {
   visibleWhen?: { field: string; equals: string | number | boolean | string[] };
 };
 export type FormSpec = {
+  kind?: "question" | "form";
   version?: number;
   columns?: 1 | 2;
   title: string;

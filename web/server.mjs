@@ -52,6 +52,8 @@ const HOP_BY_HOP_HEADERS = new Set([
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const LAUNCH_REDEEM_PATH = "/api/web/launch-tokens/redeem";
 const CALLER_TOKEN_HEADER = "x-rushdino-caller-token";
+const SESSION_HEADER = "x-rushdino-session";
+const SESSION_PROTOCOL_PREFIX = "rushdino-session.";
 const SUPPORTED_METHODS = new Set([
   "GET",
   "HEAD",
@@ -79,7 +81,7 @@ export async function startGateway({
   }
   const assetsRoot = resolve(staticDir);
   const sessionKey = createHmac("sha256", secret)
-    .update("rushdino browser session v1")
+    .update("rushdino browser session v2")
     .digest();
   const openrouterConnect = createOpenRouterConnectBridge({
     serverUrl,
@@ -251,7 +253,7 @@ function proxyUpgrade(request, socket, head, context) {
     return reject(400, "Bad Request");
   if (
     request.headers[CALLER_TOKEN_HEADER] !== undefined ||
-    !hasSession(request, context)
+    !hasSession(request, context, true)
   )
     return reject(401, "Unauthorized");
 
@@ -297,10 +299,6 @@ function proxyUpgrade(request, socket, head, context) {
   upstream.end();
 }
 
-function cookieName(context) {
-  return `rushdino_session_${context.server.address().port}`;
-}
-
 function launchTokenOf(request, target, pathname) {
   if (request.method !== "GET" && request.method !== "HEAD") return null;
   if (pathname.startsWith("/api/") || pathname.startsWith(STUDIO_FRAME_PREFIX))
@@ -309,22 +307,25 @@ function launchTokenOf(request, target, pathname) {
   return new URLSearchParams(search).get("launch");
 }
 
-function hasSession(request, context) {
-  const name = cookieName(context);
-  return (request.headers.cookie ?? "")
-    .split(";")
-    .map((pair) => pair.trim().split("="))
-    .some(
-      ([key, value]) =>
-        key === name && verifySession(value, context.sessionKey),
-    );
+function hasSession(request, context, websocket = false) {
+  const tokens = [];
+  if (typeof request.headers[SESSION_HEADER] === "string")
+    tokens.push(request.headers[SESSION_HEADER]);
+  if (websocket) {
+    for (const protocol of (request.headers["sec-websocket-protocol"] ?? "")
+      .split(",")
+      .map((value) => value.trim()))
+      if (protocol.startsWith(SESSION_PROTOCOL_PREFIX))
+        tokens.push(protocol.slice(SESSION_PROTOCOL_PREFIX.length));
+  }
+  return tokens.length === 1 && verifySession(tokens[0], context.sessionKey);
 }
 
-// Same signed-cookie format as rushdino_security::browser_session.
+// Same signed-session format as rushdino_security::browser_session.
 function verifySession(value, key) {
   if (
     typeof value !== "string" ||
-    !/^rdbs1\.\d{1,16}\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(value)
+    !/^rdbs2\.\d{1,16}\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(value)
   )
     return false;
   const [prefix, expires, id, signature] = value.split(".");
@@ -373,19 +374,15 @@ async function launch(response, token, pathname, context) {
     );
   }
   const expires = Math.floor((Date.now() + SESSION_TTL_MS) / 1000);
-  const bodyValue = `rdbs1.${expires}.${randomBytes(16).toString("hex")}`;
+  const bodyValue = `rdbs2.${expires}.${randomBytes(16).toString("hex")}`;
   const signature = createHmac("sha256", context.sessionKey)
     .update(bodyValue)
     .digest("hex");
   const id = `${bodyValue}.${signature}`;
   response.statusCode = 303;
   response.setHeader(
-    "set-cookie",
-    `${cookieName(context)}=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL_MS / 1000}`,
-  );
-  response.setHeader(
     "location",
-    `${context.developmentOrigins?.[0] ?? ""}${pathname}`,
+    `${context.developmentOrigins?.[0] ?? ""}${pathname}#rushdino-session=${id}`,
   );
   response.end();
 }
@@ -700,6 +697,8 @@ function forwardedRequestHeaders(source) {
   hopHeaders.add("content-length");
   hopHeaders.add("authorization");
   hopHeaders.add("cookie");
+  hopHeaders.add(SESSION_HEADER);
+  hopHeaders.add("sec-websocket-protocol");
   hopHeaders.add(CALLER_TOKEN_HEADER);
   hopHeaders.add("x-rushdino-task-token");
 
@@ -707,6 +706,12 @@ function forwardedRequestHeaders(source) {
   for (const [name, value] of Object.entries(source)) {
     if (!hopHeaders.has(name)) headers[name] = value;
   }
+  const protocols = (source["sec-websocket-protocol"] ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value && !value.startsWith(SESSION_PROTOCOL_PREFIX));
+  if (protocols.length)
+    headers["sec-websocket-protocol"] = protocols.join(", ");
   return headers;
 }
 

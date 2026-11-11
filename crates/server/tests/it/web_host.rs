@@ -1,14 +1,14 @@
 //! The browser workspace listener serves the frontend and admits same-origin API
 //! calls from loopback or a Tailscale Serve name that carry its browser session
-//! cookie, which only a one-time launch link starts, while the API listener keeps
+//! credential, which only a one-time launch link starts, while the API listener keeps
 //! requiring HMAC (ADR 0063). Writes `$CARGO_TARGET_TMPDIR/web_host.json`.
 //!
 //! Failure modes this guards (negative cases first):
 //! - an API request without a session, or with a forged same-origin `Origin`, an
-//!   altered cookie, a caller token or a cookie on the API listener, is admitted;
+//!   altered credential, a caller token or a cookie-only request, is admitted;
 //! - a launch link works twice, works with an unknown token or from another site,
 //!   or leaves its token in the address bar;
-//! - the session cookie is readable by scripts or sent cross-site;
+//! - a session is issued as an ambient cookie, or its transport reaches an API route;
 //! - an unsigned request reaches the API listener once the web listener exists;
 //! - a foreign `Host`, a cross-site `Origin`, or a Funnel request is admitted;
 //! - a write without `Origin` is admitted (form posts and non-browser clients);
@@ -345,7 +345,6 @@ async fn web_listener_admits_only_same_origin_tailnet_and_loopback_requests() {
         ("origin", origin.as_str()),
         ("sec-fetch-site", "same-origin"),
     ];
-    let cookie_name = format!("rushdino_session_{web_port}");
     for (case, method, extra) in [
         ("API read without a session", Method::GET, vec![]),
         (
@@ -410,21 +409,25 @@ async fn web_listener_admits_only_same_origin_tailnet_and_loopback_requests() {
         .await;
     record("launch link", status);
     assert_eq!(status, StatusCode::SEE_OTHER, "the refusals spent nothing");
-    assert_eq!(
-        headers[header::LOCATION],
-        "/",
-        "the token leaves the address bar"
-    );
-    let set_cookie = headers[header::SET_COOKIE].to_str().expect("cookie");
-    for attribute in ["HttpOnly", "SameSite=Strict", "Path=/", "Max-Age="] {
-        assert!(set_cookie.contains(attribute), "{attribute}: {set_cookie}");
-    }
-    let session = set_cookie
-        .split(';')
-        .next()
-        .expect("cookie pair")
+    assert!(!headers.contains_key(header::SET_COOKIE));
+    let session = headers[header::LOCATION]
+        .to_str()
+        .expect("redirect")
+        .strip_prefix("/#rushdino-session=")
+        .expect("session in fragment")
         .to_owned();
-    assert!(session.starts_with(&format!("{cookie_name}=")), "{session}");
+    let cookie = format!("rushdino_session_{web_port}={session}");
+    let (status, _, _) = web
+        .send(
+            Method::GET,
+            "/api/config",
+            TAILNET_HOST,
+            &[("cookie", &cookie)],
+            None,
+        )
+        .await;
+    record("cookie-only request is refused", status);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _, _) = web
         .send(
             Method::GET,
@@ -442,20 +445,15 @@ async fn web_listener_admits_only_same_origin_tailnet_and_loopback_requests() {
     let altered = format!("{}{last}", &session[..session.len() - 1]);
     assert_ne!(altered, session);
     let refused_sessions = [
-        ("altered session cookie", altered.clone(), vec![]),
+        ("altered session", altered.clone(), vec![]),
         (
-            "session cookie under another listener's name",
-            session.replacen(&cookie_name, "rushdino_session_1", 1),
-            vec![],
-        ),
-        (
-            "session cookie with a caller token",
+            "session with a caller token",
             session.clone(),
             vec![("x-rushdino-caller-token", "rdct_not-a-session")],
         ),
     ];
-    for (case, cookie, mut extra) in refused_sessions {
-        extra.push(("cookie", cookie.as_str()));
+    for (case, session, mut extra) in refused_sessions {
+        extra.push(("x-rushdino-session", session.as_str()));
         let (status, _, _) = web
             .send(Method::GET, "/api/config", TAILNET_HOST, &extra, None)
             .await;
@@ -468,7 +466,7 @@ async fn web_listener_admits_only_same_origin_tailnet_and_loopback_requests() {
             Method::GET,
             "/api/config",
             TAILNET_HOST,
-            &[("cookie", &session)],
+            &[("x-rushdino-session", &session)],
             None,
         )
         .await;
@@ -485,7 +483,7 @@ async fn web_listener_admits_only_same_origin_tailnet_and_loopback_requests() {
             &[
                 ("origin", &origin),
                 ("sec-fetch-site", "same-origin"),
-                ("cookie", &session),
+                ("x-rushdino-session", &session),
             ],
             Some(json!({ "log_level": "debug" })),
         )
@@ -498,7 +496,7 @@ async fn web_listener_admits_only_same_origin_tailnet_and_loopback_requests() {
             Method::PATCH,
             "/api/config",
             TAILNET_HOST,
-            &[("cookie", &session)],
+            &[("x-rushdino-session", &session)],
             Some(json!({ "log_level": "warn" })),
         )
         .await;
@@ -507,12 +505,12 @@ async fn web_listener_admits_only_same_origin_tailnet_and_loopback_requests() {
 
     let (status, _, _) = reqwest::Client::new()
         .get(format!("http://127.0.0.1:{api_port}/api/config"))
-        .header("cookie", &session)
+        .header("x-rushdino-session", &session)
         .send()
         .await
         .map(|r| (r.status(), (), ()))
         .expect("api request");
-    record("session cookie on the API listener", status);
+    record("browser session on the API listener", status);
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     let gateway_token = launch_token().await;
@@ -639,4 +637,188 @@ async fn web_listener_refuses_a_public_bind_address() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "started on 0.0.0.0");
     assert!(stderr.contains("tailscale serve"), "{stderr}");
+}
+
+/// Transport credentials are consumed at the web boundary, never echoed by routes.
+#[tokio::test]
+async fn explicit_session_transports_are_narrow_and_stripped() {
+    use axum::{body::Body, extract::Request, routing::get, Router};
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use rushdino_security::auth_hmac::compute_hmac;
+    use rushdino_security::browser_session::SessionKey;
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let sessions = Arc::new(rushdino_server::request_auth::BrowserSessions::new(
+        SECRET.as_bytes(),
+    ));
+    let config = rushdino_common::config::WebConfig {
+        port: 5183,
+        ..Default::default()
+    };
+    let app = Router::new()
+        .route(
+            "/api/echo",
+            get(|request: Request| async move {
+                assert!(!request.headers().contains_key("x-rushdino-session"));
+                assert!(!request.headers().contains_key("cookie"));
+                StatusCode::NO_CONTENT
+            }),
+        )
+        .route(
+            "/api/ws/dictation",
+            get(|request: Request| async move {
+                assert!(!request.headers().contains_key("x-rushdino-session"));
+                assert!(!request.headers().contains_key("sec-websocket-protocol"));
+                StatusCode::NO_CONTENT
+            }),
+        );
+    let app = rushdino_server::web_host::router(app, &config, sessions.clone()).unwrap();
+    let launch = sessions.issue_launch_token();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/studio-frame/music/1/key/index.html?launch={launch}"
+                ))
+                .header("host", "localhost:5183")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(!response.headers().contains_key("location"));
+    for path in ["//evil.example", "/\\evil.example"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("{path}?launch={launch}"))
+                    .header("host", "localhost:5183")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(!response.headers().contains_key("location"));
+    }
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/tasks?launch={launch}"))
+                .header("host", "localhost:5183")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(response.headers()["location"]
+        .to_str()
+        .unwrap()
+        .starts_with("/tasks#rushdino-session="));
+    assert!(!response.headers().contains_key("set-cookie"));
+    let token = SessionKey::derive(SECRET.as_bytes()).issue(rushdino_common::time::unix_secs());
+    let protocol = format!("rushdino-session.{token}");
+    let cookie = format!("rushdino_session_5183={token}");
+    let legacy_key = URL_SAFE_NO_PAD
+        .decode(compute_hmac(
+            SECRET.as_bytes(),
+            "rushdino browser session v1",
+        ))
+        .unwrap();
+    let legacy_body = format!(
+        "rdbs1.{}.{}",
+        rushdino_common::time::unix_secs() + 3600,
+        "ab".repeat(16)
+    );
+    let legacy_signature = URL_SAFE_NO_PAD
+        .decode(compute_hmac(&legacy_key, &legacy_body))
+        .unwrap();
+    let legacy = format!("{legacy_body}.{}", hex::encode(legacy_signature));
+    let legacy_protocol = format!("rushdino-session.{legacy}");
+    for (case, path, headers, expected) in [
+        (
+            "correctly signed legacy cookie replayed as a header with unchanged API secret",
+            "/api/echo",
+            vec![("x-rushdino-session", legacy.as_str())],
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "correctly signed legacy cookie replayed as a WebSocket protocol with unchanged API secret",
+            "/api/ws/dictation",
+            vec![("upgrade", "websocket"), ("sec-websocket-protocol", legacy_protocol.as_str())],
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "header",
+            "/api/echo",
+            vec![("x-rushdino-session", token.as_str())],
+            StatusCode::NO_CONTENT,
+        ),
+        (
+            "cookie only",
+            "/api/echo",
+            vec![("cookie", cookie.as_str())],
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "protocol on HTTP",
+            "/api/echo",
+            vec![("sec-websocket-protocol", protocol.as_str())],
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "dictation protocol",
+            "/api/ws/dictation",
+            vec![
+                ("upgrade", "websocket"),
+                ("sec-websocket-protocol", protocol.as_str()),
+            ],
+            StatusCode::NO_CONTENT,
+        ),
+        (
+            "duplicate transports",
+            "/api/ws/dictation",
+            vec![
+                ("upgrade", "websocket"),
+                ("sec-websocket-protocol", protocol.as_str()),
+                ("x-rushdino-session", token.as_str()),
+            ],
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "caller with protocol",
+            "/api/ws/dictation",
+            vec![
+                ("upgrade", "websocket"),
+                ("sec-websocket-protocol", protocol.as_str()),
+                ("x-rushdino-caller-token", "agent"),
+            ],
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "cookie on dictation",
+            "/api/ws/dictation",
+            vec![("upgrade", "websocket"), ("cookie", cookie.as_str())],
+            StatusCode::UNAUTHORIZED,
+        ),
+    ] {
+        let mut request = Request::builder()
+            .uri(path)
+            .header("host", "localhost:5183");
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let response = app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected, "{case}");
+    }
 }

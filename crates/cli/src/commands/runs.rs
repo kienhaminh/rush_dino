@@ -2,7 +2,7 @@ use clap::Subcommand;
 use colored::Colorize;
 use serde_json::{json, Value};
 
-use rushdino_common::Result;
+use rushdino_common::{commands::RunWaitArgs, Result};
 
 use super::{client, print_json};
 
@@ -60,16 +60,7 @@ pub enum RunsAction {
         json: bool,
     },
     /// Wait until a run changes state or finishes
-    Wait {
-        id: String,
-        #[arg(long, default_value_t = 25_000)]
-        timeout_ms: u64,
-        /// Keep waiting until the run finishes
-        #[arg(long)]
-        finished: bool,
-        #[arg(long)]
-        json: bool,
-    },
+    Wait(RunWaitArgs),
     /// Abort a run
     Abort {
         id: String,
@@ -134,12 +125,12 @@ pub async fn run(args: RunsArgs) -> Result<()> {
             println!("{} started run", "✔".green());
             print_run(&data);
         }
-        RunsAction::Wait {
+        RunsAction::Wait(RunWaitArgs {
             id,
             timeout_ms,
             finished,
             json,
-        } => {
+        }) => {
             let data = client
                 .get(&format!(
                     "/api/runs/{id}/wait?timeoutMs={timeout_ms}&requireTerminal={finished}"

@@ -731,6 +731,32 @@ impl AgentRuntime {
         })
     }
 
+    /// Hides a run outside the caller's session reach, including its Project binding.
+    pub async fn ensure_sees_run(
+        &self,
+        run_id: &str,
+        caller: Option<&crate::caller::Caller>,
+    ) -> Result<()> {
+        let reach = crate::caller::SessionReach::of(caller);
+        if reach.all {
+            return Ok(());
+        }
+        let run = self.get_run(run_id).await?;
+        let conversations = crate::conversation::ConversationManager::new(self.database_pool());
+        let mut project = None;
+        for session in [run.conversation_id, run.session_id].into_iter().flatten() {
+            if let Ok(record) = conversations.get_conversation_record(&session).await {
+                project = record.conversation.project_id;
+                break;
+            }
+        }
+        if reach.admits(project.as_deref()) {
+            Ok(())
+        } else {
+            Err(rushdino_common::AppError::NotFound("run not found".into()))
+        }
+    }
+
     pub async fn wait_for_run(
         &self,
         run_id: &str,

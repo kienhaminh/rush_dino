@@ -94,6 +94,9 @@
 .chat-workspace:has(> .runtime-status) .chat-header-blur {
   right: var(--runtime-reserve);
 }
+.chat-workspace:has(> .runtime-status)
+  [aria-label="Conversation start"]
+  > [data-slot="empty"],
 .chat-workspace:has(> .runtime-status) [data-slot="message-scroller-content"],
 .chat-workspace:has(> .runtime-status) .chat-composer {
   --chat-side: max(0px, calc((100% - var(--runtime-reserve) - 816px) / 2));

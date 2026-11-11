@@ -8,7 +8,7 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 
 use rushdino_common::{
     models::{Message, Role, DESKTOP_CONVERSATION_ID, LOCAL_CONVERSATION_OWNER_ID},
-    Result,
+    AppError, Result,
 };
 use rushdino_providers::{types::ChatResponse, Provider};
 use uuid::Uuid;
@@ -652,6 +652,19 @@ impl crate::engine::AgentEngine {
         caller: Option<&Caller>,
     ) -> Result<RunSnapshot> {
         self.ensure_sees_run(run_id, caller).await?;
+        if !timeout.is_zero()
+            && caller.is_some_and(|caller| {
+                !caller.workspace_only
+                    || caller.workspace.as_ref().is_none_or(|workspace| {
+                        crate::seatbelt::writes_temp(&[std::path::PathBuf::from(workspace)])
+                    })
+            })
+            && !self.runtime.get_run(run_id).await?.state.is_terminal()
+        {
+            return Err(AppError::Validation(
+                "a temp-capable shell cannot block on another run; use one literal `rushdino run wait <id>` tool call, not a shell wrapper or polling loop".into(),
+            ));
+        }
         self.runtime
             .wait_for_run(run_id, timeout, require_terminal)
             .await

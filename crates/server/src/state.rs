@@ -229,7 +229,7 @@ pub struct AppState {
     pub input_gate: Arc<InputRequestGate>,
     /// The operator's HMAC secret; operator authentication is always on (ADR 0063).
     pub hmac_auth: Arc<HmacAuthState>,
-    /// Launch tokens and session cookies of the web listener.
+    /// Launch tokens and signed browser sessions of the web listener.
     pub browser_sessions: Arc<BrowserSessions>,
     pub orchestration: Arc<crate::orchestration::OrchestrationService>,
     pub commands: Arc<crate::commands::CommandService>,

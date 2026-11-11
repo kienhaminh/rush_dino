@@ -7,7 +7,7 @@ use std::{path::Path, sync::Arc};
 
 use axum::{
     extract::{MatchedPath, Request, State},
-    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
+    http::{header, HeaderValue, Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     Json,
@@ -16,7 +16,7 @@ use rushdino_agent::{caller::Caller, caller_tokens::CALLER_TOKEN_HEADER};
 use rushdino_common::{CredentialsConfig, Result};
 use rushdino_security::{
     auth_hmac::{verify_request, AuthError, NonceCache},
-    browser_session::{LaunchTokens, SessionKey, SESSION_TTL_SECS},
+    browser_session::{LaunchTokens, SessionKey},
 };
 
 use crate::{
@@ -62,7 +62,10 @@ pub(crate) fn secret_bytes(secret: &str) -> Vec<u8> {
     hex::decode(secret).unwrap_or_else(|_| secret.as_bytes().to_vec())
 }
 
-/// Launch tokens and the session cookie key of the web listener (ADR 0063).
+pub const BROWSER_SESSION_HEADER: &str = "x-rushdino-session";
+const SESSION_PROTOCOL_PREFIX: &str = "rushdino-session.";
+
+/// Launch tokens and the session signing key of the web listener (ADR 0063).
 pub struct BrowserSessions {
     launch: LaunchTokens,
     key: SessionKey,
@@ -90,15 +93,10 @@ impl BrowserSessions {
         self.key.issue(rushdino_common::time::unix_secs())
     }
 
-    fn admits(&self, headers: &HeaderMap, cookie_name: &str) -> bool {
+    fn admits(&self, token: &str) -> bool {
         let now = rushdino_common::time::unix_secs();
-        cookie_values(headers, cookie_name).any(|value| self.key.verify(value, now))
+        self.key.verify(token, now)
     }
-}
-
-/// The web listener's session cookie on `port`. Cookies do not separate ports, so the name does.
-pub fn session_cookie_name(port: u16) -> String {
-    format!("rushdino_session_{port}")
 }
 
 /// Marks an API request the web listener admitted on a browser session.
@@ -272,11 +270,10 @@ fn operator_only() -> Response {
         .into_response()
 }
 
-/// Admits an `/api/*` request on the web listener: it needs the listener's session cookie and
+/// Admits an `/api/*` request on the web listener: it needs an explicit session credential and
 /// carries no caller token. Returns the refusal, or marks the request as a browser session.
 pub(crate) fn admit_browser_api(
     sessions: &BrowserSessions,
-    cookie_name: &str,
     request: &mut Request,
 ) -> Option<Response> {
     let headers = request.headers_mut();
@@ -291,31 +288,30 @@ pub(crate) fn admit_browser_api(
     }
     headers.remove(header::AUTHORIZATION);
     headers.remove(TASK_TOKEN_HEADER);
-    if request.uri().path() != "/healthz" {
-        if !sessions.admits(request.headers(), cookie_name) {
-            return Some(
-                (
-                    StatusCode::UNAUTHORIZED,
-                    "no browser session: open the workspace with `rushdino open`",
-                )
-                    .into_response(),
-            );
-        }
-        request.headers_mut().remove(header::COOKIE);
+    let session = take_browser_session(request);
+    request.headers_mut().remove(header::COOKIE);
+    if request.uri().path() != "/healthz"
+        && !session
+            .as_deref()
+            .is_some_and(|token| sessions.admits(token))
+    {
+        return Some(
+            (
+                StatusCode::UNAUTHORIZED,
+                "no browser session: open the workspace with `rushdino open`",
+            )
+                .into_response(),
+        );
     }
     request.extensions_mut().insert(BrowserSessionRequest);
     None
 }
 
-/// Answers a page request that carries `?launch=<token>`: a live token becomes a session cookie
-/// and a redirect to the same path without the token. `None` when there is no launch token.
-pub(crate) fn launch(
-    sessions: &BrowserSessions,
-    cookie_name: &str,
-    request: &Request,
-) -> Option<Response> {
+/// Exchanges `?launch=<token>` for a session in the redirect fragment, never a cookie.
+pub(crate) fn launch(sessions: &BrowserSessions, request: &Request) -> Option<Response> {
     if !matches!(*request.method(), Method::GET | Method::HEAD)
         || request.uri().path().starts_with("/api/")
+        || request.uri().path().starts_with("/studio-frame/")
     {
         return None;
     }
@@ -323,6 +319,9 @@ pub(crate) fn launch(
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
         (name == "launch").then_some(value)
     })?;
+    if request.uri().path().starts_with("//") || request.uri().path().contains('\\') {
+        return Some((StatusCode::BAD_REQUEST, "invalid launch path").into_response());
+    }
     if !sessions.redeem_launch_token(token) {
         return Some(
             (
@@ -332,31 +331,53 @@ pub(crate) fn launch(
                 .into_response(),
         );
     }
-    let cookie = format!(
-        "{cookie_name}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL_SECS}",
+    let location = format!(
+        "{}#rushdino-session={}",
+        request.uri().path(),
         sessions.start()
     );
-    let location = request.uri().path();
     let mut response = StatusCode::SEE_OTHER.into_response();
     let headers = response.headers_mut();
     headers.insert(
         header::LOCATION,
-        HeaderValue::from_str(location).unwrap_or(HeaderValue::from_static("/")),
+        HeaderValue::from_str(&location).unwrap_or(HeaderValue::from_static("/")),
     );
-    if let Ok(cookie) = HeaderValue::from_str(&cookie) {
-        headers.insert(header::SET_COOKIE, cookie);
-    }
     Some(response)
 }
 
-fn cookie_values<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item = &'a str> {
-    headers
-        .get_all(header::COOKIE)
+/// Consume transport credentials before API routes can observe or echo them.
+fn take_browser_session(request: &mut Request) -> Option<String> {
+    let websocket = request.uri().path() == "/api/ws/dictation"
+        && request
+            .headers()
+            .get(header::UPGRADE)
+            .is_some_and(|v| v == "websocket");
+    let headers = request.headers_mut();
+    let mut tokens: Vec<String> = headers
+        .get_all(BROWSER_SESSION_HEADER)
         .iter()
         .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .filter_map(move |pair| {
-            let (key, value) = pair.trim().split_once('=')?;
-            (key == name).then_some(value)
-        })
+        .map(str::to_owned)
+        .collect();
+    headers.remove(BROWSER_SESSION_HEADER);
+    let mut protocols = Vec::new();
+    for value in headers.get_all(header::SEC_WEBSOCKET_PROTOCOL) {
+        for protocol in value.to_str().ok()?.split(',').map(str::trim) {
+            if let Some(token) = protocol.strip_prefix(SESSION_PROTOCOL_PREFIX) {
+                if websocket {
+                    tokens.push(token.to_owned());
+                }
+            } else {
+                protocols.push(protocol.to_owned());
+            }
+        }
+    }
+    headers.remove(header::SEC_WEBSOCKET_PROTOCOL);
+    if !protocols.is_empty() {
+        headers.insert(
+            header::SEC_WEBSOCKET_PROTOCOL,
+            HeaderValue::from_str(&protocols.join(", ")).ok()?,
+        );
+    }
+    (tokens.len() == 1).then(|| tokens.remove(0))
 }

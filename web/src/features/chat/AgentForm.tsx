@@ -64,16 +64,30 @@ function FormField({
   prefix,
   value,
   disabled,
+  allowOther,
   onChange,
 }: {
   field: InputField;
   prefix: string;
   value: Answer | undefined;
   disabled: boolean;
+  allowOther: boolean;
   onChange: (value: Answer) => void;
 }) {
   const id = `${prefix}-${useId()}`;
   const descriptionId = `${id}-description`;
+  const isOption = (value: string) =>
+    field.options?.some((option) => option.value === value) ?? false;
+  const [other, setOther] = useState(() =>
+    Array.isArray(value)
+      ? (value.find((item) => !isOption(item)) ?? "")
+      : typeof value === "string" && !isOption(value)
+        ? value
+        : "",
+  );
+  const [selected, setSelected] = useState(() =>
+    Array.isArray(value) ? value.filter(isOption) : [],
+  );
   const common = {
     id,
     name: field.name,
@@ -116,40 +130,77 @@ function FormField({
   } else if (field.type === "select" || field.type === "multiselect") {
     const multiple = field.type === "multiselect";
     control = (
-      <Select
-        {...common}
-        multiple={multiple}
-        items={field.options}
-        value={
-          multiple
-            ? Array.isArray(value)
-              ? value
-              : []
-            : typeof value === "string"
-              ? value
-              : null
-        }
-        onValueChange={onChange}
-      >
-        <SelectTrigger className="w-full min-w-0">
-          <span className="min-w-0 flex-1 truncate">
-            <SelectValue placeholder={field.placeholder ?? "Choose…"} />
-          </span>
-        </SelectTrigger>
-        <SelectContent align="start" alignItemWithTrigger={false}>
-          <SelectGroup>
-            {field.options.map((option) => (
-              <SelectItem
-                key={option.value}
-                value={option.value}
-                className="[&>div:first-child]:min-w-0 [&>div:first-child]:whitespace-normal [&>div:first-child]:break-words"
-              >
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
+      <>
+        <Select
+          {...common}
+          required={common.required && !(allowOther && other.trim())}
+          multiple={multiple}
+          items={field.options}
+          value={
+            multiple
+              ? selected
+              : !other && typeof value === "string" && isOption(value)
+                ? value
+                : null
+          }
+          onValueChange={(next) => {
+            if (!multiple) setOther("");
+            else setSelected(next as string[]);
+            onChange(
+              multiple && allowOther && other.trim()
+                ? [...new Set([...(next as string[]), other])]
+                : next,
+            );
+          }}
+        >
+          <SelectTrigger className="w-full min-w-0">
+            <span className="min-w-0 flex-1 truncate">
+              <SelectValue placeholder={field.placeholder ?? "Choose…"} />
+            </span>
+          </SelectTrigger>
+          <SelectContent align="start" alignItemWithTrigger={false}>
+            <SelectGroup>
+              {field.options.map((option) => (
+                <SelectItem
+                  key={option.value}
+                  value={option.value}
+                  className="[&>div:first-child]:min-w-0 [&>div:first-child]:whitespace-normal [&>div:first-child]:break-words"
+                >
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        {allowOther && (
+          <Field>
+            <FieldLabel htmlFor={`${id}-other`}>
+              Other for {field.label}
+            </FieldLabel>
+            <Input
+              id={`${id}-other`}
+              placeholder="Other…"
+              disabled={disabled}
+              value={other}
+              maxLength={4096}
+              onChange={(event) => {
+                const text = event.target.value;
+                setOther(text);
+                onChange(
+                  multiple
+                    ? [
+                        ...new Set([
+                          ...selected,
+                          ...(text.trim() ? [text] : []),
+                        ]),
+                      ]
+                    : text,
+                );
+              }}
+            />
+          </Field>
+        )}
+      </>
     );
   } else if (field.type === "textarea") {
     control = (
@@ -299,6 +350,7 @@ export function AgentForm({
                     field={field}
                     prefix={prefix}
                     disabled={pending}
+                    allowOther={spec.kind === "question"}
                     value={answers[field.name]}
                     onChange={(value) =>
                       setAnswers((previous) => ({

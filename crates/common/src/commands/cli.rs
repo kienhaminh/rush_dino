@@ -1,11 +1,34 @@
 //! Shared parsing for catalog CLI adapters. File access belongs to the calling adapter.
+use super::{kebab, CommandContract, CommandError, PROTOCOL_VERSION};
 use clap::{Arg, ArgAction, Command};
 use serde_json::{json, Map, Value};
-use super::{kebab, CommandContract, CommandError, PROTOCOL_VERSION};
 fn invalid(message: impl Into<String>) -> CommandError {
     CommandError::invalid(message)
 }
 const RESERVED_FLAGS: [&str; 5] = ["args-json", "args-file", "request-id", "task-id", "json"];
+
+/// Shared arguments for the CLI and trusted in-process run waits.
+#[derive(clap::Args, Debug)]
+pub struct RunWaitArgs {
+    pub id: String,
+    #[arg(long, default_value_t = 25_000)]
+    pub timeout_ms: u64,
+    /// Keep waiting until the run finishes
+    #[arg(long)]
+    pub finished: bool,
+    #[arg(long)]
+    pub json: bool,
+}
+
+impl RunWaitArgs {
+    pub fn parse(args: &[String]) -> Result<Self, CommandError> {
+        use clap::{Args, FromArgMatches};
+        let matches = Self::augment_args(Command::new("run wait").no_binary_name(true))
+            .try_get_matches_from(args)
+            .map_err(|error| invalid(error.to_string()))?;
+        Self::from_arg_matches(&matches).map_err(|error| invalid(error.to_string()))
+    }
+}
 
 fn parser(contract: &CommandContract) -> Command {
     let mut command = Command::new(contract.id.clone())
@@ -155,3 +178,7 @@ pub fn split_cli_words(command: &str) -> Option<Vec<String>> {
     words.extend(word);
     Some(words)
 }
+
+#[cfg(test)]
+#[path = "cli_tests.rs"]
+mod tests;

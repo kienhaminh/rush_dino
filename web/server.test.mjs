@@ -15,23 +15,36 @@ import { startGateway } from "./server.mjs";
 // - Browser boundary: catches foreign Host/Origin, cross-site fetch, encoded-path traversal, and non-loopback SSRF.
 // - Request limit: catches unbounded proxy buffering before the backend sees an oversized body.
 // - Browser session: catches API access without a session started by a one-time launch link,
-//   with a forged cookie or with an agent's caller token (ADR 0063).
+//   with a forged session or with an agent's caller token (ADR 0063).
 // startGateway is the production startup entry point; tests use ephemeral loopback ports and disposable homes.
 
 const liveServers = new Set();
 const DEFAULT_SECRET = "gateway-fixture-operator-secret";
-// Each fixture's browser session cookie; `browserFetch` sends it to that gateway unless a test
-// passes a cookie of its own.
-const sessionCookies = new Map();
+// Explicit session headers stay on their fixture's origin.
+const sessionTokens = new Map();
+
+function legacySession(secret = DEFAULT_SECRET, prefix = "rdbs1") {
+  const key = createHmac("sha256", secret)
+    .update("rushdino browser session v1")
+    .digest();
+  const body = `${prefix}.${Math.floor(Date.now() / 1000) + 3600}.${"ab".repeat(16)}`;
+  return `${body}.${createHmac("sha256", key).update(body).digest("hex")}`;
+}
 
 function browserFetch(input, init = {}) {
   const target = String(input);
-  const cookie = [...sessionCookies].find(([base]) =>
+  const cookie = [...sessionTokens].find(([base]) =>
     target.startsWith(`${base}/`),
   )?.[1];
-  if (cookie === undefined || init.headers?.cookie !== undefined)
+  if (
+    cookie === undefined ||
+    init.headers?.["x-rushdino-session"] !== undefined
+  )
     return fetch(input, init);
-  return fetch(input, { ...init, headers: { ...init.headers, cookie } });
+  return fetch(input, {
+    ...init,
+    headers: { ...init.headers, "x-rushdino-session": cookie },
+  });
 }
 
 after(async () => {
@@ -133,7 +146,7 @@ async function fixture(
     return token;
   };
   t.after(async () => {
-    sessionCookies.delete(url);
+    sessionTokens.delete(url);
     await Promise.all([closeServer(gateway), closeServer(upstream)]);
     await rm(home, { recursive: true, force: true });
   });
@@ -145,7 +158,12 @@ async function fixture(
       },
     );
     assert.equal(launched.status, 303);
-    sessionCookies.set(url, launched.headers.get("set-cookie").split(";")[0]);
+    sessionTokens.set(
+      url,
+      new URLSearchParams(
+        new URL(launched.headers.get("location"), url).hash.slice(1),
+      ).get("rushdino-session"),
+    );
   }
 
   return { home, publicDir, upstream, gateway, url, issueLaunchToken };
@@ -383,12 +401,9 @@ test("serves Studio frames through the signed file route with the revision polic
   });
   const opaque = { origin: "null", "sec-fetch-site": "cross-site" };
 
-  const frame = await browserFetch(
-    `${url}/studio-frame/music/2/k3y/index.html`,
-    {
-      headers: opaque,
-    },
-  );
+  const frame = await fetch(`${url}/studio-frame/music/2/k3y/index.html`, {
+    headers: opaque,
+  });
   assert.equal(frame.status, 200);
   assert.equal(frame.headers.get("content-security-policy"), policy);
   assert.equal(frame.headers.get("x-frame-options"), "SAMEORIGIN");
@@ -678,7 +693,7 @@ test("cancels the upstream response when the browser disconnects", async (t) => 
         port: gateway.address().port,
         path: "/api/stream",
         method: "GET",
-        headers: { cookie: sessionCookies.get(baseUrl(gateway)) },
+        headers: { "x-rushdino-session": sessionTokens.get(baseUrl(gateway)) },
       },
       (response) => {
         response.once("data", (chunk) => {
@@ -1138,6 +1153,60 @@ test("sanitizes backend completion failures and never returns callback codes or 
   assert.doesNotMatch(statusBody, new RegExp(credential));
 });
 
+test("launch uses a fragment, never ambient cookies, and explicit sessions stop at the gateway", async (t) => {
+  let seen;
+  const { url, issueLaunchToken } = await fixture(t, {
+    session: false,
+    upstreamHandler: async (request) => {
+      seen = request.headers;
+      await readRequestBody(request);
+    },
+  });
+  const launched = await fetch(`${url}/tasks?launch=${issueLaunchToken()}`, {
+    redirect: "manual",
+  });
+  assert.equal(launched.status, 303);
+  assert.equal(launched.headers.get("set-cookie"), null);
+  const redirect = new URL(launched.headers.get("location"), url);
+  assert.equal(redirect.pathname, "/tasks");
+  assert.equal(redirect.search, "");
+  const session = new URLSearchParams(redirect.hash.slice(1)).get(
+    "rushdino-session",
+  );
+  assert.ok(session);
+  assert.equal(
+    (
+      await fetch(`${url}/api/config`, {
+        headers: { cookie: `rushdino_session_${new URL(url).port}=${session}` },
+      })
+    ).status,
+    401,
+  );
+  assert.equal(
+    (
+      await fetch(`${url}/api/config`, {
+        headers: { "x-rushdino-session": session },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(seen["x-rushdino-session"], undefined);
+  assert.equal(seen.cookie, undefined);
+  for (const prefix of ["rdbs1", "rdbs2"]) {
+    assert.equal(
+      (
+        await fetch(`${url}/api/config`, {
+          headers: {
+            "x-rushdino-session": legacySession(DEFAULT_SECRET, prefix),
+          },
+        })
+      ).status,
+      401,
+      "a correctly signed legacy cookie/domain cannot be replayed as an explicit header with the same API secret",
+    );
+  }
+});
+
 test("refuses API requests without a session, with a forged one or with a caller token, and starts one from a launch link once", async (t) => {
   let forwardedRequests = 0;
   const devOrigin = "http://127.0.0.1:5173";
@@ -1182,22 +1251,26 @@ test("refuses API requests without a session, with a forged one or with a caller
     redirect: "manual",
   });
   assert.equal(launched.status, 303);
-  assert.equal(launched.headers.get("location"), `${devOrigin}/tasks`);
-  const setCookie = launched.headers.get("set-cookie");
-  for (const attribute of ["HttpOnly", "SameSite=Strict", "Path=/"])
-    assert.ok(setCookie.includes(attribute), `${attribute}: ${setCookie}`);
-  const cookie = setCookie.split(";")[0];
+  const location = new URL(launched.headers.get("location"));
+  assert.equal(location.origin + location.pathname, `${devOrigin}/tasks`);
+  assert.equal(launched.headers.get("set-cookie"), null);
+  const cookie = new URLSearchParams(location.hash.slice(1)).get(
+    "rushdino-session",
+  );
   const again = await fetch(`${url}/?launch=${token}`, { redirect: "manual" });
   assert.equal(again.status, 401, "a launch token works once");
 
   const withCaller = await fetch(`${url}/api/config`, {
-    headers: { cookie, "x-rushdino-caller-token": "rdct_agent" },
+    headers: {
+      "x-rushdino-session": cookie,
+      "x-rushdino-caller-token": "rdct_agent",
+    },
   });
   assert.equal(withCaller.status, 401, "a caller token never rides a session");
   assert.equal(forwardedRequests, 0);
   const admitted = await fetch(`${url}/api/config`, {
     method: "PATCH",
-    headers: { ...sameOrigin, cookie },
+    headers: { ...sameOrigin, "x-rushdino-session": cookie },
     body: "{}",
   });
   assert.equal(admitted.status, 204);
@@ -1349,10 +1422,10 @@ test("caps OpenRouter sign-in sessions and frees them when they expire", async (
   assert.equal(restarted.response.status, 200, "expired sessions free slots");
 });
 
-// Restart and cookie integrity are exercised through the public HTTP boundary.
+// Restart and session integrity are exercised through the public HTTP boundary.
 test("browser sessions survive restart but reject tampering, expiry and secret rotation", async (t) => {
   const { gateway, upstream, url, home, publicDir } = await fixture(t);
-  const cookie = sessionCookies.get(url);
+  const cookie = sessionTokens.get(url);
   const port = new URL(url).port;
   await closeServer(gateway);
   const env = {
@@ -1364,29 +1437,29 @@ test("browser sessions survive restart but reject tampering, expiry and secret r
   liveServers.add(restarted);
   t.after(() => closeServer(restarted));
   const status = async (value) =>
-    (await fetch(`${url}/api/config`, { headers: { cookie: value } })).status;
+    (
+      await fetch(`${url}/api/config`, {
+        headers: { "x-rushdino-session": value },
+      })
+    ).status;
   assert.equal(
     await status(cookie),
     200,
-    "same cookie survives a new gateway instance",
+    "same session survives a new gateway instance",
   );
-  const [name, value] = cookie.split("=");
+  const value = cookie;
   const parts = value.split(".");
   const tampered = value.slice(0, -1) + (value.endsWith("0") ? "1" : "0");
-  assert.equal(await status(`${name}=${tampered}`), 401);
+  assert.equal(await status(tampered), 401);
   parts[1] = String(Number(parts[1]) + 86400);
-  assert.equal(
-    await status(`${name}=${parts.join(".")}`),
-    401,
-    "expiry cannot be extended",
-  );
+  assert.equal(await status(parts.join(".")), 401, "expiry cannot be extended");
   const key = createHmac("sha256", DEFAULT_SECRET)
-    .update("rushdino browser session v1")
+    .update("rushdino browser session v2")
     .digest();
-  const body = `rdbs1.${Math.floor(Date.now() / 1000) - 1}.${"ab".repeat(16)}`;
+  const body = `rdbs2.${Math.floor(Date.now() / 1000) - 1}.${"ab".repeat(16)}`;
   const expired = `${body}.${createHmac("sha256", key).update(body).digest("hex")}`;
   assert.equal(
-    await status(`${name}=${expired}`),
+    await status(expired),
     401,
     "valid signature does not bypass expiry",
   );
@@ -1460,13 +1533,13 @@ test("proxies only authenticated dictation upgrades with signed credentials and 
   liveServers.add(gateway);
   const url = baseUrl(gateway);
   const sessionKey = createHmac("sha256", DEFAULT_SECRET)
-    .update("rushdino browser session v1")
+    .update("rushdino browser session v2")
     .digest();
-  const sessionBody = `rdbs1.${Math.floor(Date.now() / 1000) + 60}.00000000000000000000000000000000`;
+  const sessionBody = `rdbs2.${Math.floor(Date.now() / 1000) + 60}.00000000000000000000000000000000`;
   const signature = createHmac("sha256", sessionKey)
     .update(sessionBody)
     .digest("hex");
-  const cookie = `rushdino_session_${gateway.address().port}=${sessionBody}.${signature}`;
+  const cookie = `${sessionBody}.${signature}`;
   t.after(async () => {
     await Promise.all([closeServer(gateway), closeServer(upstream)]);
   });
@@ -1481,7 +1554,7 @@ test("proxies only authenticated dictation upgrades with signed credentials and 
     socket.once("error", reject);
   });
   socket.write(
-    `GET /api/ws/dictation?mode=test HTTP/1.1\r\nHost: 127.0.0.1:${gateway.address().port}\r\nOrigin: ${url}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nCookie: ${cookie}\r\nAuthorization: client-secret\r\nX-Rushdino-Task-Token: client-task\r\n\r\nclient-head`,
+    `GET /api/ws/dictation?mode=test HTTP/1.1\r\nHost: 127.0.0.1:${gateway.address().port}\r\nOrigin: ${url}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Protocol: rushdino-session.${cookie}\r\nAuthorization: client-secret\r\nX-Rushdino-Task-Token: client-task\r\n\r\nclient-head`,
   );
   const handshake = await response;
   assert.match(handshake, /^HTTP\/1\.1 101 /);
@@ -1489,6 +1562,8 @@ test("proxies only authenticated dictation upgrades with signed credentials and 
   assert.equal(await received, "client-head");
   assert.equal(seen.url, "/api/ws/dictation?mode=test");
   assert.equal(seen.headers.cookie, undefined);
+  assert.equal(seen.headers["sec-websocket-protocol"], undefined);
+  assert.equal(seen.headers["x-rushdino-session"], undefined);
   assert.equal(seen.headers["x-rushdino-task-token"], undefined);
   const auth = /^HMAC-SHA256 (\d+)\.([a-f\d]{32})\.([A-Za-z\d_-]+)$/.exec(
     seen.headers.authorization,
@@ -1521,31 +1596,48 @@ test("rejects untrusted dictation upgrades before reaching the backend", async (
     socket.destroy();
   });
   const port = gateway.address().port;
-  const cookie = sessionCookies.get(url);
+  const cookie = sessionTokens.get(url);
+  const credential = `Sec-WebSocket-Protocol: rushdino-session.${cookie}`;
   const cases = [
-    ["/api/ws/dictation", `Host: evil.test:${port}\r\nCookie: ${cookie}`, 421],
+    ["/api/ws/dictation", `Host: evil.test:${port}\r\n${credential}`, 421],
     [
       "/api/ws/dictation",
-      `Host: 127.0.0.1:${port}\r\nOrigin: http://evil.test\r\nCookie: ${cookie}`,
+      `Host: 127.0.0.1:${port}\r\nSec-WebSocket-Protocol: rushdino-session.${legacySession()}`,
+      401,
+    ],
+    [
+      "/api/ws/dictation",
+      `Host: 127.0.0.1:${port}\r\nOrigin: http://evil.test\r\n${credential}`,
       403,
     ],
     [
       "/api/ws/dictation",
-      `Host: 127.0.0.1:${port}\r\nSec-Fetch-Site: cross-site\r\nCookie: ${cookie}`,
+      `Host: 127.0.0.1:${port}\r\nSec-Fetch-Site: cross-site\r\n${credential}`,
       403,
     ],
     ["/api/ws/dictation", `Host: 127.0.0.1:${port}`, 401],
     [
       "/api/ws/dictation",
-      `Host: 127.0.0.1:${port}\r\nCookie: ${cookie}\r\nX-Rushdino-Caller-Token: agent`,
+      `Host: 127.0.0.1:${port}\r\nCookie: rushdino_session_${port}=${cookie}`,
       401,
     ],
-    ["/api/ws/other", `Host: 127.0.0.1:${port}\r\nCookie: ${cookie}`, 404],
     [
-      "/api/ws/%64ictation",
-      `Host: 127.0.0.1:${port}\r\nCookie: ${cookie}`,
-      400,
+      "/api/ws/dictation",
+      `Host: 127.0.0.1:${port}\r\n${credential}\r\nX-Rushdino-Session: ${cookie}`,
+      401,
     ],
+    [
+      "/api/ws/dictation",
+      `Host: 127.0.0.1:${port}\r\n${credential}, rushdino-session.${cookie}`,
+      401,
+    ],
+    [
+      "/api/ws/dictation",
+      `Host: 127.0.0.1:${port}\r\n${credential}\r\nX-Rushdino-Caller-Token: agent`,
+      401,
+    ],
+    ["/api/ws/other", `Host: 127.0.0.1:${port}\r\n${credential}`, 404],
+    ["/api/ws/%64ictation", `Host: 127.0.0.1:${port}\r\n${credential}`, 400],
   ];
   for (const [path, headers, status] of cases) {
     const socket = connect(port, "127.0.0.1");

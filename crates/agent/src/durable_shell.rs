@@ -171,8 +171,11 @@ fn invalid(error: serde_json::Error) -> AppError {
 mod tests;
 
 pub async fn run_worker(id: &str, database: PathBuf) -> Result<()> {
+    let runtime_home = database
+        .parent()
+        .ok_or_else(|| AppError::Validation("shell database has no runtime home".into()))?;
     let options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(database)
+        .filename(&database)
         .busy_timeout(Duration::from_secs(10));
     let pool = SqlitePool::connect_with(options).await?;
     let changed=sqlx::query("UPDATE durable_shells SET state='running',pid=?,heartbeat=CAST(strftime('%s','now') AS INTEGER)*1000 WHERE id=? AND state='starting'").bind(std::process::id() as i64).bind(id).execute(&pool).await?;
@@ -190,29 +193,14 @@ pub async fn run_worker(id: &str, database: PathBuf) -> Result<()> {
         crate::caller_tokens::CALLER_TOKEN_ENV,
         std::ffi::OsStr::new(&token),
     )];
-    let execution = async {
-        match &spec.fence {
-            Some(fence) => {
-                seatbelt::run_fenced(
-                    &spec.command,
-                    &spec.cwd,
-                    fence,
-                    &env,
-                    Duration::from_secs(365 * 24 * 3600),
-                )
-                .await
-            }
-            None => {
-                seatbelt::run_unconfined(
-                    &spec.command,
-                    &spec.cwd,
-                    &env,
-                    Duration::from_secs(365 * 24 * 3600),
-                )
-                .await
-            }
-        }
-    };
+    let execution = seatbelt::run_shell(
+        &spec.command,
+        &spec.cwd,
+        runtime_home,
+        spec.fence.as_ref(),
+        &env,
+        Duration::from_secs(365 * 24 * 3600),
+    );
     tokio::pin!(execution);
     let generation = spec.generation;
     let mut active = Duration::ZERO;

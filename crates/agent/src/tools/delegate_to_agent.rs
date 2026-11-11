@@ -168,20 +168,75 @@ fn write_scope_lock(workspace: &str) -> Arc<tokio::sync::Mutex<()>> {
     session_lock(&format!("write-scope:{workspace}"))
 }
 
-/// Shells whose write scope reaches a temp root (`crate::seatbelt::temp_roots`) share one
-/// `temp` write scope whatever their workspace. A delegation takes its workspace lock before
-/// its shells run, and a shell takes `temp` last while holding no other, so the locks never cycle.
-pub(crate) async fn lock_temp_scope(
-    paths: impl IntoIterator<Item = &Path>,
-) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-    let roots = crate::seatbelt::temp_roots();
-    if paths.into_iter().any(|path| {
-        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        roots.iter().any(|root| path.starts_with(root))
-    }) {
-        Some(write_scope_lock("temp").lock_owned().await)
-    } else {
-        None
+#[cfg(any(test, feature = "test-support"))]
+static SESSION_WAITS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, u64>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Test seam: how many delegations have queued behind another on this teammate session.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn session_waits(session: &str) -> u64 {
+    SESSION_WAITS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(session)
+        .copied()
+        .unwrap_or_default()
+}
+
+/// Teammate sessions wanted by nested delegations, keyed by the session their caller holds.
+static SESSION_WANTS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// A nested delegation's claim on a teammate session while it waits for or uses it.
+struct SessionClaim {
+    holder: String,
+    wanted: String,
+}
+
+impl SessionClaim {
+    /// `None` when the holder of `wanted` already waits, directly or through other teammates,
+    /// on `holder`: waiting would never end.
+    fn new(holder: &str, wanted: &str) -> Option<Self> {
+        let mut wants = SESSION_WANTS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut pending = vec![wanted];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(session) = pending.pop() {
+            if session == holder {
+                return None;
+            }
+            if seen.insert(session) {
+                pending.extend(wants.get(session).into_iter().flatten().map(String::as_str));
+            }
+        }
+        wants
+            .entry(holder.to_owned())
+            .or_default()
+            .push(wanted.to_owned());
+        Some(Self {
+            holder: holder.to_owned(),
+            wanted: wanted.to_owned(),
+        })
+    }
+}
+
+impl Drop for SessionClaim {
+    fn drop(&mut self) {
+        let mut wants = SESSION_WANTS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(sessions) = wants.get_mut(&self.holder) {
+            if let Some(index) = sessions.iter().position(|session| *session == self.wanted) {
+                sessions.swap_remove(index);
+            }
+            if sessions.is_empty() {
+                wants.remove(&self.holder);
+            }
+        }
     }
 }
 
@@ -735,6 +790,17 @@ impl Tool for DelegateToAgentTool {
                     .map(|member| member.session_id.clone())
             })
             .unwrap_or_else(|| agent_name.to_lowercase().replace(' ', "-"));
+        // A nested caller holds its own session, so it may wait only where no wait comes back.
+        let _claim = match parent_ctx.conversation_id.as_deref() {
+            Some(holder) if current_depth > 0 => {
+                Some(SessionClaim::new(holder, &conv_id_str).ok_or_else(|| {
+                    AppError::Agent(format!(
+                        "cannot delegate to {agent_name}: its session is held by a delegation waiting on this one"
+                    ))
+                })?)
+            }
+            _ => None,
+        };
         let child_run_id = continuation
             .as_ref()
             .map(|saved| saved.child_run_id.clone())
@@ -794,8 +860,8 @@ impl Tool for DelegateToAgentTool {
                 .ok_or_else(|| AppError::Agent("delegated conversation lost its epoch".into()))?
                 .epoch;
         }
-        // Only top-level delegations wait: a nested one waiting on a slot or on a session its
-        // own ancestor holds would never be served.
+        // Only top-level delegations take a slot: a nested one waiting on a slot its own
+        // ancestor holds would never be served.
         let _slot = if current_depth == 0 {
             Some(
                 DELEGATION_SLOTS
@@ -806,12 +872,16 @@ impl Tool for DelegateToAgentTool {
         } else {
             None
         };
-        let session_guard = session_lock(&conv_id_str);
-        let _session = if current_depth == 0 {
-            Some(session_guard.lock().await)
-        } else {
-            session_guard.try_lock().ok()
-        };
+        let session = session_lock(&conv_id_str);
+        #[cfg(any(test, feature = "test-support"))]
+        if session.try_lock().is_err() {
+            *SESSION_WAITS
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .entry(conv_id_str.clone())
+                .or_default() += 1;
+        }
+        let _session = session.lock().await;
         if continuation.is_none() {
             self.conversation
                 .create_agent_conversation_with_id(
@@ -1509,10 +1579,10 @@ mod tests {
 
     #[tokio::test]
     async fn the_same_write_scope_is_serialized_and_another_scope_is_not() {
-        let shared = write_scope_lock("/rushdino-shared-write-scope");
+        let shared = write_scope_lock("/tmp/rushdino-shared-write-scope");
         let held = shared.clone().lock_owned().await;
-        let again = write_scope_lock("/rushdino-shared-write-scope");
-        let other = write_scope_lock("/rushdino-other-write-scope");
+        let again = write_scope_lock("/tmp/rushdino-shared-write-scope");
+        let other = write_scope_lock("/tmp/rushdino-other-write-scope");
         assert!(
             tokio::time::timeout(std::time::Duration::from_millis(200), other.lock())
                 .await
@@ -1531,69 +1601,6 @@ mod tests {
                 .await
                 .is_ok()
         );
-    }
-
-    #[tokio::test]
-    async fn temp_paths_share_one_write_lock() {
-        let workspace = tempfile::tempdir().unwrap();
-        let held = lock_temp_scope([workspace.path()])
-            .await
-            .expect("a temp workspace takes the temp lock");
-        let mut others = vec![
-            tempfile::tempdir().unwrap(),
-            tempfile::tempdir_in("/tmp").unwrap(),
-            tempfile::tempdir_in("/var/tmp").unwrap(),
-        ];
-        if Path::new("/dev/shm").is_dir() {
-            others.push(tempfile::tempdir_in("/dev/shm").unwrap());
-        }
-        for other in &others {
-            // Not canonical: "/." resolves away, and /tmp is /private/tmp on macOS.
-            let path = other.path().join(".");
-            let waited = tokio::time::timeout(
-                std::time::Duration::from_millis(200),
-                lock_temp_scope([path.as_path()]),
-            )
-            .await;
-            assert!(waited.is_err(), "{} ran beside the holder", path.display());
-        }
-        assert!(
-            lock_temp_scope([Path::new("/rushdino-s3-a"), Path::new("/rushdino-s3-b")])
-                .await
-                .is_none(),
-            "a scope without a temp path waited for the temp lock"
-        );
-        drop(held);
-    }
-
-    #[tokio::test]
-    async fn temp_lock_released_after_shell_failure() {
-        let next = tempfile::tempdir().unwrap();
-        let next_shell_runs = || async {
-            let guard = tokio::time::timeout(
-                std::time::Duration::from_secs(10),
-                lock_temp_scope([next.path()]),
-            )
-            .await;
-            assert!(guard.expect("the temp lock was released").is_some());
-        };
-
-        let failed = tempfile::tempdir().unwrap();
-        let failed = tokio::spawn(async move {
-            let _held = lock_temp_scope([failed.path()]).await;
-            panic!("shell failed");
-        })
-        .await;
-        assert!(failed.is_err(), "the failing shell panicked");
-        next_shell_runs().await;
-
-        let killed = tokio::time::timeout(std::time::Duration::from_millis(200), async {
-            let _held = lock_temp_scope([next.path()]).await;
-            std::future::pending::<()>().await;
-        })
-        .await;
-        assert!(killed.is_err(), "the hanging shell timed out");
-        next_shell_runs().await;
     }
 
     #[tokio::test]

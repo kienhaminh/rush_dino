@@ -13,6 +13,14 @@ const { settingsApi, settingsKeys } = await import("./api");
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
+async function waitFor(check: () => boolean) {
+  for (let i = 0; i < 100; i++) {
+    if (check()) return;
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  }
+  throw new Error("Timed out waiting for security settings");
+}
+
 async function choosePolicy(host: HTMLElement, label: string) {
   const trigger = host.querySelector<HTMLButtonElement>(
     '[aria-label="Permission policy"]',
@@ -57,9 +65,7 @@ test("selection saves immediately and restores the saved policy on failure", asy
       ),
     );
     await choosePolicy(host, "Full Access");
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    });
+    await waitFor(() => host.textContent?.includes("Save rejected") === true);
     expect(calls).toBe(1);
     expect(host.textContent).toContain("Save rejected");
     expect(
@@ -72,9 +78,12 @@ test("selection saves immediately and restores the saved policy on failure", asy
     expect(host.textContent).not.toContain("Save security settings");
     fail = false;
     await choosePolicy(host, "Full Access");
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    });
+    await waitFor(
+      () =>
+        client.getQueryData<typeof config>(settingsKeys.config)?.security
+          .permission_policy === "full_access" &&
+        !host.textContent?.includes("Saving…"),
+    );
     expect(calls).toBe(2);
     expect(
       client.getQueryData<typeof config>(settingsKeys.config)?.security
@@ -151,6 +160,7 @@ test("a pending save blocks another selection until it settles", async () => {
       ),
     );
     await choosePolicy(host, "Auto Review");
+    await waitFor(() => host.textContent?.includes("Saving…") === true);
     expect(
       host.querySelector<HTMLButtonElement>('[aria-label="Permission policy"]')!
         .disabled,
@@ -158,8 +168,13 @@ test("a pending save blocks another selection until it settles", async () => {
     expect(host.textContent).toContain("Saving…");
     await act(async () => {
       finish({ ...config, security: { permission_policy: "auto_review" } });
-      await new Promise((resolve) => setTimeout(resolve, 10));
     });
+    await waitFor(
+      () =>
+        !host.querySelector<HTMLButtonElement>(
+          '[aria-label="Permission policy"]',
+        )!.disabled,
+    );
     expect(
       host.querySelector<HTMLButtonElement>('[aria-label="Permission policy"]')!
         .disabled,

@@ -195,23 +195,7 @@ impl crate::engine::AgentEngine {
     /// Hides a run `caller` may not see, as not found: a run is read with its session
     /// (`caller::SessionReach`), the run's conversation or, when that is not stored, its session.
     pub async fn ensure_sees_run(&self, run_id: &str, caller: Option<&Caller>) -> Result<()> {
-        let reach = caller::SessionReach::of(caller);
-        if reach.all {
-            return Ok(());
-        }
-        let run = self.get_run(run_id).await?;
-        let mut project = None;
-        for session in [run.conversation_id, run.session_id].into_iter().flatten() {
-            if let Ok(record) = self.get_session_record(&session).await {
-                project = record.conversation.project_id;
-                break;
-            }
-        }
-        if reach.admits(project.as_deref()) {
-            Ok(())
-        } else {
-            Err(AppError::NotFound("run not found".into()))
-        }
+        self.runtime.ensure_sees_run(run_id, caller).await
     }
 
     pub async fn session_summary(&self, conversation_id: &str) -> Result<SessionSummary> {

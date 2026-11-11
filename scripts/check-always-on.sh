@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 if [[ $# != 1 ]]; then echo 'usage: scripts/check-always-on.sh <slice>' >&2; exit 2; fi
-export PATH="$PWD/target/debug:$PATH"
+export PATH="${CARGO_TARGET_DIR:-$PWD/target}/debug:$PATH"
 failed=''
 check() {
   local name=$1 package=$2 target=$3 exact=$4 log
@@ -25,13 +25,31 @@ case "$1" in
     check in_flight_shell_without_receipt_is_unknown_and_not_rerun rushdino-agent --lib approval_checkpoint::tests::in_flight_shell_without_receipt_is_unknown_and_not_rerun
     ;;
   s3)
-    check temp_paths_share_one_write_lock rushdino-agent --lib tools::delegate_to_agent::tests::temp_paths_share_one_write_lock
-    check temp_lock_released_after_shell_failure rushdino-agent --lib tools::delegate_to_agent::tests::temp_lock_released_after_shell_failure
+    # The wrapped-wait regression invokes the CLI against its disposable server.
+    if ! cargo build -q -p rushdino-cli --bin rushdino; then
+      failed=cli_build
+    fi
+    check implicit_temp_serialization_and_workspace_only_parallelism rushdino-agent --lib seatbelt::tests::shells_with_implicit_temp_access_serialize_but_workspace_only_shells_do_not
+    check temp_lock_release rushdino-agent --lib seatbelt::tests::temp_write_scope_is_released_after_failure_timeout_and_cancellation
+    check detached_temp_writers rushdino-server '--test=it' temp_write_scope::detached_workers_serialize_implicit_temp_writes_and_release_on_cancel
+    check run_wait_preserves_shell_progress rushdino-server '--test=it' temp_write_scope::main_run_wait_releases_temp_for_target_shell_and_preserves_visibility
     check the_same_write_scope_is_serialized_and_another_scope_is_not rushdino-agent --lib tools::delegate_to_agent::tests::the_same_write_scope_is_serialized_and_another_scope_is_not
+    ;;
+  s4)
+    check 'AC1 nested same-teammate calls do not overlap' rushdino-server '--test=it' delegation_order::nested_same_teammate_calls_do_not_overlap
+    check 'AC2 nested self-delegation fails fast' rushdino-server '--test=it' delegation_order::self_nested_delegation_fails_fast
+    check 'AC3 existing serialization stays green' rushdino-server '--test=it' delegation_order::two_delegations_to_one_teammate_do_not_overlap
+    check 'AC3 existing depth limit stays green' rushdino-agent --lib tools::delegate_to_agent::tests::respects_max_delegation_depth
+    ;;
+  h2)
+    check crash_between_claim_and_durable_launch_is_unknown_not_lost rushdino-server '--test=it' claimed_approval_recovery::crash_between_claim_and_durable_launch_is_unknown_not_lost
+    check repeated_restarts_keep_one_approval_root rushdino-server '--test=it' claimed_approval_recovery::repeated_restarts_keep_one_approval_root
     ;;
   h3)
     # The H3 tests run the `rushdino` CLI, which `cargo test -p rushdino-server` does not build.
-    cargo build -q -p rushdino-cli --bin rushdino
+    if ! cargo build -q -p rushdino-cli --bin rushdino; then
+      failed=cli_build
+    fi
     check child_runs_reach_terminal_state_after_parent_abort_or_restart rushdino-server '--test=it' delegate_child_run_lifecycle::child_runs_reach_terminal_state_after_parent_abort_or_restart
     check delegate_processes_stop_when_delegation_ends rushdino-server '--test=it' delegate_child_run_lifecycle::delegate_processes_stop_when_delegation_ends
     ;;
