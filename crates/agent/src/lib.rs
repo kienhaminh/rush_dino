@@ -75,6 +75,7 @@ pub mod memory;
 pub mod memory_bootstrap;
 pub mod model_choice;
 pub mod observations;
+mod pending_epoch_cache;
 pub mod pinned_instructions;
 mod project_checkpoint;
 mod project_context;

@@ -16,16 +16,16 @@ use crate::support;
 use std::path::Path;
 
 use axum::{
-    Json, Router,
-    body::{Body, to_bytes},
+    body::{to_bytes, Body},
     http::{Method, Request, StatusCode},
     routing::post,
+    Json, Router,
 };
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tower::util::ServiceExt;
 
 async fn main_reply(Json(body): Json<Value>) -> String {

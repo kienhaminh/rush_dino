@@ -16,16 +16,16 @@ use crate::support;
 use std::path::Path;
 
 use axum::{
-    body::{Body, to_bytes},
+    body::{to_bytes, Body},
     http::{Request, StatusCode},
 };
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     init,
     starter_team::{PROJECT_MANAGER, STARTER_TEAM},
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tower::util::ServiceExt;
 
 async fn app(home: &Path) -> axum::Router {
@@ -169,14 +169,13 @@ async fn a_new_home_starts_with_six_teammates_and_their_avatars() {
         let lottie: Value = serde_json::from_slice(&body).expect("the avatar is Lottie JSON");
         assert_eq!(lottie["fr"], 24, "{}", starter.name);
         assert!(lottie["layers"].as_array().is_some_and(|l| !l.is_empty()));
-        assert!(
-            home.path()
-                .join("agents")
-                .join(starter.name)
-                .join("avatars")
-                .join(format!("{}.svg", starter.name))
-                .exists()
-        );
+        assert!(home
+            .path()
+            .join("agents")
+            .join(starter.name)
+            .join("avatars")
+            .join(format!("{}.svg", starter.name))
+            .exists());
         evidence.push(json!({
             "agent": starter.name,
             "temperament": starter.temperament,

@@ -368,7 +368,6 @@ pub fn direct_invocation(command: &str) -> Option<Vec<String>> {
     (Path::new(bin).file_name()? == BIN).then(|| rest.to_vec())
 }
 
-
 fn normalize(words: &[String]) -> Vec<String> {
     words
         .iter()

@@ -13,12 +13,12 @@
 //! Writes `jev_shell.json` to `$CARGO_TARGET_TMPDIR`.
 use std::sync::{Arc, Mutex};
 
-use axum::{Json, Router, extract::State, http::HeaderMap, routing::post};
+use axum::{extract::State, http::HeaderMap, routing::post, Json, Router};
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::support::{
     server::{start_server_with_env, write_artifact},

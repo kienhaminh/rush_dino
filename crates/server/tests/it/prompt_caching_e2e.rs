@@ -10,15 +10,15 @@ use std::{
     time::Duration,
 };
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{extract::State, routing::post, Json, Router};
 use futures::{SinkExt, StreamExt};
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     models::Role,
     orchestration::WorkflowNode,
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -233,13 +233,11 @@ async fn prompt_caching_e2e_full_verification() {
     );
 
     // System prompt has breakpoint on last layer >= 1024 tokens
-    assert!(
-        sys_turn1
-            .as_array()
-            .expect("system blocks")
-            .iter()
-            .any(|b| b.get("cache_control").is_some())
-    );
+    assert!(sys_turn1
+        .as_array()
+        .expect("system blocks")
+        .iter()
+        .any(|b| b.get("cache_control").is_some()));
 
     // Verification 2: Total breakpoints never exceed 4 in any turn
     let bp_turn1 = count_breakpoints(&requests[0]);

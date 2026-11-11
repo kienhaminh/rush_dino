@@ -263,6 +263,7 @@ pub async fn patch_core_file(
     let path = data_dir.join(&req.filename);
 
     fs::write(&path, &req.content)?;
+    state.runtime.engine()?.invalidate_pending_epoch_cache();
 
     let snapshot = read_file_snapshot(&path, &req.filename)?;
     Ok(Json(snapshot))

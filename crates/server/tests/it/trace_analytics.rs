@@ -34,12 +34,12 @@ use std::{
     time::Duration,
 };
 
-use axum::{Json, Router, extract::State, http::header, routing::get, routing::post};
+use axum::{extract::State, http::header, routing::get, routing::post, Json, Router};
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sqlx::Row;
 
 const PAGE_HTML: &str =
@@ -496,13 +496,13 @@ async fn prompt_breakdown_sums_to_reported_tokens_and_tracks_changes() {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().expect("tool name"))
             .collect();
-        let mut recorded: Vec<&str> =
-            span.attributes["promptBreakdown"]["toolDefinitions"]["loaded"]
-                .as_array()
-                .expect("complete sent-tool inventory")
-                .iter()
-                .map(|tool| tool["name"].as_str().expect("recorded tool name"))
-                .collect();
+        let mut recorded: Vec<&str> = span.attributes["promptBreakdown"]["toolDefinitions"]
+            ["loaded"]
+            .as_array()
+            .expect("complete sent-tool inventory")
+            .iter()
+            .map(|tool| tool["name"].as_str().expect("recorded tool name"))
+            .collect();
         sent.sort_unstable();
         recorded.sort_unstable();
         assert_eq!(

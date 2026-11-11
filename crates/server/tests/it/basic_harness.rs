@@ -16,10 +16,10 @@ use crate::support::signed::serve;
 
 use std::sync::{Arc, Mutex};
 
-use axum::{Json, Router, extract::State, http::header, response::IntoResponse, routing::post};
+use axum::{extract::State, http::header, response::IntoResponse, routing::post, Json, Router};
 use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
 use rushdino_common::{AppConfig, CredentialsConfig};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 type Captured = Arc<Mutex<Vec<Value>>>;
 

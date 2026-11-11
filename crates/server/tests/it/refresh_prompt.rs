@@ -1,16 +1,18 @@
 //! Applying pending prompt changes through `POST /api/conversations/:id/refresh-prompt`
-//! rebinds the Epoch without clearing stored messages.
+//! rebinds the Epoch without clearing stored messages, under the conversation lane lock.
 //!
-//! Writes `refresh_prompt.json` to `$CARGO_TARGET_TMPDIR`.
+//! Writes artifacts to `$CARGO_TARGET_TMPDIR/refresh_prompt.json` and
+//! `refresh_prompt_guards.json`.
 use crate::support;
 use crate::support::{
-    server::write_artifact,
+    server::{open_db, write_artifact},
     signed::{serve, Signed},
 };
 
 use std::path::Path;
 
 use axum::{routing::post, Json, Router};
+use reqwest::StatusCode;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
@@ -20,6 +22,7 @@ use serde_json::{json, Value};
 const SKILL: &str = "refresh-probe";
 const SHORT: &str = "Refresh probe";
 const LONG: &str = "Refresh probe whose description grew to signal a pending prompt change";
+const SECRET: &str = "refresh-prompt-secret";
 
 async fn mock_completions(Json(body): Json<Value>) -> String {
     let prompt = (body.to_string().chars().count() as u64 / 4).max(1);
@@ -32,7 +35,7 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
     format!("data: {delta}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
-async fn start(home: &Path) -> Signed {
+async fn start(home: &Path) -> (Signed, String) {
     let mock =
         serve(Router::new().merge(support::responses_mock::routes(post(mock_completions)))).await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
@@ -50,6 +53,7 @@ async fn start(home: &Path) -> Signed {
         model: "gpt-4.1-mini".to_owned(),
     });
     let mut credentials = CredentialsConfig::default();
+    credentials.api_secret = Some(SECRET.to_owned());
     credentials.profiles.insert(
         "mock".to_owned(),
         ProfileSecrets {
@@ -60,7 +64,8 @@ async fn start(home: &Path) -> Signed {
         },
     );
     let app = support::build_test_app(home, config, credentials).await;
-    Signed::new(serve(app).await, "unused")
+    let base = serve(app).await;
+    (Signed::new(base.clone(), SECRET), base)
 }
 
 async fn upsert_skill(api: &Signed, description: &str) {
@@ -74,7 +79,7 @@ async fn upsert_skill(api: &Signed, description: &str) {
 #[tokio::test]
 async fn refresh_prompt_rebinds_without_clearing_messages() {
     let home = tempfile::tempdir().expect("temp home");
-    let api = start(home.path()).await;
+    let (api, _) = start(home.path()).await;
 
     upsert_skill(&api, SHORT).await;
     api.turn("desktop", "First turn.").await;
@@ -119,7 +124,105 @@ async fn refresh_prompt_rebinds_without_clearing_messages() {
             "epochBefore": epoch_one,
             "epochAfter": epoch_two,
             "messagesKept": messages_before,
-            "pendingCleared": !after["pendingChanges"].as_bool().unwrap_or(true),
+            "pendingCleared": after["pendingChanges"] == false,
+        }),
+    );
+}
+
+#[tokio::test]
+async fn refresh_prompt_guards_and_side_effects() {
+    let home = tempfile::tempdir().expect("temp home");
+    let (api, base) = start(home.path()).await;
+    let pool = open_db(home.path()).await;
+
+    upsert_skill(&api, SHORT).await;
+    api.turn("desktop", "Warm up.").await;
+    upsert_skill(&api, LONG).await;
+    assert_eq!(
+        api.get("/api/conversations/desktop?pending=true").await["pendingChanges"],
+        true
+    );
+
+    std::fs::write(
+        home.path().join("IDENTITY.md"),
+        "Custom identity for onboarding test",
+    )
+    .expect("identity");
+    std::fs::write(home.path().join("BOOTSTRAP.md"), "# Bootstrap\n").expect("bootstrap");
+    assert!(home.path().join("BOOTSTRAP.md").exists());
+
+    sqlx::query(
+        "INSERT INTO runtime_runs (id, kind, state, conversation_id, session_id, title, provider, model, created_at, updated_at) \
+         VALUES ('busy-run', 'assistant', 'running', 'desktop', 'desktop', 'busy', 'openai', 'gpt-4.1-mini', 'now', 'now')",
+    )
+    .execute(&pool)
+    .await
+    .expect("busy run");
+    let (busy_status, _) = api
+        .call(
+            reqwest::Method::POST,
+            "/api/conversations/desktop/refresh-prompt",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(
+        busy_status,
+        StatusCode::CONFLICT,
+        "refresh while run is live"
+    );
+
+    sqlx::query("DELETE FROM runtime_runs WHERE id = 'busy-run'")
+        .execute(&pool)
+        .await
+        .expect("clear run");
+
+    let unauth = reqwest::Client::new()
+        .post(format!("{base}/api/conversations/desktop/refresh-prompt"))
+        .header("content-type", "application/json")
+        .body("{}")
+        .send()
+        .await
+        .expect("unauth request");
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    sqlx::query(
+        "INSERT INTO conversations (id, title, owner_id, source, kind, created_at, updated_at) \
+         VALUES ('other-user', 'Remote', 'other-owner', 'mobile', 'user', 'now', 'now')",
+    )
+    .execute(&pool)
+    .await
+    .expect("foreign conversation");
+    let (foreign_status, _) = api
+        .call(
+            reqwest::Method::POST,
+            "/api/conversations/other-user/refresh-prompt",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(foreign_status, StatusCode::NOT_FOUND);
+
+    api.post("/api/conversations/desktop/refresh-prompt", json!({}))
+        .await;
+    assert!(
+        !home.path().join("BOOTSTRAP.md").exists(),
+        "refresh did not retire BOOTSTRAP.md"
+    );
+
+    let first_pending = api.get("/api/conversations/desktop?pending=true").await;
+    let second_pending = api.get("/api/conversations/desktop?pending=true").await;
+    assert_eq!(
+        first_pending["pendingChanges"], second_pending["pendingChanges"],
+        "pending poll should stay stable while inputs are unchanged"
+    );
+
+    write_artifact(
+        "refresh_prompt_guards.json",
+        &json!({
+            "busyStatus": busy_status.as_u16(),
+            "unauthStatus": unauth.status().as_u16(),
+            "foreignOwnerStatus": foreign_status.as_u16(),
+            "bootstrapRetired": !home.path().join("BOOTSTRAP.md").exists(),
+            "pendingAfterRefresh": first_pending["pendingChanges"],
         }),
     );
 }

@@ -4,21 +4,21 @@ use std::{
 };
 
 use axum::{
-    Json, Router,
-    body::{Body, to_bytes},
+    body::{to_bytes, Body},
     extract::State,
     http::{Method, Request, StatusCode},
     routing::post,
+    Json, Router,
 };
 use rushdino_agent::memory::MemoryManager;
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, KnowledgeGraphConfig, ProfileSecrets, Provider, ProviderProfile},
     jev::JevClient,
+    AppConfig, CredentialsConfig,
 };
 use rushdino_knowledge_graph::KnowledgeGraphService;
-use rushdino_providers::{ProviderService, types::ProviderConfig};
-use serde_json::{Value, json};
+use rushdino_providers::{types::ProviderConfig, ProviderService};
+use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tower::util::ServiceExt;
 

@@ -19,10 +19,10 @@ extension AppStore {
         do {
             let response = try await api.refreshConversationPrompt(conversationID)
             conversationEpochId = response.epochId
-            pendingPromptChanges = response.status == "refreshed" ? false : pendingPromptChanges
-            if response.status != "refreshed" {
-                await reloadConversationEpoch(conversationID: conversationID)
+            if response.status == "refreshed" {
+                pendingPromptChanges = false
             }
+            await reloadConversationEpoch(conversationID: conversationID)
         } catch {
             self.error = "Could not apply prompt changes: \(error.localizedDescription)"
         }

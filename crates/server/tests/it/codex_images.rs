@@ -4,15 +4,14 @@
 
 use std::path::Path;
 
-use axum::{Json, Router, routing::post};
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use axum::{routing::post, Json, Router};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rushdino_agent::images::GeneratedImage;
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
-    init,
+    init, AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::support;
 
@@ -148,19 +147,16 @@ async fn image_generation_uses_rushdino_oauth_in_an_isolated_codex_worker() {
     assert_eq!(observed["credentialInEnvironment"], false);
     assert_eq!(observed["readDenied"], true);
     assert_eq!(observed["writeDenied"], true);
-    assert!(
-        observed["prompt"]
-            .as_str()
-            .unwrap()
-            .contains("orange dinosaur")
-    );
+    assert!(observed["prompt"]
+        .as_str()
+        .unwrap()
+        .contains("orange dinosaur"));
     assert!(observed["prompt"].as_str().unwrap().contains("16:9"));
     assert!(observed["prompt"].as_str().unwrap().contains("2K"));
     assert!(!Path::new(observed["codexHome"].as_str().unwrap()).exists());
-    assert!(
-        !png.windows(oauth_token().len())
-            .any(|chunk| chunk == oauth_token().as_bytes())
-    );
+    assert!(!png
+        .windows(oauth_token().len())
+        .any(|chunk| chunk == oauth_token().as_bytes()));
     let artifact_dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     std::fs::create_dir_all(artifact_dir).unwrap();
     std::fs::write(artifact_dir.join("codex_image_generation.png"), png).unwrap();

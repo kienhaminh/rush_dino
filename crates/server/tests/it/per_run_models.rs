@@ -4,17 +4,17 @@ use std::{
 };
 
 use axum::{
-    Json, Router,
     extract::State,
     response::{IntoResponse, Response},
     routing::post,
+    Json, Router,
 };
 use futures::{SinkExt, StreamExt};
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::support::{self, signed::serve};
@@ -350,13 +350,11 @@ async fn chat_model_choice_is_durable_shared_and_always_names_a_model() {
         .await
         .unwrap();
     assert_eq!(unpicked.status(), reqwest::StatusCode::BAD_REQUEST);
-    assert!(
-        unpicked
-            .text()
-            .await
-            .unwrap()
-            .contains("Choose a chat model")
-    );
+    assert!(unpicked
+        .text()
+        .await
+        .unwrap()
+        .contains("Choose a chat model"));
     let on_disk: Value =
         serde_json::to_value(AppConfig::load_from_path(&home.path().join("config.toml")).unwrap())
             .unwrap();

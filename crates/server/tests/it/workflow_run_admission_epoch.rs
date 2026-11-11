@@ -12,13 +12,12 @@ use crate::support::{
     signed::{OwnedServer, Signed},
 };
 
-use axum::{Json, Router, routing::post};
+use axum::{routing::post, Json, Router};
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
-    init,
+    init, AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 const SECRET: &str = "workflow-admission-epoch-secret";
 const CRITERION: &str = "The output is written";

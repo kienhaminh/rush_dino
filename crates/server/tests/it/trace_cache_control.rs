@@ -26,14 +26,14 @@ use crate::support;
 
 use std::{path::Path, time::Duration};
 
-use axum::{Json, Router, routing::post};
+use axum::{routing::post, Json, Router};
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, LimitsConfig, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use support::{
-    signed::{Signed, serve},
+    signed::{serve, Signed},
     text_of,
 };
 
@@ -202,16 +202,14 @@ async fn run(home: &Path) -> Value {
         selected["spanId"].as_str().unwrap()
     );
     let context = api.get(&context_path).await;
-    assert!(
-        context["sections"]
-            .as_array()
-            .is_some_and(
-                |sections| sections.iter().any(|section| section["label"] == "Messages"
-                    && section["content"]
-                        .as_str()
-                        .is_some_and(|text| text.contains("list workflows")))
-            )
-    );
+    assert!(context["sections"]
+        .as_array()
+        .is_some_and(
+            |sections| sections.iter().any(|section| section["label"] == "Messages"
+                && section["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("list workflows")))
+        ));
     let digest = stable[0]["attributes"]["prefixDigest"]
         .as_str()
         .expect("prefix digest")

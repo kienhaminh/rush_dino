@@ -669,7 +669,10 @@ final class AppStore {
                 historyStale = false
                 Task { await reloadHistory() }
             } else {
-                Task { await reloadMetrics() }
+                Task {
+                    await reloadMetrics()
+                    await reloadConversationEpoch()
+                }
             }
         case .reset:
             removeStreaming()

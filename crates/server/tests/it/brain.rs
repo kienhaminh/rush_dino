@@ -119,13 +119,11 @@ async fn brain_memory_and_fact_management_e2e() {
         state["memory"]["content"],
         "# Preferences\nConcise answers\n"
     );
-    assert!(
-        state["dailyFiles"]
-            .as_array()
-            .expect("daily files")
-            .iter()
-            .any(|file| file["content"] == "Updated note")
-    );
+    assert!(state["dailyFiles"]
+        .as_array()
+        .expect("daily files")
+        .iter()
+        .any(|file| file["content"] == "Updated note"));
 
     let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
         .await

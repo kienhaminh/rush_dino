@@ -127,9 +127,13 @@ impl crate::engine::AgentEngine {
                 if binding.epoch.digest == fresh.digest() {
                     return Ok(false);
                 }
-                self.epochs
+                self.retire_bootstrap();
+                let epoch = self
+                    .epochs
                     .rebind_conversation(conversation_id, binding.variant, fresh)
                     .await?;
+                self.pending_epoch_cache
+                    .store(conversation_id, &epoch.id, false);
                 Ok(true)
             })
             .await
@@ -348,6 +352,15 @@ impl crate::engine::AgentEngine {
                         .await?;
                     if compacted && conversation.kind == ConversationKind::User {
                         self.retire_bootstrap();
+                        if let Ok(Some(binding)) =
+                            self.epochs.conversation_binding(conversation_id).await
+                        {
+                            self.pending_epoch_cache.store(
+                                conversation_id,
+                                &binding.epoch.id,
+                                false,
+                            );
+                        }
                     }
                     Ok(compacted)
                 }

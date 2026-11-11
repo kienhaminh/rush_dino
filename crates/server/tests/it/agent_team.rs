@@ -1,16 +1,15 @@
 use std::{path::Path, sync::Arc};
 
 use axum::{
-    body::{Body, to_bytes},
+    body::{to_bytes, Body},
     http::{Method, Request, StatusCode},
 };
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
-    db, init,
+    db, init, AppConfig, CredentialsConfig,
 };
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tower::util::ServiceExt;
 
 async fn create_test_app(home: &Path) -> axum::Router {
@@ -259,11 +258,9 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
     assert_eq!(status, StatusCode::OK);
     assert_eq!(created["modelTier"], "deep");
     assert_eq!(created["modelSource"], "tier");
-    assert!(
-        created["resolvedModel"]
-            .as_str()
-            .is_some_and(|m| !m.is_empty())
-    );
+    assert!(created["resolvedModel"]
+        .as_str()
+        .is_some_and(|m| !m.is_empty()));
 
     let (_, kept) = post(json!({"name": "thinker", "description": "Reasons harder"})).await;
     assert_eq!(
@@ -622,11 +619,9 @@ async fn assign_records_chosen_agent_identity() {
     assert_eq!(assigned["to"], "data-analyst");
     assert_eq!(assigned["from"], "operator");
     assert_eq!(assigned["message"], "Count rows in ./sales.csv");
-    assert!(
-        assigned["assignmentId"]
-            .as_str()
-            .is_some_and(|id| !id.is_empty())
-    );
+    assert!(assigned["assignmentId"]
+        .as_str()
+        .is_some_and(|id| !id.is_empty()));
     assert_eq!(assigned["conversationId"], "data-analyst");
 
     let items = inbox(&home, "data-analyst").await;
