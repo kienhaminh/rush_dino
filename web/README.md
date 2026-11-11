@@ -7,9 +7,18 @@ the embedded bundle instead ([ADR 0031](../docs/adr/surfaces.md)).
 
 Use the launch link printed by the launcher in each browser that needs access.
 Browser sessions are separate between browsers and between `localhost` and
-`127.0.0.1`. Sessions last 30 days and survive gateway/backend restarts with the
-same API secret and gateway port. Rotating the API secret ends existing sessions.
-Upgrading from memory-only gateway sessions requires opening one new launch link. Workspace routes use
+`127.0.0.1`, and between ports. The launch redirect carries a signed session in
+its URL fragment; the frontend removes it before routing and persists it in
+origin-scoped localStorage. HTTP API calls explicitly send `x-rushdino-session`;
+dictation uses a credential WebSocket subprotocol consumed at the web boundary.
+Cookies never authenticate. Sessions last 30 days and survive gateway/backend
+restarts with the same API secret and browser origin. Rotating the API secret
+ends existing sessions. Upgrading from cookie-based sessions requires opening a
+new launch link. The new credential version and signing domain invalidate all
+legacy cookie tokens, even if replayed as an explicit header or WebSocket
+subprotocol with the unchanged API secret. Old cookies may remain in the browser,
+but no longer carry authority.
+Workspace routes use
 `/chat` and `/settings?section=providers`. Old `/#/…` links are upgraded on entry;
 both the gateway and embedded web server support direct entry and refresh at workspace paths.
 
@@ -25,7 +34,8 @@ browser that holds its session. It reads only `RUSHDINO_HOME/credentials.toml` (
 secret; for a backend the macOS app launched, pass its per-launch secret. Start a
 browser session with a launch link from that backend
 (`RUSHDINO_HOME=<runtime home> rushdino open --url http://127.0.0.1:<gateway port>`);
-the gateway spends it at the backend and issues a signed, expiring session cookie.
+the gateway spends it at the backend and returns a signed, expiring session in
+the redirect fragment. The API secret never reaches the frontend.
 
 ```sh
 cd web
@@ -36,8 +46,8 @@ RUSHDINO_HOME=<runtime home> bun run start   # gateway serving web/dist on :3000
 
 `RUSHDINO_SERVER_URL` (default `http://127.0.0.1:28847`, loopback HTTP only),
 `RUSHDINO_WEB_PORT` (default `3000`) and `RUSHDINO_WEB_VITE_PORT` (default `5173`)
-change the endpoints. The managed launcher defaults the gateway to `5183` to keep
-its port-scoped browser session stable across restarts.
+change the endpoints. The managed launcher defaults the gateway to `5183`; Vite
+uses the stable `5173` browser origin for its origin-scoped session storage.
 
 ## Verification
 

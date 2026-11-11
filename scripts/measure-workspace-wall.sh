@@ -28,3 +28,4 @@ Path("$OUTDIR/${LABEL}-wall.json").write_text(json.dumps(summary, indent=2))
 print(json.dumps(summary, indent=2))
 PY
 echo DONE_WALL_$LABEL
+exit "$RC"

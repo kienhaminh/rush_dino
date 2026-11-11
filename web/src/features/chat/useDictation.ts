@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { dictationProtocols } from "@/lib/browserSession";
 
 export type DictationPhase = "idle" | "connecting" | "listening" | "finalizing";
 type Session = {
@@ -197,7 +198,7 @@ export function useDictation(onTranscript: (text: string) => void) {
       if (!sdp || bytes(sdp) > 64 * 1024) throw new Error("Invalid offer");
       const url = new URL("/api/ws/dictation", window.location.href);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-      const socket = new WebSocket(url.toString());
+      const socket = new WebSocket(url.toString(), dictationProtocols());
       active.socket = socket;
       socket.onopen = () => {
         if (alive()) socket.send(JSON.stringify({ type: "start", sdp }));

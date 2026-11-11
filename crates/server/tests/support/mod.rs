@@ -51,7 +51,7 @@ pub fn supervisor_helper() -> std::path::PathBuf {
     path
 }
 
-/// A browser session cookie (`name=value`) for the web listener on `port`, from a launch link the
+/// An explicit browser session for the web listener on `port`, from a launch link the
 /// way `rushdino open` makes one (ADR 0063).
 pub async fn browser_session(state: &rushdino_server::AppState, port: u16) -> String {
     let token = state.browser_sessions.issue_launch_token();
@@ -64,12 +64,11 @@ pub async fn browser_session(state: &rushdino_server::AppState, port: u16) -> St
         .await
         .expect("launch");
     assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
-    response.headers()["set-cookie"]
+    response.headers()["location"]
         .to_str()
-        .expect("cookie")
-        .split(';')
-        .next()
-        .expect("cookie pair")
+        .expect("redirect")
+        .strip_prefix("/#rushdino-session=")
+        .expect("session fragment")
         .to_owned()
 }
 

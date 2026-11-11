@@ -1908,7 +1908,7 @@ async fn an_agent_engages_the_kill_switch_but_never_releases_it() {
     support::server::write_artifact("caller_token_kill_switch.json", &json!(env.evidence));
 }
 
-/// A caller token never opens the web listener and never is a session cookie; a session cookie
+/// A caller token never opens the web listener and never is a browser session; a browser session
 /// never authenticates on the API listener and adds nothing to a token (ADR 0063).
 #[tokio::test]
 async fn caller_tokens_and_browser_sessions_never_stand_in_for_each_other() {
@@ -1941,7 +1941,6 @@ async fn caller_tokens_and_browser_sessions_never_stand_in_for_each_other() {
 
     let token = support::caller_token(&state, agent("specialist", "a-chat", None));
     let session = support::browser_session(&state, web_port).await;
-    let cookie_name = session.split('=').next().unwrap().to_owned();
     let client = reqwest::Client::new();
     let web = |path: &str| client.get(format!("http://127.0.0.1:{web_port}{path}"));
     let on_api = |path: &str| client.get(format!("{}{path}", api.base));
@@ -1955,28 +1954,32 @@ async fn caller_tokens_and_browser_sessions_never_stand_in_for_each_other() {
             web("/api/sessions").header(CALLER_TOKEN_HEADER, token.secret()),
         ),
         (
-            "caller token as the session cookie",
-            web("/api/sessions").header("cookie", format!("{cookie_name}={}", token.secret())),
+            "caller token as a browser session",
+            web("/api/sessions").header("x-rushdino-session", token.secret()),
         ),
         (
-            "session cookie with a caller token on the web listener",
+            "browser session with a caller token on the web listener",
             web("/api/sessions")
-                .header("cookie", &session)
+                .header("x-rushdino-session", &session)
                 .header(CALLER_TOKEN_HEADER, token.secret()),
         ),
         (
-            "session cookie on the API listener",
-            on_api("/api/sessions").header("cookie", &session),
+            "browser session on the API listener",
+            on_api("/api/sessions").header("x-rushdino-session", &session),
         ),
         (
-            "session cookie as a caller token",
-            on_api("/api/sessions").header(CALLER_TOKEN_HEADER, session.split('=').nth(1).unwrap()),
+            "browser session as a caller token",
+            on_api("/api/sessions").header(CALLER_TOKEN_HEADER, &session),
+        ),
+        (
+            "cookie alone on the web listener",
+            web("/api/sessions").header("cookie", format!("rushdino_session_{web_port}={session}")),
         ),
     ] {
         assert_eq!(status(request).await, StatusCode::UNAUTHORIZED, "{case}");
     }
     let response = on_api("/api/config")
-        .header("cookie", &session)
+        .header("x-rushdino-session", &session)
         .header(CALLER_TOKEN_HEADER, token.secret())
         .send()
         .await
@@ -1984,10 +1987,10 @@ async fn caller_tokens_and_browser_sessions_never_stand_in_for_each_other() {
     assert_eq!(
         response.status(),
         StatusCode::FORBIDDEN,
-        "a cookie adds no operator authority to an agent's token"
+        "a browser session adds no operator authority to an agent's token"
     );
     assert_eq!(
-        status(web("/api/projects").header("cookie", &session)).await,
+        status(web("/api/projects").header("x-rushdino-session", &session)).await,
         StatusCode::OK,
         "the session works on its own listener"
     );

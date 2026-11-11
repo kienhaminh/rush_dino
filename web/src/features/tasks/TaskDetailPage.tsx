@@ -32,7 +32,7 @@ import { nodeTitle } from "../workflows/workflow-node-model";
 import { RailPhase, StatusTag, RailStep } from "./TaskRail";
 import { duration, railStatus, taskTag } from "./rail-status";
 import { TaskPrototypes } from "../environments/PrototypeCard";
-import { readableError } from "../../lib/http";
+import { messageOf, readableError, request } from "../../lib/http";
 
 function displayTime(value?: string | null) {
   if (!value) return "—";
@@ -96,6 +96,48 @@ function TaskValue({ value }: { value: unknown }) {
   if (typeof value === "boolean") return <span>{value ? "Yes" : "No"}</span>;
   if (typeof value === "number") return <span>{value}</span>;
   return <span className="text-sm text-muted-foreground">No output yet.</span>;
+}
+
+function ExecutionInspection({
+  taskId,
+  executionId,
+}: {
+  taskId: string;
+  executionId: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const detail = useQuery({
+    queryKey: ["command-execution", taskId, executionId],
+    queryFn: ({ signal }) =>
+      request<unknown>(
+        `/api/commands/v1/tasks/${encodeURIComponent(taskId)}/executions/${encodeURIComponent(executionId)}`,
+        { signal },
+      ),
+    enabled: open,
+  });
+  return (
+    <div className="min-w-0 basis-full">
+      <Button
+        variant="link"
+        size="sm"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? "Hide execution" : "Inspect execution"}
+      </Button>
+      {open ? (
+        <div className="mt-2">
+          {detail.isPending ? (
+            <Spinner />
+          ) : detail.isError ? (
+            <p role="alert">{messageOf(detail.error)}</p>
+          ) : (
+            <TaskValue value={detail.data} />
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export function TaskDetailPage() {
@@ -765,14 +807,10 @@ function TaskStep({
                 <span>{humanize(execution.state ?? "unknown")}</span>
                 <code>{execution.executionId}</code>
                 {execution.commandTaskId && execution.executionId ? (
-                  <a
-                    className="text-accent-foreground underline-offset-4 hover:underline"
-                    href={`/api/commands/v1/tasks/${encodeURIComponent(execution.commandTaskId)}/executions/${encodeURIComponent(execution.executionId)}`}
-                    target="_blank"
-                    rel="noopener"
-                  >
-                    Inspect execution
-                  </a>
+                  <ExecutionInspection
+                    taskId={execution.commandTaskId}
+                    executionId={execution.executionId}
+                  />
                 ) : null}
               </li>
             ))}

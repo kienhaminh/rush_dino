@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { createSelectHelpers } from "./select-helpers.mjs";
+import { browserExpression } from "./browser-expression.mjs";
 
 const base = process.argv[2];
 const output = resolve(process.argv[3] ?? "../dist/web-smoke/tasks");
@@ -106,7 +107,7 @@ try {
     });
   evaluate = async (expression) => {
     const result = await send("Runtime.evaluate", {
-      expression,
+      expression: browserExpression(expression),
       awaitPromise: true,
       returnByValue: true,
       userGesture: true,

@@ -123,3 +123,23 @@ fn each_session_is_distinct() {
     let key = SessionKey::derive(b"secret");
     assert_ne!(key.issue(NOW), key.issue(NOW));
 }
+
+#[test]
+fn legacy_cookie_sessions_cannot_be_replayed_as_explicit_credentials() {
+    let secret = b"unchanged-api-secret";
+    let legacy_key = mac(secret, "rushdino browser session v1");
+    let current = SessionKey::derive(secret);
+    for (prefix, key) in [
+        ("rdbs1", legacy_key),
+        ("rdbs2", legacy_key),
+        ("rdbs1", current.0),
+    ] {
+        let body = format!("{prefix}.{}.{}", NOW + SESSION_TTL_SECS, "ab".repeat(16));
+        let token = format!("{body}.{}", hex::encode(mac(&key, &body)));
+        assert!(
+            !current.verify(&token, NOW),
+            "legacy prefix or signing domain must be refused"
+        );
+    }
+    assert!(current.verify(&current.issue(NOW), NOW));
+}

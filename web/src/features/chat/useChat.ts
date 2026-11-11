@@ -42,6 +42,7 @@ export function useChat() {
   };
   const submit = useMutation({
     mutationFn: chatApi.submit,
+    retry: false,
     onSuccess: refresh,
   });
   const abort = useMutation({ mutationFn: chatApi.abort, onSuccess: refresh });
