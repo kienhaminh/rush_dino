@@ -19,7 +19,6 @@ use super::{
     records, runs,
 };
 use crate::{
-    main_questions::MainQuestions,
     observations::ObservationStore,
     tracing::{traced, Purpose},
 };
@@ -197,11 +196,8 @@ impl Consolidator<'_> {
         let Some(observation) = store.by_ids(&[id.to_owned()]).await?.into_iter().next() else {
             return Ok(None);
         };
-        if let Some(question) = observation.source_id.strip_prefix("question:") {
-            let asked = MainQuestions::new((**self.pool).clone())
-                .find(question)
-                .await?;
-            return Ok(asked.map(|asked| asked.question));
+        if observation.source_id.starts_with("question:") {
+            return Ok(question_in_observation(&observation.content));
         }
         let (Some(conversation), Some(reply)) = (
             observation.evidence.conversation_id,
@@ -310,6 +306,13 @@ impl Consolidator<'_> {
         plan.tokens += tokens_of(&response, &prompt);
         Ok(response.content)
     }
+}
+
+/// The question from a legacy question-and-answer Observation's text.
+fn question_in_observation(content: &str) -> Option<String> {
+    let rest = content.split(" asked Main: ").nth(1)?;
+    let question = rest.split(" Answer: ").next()?.trim();
+    (!question.is_empty()).then(|| question.to_owned())
 }
 
 fn object(content: &str) -> Option<Value> {

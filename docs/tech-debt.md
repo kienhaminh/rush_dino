@@ -199,7 +199,6 @@ Adapters that still hold rules; move each into the named domain function.
 - **A detected instruction over the pin budget is dropped without telling the user.**
 - **Memory search still counts every Observation as unconsolidated.**
 - **Memory search scores every Observation of the scope in Rust.**
-- **The `main_questions` log outlives `ask_main`.** Nothing writes it any more; dreams still read it and the startup still clears it. Drop the table, the question dream stage and the `QuestionAnswer` Observation kind once old logs are drained.
 - **No test covers how a teammate inside an Isolated Project sees global Memory** through `rushdino memory search`.
 - **`knowledge_graph.auto_context` no longer does anything** (ADR 0051): facts are not injected; they reach agents through `rushdino knowledge search` and the recall hint.
 - **"Library" survives in code, API, UI and tool names** (ADR 0052): the `library` module and tables, `/api/projects/:id/library`, the web Library view and the `projects/<id>/library` folder. Rename to Knowledge/Documents in one pass.
