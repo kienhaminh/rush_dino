@@ -209,10 +209,9 @@ Why: operators need one place to find Workflows and their execution history with
   older session history when the latest context usage exceeds 75%. The button shows
   pending and compacted states; unchanged and failure are reported inline;
   usage remains the last recorded measurement until the next message.
-- The macOS composer shows a chip when the bound prompt snapshot differs from the
-  current files (`pendingChanges`) and applies it through
-  `POST /api/conversations/:id/refresh-prompt`, which rebinds the Epoch without
-  clearing stored messages. Compaction and context reset remain alternate boundaries.
+- Prompt input changes stage as `pendingChanges` until idle Dreaming maintenance
+  (or compaction) rebinds the Epoch; there is no composer apply control. The server
+  keeps `POST /api/conversations/:id/refresh-prompt` for tests and tooling only.
 - The Context panel reports prompt caching as cache-read tokens divided by all
   input tokens across the latest turn, independently of context-window occupancy.
   Missing or inconsistent usage is unavailable, not a zero-percent cache hit.

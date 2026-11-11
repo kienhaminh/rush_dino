@@ -435,7 +435,7 @@ api_routes! {
         POST routes::conversations::compact_conversation => "Manually compact a conversation",
     }
     "/api/conversations/:id/refresh-prompt" {
-        POST routes::conversations::refresh_conversation_prompt => "Apply pending prompt changes without clearing history",
+        POST routes::conversations::refresh_conversation_prompt => "Rebind a conversation Epoch (tests and tooling; product uses Dreaming maintenance)",
     }
     "/api/dreams" {
         GET routes::dreams::list => "List a scope's dreams, newest first",

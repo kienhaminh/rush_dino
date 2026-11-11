@@ -80,15 +80,17 @@ pub async fn update_project(
     Json(payload): Json<ProjectChanges>,
 ) -> Result<Json<ProjectSummary>> {
     caller::bind_project(agent.caller().as_ref(), Some(&id))?;
-    Ok(Json(
-        project_store::update_project(
-            state.pool().as_ref(),
-            &state.config().data_dir,
-            &id,
-            payload,
-        )
-        .await?,
-    ))
+    let summary = project_store::update_project(
+        state.pool().as_ref(),
+        &state.config().data_dir,
+        &id,
+        payload,
+    )
+    .await?;
+    if let Some(engine) = state.engine_opt() {
+        engine.invalidate_pending_epoch_cache();
+    }
+    Ok(Json(summary))
 }
 
 pub async fn delete_project(
@@ -124,6 +126,9 @@ pub async fn add_project_folder(
         payload.name,
     )
     .await?;
+    if let Some(engine) = state.engine_opt() {
+        engine.invalidate_pending_epoch_cache();
+    }
     let status = if created {
         StatusCode::CREATED
     } else {

@@ -195,15 +195,17 @@ pub async fn approve(
     Json(request): Json<ApproveRequest>,
 ) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
     state.orchestration.owner(principal)?;
-    Ok(Json(
-        dreaming::records::approve(
-            state.pool().as_ref(),
-            &state.config().data_dir,
-            &id,
-            request.expected_version,
-        )
-        .await?,
-    ))
+    let change = dreaming::records::approve(
+        state.pool().as_ref(),
+        &state.config().data_dir,
+        &id,
+        request.expected_version,
+    )
+    .await?;
+    if let Some(engine) = state.engine_opt() {
+        engine.invalidate_pending_epoch_cache();
+    }
+    Ok(Json(change))
 }
 
 pub async fn reject(
@@ -226,9 +228,12 @@ pub async fn undo(
     Json(request): Json<RejectRequest>,
 ) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
     state.orchestration.owner(principal)?;
-    Ok(Json(
-        dreaming::records::undo(state.pool().as_ref(), &id, &request.reason).await?,
-    ))
+    let change =
+        dreaming::records::undo(state.pool().as_ref(), &id, &request.reason).await?;
+    if let Some(engine) = state.engine_opt() {
+        engine.invalidate_pending_epoch_cache();
+    }
+    Ok(Json(change))
 }
 
 /// The Main turns measured for a Guidance item, oldest first.

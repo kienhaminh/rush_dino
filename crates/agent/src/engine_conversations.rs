@@ -116,26 +116,7 @@ impl crate::engine::AgentEngine {
                 "Only user conversations can refresh their prompt.".to_owned(),
             ));
         }
-        self.runtime
-            .with_idle_conversation_lane(conversation_id, async {
-                let Some(binding) = self.epochs.conversation_binding(conversation_id).await? else {
-                    return Ok(false);
-                };
-                let fresh = self
-                    .conversation_snapshot(conversation_id, binding.variant)
-                    .await;
-                if binding.epoch.digest == fresh.digest() {
-                    return Ok(false);
-                }
-                self.retire_bootstrap();
-                let epoch = self
-                    .epochs
-                    .rebind_conversation(conversation_id, binding.variant, fresh)
-                    .await?;
-                self.pending_epoch_cache
-                    .store(conversation_id, &epoch.id, false);
-                Ok(true)
-            })
+        self.try_refresh_pending_conversation_prompt(conversation_id)
             .await
     }
 

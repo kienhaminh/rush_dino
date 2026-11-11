@@ -44,12 +44,14 @@ pub struct Dreamer {
     epoch: Arc<PromptLayers>,
     /// The runtime home, whose Project Libraries Project dreams keep.
     home: std::path::PathBuf,
+    /// Applies pending conversation Epochs after this dream (idle maintenance boundary).
+    post_dream: Option<Arc<crate::engine::AgentEngine>>,
 }
 
 impl crate::engine::AgentEngine {
     /// A Dreamer for `scope`; its comprehension test reads the prompt `scope`'s next Epoch would
     /// freeze: Main's, or the Project Main session's, with its tools, context and Guidance.
-    pub async fn dreamer(&self, scope: &DreamScope) -> Dreamer {
+    pub async fn dreamer(self: &Arc<Self>, scope: &DreamScope) -> Dreamer {
         let epoch = match scope.project() {
             None => self.current_epoch_snapshot(PromptVariant::Operator).await,
             Some(project) => self.project_main_snapshot(project).await,
@@ -62,6 +64,7 @@ impl crate::engine::AgentEngine {
             background: self.background.clone(),
             epoch: Arc::new(epoch.layers),
             home: self.memory.root().clone(),
+            post_dream: Some(Arc::clone(self)),
         }
     }
 }
@@ -131,6 +134,16 @@ impl Dreamer {
         };
         if let Err(error) = runs::finish(&self.pool, id, status, detail.as_deref()).await {
             tracing::warn!(dream = id, %error, "dream outcome not saved");
+        }
+        if let Some(engine) = self.post_dream.as_ref() {
+            engine.invalidate_pending_epoch_cache();
+            match engine.apply_pending_conversation_epochs().await {
+                Ok(refreshed) if !refreshed.is_empty() => {
+                    tracing::info!(count = refreshed.len(), "pending prompt epochs applied after dream");
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, "pending prompt epoch apply after dream failed"),
+            }
         }
     }
 
