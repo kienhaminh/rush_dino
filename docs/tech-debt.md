@@ -21,6 +21,8 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 
 ## Shell safety (ADR 0017, 0018)
 
+- **Shared temp serialization covers agent shells in one runtime home only** (ADR 0093); Background processes, separate runtime homes and external programs can still race those writes. Extending coordination requires those execution owners to join the same scope without deadlocking shells that start and wait for them.
+- **Shell scripts can still wait cyclically for another shell's effects while holding temp.** Literal run waits use the non-shell path and blocking agent HTTP waits are refused; arbitrary polling or file-based dependencies need a declared dependency model or isolated temp filesystems before they can be detected safely (ADR 0093).
 - **Repository CLI observations still need semantic review.** Git-backed inspection can execute configured helpers, including text converters; it must disable those execution paths before joining the deterministic CLI read-only fast path.
 
 - **Durable CLI endpoints assume a stable server port.** An already running shell keeps the endpoint supplied at activation. A restart that changes the API port (including a newly assigned port 0) cannot update that process environment; endpoint discovery or capability invalidation is needed before supporting that recovery scenario.

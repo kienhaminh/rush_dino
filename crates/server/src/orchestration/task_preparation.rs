@@ -10,7 +10,7 @@ use rushdino_agent::caller::{self, Caller};
 use rushdino_common::{orchestration::command_digest, AppError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sqlx::{Row, Sqlite, Transaction};
+use sqlx::{Row, Sqlite, SqliteConnection, Transaction};
 
 pub(super) const MAX_QUESTIONS: usize = 3;
 const MAX_CONTEXT: usize = 8;
@@ -278,12 +278,16 @@ impl OrchestrationService {
     }
 
     /// The Preparation of a Task started from an Idea, or `None` for a written Task.
-    pub(super) async fn preparation_json(&self, owner: &str, id: &str) -> Result<Option<Value>> {
+    pub(super) async fn preparation_json(
+        connection: &mut SqliteConnection,
+        owner: &str,
+        id: &str,
+    ) -> Result<Option<Value>> {
         let Some(row) =
             sqlx::query("SELECT * FROM task_preparations WHERE owner_id=? AND task_id=?")
                 .bind(owner)
                 .bind(id)
-                .fetch_optional(self.store.pool())
+                .fetch_optional(&mut *connection)
                 .await?
         else {
             return Ok(None);
@@ -298,7 +302,7 @@ impl OrchestrationService {
         )
         .bind(owner)
         .bind(id)
-        .fetch_all(self.store.pool())
+        .fetch_all(&mut *connection)
         .await?
         .into_iter()
         .map(|call| {

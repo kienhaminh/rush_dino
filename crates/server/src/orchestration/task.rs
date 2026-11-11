@@ -511,12 +511,14 @@ impl OrchestrationService {
     }
 
     pub(super) async fn task_get(&self, owner: &str, id: &str) -> Result<Value> {
+        // Read in one transaction so the Task and its Preparation come from one snapshot.
+        let mut read = self.store.pool().begin().await?;
         let row = sqlx::query(
             "SELECT * FROM tasks WHERE owner_id=? AND task_id=? AND deleted_at IS NULL",
         )
         .bind(owner)
         .bind(id)
-        .fetch_optional(self.store.pool())
+        .fetch_optional(&mut *read)
         .await?
         .ok_or_else(|| AppError::NotFound("Task".into()))?;
         let phase_rows = sqlx::query(
@@ -524,7 +526,7 @@ impl OrchestrationService {
         )
         .bind(owner)
         .bind(id)
-        .fetch_all(self.store.pool())
+        .fetch_all(&mut *read)
         .await?;
         let started_at = phase_rows
             .first()
@@ -549,7 +551,7 @@ impl OrchestrationService {
             current_process_id = (snapshot["mode"] == "fixed")
                 .then(|| snapshot["id"].as_str().map(str::to_owned))
                 .flatten();
-            let batch_rows=sqlx::query("SELECT b.ordinal,b.workflow_id,w.state,w.reason FROM task_script_batches b LEFT JOIN works w ON w.work_id=b.workflow_id WHERE b.phase_id=? ORDER BY b.ordinal").bind(phase.get::<String,_>("phase_id")).fetch_all(self.store.pool()).await?;
+            let batch_rows=sqlx::query("SELECT b.ordinal,b.workflow_id,w.state,w.reason FROM task_script_batches b LEFT JOIN works w ON w.work_id=b.workflow_id WHERE b.phase_id=? ORDER BY b.ordinal").bind(phase.get::<String,_>("phase_id")).fetch_all(&mut *read).await?;
             let batches:Vec<Value>=batch_rows.into_iter().map(|b|json!({"ordinal":b.get::<i64,_>("ordinal"),"workflowId":b.get::<String,_>("workflow_id"),"state":b.get::<Option<String>,_>("state").unwrap_or_else(||"planned".into()),"reason":b.get::<Option<String>,_>("reason")})).collect();
             phases.push(json!({
                 "id": phase.get::<String,_>("phase_id"),
@@ -566,7 +568,7 @@ impl OrchestrationService {
         }
         let criteria: Value = serde_json::from_str(&row.get::<String, _>("criteria_json"))
             .map_err(|_| AppError::Agent("Stored Task criteria are invalid.".into()))?;
-        let preparation = self.preparation_json(owner, id).await?;
+        let preparation = Self::preparation_json(&mut read, owner, id).await?;
         Ok(json!({
             "originConversationId": row.get::<Option<String>,_>("origin_conversation_id"),
             "source": if preparation.is_some() { "idea" } else { "written" },

@@ -123,6 +123,7 @@ mod subscription_metrics;
 mod system_smoke;
 mod task_preparation;
 mod task_processes;
+mod temp_write_scope;
 mod telegram_gateway;
 mod telegram_groups;
 mod telegram_input_replies;

@@ -239,9 +239,9 @@ pub struct UserMessageRequest {
 #[async_trait]
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
-    /// Foreground catalog invocation for a directly admitted command task.
-    /// Returning None leaves ordinary shell admission unchanged.
-    async fn execute_task_cli(&self, _request: &ShellExecRequest) -> Result<Option<ShellExecResult>> {
+    /// Trusted CLI operations that do not start a host shell: command-task catalog calls and
+    /// runtime waits. Returning None leaves ordinary shell admission unchanged.
+    async fn execute_cli(&self, _request: &ShellExecRequest) -> Result<Option<ShellExecResult>> {
         Ok(None)
     }
 

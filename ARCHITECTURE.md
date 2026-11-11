@@ -61,6 +61,10 @@ Recovery reserves the original conversation lane and reuses completed tool resul
 Detached shell owners preserve pending CLI calls across server replacement; idempotent
 process-start receipts prevent duplicate launches. A claimed execution with an uncertain
 outcome is never automatically replayed. Full Access shells stay outside that chain.
+The shell execution owner serializes shared temp writes within one runtime home, across
+server and detached-worker processes. Workspace-only fences outside temp remain independent.
+Literal run-wait tool calls use the authorized runtime without a shell, so an observer does
+not hold temp while the run it follows needs that scope.
 
 | Boundary | Owns |
 | --- | --- |

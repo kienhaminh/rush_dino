@@ -28,7 +28,7 @@ A workspace-wide definition (prompt, model tier, tools, claim tags) reused throu
 _Avoid_: Employee, worker
 
 **Write scope**:
-The workspace a delegated teammate may change. Teammates that run together in one turn do not write the same workspace at the same time (ADR 0093).
+An area a delegated teammate may change: its workspace, or the temporary directories shared by agent shells in one runtime home. Teammates do not write the same workspace concurrently; shells with access to shared temp take turns (ADR 0093).
 
 **Model tier**:
 A capability level (`fast`, `balanced`, `deep`) Main selects for delegated team work, defaulting to `fast`.
