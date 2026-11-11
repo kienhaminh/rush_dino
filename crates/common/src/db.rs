@@ -5,7 +5,7 @@ use std::{
 
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
-    ConnectOptions, SqlitePool,
+    ConnectOptions, Connection, SqlitePool,
 };
 
 use crate::error::Result;
@@ -37,6 +37,15 @@ pub async fn init_pool(db_path: &Path) -> Result<SqlitePool> {
         .min_connections(1)
         .max_connections(8)
         .acquire_timeout(Duration::from_secs(5))
+        .after_release(|connection, _| {
+            Box::pin(async move {
+                if connection.is_in_transaction() {
+                    // Flush a dropped guard's rollback before rejecting an orphaned BEGIN.
+                    connection.ping().await?;
+                }
+                Ok(!connection.is_in_transaction())
+            })
+        })
         .connect_with(options)
         .await?;
 

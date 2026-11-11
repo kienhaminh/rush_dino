@@ -38,18 +38,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use rushdino_common::AppConfig;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use support::{
-    Evidence, Http, PROVIDER_KEY, assert_error, cli_env, free_port, head_commit,
+    assert_error, cli_env, free_port, head_commit,
     process::{
-        OUTPUT_MAX, Task, admit, admit_with, call, configure, create_project, developer_dir,
-        get_exec, launch, lines, rid, scrub, sdk_path, settle, sh, sha, supervisor_binary,
-        supervisor_pids, tool, wait_exec, wait_run,
+        admit, admit_with, call, configure, create_project, developer_dir, get_exec, launch, lines,
+        rid, scrub, sdk_path, settle, sh, sha, supervisor_binary, supervisor_pids, tool, wait_exec,
+        wait_run, Task, OUTPUT_MAX,
     },
-    start_isolated_server,
+    start_isolated_server, Evidence, Http, PROVIDER_KEY,
 };
 
 const SECRET: &str = "h09-operator-secret-5c1d";
@@ -139,25 +139,42 @@ fn tick_file(project: &Path, tag: &str, role: &str) -> PathBuf {
     project.join("out").join(format!("{tag}-{role}.txt"))
 }
 
-/// Waits until every file gains lines, proving each writer runs.
-async fn until_growing(files: &[PathBuf]) {
-    let started = Instant::now();
-    loop {
-        let before: Vec<usize> = files.iter().map(|f| lines(f)).collect();
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let after: Vec<usize> = files.iter().map(|f| lines(f)).collect();
-        if before.iter().zip(&after).all(|(b, a)| a > b && *b > 0) {
-            return;
+// Polling controls detection latency; deadlines remain failure bounds.
+const FILE_POLL: Duration = Duration::from_millis(10);
+// Writers tick every 50 ms. After confirmed stop, check three tick periods
+// for independently observable effects as well as the stop receipt.
+const STABILITY_WINDOW: Duration = Duration::from_millis(150);
+
+/// Waits for a file gate written when the child is ready for the next action.
+async fn file_ready(file: &Path) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while lines(file) == 0 {
+            tokio::time::sleep(FILE_POLL).await;
         }
-        assert!(
-            started.elapsed() < Duration::from_secs(20),
-            "writers never all ran: {files:?} {after:?}"
-        );
-    }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("child never reached gate: {file:?}"));
 }
 
-/// Asserts that the files stay unchanged for a full second and records
-/// their line counts and digests before and after the window.
+/// Waits until every file gains lines, proving each writer runs.
+async fn until_growing(files: &[PathBuf]) {
+    let before: Vec<usize> = files.iter().map(|f| lines(f)).collect();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let after: Vec<usize> = files.iter().map(|f| lines(f)).collect();
+            // A new file must contain two writes; an existing file must grow.
+            if before.iter().zip(&after).all(|(b, a)| *a > (*b).max(1)) {
+                return;
+            }
+            tokio::time::sleep(FILE_POLL).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("writers never all ran: {files:?}"));
+}
+
+/// Called only after confirmed-stop evidence. Checks digests throughout
+/// three writer ticks and records the before/after snapshots.
 async fn quiet(cessation: &mut Vec<Value>, case: &str, files: &[PathBuf]) -> Vec<usize> {
     let snapshot = || {
         files
@@ -169,10 +186,16 @@ async fn quiet(cessation: &mut Vec<Value>, case: &str, files: &[PathBuf]) -> Vec
             .collect::<Vec<_>>()
     };
     let before = snapshot();
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let after = snapshot();
-    cessation.push(json!({"case": case, "windowMs": 1000, "before": before, "after": after}));
-    assert_eq!(before, after, "effects continued after stop: {files:?}");
+    let started = Instant::now();
+    let after = loop {
+        tokio::time::sleep(FILE_POLL).await;
+        let after = snapshot();
+        assert_eq!(before, after, "effects continued after stop: {files:?}");
+        if started.elapsed() >= STABILITY_WINDOW {
+            break after;
+        }
+    };
+    cessation.push(json!({"case": case, "windowMs": started.elapsed().as_millis(), "before": before, "after": after}));
     files.iter().map(|f| lines(f)).collect()
 }
 
@@ -261,7 +284,7 @@ async fn settled_row(db: &SqlitePool, id: &str) -> Value {
             started.elapsed() < Duration::from_secs(30),
             "{id} never settled"
         );
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(FILE_POLL).await;
     }
 }
 
@@ -554,11 +577,12 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     let (status, oneshot) = launch(
         &shh,
         &rid(),
-        json!({"workspaceId": ws, "argv": ["/bin/sleep", "1"], "mode": "oneshot"}),
+        json!({"workspaceId": ws, "argv": sh("echo ready > out/oneshot-ready; while [ ! -f out/oneshot-release ]; do sleep 0.01; done"), "mode": "oneshot"}),
     )
     .await;
     let (oneshot_id, oneshot_data) = launched(status, &oneshot);
     assert_eq!(oneshot_data["sessionId"], Value::Null);
+    file_ready(&project.join("out/oneshot-ready")).await;
     let (status, no_session) = input(
         &shh,
         &rid(),
@@ -567,6 +591,7 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     .await;
     assert_eq!(status, 404, "{no_session}");
     assert_error(&no_session, "not_found");
+    std::fs::write(project.join("out/oneshot-release"), b"release\n").unwrap();
     settle(&shh, &oneshot_id).await;
 
     // PTY-only programs get the documented unsupported mode.
@@ -930,13 +955,13 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
         &rid(),
         json!({
             "workspaceId": ws,
-            "argv": sh("trap 'echo term > out/graceful.txt; exit 0' TERM; while :; do sleep 0.05; done"),
+            "argv": sh("trap 'echo term > out/graceful.txt; exit 0' TERM; echo ready > out/graceful-ready; while :; do sleep 0.05; done"),
             "mode": "oneshot",
         }),
     )
     .await;
     let (coop, _) = launched(status, &body);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    file_ready(&project.join("out/graceful-ready")).await;
     let (status, _) = cancel(&ch, &coop).await;
     assert_eq!(status, 202);
     let coop_done = settle(&ch, &coop).await;
@@ -1299,11 +1324,24 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     .await
     .unwrap();
     until_growing(&r1_files).await;
+    // The Supervisor must stop the domain without a running server. Keep
+    // the original deadline + STOP_BOUND budget, but finish on its receipt.
     let until = restart2_deadline + chrono::Duration::from_std(STOP_BOUND).unwrap();
-    let wait_for = (until.with_timezone(&chrono::Utc) - chrono::Utc::now())
-        .to_std()
-        .unwrap_or_default();
-    tokio::time::sleep(wait_for).await;
+    let stopped = loop {
+        if let Some(stopped) = journal(&home, &r2.id, "stopped", &restart2).pop() {
+            break stopped;
+        }
+        assert!(
+            chrono::Utc::now() < until,
+            "deadline stop not confirmed: {restart2}"
+        );
+        tokio::time::sleep(FILE_POLL).await;
+    };
+    assert_eq!(stopped["reason"], "deadline", "{stopped}");
+    assert_eq!(stopped["cleanup"], "confirmed_stopped", "{stopped}");
+    assert_eq!(stopped["stop"]["stop"], "confirmed_stopped", "{stopped}");
+    assert!(chrono::Utc::now() >= restart2_deadline);
+    ev.record("restart.deadline-stop-receipt", "journal", stopped);
     let r2_while_down = quiet(&mut cessation, "restart.deadline-without-server", &r2_files).await;
     ev.record(
         "restart.deadline-without-server",
@@ -1380,7 +1418,7 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     let _ = sentinel.wait();
     let started = Instant::now();
     while !supervisor_pids(&home).is_empty() && started.elapsed() < Duration::from_secs(15) {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let leftover = supervisor_pids(&home);
     for pid in &leftover {

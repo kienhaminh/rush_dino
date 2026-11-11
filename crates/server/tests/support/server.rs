@@ -48,7 +48,7 @@ pub async fn start_server_with_env(
     envs: &[(&str, &str)],
 ) -> ServerProcess {
     let command = tokio::process::Command::new(env!("CARGO_BIN_EXE_rushdino-server-it"));
-    spawn_server(command, home, port, secret, envs).await
+    spawn_server(command, home, port, secret, envs, true).await
 }
 
 /// Runs the real production executable, without harness admission overrides.
@@ -59,7 +59,7 @@ pub async fn start_production_server_with_env(
     envs: &[(&str, &str)],
 ) -> ServerProcess {
     let command = tokio::process::Command::new(env!("CARGO_BIN_EXE_rushdino-server"));
-    spawn_server(command, home, port, secret, envs).await
+    spawn_server(command, home, port, secret, envs, false).await
 }
 
 /// Like `start_server`, with the server unable to apply the shell fence and `envs` added to its
@@ -94,7 +94,7 @@ pub async fn start_server_without_shell_fence(
         }
         tokio::process::Command::from(command)
     };
-    spawn_server(command, home, port, secret, envs).await
+    spawn_server(command, home, port, secret, envs, true).await
 }
 
 /// Installs a seccomp filter that fails Landlock's three system calls (444 to 446 on every
@@ -141,7 +141,19 @@ async fn spawn_server(
     port: u16,
     secret: &str,
     envs: &[(&str, &str)],
+    seed_migrations: bool,
 ) -> ServerProcess {
+    if seed_migrations && !home.join("data.db").exists() {
+        super::test_pool(home).await.close().await;
+    }
+    rushdino_common::asset_sync::ensure_bundled_core_skills(home).expect("offline bundled skills");
+    let manifest_path = home.join("skills/.bundled_manifest.json");
+    let mut manifest: Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).expect("bundled skill manifest"))
+            .expect("valid bundled skill manifest");
+    manifest["version"] = Value::String(env!("CARGO_PKG_VERSION").to_owned());
+    std::fs::write(&manifest_path, manifest.to_string())
+        .expect("current offline asset installation");
     // A `RUSHDINO_*` variable overrides config, and could point the server at another home's files.
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("RUSHDINO_") {

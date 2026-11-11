@@ -2,6 +2,70 @@ use super::*;
 
 const EXPECTED_BASELINE_VERSION: i64 = 20261005151800;
 
+#[tokio::test]
+async fn cancelled_custom_begin_does_not_swallow_later_writes() {
+    use sqlx::Connection;
+    use std::{
+        future::Future,
+        sync::Arc,
+        task::{Context, Poll, Wake, Waker},
+    };
+
+    struct Ready(tokio::sync::Notify);
+    impl Wake for Ready {
+        fn wake(self: Arc<Self>) {
+            self.0.notify_one();
+        }
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.notify_one();
+        }
+    }
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("data.db");
+    let pool = init_pool(&path).await.unwrap();
+    let observer = init_pool(&path).await.unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    // Force the later write to use this connection or its replacement.
+    let mut held = Vec::new();
+    for _ in 1..pool.options().get_max_connections() {
+        held.push(pool.acquire().await.unwrap());
+    }
+    sqlx::query("CREATE TABLE cancellation_probe (status TEXT NOT NULL)")
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO cancellation_probe VALUES ('running')")
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+    let blocker = observer.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let ready = Arc::new(Ready(tokio::sync::Notify::new()));
+    let waker = Waker::from(ready.clone());
+    let mut cx = Context::from_waker(&waker);
+    let mut begin = Box::pin(connection.begin_with("BEGIN IMMEDIATE"));
+    // Acknowledge BEGIN, then cancel while custom-statement validation awaits its handle.
+    assert!(matches!(begin.as_mut().poll(&mut cx), Poll::Pending));
+    blocker.rollback().await.unwrap();
+    ready.0.notified().await;
+    assert!(matches!(begin.as_mut().poll(&mut cx), Poll::Pending));
+    drop(begin);
+    drop(connection);
+
+    let mut later = pool.acquire().await.unwrap();
+    sqlx::query("UPDATE cancellation_probe SET status = 'stopped'")
+        .execute(&mut *later)
+        .await
+        .unwrap();
+    let status: String = sqlx::query_scalar("SELECT status FROM cancellation_probe")
+        .fetch_one(&observer)
+        .await
+        .unwrap();
+    assert_eq!(
+        status, "stopped",
+        "a later write must be committed outside the cancelled transaction"
+    );
+}
+
 // Persistence proof: upgrading an existing home indexes old messages, and the
 // index follows committed writes, rollback and conversation deletion.
 #[tokio::test]

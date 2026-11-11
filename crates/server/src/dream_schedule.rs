@@ -25,7 +25,8 @@ pub(crate) fn spawn_dream_scheduler(state: AppState) {
     });
 }
 
-async fn run_due_dreams(state: &AppState, booted: DateTime<Utc>) -> Result<()> {
+/// One scheduler pass shared by the overnight loop and the test-support entry point.
+pub(crate) async fn run_due_dreams(state: &AppState, booted: DateTime<Utc>) -> Result<()> {
     let projects: Vec<String> =
         sqlx::query_scalar("SELECT id FROM projects ORDER BY created_at, id")
             .fetch_all(state.pool().as_ref())

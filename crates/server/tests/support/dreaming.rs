@@ -52,7 +52,7 @@ impl Jev {
     }
 }
 
-async fn jev(State(jev): State<Jev>, Json(request): Json<Value>) -> Response {
+pub async fn jev(State(jev): State<Jev>, Json(request): Json<Value>) -> Response {
     jev.requests.lock().unwrap().push(request.clone());
     if jev.down.load(Ordering::SeqCst) {
         return (StatusCode::SERVICE_UNAVAILABLE, "down").into_response();

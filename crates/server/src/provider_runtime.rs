@@ -89,6 +89,12 @@ pub async fn refresh_runtime_from_disk(
                 .clone()
                 .filter(|key| !key.trim().is_empty())
                 .map(|key| {
+                    #[cfg(feature = "test-support")]
+                    if let Some(client) = runtime.test_jev.load_full() {
+                        return Ok(Arc::new(
+                            (*client).clone().with_usage_store(service_usage.clone()),
+                        ));
+                    }
                     JevClient::new(key)
                         .map(|client| Arc::new(client.with_usage_store(service_usage.clone())))
                 })
