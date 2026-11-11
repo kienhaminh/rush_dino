@@ -360,6 +360,19 @@ Windows process confinement backend, while retaining the filesystem and executio
 contracts. Windows CI validates the native filesystem and startup lifecycle;
 cross-compilation alone does not establish runtime support.
 
+## Pooled SQLite connections never retain cancelled transactions (ADR 0096)
+
+The common database pool flushes queued rollback work before returning a connection
+whose transaction depth is nonzero. If a transaction remains open, it closes the
+connection rather than letting a later caller write inside an abandoned transaction.
+Committed writes and ordinary dropped-guard rollbacks retain their usual behavior.
+
+SQLx 0.8.6 acknowledges a custom `BEGIN IMMEDIATE` before asynchronously validating
+its handle, so cancellation in that gap can leave no transaction guard to roll back.
+Trial message saving can be cancelled there; a later terminal-state update must not
+appear successful while remaining invisible to other connections. The pool owns this
+invariant for every caller, rather than adding cancellation shields at each store.
+
 ## Isolated E2E servers opt into finite relaxed endpoint limits (ADR 0094)
 
 E2E child processes use a separate `rushdino-server-it` executable, gated by the

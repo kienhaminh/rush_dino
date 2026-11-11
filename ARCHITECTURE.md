@@ -12,6 +12,7 @@ SQLite owns durable run, policy, approval and delivery state; workspace files ow
 instructions and Documents. Derived indexes, Knowledge and trace projections never
 replace those sources of truth. A terminal assistant run settles an unfinished request-root
 status and timer when the trace/run identity is unambiguous; child evidence stays intact.
+The common SQLite pool never reuses a connection with an abandoned transaction after cancellation.
 Model-context inspection reads a bounded, redacted
 request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
