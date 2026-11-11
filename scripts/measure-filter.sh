@@ -14,12 +14,13 @@ cargo "$@" >"$LOG" 2>&1
 RC=$?
 set -e
 SECS=$(( $(date +%s) - START ))
-PASS=$(grep -E '^test result:' "$LOG" | awk '{s+=$4} END{print s+0}')
-FAIL=$(grep -E '^test result:' "$LOG" | awk '{s+=$6} END{print s+0}')
-IGN=$(grep -E '^test result:' "$LOG" | awk '{s+=$8} END{print s+0}')
+PASS=$(awk '/^test result:/ {s+=$4} END{print s+0}' "$LOG")
+FAIL=$(awk '/^test result:/ {s+=$6} END{print s+0}' "$LOG")
+IGN=$(awk '/^test result:/ {s+=$8} END{print s+0}' "$LOG")
 python3 - "$JSON" "$LABEL" "$SECS" "$RC" "$PASS" "$FAIL" "$IGN" <<'PY'
 import json,sys
 path,label,secs,rc,pas,fail,ign=sys.argv[1:]
 json.dump({"label":label,"secs":int(secs),"rc":int(rc),"pass":int(pas),"fail":int(fail),"ignored":int(ign)}, open(path,"w"), indent=2)
 print(json.dumps({"label":label,"secs":int(secs),"rc":int(rc),"pass":int(pas),"fail":int(fail),"ignored":int(ign)}))
 PY
+exit "$RC"

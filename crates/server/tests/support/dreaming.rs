@@ -52,7 +52,7 @@ impl Jev {
     }
 }
 
-async fn jev(State(jev): State<Jev>, Json(request): Json<Value>) -> Response {
+pub async fn jev(State(jev): State<Jev>, Json(request): Json<Value>) -> Response {
     jev.requests.lock().unwrap().push(request.clone());
     if jev.down.load(Ordering::SeqCst) {
         return (StatusCode::SERVICE_UNAVAILABLE, "down").into_response();
@@ -278,10 +278,7 @@ impl DreamEnv {
             .lock()
             .unwrap()
             .insert(message.to_owned(), reply.to_owned());
-        let answer = self.api().turn(conversation, message).await;
-        // The server limits WebSocket connects per second.
-        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
-        answer
+        self.api().turn(conversation, message).await
     }
 
     /// Kills the server mid-work, as a crash would, and starts it again on the same home.

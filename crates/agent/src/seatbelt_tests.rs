@@ -5,6 +5,215 @@ use std::time::Duration;
 
 #[cfg(unix)]
 #[tokio::test]
+async fn shells_with_implicit_temp_access_serialize_but_workspace_only_shells_do_not() {
+    if super::shell_fence().is_none() {
+        return;
+    }
+    // This workspace must be outside temp; otherwise it cannot catch the original omission.
+    let root = tempfile::tempdir_in(std::env::var_os("HOME").expect("user home")).unwrap();
+    let workspace = root.path().canonicalize().unwrap();
+    assert!(!super::temp_roots()
+        .iter()
+        .any(|temp| workspace.starts_with(temp)));
+    let home = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let fence = super::Fence::for_workspace(&workspace, home.path(), &[]);
+    let other_workspace = workspace.join("other");
+    std::fs::create_dir(&other_workspace).unwrap();
+    let other_fence = super::Fence::for_workspace(&other_workspace, home.path(), &[]);
+    let script = format!(
+        "if ! mkdir '{0}/busy' 2>/dev/null; then echo overlap; exit 19; fi; sleep 0.3; rmdir '{0}/busy'",
+        shared.path().display()
+    );
+    let (a, b) = tokio::join!(
+        super::run_shell(
+            &script,
+            &other_workspace,
+            home.path(),
+            Some(&other_fence),
+            &[],
+            Duration::from_secs(5)
+        ),
+        super::run_shell(
+            &script,
+            &workspace,
+            home.path(),
+            Some(&fence),
+            &[],
+            Duration::from_secs(5)
+        )
+    );
+    for output in [a.unwrap(), b.unwrap()] {
+        assert_eq!(
+            output.status, "exit status: 0",
+            "{} {}",
+            output.stdout, output.stderr
+        );
+    }
+
+    // The first shell waits for the second: serializing these workspace-only fences deadlocks.
+    let first = workspace.join("first");
+    let second = workspace.join("second");
+    std::fs::create_dir(&first).unwrap();
+    std::fs::create_dir(&second).unwrap();
+    let mut first_fence = fence.clone();
+    first_fence.writable = vec![first.clone()];
+    let mut second_fence = fence;
+    second_fence.writable = vec![second.clone()];
+    let wait = format!(
+        "touch ready; while [ ! -f '{}' ]; do sleep 0.02; done",
+        second.join("ready").display()
+    );
+    let signal = format!(
+        "while [ ! -f '{}' ]; do sleep 0.02; done; touch ready",
+        first.join("ready").display()
+    );
+    let (a, b) = tokio::join!(
+        super::run_shell(
+            &wait,
+            &first,
+            home.path(),
+            Some(&first_fence),
+            &[],
+            Duration::from_secs(3)
+        ),
+        super::run_shell(
+            &signal,
+            &second,
+            home.path(),
+            Some(&second_fence),
+            &[],
+            Duration::from_secs(3)
+        )
+    );
+    assert_eq!(a.unwrap().status, "exit status: 0");
+    assert_eq!(b.unwrap().status, "exit status: 0");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn temp_write_scope_is_released_after_failure_timeout_and_cancellation() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    for (command, expected) in [("exit 7", "exit status: 7"), ("sleep 30", "timed out")] {
+        let output = super::run_shell(
+            command,
+            workspace.path(),
+            home.path(),
+            None,
+            &[],
+            Duration::from_millis(100),
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.status, expected);
+        let next = tokio::time::timeout(
+            Duration::from_secs(3),
+            super::run_shell(
+                "printf recovered",
+                workspace.path(),
+                home.path(),
+                None,
+                &[],
+                Duration::from_secs(1),
+            ),
+        )
+        .await
+        .expect("next shell must acquire the released lock")
+        .unwrap();
+        assert_eq!(next.stdout, "recovered");
+    }
+    let task_home = home.path().to_path_buf();
+    let task_workspace = workspace.path().to_path_buf();
+    let running = tokio::spawn(async move {
+        super::run_shell(
+            "touch started; sleep 30",
+            &task_workspace,
+            &task_home,
+            None,
+            &[],
+            Duration::from_secs(60),
+        )
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !workspace.path().join("started").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("first shell started");
+    let blocked = tokio::time::timeout(
+        Duration::from_millis(100),
+        super::run_shell(
+            "touch must-not-run",
+            workspace.path(),
+            home.path(),
+            None,
+            &[],
+            Duration::from_secs(1),
+        ),
+    )
+    .await;
+    assert!(blocked.is_err());
+    assert!(!workspace.path().join("must-not-run").exists());
+    let deadline = tokio::time::timeout(
+        Duration::from_secs(2),
+        super::run_shell(
+            "touch must-not-run",
+            workspace.path(),
+            home.path(),
+            None,
+            &[],
+            Duration::from_millis(100),
+        ),
+    )
+    .await
+    .expect("the shell deadline includes waiting for the temp scope")
+    .unwrap();
+    assert_eq!(deadline.status, "timed out");
+    assert!(!workspace.path().join("must-not-run").exists());
+    running.abort();
+    assert!(matches!(running.await, Err(error) if error.is_cancelled()));
+    let next = tokio::time::timeout(
+        Duration::from_secs(3),
+        super::run_shell(
+            "printf after-cancel",
+            workspace.path(),
+            home.path(),
+            None,
+            &[],
+            Duration::from_secs(1),
+        ),
+    )
+    .await
+    .expect("cancelling holder and waiter must release the scope")
+    .unwrap();
+    assert_eq!(next.stdout, "after-cancel");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_shell_finds_the_cli_beside_the_test_binary() {
+    let temp = tempfile::tempdir().expect("temporary directory");
+    let output = run_unconfined(
+        "command -v rushdino",
+        temp.path(),
+        &[],
+        Duration::from_secs(5),
+    )
+    .await
+    .expect("shell");
+    assert_eq!(output.status, "exit status: 0", "{}", output.stderr);
+    assert!(
+        output.stdout.contains("rushdino"),
+        "shell PATH did not include the CLI: {}",
+        output.stdout
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn cancelling_shell_run_kills_its_process_group() {
     let temp = tempfile::tempdir().expect("temporary directory");
     let cwd = temp.path().to_path_buf();

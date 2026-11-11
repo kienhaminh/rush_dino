@@ -21,11 +21,13 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 
 ## Shell safety (ADR 0017, 0018)
 
+- **Shared temp serialization covers agent shells in one runtime home only** (ADR 0093); Background processes, separate runtime homes and external programs can still race those writes. Extending coordination requires those execution owners to join the same scope without deadlocking shells that start and wait for them.
+- **Shell scripts can still wait cyclically for another shell's effects while holding temp.** Literal run waits use the non-shell path and blocking agent HTTP waits are refused; arbitrary polling or file-based dependencies need a declared dependency model or isolated temp filesystems before they can be detected safely (ADR 0093).
 - **Repository CLI observations still need semantic review.** Git-backed inspection can execute configured helpers, including text converters; it must disable those execution paths before joining the deterministic CLI read-only fast path.
 
 - **Durable CLI endpoints assume a stable server port.** An already running shell keeps the endpoint supplied at activation. A restart that changes the API port (including a newly assigned port 0) cannot update that process environment; endpoint discovery or capability invalidation is needed before supporting that recovery scenario.
 
-- **A crash after an approval is claimed but before its shell launch is durable can lose that continuation.** It fails closed rather than replaying an uncertain action; closing this window needs an atomic execution intent and approval-claim handoff. Pending and answered-but-unclaimed approvals remain recoverable.
+- **A crash after an approval is claimed but before its shell launch is durable can lose that continuation.** A single unchanged claimed snapshot now settles as outcome unknown; closing the execution window needs an atomic execution intent and approval-claim handoff. Merged snapshots with multiple claimed approvals remain conservative. Pending and answered-but-unclaimed approvals remain recoverable.
 
 - **Reviewer evidence is bounded and tool-free.** Unknown script contents or missing authorization cannot be investigated by the reviewer; they fail closed. The direct operator's immutable reference window is bounded and may not contain an earlier target proposal; legacy or delegated runs may have none. Missing scope requires a concrete operator decision or clarification rather than promoting historical messages into authority. Adding read-only inspection requires a separately confined review session and evaluation before enabling it.
 
@@ -155,7 +157,7 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **A Trial's CLI fixtures and call log sit in its writable home** (ADR 0055): the agent's shell can edit them and skew its own record; they could move outside the Trial home behind a broker.
 - **The Trial shim links to whichever `rushdino` is installed** (ADR 0055): a CLI older than its trial mode still cannot reach the server from a Trial, but fails with a connection error instead of naming the unmatched command.
 - **A process that can read `credentials.toml` can still sign as the operator** (ADR 0061, 0063): operator authentication is always on, so this needs the file: an agent's shell on a host where neither fence (Seatbelt, Landlock) applies (there every command that could read it first asks in chat), or any other process of the same user. Closing it needs the secret out of the user's reach, such as the system keychain or an operator socket outside the fence.
-- **A process that can read the browser's cookie store can reuse a browser session** (ADR 0063) for up to 30 days; rotating the API secret by hand (delete `api_secret` and restart) ends every session. There is no per-session revocation or sign-out yet.
+- **Same-origin injected script or access to browser localStorage can steal a browser session** (ADR 0063) for up to 30 days. Origin-scoped storage prevents automatic disclosure to other ports, not theft by code on the workspace origin or by a process reading browser storage. Rotating the API secret by hand (delete `api_secret` and restart) ends every session. There is no per-session revocation or sign-out yet.
 - **Some agent routes read beyond the agent's Project** (ADR 0063): `GET /api/projects`, `/api/projects/:id` and `GET /api/agents` do not take the caller, so an agent in one Project can read another's Projects. Each should narrow to the caller's Project (ADR 0053).
 - **The CLI route check reads paths, not bodies** (`cli_routes`): a command that sends fields its route refuses still passes, as `session spawn` did before it was removed.
 - **`PATCH /api/config` keeps its validation and reloads in the route** (ADR 0053); only Main's key allowlist and the redaction live in the config domain (`config::agent_access`, ADR 0064).
@@ -205,7 +207,6 @@ Adapters that still hold rules; move each into the named domain function.
 - **Memory search matches Memory records by shared words in Rust**, reading every active record of the scope; no ranking by relevance or tier.
 - **No E2E checks that a Project pin is timed by its message's `created_at`.**
 - **Late-judgment checks in `pinned_detection` read `pinned_instructions.superseded_by`.**
-- **The dream scheduler waits a real minute.**
 - **A dream with no evaluator configured defers only through a path no E2E reaches.**
 - **Skill, tool and user-preference Guidance has no recipient-specific delivery.** It is withheld from shared prompts; existing items remain in the journal. New and changed Guidance is limited to Main and Project targets until comprehension and measurement use the intended recipient's actual prompt and turns.
 - **Named-agent and team Guidance is not measured against recipient turns.** Previously active items can still be delivered, but their comprehension and effect need durable recipient attribution before new or changed items can be approved.
@@ -259,7 +260,9 @@ Adapters that still hold rules; move each into the named domain function.
 ## Web workspace
 
 - **The rail shell restyles shadcn sidebar slots** with `data-slot` selectors and `!important` in `web/src/styles/shell.css`, outside the component variants `@shadcn/lint` checks.
-- **`Theme.swift` still uses the old type and motion scale** (11/13/15/17/20/28 pt; 120/160/200/320 ms), not DESIGN.md's Tailwind scale (12/14/16/18/20/24/30; 150/200/300 ms). Loop durations and the `--corner-*` names exist only in the web tokens; `landing/app/globals.css` has no motion tokens and no `xs` or `pill` radius yet.
+- **macOS and landing still draw the previous indigo design.** The web moved to the Design System palette, Inter/IBM Plex Mono and the 13/14 px scale; `Theme.swift` and `landing/app/globals.css` keep the old indigo tokens, type and radius until the macOS work resumes. The web's `data-platform="native"` block keeps the old surfaces and accent tint for native embeds, so those embeds mix them with the new inverse-pill primary and blue signal.
+- **`shadcn/no-arbitrary-values` forces small departures from the Design System in `web/src/components/ui/`:** 12 px badges and chart axis labels (DS 11), 15 px command input (DS 16), `xs` buttons kept at 20 px, inset-ring hairlines, Tailwind `ease-out` instead of the DS curve, and no 32 px `lg` input or select.
+- **Web screens are only partly re-laid out to the Mock.** Tokens and the shared components follow the Design System; screen layouts (Chat, Work, Workflows, Agents, Settings) still need porting from their Mock artboards.
 
 - **Legacy tool logs lack outcome detail and are excluded from tool activity charts.**
 - **Web has not ported the native Machine screen or all Telegram access controls.** Settings → Channels supports bot setup, account pairing and metrics; Home shows separate Telegram histories. Group allowlists and paired-user revocation still use native settings or the operator API.
@@ -282,7 +285,6 @@ Adapters that still hold rules; move each into the named domain function.
 - **A script Workflow is admitted for a Project with no workspace path.**
 - **A script outside a Task has no `rd.context.workflow`.**
 - **Graph recovery is not isolated per Workflow.**
-- **`fixtures_reach_their_states_and_settle` (eval) fails now and then.**
 - **Required node inputs are not checked at create.**
 - **The tier ceiling knows the caller only roughly.**
 - **Schema 3 node issues the eval found, left to the v2/v3 removal (PR #334).**
@@ -346,7 +348,7 @@ Decisions in `docs/adr/` that the code does not yet follow.
 - **Studio export/import and tool-scope widening are not built** (surfaces.md, ADR 0035).
 - **Spans are not pinned to open Issues, and no LLM labels quality failures** (runtime-and-safety.md, ADR 0003).
 - **Document versions: ADR 0022 says managed Git, ADR 0011 (proposed) and ADR 0035 say DB-backed.** Decide before building Library merges and splits.
-- **The web app does not follow DESIGN.md type and token names.** It uses the system font with 14px body text instead of Inter/JetBrains Mono at 16px, and shadcn token names instead of the semantic tokens; `Theme.swift` says `raised`/`sunken` and `pink` where DESIGN.md says `surfaceRaised`/`surfaceSunken` and `rose` (DESIGN.md itself names both pink and rose).
+- **`Theme.swift` says `raised`/`sunken` and `pink`** where DESIGN.md says `surfaceRaised`/`surfaceSunken` and `rose`.
 - **`rushdino configure --help` omits `vercel`** although the provider parser accepts it.
 
 - **Gateway catalogs do not report exact reasoning-effort ranges.** OpenRouter, Vercel and OpenCode currently expose a reasoning flag but no verified per-model effort enum. Their chat picker uses the provider default rather than guessing levels; add validated transport-specific metadata before offering overrides. Explicit thinking-off is not yet exposed in the chat picker because the existing unified Off value omits the OpenAI effort parameter rather than sending `none`.

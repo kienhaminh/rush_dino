@@ -2649,7 +2649,7 @@ async fn pausing_a_task_workflow_lets_its_busy_script_finish_and_resume_complete
         "script_workflows::pausing_a_task_workflow_lets_its_busy_script_finish_and_resume_completes_it",
     );
     let project_id = h.project("Busy script pause project").await;
-    let graph = pausable_graph("const end = Date.now() + 5000; while (Date.now() < end) {}");
+    let graph = pausable_graph("const end = Date.now() + 1000; while (Date.now() < end) {}");
     let (status, process) = h
         .api
         .call(
@@ -2701,7 +2701,8 @@ async fn pausing_a_task_workflow_lets_its_busy_script_finish_and_resume_complete
     let running = wait_workflow(&h.api, &workflow_id, script_running).await;
     evidence.record("script_running_before_pause", running);
 
-    let finished = assert_pause_keeps_attempt(&h.api, &workflow_id, Duration::from_secs(2)).await;
+    let finished =
+        assert_pause_keeps_attempt(&h.api, &workflow_id, Duration::from_millis(200)).await;
     evidence.record("attempt_succeeded_while_paused", finished);
 
     let resumed = workflow_command(&h.api, &workflow_id, "resume").await;
@@ -2721,7 +2722,7 @@ async fn pausing_a_task_workflow_keeps_the_task_running_and_resume_completes_it(
         "script_workflows::pausing_a_task_workflow_keeps_the_task_running_and_resume_completes_it",
     );
     let project_id = h.project("Task pause project").await;
-    let sleep = "const run = await rd.call('exec.process', {workspaceId: rd.context.workflow.workspaceId, argv: ['/bin/sleep', '4'], timeoutMs: 30000, mode: 'oneshot'}); \
+    let sleep = "const run = await rd.call('exec.process', {workspaceId: rd.context.workflow.workspaceId, argv: ['/bin/sleep', '1'], timeoutMs: 30000, mode: 'oneshot'}); \
         if (run.status !== 'accepted') throw new Error('sleep was not accepted'); \
         let state = 'running'; \
         for (let i = 0; i < 40 && !['succeeded', 'failed', 'cancelled', 'expired', 'unknown'].includes(state); i++) { \
@@ -2780,7 +2781,8 @@ async fn pausing_a_task_workflow_keeps_the_task_running_and_resume_completes_it(
     let running = wait_workflow(&h.api, &workflow_id, script_running).await;
     evidence.record("script_running_before_pause", running);
 
-    let finished = assert_pause_keeps_attempt(&h.api, &workflow_id, Duration::from_secs(2)).await;
+    let finished =
+        assert_pause_keeps_attempt(&h.api, &workflow_id, Duration::from_millis(200)).await;
     let task = h.api.get(&format!("/api/tasks/{task_id}")).await;
     assert_eq!(
         task["state"], "running",

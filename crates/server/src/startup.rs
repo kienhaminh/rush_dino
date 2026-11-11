@@ -195,6 +195,16 @@ impl ServerServices {
         }
         let runtime_bg = runtime_state.agent_runtime();
         let booted_at = booted_at.to_rfc3339();
+        let checkpoints =
+            rushdino_agent::approval_checkpoint::ApprovalCheckpointStore::new(runtime_state.pool());
+        for run_id in checkpoints.abandoned_claims().await? {
+            runtime_bg
+                .mark_failed(
+                    &run_id,
+                    "server restarted after an approval was claimed; its outcome is unknown",
+                )
+                .await?;
+        }
         runtime_bg.reconcile_incomplete_runs(&booted_at).await?;
         if let Err(error) =
             rushdino_agent::shell_inflight::surface_unknown(runtime_state.pool()).await
@@ -216,7 +226,6 @@ impl ServerServices {
         commands.recover_verifications().await;
         commands.start_event_feed();
 
-        // Always enable rate limiting
         let rate_limiters = Some(Arc::new(EndpointLimiters::new()));
 
         // MCP: McpManager::new() is now instant (reqwest::Client is lazy).

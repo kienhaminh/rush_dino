@@ -1,5 +1,6 @@
 //! Dino's one-line "on it" reply, saved with the first tool step of a chat turn
 //! so the user hears back at once instead of waiting for the whole turn.
+#![allow(dead_code)]
 use std::{future::Future, sync::Arc, time::Duration};
 
 use chrono::Utc;

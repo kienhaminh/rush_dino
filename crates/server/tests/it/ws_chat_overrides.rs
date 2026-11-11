@@ -188,3 +188,145 @@ async fn unknown_permission_policy_is_rejected_on_chat_surfaces() {
     assert!(runs["items"].as_array().unwrap().is_empty());
     server.abort();
 }
+
+/// The default server must reject excess connections even when E2E children use relaxed limits.
+#[tokio::test]
+async fn production_websocket_limiter_rejects_the_sixth_rapid_connection() {
+    let home = tempfile::tempdir().expect("create temp home");
+    let (base_url, server) = spawn_test_server(home.path()).await;
+    let ws_url = base_url.replacen("http://", "ws://", 1) + "/api/ws/chat";
+    let started = std::time::Instant::now();
+    let mut sockets = Vec::new();
+    for _ in 0..5 {
+        let (socket, response) = connect_async(&ws_url)
+            .await
+            .expect("production burst allowed");
+        assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+        sockets.push(socket);
+    }
+    let rejected = connect_async(&ws_url)
+        .await
+        .expect_err("sixth connect rejected");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "burst must precede refill"
+    );
+    let tokio_tungstenite::tungstenite::Error::Http(response) = rejected else {
+        panic!("expected HTTP rate limit, got {rejected:?}");
+    };
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()["retry-after"], "1");
+    for mut socket in sockets {
+        let _ = socket.close(None).await;
+    }
+    server.abort();
+}
+
+/// A stale deployment environment cannot relax production admission.
+#[tokio::test]
+async fn production_startup_rejects_sixth_connection_with_obsolete_test_env() {
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error};
+
+    let home = tempfile::tempdir().unwrap();
+    let (port, secret) = configure_child_server(home.path());
+    let obsolete_key = ["RUSHDINO_TEST", "RELAX_RATE_LIMITS"].join("_");
+    let server = support::server::start_production_server_with_env(
+        home.path(),
+        port,
+        secret,
+        &[(obsolete_key.as_str(), "1")],
+    )
+    .await;
+    let ws_url = format!("ws://127.0.0.1:{port}/api/ws/chat");
+    let started = std::time::Instant::now();
+    let mut sockets = Vec::new();
+    for attempt in 0..6 {
+        let mut request = ws_url.clone().into_client_request().unwrap();
+        request.headers_mut().insert(
+            "authorization",
+            support::signed::authorization(secret, "GET", "/api/ws/chat", b"")
+                .parse()
+                .unwrap(),
+        );
+        let result = connect_async(request).await;
+        if attempt < 5 {
+            let (socket, response) = result.expect("production burst allowed");
+            assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+            sockets.push(socket);
+        } else {
+            assert!(
+                started.elapsed() < Duration::from_secs(1),
+                "burst must precede refill"
+            );
+            match result {
+                Err(Error::Http(response)) => {
+                    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+                    assert_eq!(response.headers()["retry-after"], "1");
+                }
+                Ok((_, response)) => panic!(
+                    "sixth production connection returned {} instead of 429",
+                    response.status()
+                ),
+                Err(error) => panic!("expected HTTP rate limit, got {error:?}"),
+            }
+        }
+    }
+    for mut socket in sockets {
+        let _ = socket.close(None).await;
+    }
+    server.kill().await;
+}
+
+fn configure_child_server(home: &Path) -> (u16, &'static str) {
+    rushdino_common::init::ensure_rushdino_dir_at(home).unwrap();
+    let mut config = rushdino_common::AppConfig::load_from_path(&home.join("config.toml")).unwrap();
+    let port = support::free_port();
+    config.host = "127.0.0.1".into();
+    config.port = port;
+    config.web.enabled = false;
+    config.environments.proxy_enabled = false;
+    config.save_to_path(&home.join("config.toml")).unwrap();
+    let secret = "production-rate-regression-secret";
+    rushdino_common::CredentialsConfig {
+        api_secret: Some(secret.into()),
+        ..Default::default()
+    }
+    .save_to_path(&home.join("credentials.toml"))
+    .unwrap();
+    (port, secret)
+}
+
+/// The child harness opts in explicitly and needs no environment admission switch.
+#[tokio::test]
+async fn explicit_test_server_allows_rapid_websocket_connections() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let home = tempfile::tempdir().unwrap();
+    let (port, secret) = configure_child_server(home.path());
+    let server = support::server::start_server(home.path(), port, secret).await;
+    let ws_url = format!("ws://127.0.0.1:{port}/api/ws/chat");
+    let started = std::time::Instant::now();
+    let mut sockets = Vec::new();
+    for _ in 0..10 {
+        let mut request = ws_url.clone().into_client_request().unwrap();
+        request.headers_mut().insert(
+            "authorization",
+            support::signed::authorization(secret, "GET", "/api/ws/chat", b"")
+                .parse()
+                .unwrap(),
+        );
+        let (socket, response) = connect_async(request)
+            .await
+            .expect("explicit test burst allowed");
+        assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+        sockets.push(socket);
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "burst must precede production refill"
+    );
+    for mut socket in sockets {
+        let _ = socket.close(None).await;
+    }
+    server.kill().await;
+}

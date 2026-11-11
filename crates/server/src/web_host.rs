@@ -1,7 +1,7 @@
 //! Browser workspace listener (ADR 0031).
 //!
 //! Serves the built frontend and admits same-origin `/api/*` calls that carry
-//! the listener's browser session cookie as the operator (ADR 0063); a
+//! an explicit browser session credential as the operator (ADR 0063); a
 //! `?launch=<token>` page request starts that session. Only loopback and
 //! Tailscale addresses may be bound; Tailscale Funnel requests are refused.
 
@@ -43,7 +43,6 @@ struct WebHost {
     hosts: Arc<Vec<String>>,
     assets: Arc<Assets>,
     sessions: Arc<BrowserSessions>,
-    cookie: Arc<str>,
 }
 
 enum Assets {
@@ -111,7 +110,6 @@ pub fn router(app: Router, config: &WebConfig, sessions: Arc<BrowserSessions>) -
         hosts: Arc::new(operator_hosts(config)),
         assets: Arc::new(assets),
         sessions,
-        cookie: request_auth::session_cookie_name(config.port).into(),
     };
     let fallback_state = state.clone();
     let studio_app = app.clone();
@@ -136,7 +134,7 @@ async fn admit(State(state): State<WebHost>, mut request: Request, next: Next) -
         _ => Document::App,
     };
     let mut response = match refusal {
-        None => match request_auth::launch(&state.sessions, &state.cookie, &request) {
+        None => match request_auth::launch(&state.sessions, &request) {
             Some(launched) => launched,
             None => next.run(request).await,
         },
@@ -168,6 +166,8 @@ async fn studio_frame(app: Router, request: Request) -> Response {
     headers.remove(header::AUTHORIZATION);
     headers.remove(crate::commands::http::TASK_TOKEN_HEADER);
     headers.remove(header::COOKIE);
+    headers.remove(request_auth::BROWSER_SESSION_HEADER);
+    headers.remove(header::SEC_WEBSOCKET_PROTOCOL);
     headers.insert(crate::routes::studios::STUDIO_FRAME_KEY_HEADER, key);
     // The frame key in the path is the capability; the file route reads only that revision.
     forwarded.extensions_mut().insert(BrowserSessionRequest);
@@ -275,7 +275,7 @@ fn check(state: &WebHost, request: &mut Request) -> Option<Response> {
     if !read_only && !same_origin {
         return Some(text(StatusCode::FORBIDDEN, "Forbidden"));
     }
-    request_auth::admit_browser_api(&state.sessions, &state.cookie, request)
+    request_auth::admit_browser_api(&state.sessions, request)
 }
 
 /// A Studio file through the frame route or the operator's file route.

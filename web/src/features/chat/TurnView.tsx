@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/message";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
+import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
 import { PanelHost } from "../intelligent-ui/PanelHost";
 import { panelExplanation } from "../intelligent-ui/types";
@@ -38,6 +39,8 @@ export function UserTurn({
   sending,
   error,
   onRetry,
+  onDismiss,
+  unconfirmed = false,
 }: {
   message: ChatMessage;
   authorLabel?: string;
@@ -47,9 +50,12 @@ export function UserTurn({
   /** Why the message was not sent; it then offers Retry. */
   error?: string;
   onRetry?: () => void;
+  onDismiss?: () => void;
+  unconfirmed?: boolean;
 }) {
   const time = formatTime(message.created_at);
   const failed = error !== undefined;
+  const [confirmRetry, setConfirmRetry] = useState(false);
 
   return (
     <Message align="end">
@@ -77,14 +83,24 @@ export function UserTurn({
                 aria-hidden="true"
               />
               <span className="truncate">
-                Not sent · {shortRunError(error)}
+                {unconfirmed ? "Not confirmed" : "Not sent"} ·{" "}
+                {shortRunError(error)}
               </span>
             </span>
           )}
           {failed && onRetry && (
-            <Button variant="ghost" size="xs" onClick={onRetry}>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => (unconfirmed ? setConfirmRetry(true) : onRetry())}
+            >
               <RotateCw data-icon="inline-start" />
               Retry
+            </Button>
+          )}
+          {failed && onDismiss && (
+            <Button variant="ghost" size="xs" onClick={onDismiss}>
+              Dismiss
             </Button>
           )}
           {!sending && !failed && time && <span>{time}</span>}
@@ -102,6 +118,28 @@ export function UserTurn({
             </Button>
           )}
         </MessageFooter>
+        {confirmRetry && unconfirmed && (
+          <Alert appearance="inline">
+            <AlertDescription>
+              This message may already have been sent. Check the conversation
+              before sending it again.
+            </AlertDescription>
+            <AlertAction>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" onClick={onRetry}>
+                  Send again anyway
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConfirmRetry(false)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </AlertAction>
+          </Alert>
+        )}
       </MessageContent>
     </Message>
   );

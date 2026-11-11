@@ -13,9 +13,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font:
-    var(--type-micro) ui-monospace,
-    monospace;
+  font: var(--type-micro) var(--font-code);
 }
 .trace-toolbar-actions {
   margin-left: auto;
@@ -115,9 +113,7 @@
   font-weight: 500;
 }
 .trace-history-row small {
-  font:
-    var(--type-micro) ui-monospace,
-    monospace;
+  font: var(--type-micro) var(--font-code);
   color: var(--muted-foreground);
 }
 .trace-status {
@@ -175,9 +171,7 @@
 }
 .trace-summary p {
   margin-top: 8px;
-  font:
-    var(--type-micro)/1.5 ui-monospace,
-    monospace;
+  font: var(--type-micro)/1.5 var(--font-code);
   color: var(--muted-foreground);
 }
 .trace-failure-link {
@@ -245,9 +239,7 @@
   white-space: nowrap;
 }
 .trace-span-tokens {
-  font:
-    var(--type-micro) ui-monospace,
-    monospace;
+  font: var(--type-micro) var(--font-code);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -272,15 +264,11 @@
   width: 56px;
   flex-shrink: 0;
   text-align: right;
-  font:
-    var(--type-micro) ui-monospace,
-    monospace;
+  font: var(--type-micro) var(--font-code);
   color: var(--muted-foreground);
 }
 .trace-root-cause {
-  font:
-    600 var(--type-micro) ui-monospace,
-    monospace;
+  font: 600 var(--type-micro) var(--font-code);
   text-transform: uppercase;
   white-space: nowrap;
 }
@@ -310,9 +298,7 @@
 }
 .trace-detail-kind,
 .trace-details-content > .trace-failure {
-  font:
-    600 var(--type-micro) ui-monospace,
-    monospace;
+  font: 600 var(--type-micro) var(--font-code);
   text-transform: uppercase;
   letter-spacing: 0.8px;
 }
@@ -337,9 +323,7 @@
   display: grid;
   grid-template-columns: 118px minmax(0, 1fr);
   gap: 8px;
-  font:
-    var(--type-micro)/1.5 ui-monospace,
-    monospace;
+  font: var(--type-micro)/1.5 var(--font-code);
 }
 .trace-detail-section dt {
   color: var(--muted-foreground);
@@ -352,9 +336,7 @@
   padding: 8px;
   border: 1px solid var(--border);
   border-radius: var(--corner-md);
-  font:
-    var(--type-micro)/1.5 ui-monospace,
-    monospace;
+  font: var(--type-micro)/1.5 var(--font-code);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

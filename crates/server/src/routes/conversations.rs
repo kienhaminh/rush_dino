@@ -143,7 +143,10 @@ pub async fn get_conversation(
         .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
         .await?;
     let mut messages = engine.get_conversation_messages(&id).await?;
-    if conversation.source == "telegram" {
+    if matches!(
+        conversation.source.as_str(),
+        "telegram" | "desktop" | "mobile"
+    ) {
         crate::telegram::notifications::append_progress(state.pool().as_ref(), &id, &mut messages)
             .await?;
     }

@@ -132,8 +132,6 @@ async fn fixture(
     delay: Duration,
 ) -> (Reviewer, mpsc::Receiver<Value>, tempfile::TempDir) {
     let f = Fixture::new(reply, Respond::After(delay)).await;
-    // Leak the Arc-backed server via forgetting Fixture fields carefully:
-    // callers only need reviewer + receiver + home. Rebuild via old shape by moving out.
     let Fixture {
         reviewer,
         requests,
@@ -249,15 +247,29 @@ async fn malformed_or_incomplete_jev_answers_never_authorize() {
 }
 
 #[tokio::test]
-async fn timeout_and_oversized_input_fail_closed() {
-    let (mut reviewer, mut requests, _home) =
-        fixture(response("low", "high"), Duration::from_millis(200)).await;
-    reviewer.timeout = Duration::from_millis(20);
-    assert_eq!(
-        reviewer.review(&input()).await,
-        ReviewOutcome::Failed(ReviewFailure::Timeout)
-    );
-    assert!(requests.recv().await.is_some());
+async fn timeout_fails_closed_even_before_the_provider_receives_a_request() {
+    for timeout in [Duration::ZERO, Duration::from_millis(20)] {
+        let (mut reviewer, _requests, _home) =
+            fixture(response("low", "high"), Duration::from_millis(200)).await;
+        reviewer.timeout = timeout;
+        assert_eq!(
+            reviewer.review(&input()).await,
+            ReviewOutcome::Failed(ReviewFailure::Timeout)
+        );
+        let (status, failure, assessment): (String, String, Option<String>) =
+            sqlx::query_as("SELECT status,failure,assessment_json FROM shell_reviews")
+                .fetch_one(&reviewer.pool)
+                .await
+                .unwrap();
+        assert_eq!(status, "failed");
+        assert_eq!(failure, "timeout");
+        assert!(assessment.is_none());
+    }
+}
+
+#[tokio::test]
+async fn oversized_input_fails_closed_without_reaching_the_provider() {
+    let (reviewer, mut requests, _home) = fixture(response("low", "high"), Duration::ZERO).await;
     let long = "a".repeat(20_000);
     assert_eq!(
         reviewer

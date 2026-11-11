@@ -240,7 +240,7 @@ impl Tool for ShellExecTool {
             safety
                 .kill_switch
                 .guard(async {
-                    if let Some(result) = self.broker.execute_task_cli(&request).await? {
+                    if let Some(result) = self.broker.execute_cli(&request).await? {
                         return Ok(result);
                     }
                     guard_sensitive_file(command, permission_policy)?;

@@ -53,8 +53,10 @@ pub(crate) struct DispatchContext<'a> {
 pub(crate) struct DispatchOutcome {
     /// One `Role::Tool` message per call: refusals first, then executed calls in call order.
     pub messages: Vec<Message>,
-    /// The last successful `message` (present_message) payload.
+    /// The last successful `message` or `send_user` payload in this batch.
     pub presented: Option<RichContent>,
+    /// True when a non-presentation tool ran after the last presentation tool in this batch.
+    pub non_presentation_ran_after: bool,
     pub timing: Vec<ToolTimingRecord>,
 }
 
@@ -126,9 +128,13 @@ pub(crate) async fn dispatch_tool_calls(
                 let _ = crate::approval_checkpoint::flush().await;
                 return (call, unknown, true, 0, Some("unknown".to_owned()), None, None);
             }
-            if crate::approval_checkpoint::current().is_some() {
+            if crate::approval_checkpoint::current()
+                .is_some_and(|frame| frame["react"]["started"].get(&key).is_none())
+            {
                 crate::approval_checkpoint::note_started(&key);
-                let _ = crate::approval_checkpoint::flush().await;
+                if !crate::approval_checkpoint::is_reread(&call.name) {
+                    let _ = crate::approval_checkpoint::flush().await;
+                }
             }
             let invocation = if let Some(observer) = &observer {
                 observer.start(&call).await
@@ -267,7 +273,7 @@ pub(crate) async fn dispatch_tool_calls(
                     let duration_ms = start.elapsed().as_millis() as i64;
                     let (call, mut output, mut is_error, mut failure) = result;
                     let mut presented = None;
-                    if !is_error && call.name == "message" {
+                    if !is_error && matches!(call.name.as_str(), "message" | "send_user") {
                         match PresentMessageResult::decode(&output) {
                             Ok(Some(envelope)) => {
                                 output = envelope.output;
@@ -370,6 +376,7 @@ pub(crate) async fn dispatch_tool_calls(
     });
 
     let mut presented_content = None;
+    let mut non_presentation_ran_after = false;
     let mut timing_records: Vec<ToolTimingRecord> = Vec::new();
 
     // Append refused tool results first.
@@ -430,10 +437,13 @@ pub(crate) async fn dispatch_tool_calls(
         crate::tracing::scope::within(trace, run_in_call_order(futures, concurrency_safe)).await
     {
         let kind = kind.filter(|_| is_error);
-        if !is_error && call.name == "message" {
+        if !is_error && matches!(call.name.as_str(), "message" | "send_user") {
             if let Some(rich_content) = presented {
                 presented_content = Some(rich_content);
+                non_presentation_ran_after = false;
             }
+        } else if presented_content.is_some() {
+            non_presentation_ran_after = true;
         }
         let span_id = crate::tracing::hooks::note_tool_call(
             trace,
@@ -474,6 +484,7 @@ pub(crate) async fn dispatch_tool_calls(
     DispatchOutcome {
         messages,
         presented: presented_content,
+        non_presentation_ran_after,
         timing: timing_records,
     }
 }

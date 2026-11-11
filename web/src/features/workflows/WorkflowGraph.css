@@ -75,11 +75,7 @@
 
 .workflow-edge-label text {
   fill: var(--muted-foreground);
-  font:
-    var(--type-micro) ui-monospace,
-    "SF Mono",
-    Menlo,
-    monospace;
+  font: var(--type-micro) var(--font-code);
 }
 
 .workflow-node {
@@ -277,11 +273,7 @@
   border-radius: var(--corner-sm);
   background: var(--muted);
   color: var(--muted-foreground);
-  font:
-    italic 600 var(--type-micro)/1 ui-monospace,
-    "SF Mono",
-    Menlo,
-    monospace;
+  font: italic 600 var(--type-micro)/1 var(--font-code);
 }
 
 .workflow-kind-mark.script {

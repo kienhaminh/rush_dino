@@ -25,8 +25,8 @@ pub(crate) struct Launch {
     pub scratch_prefix: &'static str,
     pub features: &'static Features,
     pub unavailable: fn() -> AppError,
-    /// When set (test harness only), create the scratch under this parent so
-    /// callers can wait on a known directory instead of scanning the process temp root.
+    /// Lets a fixture observe only its own worker's scratch tree.
+    #[cfg(feature = "test-support")]
     pub scratch_in: Option<PathBuf>,
 }
 
@@ -54,11 +54,14 @@ pub(crate) async fn launch(binary: &Path, launch: &Launch) -> Result<AppServer> 
     let binary_dir = binary.parent().ok_or_else(unavailable)?.to_path_buf();
     let mut scratch_builder = tempfile::Builder::new();
     scratch_builder.prefix(launch.scratch_prefix);
+    #[cfg(feature = "test-support")]
     let scratch_guard = match &launch.scratch_in {
         Some(parent) => scratch_builder.tempdir_in(parent),
         None => scratch_builder.tempdir(),
     }
     .map_err(|_| unavailable())?;
+    #[cfg(not(feature = "test-support"))]
+    let scratch_guard = scratch_builder.tempdir().map_err(|_| unavailable())?;
     let scratch = scratch_guard
         .path()
         .canonicalize()

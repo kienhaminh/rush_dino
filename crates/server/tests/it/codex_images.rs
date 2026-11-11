@@ -221,7 +221,6 @@ async fn assert_codex_failure_mode(mode: &'static str) {
 
 #[tokio::test]
 async fn codex_failures_never_return_text_as_an_image_or_switch_to_gemini() {
-    // Sequential: concurrent Seatbelt workers were slower than the 10s baseline.
     for mode in [
         "no_image",
         "quota",
@@ -271,12 +270,14 @@ async fn cancelled_image_call_stops_its_worker_and_removes_temporary_runtime() {
     let (dir, state) = fixture("hang", false).await;
     let scratches = dir.path().join("codex-scratches");
     std::fs::create_dir(&scratches).unwrap();
-    // Harness-only: pin scratch under our TempDir so the ready gate does not scan /tmp.
-    rushdino_server::set_codex_image_scratch_in_for_tests(Some(scratches.clone()));
+    let scratch_parent = scratches.clone();
     let call = tokio::spawn(async move {
-        generate(
-            &state,
-            json!({"provider": "codex", "prompt": "dinosaur", "name": "cancelled"}),
+        rushdino_server::with_codex_image_scratch_in_for_tests(
+            scratch_parent,
+            generate(
+                &state,
+                json!({"provider": "codex", "prompt": "dinosaur", "name": "cancelled"}),
+            ),
         )
         .await
     });
@@ -302,12 +303,12 @@ async fn cancelled_image_call_stops_its_worker_and_removes_temporary_runtime() {
         }
     })
     .await;
-    rushdino_server::set_codex_image_scratch_in_for_tests(None);
-    let (pid, codex_home) = wait.expect("worker reached generation");
     call.abort();
-    let _ = call.await;
+    assert!(call.await.unwrap_err().is_cancelled());
+    let (pid, codex_home) = wait.expect("worker reached generation");
+    let scratch = codex_home.parent().unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while unsafe { libc::kill(pid, 0) } == 0 || codex_home.exists() {
+        while unsafe { libc::kill(pid, 0) } == 0 || scratch.exists() {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
     })

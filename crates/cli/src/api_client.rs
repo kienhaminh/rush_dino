@@ -36,13 +36,22 @@ impl ApiClient {
     }
 
     pub fn try_new() -> Result<Self> {
-        let config = AppConfig::load()?;
         // Inside an agent's shell the server-issued token is the credential: the CLI acts as that
         // agent and never as the operator, so it neither needs nor reads the operator's secret.
         let caller_token = std::env::var(rushdino_agent::caller_tokens::CALLER_TOKEN_ENV)
             .ok()
             .map(|token| token.trim().to_owned())
             .filter(|token| !token.is_empty());
+        let config = match AppConfig::load() {
+            Ok(config) => config,
+            // The fence closes config.toml. A caller token still reaches the server that issued
+            // it; without the token the closed credentials are what the operator path can report
+            // (ADR 0061).
+            Err(error) if config_file_unreadable(&error) => {
+                return connect_with_closed_config(caller_token, error);
+            }
+            Err(error) => return Err(error),
+        };
         if caller_token.is_some() {
             return Ok(Self {
                 caller_token,
@@ -243,3 +252,62 @@ impl ApiClient {
         }
     }
 }
+
+/// Host and port issued with a caller token. Both are required: a default port would
+/// reach a different server than the one that handed out the token.
+fn issued_endpoint(host: Option<&str>, port: Option<&str>) -> Result<(String, u16)> {
+    let host = host.map(str::trim).filter(|value| !value.is_empty());
+    let port = port.map(str::trim).filter(|value| !value.is_empty());
+    let (Some(host), Some(port)) = (host, port) else {
+        return Err(AppError::Validation(
+            "caller token has no issued server endpoint (RUSHDINO_HOST and RUSHDINO_PORT)".into(),
+        ));
+    };
+    let port = port
+        .parse::<u16>()
+        .map_err(|_| AppError::Validation(format!("RUSHDINO_PORT is not a port: {port}")))?;
+    Ok((host.to_owned(), port))
+}
+
+fn config_file_unreadable(error: &AppError) -> bool {
+    let AppError::Config(inner) = error else {
+        return false;
+    };
+    permission_denied(&inner.to_string())
+}
+
+fn permission_denied(text: &str) -> bool {
+    text.contains("Permission denied") || text.contains("os error 13")
+}
+
+fn connect_with_closed_config(caller_token: Option<String>, error: AppError) -> Result<ApiClient> {
+    if let Some(token) = caller_token {
+        let host = std::env::var("RUSHDINO_HOST").ok();
+        let port = std::env::var("RUSHDINO_PORT").ok();
+        let (host, port) = issued_endpoint(host.as_deref(), port.as_deref())?;
+        let config = AppConfig {
+            host,
+            port,
+            ..AppConfig::default()
+        };
+        return Ok(ApiClient {
+            caller_token: Some(token),
+            ..ApiClient::unsigned(&config)?
+        });
+    }
+    let credentials = rushdino_common::init::default_home_dir().join("credentials.toml");
+    match std::fs::File::open(credentials) {
+        Err(io) if io.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err(AppError::Validation(format!(
+                "cannot read the operator's credentials to sign this request ({io}); inside \
+                 an agent's shell, rushdino authenticates with the caller token in {}",
+                rushdino_agent::caller_tokens::CALLER_TOKEN_ENV
+            )))
+        }
+        _ => Err(error),
+    }
+}
+
+#[cfg(test)]
+#[path = "api_client_tests.rs"]
+mod tests;

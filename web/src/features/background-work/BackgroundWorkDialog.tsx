@@ -122,7 +122,7 @@ export function BackgroundWorkDialog({ onClose }: { onClose: () => void }) {
               <div className="flex min-w-0 items-start gap-3">
                 <Activity
                   aria-hidden="true"
-                  className="mt-0.5 size-[20px] shrink-0 text-primary"
+                  className="mt-0.5 size-[20px] shrink-0 text-signal"
                 />
                 <div className="min-w-0">
                   <DialogTitle>
@@ -205,7 +205,7 @@ export function BackgroundWorkDialog({ onClose }: { onClose: () => void }) {
                   className="flex min-h-64 flex-col items-center justify-center gap-2 text-sm text-muted-foreground"
                   role="status"
                 >
-                  <span className="text-primary">
+                  <span className="text-signal">
                     <Spinner aria-hidden="true" className="size-5" />
                   </span>
                   Loading background work…

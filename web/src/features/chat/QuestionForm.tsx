@@ -78,39 +78,41 @@ export function QuestionCard({
               </CardDescription>
             )}
           </CardHeader>
-          <CardContent className="min-w-0 space-y-3">
-            <div className="min-w-0 text-sm">
-              <p className="font-medium">Working directory</p>
-              <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                {approval.cwd}
-              </p>
-            </div>
-            <div className="min-w-0 text-sm">
-              <p className="font-medium">Command</p>
-              <pre className="min-w-0 whitespace-pre-wrap rounded-md bg-muted p-3 text-xs [overflow-wrap:anywhere]">
-                {approval.command}
-              </pre>
-            </div>
-            {!!error && (
-              <p role="alert" className="text-sm text-destructive">
-                {messageOf(error)}
-              </p>
-            )}
-            {actionUnavailable && (
-              <p role="alert" className="text-sm text-destructive">
-                Action details are unavailable. Deny this request.
-              </p>
-            )}
-            <div className="flex gap-2">
-              <Button
-                disabled={pending || actionUnavailable}
-                onClick={() => onSubmit({ decision: "allow" })}
-              >
-                Allow
-              </Button>
-              <Button variant="outline" disabled={pending} onClick={onCancel}>
-                Deny
-              </Button>
+          <CardContent className="min-w-0">
+            <div className="flex min-w-0 flex-col gap-3">
+              <div className="min-w-0 text-sm">
+                <p className="font-medium">Working directory</p>
+                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  {approval.cwd}
+                </p>
+              </div>
+              <div className="min-w-0 text-sm">
+                <p className="font-medium">Command</p>
+                <pre className="min-w-0 whitespace-pre-wrap rounded-md bg-muted p-3 text-xs [overflow-wrap:anywhere]">
+                  {approval.command}
+                </pre>
+              </div>
+              {!!error && (
+                <p role="alert" className="text-sm text-destructive">
+                  {messageOf(error)}
+                </p>
+              )}
+              {actionUnavailable && (
+                <p role="alert" className="text-sm text-destructive">
+                  Action details are unavailable. Deny this request.
+                </p>
+              )}
+              <div className="flex gap-2">
+                <Button
+                  disabled={pending || actionUnavailable}
+                  onClick={() => onSubmit({ decision: "allow" })}
+                >
+                  Allow
+                </Button>
+                <Button variant="outline" disabled={pending} onClick={onCancel}>
+                  Deny
+                </Button>
+              </div>
             </div>
           </CardContent>
         </Card>

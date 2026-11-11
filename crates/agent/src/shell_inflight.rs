@@ -18,12 +18,14 @@ pub async fn note_running(
     cwd: &str,
 ) -> Result<()> {
     if let Some(mut frame) = crate::approval_checkpoint::current() {
-        frame["active_shell"] = serde_json::json!({"id": id});
-        crate::approval_checkpoint::update(frame);
-        crate::approval_checkpoint::flush().await?;
+        if frame["active_shell"]["id"].as_str() != Some(id) {
+            frame["active_shell"] = serde_json::json!({"id": id});
+            crate::approval_checkpoint::update(frame);
+            crate::approval_checkpoint::flush().await?;
+        }
     }
     sqlx::query(
-        "INSERT INTO shell_inflight (id, run_id, conversation_id, command, cwd, state, created_at) VALUES (?, ?, ?, ?, ?, 'running', ?)",
+        "INSERT INTO shell_inflight (id, run_id, conversation_id, command, cwd, state, created_at) VALUES (?, ?, ?, ?, ?, 'running', ?) ON CONFLICT(id) DO NOTHING",
     )
     .bind(id)
     .bind(run_id)
@@ -82,7 +84,7 @@ pub async fn surface_unknown(pool: Arc<SqlitePool>) -> Result<()> {
         }
         if let Some(run_id) = row.get::<Option<String>, _>("run_id") {
             sqlx::query(
-                "UPDATE runtime_runs SET error=?, reason=? WHERE id=? AND state IN ('running','failed')",
+                "UPDATE runtime_runs SET error=?, reason=? WHERE id=? AND state IN ('running','failed') AND COALESCE(error,'') NOT LIKE '%outcome is unknown%'",
             )
             .bind(&body)
             .bind(&body)
@@ -102,7 +104,9 @@ pub async fn surface_unknown(pool: Arc<SqlitePool>) -> Result<()> {
 }
 
 pub fn new_id() -> String {
-    Uuid::new_v4().to_string()
+    crate::approval_checkpoint::current()
+        .and_then(|frame| frame["active_shell"]["id"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| Uuid::new_v4().to_string())
 }
 
 #[cfg(test)]

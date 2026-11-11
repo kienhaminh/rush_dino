@@ -59,6 +59,7 @@ pub use state::AppState;
 
 /// Runs one dream-scheduler pass. Test harness only: production startup never
 /// calls this; it waits on the fixed 60s overnight tick inside `ServerServices::start`.
+#[cfg(feature = "test-support")]
 pub async fn run_due_dreams_for_tests(
     state: &AppState,
     booted: chrono::DateTime<chrono::Utc>,
@@ -66,14 +67,8 @@ pub async fn run_due_dreams_for_tests(
     dream_schedule::run_due_dreams(state, booted).await
 }
 
-/// Test harness only: pin Codex image worker scratches under `parent` so waits
-/// do not scan the process temp directory. Production never calls this.
-pub fn set_codex_image_scratch_in_for_tests(parent: Option<std::path::PathBuf>) {
-    #[cfg(target_os = "macos")]
-    codex_images::set_scratch_in_for_tests(parent);
-    #[cfg(not(target_os = "macos"))]
-    let _ = parent;
-}
+#[cfg(all(target_os = "macos", feature = "test-support"))]
+pub use codex_images::with_scratch_in_for_tests as with_codex_image_scratch_in_for_tests;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
@@ -102,6 +97,7 @@ pub async fn build_app_with_state(
         credentials_path,
         pool,
         endpoint,
+        std::convert::identity,
     )
     .await
 }
@@ -113,6 +109,7 @@ async fn build_app_with_endpoint(
     credentials_path: std::path::PathBuf,
     pool: Arc<SqlitePool>,
     endpoint: (String, u16),
+    prepare_state: fn(AppState) -> AppState,
 ) -> Result<(Router, AppState)> {
     rushdino_agent::approval_review::interrupt_pending(&pool).await?;
     rushdino_common::starter_team::ensure_shared_pm(&config.data_dir)?;
@@ -127,7 +124,7 @@ async fn build_app_with_endpoint(
         orchestration,
         endpoint,
     )?;
-    let state = services.start().await?;
+    let state = prepare_state(services.start().await?);
     let app = api_routes::router()
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),
@@ -161,6 +158,19 @@ pub async fn build_app(
 /// Runs the server on the default home. `api_secret` is the operator secret a launching app hands
 /// over (the macOS app's per-launch secret); without it the credentials file's secret is used.
 pub async fn run_server(api_secret: Option<String>) -> Result<()> {
+    run_server_with_state(api_secret, std::convert::identity).await
+}
+
+/// Entry point for the integration-test executable, absent from normal builds.
+#[cfg(feature = "test-support")]
+pub async fn run_server_for_tests(api_secret: Option<String>) -> Result<()> {
+    run_server_with_state(api_secret, AppState::with_relaxed_limits_for_tests).await
+}
+
+async fn run_server_with_state(
+    api_secret: Option<String>,
+    prepare_state: fn(AppState) -> AppState,
+) -> Result<()> {
     init::ensure_rushdino_dir()?;
 
     let home = init::default_home_dir();
@@ -186,6 +196,7 @@ pub async fn run_server(api_secret: Option<String>) -> Result<()> {
         credentials_path,
         pool,
         endpoint,
+        prepare_state,
     )
     .await?;
 

@@ -75,6 +75,7 @@ async fn delegation_fixture() -> (
         home_dir: dir.clone(),
         safety: crate::safety::test_safety().await,
         epochs,
+        background_processes: crate::background_processes::BackgroundProcesses::new(dir.join("bg")),
         session_hook: None,
     };
     (temp, tool, registry, session_ctx)

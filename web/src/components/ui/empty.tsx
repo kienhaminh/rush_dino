@@ -2,7 +2,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 
 const emptyVariants = cva(
-  "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-lg border-dashed p-6 text-center text-balance",
+  "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed px-6 py-8 text-center text-base text-balance",
   {
     variants: {
       variant: {
@@ -51,7 +51,7 @@ function EmptyHeader({
       data-slot="empty-header"
       data-size={size}
       className={cn(
-        "flex max-w-sm flex-col items-center gap-2",
+        "flex max-w-sm flex-col items-center gap-1.5",
         size === "lg" && "max-w-[440px]",
         className,
       )}
@@ -61,12 +61,12 @@ function EmptyHeader({
 }
 
 const emptyMediaVariants = cva(
-  "mb-2 flex shrink-0 items-center justify-center [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "mb-2.5 flex shrink-0 items-center justify-center [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         default: "bg-transparent",
-        icon: "flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground [&_svg:not([class*='size-'])]:size-[16px]",
+        icon: "flex size-12 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground [&_svg:not([class*='size-'])]:size-5",
       },
     },
     defaultVariants: {
@@ -102,7 +102,7 @@ function EmptyTitle({
       data-slot="empty-title"
       data-size={size}
       className={cn(
-        "font-heading text-sm font-medium tracking-tight",
+        "text-lg font-medium text-foreground",
         size === "lg" && "text-2xl leading-tight font-semibold",
         className,
       )}
@@ -123,7 +123,7 @@ function EmptyDescription({
       data-slot="empty-description"
       data-variant={variant}
       className={cn(
-        "text-sm/relaxed text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
+        "text-base text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
         variant === "lead" && "text-base leading-6 text-foreground",
         className,
       )}

@@ -5,7 +5,7 @@ function MessageGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="message-group"
-      className={cn("flex min-w-0 flex-col gap-2", className)}
+      className={cn("flex min-w-0 flex-col gap-3", className)}
       {...props}
     />
   );
@@ -34,7 +34,7 @@ function MessageAvatar({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="message-avatar"
       className={cn(
-        "flex w-fit min-w-8 shrink-0 items-center justify-center self-end overflow-hidden rounded-full bg-muted group-has-data-[slot=message-footer]/message:-translate-y-8",
+        "-mt-px flex w-fit min-w-8 shrink-0 items-center justify-center self-start overflow-hidden rounded-full bg-muted",
         className,
       )}
       {...props}
@@ -60,7 +60,7 @@ function MessageHeader({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="message-header"
       className={cn(
-        "flex max-w-full min-w-0 items-center px-3 text-xs font-medium text-muted-foreground group-has-data-[variant=ghost]/message:px-0",
+        "flex min-h-[18px] max-w-full min-w-0 items-baseline gap-2 text-sm font-medium text-foreground",
         className,
       )}
       {...props}
@@ -73,7 +73,7 @@ function MessageFooter({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="message-footer"
       className={cn(
-        "flex max-w-full min-h-6 min-w-0 items-center gap-1 px-0 text-xs leading-5 font-normal text-muted-foreground opacity-0 transition-opacity duration-150 data-[pinned]:opacity-100 group-hover/message:opacity-100 group-focus-within/message:opacity-100 max-md:opacity-100 group-data-[align=start]/message:-ml-1 group-data-[align=end]/message:justify-end",
+        "flex max-w-full min-h-6 min-w-0 items-center gap-1 px-0 text-xs font-normal text-subtle-foreground opacity-0 transition-opacity duration-150 data-[pinned]:opacity-100 group-hover/message:opacity-100 group-focus-within/message:opacity-100 max-md:opacity-100 group-data-[align=start]/message:-ml-1 group-data-[align=end]/message:-mr-1 group-data-[align=end]/message:justify-end",
         className,
       )}
       {...props}

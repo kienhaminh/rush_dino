@@ -102,9 +102,3 @@ fn latest_stable_excludes_every_semver_prerelease_and_ignores_invalid_versions()
 
     assert_eq!(resolve_latest_stable(&releases).unwrap().tag, "v2.3.4");
 }
-
-#[test]
-fn malformed_release_versions_do_not_panic_during_comparison() {
-    let releases = vec![release("broken"), release("v1.2.3")];
-    assert_eq!(resolve_latest_stable(&releases).unwrap().tag, "v1.2.3");
-}

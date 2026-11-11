@@ -640,9 +640,11 @@ async fn failing_cron_jobs_and_agents_are_auto_paused_and_resume_resets_them() {
             .with_state(mock.clone()),
     )
     .await;
-    let (config, credentials) =
+    let (mut config, credentials) =
         mock_config(home.path(), Provider::OpenAI, format!("{provider}/v1"));
-    assert_eq!(config.limits.consecutive_failures_before_pause, 3);
+    assert_eq!(config.limits.consecutive_failures_before_pause, 6);
+    // Default is 6; keep this IT's failure loops at 3 so pause mechanics stay covered cheaply.
+    config.limits.consecutive_failures_before_pause = 3;
     let app = support::build_test_app(home.path(), config, credentials).await;
     let api = Api::new(serve(app).await, SECRET);
 

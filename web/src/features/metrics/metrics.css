@@ -228,7 +228,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: var(--font-code);
 }
 .metrics-rank b {
   font-size: var(--type-secondary);
@@ -293,11 +293,7 @@
 }
 .metrics-prompt-cache > .metrics-muted,
 .metrics-cache-latest {
-  font:
-    var(--type-micro)/1.1666667 ui-monospace,
-    "SF Mono",
-    Menlo,
-    monospace;
+  font: var(--type-micro)/1.1666667 var(--font-code);
   color: var(--secondary-foreground);
 }
 .metrics-prompt-cache .metrics-legend {
@@ -432,10 +428,7 @@
 }
 .metrics-table thead th {
   border: 0;
-  font:
-    var(--type-micro)/1.3333333 -apple-system,
-    BlinkMacSystemFont,
-    sans-serif;
+  font: var(--type-micro)/1.3333333 var(--font-ui);
   color: var(--muted-foreground);
   height: 28px;
   padding: 0;
@@ -502,7 +495,7 @@
   line-height: 15px;
 }
 .metrics-epoch-id {
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: var(--font-code);
 }
 .metrics-epoch-meta {
   font-size: var(--type-secondary);
@@ -533,11 +526,7 @@
 }
 .metrics-epoch-layer-removed,
 .metrics-epoch-layer-added {
-  font:
-    var(--type-secondary)/1.33 ui-monospace,
-    "SF Mono",
-    Menlo,
-    monospace;
+  font: var(--type-secondary)/1.33 var(--font-code);
 }
 .metrics-epoch-layer-removed {
   color: var(--destructive);

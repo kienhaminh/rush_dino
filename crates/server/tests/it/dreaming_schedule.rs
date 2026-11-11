@@ -13,23 +13,17 @@
 //! 60-second overnight tick. Writes `$CARGO_TARGET_TMPDIR/dreaming_schedule.json`.
 use std::{path::Path, time::Duration};
 
-use axum::{
-    extract::State,
-    http::StatusCode,
-    response::{IntoResponse, Response},
-    routing::post,
-    Json, Router,
-};
+use axum::{routing::post, Router};
 use chrono::{DateTime, Timelike, Utc};
 use reqwest::Method;
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::support::{
-    dreaming::{noul, Jev},
+    dreaming::{jev as jev_handler, noul, Jev},
     server::wait_until,
     signed::{OwnedServer, Signed},
     tool_llm::{serve_llm, Llm},
@@ -50,39 +44,6 @@ struct ScheduleEnv {
     _app: OwnedServer,
     _llm: OwnedServer,
     _jev: OwnedServer,
-}
-
-async fn jev_handler(State(jev): State<Jev>, Json(request): Json<Value>) -> Response {
-    // Reuse DreamEnv's Jev wiring by delegating to the same shape as support::dreaming.
-    jev.requests.lock().unwrap().push(request.clone());
-    if jev.down.load(std::sync::atomic::Ordering::SeqCst) {
-        return (StatusCode::SERVICE_UNAVAILABLE, "down").into_response();
-    }
-    let answer = jev.answer.lock().unwrap().clone();
-    let mut answers = Map::new();
-    for (name, spec) in request["questions"].as_object().into_iter().flatten() {
-        let scripted = answer
-            .as_ref()
-            .and_then(|answer| answer(name, spec, &request["state"]));
-        let value = scripted.unwrap_or_else(|| {
-            if spec["type"] == "choice" {
-                let criteria = spec["criteria"].as_object();
-                let choice = match criteria {
-                    Some(criteria) if !criteria.contains_key("none") => {
-                        criteria.keys().next().cloned().unwrap_or_default()
-                    }
-                    _ => "none".to_owned(),
-                };
-                json!({"type": "choice", "choice": choice})
-            } else {
-                json!({"type": "noul", "noul": 0.05})
-            }
-        });
-        answers.insert(name.clone(), value);
-    }
-    Json(json!({"model": "jev-latest", "answers": answers,
-        "usage": {"input_tokens": 10, "output_tokens": 1}}))
-    .into_response()
 }
 
 impl ScheduleEnv {
@@ -131,13 +92,17 @@ impl ScheduleEnv {
                 ..Default::default()
             },
         );
-        // Existing production hook for Jev's base URL (not a test-only rate-limit switch).
         let jev_endpoint = format!("{}/jev", jev_server.base);
-        std::env::set_var("TYPESAFE_ENDPOINT", &jev_endpoint);
         let booted = Utc::now();
         let (app, state) =
             crate::support::build_configured_test_app(home, config, credentials).await;
-        std::env::remove_var("TYPESAFE_ENDPOINT");
+        state
+            .set_jev_for_tests(
+                rushdino_common::jev::JevClient::with_endpoint(JEV_KEY, jev_endpoint)
+                    .expect("fixture Jev"),
+            )
+            .await
+            .expect("inject Jev");
         let app_server = OwnedServer::start(app).await;
         Self {
             api: Signed::new(app_server.base.clone(), SECRET),
@@ -163,8 +128,6 @@ impl ScheduleEnv {
             .unwrap()
             .insert(message.to_owned(), reply.to_owned());
         let _ = self.api.turn("desktop", message).await;
-        // The server limits WebSocket connects per second.
-        tokio::time::sleep(Duration::from_millis(1100)).await;
     }
 
     async fn say_to(&self, project: &str, message: &str, reply: &str) {
@@ -228,8 +191,16 @@ fn at(run: &Value, field: &str) -> DateTime<chrono::FixedOffset> {
 
 #[tokio::test]
 async fn scheduled_dreams_run_one_at_a_time_projects_first() {
-    let home = tempfile::tempdir().expect("temp home");
-    let env = ScheduleEnv::start(home.path()).await;
+    let first = tempfile::tempdir().expect("first home");
+    let second = tempfile::tempdir().expect("second home");
+    tokio::join!(
+        check_schedule(first.path(), "dreaming_schedule.json"),
+        check_schedule(second.path(), "dreaming_schedule_parallel.json"),
+    );
+}
+
+async fn check_schedule(home: &Path, artifact: &str) {
+    let env = ScheduleEnv::start(home).await;
     env.jev.answer_with(|name, _, _| {
         (name == "feedback").then(|| {
             std::thread::sleep(JUDGING);
@@ -239,11 +210,13 @@ async fn scheduled_dreams_run_one_at_a_time_projects_first() {
     let alpha = env.create_project("alpha").await;
     let beta = env.create_project("beta").await;
     for message in ["Hello", "Actually, keep it short."] {
-        env.say(message, "Sure.").await;
-        env.say_to(&alpha, message, "Sure.").await;
-        env.say_to(&beta, message, "Sure.").await;
+        let message = format!("{artifact}: {message}");
+        env.say(&message, "Sure.").await;
+        env.say_to(&alpha, &message, "Sure.").await;
+        env.say_to(&beta, &message, "Sure.").await;
     }
 
+    env.jev.requests.lock().unwrap().clear();
     let (status, config) = env
         .api
         .call(
@@ -282,5 +255,19 @@ async fn scheduled_dreams_run_one_at_a_time_projects_first() {
             pair[0]["scope"]
         );
     }
-    crate::support::server::write_artifact("dreaming_schedule.json", &json!({"dreams": order}));
+    let requests = env.jev.requests.lock().unwrap().clone();
+    assert!(
+        !requests.is_empty(),
+        "each runtime must use its own evaluator"
+    );
+    for request in &requests {
+        assert!(
+            request["state"].to_string().contains(artifact),
+            "post-refresh evaluator request belongs to another fixture: {request}"
+        );
+    }
+    crate::support::server::write_artifact(
+        artifact,
+        &json!({"dreams": order, "evaluatorRequests": requests.len()}),
+    );
 }

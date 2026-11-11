@@ -26,6 +26,8 @@ pub struct RuntimeConfigPaths {
 pub struct RuntimeState {
     pub(crate) refresh_lock: tokio::sync::Mutex<()>,
     pub(crate) config_write_lock: tokio::sync::Mutex<()>,
+    #[cfg(feature = "test-support")]
+    pub(crate) test_jev: ArcSwapOption<rushdino_common::jev::JevClient>,
     // Held by every background owner, so dispatch ownership outlives the HTTP router.
     orchestration: Arc<crate::orchestration::OrchestrationService>,
     engine: Arc<ArcSwapOption<AgentEngine>>,
@@ -79,6 +81,8 @@ impl RuntimeState {
             background_processes,
             refresh_lock: tokio::sync::Mutex::new(()),
             config_write_lock: tokio::sync::Mutex::new(()),
+            #[cfg(feature = "test-support")]
+            test_jev: ArcSwapOption::new(None),
             orchestration,
             engine: Arc::new(ArcSwapOption::new(None)),
             config,

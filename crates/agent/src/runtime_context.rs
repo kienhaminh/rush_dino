@@ -12,8 +12,7 @@ pub(crate) fn system_time_zone() -> Option<(String, Tz)> {
         .or_else(|| iana_time_zone::get_timezone().ok().and_then(named))
 }
 
-pub(crate) fn add_current_time(request: &mut ChatRequest) {
-    let now = Utc::now();
+pub(crate) fn current_time_message_at(now: chrono::DateTime<Utc>) -> Message {
     let (name, local) = match system_time_zone() {
         Some((name, zone)) => (name, now.with_timezone(&zone).fixed_offset()),
         None => {
@@ -34,10 +33,31 @@ pub(crate) fn add_current_time(request: &mut ChatRequest) {
     );
     let mut message = Message::new(uuid::Uuid::new_v4().to_string(), Role::User, content);
     message.is_ephemeral = Some(true);
+    message
+}
+
+/// Builds the turn's clock message from the latest non-ephemeral user message's `created_at`
+/// (the timestamp when the user sent the prompt), falling back to `Utc::now()`.
+pub(crate) fn current_time_message_for(messages: &[Message]) -> Message {
+    let now = messages
+        .iter()
+        .rev()
+        .find(|message| message.role == Role::User && message.is_ephemeral != Some(true))
+        .map(|message| message.created_at)
+        .unwrap_or_else(Utc::now);
+    current_time_message_at(now)
+}
+
+pub(crate) fn insert_time_message(request: &mut ChatRequest, message: Message) {
     let index = request
         .messages
         .iter()
         .rposition(|message| message.role == Role::User && message.is_ephemeral != Some(true))
         .unwrap_or(request.messages.len());
     request.messages.insert(index, message);
+}
+
+pub(crate) fn add_current_time(request: &mut ChatRequest) {
+    let message = current_time_message_for(&request.messages);
+    insert_time_message(request, message);
 }

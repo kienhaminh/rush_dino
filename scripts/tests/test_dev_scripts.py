@@ -7,6 +7,7 @@ against a disposable database built from the real migrations.
 
 import fcntl
 import hashlib
+import json
 import os
 import shutil
 import sqlite3
@@ -118,6 +119,50 @@ class DevBuild(DevBuildCase):
         result, log = self.run_build(RUSTC_WRAPPER="my-wrapper", UNAME="Linux")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(log, ["build wrapper=my-wrapper"])
+
+
+class MeasureFilter(DevBuildCase):
+    def test_preserves_status_and_summary_including_compile_failure(self):
+        for code, output, passed in (
+            (0, "test result: ok. 3 passed; 0 failed; 2 ignored", 3),
+            (17, "test result: FAILED. 3 passed; 1 failed; 2 ignored", 3),
+            (101, "error: could not compile test", 0),
+        ):
+            with self.subTest(code=code):
+                self.stub("cargo", f'echo "{output}"\nexit {code}\n')
+                out = self.dir / f"filter-{code}"
+                result = subprocess.run(
+                    ["/bin/bash", str(ROOT / "scripts/measure-filter.sh"), "probe", "test"],
+                    env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "OUT_DIR": str(out)},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, code, result.stderr)
+                summary = json.loads((out / "probe.json").read_text())
+                self.assertEqual(summary["rc"], code)
+                self.assertEqual(summary["pass"], passed)
+                self.assertEqual((out / "probe.log").read_text().strip(), output)
+
+
+class MeasureWorkspaceWall(DevBuildCase):
+    def test_preserves_cargo_status_and_writes_the_summary_on_success_and_failure(self):
+        for code in (0, 17):
+            with self.subTest(code=code):
+                self.stub("cargo", f'echo "test result: ok. 3 passed; 0 failed; 2 ignored"\nexit {code}\n')
+                out = self.dir / f"result-{code}"
+                result = subprocess.run(
+                    ["/bin/bash", str(ROOT / "scripts/measure-workspace-wall.sh"), "probe", str(out)],
+                    env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}"},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, code, result.stderr)
+                summary = json.loads((out / "probe-wall.json").read_text())
+                self.assertEqual(summary["rc"], code)
+                self.assertEqual(summary["pass"], 3)
+                self.assertEqual(summary["ignored"], 2)
+                self.assertIn("DONE_WALL_probe", result.stdout)
+                self.assertIn("3 passed", (out / "probe-wall.log").read_text())
 
 
 USED = "a" * 16

@@ -9,18 +9,28 @@ use rushdino_common::{
     AppError, Result,
 };
 
-/// Test harness only: pin the next Codex image scratch under `parent` (or clear with None).
-/// Production image generation never calls this; `Launch.scratch_in` stays `None`.
-pub fn set_scratch_in_for_tests(parent: Option<std::path::PathBuf>) {
-    *SCRATCH_IN_FOR_TESTS.lock().unwrap() = parent;
+/// Pins image scratches only while polling `future`; spawned tasks do not inherit it.
+#[cfg(all(target_os = "macos", feature = "test-support"))]
+pub async fn with_scratch_in_for_tests<F: std::future::Future>(
+    parent: std::path::PathBuf,
+    future: F,
+) -> F::Output {
+    SCRATCH_IN_FOR_TESTS.scope(parent, future).await
 }
 
-static SCRATCH_IN_FOR_TESTS: std::sync::Mutex<Option<std::path::PathBuf>> =
-    std::sync::Mutex::new(None);
+#[cfg(all(target_os = "macos", feature = "test-support"))]
+tokio::task_local! {
+    static SCRATCH_IN_FOR_TESTS: std::path::PathBuf;
+}
 
+#[cfg(all(target_os = "macos", feature = "test-support"))]
 fn scratch_in_for_tests() -> Option<std::path::PathBuf> {
-    SCRATCH_IN_FOR_TESTS.lock().unwrap().clone()
+    SCRATCH_IN_FOR_TESTS.try_with(Clone::clone).ok()
 }
+
+#[cfg(all(test, target_os = "macos", feature = "test-support"))]
+#[path = "mod_tests.rs"]
+mod tests;
 
 #[cfg(target_os = "macos")]
 pub(crate) async fn generate(
@@ -68,6 +78,7 @@ pub(crate) async fn generate(
             scratch_prefix: "rushdino-codex-image-",
             features: FEATURES,
             unavailable,
+            #[cfg(feature = "test-support")]
             scratch_in: scratch_in_for_tests(),
         },
     )

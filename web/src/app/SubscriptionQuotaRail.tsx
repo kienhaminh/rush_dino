@@ -88,7 +88,7 @@ function SplitQuotaRing({
                 d={path}
                 pathLength="100"
                 stroke={
-                  values[index]! < 15 ? "var(--destructive)" : "var(--primary)"
+                  values[index]! < 15 ? "var(--destructive)" : "var(--signal)"
                 }
                 strokeWidth="2.5"
                 strokeLinecap="round"

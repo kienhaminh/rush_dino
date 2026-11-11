@@ -12,7 +12,7 @@
   --td-done: var(--success-fill);
   --td-bad: var(--destructive);
   --td-ease: cubic-bezier(0.32, 0.72, 0.24, 1);
-  --td-mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --td-mono: var(--font-code);
 
   display: flex;
   min-width: 0;

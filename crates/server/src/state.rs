@@ -229,7 +229,7 @@ pub struct AppState {
     pub input_gate: Arc<InputRequestGate>,
     /// The operator's HMAC secret; operator authentication is always on (ADR 0063).
     pub hmac_auth: Arc<HmacAuthState>,
-    /// Launch tokens and session cookies of the web listener.
+    /// Launch tokens and signed browser sessions of the web listener.
     pub browser_sessions: Arc<BrowserSessions>,
     pub orchestration: Arc<crate::orchestration::OrchestrationService>,
     pub commands: Arc<crate::commands::CommandService>,
@@ -300,6 +300,25 @@ impl AppState {
             )),
             mcp_manager: cfg.mcp_manager,
         }
+    }
+
+    /// Only the integration-test executable opts in; production startup keeps its quotas.
+    #[cfg(feature = "test-support")]
+    pub fn with_relaxed_limits_for_tests(mut self) -> Self {
+        use rushdino_security::rate_limit::IpRateLimiter;
+        self.rate_limiters = Some(Arc::new(EndpointLimiters {
+            chat: IpRateLimiter::new(100, 200),
+            ws_chat: IpRateLimiter::new(100, 200),
+            conversations: IpRateLimiter::new(200, 200),
+        }));
+        self
+    }
+
+    /// Keeps the fixture evaluator local to this runtime, including engine refreshes.
+    #[cfg(feature = "test-support")]
+    pub async fn set_jev_for_tests(&self, client: rushdino_common::jev::JevClient) -> Result<()> {
+        self.runtime.test_jev.store(Some(Arc::new(client)));
+        crate::refresh_engine_provider(self).await
     }
 
     /// Points the sign-in callback at `port` instead of the provider's registered one.

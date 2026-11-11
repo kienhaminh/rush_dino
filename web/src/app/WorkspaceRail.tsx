@@ -187,7 +187,7 @@ export function WorkspaceRail({
           {item.count ? (
             <span
               aria-hidden="true"
-              className="absolute right-0 top-0 flex min-w-4 h-4 items-center justify-center rounded-full bg-primary px-1 text-xs text-primary-foreground"
+              className="absolute right-0 top-0 flex min-w-4 h-4 items-center justify-center rounded-full bg-signal px-1 text-xs text-signal-foreground"
             >
               {item.count}
             </span>
