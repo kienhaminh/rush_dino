@@ -230,6 +230,9 @@ Why: operators need one place to find Workflows and their execution history with
   runs remain visible. The diagnostic trace still exposes model calls.
   A subtle divider separates inline steps from the answer in both expanded
   and collapsed states.
+- Chat's welcome screen, transcript and composer share the same horizontal
+  centre in the space outside the desktop runtime panel. Closing the panel
+  returns that space to Chat; the mobile overlay reserves no conversation width.
 - Chat motion follows actual state changes: persistent accordion chevrons and
   panel tracks explain expansion, meters interpolate through transforms, and
   changed status labels and send/stop icons settle in place. Transitions last
