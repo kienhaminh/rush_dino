@@ -18,8 +18,8 @@
 //! `$CARGO_TARGET_TMPDIR`.
 use rushdino_agent::seatbelt;
 use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
 };
 use serde_json::json;
 

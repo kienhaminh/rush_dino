@@ -11,10 +11,10 @@ use std::{
     time::Duration,
 };
 
-use axum::{extract::State, http::header, response::IntoResponse, routing::post, Json, Router};
+use axum::{Json, Router, extract::State, http::header, response::IntoResponse, routing::post};
 use futures::{SinkExt, StreamExt};
 use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 type Captured = Arc<Mutex<Vec<Value>>>;
@@ -158,15 +158,21 @@ async fn tool_quality_metrics_cover_nonstream_and_websocket_calls_once() {
     );
     assert!(calls.iter().all(|call| call["toolName"] == "read"));
     assert!(calls.iter().all(|call| call["status"] == "failed"));
-    assert!(calls
-        .iter()
-        .all(|call| call["failureKind"] == "invalid_arguments"));
-    assert!(calls
-        .iter()
-        .all(|call| call["judgeStatus"] == "unavailable"));
-    assert!(calls
-        .iter()
-        .all(|call| call["relevance"].is_null() && call["usefulness"].is_null()));
+    assert!(
+        calls
+            .iter()
+            .all(|call| call["failureKind"] == "invalid_arguments")
+    );
+    assert!(
+        calls
+            .iter()
+            .all(|call| call["judgeStatus"] == "unavailable")
+    );
+    assert!(
+        calls
+            .iter()
+            .all(|call| call["relevance"].is_null() && call["usefulness"].is_null())
+    );
     assert_eq!(
         quality["recordedCalls"], 2,
         "quality total must deduplicate calls"

@@ -6,10 +6,10 @@ use crate::support::signed::serve;
 
 use std::{path::Path, time::Duration};
 
-use axum::{routing::post, Json, Router};
+use axum::{Json, Router, routing::post};
 use futures::{SinkExt, StreamExt};
 use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 async fn mock_completions(Json(_body): Json<Value>) -> String {

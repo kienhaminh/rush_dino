@@ -14,16 +14,16 @@
 //! Writes `oauth_refresh.json` to `$CARGO_TARGET_TMPDIR`.
 use std::sync::{Arc, Mutex};
 
-use axum::{body::Bytes, extract::State, http::StatusCode, routing::post, Json, Router};
+use axum::{Json, Router, body::Bytes, extract::State, http::StatusCode, routing::post};
 use reqwest::Method;
 use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::support::{
-    server::{start_server_with_env, write_artifact, ServerProcess},
+    server::{ServerProcess, start_server_with_env, write_artifact},
     signed::OwnedServer,
 };
 

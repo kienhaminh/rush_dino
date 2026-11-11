@@ -3,17 +3,17 @@ use crate::support;
 use std::path::Path;
 
 use axum::{
-    body::{to_bytes, Body},
+    Json, Router,
+    body::{Body, to_bytes},
     http::{Method, Request, StatusCode},
     routing::post,
-    Json, Router,
 };
 use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
 };
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tower::util::ServiceExt;
 

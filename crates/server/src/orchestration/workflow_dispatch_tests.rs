@@ -4,12 +4,12 @@ use super::script_outcome;
 
 #[tokio::test]
 async fn a_waiting_state_query_does_not_starve_the_execution_releasing_its_connection() {
-    use super::{Execution, GraphDispatcher, GraphLaunch, WorkflowStore};
     use std::{
         collections::HashSet,
         sync::{Arc, Mutex},
         time::Duration,
     };
+    use super::{Execution, GraphDispatcher, GraphLaunch, WorkflowStore};
 
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
