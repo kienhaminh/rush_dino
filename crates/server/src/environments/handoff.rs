@@ -11,9 +11,9 @@ use std::{
 use serde::Serialize;
 use tokio::process::Command;
 
-use rushdino_common::{error::RefusalKind, AppError, Result};
+use rushdino_common::{AppError, Result, error::RefusalKind};
 
-use super::{git, store, EnvironmentRecord, EnvironmentService, EnvironmentState};
+use super::{EnvironmentRecord, EnvironmentService, EnvironmentState, git, store};
 
 #[cfg(test)]
 #[path = "handoff_tests.rs"]
@@ -279,7 +279,7 @@ impl EnvironmentService {
                 return Err(refused(
                     "environment_final",
                     format!("environment {} is already {}", record.id, state.as_str()),
-                ))
+                ));
             }
             _ => false,
         };
@@ -292,6 +292,7 @@ impl EnvironmentService {
                 format!("environment {} is still being set up", record.id),
             ));
         }
+        Self::check_data_cleanup(record)?;
         match action {
             HandoffAction::PullRequest => self
                 .pull_request(record, base)
@@ -458,20 +459,11 @@ impl EnvironmentService {
             .map_err(|error| refused("merge_failed", error.to_string()))
     }
 
-    /// Stops the services, drops the database and removes the worktree; the row stays in
-    /// `state` until the collector removes it after `TRACE_TTL`. A failed drop is recorded and
-    /// retried by that removal.
+    /// Stops services and removes the worktree and its SQLite copy; the row stays in `state`
+    /// until the collector removes it after `TRACE_TTL`.
     async fn finish(&self, record: &mut EnvironmentRecord, state: EnvironmentState) -> Result<()> {
         self.stop_services(record, state.as_str()).await?;
-        record.error = match self.drop_data(record).await {
-            Ok(()) => {
-                if record.data_strategy == "postgres-template" {
-                    record.data_ref = None;
-                }
-                None
-            }
-            Err(error) => Some(error.to_string()),
-        };
+        record.error = None;
         git::remove_worktree(&record.repository, &record.worktree).await?;
         record.state = state;
         let ttl = chrono::Duration::from_std(TRACE_TTL).unwrap_or(chrono::Duration::MAX);

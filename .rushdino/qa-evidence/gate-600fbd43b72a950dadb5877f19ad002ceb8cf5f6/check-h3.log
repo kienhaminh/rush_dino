@@ -1,0 +1,3 @@
+FAIL child_runs_reach_terminal_state_after_parent_abort_or_restart
+FAIL delegate_processes_stop_when_delegation_ends
+FAIL h3: child_runs_reach_terminal_state_after_parent_abort_or_restart

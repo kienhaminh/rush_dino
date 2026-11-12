@@ -124,6 +124,7 @@ impl ServerServices {
             chat_broadcast.sender(),
             orchestration.clone(),
         ));
+        commands.set_management_runtime(Arc::downgrade(&runtime_state));
         commands.set_workflow_agents(Arc::new(crate::orchestration::RuntimeWorkflowAgents::new(
             Arc::downgrade(&runtime_state),
         )));

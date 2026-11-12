@@ -190,7 +190,7 @@ struct WorkflowHub: View {
                     .frame(width: 34, height: 34)
                     .background(Theme.accentSurface, in: RoundedRectangle(cornerRadius: 10))
             } else {
-                AgentAvatar(id: item.node.agentId ?? "", size: 34)
+                AgentAvatar(id: item.node.agentId ?? "", name: agent?.name, size: 34)
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(assignmentTitle(item.node)).font(.system(size: 13, weight: .semibold)).lineLimit(1)

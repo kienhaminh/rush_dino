@@ -3,7 +3,7 @@ use super::active_work;
 #[tokio::test]
 async fn readiness_counts_running_dreams_and_ignores_completed_runs() {
     let home = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+    let pool = rushdino_common::test_db::file_pool(&home.path().join("data.db"))
         .await
         .unwrap();
 
@@ -29,7 +29,7 @@ async fn readiness_counts_running_dreams_and_ignores_completed_runs() {
 #[tokio::test]
 async fn durable_lease_refuses_new_work_but_expires_after_updater_disappears() {
     let home = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+    let pool = rushdino_common::test_db::file_pool(&home.path().join("data.db"))
         .await
         .unwrap();
     sqlx::query("INSERT INTO update_maintenance (singleton,generation,expires_at) VALUES (1,1,unixepoch()+60)").execute(&pool).await.unwrap();

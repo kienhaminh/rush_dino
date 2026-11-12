@@ -1,0 +1,57 @@
+started 2026-11-10T20:32:27+0900
+expect=600fbd43b72a950dadb5877f19ad002ceb8cf5f6
+pre head=600fbd43b72a950dadb5877f19ad002ceb8cf5f6 tracked_dirty=0
+origin/dev=046d952dab03f9c42bc49578aa9ee438485ca0d7 merge-base=046d952dab03f9c42bc49578aa9ee438485ca0d7
+ crates/agent/src/seatbelt.rs                       | 25 ++++---
+ crates/agent/src/tools/bash.rs                     | 10 +++
+ crates/agent/src/tools/delegate_to_agent.rs        | 86 +++++++++++++++++++++-
+ crates/server/src/orchestration/task.rs            | 10 ++-
+ .../server/src/orchestration/task_preparation.rs   | 12 ++-
+ scripts/check-always-on.sh                         |  5 ++
+ 6 files changed, 128 insertions(+), 20 deletions(-)
+added #[test]/#[tokio::test]: 0
+mock mentions added: 0
+supervisor procs before: 0
+0 []
+check-always-on s1 rc=0 4 PASS lines wall=326s
+check-always-on s2 rc=0 3 PASS lines wall=1s
+check-always-on s3 rc=0 4 PASS lines wall=2s
+check-always-on h3 rc=1 0 PASS lines wall=3s
+check-always-on h6 rc=0 5 PASS lines wall=12s
+ws-1 start 2026-11-10T20:38:11+0900
+ws-1 rc=0 pass=1356 fail=0 ign=6 aborts=0 failed=[]
+test_result_lines=30
+ws-1 wall=1103s finished 2026-11-10T20:56:34+0900
+ws-1 test tools::delegate_to_agent::tests::temp_lock_released_after_shell_failure ... ok
+ws-1 test tools::delegate_to_agent::tests::temp_paths_share_one_write_lock ... ok
+ws-1 test tools::delegate_to_agent::tests::the_same_write_scope_is_serialized_and_another_scope_is_not ... ok
+ws-1 test project_pm::an_interrupted_project_request_recovers_after_server_restart ... ok
+ws-1 test task_preparation::preparation_uses_responses_without_temperature_for_gpt_6 ... ok
+ws-1 test caller_tokens::a_background_process_takes_owner_and_workspace_from_the_token_and_its_own_token_ends_with_it ... ok
+ws-1 test cli_approval_restart::cli_process_approval_resumes_shell_after_restart ... ok
+ws-1 test epoch_retention::epoch_retention_config_preview_cleanup_and_protection_contract ... ok
+ws-1 orphan supervisors from this tree: 19 [55105 55494 55501 55510 60008 60641 61222 61417 61602 61647 61693 61703 61800 61821 61860 61871 62081 62111 62212]
+ws-1 after reap: 0
+ws-2 start 2026-11-10T20:56:36+0900
+ws-2 rc=0 pass=1356 fail=0 ign=6 aborts=0 failed=[]
+test_result_lines=30
+ws-2 wall=820s finished 2026-11-10T21:10:16+0900
+ws-2 test tools::delegate_to_agent::tests::temp_lock_released_after_shell_failure ... ok
+ws-2 test tools::delegate_to_agent::tests::temp_paths_share_one_write_lock ... ok
+ws-2 test tools::delegate_to_agent::tests::the_same_write_scope_is_serialized_and_another_scope_is_not ... ok
+ws-2 test project_pm::an_interrupted_project_request_recovers_after_server_restart ... ok
+ws-2 test task_preparation::preparation_uses_responses_without_temperature_for_gpt_6 ... ok
+ws-2 test caller_tokens::a_background_process_takes_owner_and_workspace_from_the_token_and_its_own_token_ends_with_it ... ok
+ws-2 test cli_approval_restart::cli_process_approval_resumes_shell_after_restart ... ok
+ws-2 test epoch_retention::epoch_retention_config_preview_cleanup_and_protection_contract ... ok
+ws-2 orphan supervisors from this tree: 30 [54268 54276 54282 54288 54296 54317 54324 54332 54338 54345 55209 56192 56193 56241 56506 66384 66980 67325 67439 67490 67549 67609 67652 67742 67766 67780 67813 68085 68129 68270]
+ws-2 after reap: 0
+bun-install rc=0
+bun-test-1 rc=0
+bun-test-2 rc=0
+bun-build rc=0
+bun-test-1 341 pass  0 fail
+bun-test-2 341 pass  0 fail
+post head=600fbd43b72a950dadb5877f19ad002ceb8cf5f6 tracked_dirty=0
+cleanup target/ macos/.build landing/.next web/dist web/dist-panel removed; 27Gi free
+DONE 2026-11-10T21:10:32+0900

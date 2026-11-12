@@ -450,3 +450,22 @@ keeps the sending connection from subscribing to the existing bot's update strea
 Live coexistence and peer reachability still require a controlled Telegram check
 with operator-provided API credentials; local protocol/storage tests do not establish
 remote service behavior.
+
+## Agent avatars use initials (ADR 0097)
+
+Web and native agent avatars show the uppercase first display-name character,
+falling back to the canonical ID, then `?` for an empty identity. Agent personality
+and role routing are unchanged. The branded Dino mascot keeps its own assets and
+animation; it is not a generated teammate drawing.
+
+The avatar-generation skill, starter SVG/Lottie drawings, serving endpoint and
+per-agent animation/loading state are removed together. Existing home drawings
+are left on disk. Asset synchronization removes only retired skill files whose
+hash still matches their installed manifest; customized and untracked files stay.
+
+Why: generated teammate animation is deferred pending a replacement mechanism.
+Its geometry checker dominated integration-test CPU and no longer protects a
+supported product feature. The checker and its tests are removed rather than
+skipped; starter-team identity, temperament, creation/removal and restart contracts
+remain tested. Optimizing the retired checker or keeping a hidden generation path
+would retain the cost and an unsupported contract.

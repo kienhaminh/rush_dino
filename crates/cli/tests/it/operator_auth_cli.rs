@@ -12,7 +12,7 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use rushdino_agent::caller::{Caller, Turn};
-use rushdino_common::{AppConfig, CredentialsConfig, db, init};
+use rushdino_common::{db, init, AppConfig, CredentialsConfig};
 use serde_json::json;
 
 use crate::support::{cli_env, free_port};
@@ -44,11 +44,9 @@ async fn an_upgraded_home_with_hmac_off_is_signed_and_the_cli_keeps_working() {
         legacy.replacen("[security]\n", "[security]\nhmac_auth_enabled = false\n", 1),
     )
     .unwrap();
-    assert!(
-        std::fs::read_to_string(home.join("config.toml"))
-            .unwrap()
-            .contains("hmac_auth_enabled = false")
-    );
+    assert!(std::fs::read_to_string(home.join("config.toml"))
+        .unwrap()
+        .contains("hmac_auth_enabled = false"));
     assert_eq!(file_secret(home), None, "the old install had no secret");
 
     let config = AppConfig::load_from_path(&home.join("config.toml")).expect("legacy config");
@@ -101,7 +99,7 @@ async fn an_upgraded_home_with_hmac_off_is_signed_and_the_cli_keeps_working() {
     );
     // Main's own token reads the config and sets a key Main may set, never a security key (ADR 0064).
     // Negative first: a background session's shell is actor `main` at depth 0 but not Main
-    // (ADR 0013, 0064): Main commands answer `operator_only`, `run start` `read_only`.
+    // (ADR 0013, 0064): Main commands answer `operator_only`; Run discovery may hide start.
     let background_token = state.runtime.caller_tokens().issue(
         Caller {
             actor: "main".into(),
@@ -122,16 +120,42 @@ async fn an_upgraded_home_with_hmac_off_is_signed_and_the_cli_keeps_working() {
     let background_start = cli_env(
         home,
         &as_background,
-        &["run", "start", "--message", "Ship it", "--json"],
+        &["run", "start", "--message", "Ship it"],
     )
     .await;
     assert_ne!(background_start.code, 0, "{}", background_start.stdout);
+    let refusal = background_start.envelope();
+    assert_eq!(refusal["status"], "failed", "{refusal}");
     assert!(
-        format!("{}{}", background_start.stdout, background_start.stderr).contains("read_only"),
-        "{} {}",
-        background_start.stdout,
-        background_start.stderr
+        matches!(
+            refusal["error"]["code"].as_str(),
+            Some("unknown_command" | "read_only" | "capability_denied")
+        ),
+        "{refusal}"
     );
+    assert!(refusal["error"]["recovery"].is_string(), "{refusal}");
+    // Discovery is not the authority boundary: the direct ingress must also refuse this token.
+    let denied = reqwest::Client::new()
+        .post(format!("{base}/api/runs"))
+        .header(
+            rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER,
+            background_token.secret(),
+        )
+        .json(&json!({"message":"Ship it"}))
+        .send()
+        .await
+        .expect("background HTTP start");
+    assert!(
+        !denied.status().is_success(),
+        "background HTTP start admitted"
+    );
+    let denied: serde_json::Value = denied.json().await.expect("refusal JSON");
+    assert!(denied.to_string().contains("read_only"), "{denied}");
+    let runs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runtime_runs")
+        .fetch_one(state.pool().as_ref())
+        .await
+        .expect("persisted runs");
+    assert_eq!(runs, 0, "refused background start had effects");
     let background_status =
         cli_env(home, &as_background, &["kill-switch", "status", "--json"]).await;
     assert_eq!(
@@ -248,6 +272,9 @@ async fn an_upgraded_home_with_hmac_off_is_signed_and_the_cli_keeps_working() {
             "agentConfigExit": agent_config.code,
             "agentOpenExit": agent_open.code,
             "agentKillSwitchStatusExit": agent_projects.code,
+            "backgroundStart": refusal,
+            "backgroundDirectStart": denied,
+            "runsAfterRefusal": runs,
             "operatorConfigExit": operator_config.code,
             "openPrintsLaunchLink": true,
         }))

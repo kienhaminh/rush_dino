@@ -662,7 +662,7 @@ impl crate::engine::AgentEngine {
             && !self.runtime.get_run(run_id).await?.state.is_terminal()
         {
             return Err(AppError::Validation(
-                "a temp-capable shell cannot block on another run; use one literal `rushdino run wait <id>` tool call, not a shell wrapper or polling loop".into(),
+                "a temp-capable shell cannot block on another run; use one literal `rushdino run wait --id <id>` tool call, not a shell wrapper or polling loop".into(),
             ));
         }
         self.runtime
@@ -1146,7 +1146,7 @@ impl crate::engine::AgentEngine {
             if let Some(checkpoint) = checkpoint {
                 crate::approval_checkpoint::scope(checkpoint, pooled).await
             } else {
-                pooled.await
+                crate::managed_commands::scope(&run_id, self.pool.clone(), pooled).await
             }
         };
         let result = if synthesis.is_some() {

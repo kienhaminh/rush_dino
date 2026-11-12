@@ -409,13 +409,41 @@ async fn kill_supervisor(home: &Path, task: &str) -> i32 {
     pid
 }
 
-/// Harness rescue by argv; never part of the contract under test.
-fn rescue(pattern: &str) -> String {
-    let out = std::process::Command::new("/usr/bin/pkill")
-        .args(["-9", "-f", pattern])
-        .output()
-        .expect("pkill");
-    format!("pkill -9 -f <tick>: exit {:?}", out.status.code())
+/// The corrupt-journal writer stays alive until its fixture releases it.
+struct TickWriter {
+    gate: PathBuf,
+    stopped: PathBuf,
+    tick: PathBuf,
+}
+
+impl TickWriter {
+    fn stop(&self) -> std::io::Result<()> {
+        match std::fs::remove_file(&self.gate) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let started = Instant::now();
+        while self.tick.exists() && !self.stopped.exists() {
+            if started.elapsed() >= Duration::from_secs(5) {
+                return Err(std::io::Error::other("fixture writer did not stop"));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TickWriter {
+    fn drop(&mut self) {
+        if let Err(error) = self.stop() {
+            if std::thread::panicking() {
+                eprintln!("fixture writer cleanup failed: {error}");
+            } else {
+                panic!("fixture writer cleanup failed: {error}");
+            }
+        }
+    }
 }
 
 fn lines(path: &Path) -> usize {
@@ -1106,11 +1134,17 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     let unknown = admit(&http, &alpha, "idle").await;
     wait_run(&http, &unknown.run).await;
     let tick = project.join("out/h16-tick.txt");
+    let writer = TickWriter {
+        gate: project.join("out/h16-running"),
+        stopped: project.join("out/h16-stopped"),
+        tick: tick.clone(),
+    };
+    std::fs::write(&writer.gate, "").expect("writer gate");
     let (status, started) = launch(
         &unknown.http(port),
         &rid(),
         json!({"workspaceId": ws, "mode": "oneshot", "timeoutMs": 600000,
-               "argv": ["/bin/sh", "-c", "trap '' TERM HUP; while :; do echo x >> out/h16-tick.txt; sleep 0.1; done"]}),
+               "argv": ["/bin/sh", "-c", "trap '' TERM HUP; while [ -f out/h16-running ]; do echo x >> out/h16-tick.txt; sleep 0.1; done; echo stopped > out/h16-stopped"]}),
     )
     .await;
     assert_eq!(status, 202, "{started}");
@@ -1167,7 +1201,15 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
         "an unknown span is pinned: {lost_span}"
     );
 
-    let rescued = rescue(tick.to_str().unwrap());
+    writer.stop().expect("stop fixture writer");
+    let rescued = "released fixture-owned writer gate and observed its stop marker";
+    let stopped_lines = lines(&tick);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        lines(&tick),
+        stopped_lines,
+        "harness rescue stopped its writer"
+    );
     let version = execution_state(&db, &lost).await["version"]
         .as_i64()
         .unwrap();

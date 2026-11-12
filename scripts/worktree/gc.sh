@@ -1,36 +1,26 @@
 #!/usr/bin/env bash
-# Remove clean worktrees these scripts created whose branch is merged; branches stay.
+# Preview clean, merged worktrees; remove each confirmed disposable checkout with remove.sh.
 #
-#   scripts/worktree/gc.sh [--into <ref>] [--dry-run] [--delete-branches]
+#   scripts/worktree/gc.sh [--into <ref>] [--dry-run]
 #
-# Dirty, unmerged, new (nothing committed yet) and server-owned worktrees are left alone. --into defaults to the main
-# checkout's HEAD. --delete-branches also deletes each merged branch.
+# Clean/merged status does not establish task ownership or disposable ignored data.
+# --into defaults to the main checkout's HEAD. --dry-run is accepted for compatibility.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-into="" dry=0 delete_branches=0
+into=""
 while (($#)); do
   case "$1" in
     --into) into="${2:?--into needs a ref}"; shift 2 ;;
-    --dry-run) dry=1; shift ;;
-    --delete-branches) delete_branches=1; shift ;;
+    --dry-run) shift ;;
     *) die "unexpected argument: $1" ;;
   esac
 done
 root="$(repo_root)"
 into="$(resolve_into "$root" "$into")"
-remove="$(dirname "${BASH_SOURCE[0]}")/remove.sh"
 
 list_worktrees "$root" | while IFS= read -r path; do
   is_ours "$path" && ! is_dirty "$path" && ! is_new "$path" && is_merged "$path" "$into" \
     || continue
-  name="$(basename "$path")"
-  if ((dry)); then
-    printf '%s\n' "$name"
-    continue
-  fi
-  args=("$name" --into "$into")
-  ((delete_branches)) && args+=(--delete-branch)
-  (cd "$root" && "$remove" "${args[@]}")
-  printf '%s\n' "$name"
+  printf '%s\n' "$(basename "$path")"
 done

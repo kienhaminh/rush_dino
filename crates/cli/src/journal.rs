@@ -1,6 +1,4 @@
-//! Caller-local request journal: a request ID and its payload digest are
-//! durable before the first network send, so a lost reply is retried under
-//! the same identity and a changed payload never reuses it.
+//! Private caller-local canonical requests, durable before the first send.
 use std::{
     fs::{self, File},
     io::{ErrorKind, Write},
@@ -38,6 +36,7 @@ pub fn record(
         "contractVersion": request.contract_version,
         "taskId": request.task_id,
         "payloadDigest": request.payload_digest(),
+        "request": request,
         "route": route,
         "createdAt": chrono::Utc::now().to_rfc3339(),
     });
@@ -56,9 +55,15 @@ pub fn record(
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
             let existing: Value =
                 serde_json::from_slice(&fs::read(&path).map_err(failure)?).map_err(failure)?;
-            let same = ["commandId", "contractVersion", "taskId", "payloadDigest"]
-                .iter()
-                .all(|key| existing[key] == entry[key]);
+            let same = [
+                "commandId",
+                "contractVersion",
+                "taskId",
+                "payloadDigest",
+                "route",
+            ]
+            .iter()
+            .all(|key| existing[key] == entry[key]);
             if same {
                 Ok(Recorded::Retry)
             } else {
@@ -93,7 +98,14 @@ fn publish_new(temp: &Path, path: &Path) -> std::io::Result<()> {
 }
 
 fn write_synced(path: &PathBuf, entry: &Value) -> std::io::Result<()> {
-    let mut file = File::options().write(true).create_new(true).open(path)?;
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
     file.write_all(entry.to_string().as_bytes())?;
     file.sync_all()
 }

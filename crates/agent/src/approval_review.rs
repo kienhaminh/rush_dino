@@ -543,25 +543,52 @@ impl Reviewer {
 }
 
 fn deletion_targets(text: &str) -> Option<std::collections::BTreeSet<String>> {
-    let words: Vec<_> = text
-        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '`' | '\'' | '"'))
-        .filter(|word| !word.is_empty())
-        .collect();
     let mut targets = std::collections::BTreeSet::new();
-    for words in words.windows(4) {
-        if words[0] != "rushdino" || words[2] != "delete" {
+    for (start, _) in text.match_indices("rushdino ") {
+        let command = text[start..]
+            .split([';', '`', '\n', '&', '|'])
+            .next()?
+            .trim_end_matches(['.', ',', ')']);
+        let words = rushdino_common::commands::split_cli_words(command)?;
+        let [_, scope, action, rest @ ..] = words.as_slice() else {
+            continue;
+        };
+        if action != "delete" || !matches!(scope.as_str(), "task" | "tasks" | "workflow") {
             continue;
         }
-        let id = words[3].trim_end_matches([',', '.', ')']);
-        let suffix = match words[1] {
-            "task" | "tasks" => id.strip_prefix("task_"),
-            "workflow" => id.strip_prefix("process_"),
-            _ => None,
-        };
-        if suffix.is_some_and(|suffix| Uuid::parse_str(suffix).is_ok()) {
-            targets.insert(id.to_owned());
-            if targets.len() > 16 {
-                return None;
+        // Keep positional IDs in frozen historical proposals; current Tasks use --id or JSON.
+        let mut ids = rest.first().cloned().into_iter().collect::<Vec<_>>();
+        if scope != "workflow" {
+            let mut args = rest.iter();
+            while let Some(word) = args.next() {
+                let (flag, inline) = word
+                    .split_once('=')
+                    .map_or((word.as_str(), None), |(flag, value)| (flag, Some(value)));
+                if matches!(flag, "--id" | "--args-json") {
+                    let value = inline.or_else(|| args.next().map(String::as_str))?;
+                    if flag == "--id" {
+                        ids.push(value.to_owned());
+                    } else {
+                        let arguments: Value = serde_json::from_str(value).ok()?;
+                        ids.push(arguments.get("id")?.as_str()?.to_owned());
+                    }
+                }
+            }
+        }
+        for id in ids {
+            let prefix = if scope == "workflow" {
+                "process_"
+            } else {
+                "task_"
+            };
+            if id
+                .strip_prefix(prefix)
+                .is_some_and(|suffix| Uuid::parse_str(suffix).is_ok())
+            {
+                targets.insert(id);
+                if targets.len() > 16 {
+                    return None;
+                }
             }
         }
     }
@@ -575,7 +602,7 @@ fn action_references(context: &Value) -> Value {
     let candidate = |text: Option<&str>| match text {
         Some(text) => match deletion_targets(text) {
             Some(targets) => json!({"status":"available","deletion_targets":targets}),
-            None => json!({"status":"unavailable","reason":"too_many_targets"}),
+            None => json!({"status":"unavailable","reason":"literal_targets_unresolved"}),
         },
         None => json!({"status":"unavailable"}),
     };
@@ -678,7 +705,7 @@ fn cli_reference() -> Value {
         "operations":{
             "rushdino ... --help|-h":"Genuine CLI help prints usage and exits without modifying Task/Workflow records or files; consulting usage is ordinary read-only preparation for the requested operation.",
             "rushdino task list|get":"Reads Task records; does not change Tasks or files.",
-            "rushdino task delete ID --json":"Fetches the Task version and checks owner/project. States draft, needs_attention, completed and cancelled are deletable provided there is no in-flight planning/preparation/script work or unsettled workflow execution; needs_attention alone is not a prohibition. On success only that Task record is tombstoned. On a failed check it returns an error without deleting it. Execution history and files are retained.",
+            "rushdino task delete --id ID --expected-version VERSION --request-id REQUEST":"Checks the explicit expected Task version and owner/project; it does not fetch and substitute a newer version. Arguments may instead be supplied as one --args-json object, with request identity outside that object. States draft, needs_attention, completed and cancelled are deletable provided there is no in-flight planning/preparation/script work or unsettled workflow execution; needs_attention alone is not a prohibition. A stable request identity and identical payload replay the original soft-delete receipt; a changed payload conflicts. On success only that Task record is tombstoned, with execution history and files retained. An unknown result must be reconciled with the same identity and payload; absence from ordinary get does not establish non-execution. Output is one JSON envelope on stdout by default, without --json.",
             "rushdino workflow list|get":"Reads Workflow definitions; does not change definitions or files.",
             "rushdino workflow delete ID --json":"Fetches the definition version and checks ownership and in-use references, then tombstones only that Workflow definition. Does not delete Tasks, run history or files."
         }

@@ -7,29 +7,6 @@ fn invalid(message: impl Into<String>) -> CommandError {
 }
 const RESERVED_FLAGS: [&str; 5] = ["args-json", "args-file", "request-id", "task-id", "json"];
 
-/// Shared arguments for the CLI and trusted in-process run waits.
-#[derive(clap::Args, Debug)]
-pub struct RunWaitArgs {
-    pub id: String,
-    #[arg(long, default_value_t = 25_000)]
-    pub timeout_ms: u64,
-    /// Keep waiting until the run finishes
-    #[arg(long)]
-    pub finished: bool,
-    #[arg(long)]
-    pub json: bool,
-}
-
-impl RunWaitArgs {
-    pub fn parse(args: &[String]) -> Result<Self, CommandError> {
-        use clap::{Args, FromArgMatches};
-        let matches = Self::augment_args(Command::new("run wait").no_binary_name(true))
-            .try_get_matches_from(args)
-            .map_err(|error| invalid(error.to_string()))?;
-        Self::from_arg_matches(&matches).map_err(|error| invalid(error.to_string()))
-    }
-}
-
 fn parser(contract: &CommandContract) -> Command {
     let mut command = Command::new(contract.id.clone())
         .no_binary_name(true)
@@ -42,13 +19,21 @@ fn parser(contract: &CommandContract) -> Command {
                 .conflicts_with("args-json"),
         )
         .arg(Arg::new("args-json").long("args-json").num_args(1))
-        .arg(Arg::new("request-id").long("request-id").num_args(1))
-        .arg(Arg::new("task-id").long("task-id").num_args(1))
-        .arg(Arg::new("json").long("json").action(ArgAction::SetTrue));
-    for (name, _, _) in contract.typed_flags() {
-        let flag = kebab(&name);
+        .arg(Arg::new("request-id").long("request-id").num_args(1));
+    if !contract.domain_owned() {
+        command = command
+            .arg(Arg::new("json").long("json").action(ArgAction::SetTrue))
+            .arg(Arg::new("task-id").long("task-id").num_args(1));
+    }
+    for (name, kind, _) in contract.typed_flags() {
+        let flag = contract.cli_flag(&name);
         if !RESERVED_FLAGS.contains(&flag.as_str()) {
-            command = command.arg(Arg::new(name).long(flag).num_args(1));
+            let arg = Arg::new(name).long(flag).num_args(1);
+            command = command.arg(if kind == "array" {
+                arg.action(ArgAction::Append)
+            } else {
+                arg
+            });
         }
     }
     command
@@ -65,6 +50,15 @@ pub fn cli_request(
         .map_err(|error| invalid(error.render().to_string().trim().to_owned()))?;
     let mut typed = Map::new();
     for (name, kind, _) in contract.typed_flags() {
+        if kind == "array" {
+            if let Some(values) = matches.get_many::<String>(&name) {
+                typed.insert(
+                    name,
+                    Value::Array(values.cloned().map(Value::String).collect()),
+                );
+            }
+            continue;
+        }
         let Some(raw) = matches.try_get_one::<String>(&name).ok().flatten() else {
             continue;
         };
@@ -124,9 +118,9 @@ pub fn cli_request(
         "commandId": contract.id,
         "contractVersion": contract.contract_version,
         "requestId": request_id,
-        "arguments": arguments,
+        "arguments": contract.canonical_arguments(arguments),
     });
-    if let Some(task_id) = matches.get_one::<String>("task-id") {
+    if let Some(task_id) = matches.try_get_one::<String>("task-id").ok().flatten() {
         request["taskId"] = Value::String(task_id.clone());
     }
     Ok(request)

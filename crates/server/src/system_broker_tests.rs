@@ -20,7 +20,7 @@ use rushdino_agent::{
 use super::LocalSystemBroker;
 
 async fn broker(home: &Path) -> (LocalSystemBroker, Arc<CallerTokens>) {
-    let pool = rushdino_common::db::open_and_migrate(&home.join("data.db"))
+    let pool = rushdino_common::test_db::file_pool(&home.join("data.db"))
         .await
         .expect("open db");
     let safety = Arc::new(

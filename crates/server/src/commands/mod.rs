@@ -11,6 +11,7 @@ pub mod events;
 mod files;
 pub(crate) mod http;
 mod machine;
+mod management;
 mod observations;
 mod pipeline;
 pub mod process;

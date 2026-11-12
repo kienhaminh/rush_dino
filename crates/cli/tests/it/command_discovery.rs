@@ -21,16 +21,18 @@ use crate::support;
 
 use std::sync::{Arc, Mutex};
 
-use axum::{Router, extract::State, http::StatusCode, routing::any};
-use serde_json::{Value, json};
+use axum::{extract::State, http::StatusCode, routing::any, Router};
+use serde_json::{json, Value};
 use support::{
-    Evidence, Http, PROVIDER_KEY, assert_error, cli, free_port, head_commit, ids, serve,
-    start_server, write_home,
+    assert_error, cli, free_port, head_commit, ids, serve, start_server, write_home, Evidence,
+    Http, PROVIDER_KEY,
 };
 
 const SECRET: &str = "canary-operator-secret-5f1c9b";
 const VOLATILE: [&str; 3] = ["requestId", "invocationId", "trace"];
-const ADR_SCOPES: [&str; 20] = [
+const ADR_SCOPES: [&str; 22] = [
+    "task",
+    "run",
     "catalog",
     "files",
     "workspace",
@@ -238,6 +240,8 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
     assert_eq!(
         ids(&default_scopes["data"]["items"]),
         [
+            "task",
+            "run",
             "catalog",
             "files",
             "workspace",

@@ -54,12 +54,14 @@ final class TraceModelsTests: XCTestCase {
             "request": .request, "workflow_run": .workflowRun, "node_attempt": .nodeAttempt,
             "delegation": .delegation, "agent_run": .agentRun, "llm_call": .llmCall,
             "tool_call": .toolCall, "control": .control, "verifier": .unknown("verifier"),
+            "command": .command, "script": .script, "process": .process, "verification": .verification,
         ]
         for (raw, kind) in expected {
             let decoded = try JSONDecoder().decode(TraceSpan.self, from: Data(span("s", parent: nil, kind: raw).utf8))
             XCTAssertEqual(decoded.kind, kind, raw)
             XCTAssertEqual(decoded.kind.rawValue, raw)
         }
+        XCTAssertEqual(TraceSpanKind.verification.label, "Verification")
     }
 
     func testLegacyCodingAgentRunDecodesAsAgentRun() throws {

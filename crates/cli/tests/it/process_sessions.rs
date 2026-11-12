@@ -38,18 +38,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use rushdino_common::AppConfig;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use support::{
-    assert_error, cli_env, free_port, head_commit,
+    Evidence, Http, PROVIDER_KEY, assert_error, cli_env, free_port, head_commit,
     process::{
-        admit, admit_with, call, configure, create_project, developer_dir, get_exec, launch, lines,
-        rid, scrub, sdk_path, settle, sh, sha, supervisor_binary, supervisor_pids, tool, wait_exec,
-        wait_run, Task, OUTPUT_MAX,
+        OUTPUT_MAX, Task, admit, admit_with, call, configure, create_project, developer_dir,
+        get_exec, launch, lines, rid, scrub, sdk_path, settle, sh, sha, supervisor_binary,
+        supervisor_pids, tool, wait_exec, wait_run,
     },
-    start_isolated_server, Evidence, Http, PROVIDER_KEY,
+    start_isolated_server,
 };
 
 const SECRET: &str = "h09-operator-secret-5c1d";
@@ -948,6 +948,23 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     assert_eq!(status, 404, "{foreign}");
     assert_error(&foreign, "not_found");
 
+    // Let this independent task's full deadline elapse during the stop cases.
+    let x = fresh("expiry", Some(json!({"deadlineMs": 7000}))).await;
+    let xh = x.http(port);
+    tokens.push(x.token.clone());
+    let (status, body) = launch(
+        &xh,
+        &rid(),
+        json!({"workspaceId": ws, "argv": tree(&hold, &project, "expiry"), "mode": "session", "timeoutMs": 600_000}),
+    )
+    .await;
+    let (expiring, expiring_data) = launched(status, &body);
+    assert_eq!(
+        expiring_data["limits"]["clampedToTask"], true,
+        "{expiring_data}"
+    );
+    until_growing(&tree_files(&project, "expiry")).await;
+
     // A cooperative program gets SIGTERM and exits inside the grace.
     let graceful = project.join("out/graceful.txt");
     let (status, body) = launch(
@@ -1023,20 +1040,6 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     ev.record("A08.process-deadline.input", "http", late.clone());
     assert_error(&late, "expired");
 
-    let x = fresh("expiry", Some(json!({"deadlineMs": 7000}))).await;
-    let xh = x.http(port);
-    tokens.push(x.token.clone());
-    let (status, body) = launch(
-        &xh,
-        &rid(),
-        json!({"workspaceId": ws, "argv": tree(&hold, &project, "expiry"), "mode": "session", "timeoutMs": 600_000}),
-    )
-    .await;
-    let (expiring, expiring_data) = launched(status, &body);
-    assert_eq!(
-        expiring_data["limits"]["clampedToTask"], true,
-        "{expiring_data}"
-    );
     let expiry_done = settled_row(&db, &expiring).await;
     ev.record("A08.task-expiry", "db", expiry_done.clone());
     assert_row_stopped(&expiry_done, "expired", "deadline");

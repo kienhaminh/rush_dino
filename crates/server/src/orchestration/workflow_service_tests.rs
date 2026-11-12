@@ -3,10 +3,9 @@ use rushdino_common::{orchestration::WorkflowGraph, AppConfig};
 
 async fn setup() -> (tempfile::TempDir, OrchestrationService) {
     let home = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::init_pool(&home.path().join("work.db"))
+    let pool = rushdino_common::test_db::file_pool(&home.path().join("work.db"))
         .await
         .unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
     let config = AppConfig {
         data_dir: home.path().to_path_buf(),
         ..Default::default()

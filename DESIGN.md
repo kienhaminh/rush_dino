@@ -88,11 +88,13 @@ Tick-box rings (`borderStrong`) are 1.7:1, so an unchecked box always carries it
 | `assets/mascot/full-body.png` | Full-body Ready to Rush render; the repository README |
 | `assets/mascot/head.svg` | Flat vector head at rest |
 | `assets/mascot/head.lottie.json` | 5-second head loop played by the web and macOS apps |
-| `assets/mascot/character.json` | Character description checked by the avatar rules |
+| `assets/mascot/character.json` | Branded mascot character description |
 | `macos/Resources/Assets.xcassets/AppIcon.appiconset/` | macOS app icon |
 | `landing/public/`, `landing/app/icon.png` | Landing mascot and icons |
 
 Edit the mascot drawing in `scripts/mascot-avatar.py` and run `python3 scripts/mascot-avatar.py`; it writes `head.svg`, `head.lottie.json`, `character.json` and `macos/Sources/RushDinoMac/MascotLottie.swift`. Never edit the generated files by hand. The macOS menu-bar icon is an 18 pt monochrome template rendered from `MenuBarIconContours.swift`.
+
+Agent avatars use uppercase display-name initials in the existing muted rounded frame, with ID fallback. They do not load generated drawings or animate. Dino's branded mascot is unchanged.
 
 ## 4. Typography
 

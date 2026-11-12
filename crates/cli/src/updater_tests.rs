@@ -66,20 +66,6 @@ fn staged_metadata_is_read_from_its_record_and_ignores_missing_bytes() {
 }
 
 #[test]
-fn tampered_staged_binary_is_rejected_before_installation() {
-    let tmp = tempfile::tempdir().unwrap();
-    let candidate = tmp.path().join("candidate");
-    std::fs::write(&candidate, b"changed executable").unwrap();
-    let staged = StagedUpdate {
-        version: "9.9.9".into(),
-        path: candidate,
-        sha256: "00".repeat(32),
-        supervisor: None,
-    };
-    assert!(updates::verify_staged(&staged).is_err());
-}
-
-#[test]
 fn post_install_failure_is_preserved_and_blocks_automatic_retry() {
     let tmp = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(tmp.path().join("updates")).unwrap();

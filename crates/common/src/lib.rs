@@ -22,6 +22,8 @@ pub mod skill_format;
 pub mod skills;
 pub mod starter_team;
 pub mod templates;
+#[cfg(feature = "test-support")]
+pub mod test_db;
 pub mod text;
 pub mod time;
 pub mod updates;

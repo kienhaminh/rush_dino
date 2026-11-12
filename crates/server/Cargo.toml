@@ -85,6 +85,7 @@ tower.workspace = true
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
+rushdino-common = { path = "../common", features = ["test-support"] }
 rushdino-agent = { path = "../agent", features = ["test-support"] }
 rushdino-server = { path = ".", features = ["test-backend", "test-support"] }
 # The script worker's engine, to check the lint's globals against it.

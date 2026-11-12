@@ -19,7 +19,7 @@ use axum::Router;
 use rushdino_common::{
     AppConfig, CredentialsConfig,
     config::{AuthMethod, Provider, ProviderProfile},
-    db, init,
+    init, test_db,
 };
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::{Value, json};
@@ -200,11 +200,7 @@ async fn build_server(
     .expect("seed agent");
     let credentials = CredentialsConfig::load_from_path(&home.join("credentials.toml"))
         .expect("load credentials");
-    let pool = Arc::new(
-        db::open_and_migrate(&config.db_path)
-            .await
-            .expect("open db"),
-    );
+    let pool = Arc::new(test_db::file_pool(&config.db_path).await.expect("open db"));
     let port = config.port;
     let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),

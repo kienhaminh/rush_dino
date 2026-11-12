@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Draws Pocket Rex, the app's mascot, as the `avatar` skill draws a teammate: one parts list
-emits the rest SVG, the 5-second Lottie loop and the character file in assets/mascot/, and
+"""Draws Pocket Rex, the app's branded mascot: one parts list emits the rest SVG,
+the 5-second Lottie loop and the character file in assets/mascot/, and
 the Swift source that bundles the Lottie into the macOS app.
 
     python3 scripts/mascot-avatar.py

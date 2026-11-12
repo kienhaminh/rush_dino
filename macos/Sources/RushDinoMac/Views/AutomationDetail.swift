@@ -204,7 +204,7 @@ struct AutomationDetail: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text("Asks")
-                    AgentAvatar(id: agentID, size: 18)
+                    AgentAvatar(id: agentID, name: agentName(job), size: 18)
                     Text(agentName(job)).fontWeight(.medium)
                 }
                 Quote(text: message)

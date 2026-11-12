@@ -32,6 +32,24 @@ fn record_retains_first_payload_and_reuses_matching_request() {
     let saved: Value =
         serde_json::from_slice(&fs::read(entries[0].as_ref().unwrap().path()).unwrap()).unwrap();
     assert_ne!(saved["payloadDigest"], request.payload_digest());
+    assert_eq!(saved["request"]["arguments"], json!({}));
+    assert_eq!(saved["request"]["requestId"], "request-1");
+    request.arguments = json!({});
+    assert!(
+        matches!(record(home.path(), &request, "another-route"), Err(error) if error.code == ErrorCode::RequestConflict)
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(entries[0].as_ref().unwrap().path())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
 }
 
 #[test]

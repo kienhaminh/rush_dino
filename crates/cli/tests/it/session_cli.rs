@@ -1,10 +1,10 @@
-//! `rushdino session` and `run start --conversation` against the production server: a turn
+//! `rushdino session` and `run start --conversation-id` against the production server: a turn
 //! starts in the named session but never from a teammate's shell, `history` lists that run for the operator and Main but not a
 //! teammate (ADR 0064), and the removed `message` and `spawn` actions name their replacements.
 //! Writes `$CARGO_TARGET_TMPDIR/session_cli.json`.
 //!
 //! Failure modes this guards:
-//! - `run start --conversation` runs somewhere other than the named session;
+//! - `run start --conversation-id` runs somewhere other than the named session;
 //! - a teammate's `run start` starts a turn in a session or Main's desktop chat;
 //! - a teammate reads a session's runs, or Main cannot;
 //! - `session message`, `session spawn`, `session create`, `session archive` or `session delete`
@@ -12,9 +12,9 @@
 use std::time::Duration;
 
 use rushdino_agent::caller::{Caller, Turn};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
-use crate::support::{Cli, Http, cli_env, free_port, start_server, write_home};
+use crate::support::{cli_env, free_port, start_server, write_home, Cli, Http};
 
 const SECRET: &str = "session-cli-secret";
 
@@ -60,7 +60,7 @@ async fn session_commands_reach_real_routes_with_their_tiers() {
     for (args, replacement) in [
         (
             &["session", "message", "desktop", "hello", "--json"][..],
-            "rushdino run start --conversation",
+            "rushdino run start --conversation-id",
         ),
         (
             &["session", "spawn", "--agent", "scout", "--prompt", "hi"][..],
@@ -105,24 +105,45 @@ async fn session_commands_reach_real_routes_with_their_tiers() {
     let start = [
         "run",
         "start",
-        "--conversation",
+        "--conversation-id",
         &id,
         "--message",
         "Summarize the notes",
-        "--json",
     ];
     // Negative first: a teammate's shell starts no turn in a session or Main's desktop chat.
-    let in_desktop = ["run", "start", "--message", "Ship it", "--json"];
+    let in_desktop = ["run", "start", "--message", "Ship it"];
     for args in [&start[..], &in_desktop[..]] {
         let out = cli_env(home, &as_teammate, args).await;
         record("teammate", args, &out);
         assert_ne!(out.code, 0, "a teammate started a turn: {}", out.stdout);
+        let refusal = out.envelope();
+        assert_eq!(refusal["status"], "failed", "{refusal}");
         assert!(
-            out.stderr.contains("turn_forbidden")
-                && out.stderr.contains("rushdino agent message main"),
-            "{}",
-            out.stderr
+            matches!(
+                refusal["error"]["code"].as_str(),
+                Some("unknown_command" | "turn_forbidden" | "capability_denied")
+            ),
+            "{refusal}"
         );
+        assert!(refusal["error"]["recovery"].is_string(), "{refusal}");
+    }
+    for conversation in [id.as_str(), "desktop"] {
+        let denied = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/api/runs"))
+            .header(
+                rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER,
+                teammate_token.secret(),
+            )
+            .json(&json!({"message":"Ship it", "conversationId":conversation}))
+            .send()
+            .await
+            .expect("teammate HTTP start");
+        assert!(
+            !denied.status().is_success(),
+            "teammate HTTP start admitted"
+        );
+        let denied: Value = denied.json().await.expect("refusal JSON");
+        assert!(denied.to_string().contains("turn_forbidden"), "{denied}");
     }
     let (status, runs) = Http::new(port, Some(SECRET)).get("/api/runs").await;
     assert_eq!(status, 200, "{runs}");
@@ -130,10 +151,23 @@ async fn session_commands_reach_real_routes_with_their_tiers() {
 
     let out = cli_env(home, &[], &start).await;
     record("operator", &start, &out);
-    assert_eq!(out.code, 0, "{}", out.stderr);
-    let run = parsed(&out);
-    assert_eq!(run["conversationId"], id.as_str(), "{run}");
-    let run_id = run["id"].as_str().expect("run id").to_owned();
+    assert_eq!(out.code, 6, "{}", out.stderr);
+    let run = out.envelope();
+    assert_eq!(run["status"], "accepted", "{run}");
+    let run_id = run["data"]["run"]["id"]
+        .as_str()
+        .expect("run id")
+        .to_owned();
+    assert!(run["data"]["run"].get("conversationId").is_none(), "{run}");
+    let (status, resource) = Http::new(port, Some(SECRET))
+        .get(&format!("/api/runs/{run_id}"))
+        .await;
+    assert_eq!(status, 200, "{resource}");
+    assert_eq!(
+        resource["snapshot"]["conversationId"],
+        id.as_str(),
+        "{resource}"
+    );
 
     let history = ["session", "history", &id, "--json"];
     for (who, env) in [("operator", &[][..]), ("main", &as_main[..])] {

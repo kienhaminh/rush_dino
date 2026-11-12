@@ -10,7 +10,7 @@ use axum::{
 };
 use rushdino_agent::caller::{self, Caller};
 use rushdino_common::{orchestration::command_digest, AppError, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{Row, Sqlite, Transaction};
 
@@ -20,23 +20,82 @@ const MAX_TASK_CRITERIA: usize = 32;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct TaskInput {
-    command_id: String,
-    expected_version: u64,
-    title: String,
-    request: String,
-    criteria: Vec<String>,
-    project_id: String,
-    preferred_process_id: Option<String>,
+    pub(crate) command_id: String,
+    pub(crate) expected_version: u64,
+    pub(crate) title: String,
+    pub(crate) request: String,
+    pub(crate) criteria: Vec<String>,
+    pub(crate) project_id: String,
+    pub(crate) preferred_process_id: Option<String>,
     #[serde(default = "auto_selection")]
-    workflow_selection: String,
+    pub(crate) workflow_selection: String,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct TaskPatch {
+    pub(crate) command_id: String,
+    pub(crate) expected_version: u64,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) title: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) request: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) criteria: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) project_id: Option<String>,
+    // None retains the Workflow; Some(None) explicitly clears it.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) preferred_process_id: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) workflow_selection: Option<String>,
+}
+
+fn present<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct TaskDeleteCommand {
+    pub(crate) command_id: String,
+    pub(crate) expected_version: u64,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct TaskCommand {
-    command_id: String,
-    expected_version: u64,
-    action: String,
+    pub(crate) command_id: String,
+    pub(crate) expected_version: u64,
+    pub(crate) action: String,
     #[serde(default)]
     pub(super) question_id: Option<String>,
     #[serde(default)]
@@ -83,7 +142,39 @@ pub(crate) struct TaskListQuery {
     project_id: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TaskIdArgument {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TaskVersionArgument {
+    expected_version: u64,
+}
+
 impl TaskInput {
+    fn validate_for(&mut self, caller: Option<&Caller>) -> Result<()> {
+        if caller.is_some() && self.criteria.iter().any(|item| item.contains(['\r', '\n'])) {
+            return Err(AppError::Validation(
+                "Agent Task criteria must be single-line.".into(),
+            ));
+        }
+        self.validate()?;
+        if caller.is_some()
+            && (self.title.chars().count() > 80
+                || self.request.chars().count() > 500
+                || self.criteria.len() > 5
+                || self.criteria.iter().any(|item| item.chars().count() > 160))
+        {
+            return Err(AppError::Validation(
+                "Agent Tasks require a title up to 80 characters, request up to 500 characters and 1 to 5 single-line criteria up to 160 characters each.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn validate(&mut self) -> Result<()> {
         validate_command_id(&self.command_id)?;
         if !matches!(
@@ -372,6 +463,120 @@ impl OrchestrationService {
         self.task_get(self.graph_owner()?, id).await
     }
 
+    /// Agent/catalog admission, including caller-scoped request identity and bounded output.
+    pub(crate) async fn invoke_task_command(
+        &self,
+        owner: &str,
+        caller: Option<&Caller>,
+        operation: &str,
+        request_id: &str,
+        mut arguments: Value,
+    ) -> Result<Value> {
+        validate_command_id(request_id)?;
+        let identity = caller.map(|caller| {
+            (
+                &caller.actor,
+                &caller.turn,
+                &caller.session,
+                &caller.run,
+                &caller.root_session,
+                &caller.root_run,
+                &caller.conversation,
+                &caller.root_conversation,
+            )
+        });
+        let command_id = command_digest("task_catalog_request", &(operation, identity, request_id))
+            .map_err(|_| AppError::Validation("invalid Task request identity".into()))?;
+        let object = arguments
+            .as_object_mut()
+            .ok_or_else(|| AppError::Validation("Task arguments must be an object.".into()))?;
+        if object.contains_key("commandId") || object.contains_key("action") {
+            return Err(AppError::Validation(
+                "Task command identity and action come from admission.".into(),
+            ));
+        }
+        match operation {
+            "task.list" => {
+                let query: TaskListQuery = parse_task_arguments(arguments)?;
+                let items = self
+                    .list_tasks(owner, caller, query.project_id.as_deref())
+                    .await?;
+                Ok(
+                    json!({"items": items.iter().map(task_summary).collect::<Vec<_>>(), "replayed":false}),
+                )
+            }
+            "task.get" => {
+                let query: TaskIdArgument = parse_task_arguments(arguments)?;
+                let task = self.get_task(owner, caller, &query.id).await?;
+                let mut detail = task_summary(&task);
+                for field in [
+                    "request",
+                    "criteria",
+                    "projectId",
+                    "preferredProcessId",
+                    "workflowSelection",
+                ] {
+                    detail[field] = task[field].clone();
+                }
+                detail["replayed"] = json!(false);
+                Ok(detail)
+            }
+            "task.create" => {
+                object.insert("commandId".into(), json!(command_id));
+                object.entry("expectedVersion").or_insert_with(|| json!(0));
+                let input: TaskInput = parse_task_arguments(arguments)?;
+                let task = self.create_task(owner, caller, input).await?;
+                Ok(task_summary(&task))
+            }
+            "task.update" | "task.delete" | "task.start" | "task.resume" | "task.cancel" => {
+                let id = object
+                    .remove("id")
+                    .and_then(|id| id.as_str().map(str::to_owned))
+                    .filter(|id| !id.trim().is_empty())
+                    .ok_or_else(|| AppError::Validation("Task id is required.".into()))?;
+                match operation {
+                    "task.update" => {
+                        object.insert("commandId".into(), json!(command_id));
+                        let patch: TaskPatch = parse_task_arguments(arguments)?;
+                        let task = self.patch_task(owner, caller, &id, patch).await?;
+                        Ok(task_summary(&task))
+                    }
+                    "task.delete" => {
+                        let version: TaskVersionArgument = parse_task_arguments(arguments)?;
+                        self.delete_task_command(
+                            owner,
+                            caller,
+                            &id,
+                            &TaskDeleteCommand {
+                                command_id,
+                                expected_version: version.expected_version,
+                            },
+                        )
+                        .await
+                    }
+                    _ => {
+                        let version: TaskVersionArgument = parse_task_arguments(arguments)?;
+                        let task = self
+                            .command_task(
+                                owner,
+                                caller,
+                                &id,
+                                &TaskCommand {
+                                    command_id,
+                                    expected_version: version.expected_version,
+                                    action: operation.trim_start_matches("task.").into(),
+                                    ..Default::default()
+                                },
+                            )
+                            .await?;
+                        Ok(task_summary(&task))
+                    }
+                }
+            }
+            _ => Err(AppError::Validation("Unknown Task command.".into())),
+        }
+    }
+
     /// The Tasks of a Project, or all; an agent working in a Project sees only that Project's.
     pub(crate) async fn list_tasks(
         &self,
@@ -391,7 +596,9 @@ impl OrchestrationService {
     ) -> Result<Value> {
         self.ensure_task_project(owner, id, caller.and_then(|c| c.project.as_deref()))
             .await?;
-        self.task_get(owner, id).await
+        let task = self.task_get(owner, id).await?;
+        caller::bind_project(caller, task["projectId"].as_str())?;
+        Ok(task)
     }
 
     /// Creates a draft Task in a Project; the same command identity replays its receipt.
@@ -402,7 +609,7 @@ impl OrchestrationService {
         mut input: TaskInput,
     ) -> Result<Value> {
         caller::may_control(caller, "Tasks")?;
-        input.validate()?;
+        input.validate_for(caller)?;
         caller::bind_project(caller, Some(&input.project_id))?;
         self.task_create(owner, caller, input).await
     }
@@ -416,11 +623,72 @@ impl OrchestrationService {
         mut input: TaskInput,
     ) -> Result<Value> {
         caller::may_control(caller, "Tasks")?;
-        input.validate()?;
+        input.validate_for(caller)?;
         caller::bind_project(caller, Some(&input.project_id))?;
         self.ensure_task_project(owner, id, caller.and_then(|c| c.project.as_deref()))
             .await?;
-        self.task_update(owner, id, input).await
+        self.task_update(owner, caller, id, input).await
+    }
+
+    /// Merges a nonempty patch under the same write lock as version admission.
+    pub(crate) async fn patch_task(
+        &self,
+        owner: &str,
+        caller: Option<&Caller>,
+        id: &str,
+        patch: TaskPatch,
+    ) -> Result<Value> {
+        caller::may_control(caller, "Tasks")?;
+        validate_command_id(&patch.command_id)?;
+        if patch.title.is_none()
+            && patch.request.is_none()
+            && patch.criteria.is_none()
+            && patch.project_id.is_none()
+            && patch.preferred_process_id.is_none()
+            && patch.workflow_selection.is_none()
+        {
+            return Err(AppError::Validation("Task patch must not be empty.".into()));
+        }
+        let digest = command_digest("task_patch", &(id, &patch))
+            .map_err(|_| AppError::Validation("invalid Task patch".into()))?;
+        let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
+        let row = task_row(&mut tx, owner, id).await?;
+        caller::bind_project(caller, Some(&row.get::<String, _>("project_id")))?;
+        if receipt(&mut tx, owner, id, &patch.command_id, "update", &digest)
+            .await?
+            .is_some()
+        {
+            tx.commit().await?;
+            let mut task = self.get_task(owner, caller, id).await?;
+            task["replayed"] = json!(true);
+            return Ok(task);
+        }
+        check_version_state(&row, patch.expected_version, &["draft"])?;
+        let mut input = TaskInput {
+            command_id: patch.command_id,
+            expected_version: patch.expected_version,
+            title: patch.title.unwrap_or_else(|| row.get("title")),
+            request: patch.request.unwrap_or_else(|| row.get("request")),
+            criteria: match patch.criteria {
+                Some(criteria) => criteria,
+                None => serde_json::from_str(&row.get::<String, _>("criteria_json"))
+                    .map_err(|_| AppError::Agent("Stored Task criteria are invalid.".into()))?,
+            },
+            project_id: patch.project_id.unwrap_or_else(|| row.get("project_id")),
+            preferred_process_id: patch
+                .preferred_process_id
+                .unwrap_or_else(|| row.get("preferred_process_id")),
+            workflow_selection: patch
+                .workflow_selection
+                .unwrap_or_else(|| row.get("workflow_selection")),
+        };
+        input.validate_for(caller)?;
+        caller::bind_project(caller, Some(&input.project_id))?;
+        apply_task_update(&mut tx, owner, id, &input, &digest).await?;
+        tx.commit().await?;
+        let mut task = self.get_task(owner, caller, id).await?;
+        task["replayed"] = json!(false);
+        Ok(task)
     }
 
     /// Hides a settled Task while retaining its execution history.
@@ -435,34 +703,48 @@ impl OrchestrationService {
         let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
         let row = task_row(&mut tx, owner, id).await?;
         caller::bind_project(caller, Some(&row.get::<String, _>("project_id")))?;
-        check_version(&row, expected_version)?;
-        let state: String = row.get("state");
-        if !matches!(
-            state.as_str(),
-            "draft" | "needs_attention" | "completed" | "cancelled"
-        ) {
-            return Err(AppError::Conflict("task_not_deletable".into()));
-        }
-        let unsettled: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM task_planner_calls WHERE owner_id=? AND task_id=? AND state='planning' \
-             UNION ALL SELECT 1 FROM task_preparation_calls WHERE owner_id=? AND task_id=? AND state='planning' \
-             UNION ALL SELECT 1 FROM task_script_plans s JOIN task_phases p ON p.phase_id=s.phase_id WHERE p.owner_id=? AND p.task_id=? AND s.state='planning' \
-             UNION ALL SELECT 1 FROM (SELECT owner_id,task_id,workflow_id FROM task_phases UNION SELECT owner_id,task_id,workflow_id FROM task_script_batches) p \
-             LEFT JOIN works w ON w.owner_id=p.owner_id AND w.work_id=p.workflow_id \
-             WHERE p.owner_id=? AND p.task_id=? AND p.workflow_id IS NOT NULL AND \
-             (w.work_id IS NULL OR w.reason='deleted' OR w.state NOT IN ('completed','failed','cancelled') OR \
-             EXISTS(SELECT 1 FROM workflow_attempts a WHERE a.owner_id=p.owner_id AND a.work_id=p.workflow_id AND a.status IN ('running','unknown'))))",
-        )
-        .bind(owner).bind(id).bind(owner).bind(id).bind(owner).bind(id).bind(owner).bind(id)
-        .fetch_one(&mut *tx).await?;
-        if unsettled {
-            return Err(AppError::Conflict("task_work_unsettled".into()));
-        }
-        sqlx::query("UPDATE tasks SET deleted_at=?,version=version+1 WHERE owner_id=? AND task_id=? AND version=? AND deleted_at IS NULL")
-            .bind(chrono::Utc::now().to_rfc3339()).bind(owner).bind(id).bind(expected_version as i64)
-            .execute(&mut *tx).await?;
+        apply_task_delete(&mut tx, owner, id, &row, expected_version).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Replays the original deletion outcome even after the Task is hidden.
+    pub(crate) async fn delete_task_command(
+        &self,
+        owner: &str,
+        caller: Option<&Caller>,
+        id: &str,
+        request: &TaskDeleteCommand,
+    ) -> Result<Value> {
+        caller::may_control(caller, "Tasks")?;
+        validate_command_id(&request.command_id)?;
+        let digest = command_digest("task_delete", &(id, request.expected_version))
+            .map_err(|_| AppError::Validation("invalid Task delete".into()))?;
+        let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
+        let row = sqlx::query("SELECT * FROM tasks WHERE owner_id=? AND task_id=?")
+            .bind(owner)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Task".into()))?;
+        caller::bind_project(caller, Some(&row.get::<String, _>("project_id")))?;
+        if let Some(mut response) =
+            receipt(&mut tx, owner, id, &request.command_id, "delete", &digest).await?
+        {
+            response["replayed"] = json!(true);
+            tx.commit().await?;
+            return Ok(response);
+        }
+        if row.get::<Option<String>, _>("deleted_at").is_some() {
+            return Err(AppError::NotFound("Task".into()));
+        }
+        apply_task_delete(&mut tx, owner, id, &row, request.expected_version).await?;
+        let response = json!({"id":id, "deleted":true, "version":request.expected_version + 1, "replayed":false});
+        sqlx::query("INSERT INTO task_command_receipts(owner_id,task_id,command_id,operation,payload_digest,response_json,created_at) VALUES(?,?,?,'delete',?,?,?)")
+            .bind(owner).bind(id).bind(&request.command_id).bind(&digest).bind(response.to_string())
+            .bind(chrono::Utc::now().to_rfc3339()).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(response)
     }
 
     /// Starts, pauses, resumes or cancels a Task.
@@ -487,7 +769,7 @@ impl OrchestrationService {
         validate_command_id(&request.command_id)?;
         self.ensure_task_project(owner, id, caller.and_then(|c| c.project.as_deref()))
             .await?;
-        self.task_command(owner, id, request).await
+        self.task_command(owner, caller, id, request).await
     }
 
     pub(super) async fn task_list(&self, owner: &str, project: Option<&str>) -> Result<Vec<Value>> {
@@ -502,6 +784,9 @@ impl OrchestrationService {
                 Err(AppError::NotFound(_)) => continue,
                 Err(error) => return Err(error),
             };
+            if project.is_some_and(|project| detail["projectId"].as_str() != Some(project)) {
+                continue;
+            }
             if let Some(object) = detail.as_object_mut() {
                 object.remove("phases");
             }
@@ -616,14 +901,15 @@ impl OrchestrationService {
             return Err(AppError::Conflict("version_conflict".into()));
         }
         let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
-        if let Some(existing) = sqlx::query("SELECT task_id,create_payload_digest FROM tasks WHERE owner_id=? AND create_command_id=?")
+        if let Some(existing) = sqlx::query("SELECT task_id,project_id,create_payload_digest FROM tasks WHERE owner_id=? AND create_command_id=?")
             .bind(owner).bind(&input.command_id).fetch_optional(&mut *tx).await? {
+            caller::bind_project(caller, Some(&existing.get::<String, _>("project_id")))?;
             if existing.get::<String,_>("create_payload_digest") != digest {
                 return Err(AppError::Conflict("command_content_conflict".into()));
             }
             let id: String = existing.get("task_id");
             tx.commit().await?;
-            let mut task = self.task_get(owner, &id).await?;
+            let mut task = self.get_task(owner, caller, &id).await?;
             task["replayed"] = json!(true);
             return Ok(task);
         }
@@ -642,10 +928,18 @@ impl OrchestrationService {
             .bind(&input.request).bind(serde_json::to_string(&input.criteria).map_err(|_| AppError::Validation("invalid Task criteria".into()))?)
             .bind(&input.project_id).bind(&input.preferred_process_id).bind(&input.workflow_selection).bind(&now).bind(&now).bind(&origin).execute(&mut *tx).await?;
         tx.commit().await?;
-        self.task_get(owner, &id).await
+        let mut task = self.get_task(owner, caller, &id).await?;
+        task["replayed"] = json!(false);
+        Ok(task)
     }
 
-    async fn task_update(&self, owner: &str, id: &str, input: TaskInput) -> Result<Value> {
+    async fn task_update(
+        &self,
+        owner: &str,
+        caller: Option<&Caller>,
+        id: &str,
+        input: TaskInput,
+    ) -> Result<Value> {
         let digest = command_digest(
             "task_update",
             &(
@@ -661,38 +955,32 @@ impl OrchestrationService {
         )
         .map_err(|_| AppError::Validation("invalid Task payload".into()))?;
         let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
+        let row = task_row(&mut tx, owner, id).await?;
+        caller::bind_project(caller, Some(&row.get::<String, _>("project_id")))?;
         if receipt(&mut tx, owner, id, &input.command_id, "update", &digest)
             .await?
             .is_some()
         {
             tx.commit().await?;
-            let mut task = self.task_get(owner, id).await?;
+            let mut task = self.get_task(owner, caller, id).await?;
             task["replayed"] = json!(true);
             return Ok(task);
         }
-        validate_project_and_process(
-            &mut tx,
-            owner,
-            &input.project_id,
-            input.preferred_process_id.as_deref(),
-        )
-        .await?;
-        let row = task_row(&mut tx, owner, id).await?;
         check_version_state(&row, input.expected_version, &["draft"])?;
-        let version = input.expected_version as i64 + 1;
-        let now = chrono::Utc::now().to_rfc3339();
-        sqlx::query("UPDATE tasks SET version=?,title=?,request=?,criteria_json=?,project_id=?,preferred_process_id=?,workflow_selection=?,updated_at=? WHERE owner_id=? AND task_id=? AND version=? AND state='draft'")
-            .bind(version).bind(&input.title).bind(&input.request)
-            .bind(serde_json::to_string(&input.criteria).map_err(|_| AppError::Validation("invalid Task criteria".into()))?)
-            .bind(&input.project_id).bind(&input.preferred_process_id).bind(&input.workflow_selection).bind(&now).bind(owner).bind(id).bind(input.expected_version as i64)
-            .execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO task_command_receipts(owner_id,task_id,command_id,operation,payload_digest,response_json,created_at) VALUES(?,?,?,'update',?,'{}',?)")
-            .bind(owner).bind(id).bind(&input.command_id).bind(&digest).bind(&now).execute(&mut *tx).await?;
+        apply_task_update(&mut tx, owner, id, &input, &digest).await?;
         tx.commit().await?;
-        self.task_get(owner, id).await
+        let mut task = self.get_task(owner, caller, id).await?;
+        task["replayed"] = json!(false);
+        Ok(task)
     }
 
-    async fn task_command(&self, owner: &str, id: &str, request: &TaskCommand) -> Result<Value> {
+    async fn task_command(
+        &self,
+        owner: &str,
+        caller: Option<&Caller>,
+        id: &str,
+        request: &TaskCommand,
+    ) -> Result<Value> {
         let action = request.action.as_str();
         if !matches!(action, "start" | "cancel" | "resume" | "answer" | "approve") {
             return Err(AppError::Validation(
@@ -724,16 +1012,17 @@ impl OrchestrationService {
         )
         .map_err(|_| AppError::Validation("invalid Task command".into()))?;
         let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
+        let row = task_row(&mut tx, owner, id).await?;
+        caller::bind_project(caller, Some(&row.get::<String, _>("project_id")))?;
         if receipt(&mut tx, owner, id, &request.command_id, action, &digest)
             .await?
             .is_some()
         {
             tx.commit().await?;
-            let mut task = self.task_get(owner, id).await?;
+            let mut task = self.get_task(owner, caller, id).await?;
             task["replayed"] = json!(true);
             return Ok(task);
         }
-        let row = task_row(&mut tx, owner, id).await?;
         let state: String = row.get("state");
         check_version(&row, request.expected_version)?;
         let now = chrono::Utc::now().to_rfc3339();
@@ -964,7 +1253,9 @@ impl OrchestrationService {
         sqlx::query("INSERT INTO task_command_receipts(owner_id,task_id,command_id,operation,payload_digest,response_json,created_at) VALUES(?,?,?,?,?,'{}',?)")
             .bind(owner).bind(id).bind(&request.command_id).bind(action).bind(&digest).bind(&now).execute(&mut *tx).await?;
         tx.commit().await?;
-        self.task_get(owner, id).await
+        let mut task = self.get_task(owner, caller, id).await?;
+        task["replayed"] = json!(false);
+        Ok(task)
     }
 
     async fn ensure_task_project(
@@ -988,6 +1279,81 @@ impl OrchestrationService {
             _ => Ok(()),
         }
     }
+}
+
+fn parse_task_arguments<T: serde::de::DeserializeOwned>(arguments: Value) -> Result<T> {
+    serde_json::from_value(arguments)
+        .map_err(|error| AppError::Validation(format!("Invalid Task arguments: {error}")))
+}
+
+fn task_summary(task: &Value) -> Value {
+    let mut summary = json!({"id":task["id"], "title":task["title"], "state":task["state"], "version":task["version"]});
+    if let Some(replayed) = task.get("replayed") {
+        summary["replayed"] = replayed.clone();
+    }
+    summary
+}
+
+async fn apply_task_update(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    id: &str,
+    input: &TaskInput,
+    digest: &str,
+) -> Result<()> {
+    validate_project_and_process(
+        tx,
+        owner,
+        &input.project_id,
+        input.preferred_process_id.as_deref(),
+    )
+    .await?;
+    let version = input.expected_version as i64 + 1;
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query("UPDATE tasks SET version=?,title=?,request=?,criteria_json=?,project_id=?,preferred_process_id=?,workflow_selection=?,updated_at=? WHERE owner_id=? AND task_id=? AND version=? AND state='draft'")
+        .bind(version).bind(&input.title).bind(&input.request)
+        .bind(serde_json::to_string(&input.criteria).map_err(|_| AppError::Validation("invalid Task criteria".into()))?)
+        .bind(&input.project_id).bind(&input.preferred_process_id).bind(&input.workflow_selection).bind(&now).bind(owner).bind(id).bind(input.expected_version as i64)
+        .execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO task_command_receipts(owner_id,task_id,command_id,operation,payload_digest,response_json,created_at) VALUES(?,?,?,'update',?,'{}',?)")
+        .bind(owner).bind(id).bind(&input.command_id).bind(digest).bind(&now).execute(&mut **tx).await?;
+    Ok(())
+}
+
+async fn apply_task_delete(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    id: &str,
+    row: &sqlx::sqlite::SqliteRow,
+    expected_version: u64,
+) -> Result<()> {
+    check_version(row, expected_version)?;
+    let state: String = row.get("state");
+    if !matches!(
+        state.as_str(),
+        "draft" | "needs_attention" | "completed" | "cancelled"
+    ) {
+        return Err(AppError::Conflict("task_not_deletable".into()));
+    }
+    let unsettled: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM task_planner_calls WHERE owner_id=? AND task_id=? AND state='planning' \
+         UNION ALL SELECT 1 FROM task_preparation_calls WHERE owner_id=? AND task_id=? AND state='planning' \
+         UNION ALL SELECT 1 FROM task_script_plans s JOIN task_phases p ON p.phase_id=s.phase_id WHERE p.owner_id=? AND p.task_id=? AND s.state='planning' \
+         UNION ALL SELECT 1 FROM (SELECT owner_id,task_id,workflow_id FROM task_phases UNION SELECT owner_id,task_id,workflow_id FROM task_script_batches) p \
+         LEFT JOIN works w ON w.owner_id=p.owner_id AND w.work_id=p.workflow_id \
+         WHERE p.owner_id=? AND p.task_id=? AND p.workflow_id IS NOT NULL AND \
+         (w.work_id IS NULL OR w.reason='deleted' OR w.state NOT IN ('completed','failed','cancelled') OR \
+         EXISTS(SELECT 1 FROM workflow_attempts a WHERE a.owner_id=p.owner_id AND a.work_id=p.workflow_id AND a.status IN ('running','unknown'))))",
+    )
+    .bind(owner).bind(id).bind(owner).bind(id).bind(owner).bind(id).bind(owner).bind(id)
+    .fetch_one(&mut **tx).await?;
+    if unsettled {
+        return Err(AppError::Conflict("task_work_unsettled".into()));
+    }
+    sqlx::query("UPDATE tasks SET deleted_at=?,version=version+1 WHERE owner_id=? AND task_id=? AND version=? AND deleted_at IS NULL")
+        .bind(chrono::Utc::now().to_rfc3339()).bind(owner).bind(id).bind(expected_version as i64)
+        .execute(&mut **tx).await?;
+    Ok(())
 }
 
 pub(super) async fn validate_project_and_process(
@@ -1079,19 +1445,23 @@ async fn receipt(
     command: &str,
     operation: &str,
     digest: &str,
-) -> Result<Option<bool>> {
-    let row = sqlx::query("SELECT operation,payload_digest FROM task_command_receipts WHERE owner_id=? AND task_id=? AND command_id=?")
-        .bind(owner).bind(task).bind(command).fetch_optional(&mut **tx).await?;
-    match row {
-        None => Ok(None),
-        Some(row)
-            if row.get::<String, _>("operation") == operation
-                && row.get::<String, _>("payload_digest") == digest =>
-        {
-            Ok(Some(true))
-        }
-        Some(_) => Err(AppError::Conflict("command_content_conflict".into())),
+) -> Result<Option<Value>> {
+    let rows = sqlx::query("SELECT task_id,payload_digest,response_json FROM task_command_receipts WHERE owner_id=? AND operation=? AND command_id=?")
+        .bind(owner).bind(operation).bind(command).fetch_all(&mut **tx).await?;
+    if rows.is_empty() {
+        return Ok(None);
     }
+    // Legacy identities were Task-scoped; replay them without admitting another target.
+    let row = rows
+        .iter()
+        .find(|row| row.get::<String, _>("task_id") == task)
+        .ok_or_else(|| AppError::Conflict("command_content_conflict".into()))?;
+    if row.get::<String, _>("payload_digest") != digest {
+        return Err(AppError::Conflict("command_content_conflict".into()));
+    }
+    serde_json::from_str(&row.get::<String, _>("response_json"))
+        .map(Some)
+        .map_err(|_| AppError::Agent("Stored Task receipt is invalid.".into()))
 }
 
 pub(super) async fn insert_phase(

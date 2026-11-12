@@ -254,8 +254,8 @@ deferred.
   services launched by the Supervisor as a group, outside the per-command
   deadline, and stopped on release, TTL expiry, by the operator or via
   `rushdino env`), access (a server-allocated port and a stable local URL) and data (an
-  explicit strategy: none, a SQLite copy, or a Postgres database from a
-  template; a prototype never reads or writes the real database).
+  explicit strategy: none or a SQLite copy; a prototype never reads or writes
+  the real database).
 - The shell fence's writable folders are widened per Environment, not to the
   whole Project folder.
 - The repository declares its environment in a committed, versioned file; new
@@ -269,6 +269,11 @@ deferred.
   handed-off Environments keep an audit record for 30 days after their resources
   are removed.
 - Running services needs the qualified Supervisor (macOS 26 on Apple silicon).
+- `postgres-template` is retired: the runtime no longer administers external
+  databases or accepts `url_env`. Existing declarations fail admission rather
+  than silently becoming `none`. A legacy row with a database reference remains
+  tracked and refuses removal/handoff until the operator cleans up that database
+  and clears the reference. No automatic migration drops external resources.
 
 Why: a delivered diff or PR could not be tried by hand, and agent-created
 worktrees had no owner for processes, ports or cleanup. Rejected: containers or
@@ -277,6 +282,10 @@ is added when a Project needs it),
 Environments owned by the Workflow run, and agent-created worktrees from
 instructions.
 
+The PostgreSQL template strategy was removed because administering an external
+database adds credentials, client tooling and cleanup responsibilities the current
+product does not need. File-owned SQLite copies keep resource ownership local.
+
 ## A Task is a brief: what to deliver, never how (ADR 0086)
 
 - A Task definition has a title under 80 characters, a request of 1 to 3
@@ -284,9 +293,10 @@ instructions.
   and 1 to 5 one-line criteria under 160 characters each, checkable on the
   deliverable. How the work runs (phases, steps, attempts, review passes)
   belongs to the Workflow's instructions, or to the planner for adaptive work.
-- The rule lives in the `workflow-orchestration` skill and Rex's Preparation
-  prompt. `rushdino task create` refuses a definition outside the bounds and
-  names the rule it broke.
+- The rule lives in domain admission for agent writes, with guidance in the
+  `workflow-orchestration` skill and Rex's Preparation prompt. Create and
+  update validate the final definition; partial update merges atomically
+  before applying those bounds (ADR 0099).
 - The server keeps its wider storage limits, so operator-written Tasks and
   existing Tasks stay valid and editable.
 

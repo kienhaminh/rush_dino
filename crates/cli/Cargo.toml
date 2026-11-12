@@ -42,6 +42,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 
 [dev-dependencies]
 futures.workspace = true
+rushdino-common = { path = "../common", features = ["test-support"] }
 rushdino-supervisor = { path = "../supervisor" }
 sha2.workspace = true
 sqlx.workspace = true

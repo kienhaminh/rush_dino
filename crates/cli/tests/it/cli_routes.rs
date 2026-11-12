@@ -152,7 +152,7 @@ fn every_cli_api_call_names_a_registered_route() {
     let calls = calls();
     // The scan must see the paths built each way the commands build them.
     for expected in [
-        "/api/runs/*/wait",
+        "/api/runs/*/abort",
         "/api/sessions/*/runs",
         "/api/background-processes/*/logs",
         "/api/commands/v1/invoke",

@@ -1,0 +1,5 @@
+PASS parallel_delegations_get_separate_worktrees_and_branches
+PASS worktree_list_shows_owner_branch_and_state
+PASS delegation_worktree_cap_is_enforced
+PASS gc_removes_only_clean_merged_delegation_worktrees
+PASS h6

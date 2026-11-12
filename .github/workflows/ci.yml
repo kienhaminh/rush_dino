@@ -2,9 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [dev, main]
   pull_request:
-    branches: [main]
+    branches: [dev, main]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 env:
   # Reduce CI artifacts and linker work without changing local debug profiles.
@@ -26,8 +30,6 @@ jobs:
         run: |
           cargo hakari generate --diff
           cargo hakari manage-deps --dry-run
-      - name: Check
-        run: cargo check --workspace
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
@@ -64,9 +66,6 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
-      - name: Build native macOS app
-        working-directory: macos
-        run: swift build
       - name: Test native macOS app
         working-directory: macos
         run: swift test

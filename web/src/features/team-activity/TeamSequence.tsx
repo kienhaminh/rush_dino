@@ -171,7 +171,7 @@ export function TeamSequence({
                 {id === "main" ? (
                   <LottieAvatar data={mascotAnimation} size={26} />
                 ) : known.has(id) ? (
-                  <AgentAvatar id={id} size={26} />
+                  <AgentAvatar id={id} name={name(id)} size={26} />
                 ) : (
                   <span>{id === "operator" ? "You" : "?"}</span>
                 )}

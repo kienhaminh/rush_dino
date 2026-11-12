@@ -202,7 +202,7 @@ async fn durable_approval_survives_gate_restart_and_decision_is_claimed_once() {
 
     let home = tempfile::tempdir().unwrap();
     let pool = Arc::new(
-        rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+        rushdino_common::test_db::file_pool(&home.path().join("data.db"))
             .await
             .unwrap(),
     );
@@ -486,7 +486,7 @@ async fn legacy_durable_shell_approval_recovers_full_action_and_fails_closed_wit
     use std::sync::Arc;
     let home = tempfile::tempdir().unwrap();
     let pool = Arc::new(
-        rushdino_common::db::open_and_migrate(&home.path().join("legacy.db"))
+        rushdino_common::test_db::file_pool(&home.path().join("legacy.db"))
             .await
             .unwrap(),
     );

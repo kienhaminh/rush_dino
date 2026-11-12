@@ -7,8 +7,8 @@ use axum::{
 use serde::Deserialize;
 use uuid::Uuid;
 
-use rushdino_agent::{InputRequestResult, RunKind, RunListFilter, RunSnapshot, RunStart, RunState};
-use rushdino_common::Result;
+use rushdino_agent::{InputRequestResult, RunKind, RunListFilter, RunSnapshot, RunState};
+use rushdino_common::{commands::CommandStatus, error::RefusalKind, AppError, Result};
 
 use crate::state::AppState;
 
@@ -53,77 +53,77 @@ pub async fn create_run(
     agent: crate::routes::RequestCaller,
     Json(payload): Json<CreateRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
-    let engine = state.engine()?;
-    let selected_skills = engine.select_run_skills(payload.skill_names)?;
     let caller = agent.caller();
-    let relay_session = caller
-        .as_ref()
-        .filter(|caller| payload.project_id.is_some() && caller.is_main())
-        .and_then(|caller| caller.root_session.as_deref().or(caller.session.as_deref()));
-    if relay_session.is_some()
-        && payload
-            .session_id
-            .as_deref()
-            .is_some_and(|session| Some(session) != relay_session)
-    {
-        return Err(rushdino_common::AppError::Validation(
-            "A Project relay must keep its originating session.".into(),
-        ));
-    }
-    let session_id = relay_session
-        .map(str::to_owned)
-        .or(payload.session_id)
-        .unwrap_or_else(|| format!("ui-run-{}", Uuid::new_v4()));
-    let relay_origin = caller
-        .as_ref()
-        .filter(|caller| payload.project_id.is_some() && caller.is_main())
-        .and_then(|caller| {
-            caller
-                .root_conversation
-                .as_deref()
-                .or(caller.conversation.as_deref())
-        });
-    let conversation_id = payload
-        .conversation_id
-        .as_deref()
-        .or(relay_origin)
-        .unwrap_or("desktop");
-    let mut overrides = if payload.project_id.is_some() {
-        crate::run_overrides::resolve_project_run_overrides(
-            &state,
-            payload.profile_id,
-            payload.model,
-            payload.thinking_mode,
-        )
-        .await?
-    } else {
-        crate::run_overrides::resolve_run_overrides(
-            &state,
-            payload.profile_id,
-            payload.model,
-            payload.thinking_mode,
-        )
-        .await?
-    };
-    overrides.selected_skills = selected_skills;
+    // Legacy HTTP normalized selections before admission; command arguments remain strict.
+    let mut seen_skills = std::collections::HashSet::new();
+    let skill_names = payload
+        .skill_names
+        .into_iter()
+        .filter(|name| seen_skills.insert(name.clone()))
+        .collect();
     let project_id = match payload.project_id.as_deref() {
         Some(project) => {
             Some(crate::project_store::resolve_project(state.pool().as_ref(), project).await?)
         }
         None => None,
     };
-    let run = engine
-        .start_run(
-            agent.caller().as_ref(),
-            RunStart {
-                session_id: &session_id,
-                conversation_id,
-                message: &payload.message,
-                project: project_id.as_deref(),
-                overrides,
-            },
-        )
-        .await?;
+    let owner = state.orchestration.principal().id;
+    let identity = caller.as_ref().map(|caller| {
+        serde_json::json!({
+            "actor":caller.actor, "turn":caller.turn, "session":caller.session,
+            "run":caller.run, "rootSession":caller.root_session, "rootRun":caller.root_run,
+            "conversation":caller.conversation, "rootConversation":caller.root_conversation,
+        })
+    });
+    let logical_owner =
+        rushdino_common::digest::sha256_hex(serde_json::json!([owner, identity]).to_string());
+    // Legacy HTTP has no retry key: each request is a new admission, not a retry promise.
+    let request_id = Uuid::new_v4().to_string();
+    let admission = crate::run_operations::start(
+        state.runtime.as_ref(),
+        &logical_owner,
+        caller.as_ref(),
+        &request_id,
+        crate::run_operations::StartRunInput {
+            message: payload.message,
+            project_id,
+            conversation_id: payload.conversation_id,
+            session_id: payload.session_id,
+            profile_id: payload.profile_id,
+            model: payload.model,
+            thinking_mode: payload.thinking_mode,
+            skill_names,
+        },
+    )
+    .await?;
+    let data = match (admission.status, admission.data) {
+        (CommandStatus::Accepted | CommandStatus::Succeeded, Some(data)) => data,
+        _ => {
+            return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "run_admission_unknown",
+                message: format!(
+                    "Run admission outcome is unknown for request {request_id}. Inspect existing runs before submitting new work; this request was not retried."
+                ),
+            });
+        }
+    };
+    let run = state
+        .runtime
+        .agent_runtime()
+        .get_run(&data.run.id)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, run_id=%data.run.id, "admitted HTTP run snapshot is unavailable");
+            AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "run_snapshot_unavailable",
+                message: format!(
+                    "Run {} was admitted, but its current snapshot could not be read. Inspect this run; do not resubmit the work.",
+                    data.run.id
+                ),
+            }
+        })?;
     Ok(Json(run))
 }
 

@@ -1,16 +1,28 @@
 #!/usr/bin/env bash
 # Build the native SwiftUI client (macos/), bundle rushdino-server and
 # rushdino-supervisor into it, and run.
-# `release` builds an optimized dist/RushDino.app and signs + notarizes it when
-# APPLE_SIGNING_IDENTITY and APPLE_NOTARY_PROFILE are set.
+# `release` builds an optimized, ad-hoc signed local app; uploading is explicit
+# through scripts/sign-and-notarize.sh.
 set -euo pipefail
 
-MODE="${1:-run}"
+usage() {
+  echo "usage: $0 [build|fast|release|run|smoke|openui-smoke|studio-smoke|--debug|--logs|--verify]" >&2
+  exit 2
+}
+[[ $# -le 1 ]] || usage
+MODE="${1-run}"
+case "$MODE" in
+  --build|build|release|--smoke|smoke|openui-smoke|studio-smoke)
+    STOP_APP=0 ;;
+  fast|--fast|run|--debug|debug|--logs|logs|--verify|verify)
+    STOP_APP=1 ;;
+  *) usage ;;
+esac
+
 APP_NAME="RushDino"
 EXECUTABLE="RushDino"
 # SwiftPM product that becomes the bundle executable.
 SWIFT_PRODUCT="RushDinoMac"
-BUNDLE_ID="ai.rushdino.desktop"
 BUILD_CONFIGURATION="${RUSHDINO_BUILD_CONFIGURATION:-debug}"
 if [[ "$MODE" == "release" ]]; then
   BUILD_CONFIGURATION="release"
@@ -19,6 +31,7 @@ fi
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MACOS_DIR="$ROOT_DIR/macos"
 DIST_DIR="${RUSHDINO_DIST_DIR:-$ROOT_DIR/dist}"
+[[ "$DIST_DIR" == /* ]] || DIST_DIR="$ROOT_DIR/$DIST_DIR"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
 APP_CONTENTS="$APP_BUNDLE/Contents"
 APP_MACOS="$APP_CONTENTS/MacOS"
@@ -29,23 +42,17 @@ APP_VERSION="${RUSHDINO_APP_VERSION:-$(
 )}"
 APP_BUILD_NUMBER="${RUSHDINO_BUILD_NUMBER:-1}"
 
-# Build the one shared offline renderer before packaging it into the app.
-(
-  cd "$ROOT_DIR/web"
-  bun run scripts/build-panel.mjs
-)
-
-if [[ "$MODE" != "smoke" && "$MODE" != "--smoke" && "$MODE" != "openui-smoke" && "$MODE" != "studio-smoke" ]]; then
-  python3 - "$BUNDLE_ID" "$EXECUTABLE" <<'PY'
+python3 - "$APP_BUNDLE" "$EXECUTABLE" "$STOP_APP" <<'PY'
 import os
-import plistlib
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-bundle_id, executable_name = sys.argv[1:]
+bundle_path, executable_name, stop_app = sys.argv[1:]
+target_bundle = Path(bundle_path).resolve()
+target_executable = target_bundle / "Contents" / "MacOS" / executable_name
 processes = []
 for line in subprocess.check_output(["ps", "-axo", "pid=,ppid=,uid=,comm="], text=True).splitlines():
     fields = line.split(None, 3)
@@ -54,15 +61,11 @@ for line in subprocess.check_output(["ps", "-axo", "pid=,ppid=,uid=,comm="], tex
 
 apps = {}
 for pid, _, executable in processes:
-    if executable.name != executable_name or executable.parent.name != "MacOS":
-        continue
-    bundle = executable.parent.parent.parent
-    try:
-        with (bundle / "Contents" / "Info.plist").open("rb") as source:
-            if plistlib.load(source).get("CFBundleIdentifier") == bundle_id:
-                apps[pid] = bundle.resolve()
-    except (OSError, plistlib.InvalidFileException):
-        continue
+    if executable.resolve() == target_executable:
+        apps[pid] = target_bundle
+
+if apps and stop_app != "1":
+    raise SystemExit(f"RushDino is running from {target_bundle}; close it before replacing this bundle.")
 
 targets = set(apps)
 targets.update(pid for pid, parent, executable in processes
@@ -85,7 +88,12 @@ while targets:
     if targets:
         time.sleep(0.1)
 PY
-fi
+
+# Build the one shared offline renderer before packaging it into the app.
+(
+  cd "$ROOT_DIR/web"
+  bun run scripts/build-panel.mjs
+)
 
 # 1. Rust backend.
 cd "$ROOT_DIR"
@@ -155,14 +163,7 @@ open_app() {
 }
 
 case "$MODE" in
-  --build|build)
-    ;;
-  release)
-    if [[ -n "${APPLE_SIGNING_IDENTITY:-}" && -n "${APPLE_NOTARY_PROFILE:-}" ]]; then
-      "$ROOT_DIR/scripts/sign-and-notarize.sh"
-    else
-      echo "ℹ APPLE_SIGNING_IDENTITY / APPLE_NOTARY_PROFILE not set — using ad-hoc signature"
-    fi
+  --build|build|release)
     ;;
   fast|--fast|run)
     open_app
@@ -194,9 +195,5 @@ case "$MODE" in
     open_app
     sleep 2
     pgrep -x "$EXECUTABLE" >/dev/null
-    ;;
-  *)
-    echo "usage: $0 [build|fast|release|run|smoke|openui-smoke|studio-smoke|--debug|--logs|--verify]" >&2
-    exit 2
     ;;
 esac

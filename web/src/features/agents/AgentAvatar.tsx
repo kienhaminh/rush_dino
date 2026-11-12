@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useQuery } from "@tanstack/react-query";
 import type { AnimationItem } from "lottie-web";
+import { cn } from "@/lib/utils";
 import { MascotAvatar } from "../chat/MascotAvatar";
-import { agentsApi, agentKeys } from "./api";
 
 const reducedMotion = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -16,21 +15,26 @@ const subscribeVisibility = (notify: () => void) => {
   return () => document.removeEventListener("visibilitychange", notify);
 };
 
-export function AgentAvatar({ id, size = 44 }: { id: string; size?: number }) {
-  const avatar = useQuery({
-    queryKey: agentKeys.avatar(id),
-    queryFn: ({ signal }) => agentsApi.avatar(id, signal),
-    staleTime: Infinity,
-    retry: 1,
-  });
-  return avatar.data ? (
-    <LottieAvatar
-      key={`${id}:${avatar.dataUpdatedAt}`}
-      data={avatar.data}
-      size={size}
-    />
-  ) : (
-    <Fallback size={size} />
+export function AgentAvatar({
+  id,
+  name = id,
+  size = 44,
+}: {
+  id: string;
+  name?: string;
+  size?: number;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "grid shrink-0 place-items-center rounded-xl bg-muted font-semibold text-muted-foreground",
+        size >= 48 ? "text-2xl" : size >= 36 ? "text-lg" : "text-xs",
+      )}
+      style={{ width: size, height: size }}
+    >
+      {Array.from(name.trim() || id.trim())[0]?.toLocaleUpperCase() ?? "?"}
+    </span>
   );
 }
 function Fallback({ size }: { size: number }) {

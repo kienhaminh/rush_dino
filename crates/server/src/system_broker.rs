@@ -187,67 +187,31 @@ impl SystemBroker for LocalSystemBroker {
         {
             command_task |= commands.run_is_command_task(run).await?;
         }
-        if !command_task {
-            let Some(words) = rushdino_common::commands::split_cli_words(&request.command) else {
-                return Ok(None);
-            };
-            if !matches!(words.as_slice(), [program, group, action, ..]
-                if program == "rushdino" && group == "run" && action == "wait")
-            {
-                return Ok(None);
-            }
-            let args = rushdino_common::commands::RunWaitArgs::parse(&words[3..])
-                .map_err(|error| AppError::Validation(error.message))?;
-            let caller = caller
-                .ok_or_else(|| AppError::Validation("run wait requires its caller".into()))?;
-            if caller.run != request.run_id || request.host_cwd.is_some() {
-                return Err(AppError::Validation(
-                    "run wait cannot change caller or host directory".into(),
-                ));
-            }
-            self.runtime.ensure_sees_run(&args.id, Some(caller)).await?;
-            if caller.run.as_deref() == Some(args.id.as_str()) {
-                return Err(AppError::Validation("a run cannot wait for itself".into()));
-            }
-            let snapshot = tokio::time::timeout(
-                std::time::Duration::from_secs(request.timeout_secs),
-                self.runtime.wait_for_run(
-                    &args.id,
-                    std::time::Duration::from_millis(args.timeout_ms),
-                    args.finished,
-                ),
-            )
-            .await
-            .map_err(|_| AppError::Agent("shell_exec timed out".into()))??;
-            let stdout = if args.json {
-                serde_json::to_string_pretty(&snapshot)
-                    .map_err(|error| AppError::Agent(error.to_string()))?
+        let Some(caller) = caller else {
+            return if command_task {
+                Err(AppError::Validation(
+                    "command-task CLI requires its caller".into(),
+                ))
             } else {
-                format!(
-                    "  {} {} {}\n      {} / {}\n",
-                    snapshot.state.as_str(),
-                    snapshot.title,
-                    snapshot.id,
-                    snapshot.provider,
-                    snapshot.model
-                )
+                Ok(None)
             };
-            return Ok(Some(ShellExecResult {
-                exit_status: "exit status: 0".into(),
-                stdout,
-                stderr: String::new(),
-                cwd: request.workspace.clone(),
-                source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
-            }));
-        }
-        let caller = caller
-            .ok_or_else(|| AppError::Validation("command-task CLI requires its caller".into()))?;
+        };
         if caller.run != request.run_id || request.host_cwd.is_some() {
+            if !command_task {
+                return Ok(None);
+            }
             return Err(AppError::Validation(
                 "command-task CLI cannot change caller or host directory".into(),
             ));
         }
-        let result = commands.invoke_task_cli(caller, &request.command).await?;
+        let result = match commands
+            .invoke_management_cli(caller, &request.command, request.timeout_secs)
+            .await?
+        {
+            Some(result) => result,
+            None if command_task => commands.invoke_task_cli(caller, &request.command).await?,
+            None => return Ok(None),
+        };
         Ok(Some(ShellExecResult {
             exit_status: result.exit_code().to_string(),
             stdout: serde_json::to_string(&result)

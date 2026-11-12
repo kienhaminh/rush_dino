@@ -12,7 +12,7 @@ let package = Package(
         .library(name: "RushDinoCore", targets: ["RushDinoCore"]),
     ],
     dependencies: [
-        // Plays the teammates' Lottie avatars. The precompiled mirror upstream recommends.
+        // Plays the branded Dino mascot. The precompiled mirror upstream recommends.
         .package(url: "https://github.com/airbnb/lottie-spm.git", from: "4.6.1"),
     ],
     targets: [

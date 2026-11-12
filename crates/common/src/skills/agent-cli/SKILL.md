@@ -3,7 +3,7 @@ name: agent-cli
 description: Use RushDino's documented commands and the rushdino CLI to work with projects and their folders, sessions, cron jobs, workflows, tasks, specs, background processes and runs. Use this skill whenever you need to link a folder to a project, start a turn in a session, schedule work, inspect workflow status, or start and follow runs.
 ---
 
-RushDino has two command surfaces. Check the catalog first; use the older CLI table below only for what the catalog does not cover.
+RushDino has two command surfaces. Check the catalog first; use the older CLI table below only for what the catalog does not cover. Task and Run catalog commands return one JSON envelope on stdout by default; use `--json` only on older commands that document it. Config and skill management still use the older CLI.
 
 ## Documented commands: the catalog is the source of truth
 
@@ -22,18 +22,17 @@ Your shell's `rushdino` runs as you, never as the operator. Who may run what:
 - **Background sessions** (UI actions) only read: anything that changes something gets 403 `read_only`.
 - **The operator only:** credentials and provider keys, `security.*` and other settings that bound agents (fence, Jev, Telegram users, providers, MCP servers), approving drafts, Specs and Workflows, Environment handoff and releasing the kill switch. Everyone gets 403 `operator_only`: ask the user to do them in the app.
 
-`rushdino <scope> --help` lists a scope's commands. Report a change as done only when the result has `"status":"succeeded"` and its completion signal holds. If no listed command fits, say so; never claim a change you did not make.
+`rushdino <scope> --help` lists a scope's commands. Read `catalog describe` or the command's `--help` for its full current syntax and schema. Report completion from the command's completion signals, not status alone: Run admission and observation are not work completion (see below). If no listed command fits, say so; never claim a change you did not make.
 
 Projects and their folders (`project.*`), files, workspaces, processes, artifacts and the host (`machine.*`) are documented there and are not repeated below. `project.folder.unlink` needs the user's OK first, even when you run it from a shell.
 
 ## Older CLI commands
 
-Run these through the `bash` tool with `--json` for machine-readable output.
+Run these through the `bash` tool with `--json` where documented for machine-readable output. Task and Run catalog operations belong to the section below, not this table.
 
 | Need | How |
 |---|---|
 | Hand work to a teammate | `rushdino agent message <to> --message <text>`; Main only: `rushdino agent assign <id> --message <text> [--model-tier fast\|balanced\|deep] --json` |
-| Start a turn in a session (Main only) | `rushdino run start --conversation <id> --message <text> --json`; anyone else: `rushdino agent message main --message <text>` |
 | Schedule recurring work | `rushdino cron create --schedule <expr> --prompt <text> --json`; for a Workflow Task add `--project <id> --workflow <id> --criterion <text>` |
 | Pause / resume a cron job | `rushdino cron pause <id>` / `rushdino cron resume <id>` |
 | Trigger a cron job now | `rushdino cron trigger <id> --json` |
@@ -45,7 +44,6 @@ Run these through the `bash` tool with `--json` for machine-readable output.
 | Find the checks that verify code in a folder | `rushdino project checks [--dir <path>] --json` |
 | Outline a code folder, find a symbol, see git state | `rushdino repo map [--query <words>] --json` / `rushdino repo symbol <name> --refs --json` / `rushdino repo status --json` |
 | Run a dev server, watcher or long test in the background | `rushdino process start --name <n> -- <command>`, then `process wait <n> --for-output <regex>`, `process logs <n>`, `process stop <n>` |
-| Follow a run | `rushdino run list --json` / `rushdino run get <id> --json` / `rushdino run wait <id> --json` |
 | Generate an image | `rushdino image generate --prompt <text> --name <snake_case> --json` |
 | Search memory, past conversations or a library | `rushdino memory search <q>`, `rushdino session search <q>`, `rushdino knowledge search <q> --project <id>`; Dreaming learns the rest |
 | Read / write / edit files | use `read`, `write`, `edit` tools |
@@ -155,17 +153,19 @@ rushdino process stop <id|name> [--json]
 - `wait` returns `outcome`: `matched` (with `line`), `exited` or `timed_out`, plus the last 20 lines in `tail` when nothing matched; it exits 1 unless it matched (or, without `--for-output`, the process ended). It searches all kept output, so a line printed before the call still matches.
 - `stop` sends SIGTERM to the process group and SIGKILL after 5 seconds. You see and stop only your own processes and your Project's.
 
-### Runs
+### Tasks and Runs: discover, act, reconcile
 
-```
-rushdino run list [--state <state>] [--limit N] [--json]
-rushdino run get <id> [--json]
-rushdino run start --message <text> [--project <id> | --conversation <id>] [--session <id>] [--json]
-rushdino run wait <id> [--timeout-ms N] [--finished] [--json]
-```
+- A Task owns a durable brief and Workflow; a Run is one agent execution. Discover `task.list|get|create|update|delete|start|resume|cancel` and `run.start|get|wait` through `rushdino catalog describe --command-id <scope.operation> --json`. Use the returned schema and help rather than guessing flags from older CLI commands.
+- Supply arguments either as typed flags or as one `--args-json` object, never both. Resource IDs are `arguments.id` (`--id`), not positional IDs or envelope `taskId`. Request identity is metadata supplied with `--request-id`, outside the argument object. These operations need no `--json`.
+- For Task changes, retain the request identity and original payload. Read the Task's `version` and pass it as `expectedVersion` for update, delete, start, resume or cancel. On a version conflict, inspect and decide whether a new action is appropriate; do not silently fetch a newer version and reapply. After `unknown`, reconcile the identical request instead of inventing a new identity. A missing ordinary get after deletion does not prove the deletion never happened. Load `workflow-orchestration` for the Task brief and recovery strategy.
+- Main starts a Run with `run.start`; other agents ask Main via `rushdino agent message main --message <text>`. Keep the start request identity and payload before sending. `accepted` means durable admission, still pending. After `unknown`, retry the same identity and payload to reconcile admission, never start again with a new identity. A replay returns the original admission snapshot; observe its Run ID for current state.
+- Run results live in `data.run` with `id`, `state`, `outcome` and `error`. Command `status: succeeded` means admission/observation completed, not that the Run succeeded. Only `outcome: success` supports reporting work success; `failure` and `aborted` are terminal but unsuccessful, and `pending` is unfinished.
+- Use `rushdino run wait --id <run-id>` to wait for completion or intervention. The default `--until actionable` returns for terminal states or `awaiting_input`, `awaiting_approval` or `blocked`; handle intervention through the existing conversation/approval channel. Use `--until terminal` only when terminal state is needed. `--timeout-ms` accepts 0 through 60000 (default 25000). Deadline expiry returns `accepted` with the current snapshot, not completion or cancellation. After `unknown` (`data: null`), observe the same Run with get/wait again; a wait timeout or disconnect never aborts it.
+
+For example, `rushdino run get --id <run-id>` reads current state; `rushdino run wait --args-json '{"id":"run_demo","until":"terminal","timeoutMs":25000}'` uses the object form. Run listing and abort remain older commands; discover their syntax separately with `--help`.
 
 ### Errors and approval
 
-- A server error exits 1 with the error on stderr.
+- For Task and Run catalog operations, read the stdout envelope's status, data and error even on non-zero exit; exit code alone cannot establish work success or whether an unknown mutation happened. Older commands document their own stderr/exit behavior.
 - An operator-only call exits 1 with `operator_only`; ask the user instead of retrying.
 - `rushdino project folder unlink` needs the user's OK: the `bash` tool asks before the command runs. Run it only when the user asked for that change.

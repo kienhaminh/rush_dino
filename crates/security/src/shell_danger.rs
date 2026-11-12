@@ -195,13 +195,21 @@ fn cli_read_only(args: &[&str]) -> bool {
     {
         return true;
     }
+    if let [scope @ ("task" | "run"), action, rest @ ..] = args {
+        if matches!(
+            (*scope, *action),
+            ("task", "list" | "get") | ("run", "get" | "wait")
+        ) {
+            return task_run_read_only(scope, action, rest);
+        }
+    }
     let (rest, positionals, values, switches): (&[&str], usize, &[&str], &[&str]) = match args {
         ["status" | "health" | "doctor", rest @ ..] | ["updates", "status", rest @ ..] => {
             (rest, 0, &[], &[])
         }
-        ["task" | "tasks", "list", rest @ ..] => (rest, 0, &["--project"], &[]),
-        ["task" | "tasks" | "workflow" | "agent" | "agents" | "skill" | "skills" | "cron"
-        | "env", "get", rest @ ..] => (rest, 1, &[], &[]),
+        ["workflow" | "agent" | "agents" | "skill" | "skills" | "cron" | "env", "get", rest @ ..] => {
+            (rest, 1, &[], &[])
+        }
         ["workflow" | "agent" | "agents" | "skill" | "skills" | "cron" | "env", "list", rest @ ..]
         | ["skill" | "skills", "catalog", rest @ ..]
         | ["workflow", "run", "list", rest @ ..] => (rest, 0, &[], &[]),
@@ -231,8 +239,6 @@ fn cli_read_only(args: &[&str]) -> bool {
             (rest, 1, &["--limit"], &[])
         }
         ["run" | "runs", "list", rest @ ..] => (rest, 0, &["--state", "--limit"], &[]),
-        ["run" | "runs", "get", rest @ ..] => (rest, 1, &[], &[]),
-        ["run" | "runs", "wait", rest @ ..] => (rest, 1, &["--timeout-ms"], &["--finished"]),
         ["env", "logs", rest @ ..] => (rest, 1, &["--service", "--lines"], &[]),
         ["process" | "processes", "list", rest @ ..] => (rest, 0, &[], &[]),
         ["process" | "processes", "status", rest @ ..] => (rest, 1, &[], &[]),
@@ -340,6 +346,42 @@ fn cli_read_only(args: &[&str]) -> bool {
         }
     }
     positional_count <= positionals
+}
+
+fn task_run_read_only(scope: &str, action: &str, args: &[&str]) -> bool {
+    let mut words = args.iter();
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(word) = words.next() {
+        let (flag, inline) = word
+            .split_once('=')
+            .map_or((*word, None), |(flag, value)| (flag, Some(value)));
+        let allowed = match flag {
+            "--request-id" => true,
+            "--id" => action != "list",
+            "--project-id" => scope == "task" && action == "list",
+            "--until" | "--timeout-ms" => scope == "run" && action == "wait",
+            _ => false,
+        };
+        if !allowed || !seen.insert(flag) {
+            return false;
+        }
+        let Some(value) = inline.or_else(|| words.next().copied()) else {
+            return false;
+        };
+        if value.is_empty() || value.starts_with('-') {
+            return false;
+        }
+        if flag == "--until" && !matches!(value, "actionable" | "terminal") {
+            return false;
+        }
+        if flag == "--timeout-ms"
+            && (!value.bytes().all(|byte| byte.is_ascii_digit())
+                || !value.parse::<u64>().is_ok_and(|timeout| timeout <= 60_000))
+        {
+            return false;
+        }
+    }
+    action == "list" || seen.contains("--id")
 }
 
 fn git_read_only(args: &[&str]) -> bool {

@@ -15,7 +15,7 @@
     "preview": "bun server.mjs",
     "lint": "eslint . --max-warnings 0 && stylelint \"src/**/*.css\"",
     "typecheck": "tsc -b",
-    "test": "bun test server.test.mjs src",
+    "test": "bun test server.test.mjs src scripts/build-tools.test.mjs",
     "format": "prettier --write src vite.config.ts eslint.config.js stylelint.config.mjs scripts",
     "format:check": "prettier --check src vite.config.ts eslint.config.js stylelint.config.mjs scripts",
     "test:e2e": "python3 scripts/smoke.py"

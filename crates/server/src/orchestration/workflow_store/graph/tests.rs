@@ -7,10 +7,9 @@ use tempfile::TempDir;
 
 async fn setup() -> (TempDir, sqlx::SqlitePool, WorkflowStore) {
     let home = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::init_pool(&home.path().join("graphs.db"))
+    let pool = rushdino_common::test_db::file_pool(&home.path().join("graphs.db"))
         .await
         .unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
     // Exercise the tables and immutable triggers on every test's fresh database.
     sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM workflow_revisions")
         .fetch_one(&pool)
@@ -223,7 +222,16 @@ async fn transition(
 
 #[tokio::test]
 async fn fresh_migrations_create_graph_tables_and_create_replay_revision_is_immutable() {
-    let (_home, pool, store) = setup().await;
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::db::init_pool(&home.path().join("graphs.db"))
+        .await
+        .unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM workflow_revisions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let store = WorkflowStore::new(pool.clone());
     let original_graph = graph();
     let (work, create, first) = create_graph(&store, original_graph.clone()).await;
     assert_eq!(first["workflowVersion"], 1);

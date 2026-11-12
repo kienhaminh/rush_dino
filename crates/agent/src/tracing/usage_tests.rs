@@ -1,18 +1,12 @@
 use chrono::{DateTime, Utc};
-use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
+use sqlx::SqlitePool;
 
 use super::super::{retention, usage};
 
 async fn test_pool() -> SqlitePool {
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
+    rushdino_common::test_db::memory_pool()
         .await
-        .expect("connect test database");
-    rushdino_common::db::run_migrations(&pool)
-        .await
-        .expect("run migrations");
-    pool
+        .expect("test database")
 }
 
 fn instant(value: &str) -> DateTime<Utc> {

@@ -11,7 +11,7 @@ allowed-tools: read glob bash delegate
 
 Main is the outward identity and coordinates the shared team. Agent definitions are global; Project and task sessions provide isolation. A new workspace starts with six members: Rex (Project management), Triceratops (review), Stego (research), Bronto (planning), Parasaur (writing), and Ankylo (code). Read the live team before choosing an agent; older workspaces can differ.
 
-Creating a Project or receiving a task must not create another agent definition. Hand Project work on with `rushdino run start --project <id> --message <text> --json`; use existing agents for execution. Create a definition only when the user explicitly requests a lasting team change. PMs may inspect and reuse the team, but cannot create, update or delete shared definitions.
+Creating a Project or receiving a task must not create another agent definition. Hand Project work on with `run.start` after loading `agent-cli` for its current catalog syntax, admission and recovery rules; use existing agents for execution. Create a definition only when the user explicitly requests a lasting team change. PMs may inspect and reuse the team, but cannot create, update or delete shared definitions.
 
 ## Shape the member
 
@@ -32,7 +32,7 @@ Every member is given one personality, once. Pick one primary trait, and at most
 - `curious` (tò mò): looks at everything. Researchers, scouts, analysts.
 - `stern` (nghiêm túc): serious, formal, economical. Security, compliance, accounting.
 
-Make the personality show in the system prompt as a short paragraph about tone, pace and habits, for example how tersely it answers, how much it double-checks, how it reacts to a vague request. The temperament shapes manner, never quality: it must not reduce accuracy, honesty, safety or a required check. The `avatar` skill draws and animates the member from this same trait.
+Make the personality show in the system prompt as a short paragraph about tone, pace and habits, for example how tersely it answers, how much it double-checks, how it reacts to a vague request. The temperament shapes manner, never quality: it must not reduce accuracy, honesty, safety or a required check.
 
 A temperament never changes. Saving a member again can only give one to an older member that has none, and the API refuses to replace one. If a member's personality no longer fits the work, say so and offer to replace the member: with the user's agreement, because it removes the member's workspace, remove it with `rushdino agent delete <name>` and create a new member under a new name with the temperament you now want.
 
@@ -67,7 +67,3 @@ rushdino agent create --new --name pocket-rex \
 Use the canonical member name returned in the result (`id`). Check the returned description, instructions, temperament, tools, skills and inbox setting. A duplicate name is an error: reuse the existing member when suitable, otherwise choose a different name. Never overwrite an existing member or write agent identity files directly to bypass creation checks.
 
 When the user requested creation only, report the member's name and capability. When work is also requested, call `delegate` with the saved name and a bounded task including relevant context, ownership, expected output and completion checks. Keep Main responsible for integrating and checking the result. Do not claim a member has performed work merely because it was created.
-
-## Give the member an avatar
-
-When the user asks for an avatar, picture or animation for the member, and after the member is saved, load the installed `avatar` skill with the member's canonical name. The avatar reads the member's saved `temperament`, description and system prompt with `rushdino agent get`, so nothing is re-described. Report the file paths and the checks it ran. Keep `icon` an emoji; never put a path there. Skip the avatar when it was not requested.

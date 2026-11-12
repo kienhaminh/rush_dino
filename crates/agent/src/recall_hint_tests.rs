@@ -8,14 +8,7 @@ use sqlx::SqlitePool;
 use super::*;
 
 async fn pool() -> Arc<SqlitePool> {
-    let pool = Arc::new(
-        sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap(),
-    );
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     sqlx::query(
         "INSERT INTO projects (id,name,created_at,updated_at) \
          VALUES ('p1','Billing','now','now'), ('p2','Shop','now','now')",

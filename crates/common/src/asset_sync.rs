@@ -31,7 +31,15 @@ const DEFAULT_GITHUB_RAW_BASE: &str =
 
 /// Path of the manifest file relative to `~/.rushdino/skills/`.
 const MANIFEST_FILENAME: &str = ".bundled_manifest.json";
-const RETIRED_PLAN_SKILL_PATH: &str = "plan-orchestration/SKILL.md";
+const RETIRED_SKILL_PATHS: &[&str] = &[
+    "plan-orchestration/SKILL.md",
+    "avatar/SKILL.md",
+    "avatar/evals/suite.json",
+    "avatar/references/temperament.md",
+    "avatar/references/body-kit.md",
+    "avatar/references/motion.md",
+    "avatar/scripts/anatomy_check.mjs",
+];
 /// Hashes of embedded skill files shipped before the manifest tracked them.
 const UNTRACKED_SHIPPED_HASHES: &[(&str, &[&str])] = &[(
     "agent-cli/SKILL.md",
@@ -100,15 +108,17 @@ pub fn ensure_bundled_core_skills(home: &Path) -> crate::error::Result<()> {
     let mut manifest = BundledManifest::load(&skills_dir);
     let mut manifest_changed = false;
 
-    if let Some(retired_hash) = manifest.files.remove(RETIRED_PLAN_SKILL_PATH) {
-        let retired = skills_dir.join(RETIRED_PLAN_SKILL_PATH);
-        if retired.exists() && sha256_file(&retired) == retired_hash {
-            std::fs::remove_file(&retired)?;
-            if let Some(parent) = retired.parent() {
-                let _ = std::fs::remove_dir(parent);
+    for path in RETIRED_SKILL_PATHS {
+        if let Some(retired_hash) = manifest.files.remove(*path) {
+            let retired = skills_dir.join(path);
+            if retired.exists() && sha256_file(&retired) == retired_hash {
+                std::fs::remove_file(&retired)?;
+                if let Some(parent) = retired.parent() {
+                    let _ = std::fs::remove_dir(parent);
+                }
             }
+            manifest_changed = true;
         }
-        manifest_changed = true;
     }
 
     for (path, content) in EMBEDDED_SKILL_FILES {
@@ -373,7 +383,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let skills_dir = home.path().join("skills");
         std::fs::create_dir_all(&skills_dir).unwrap();
-        let retired = skills_dir.join(RETIRED_PLAN_SKILL_PATH);
+        let retired = skills_dir.join("plan-orchestration/SKILL.md");
         let retired_content = "old managed Plan skill";
         std::fs::create_dir_all(retired.parent().unwrap()).unwrap();
         std::fs::write(&retired, retired_content).unwrap();
@@ -382,13 +392,35 @@ mod tests {
             ..Default::default()
         };
         manifest.files.insert(
-            RETIRED_PLAN_SKILL_PATH.to_owned(),
+            "plan-orchestration/SKILL.md".to_owned(),
             sha256_hex(retired_content.as_bytes()),
         );
+        for path in RETIRED_SKILL_PATHS
+            .iter()
+            .filter(|p| p.starts_with("avatar/"))
+        {
+            let file = skills_dir.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, retired_content).unwrap();
+            manifest
+                .files
+                .insert((*path).to_owned(), sha256_hex(retired_content.as_bytes()));
+        }
+        let custom_avatar = skills_dir.join("avatar/references/motion.md");
+        std::fs::write(&custom_avatar, "custom animation guidance").unwrap();
+        let untracked_avatar = skills_dir.join("avatar/custom.json");
+        std::fs::write(&untracked_avatar, "{}").unwrap();
         manifest.save(&skills_dir).unwrap();
 
         ensure_bundled_core_skills(home.path()).unwrap();
         assert!(!retired.exists(), "the previous managed skill is retired");
+        assert!(!skills_dir.join("avatar/SKILL.md").exists());
+        assert!(!skills_dir.join("avatar/scripts/anatomy_check.mjs").exists());
+        assert_eq!(
+            std::fs::read_to_string(custom_avatar).unwrap(),
+            "custom animation guidance"
+        );
+        assert!(untracked_avatar.exists());
 
         let skill_path = home
             .path()

@@ -31,6 +31,7 @@ mod provider_connections;
 mod provider_runtime;
 pub mod request_auth;
 pub mod routes;
+mod run_operations;
 mod run_overrides;
 mod runtime_log_store;
 mod runtime_state;

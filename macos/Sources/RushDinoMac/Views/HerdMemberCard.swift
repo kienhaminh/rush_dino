@@ -15,7 +15,7 @@ struct HerdMemberCard: View {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(alignment: .center, spacing: 12) {
-                        AgentAvatar(id: agent.id, size: 44)
+                        AgentAvatar(id: agent.id, name: agent.name, size: 44)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(agent.name)
                                 .font(.system(size: Theme.body, weight: .semibold))

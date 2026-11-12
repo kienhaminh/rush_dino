@@ -96,10 +96,14 @@ fn quoted(path: &Path) -> String {
     format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
 }
 
-fn bash_snapshot(output: &str) -> Option<Value> {
+fn bash_envelope(output: &str) -> Option<Value> {
     let (_, stdout) = output.split_once("\nstdout:\n")?;
     let (stdout, _) = stdout.split_once("\nstderr:\n")?;
     serde_json::from_str(stdout.trim()).ok()
+}
+
+fn bash_snapshot(output: &str) -> Option<Value> {
+    bash_envelope(output)?.get("data")?.get("run").cloned()
 }
 
 #[tokio::test]
@@ -298,7 +302,7 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
         &json!({"phase": "target paused before bash", "target": target}),
     );
     let wait_command =
-        format!("rushdino run wait {target_id} --finished --timeout-ms 120000 --json");
+        format!("rushdino run wait --id {target_id} --until terminal --timeout-ms 60000");
 
     let denied = h
         .tool(
@@ -329,10 +333,10 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
         ),
     )
     .await
-    .expect("direct wait obeys the bash deadline, not the 120-second CLI deadline");
+    .expect("direct wait obeys the bash deadline, not the 60-second CLI deadline");
     let deadline_elapsed_ms = timeout_started.elapsed().as_millis();
     let short_wait = h.tool("desktop", "bash", json!({
-        "command": format!("rushdino run wait {target_id} --finished --timeout-ms 50 --json"),
+        "command": format!("rushdino run wait --id {target_id} --until terminal --timeout-ms 50"),
         "timeoutSeconds": 3,
     })).await;
     let short_snapshot = bash_snapshot(&short_wait);
@@ -348,7 +352,7 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
         "{endpoint_env} {wait_command} && printf bypassed > {}",
         quoted(&compound_effect),
     );
-    // Allow CLI process startup under parallel test load, still far below its 120s wait.
+    // Allow CLI process startup under parallel test load, still far below its 60s wait.
     let compound = h
         .tool(
             "desktop",
@@ -394,7 +398,7 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
         Some(ProjectScope::Project(project_b.clone())),
         bash::workspace_only(bash::with_tool_execution_context(temp_context,
             bash_tool.execute(json!({
-                "command": format!("{endpoint_env} rushdino run wait {target_id} --finished --timeout-ms 0 --json"),
+                "command": format!("{endpoint_env} rushdino run wait --id {target_id} --until terminal --timeout-ms 0"),
                 "timeoutSeconds": 3,
             })),
         )),
@@ -490,7 +494,7 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
         }),
     );
     // On a dependency regression, stop the wait before stopping B so cleanup
-    // does not itself wait for the CLI's 120-second deadline.
+    // does not itself wait for the CLI's 60-second deadline.
     for (id, done) in [(&waiter_id, &waiter_done), (&target_id, &target_done)] {
         if done["state"] != "completed" {
             h.api
@@ -515,10 +519,8 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
     let snapshot = waited_snapshot.expect("bash wait returns a JSON run snapshot in stdout");
     assert_eq!(snapshot["id"], target_id, "{snapshot}");
     assert_eq!(snapshot["state"], "completed", "{snapshot}");
-    assert!(
-        denied.contains("run not found"),
-        "cross-Project wait was not hidden: {denied}"
-    );
+    let denied_envelope = bash_envelope(&denied).expect("cross-Project wait returns an envelope");
+    assert_eq!(denied_envelope["error"]["code"], "not_found", "{denied}");
     assert!(
         invalid.contains("unexpected argument") && invalid.contains("--not-a-wait-flag"),
         "{invalid}"
@@ -531,14 +533,21 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
         temp_workspace_compound.contains("temp-capable shell cannot block"),
         "workspace-only temp caller bypassed the HTTP wait guard: {temp_workspace_compound}"
     );
-    assert!(
-        deadline_result.contains("shell_exec timed out"),
-        "{deadline_result}"
-    );
+    let deadline_envelope =
+        bash_envelope(&deadline_result).expect("bash deadline returns an unknown envelope");
+    assert_eq!(deadline_envelope["status"], "unknown", "{deadline_result}");
+    assert_eq!(deadline_envelope["data"], Value::Null, "{deadline_result}");
+    assert!(deadline_elapsed_ms < 8000, "{deadline_elapsed_ms}");
     let short_snapshot =
         short_snapshot.expect("shorter CLI wait returns a successful JSON snapshot");
     assert_eq!(short_snapshot["id"], target_id, "{short_snapshot}");
     assert_eq!(short_snapshot["state"], "running", "{short_snapshot}");
+    assert_eq!(short_snapshot["outcome"], "pending", "{short_snapshot}");
+    assert_eq!(
+        bash_envelope(&short_wait).unwrap()["status"],
+        "accepted",
+        "{short_wait}"
+    );
     let nonblocking_snapshot =
         nonblocking_snapshot.expect("timeout=0 remains a successful HTTP observation");
     assert_eq!(
@@ -553,4 +562,67 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
         !compound_wrote,
         "compound wait bypassed trusted CLI dispatch"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn managed_mutations_get_distinct_batch_identities_with_and_without_approval_recovery() {
+    use crate::support::tool_llm::ToolHarness;
+    use rushdino_common::config::PermissionPolicy;
+
+    let mut evidence = Vec::new();
+    for policy in [PermissionPolicy::Standard, PermissionPolicy::FullAccess] {
+        let home = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let h = ToolHarness::start(home.path(), |config| {
+            config.security.permission_policy = policy;
+        })
+        .await;
+        let project = h
+            .api
+            .post(
+                "/api/projects",
+                json!({
+                    "name":"Managed mutation fixture", "path":workspace.path(),
+                }),
+            )
+            .await;
+        let project = project["id"].as_str().unwrap();
+        let command = format!("rushdino task create --project-id {project} --title 'Independent draft' --request 'Inspect the harness' --criterion 'Findings are recorded'");
+        let results = h
+            .steps(
+                "desktop",
+                vec![
+                    vec![("bash", json!({"command":command, "timeoutSeconds":10}))],
+                    vec![("bash", json!({"command":command, "timeoutSeconds":10}))],
+                ],
+            )
+            .await;
+        assert_eq!(results.len(), 2, "{results:?}");
+        let envelopes: Vec<_> = results
+            .iter()
+            .map(|result| {
+                let output = result["content"].as_str().unwrap();
+                bash_envelope(output).unwrap_or_else(|| panic!("managed JSON result: {output}"))
+            })
+            .collect();
+        for result in &envelopes {
+            assert_eq!(result["status"], "succeeded", "{result}");
+            assert_eq!(result["replayed"], false, "{result}");
+            assert_eq!(result["data"]["version"], 0, "{result}");
+        }
+        assert_ne!(envelopes[0]["requestId"], envelopes[1]["requestId"]);
+        assert_ne!(envelopes[0]["data"]["id"], envelopes[1]["data"]["id"]);
+        let tasks = h.api.get("/api/tasks").await;
+        assert_eq!(tasks["items"].as_array().unwrap().len(), 2, "{tasks}");
+        let shell_admissions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM shell_inflight")
+            .fetch_one(h.state.pool().as_ref())
+            .await
+            .unwrap();
+        assert_eq!(
+            shell_admissions, 0,
+            "managed mutation launched a host shell"
+        );
+        evidence.push(json!({"policy":policy, "commands":envelopes, "tasks":tasks, "shellAdmissions":shell_admissions}));
+    }
+    write_artifact("managed_command_batches.json", &json!(evidence));
 }

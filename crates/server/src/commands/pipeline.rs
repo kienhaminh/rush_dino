@@ -22,12 +22,26 @@ const OBSERVE_AFTER_ADMISSION: [&str; 4] = [
 impl CommandService {
     /// Admit one request for `caller`; every failure is an envelope.
     pub async fn invoke(&self, caller: &Caller, request: Value) -> CommandResult {
+        self.invoke_with_wait_execution(
+            caller,
+            request,
+            crate::run_operations::WaitExecution::Shell,
+        )
+        .await
+    }
+
+    pub(crate) async fn invoke_with_wait_execution(
+        &self,
+        caller: &Caller,
+        request: Value,
+        wait_execution: crate::run_operations::WaitExecution,
+    ) -> CommandResult {
         let command_id = request["commandId"].as_str().map(str::to_owned);
         let version = request["contractVersion"]
             .as_u64()
             .and_then(|v| u32::try_from(v).ok());
         let request_id = request["requestId"].as_str().map(str::to_owned);
-        let parsed: CommandRequest = match serde_json::from_value(request) {
+        let mut parsed: CommandRequest = match serde_json::from_value(request) {
             Ok(parsed) => parsed,
             Err(error) => {
                 return CommandResult::failed(
@@ -38,6 +52,14 @@ impl CommandService {
                 );
             }
         };
+        let domain_owned = self
+            .registry
+            .catalog()
+            .command(&parsed.command_id)
+            .is_some_and(CommandContract::domain_owned);
+        if let Some(contract) = self.registry.catalog().command(&parsed.command_id) {
+            parsed.arguments = contract.canonical_arguments(parsed.arguments);
+        }
         let fail = |error| {
             CommandResult::failed(
                 Some(parsed.command_id.clone()),
@@ -51,14 +73,25 @@ impl CommandService {
         } else {
             task::Access::Admit
         };
-        let task = match self
-            .bind_task(caller, parsed.task_id.as_deref(), access)
-            .await
-        {
-            Ok(task) => task,
-            Err(error) => return fail(error),
+        let task = if domain_owned {
+            if parsed.task_id.is_some() {
+                return fail(CommandError::invalid(
+                    "product commands do not take a command-task taskId; use arguments.id",
+                ));
+            }
+            None
+        } else {
+            match self
+                .bind_task(caller, parsed.task_id.as_deref(), access)
+                .await
+            {
+                Ok(task) => task,
+                Err(error) => return fail(error),
+            }
         };
         let call = Invocation {
+            service: self,
+            wait_execution,
             caller,
             request_id: &parsed.request_id,
             task: task.as_ref(),
@@ -219,8 +252,7 @@ impl CommandService {
             CommandError::new(ErrorCode::ExecutionFailed, "command handler is missing")
         })?;
         let Some(task) = call.task else {
-            let data = handler.run(call, request.arguments.clone()).await?;
-            let mut result = bounded(call, contract, handler.as_ref(), request, data).await;
+            let mut result = handler.invoke(call, request).await;
             result.invocation_id = Some(uuid::Uuid::new_v4().to_string());
             return Ok(result);
         };
@@ -239,7 +271,6 @@ impl CommandService {
         };
         execute(
             call,
-            contract,
             handler.as_ref(),
             request,
             task::NewInvocation {
@@ -269,7 +300,6 @@ fn acts(contract: &CommandContract) -> bool {
 /// Records one task invocation, runs it and settles its receipt.
 async fn execute(
     call: &Invocation<'_>,
-    contract: &CommandContract,
     handler: &dyn CommandHandler,
     request: &CommandRequest,
     new: task::NewInvocation<'_>,
@@ -285,15 +315,7 @@ async fn execute(
         request: Some((&request.request_id, digest)),
         ..*call
     };
-    let mut result = match handler.run(&call, request.arguments.clone()).await {
-        Ok(data) => bounded(&call, contract, handler, request, data).await,
-        Err(error) => CommandResult::failed(
-            Some(request.command_id.clone()),
-            Some(request.contract_version),
-            Some(request.request_id.clone()),
-            error,
-        ),
-    };
+    let mut result = handler.invoke(&call, request).await;
     call.artifacts.redactor().redact_result(&mut result);
     result.invocation_id = Some(invocation.clone());
     result.trace = call.trace();
@@ -305,10 +327,10 @@ async fn execute(
 
 /// A succeeded result whose data fits the inline bound; larger data is
 /// stored as a task artifact and referenced. Status and error stay inline.
-async fn bounded(
+pub(super) async fn bounded<H: CommandHandler + ?Sized>(
     call: &Invocation<'_>,
     contract: &CommandContract,
-    handler: &dyn CommandHandler,
+    handler: &H,
     request: &CommandRequest,
     data: Value,
 ) -> CommandResult {

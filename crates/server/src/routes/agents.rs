@@ -1,12 +1,6 @@
 use std::fs;
 
-use axum::{
-    extract::Path,
-    extract::State,
-    http::header,
-    response::{IntoResponse, Response},
-    Json,
-};
+use axum::{Json, extract::Path, extract::State};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
@@ -182,33 +176,6 @@ pub async fn update_agent_file(
     };
 
     Ok(Json(record))
-}
-
-/// The agent's Lottie avatar, as the `avatar` skill saved it at `avatars/<id>.lottie.json` in the
-/// agent's workspace. An agent that has none answers 404.
-pub async fn get_agent_avatar(
-    Path(id): Path<String>,
-    State(state): State<AppState>,
-) -> Result<Response> {
-    if !is_valid_agent_id(&id) {
-        return Err(AppError::Validation("invalid agent id".to_owned()));
-    }
-    let path = state
-        .config()
-        .data_dir
-        .join("agents")
-        .join(&id)
-        .join("avatars")
-        .join(format!("{id}.lottie.json"));
-    match tokio::fs::read(&path).await {
-        Ok(bytes) => Ok(([(header::CONTENT_TYPE, "application/json")], bytes).into_response()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Err(AppError::NotFound(format!("agent {id} has no avatar")))
-        }
-        Err(error) => Err(AppError::Agent(format!(
-            "failed to read the avatar: {error}"
-        ))),
-    }
 }
 
 pub async fn delete_agent(

@@ -1,16 +1,15 @@
-//! A workspace with no teammates starts with six dinosaurs, without permanent Project PM assignments; each
-//! has the Lottie avatar the app plays, read through the same API as any teammate. Evidence goes
+//! A workspace with no teammates starts with six dinosaurs, without permanent Project PM assignments.
+//! Agent identity is shown as initials; no generated drawings are seeded. Evidence goes
 //! to `$CARGO_TARGET_TMPDIR/starter_team.json`.
 //!
 //! Failure modes this guards:
 //! - a new home has fewer or other teammates than the six, or one lacks its personality or tier;
-//! - a seeded avatar is missing from the agent's workspace or the API cannot serve it;
+//! - startup still seeds retired agent drawings;
 //! - a workspace that already has a teammate gains the team on the next start;
 //! - a teammate the user removed comes back on the next start;
 //! - a workspace whose teammates were all removed stays without a team;
 //! - creating or deleting a Project changes the shared team or assigns a permanent PM;
 //! - startup recreates a PM assignment after it was removed;
-//! - a teammate without an avatar answers with an empty file instead of 404.
 use crate::support;
 
 use std::path::Path;
@@ -102,7 +101,7 @@ async fn team(app: &axum::Router) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn a_new_home_starts_with_six_teammates_and_their_avatars() {
+async fn a_new_home_starts_with_six_teammates_without_generated_avatars() {
     let home = tempfile::tempdir().expect("home");
     init::ensure_app_home(home.path()).expect("prepare home");
     let app = app(home.path()).await;
@@ -159,22 +158,12 @@ async fn a_new_home_starts_with_six_teammates_and_their_avatars() {
             starter.name
         );
 
-        let (status, body) = request(
-            &app,
-            "GET",
-            &format!("/api/agents/{}/avatar.lottie.json", starter.name),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{} avatar", starter.name);
-        let lottie: Value = serde_json::from_slice(&body).expect("the avatar is Lottie JSON");
-        assert_eq!(lottie["fr"], 24, "{}", starter.name);
-        assert!(lottie["layers"].as_array().is_some_and(|l| !l.is_empty()));
         assert!(
-            home.path()
+            !home
+                .path()
                 .join("agents")
                 .join(starter.name)
                 .join("avatars")
-                .join(format!("{}.svg", starter.name))
                 .exists()
         );
         evidence.push(json!({
@@ -182,7 +171,6 @@ async fn a_new_home_starts_with_six_teammates_and_their_avatars() {
             "temperament": starter.temperament,
             "tools": agent["tools"],
             "mission": agent["claimTags"],
-            "avatarBytes": body.len(),
         }));
     }
     assert_eq!(
@@ -206,12 +194,21 @@ async fn a_new_home_starts_with_six_teammates_and_their_avatars() {
 async fn an_existing_home_and_a_removed_teammate_stay_as_they_are() {
     let existing = tempfile::tempdir().expect("existing home");
     init::ensure_rushdino_dir_at(existing.path()).expect("an older workspace");
+    let legacy_avatar = existing
+        .path()
+        .join("agents/growth-raptor/avatars/growth-raptor.svg");
+    std::fs::create_dir_all(legacy_avatar.parent().unwrap()).unwrap();
+    std::fs::write(&legacy_avatar, "user drawing").unwrap();
     std::fs::write(
         existing.path().join("agents").join("growth-raptor.md"),
         "---\nname: growth-raptor\ndescription: Grows sales\n---\n\nGrow sales.\n",
     )
     .expect("a teammate the user made");
     init::ensure_app_home(existing.path()).expect("next start");
+    assert_eq!(
+        std::fs::read_to_string(legacy_avatar).unwrap(),
+        "user drawing"
+    );
     assert!(
         !existing.path().join("agents").join("stego.md").exists(),
         "a workspace with a teammate must not gain the starter team"
@@ -227,8 +224,6 @@ async fn an_existing_home_and_a_removed_teammate_stay_as_they_are() {
                 .join(format!("{}.md", starter.name)),
         )
         .expect("remove a teammate");
-        std::fs::remove_dir_all(emptied.path().join("agents").join(starter.name))
-            .expect("remove its workspace");
     }
     init::ensure_app_home(emptied.path()).expect("next start");
     for starter in &STARTER_TEAM {
@@ -236,9 +231,7 @@ async fn an_existing_home_and_a_removed_teammate_stay_as_they_are() {
             emptied
                 .path()
                 .join("agents")
-                .join(starter.name)
-                .join("avatars")
-                .join(format!("{}.lottie.json", starter.name))
+                .join(format!("{}.md", starter.name))
                 .exists(),
             "a workspace left with no teammates gets {} back",
             starter.name
@@ -255,15 +248,6 @@ async fn an_existing_home_and_a_removed_teammate_stay_as_they_are() {
         !team(&app).await.iter().any(|agent| agent["id"] == "stego"),
         "a removed teammate must not come back"
     );
-    let (status, _) = request(&app, "GET", "/api/agents/stego/avatar.lottie.json").await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = request(
-        &app,
-        "GET",
-        "/api/agents/software-engineer/avatar.lottie.json",
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "a teammate with no avatar");
 }
 
 #[tokio::test]

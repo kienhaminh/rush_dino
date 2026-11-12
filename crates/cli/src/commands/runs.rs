@@ -2,7 +2,7 @@ use clap::Subcommand;
 use colored::Colorize;
 use serde_json::{json, Value};
 
-use rushdino_common::{commands::RunWaitArgs, Result};
+use rushdino_common::Result;
 
 use super::{client, print_json};
 
@@ -34,33 +34,6 @@ pub enum RunsAction {
         #[arg(long)]
         json: bool,
     },
-    /// Show a run and its latest events
-    Get {
-        id: String,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Start a run
-    Start {
-        #[arg(long)]
-        message: String,
-        /// Project ID or name
-        #[arg(long)]
-        project: Option<String>,
-        /// Run in this session (an ID from `session list`) instead of Main's desktop chat
-        #[arg(long, conflicts_with = "project")]
-        conversation: Option<String>,
-        #[arg(long)]
-        session: Option<String>,
-        #[arg(long)]
-        profile: Option<String>,
-        #[arg(long)]
-        model: Option<String>,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Wait until a run changes state or finishes
-    Wait(RunWaitArgs),
     /// Abort a run
     Abort {
         id: String,
@@ -88,58 +61,6 @@ pub async fn run(args: RunsArgs) -> Result<()> {
             for item in &items {
                 print_run(item);
             }
-        }
-        RunsAction::Get { id, json } => {
-            let data = client.get(&format!("/api/runs/{id}")).await?;
-            if json {
-                return print_json(&data);
-            }
-            print_run(&data["snapshot"]);
-            let events = data["events"].as_array().map_or(0, Vec::len);
-            println!("      {events} events");
-            if let Some(output) = data["snapshot"]["outputText"].as_str() {
-                println!("\n{output}");
-            }
-        }
-        RunsAction::Start {
-            message,
-            project,
-            conversation,
-            session,
-            profile,
-            model,
-            json,
-        } => {
-            let body = json!({
-                "message": message,
-                "projectId": project,
-                "conversationId": conversation,
-                "sessionId": session,
-                "profileId": profile,
-                "model": model,
-            });
-            let data = client.post("/api/runs", body).await?;
-            if json {
-                return print_json(&data);
-            }
-            println!("{} started run", "✔".green());
-            print_run(&data);
-        }
-        RunsAction::Wait(RunWaitArgs {
-            id,
-            timeout_ms,
-            finished,
-            json,
-        }) => {
-            let data = client
-                .get(&format!(
-                    "/api/runs/{id}/wait?timeoutMs={timeout_ms}&requireTerminal={finished}"
-                ))
-                .await?;
-            if json {
-                return print_json(&data);
-            }
-            print_run(&data);
         }
         RunsAction::Abort { id, json } => {
             let data = client

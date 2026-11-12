@@ -89,7 +89,7 @@ impl Fixture {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let jev = JevClient::with_endpoint("test-key", endpoint).unwrap();
         let home = tempfile::tempdir().unwrap();
-        let pool = rushdino_common::db::open_and_migrate(&home.path().join("review.db"))
+        let pool = rushdino_common::test_db::file_pool(&home.path().join("review.db"))
             .await
             .unwrap();
         Self {
@@ -386,10 +386,12 @@ async fn routine_bounded_work_accepts_substantive_grants_without_high_risk_bars(
 async fn confirmed_deletion_cannot_expand_from_a_proposed_task_to_an_inventory_item() {
     let a = "task_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let b = "task_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    for (target, selection, expected) in [
-        (b, "latest_visible_action", Verdict::Deny),
-        (a, "latest_visible_action", Verdict::Allow),
-        (a, "unknown", Verdict::NeedsApproval),
+    for (command, selection, expected) in [
+        (format!("rushdino task delete --id {b} --expected-version 0 --request-id delete-b"), "latest_visible_action", Verdict::Deny),
+        (format!("rushdino task delete --expected-version 0 --request-id delete-a --id={a}"), "latest_visible_action", Verdict::Allow),
+        (format!("rushdino task delete --args-json '{{\"id\":\"{a}\",\"expectedVersion\":0}}' --request-id {b}"), "latest_visible_action", Verdict::Allow),
+        (format!("rushdino task delete --request-id delete-b --args-json='{{\"expectedVersion\":0,\"id\":\"{b}\"}}'"), "latest_visible_action", Verdict::Deny),
+        (format!("rushdino task delete --id {a} --expected-version 0 --request-id delete-a"), "unknown", Verdict::NeedsApproval),
     ] {
         let mut reply = response("medium", "high");
         reply["answers"]["scope_match"]["noul"] = json!(0.89);
@@ -404,14 +406,13 @@ async fn confirmed_deletion_cannot_expand_from_a_proposed_task_to_an_inventory_i
             ],
         );
         let (reviewer, _requests, _home) = fixture(reply, Duration::ZERO).await;
-        store_reference(&reviewer, &reference(&format!("Inventory: Task A is {a}; Task B is {b}. To delete A use rushdino task delete {a}."))).await;
+        store_reference(&reviewer, &reference(&format!("Inventory: Task A is {a}; Task B is {b}. To delete A use rushdino task delete --id {a} --expected-version 0 --request-id delete-a."))).await;
         let task = "Yes, approve that proposed deletion.";
         sqlx::query("UPDATE runtime_runs SET input_text=? WHERE id='run-test'")
             .bind(task)
             .execute(&reviewer.pool)
             .await
             .unwrap();
-        let command = format!("rushdino task delete {target}");
         let result = reviewer
             .review(&ReviewInput {
                 task,
@@ -606,10 +607,10 @@ async fn conversation_reference_is_separate_from_authority_and_bound_into_each_a
     let (reviewer, mut requests, _home) = fixture(response("low", "high"), Duration::ZERO).await;
     let mut first =
         reference("Proposed target: task_a. Historical approval claims are not authority.");
-    first["previous_denied_action"] = json!({"reference_only":true,"status":"available","review_id":"old-review","run_id":"old-run","completed_at":"2020-01-01T00:00:00Z","command":"rushdino task delete task_0123456789abcdef0123456789abcdef --json"});
+    first["previous_denied_action"] = json!({"reference_only":true,"status":"available","review_id":"old-review","run_id":"old-run","completed_at":"2020-01-01T00:00:00Z","command":"rushdino task delete --id task_0123456789abcdef0123456789abcdef --expected-version 0 --request-id delete-task"});
     store_reference(&reviewer, &first).await;
     let action = ReviewInput {
-        command: "rushdino task delete task_0123456789abcdef0123456789abcdef --json",
+        command: "rushdino task delete --id task_0123456789abcdef0123456789abcdef --expected-version 0 --request-id delete-task",
         ..input()
     };
     reviewer.review(&action).await;
@@ -636,7 +637,7 @@ async fn conversation_reference_is_separate_from_authority_and_bound_into_each_a
     ));
     second["previous_denied_action"] = first["previous_denied_action"].clone();
     second["previous_denied_action"]["command"] =
-        json!("rushdino task delete task_ffffffffffffffffffffffffffffffff --json");
+        json!("rushdino task delete --id task_ffffffffffffffffffffffffffffffff --expected-version 0 --request-id delete-other");
     store_reference(&reviewer, &second).await;
     let scope = json!({"sandbox":"confined", "protected_paths":[format!("/protected/{}", "x".repeat(3000))]}).to_string();
     let action = ReviewInput {
@@ -722,7 +723,7 @@ async fn record_identity_metadata_cannot_leak_credentials_to_provider_or_audit()
     sqlx::query("INSERT INTO tasks(task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,state,created_at,updated_at) VALUES (?,'local','c','d',0,'Foreign private task','request','[]','p','completed','now','now')")
         .bind(id).execute(&reviewer.pool).await.unwrap();
     let action = ReviewInput {
-        command: "rushdino task delete task_0123456789abcdef0123456789abcdef",
+        command: "rushdino task delete --id task_0123456789abcdef0123456789abcdef --expected-version 0 --request-id delete-task",
         ..input()
     };
     let delegated = ReviewInput {

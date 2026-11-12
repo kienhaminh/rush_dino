@@ -69,6 +69,10 @@ The shell execution owner serializes shared temp writes within one runtime home,
 server and detached-worker processes. Workspace-only fences outside temp remain independent.
 Literal run-wait tool calls use the authorized runtime without a shell, so an observer does
 not hold temp while the run it follows needs that scope.
+Literal catalog Task/Run calls likewise preserve the authenticated Caller and execute through
+their domain owners. Mutations retain the shell approval policy and kill switch. Their
+private canonical requests are execution state, not skill instructions or compaction summaries;
+pending projections are rebuilt for each model request (ADR 0099).
 
 | Boundary | Owns |
 | --- | --- |
@@ -84,9 +88,14 @@ not hold temp while the run it follows needs that scope.
 | Common | Shared contracts, configuration, migrations, Jev and bundled assets |
 | CLI | Headless bootstrap, service control and recovery; managed macOS/Linux service updates own backend child replacement, while the kill switch works with the server down |
 
+Environment data stays worktree-owned: no data or a SQLite snapshot. The server
+does not administer external PostgreSQL databases (ADR 0039).
+
 Web screens compose the shadcn design-system components in `web/src/components/ui/`.
 Those components own appearance and variants; screens own layout. The web lint
 gate enforces this boundary and semantic theme colors (ADR 0031).
+Agent identity uses client-rendered initials; generated teammate drawings and their
+server endpoint are retired. The branded Dino mascot remains separate (ADR 0097).
 
 Windows shares the Rust runtime and web workspace, with native filesystem and
 Task Scheduler adapters. Confined process execution remains unavailable on Windows;
@@ -141,6 +150,8 @@ production entry points cannot select them (ADR 0094).
 - **Safety is structural.** Policy and execution scope live in admission and
   execution contracts, not in prompts. The operator's run security level travels
   with delegated work; Full Access explicitly removes shell confinement (ADR 0066).
+  Development scripts also separate verification from destructive or external effects;
+  their explicit-scope guards are not an authorization system (ADR 0100).
 - **Lean core.** Core owns continuity, orchestration, safety and operability.
   Optional capability goes to teammates, skills, workspace assets or extensions.
 - **Logic lives in domain functions.** Tools, CLI commands, HTTP routes and the
@@ -149,6 +160,9 @@ production entry points cannot select them (ADR 0094).
   another adapter (ADR 0053).
   Command tasks parse literal catalog CLI calls without starting a host shell;
   the catalog enforces their existing grants, scope, limits and receipts (ADR 0045).
+  Product Task/Run commands share that catalog, not command-task authority or cached
+  observations. Task owns versioned mutations and deletion receipts; Run owns admission
+  deduplication and fresh observation. Command completion and Run outcome remain separate.
 
 ## Direction
 

@@ -82,7 +82,7 @@ function AgentCard({
         to={`/agents/${encodeURIComponent(agent.id)}`}
       >
         <div className="agent-card-identity">
-          <AgentAvatar id={agent.id} />
+          <AgentAvatar id={agent.id} name={agent.name} />
           <CardTitle className="min-w-0 flex-1">
             <h2 className="truncate" title={agent.name}>
               {agent.name}
