@@ -52,7 +52,6 @@ fn team_agents_get_only_basic_tools_and_bash_for_the_cli() {
         "agent_inbox",
         "library_search",
         "workflow",
-        "ask_main",
     ]
     .into_iter()
     .map(|name| Arc::new(FakeTool(name)) as Arc<dyn Tool>)
