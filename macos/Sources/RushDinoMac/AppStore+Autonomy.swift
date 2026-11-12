@@ -41,6 +41,7 @@ extension AppStore {
             notifier.post(alert)
         }
         autonomySnapshot = snapshot
+        await reloadConversationEpoch()
     }
 
     func setKillSwitch(engaged: Bool) async {

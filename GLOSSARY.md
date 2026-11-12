@@ -272,7 +272,7 @@ A proposed/applied skill, prompt, Memory, Guidance or preference change with evi
 Summarizing older model context while retaining the full stored chat transcript and the latest exchange. Compaction invalidates earlier context-window measurements while keeping the owner's prompt contract: interactive chats refresh their Epoch, and agent-owned or frozen Workflow bindings stay intact during idle maintenance. Idle sessions throughout the system use Settings → General's enabled state, inactivity period and context threshold (default: enabled, 45 minutes, no minimum context occupancy); active or waiting work postpones it.
 
 **Epoch**:
-A conversation's snapshot of instructions, skill/agent indexes and Project context. It is created when the conversation starts and refreshed at an owner-controlled compaction or context reset; idle maintenance preserves agent-owned and frozen bindings, and the running turn keeps its snapshot. Memory retrieval reads current data independently.
+A conversation's snapshot of instructions, skill/agent indexes and Project context. It is created when the conversation starts and refreshed at an owner-controlled compaction, context reset or explicit operator apply; idle maintenance preserves agent-owned and frozen bindings, and the running turn keeps its snapshot. Memory retrieval reads current data independently.
 
 ### Experiments
 

@@ -213,6 +213,9 @@ Why: operators need one place to find Workflows and their execution history with
   current files (`pendingChanges`) and applies it through
   `POST /api/conversations/:id/refresh-prompt`, which rebinds the Epoch without
   clearing stored messages. Compaction and context reset remain alternate boundaries.
+  The indicator refreshes while idle and after identity or preference saves. Apply
+  results and errors belong to the conversation selection that initiated them;
+  changing conversations cannot publish an earlier selection's result into the new one.
 - The Context panel reports prompt caching as cache-read tokens divided by all
   input tokens across the latest turn, independently of context-window occupancy.
   Missing or inconsistent usage is unavailable, not a zero-percent cache hit.

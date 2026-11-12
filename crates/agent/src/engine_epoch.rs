@@ -211,6 +211,7 @@ impl crate::engine::AgentEngine {
             });
         };
         let pending_changes = if check_pending {
+            let generation = self.pending_epoch_cache.generation();
             let cached = self
                 .pending_epoch_cache
                 .read(conversation_id, &binding.epoch.id);
@@ -221,8 +222,12 @@ impl crate::engine::AgentEngine {
                     .conversation_snapshot(conversation_id, binding.variant)
                     .await;
                 let pending = binding.epoch.digest != fresh.digest();
-                self.pending_epoch_cache
-                    .store(conversation_id, &binding.epoch.id, pending);
+                self.pending_epoch_cache.store(
+                    conversation_id,
+                    &binding.epoch.id,
+                    generation,
+                    pending,
+                );
                 Some(pending)
             }
         } else {

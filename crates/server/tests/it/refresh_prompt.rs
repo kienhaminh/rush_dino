@@ -142,15 +142,42 @@ async fn pending_poll_reflects_disk_prompt_edits_without_cache_invalidation() {
     api.turn("desktop", "Warm up.").await;
     let before = api.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(before["pendingChanges"], false, "{before}");
+    let user_path = home.path().join("USER.md");
+    let original = std::fs::read(&user_path).expect("original user file");
 
-    std::fs::write(
-        home.path().join("USER.md"),
-        format!("# User\n\n{DISK_MARKER}\n"),
-    )
-    .expect("user md");
+    std::fs::write(&user_path, format!("# User\n\n{DISK_MARKER}\n")).expect("user md");
     let after = api.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(after["epochId"], before["epochId"], "{after}");
     assert_eq!(after["pendingChanges"], true, "{after}");
+
+    std::fs::write(&user_path, &original).expect("restore user file");
+    let unchanged = api
+        .post("/api/conversations/desktop/refresh-prompt", json!({}))
+        .await;
+    assert_eq!(unchanged["status"], "unchanged", "{unchanged}");
+    let after_apply = api.get("/api/conversations/desktop?pending=true").await;
+    assert_eq!(after_apply["pendingChanges"], false, "{after_apply}");
+
+    std::fs::write(&user_path, "# User\n\nA second external change.\n").expect("edit again");
+    assert_eq!(
+        api.get("/api/conversations/desktop?pending=true").await["pendingChanges"],
+        true
+    );
+    std::fs::write(&user_path, &original).expect("revert without applying");
+    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+    let expired = api.get("/api/conversations/desktop?pending=true").await;
+    assert_eq!(expired["pendingChanges"], false, "{expired}");
+    assert_eq!(expired["epochId"], before["epochId"], "{expired}");
+    write_artifact(
+        "refresh_prompt_disk_revert.json",
+        &json!({
+            "pendingAfterEdit": after["pendingChanges"],
+            "applyStatusAfterRevert": unchanged["status"],
+            "pendingAfterUnchangedApply": after_apply["pendingChanges"],
+            "pendingAfterCacheExpiry": expired["pendingChanges"],
+            "epochUnchanged": expired["epochId"] == before["epochId"],
+        }),
+    );
 }
 
 #[tokio::test]

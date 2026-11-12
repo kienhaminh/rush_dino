@@ -34,6 +34,10 @@ let package = Package(
             dependencies: ["RushDinoCore"],
             resources: [.copy("Fixtures")]
         ),
+        .testTarget(
+            name: "RushDinoMacTests",
+            dependencies: ["RushDinoMac"]
+        ),
     ],
     swiftLanguageModes: [.v5]
 )

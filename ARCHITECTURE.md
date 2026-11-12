@@ -35,6 +35,9 @@ eligibility, conversation serialization and atomic context persistence. Reusable
 agent prompt bindings and single-use Workflow recovery stay with their execution owner.
 Idle maintenance defaults to 45 minutes without a minimum context occupancy.
 A successful compaction durably invalidates older occupancy measurements.
+The runtime authorizes explicit prompt refresh for an owned user conversation and
+returns its outcome and Epoch binding under the conversation lane lock, without
+clearing the transcript or changing a running turn's snapshot.
 
 Automatic shell reviews use typed Jev decisions through the TypeSafe connection,
 independently of generative chat providers and optional harness Jev features. They

@@ -272,7 +272,7 @@ final class AppStore {
     @ObservationIgnored private var backend: BackendProcess?
     @ObservationIgnored var api: APIClient?
     @ObservationIgnored private(set) var socket: ChatSocket?
-    @ObservationIgnored private var conversationSocketRequestID = UUID()
+    @ObservationIgnored private(set) var conversationSocketRequestID = UUID()
     @ObservationIgnored private var conversationListPollingTask: Task<Void, Never>?
     @ObservationIgnored private var agentActivityPollingTask: Task<Void, Never>?
     @ObservationIgnored var backgroundRunsRequestID = UUID()
@@ -495,6 +495,9 @@ final class AppStore {
         messages = []
         historyLoading = true
         latestMetrics = nil
+        conversationEpochId = nil
+        pendingPromptChanges = nil
+        promptRefreshPending = false
         Task {
             await reloadHistory(conversationID: id, requestID: requestID)
             guard selectedConversationID == id, conversationSocketRequestID == requestID else { return }

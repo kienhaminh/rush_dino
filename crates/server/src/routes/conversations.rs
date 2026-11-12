@@ -143,14 +143,12 @@ pub async fn refresh_conversation_prompt(
     Json(_request): Json<RefreshConversationPromptRequest>,
 ) -> Result<Json<RefreshConversationPromptResponse>> {
     let engine = state.engine()?;
-    engine
-        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
+    let (refreshed, epoch_id) = engine
+        .refresh_conversation_prompt(LOCAL_CONVERSATION_OWNER_ID, &id)
         .await?;
-    let refreshed = engine.refresh_conversation_prompt(&id).await?;
-    let epoch = engine.conversation_epoch_status(&id, false).await?;
     Ok(Json(RefreshConversationPromptResponse {
         status: if refreshed { "refreshed" } else { "unchanged" },
-        epoch_id: epoch.epoch_id,
+        epoch_id,
     }))
 }
 
