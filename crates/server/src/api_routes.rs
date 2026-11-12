@@ -434,6 +434,9 @@ api_routes! {
     "/api/conversations/:id/compact" {
         POST routes::conversations::compact_conversation => "Manually compact a conversation",
     }
+    "/api/conversations/:id/refresh-prompt" {
+        POST routes::conversations::refresh_conversation_prompt => "Apply pending prompt changes without clearing history",
+    }
     "/api/dreams" {
         GET routes::dreams::list => "List a scope's dreams, newest first",
         POST routes::dreams::start => "Start a dream of a scope (operator trigger)",

@@ -119,6 +119,7 @@ pub struct AgentEngine {
     inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
     pub(crate) kg_ingestion_notify: Arc<tokio::sync::Notify>,
     kg_ingestion_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
+    pub(crate) pending_epoch_cache: Arc<crate::pending_epoch_cache::PendingEpochCache>,
 }
 
 #[derive(Debug, Clone)]
@@ -372,7 +373,12 @@ impl AgentEngine {
             background,
             images: deps.images,
             process_launcher: deps.process_launcher,
+            pending_epoch_cache: Arc::new(crate::pending_epoch_cache::PendingEpochCache::default()),
         })
+    }
+
+    pub fn invalidate_pending_epoch_cache(&self) {
+        self.pending_epoch_cache.bump();
     }
 
     pub(crate) async fn maybe_ingest_message(&self, source_type: &str, message: &Message) {

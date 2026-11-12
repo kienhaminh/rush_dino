@@ -99,6 +99,7 @@ extension AppStore {
             }
             guard selectedConversationID == conversationID else { return }
             messages = []
+            pendingPromptChanges = false
             pendingComposerProjectID = nil
             pendingComposerProjectPrompt = nil
             editedComposerProjectID = nil

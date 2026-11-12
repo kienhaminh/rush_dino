@@ -211,10 +211,25 @@ impl crate::engine::AgentEngine {
             });
         };
         let pending_changes = if check_pending {
-            let fresh = self
-                .conversation_snapshot(conversation_id, binding.variant)
-                .await;
-            Some(binding.epoch.digest != fresh.digest())
+            let generation = self.pending_epoch_cache.generation();
+            let cached = self
+                .pending_epoch_cache
+                .read(conversation_id, &binding.epoch.id);
+            if let Some(pending) = cached {
+                Some(pending)
+            } else {
+                let fresh = self
+                    .conversation_snapshot(conversation_id, binding.variant)
+                    .await;
+                let pending = binding.epoch.digest != fresh.digest();
+                self.pending_epoch_cache.store(
+                    conversation_id,
+                    &binding.epoch.id,
+                    generation,
+                    pending,
+                );
+                Some(pending)
+            }
         } else {
             None
         };

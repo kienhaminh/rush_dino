@@ -84,6 +84,7 @@ extension AppStore {
         }
         await loadDinoPanel()
         await reloadMetrics()
+        await reloadConversationEpoch()
         return true
     }
 
