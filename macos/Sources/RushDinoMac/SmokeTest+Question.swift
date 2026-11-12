@@ -10,12 +10,12 @@ func questionRoundTrip(_ store: AppStore, api: APIClient) async throws {
     let port = try await mock.start()
     defer { mock.stop() }
     let profile = try await api.createProfile(ProfileDraft(
-        name: "Question smoke", providerKind: .openai, defaultModel: "gpt-4.1-mini",
+        name: "Question smoke", providerKind: .openai, defaultModel: "gpt-6.1-terra",
         baseURL: "http://127.0.0.1:\(port)/v1", apiKey: "sk-smoke"
     ))
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "question: missing profile") }
     await store.loadProfiles()
-    store.switchChatModel(profileID: profileID, model: "gpt-4.1-mini")
+    store.switchChatModel(profileID: profileID, model: "gpt-6.1-terra")
     try await waitForHandoff(store) { !store.chatPreferencePending }
     store.selection = .workspace(.chat)
     store.agentChatVisible = false

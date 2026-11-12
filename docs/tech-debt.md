@@ -229,7 +229,7 @@ Adapters that still hold rules; move each into the named domain function.
 
 ## Providers and auth
 
-- **The macOS app still expects a profile default model (ADR 0038).**
+- **Native provider forms and the legacy model picker still need migration to connection-only profiles and automatic Main routing (ADR 0038, 0081).** Profile-list decoding accepts the current server response; the remaining gap is the native editing and selection flow.
 - **Codex subscription calls ignore the output cap.**
 - **An OpenRouter denial is matched by elimination.**
 - **OpenCode prices are a bundled snapshot.**
