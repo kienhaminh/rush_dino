@@ -96,9 +96,7 @@ impl OrchestrationService {
             return Ok(());
         }
         if self.safety.kill_switch.engaged() {
-            return Err(AppError::Validation(
-                "Autonomous work is paused. Resume after the pause is cleared.".into(),
-            ));
+            return Ok(());
         }
         if self.tick_preparation(owner, &task).await? {
             return Ok(());

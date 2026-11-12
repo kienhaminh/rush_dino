@@ -19,7 +19,6 @@ use super::{
     records, runs,
 };
 use crate::{
-    main_questions::MainQuestions,
     observations::ObservationStore,
     tracing::{traced, Purpose},
 };
@@ -197,11 +196,15 @@ impl Consolidator<'_> {
         let Some(observation) = store.by_ids(&[id.to_owned()]).await?.into_iter().next() else {
             return Ok(None);
         };
-        if let Some(question) = observation.source_id.strip_prefix("question:") {
-            let asked = MainQuestions::new((**self.pool).clone())
-                .find(question)
-                .await?;
-            return Ok(asked.map(|asked| asked.question));
+        if observation.source_id.starts_with("question:") {
+            // The migration saved the source request; Observation excerpts can be truncated.
+            return Ok(sqlx::query_scalar(
+                "SELECT json_extract(evidence_json, '$.legacyQuestion') FROM observations WHERE id=?",
+            )
+            .bind(id)
+            .fetch_one(&**self.pool)
+            .await
+            .map_err(rushdino_common::AppError::from)?);
         }
         let (Some(conversation), Some(reply)) = (
             observation.evidence.conversation_id,

@@ -56,6 +56,19 @@ use std::future::IntoFuture;
 
 use axum::{middleware as axum_middleware, Router};
 pub use state::AppState;
+
+/// Runs one dream-scheduler pass. Test harness only: production startup never
+/// calls this; it waits on the fixed 60s overnight tick inside `ServerServices::start`.
+#[cfg(feature = "test-support")]
+pub async fn run_due_dreams_for_tests(
+    state: &AppState,
+    booted: chrono::DateTime<chrono::Utc>,
+) -> rushdino_common::Result<()> {
+    dream_schedule::run_due_dreams(state, booted).await
+}
+
+#[cfg(all(target_os = "macos", feature = "test-support"))]
+pub use codex_images::with_scratch_in_for_tests as with_codex_image_scratch_in_for_tests;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 

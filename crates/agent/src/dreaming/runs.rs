@@ -396,37 +396,6 @@ pub(crate) async fn advance_measured(
     Ok(())
 }
 
-/// The last question to Main the scope's dreams recorded, by sequence.
-pub(crate) async fn question_sequence(pool: &SqlitePool, scope: &DreamScope) -> Result<i64> {
-    Ok(
-        sqlx::query_scalar("SELECT question_sequence FROM dream_checkpoints WHERE scope=?")
-            .bind(scope.as_str())
-            .fetch_optional(pool)
-            .await?
-            .unwrap_or(0),
-    )
-}
-
-/// Moves the scope's question checkpoint forward, never back.
-pub(crate) async fn advance_questions(
-    tx: &mut Transaction<'_, Sqlite>,
-    scope: &DreamScope,
-    sequence: i64,
-) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO dream_checkpoints (scope,question_sequence,updated_at) VALUES (?1,?2,?3) \
-         ON CONFLICT(scope) DO UPDATE SET \
-         question_sequence=MAX(question_sequence,excluded.question_sequence), \
-         updated_at=excluded.updated_at",
-    )
-    .bind(scope.as_str())
-    .bind(sequence)
-    .bind(Utc::now().to_rfc3339())
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}
-
 /// The last Observation the scope's Library stage finished with, by sequence.
 pub(crate) async fn library_sequence(pool: &SqlitePool, scope: &DreamScope) -> Result<i64> {
     Ok(

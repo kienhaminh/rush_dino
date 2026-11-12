@@ -4,15 +4,14 @@
 
 use std::path::Path;
 
-use axum::{Json, Router, routing::post};
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use axum::{routing::post, Json, Router};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rushdino_agent::images::GeneratedImage;
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
-    init,
+    init, AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::support;
 
@@ -148,19 +147,16 @@ async fn image_generation_uses_rushdino_oauth_in_an_isolated_codex_worker() {
     assert_eq!(observed["credentialInEnvironment"], false);
     assert_eq!(observed["readDenied"], true);
     assert_eq!(observed["writeDenied"], true);
-    assert!(
-        observed["prompt"]
-            .as_str()
-            .unwrap()
-            .contains("orange dinosaur")
-    );
+    assert!(observed["prompt"]
+        .as_str()
+        .unwrap()
+        .contains("orange dinosaur"));
     assert!(observed["prompt"].as_str().unwrap().contains("16:9"));
     assert!(observed["prompt"].as_str().unwrap().contains("2K"));
     assert!(!Path::new(observed["codexHome"].as_str().unwrap()).exists());
-    assert!(
-        !png.windows(oauth_token().len())
-            .any(|chunk| chunk == oauth_token().as_bytes())
-    );
+    assert!(!png
+        .windows(oauth_token().len())
+        .any(|chunk| chunk == oauth_token().as_bytes()));
     let artifact_dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     std::fs::create_dir_all(artifact_dir).unwrap();
     std::fs::write(artifact_dir.join("codex_image_generation.png"), png).unwrap();
@@ -169,6 +165,58 @@ async fn image_generation_uses_rushdino_oauth_in_an_isolated_codex_worker() {
         serde_json::to_vec_pretty(&observed).unwrap(),
     )
     .unwrap();
+}
+
+async fn assert_codex_failure_mode(mode: &'static str) {
+    let (dir, state) = fixture(mode, false).await;
+    let error = generate(
+        &state,
+        json!({"provider": "codex", "prompt": "dinosaur", "name": "failure"}),
+    )
+    .await
+    .unwrap_err();
+    if matches!(mode, "quota" | "auth_error") {
+        assert!(
+            matches!(&error, rushdino_common::AppError::ProviderFailed(failure)
+            if failure.kind == if mode == "quota" { rushdino_common::provider_failure::ProviderErrorKind::RateLimited }
+            else { rushdino_common::provider_failure::ProviderErrorKind::Rejected }),
+            "{error}"
+        );
+    } else {
+        assert!(
+            !matches!(&error, rushdino_common::AppError::ProviderFailed(_)),
+            "{error}"
+        );
+    }
+    let error = error.to_string();
+    assert!(
+        !error.contains(&oauth_token()),
+        "credential leaked for {mode}"
+    );
+    assert!(
+        error.to_lowercase().contains("codex"),
+        "wrong backend error: {error}"
+    );
+    if mode == "quota" {
+        assert!(
+            error.contains("quota exceeded"),
+            "wrong quota error: {error}"
+        );
+    }
+    if mode == "auth_error" {
+        assert!(
+            error.contains("refreshed OpenAI connection"),
+            "wrong auth error: {error}"
+        );
+    }
+    if mode == "network_error" {
+        assert!(
+            error.contains("connection failed"),
+            "wrong connection error: {error}"
+        );
+    }
+    let images = dir.path().join("runtime/documents/images");
+    assert!(!images.exists() || std::fs::read_dir(images).unwrap().next().is_none());
 }
 
 #[tokio::test]
@@ -183,55 +231,7 @@ async fn codex_failures_never_return_text_as_an_image_or_switch_to_gemini() {
         "auth_error",
         "network_error",
     ] {
-        let (dir, state) = fixture(mode, false).await;
-        let error = generate(
-            &state,
-            json!({"provider": "codex", "prompt": "dinosaur", "name": "failure"}),
-        )
-        .await
-        .unwrap_err();
-        if matches!(mode, "quota" | "auth_error") {
-            assert!(
-                matches!(&error, rushdino_common::AppError::ProviderFailed(failure)
-                if failure.kind == if mode == "quota" { rushdino_common::provider_failure::ProviderErrorKind::RateLimited }
-                else { rushdino_common::provider_failure::ProviderErrorKind::Rejected }),
-                "{error}"
-            );
-        } else {
-            assert!(
-                !matches!(&error, rushdino_common::AppError::ProviderFailed(_)),
-                "{error}"
-            );
-        }
-        let error = error.to_string();
-        assert!(
-            !error.contains(&oauth_token()),
-            "credential leaked for {mode}"
-        );
-        assert!(
-            error.to_lowercase().contains("codex"),
-            "wrong backend error: {error}"
-        );
-        if mode == "quota" {
-            assert!(
-                error.contains("quota exceeded"),
-                "wrong quota error: {error}"
-            );
-        }
-        if mode == "auth_error" {
-            assert!(
-                error.contains("refreshed OpenAI connection"),
-                "wrong auth error: {error}"
-            );
-        }
-        if mode == "network_error" {
-            assert!(
-                error.contains("connection failed"),
-                "wrong connection error: {error}"
-            );
-        }
-        let images = dir.path().join("runtime/documents/images");
-        assert!(!images.exists() || std::fs::read_dir(images).unwrap().next().is_none());
+        assert_codex_failure_mode(mode).await;
     }
 }
 
@@ -267,53 +267,49 @@ async fn expired_oauth_requires_reconnection_without_starting_image_worker() {
 
 #[tokio::test]
 async fn cancelled_image_call_stops_its_worker_and_removes_temporary_runtime() {
-    let (_dir, state) = fixture("hang", false).await;
+    let (dir, state) = fixture("hang", false).await;
+    let scratches = dir.path().join("codex-scratches");
+    std::fs::create_dir(&scratches).unwrap();
+    let scratch_parent = scratches.clone();
     let call = tokio::spawn(async move {
-        generate(
-            &state,
-            json!({"provider": "codex", "prompt": "dinosaur", "name": "cancelled"}),
+        rushdino_server::with_codex_image_scratch_in_for_tests(
+            scratch_parent,
+            generate(
+                &state,
+                json!({"provider": "codex", "prompt": "dinosaur", "name": "cancelled"}),
+            ),
         )
         .await
     });
-    let (pid, marker) = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+    let wait = tokio::time::timeout(std::time::Duration::from_secs(15), async {
         loop {
-            let entries = std::fs::read_dir(std::env::temp_dir()).unwrap();
-            for entry in entries.flatten() {
-                if !entry
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("rushdino-codex-image-")
-                {
-                    continue;
-                }
-                for candidate in walkdir::WalkDir::new(entry.path())
-                    .max_depth(3)
-                    .into_iter()
-                    .flatten()
-                {
-                    if candidate.file_name() != "hanging-worker.json" {
-                        continue;
-                    }
-                    if let Ok(bytes) = std::fs::read(candidate.path()) {
+            if let Ok(entries) = std::fs::read_dir(&scratches) {
+                for entry in entries.flatten() {
+                    let marker = entry.path().join("codex-home").join("hanging-worker.json");
+                    if let Ok(bytes) = std::fs::read(&marker) {
                         if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
-                            return (
-                                value["pid"].as_i64().unwrap() as i32,
-                                candidate.path().to_owned(),
-                            );
+                            let pid = value["pid"].as_i64().unwrap() as i32;
+                            let home = value
+                                .get("codexHome")
+                                .and_then(|v| v.as_str())
+                                .map(std::path::PathBuf::from)
+                                .unwrap_or_else(|| marker.parent().unwrap().to_owned());
+                            return (pid, home);
                         }
                     }
                 }
             }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
     })
-    .await
-    .expect("worker reached generation");
+    .await;
     call.abort();
-    let _ = call.await;
+    assert!(call.await.unwrap_err().is_cancelled());
+    let (pid, codex_home) = wait.expect("worker reached generation");
+    let scratch = codex_home.parent().unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while unsafe { libc::kill(pid, 0) } == 0 || marker.exists() {
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        while unsafe { libc::kill(pid, 0) } == 0 || scratch.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
     })
     .await

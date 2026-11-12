@@ -199,7 +199,6 @@ Adapters that still hold rules; move each into the named domain function.
 - **A detected instruction over the pin budget is dropped without telling the user.**
 - **Memory search still counts every Observation as unconsolidated.**
 - **Memory search scores every Observation of the scope in Rust.**
-- **The `main_questions` log outlives `ask_main`.** Nothing writes it any more; dreams still read it and the startup still clears it. Drop the table, the question dream stage and the `QuestionAnswer` Observation kind once old logs are drained.
 - **No test covers how a teammate inside an Isolated Project sees global Memory** through `rushdino memory search`.
 - **`knowledge_graph.auto_context` no longer does anything** (ADR 0051): facts are not injected; they reach agents through `rushdino knowledge search` and the recall hint.
 - **"Library" survives in code, API, UI and tool names** (ADR 0052): the `library` module and tables, `/api/projects/:id/library`, the web Library view and the `projects/<id>/library` folder. Rename to Knowledge/Documents in one pass.
@@ -207,7 +206,6 @@ Adapters that still hold rules; move each into the named domain function.
 - **Memory search matches Memory records by shared words in Rust**, reading every active record of the scope; no ranking by relevance or tier.
 - **No E2E checks that a Project pin is timed by its message's `created_at`.**
 - **Late-judgment checks in `pinned_detection` read `pinned_instructions.superseded_by`.**
-- **The dream scheduler waits a real minute.**
 - **A dream with no evaluator configured defers only through a path no E2E reaches.**
 - **Skill, tool and user-preference Guidance has no recipient-specific delivery.** It is withheld from shared prompts; existing items remain in the journal. New and changed Guidance is limited to Main and Project targets until comprehension and measurement use the intended recipient's actual prompt and turns.
 - **Named-agent and team Guidance is not measured against recipient turns.** Previously active items can still be delivered, but their comprehension and effect need durable recipient attribution before new or changed items can be approved.

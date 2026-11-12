@@ -159,6 +159,40 @@ pub async fn build_test_app_with_state(
     build_configured_test_app(home, config, credentials).await
 }
 
+/// Fresh homes get independent copies of a fully migrated empty database snapshot.
+/// Existing homes and every copied migration history still pass the production migrator.
+async fn test_pool(home: &Path) -> sqlx::SqlitePool {
+    static SEED: tokio::sync::OnceCell<Vec<u8>> = tokio::sync::OnceCell::const_new();
+    let path = home.join("data.db");
+    if !path.exists() {
+        let seed = SEED
+            .get_or_init(|| async {
+                let seed_home = tempfile::tempdir().expect("migration seed home");
+                let seed_path = seed_home.path().join("data.db");
+                let pool = db::init_pool(&seed_path).await.expect("seed pool");
+                db::run_migrations(&pool).await.expect("seed migrations");
+                let snapshot = seed_home.path().join("snapshot.db");
+                sqlx::query("VACUUM INTO ?")
+                    .bind(snapshot.to_string_lossy().as_ref())
+                    .execute(&pool)
+                    .await
+                    .expect("complete migration snapshot including WAL");
+                pool.close().await;
+                tokio::fs::read(snapshot).await.expect("migration snapshot")
+            })
+            .await;
+        tokio::fs::create_dir_all(home)
+            .await
+            .expect("database home");
+        tokio::fs::write(&path, seed)
+            .await
+            .expect("copy seed database");
+    }
+    let pool = db::init_pool(&path).await.expect("init pool");
+    db::run_migrations(&pool).await.expect("run migrations");
+    pool
+}
+
 /// Like `build_test_app_with_state`, keeping every setting of `config`.
 pub async fn build_configured_test_app(
     home: &Path,
@@ -178,14 +212,7 @@ pub async fn build_configured_test_app(
     credentials
         .save_to_path(&credentials_path)
         .expect("save fixture credentials");
-    let pool = Arc::new(
-        db::init_pool(&home.join("data.db"))
-            .await
-            .expect("init pool"),
-    );
-    db::run_migrations(pool.as_ref())
-        .await
-        .expect("run migrations");
+    let pool = Arc::new(test_pool(home).await);
     let brings_secret = credentials
         .api_secret()
         .is_some_and(|secret| !generated_secrets().contains(secret));

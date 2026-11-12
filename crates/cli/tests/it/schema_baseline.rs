@@ -36,6 +36,7 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
         "SELECT COUNT(*) FROM sqlite_master WHERE name IN \
          ('command_approvals', 'sandbox_audit_log', 'idx_telegram_group_bindings_conversation', 'library_pins', \
          'learning_reviews', 'learning_issue_occurrences', 'learning_lessons', 'idx_global_learning_issue_key', \
+         'main_questions', 'idx_main_questions_scope', 'idx_main_questions_escalated', \
          'output_seen', 'idx_telegram_outbox_message', 'variants', 'experiment_variants', \
          'trial_verdicts', 'trial_judgements', 'variant_promotions')",
     )
@@ -50,6 +51,13 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
     .await
     .expect("telegram_outbox columns");
     assert_eq!(reaction_ids, 0);
+    let question_checkpoint: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('dream_checkpoints') WHERE name='question_sequence'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dream_checkpoints columns");
+    assert_eq!(question_checkpoint, 0);
     let retained_command_pins: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='command_artifact_pins'",
     )

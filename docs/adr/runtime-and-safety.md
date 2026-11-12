@@ -101,7 +101,7 @@ Why: the operator can choose the tradeoff between interactive approval, an indep
 ## No resource budgets; runaway work is bounded by execution controls (ADR 0033)
 
 - RushDino does not budget spend or tokens: no daily USD caps, spend ledger, Project caps, Workflow reservations, or per-node token ceilings. Checks against a model's context window stay.
-- **The kill switch.** Autonomous provider calls run inside a kill-switch scope: refused while the switch is engaged and dropped when it engages mid-call. Operator-present turns keep answering; delegations and tool-driven turns nested inside them stay killable.
+- **The kill switch.** Autonomous provider calls run inside a kill-switch scope: refused while the switch is engaged and dropped when it engages mid-call. Operator-present turns keep answering; delegations and tool-driven turns nested inside them stay killable. An intentional pause does not move its Task to Needs attention: idle paused Workflows remain resumable on release without operator repair, while uncertain script effects still require reconciliation. Task cancellation remains available while engaged.
 - **What bounds work:** the kill switch, auto-pause after repeated failures, Workflow attempt and node limits, wall-time deadlines, output and artifact size limits, command Task admissions, process deadlines and process admission limits.
 - The attempt limit counts a Workflow's attempts when a node is claimed; reaching it fails the Workflow.
 - End-of-turn usage records carry the provider, model and authentication method used by that turn, including explicit overrides, rather than the engine default.
@@ -360,6 +360,19 @@ Windows process confinement backend, while retaining the filesystem and executio
 contracts. Windows CI validates the native filesystem and startup lifecycle;
 cross-compilation alone does not establish runtime support.
 
+## Pooled SQLite connections never retain cancelled transactions (ADR 0096)
+
+The common database pool flushes queued rollback work before returning a connection
+whose transaction depth is nonzero. If a transaction remains open, it closes the
+connection rather than letting a later caller write inside an abandoned transaction.
+Committed writes and ordinary dropped-guard rollbacks retain their usual behavior.
+
+SQLx 0.8.6 acknowledges a custom `BEGIN IMMEDIATE` before asynchronously validating
+its handle, so cancellation in that gap can leave no transaction guard to roll back.
+Trial message saving can be cancelled there; a later terminal-state update must not
+appear successful while remaining invisible to other connections. The pool owns this
+invariant for every caller, rather than adding cancellation shields at each store.
+
 ## Isolated E2E servers opt into finite relaxed endpoint limits (ADR 0094)
 
 E2E child processes use a separate `rushdino-server-it` executable, gated by the
@@ -377,6 +390,27 @@ relaxed builder and test entry point are absent from ordinary builds; keeping th
 entry points separate prevents a test build from changing production defaults.
 Real WebSocket tests retain the five-connection burst and sixth-connection HTTP
 429, including a production child with the obsolete test environment key set.
+
+Scheduler fixtures drive the real scheduler pass through a `test-support` entry
+point rather than waiting for the production overnight tick. Their evaluator is
+injected per runtime and survives engine refreshes; no process-wide endpoint
+mutation is allowed. Image cancellation fixtures scope scratch placement to the
+generation future, not a shared global, so parallel requests cannot inherit a
+directory another test will delete. Both controls are absent from ordinary builds.
+
+Fresh server fixture homes copy an immutable database snapshot built once from
+the real migrations with `VACUUM INTO`, including uncheckpointed WAL pages. Each
+home opens its own pool and validates its migration history through the production
+migrator; existing databases are never replaced. Migration and upgrade tests keep
+their real inputs, and production-executable probes keep unseeded database startup.
+Reusing a live database or sharing a writable pool was rejected
+because either would couple tests and invalidate restart/isolation checks.
+
+Child-server fixtures install embedded skills with a current asset manifest,
+preserving tracked file hashes, rather than downloading optional assets during
+unrelated tests. Production startup and asset-sync tests remain unchanged. Failure
+fixtures may advertise `Retry-After: 0` when they test failure classification, not
+backoff timing; they retain the real transport retries and failure counts.
 
 ## Claimed approval snapshots settle on restart (ADR 0095)
 

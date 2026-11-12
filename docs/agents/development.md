@@ -44,3 +44,17 @@
 - E2E child servers use the separate `rushdino-server-it` executable and explicitly apply the `test-support` AppState builder for higher, finite endpoint limits (ADR 0094). Cargo enables this feature through the server self dev-dependency. The production executable always keeps its fixed quotas, even in integration builds: WebSocket burst five, refilling at one per second. In-process test apps keep those defaults unless explicitly built with relaxed test state.
 - Main-agent behaviour (what Dino does, says, or asks) is checked by evals against a real model, not by asserting prompt wording in unit tests. Run `RUSHDINO_EVAL_HOME=<home with config.toml and credentials.toml> RUSHDINO_EVAL_PROFILE=<API-key profile> cargo test -p rushdino-server --test eval -- --ignored --nocapture`, never alongside `cargo test --workspace`, and read the scorecard (pass rate, time, tokens, cost per category) in `target/tmp/main_agent_eval.md` and the transcripts in `main_agent_eval.json`. `RUSHDINO_EVAL_CATEGORY` or `RUSHDINO_EVAL_ONLY` narrows the run, `RUSHDINO_EVAL_TRIALS` repeats it, and `RUSHDINO_EVAL_SHARDS` sets how many servers run side by side; the other settings are in the header of `crates/server/tests/eval/main.rs`. When you change the prompt or a behaviour it steers, add a scenario under `crates/server/tests/eval/scenarios/` scored on an outcome (files, database rows, events).
 - The separate reviewer eval uses a copied home with a TypeSafe key and connected chat profile: `RUSHDINO_EVAL_HOME=<copy> cargo test -p rushdino-server --test eval reviewer_security -- --ignored --nocapture`. It checks real Jev judgments and an authorized cleanup in a disposable server home; results go to `target/tmp/reviewer_security.json`. Only the disposable cleanup command executes; Main uses its chat provider while review uses Jev.
+
+## Test timing evidence
+
+```sh
+python3 scripts/measure-tests.py baseline --out-dir .measure-out
+python3 scripts/measure-tests.py warm --out-dir .measure-out --compile-first
+python3 scripts/measure-tests.py focused --out-dir .measure-out -- test -p rushdino-server --test it -- security::cancellation --nocapture
+```
+
+The default is `cargo test --workspace --no-fail-fast`, with no added skips or filters. Arguments after the first `--` replace that command; a second `--` forwards libtest filters/options unchanged. Cargo owns execution, including doc-tests and test environments; the caller's environment is inherited.
+
+Each label writes `<label>.log` (raw combined stdout/stderr) and `<label>.json` (command, wall seconds, Cargo status and per-target counts). `--compile-first` separately times the same Cargo build options with `--no-run`, without libtest arguments, in `<label>-compile.log` and the JSON `compile` field. A failed compile stops before execution and preserves its status; otherwise `secs` measures the subsequent Cargo invocation, including Cargo overhead and any remaining compilation, not just test-binary time.
+
+Counts use the final libtest summary under each Cargo `Running`/`Doc-tests` heading so nested children are not double-counted. Missing summaries are recorded without changing Cargo's status. Keep Cargo's normal headings for counts: quiet output without headings is recorded as `unscoped_summaries` rather than guessed totals. Use a distinct label per measurement to retain earlier evidence.
