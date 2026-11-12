@@ -29,6 +29,7 @@ func tokenAnalyticsRoundTrip(_ api: APIClient) async throws {
             let reply = try await api.postJSON("/api/chat", body: .object([
                 "message": .string("Analytics question \(round) for model \(index)."),
                 "profile_id": .string(id),
+                "model": .string(index == 0 ? alphaModel : betaModel),
             ]))
             try check(reply["status"]?.stringValue == "completed", "chat turn returned \(reply)")
         }

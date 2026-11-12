@@ -102,13 +102,18 @@ func experimentsRoundTrip(_ api: APIClient) async throws {
     }
 }
 
-/// Each model's first turn calls `write` on its own file, then answers.
+/// Astra reads before overwriting; Sol creates a new file. Both then answer.
 private func experimentReply(_ request: JSONValue) -> String {
     let model = request["model"]?.stringValue ?? ""
     let messages = request["messages"]?.arrayValue ?? []
     let hasTools = !(request["tools"]?.arrayValue ?? []).isEmpty
+    let hasWritten = messages.contains {
+        ($0["tool_calls"]?.arrayValue ?? []).contains { $0["function"]?["name"]?.stringValue == "write" }
+    }
     let delta: String
-    if hasTools, messages.last?["role"]?.stringValue == "user" {
+    if hasTools, model == astraModel, messages.last?["role"]?.stringValue == "user" {
+        delta = #"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_read","type":"function","function":{"name":"read","arguments":"{\"path\":\"README.md\"}"}}]},"finish_reason":"tool_calls"}]}"#
+    } else if hasTools, !hasWritten {
         let (path, content) = model == astraModel ? ("README.md", "Astra rewrote this\\\\n") : ("notes.md", "Sol notes\\\\n")
         let arguments = #"{\"path\":\"\#(path)\",\"content\":\"\#(content)\"}"#
         let id = "call_\(UUID().uuidString.prefix(8))"

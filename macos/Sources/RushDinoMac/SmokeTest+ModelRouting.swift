@@ -28,7 +28,7 @@ func perRunModelsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     var ids: [String] = []
     for name in ["Chat routing A", "Chat routing B"] {
         let profile = try await api.createProfile(ProfileDraft(
-            name: name, providerKind: .openai, defaultModel: "gpt-4.1-mini",
+            name: name, providerKind: .openai, defaultModel: "gpt-6.1-terra",
             baseURL: "http://127.0.0.1:\(port)/v1", apiKey: "sk-smoke"
         ))
         guard let id = profile["id"]?.stringValue else { throw APIError(message: "model routing: missing provider") }
@@ -38,7 +38,7 @@ func perRunModelsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     store.selectConversation(id: ConversationSelection.desktopDefaultID, navigate: false)
     try await waitForHandoff(store) { store.socket != nil && !store.historyLoading && !store.chatBusy && !store.isSending }
     let before = try await api.getJSON("/api/config")
-    for (index, model) in ["gpt-4.1", "gpt-4.1-mini"].enumerated() {
+    for (index, model) in ["gpt-6.1-sol", "gpt-6.1-terra"].enumerated() {
         store.switchChatModel(profileID: ids[index], model: model)
         try await waitForHandoff(store) { !store.chatPreferencePending && store.canSendChat }
         store.composerText = "MODEL_ROUTING_\(index)"
@@ -60,7 +60,7 @@ func perRunModelsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     }
     guard withoutChatPreference(before) == withoutChatPreference(after),
           after["chat_model_choice"]?["profile_id"]?.stringValue == ids[1],
-          after["chat_model_choice"]?["model"]?.stringValue == "gpt-4.1-mini",
+          after["chat_model_choice"]?["model"]?.stringValue == "gpt-6.1-terra",
           after["agent"]?["model_selection"]?.stringValue == "manual",
           health["chat_ready"]?.boolValue == true, mock.requests == 2 else {
         throw APIError(message: "model routing: choice was not saved or unrelated settings changed")
@@ -68,12 +68,12 @@ func perRunModelsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     store.chatModelChoice = nil
     store.chatModelChoiceWasPicked = false
     await store.loadProfiles()
-    guard store.chatModelChoice == ProviderModelChoice(profileID: ids[1], model: "gpt-4.1-mini") else {
+    guard store.chatModelChoice == ProviderModelChoice(profileID: ids[1], model: "gpt-6.1-terra") else {
         throw APIError(message: "model routing: server choice was not restored")
     }
-    try await api.setChatModelChoice(profileID: ids[0], model: "gpt-4.1")
+    try await api.setChatModelChoice(profileID: ids[0], model: "gpt-6.1-sol")
     await store.loadProfiles()
-    guard store.chatModelChoice == ProviderModelChoice(profileID: ids[0], model: "gpt-4.1") else {
+    guard store.chatModelChoice == ProviderModelChoice(profileID: ids[0], model: "gpt-6.1-sol") else {
         throw APIError(message: "model routing: shared server choice was not loaded")
     }
     for id in ids { try await api.deleteProfile(id: id) }

@@ -3,8 +3,8 @@ import Network
 import os
 import RushDinoCore
 
-/// An OpenAI-compatible `/v1/chat/completions` on a loopback port that
-/// answers each request with the SSE events `reply` builds for it.
+/// A loopback OpenAI fixture. Responses requests and replies are adapted to
+/// the single-chunk Chat Completions fixtures used by the smoke scenarios.
 final class SmokeMockProvider: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "smoke.mock-provider")
@@ -87,10 +87,78 @@ final class SmokeMockProvider: @unchecked Sendable {
 
     private func respond(_ connection: NWConnection, to body: Data) {
         lock.withLock { served += 1 }
-        let events = Data(reply(JSONValue.parse(body)).utf8)
+        let request = JSONValue.parse(body)
+        let responses = request["input"]?.arrayValue != nil
+        let stream = reply(responses ? Self.chatRequest(request) : request)
+        let events = Data((responses ? Self.responsesStream(stream) : stream).utf8)
         var response = Data(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
             + "Content-Length: \(events.count)\r\nConnection: close\r\n\r\n").utf8)
         response.append(events)
         connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+    }
+
+    private static func chatRequest(_ request: JSONValue) -> JSONValue {
+        var object = request.objectValue ?? [:]
+        var messages: [JSONValue] = []
+        if let instructions = request["instructions"]?.stringValue {
+            messages.append(.object(["role": .string("system"), "content": .string(instructions)]))
+        }
+        for item in request["input"]?.arrayValue ?? [] {
+            switch item["type"]?.stringValue {
+            case "function_call_output":
+                messages.append(.object([
+                    "role": .string("tool"), "tool_call_id": item["call_id"] ?? .null,
+                    "content": item["output"] ?? .null,
+                ]))
+            case "function_call":
+                messages.append(.object([
+                    "role": .string("assistant"), "content": .null,
+                    "tool_calls": .array([.object([
+                        "id": item["call_id"] ?? .null, "type": .string("function"),
+                        "function": .object(["name": item["name"] ?? .null, "arguments": item["arguments"] ?? .null]),
+                    ])]),
+                ]))
+            default:
+                let text = item["content"]?.stringValue
+                    ?? (item["content"]?.arrayValue ?? []).compactMap { $0["text"]?.stringValue }.joined()
+                messages.append(.object(["role": item["role"] ?? .null, "content": .string(text)]))
+            }
+        }
+        object["messages"] = .array(messages)
+        object["tools"] = .array((request["tools"]?.arrayValue ?? []).map {
+            .object(["type": .string("function"), "function": $0])
+        })
+        return .object(object)
+    }
+
+    private static func responsesStream(_ stream: String) -> String {
+        var events: [JSONValue] = []
+        var usage: JSONValue = .null
+        for line in stream.components(separatedBy: "\n") where line.hasPrefix("data: ") && line != "data: [DONE]" {
+            let chunk = JSONValue.parse(Data(line.dropFirst(6).utf8))
+            if let value = chunk["usage"] { usage = value }
+            for choice in chunk["choices"]?.arrayValue ?? [] {
+                let delta = choice["delta"]
+                if let text = delta?["content"]?.stringValue {
+                    events.append(.object(["type": .string("response.output_text.delta"), "delta": .string(text)]))
+                }
+                for call in delta?["tool_calls"]?.arrayValue ?? [] {
+                    var item: [String: JSONValue] = [
+                        "type": .string("function_call"), "id": .string("fc_\(UUID().uuidString)"),
+                        "call_id": call["id"] ?? .null, "name": call["function"]?["name"] ?? .null,
+                        "arguments": .string(""),
+                    ]
+                    events.append(.object(["type": .string("response.output_item.added"), "item": .object(item)]))
+                    item["arguments"] = call["function"]?["arguments"] ?? .string("")
+                    events.append(.object(["type": .string("response.output_item.done"), "item": .object(item)]))
+                }
+            }
+        }
+        events.append(.object(["type": .string("response.completed"), "response": .object(["usage": .object([
+            "input_tokens": usage["prompt_tokens"] ?? .number(0),
+            "output_tokens": usage["completion_tokens"] ?? .number(0),
+            "input_tokens_details": .object(["cached_tokens": usage["prompt_tokens_details"]?["cached_tokens"] ?? .number(0)]),
+        ])])]))
+        return events.map { "data: \(String(decoding: try! JSONEncoder().encode($0), as: UTF8.self))\n\n" }.joined()
     }
 }

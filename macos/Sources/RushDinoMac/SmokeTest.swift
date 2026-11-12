@@ -94,6 +94,16 @@ enum SmokeTest {
                 throw APIError(message: "socket closed after chat send")
             }
             print("smoke: chat send answered with \(reply)")
+            // Main requires OpenAI even when a test only reads engine-owned state.
+            // The closed endpoint keeps stop/failure checks offline and deterministic.
+            let profile = try await api.createProfile(ProfileDraft(
+                name: "Smoke Main", providerKind: .openai, defaultModel: "gpt-6.1-terra",
+                baseURL: "http://127.0.0.1:9/v1", apiKey: "sk-smoke"
+            ))
+            guard let profileID = profile["id"]?.stringValue else {
+                throw APIError(message: "smoke: Main profile has no id")
+            }
+            try await api.setChatModelChoice(profileID: profileID, model: "gpt-6.1-terra")
             try await herdRoundTrip(api)
             try await chatControlsRoundTrip(api)
             try await settingsRoundTrip(api)
@@ -105,6 +115,7 @@ enum SmokeTest {
             try await machineRoundTrip(api)
             try await launchRoundTrip()
             try await renderPages()
+            try await api.deleteProfile(id: profileID)
             return 0
         } catch {
             print("smoke: FAILED: \(error.localizedDescription)")
@@ -197,8 +208,9 @@ private func commandTaskRoundTrip(_ api: APIClient) async throws {
         ]),
     ]))
     guard let token = admitted["data"]?["credential"]?["token"]?.stringValue,
-          let taskID = admitted["data"]?["taskId"]?.stringValue else {
-        throw APIError(message: "command task: admission returned no credential")
+          let taskID = admitted["data"]?["taskId"]?.stringValue,
+          let runID = admitted["data"]?["runId"]?.stringValue else {
+        throw APIError(message: "command task: admission returned no credential or run")
     }
     let socket = try ChatSocket(api: api, conversationID: conversationID)
     try await socket.connect(conversationID: conversationID)
@@ -221,6 +233,12 @@ private func commandTaskRoundTrip(_ api: APIClient) async throws {
         throw APIError(message: "command task: the write did not run at once: \(written)")
     }
     try await taskActivityRoundTrip(api, socket: socket, taskID: taskID, projectID: project.id)
+    let runPath = "/api/runs/\(APIClient.pathSegment(runID))"
+    _ = try await api.send("POST", "\(runPath)/abort")
+    let finished = try await api.getJSON("\(runPath)/wait?timeoutMs=10000&requireTerminal=true")
+    guard ["aborted", "failed", "completed"].contains(finished["state"]?.stringValue ?? "") else {
+        throw APIError(message: "command task: cleanup left the run active")
+    }
     try await api.deleteProject(project.id)
     print("smoke: command task ran its write without waiting")
 }

@@ -68,9 +68,11 @@ func launchRoundTrip() async throws {
     }
     guard let api = store.api else { throw APIError(message: "launch: booted store has no API client") }
     let profile = try await api.createProfile(ProfileDraft(
-        name: "Launch smoke", providerKind: .ollama, defaultModel: "smoke", baseURL: "http://127.0.0.1:9"
+        name: "Launch smoke", providerKind: .openai, defaultModel: "gpt-6.1-terra",
+        baseURL: "http://127.0.0.1:9/v1", apiKey: "sk-smoke"
     ))
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "launch: profile has no id") }
+    try await api.setChatModelChoice(profileID: profileID, model: "gpt-6.1-terra")
     let connectedHealth = try await api.getJSON("/healthz")
     guard connectedHealth["status"]?.stringValue == "ok", connectedHealth["chat_ready"]?.boolValue == true else {
         throw APIError(message: "launch: connecting a provider did not enable independent chat")

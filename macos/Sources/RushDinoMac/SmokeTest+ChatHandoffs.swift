@@ -8,12 +8,12 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     let port = try await mock.start()
     defer { mock.stop() }
     let profile = try await api.createProfile(ProfileDraft(
-        name: "Main chat smoke", providerKind: .openai, defaultModel: "gpt-4.1-mini",
+        name: "Main chat smoke", providerKind: .openai, defaultModel: "gpt-6.1-terra",
         baseURL: "http://127.0.0.1:\(port)/v1", apiKey: "sk-smoke"
     ))
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "main chat: missing profile") }
     await store.loadProfiles()
-    store.switchChatModel(profileID: profileID, model: "gpt-4.1-mini")
+    store.switchChatModel(profileID: profileID, model: "gpt-6.1-terra")
     try await waitForHandoff(store) { !store.chatPreferencePending }
     let main = AppStore.defaultDesktopConversationID
     guard store.selectedConversationID == main else { throw APIError(message: "main chat: launch selected another session") }
@@ -162,9 +162,11 @@ private func mainChatReply(_ request: JSONValue) -> String {
     var delta: JSONValue
     if hasTools, last?["role"]?.stringValue == "user",
        last?["content"]?.stringValue?.contains("Generate Specs") == true {
-        delta = smokeToolCall("spec", arguments: .object([
-            "action": .string("draft"), "slug": .string("main-handoff"), "title": .string("Main handoff"),
-                "content": .string("## Goal\nKeep one operator Main chat.\n## Scope\nProject handoffs.\n## Acceptance criteria\nAC-1: The background session receives the result.\n## Open questions\nNone.\n"),
+        let projectID = (last?["content"]?.stringValue ?? "").components(separatedBy: "rushdino://projects/")
+            .last?.prefix(while: { $0.isLetter || $0.isNumber || $0 == "_" }) ?? ""
+        let content = "## Goal\nKeep one operator Main chat.\n## Scope\nProject handoffs.\n## Acceptance criteria\nAC-1: The background session receives the result.\n## Open questions\nNone.\n"
+        delta = smokeToolCall("bash", arguments: .object([
+            "command": .string("printf '%s' '\(content)' > main-handoff.md && rushdino project spec draft --project \(projectID) main-handoff --title 'Main handoff' --file main-handoff.md --json"),
         ]))
     } else {
         let text = !hasTools ? #"{"triples": []}"# : last?["role"]?.stringValue == "tool" ? "Spec draft created." : "Request received by the selected session."

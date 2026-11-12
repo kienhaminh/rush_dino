@@ -136,13 +136,21 @@ public struct ProviderProfileSummary: Decodable, Identifiable, Hashable, Sendabl
         case defaultModel = "default_model"
     }
 
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        providerKind = try values.decode(String.self, forKey: .providerKind)
+        defaultModel = try values.decodeIfPresent(String.self, forKey: .defaultModel) ?? ""
+    }
+
     public var providerTitle: String {
         ProviderKind(rawValue: providerKind)?.title ?? providerKind.capitalized
     }
 
     public func modelOptions(catalog: [AvailableModel]?) -> [AvailableModel] {
         var options = catalog ?? []
-        if !options.contains(where: { $0.id == defaultModel }) {
+        if !defaultModel.isEmpty, !options.contains(where: { $0.id == defaultModel }) {
             options.insert(AvailableModel(id: defaultModel, name: nil), at: 0)
         }
         let promoted = options.filter(\.isNewFree).sorted {
