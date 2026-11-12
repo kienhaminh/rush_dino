@@ -206,7 +206,6 @@ Adapters that still hold rules; move each into the named domain function.
 - **Memory search matches Memory records by shared words in Rust**, reading every active record of the scope; no ranking by relevance or tier.
 - **No E2E checks that a Project pin is timed by its message's `created_at`.**
 - **Late-judgment checks in `pinned_detection` read `pinned_instructions.superseded_by`.**
-- **The dream scheduler waits a real minute.**
 - **A dream with no evaluator configured defers only through a path no E2E reaches.**
 - **Skill, tool and user-preference Guidance has no recipient-specific delivery.** It is withheld from shared prompts; existing items remain in the journal. New and changed Guidance is limited to Main and Project targets until comprehension and measurement use the intended recipient's actual prompt and turns.
 - **Named-agent and team Guidance is not measured against recipient turns.** Previously active items can still be delivered, but their comprehension and effect need durable recipient attribution before new or changed items can be approved.

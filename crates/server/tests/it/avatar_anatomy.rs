@@ -31,10 +31,36 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::{Condvar, Mutex},
 };
 
 use rushdino_common::{skills::EMBEDDED_SKILL_FILES, starter_team::STARTER_TEAM};
 use serde_json::{json, Value};
+
+const CHECK_WORKERS: usize = 4;
+static CHECK_SLOTS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+struct CheckSlot;
+
+impl CheckSlot {
+    fn acquire() -> Self {
+        let (active, available) = &CHECK_SLOTS;
+        let mut active = active.lock().unwrap();
+        while *active == CHECK_WORKERS {
+            active = available.wait(active).unwrap();
+        }
+        *active += 1;
+        Self
+    }
+}
+
+impl Drop for CheckSlot {
+    fn drop(&mut self) {
+        let (active, available) = &CHECK_SLOTS;
+        *active.lock().unwrap() -= 1;
+        available.notify_one();
+    }
+}
 
 const SPECIES: [(&str, &str, Option<&str>); 6] = [
     ("01-rex-indigo", "rex", Some("hăng hái")),
@@ -76,6 +102,8 @@ fn fixture(id: &str) -> Value {
 }
 
 fn run(bench: &Bench, file: &Path, args: &[&str]) -> (i32, Value) {
+    // All avatar tests share the same four-child budget, including both queues.
+    let _slot = CheckSlot::acquire();
     let output = Command::new("node")
         .arg(&bench.script)
         .arg(file)
@@ -88,6 +116,34 @@ fn run(bench: &Bench, file: &Path, args: &[&str]) -> (i32, Value) {
     let report = serde_json::from_str(&text)
         .unwrap_or_else(|_| json!({"unreadable": String::from_utf8_lossy(&output.stderr)}));
     (code, report)
+}
+
+fn run_jobs(bench: &Bench, jobs: &[(PathBuf, Vec<String>)]) -> Vec<(i32, Value)> {
+    let pending = Mutex::new(jobs.iter().enumerate());
+    let mut results = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..CHECK_WORKERS.min(jobs.len()))
+            .map(|_| {
+                let pending = &pending;
+                scope.spawn(move || {
+                    let mut results = Vec::new();
+                    loop {
+                        let Some((index, (file, args))) = pending.lock().unwrap().next() else {
+                            break;
+                        };
+                        let args: Vec<_> = args.iter().map(String::as_str).collect();
+                        results.push((index, run(bench, file, &args)));
+                    }
+                    results
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    results.sort_unstable_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
 }
 
 fn path_to(node: &Value, name: &str) -> Option<Vec<String>> {
@@ -932,26 +988,7 @@ fn correct_avatars_pass_and_broken_ones_are_named_precisely() {
         jobs.push((file, vec!["--species".to_owned(), case.species.to_owned()]));
     }
 
-    let mut results = Vec::with_capacity(jobs.len());
-    for batch in jobs.chunks(4) {
-        results.extend(std::thread::scope(|scope| {
-            let handles: Vec<_> = batch
-                .iter()
-                .map(|(file, args)| {
-                    let bench = &bench;
-                    scope.spawn(move || {
-                        let args: Vec<_> = args.iter().map(String::as_str).collect();
-                        run(bench, file, &args)
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| handle.join().unwrap())
-                .collect::<Vec<_>>()
-        }));
-    }
-    let mut results = results.into_iter();
+    let mut results = run_jobs(&bench, &jobs).into_iter();
 
     for (_, species, _) in SPECIES {
         let (code, report) = results.next().unwrap();
@@ -1496,38 +1533,59 @@ fn a_crash_inside_the_check_still_reports_what_it_found() {
         .iter_mut()
         .find(|i| i["ty"] == "tr")
         .unwrap()["p"] = json!({"a": 1, "k": null});
-    let (code, report) = run(
-        &bench,
-        &write_json(&bench, "malformed", &broken),
-        &["--species", "rex"],
-    );
-    assert_eq!(code, 1, "a crash is an error, not a pass: {report}");
-    assert!(
-        issues(&report).contains(&("X0".into(), "check".into())),
-        "the crash is reported as a finding, not a stack trace: {report}"
-    );
+    let mut jobs = vec![(
+        write_json(&bench, "malformed", &broken),
+        vec!["--species".to_owned(), "rex".to_owned()],
+    )];
 
     // Deleting any single named part must never crash the check.
     let clean = fixture("01-rex-indigo");
     let mut names = Vec::new();
     collect_group_names(&clean["layers"][0]["shapes"], &mut names);
-    for name in names
-        .iter()
-        .filter(|n| !["canvas-fit", "idle", "body", "pose"].contains(&n.as_str()))
-    {
+    names.retain(|n| !["canvas-fit", "idle", "body", "pose"].contains(&n.as_str()));
+    for (index, name) in names.iter().enumerate() {
         let mut data = clean.clone();
         remove_group(&mut data["layers"][0]["shapes"], name);
-        let (_, report) = run(
+        let file = write_json(
             &bench,
-            &write_json(&bench, "without-part", &data),
-            &["--species", "rex"],
+            &format!("without-part-{index:02}.lottie.json"),
+            &data,
         );
+        jobs.push((file, vec!["--species".to_owned(), "rex".to_owned()]));
+    }
+    let results = run_jobs(&bench, &jobs);
+    let evidence: Vec<_> = jobs
+        .iter()
+        .zip(&results)
+        .enumerate()
+        .map(|(index, ((file, _), (code, report)))| {
+            json!({
+                "removedPart": index.checked_sub(1).map(|index| &names[index]),
+                "file": file.file_name().unwrap().to_str().unwrap(),
+                "exit": code,
+                "report": report,
+            })
+        })
+        .collect();
+    fs::write(
+        bench.dir.join("report.json"),
+        serde_json::to_string_pretty(&evidence).unwrap(),
+    )
+    .unwrap();
+
+    let (code, report) = &results[0];
+    assert_eq!(*code, 1, "a crash is an error, not a pass: {report}");
+    assert!(
+        issues(report).contains(&("X0".into(), "check".into())),
+        "the crash is reported as a finding, not a stack trace: {report}"
+    );
+    for (name, (_, report)) in names.iter().zip(&results[1..]) {
         assert!(
             report.get("issues").is_some(),
             "deleting '{name}' crashed the check: {report}"
         );
         assert!(
-            !issues(&report).iter().any(|(id, _)| id == "X0"),
+            !issues(report).iter().any(|(id, _)| id == "X0"),
             "deleting '{name}' stopped the check early: {report}"
         );
     }

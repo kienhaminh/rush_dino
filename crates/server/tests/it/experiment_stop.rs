@@ -153,6 +153,10 @@ async fn stop_ends_running_and_queued_trials() {
     );
 
     let after = trials(&app, &exp, &input).await;
+    write_artifact(
+        "experiment_stop.json",
+        &json!({"trials": after, "stopElapsedMs": started.elapsed().as_millis()}),
+    );
     for model in [slow, queued] {
         let trial = of(&after, model);
         assert_eq!(trial["status"], "stopped", "{trial}");

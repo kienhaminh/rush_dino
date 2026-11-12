@@ -65,8 +65,9 @@ for line in sys.stdin:
             send({"method": "turn/completed", "params": {"threadId": "fixture-thread", "turn": {"id": "fixture-turn", "status": "failed", "error": {"message": token, "codexErrorInfo": {"responseTooManyFailedAttempts": {"httpStatusCode": None}}}}}})
             continue
         if mode == "hang":
+            payload = {"pid": os.getpid(), "codexHome": os.environ["CODEX_HOME"]}
             with open(os.path.join(os.environ["CODEX_HOME"], "hanging-worker.json"), "w") as stream:
-                json.dump({"pid": os.getpid()}, stream)
+                json.dump(payload, stream)
             time.sleep(360)
             continue
         image = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))

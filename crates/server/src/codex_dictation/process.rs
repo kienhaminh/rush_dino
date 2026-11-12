@@ -51,6 +51,8 @@ pub(super) async fn run(
             scratch_prefix: "rushdino-codex-dictation-",
             features: FEATURES,
             unavailable,
+            #[cfg(feature = "test-support")]
+            scratch_in: None,
         },
     )
     .await?;
