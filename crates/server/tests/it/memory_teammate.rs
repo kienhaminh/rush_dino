@@ -16,7 +16,7 @@ use crate::support::{
     server::write_artifact,
 };
 use rushdino_agent::caller::Caller;
-use rushdino_agent::recall::memory::{PRECEDENCE, PRECEDENCE_ACROSS};
+use rushdino_agent::recall::memory::PRECEDENCE_ACROSS;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_teammate_memory_search_returns_labelled_sources() {
@@ -45,32 +45,34 @@ async fn a_teammate_memory_search_returns_labelled_sources() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{parsed}");
-    let files = parsed["global"]["files"]
-        .as_array()
-        .filter(|hits| !hits.is_empty())
-        .or_else(|| {
-            parsed["global"]["memory"]
-                .as_array()
-                .filter(|hits| !hits.is_empty())
-        });
-    assert!(
-        files.is_some(),
-        "Memory answered with labelled hits: {parsed}"
+    assert_eq!(
+        parsed["global"]["files"][0]["path"], "MEMORY.md",
+        "{parsed}"
     );
-    let first = &files.unwrap()[0];
     assert!(
-        first.get("path").is_some() || first.get("text").is_some(),
-        "{first}"
+        parsed["global"]["files"][0]["snippet"]
+            .as_str()
+            .is_some_and(|snippet| snippet.contains("The user drinks oolong tea.")),
+        "{parsed}"
     );
+    assert!(
+        parsed.get("precedence").is_none(),
+        "global-only search: {parsed}"
+    );
+    let (status, all) = api
+        .call_as(
+            token.secret(),
+            Method::POST,
+            "/api/agent-tools/memory",
+            json!({"args": {"query": "oolong", "layer": "all"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    assert_eq!(all["precedence"], PRECEDENCE_ACROSS, "{all}");
+    assert!(all["projects"].is_array(), "labelled Project layers: {all}");
+    assert_eq!(all["global"], parsed["global"], "{all}");
     write_artifact(
         "memory_teammate.json",
-        &json!({
-            "query": parsed["query"],
-            "globalFiles": parsed["global"]["files"],
-            "globalMemory": parsed["global"]["memory"],
-            "precedence": parsed.get("precedence"),
-            "precedenceAcross": parsed.get("precedenceAcross"),
-            "contract": [PRECEDENCE, PRECEDENCE_ACROSS],
-        }),
+        &json!({"globalOnly": parsed, "allLayers": all}),
     );
 }

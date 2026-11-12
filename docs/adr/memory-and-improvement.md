@@ -105,6 +105,12 @@ Why (ADR 0049): the reach used to hinge on the conversation's source being `desk
 
 Why (ADR 0046): routing every question through Main cost a model turn and a tool per question, needed Jev to answer, and fit badly with team agents that drive RushDino through the CLI. Memory is the same for Main and the team, so reading it directly keeps one source. Rejected: keeping `ask_main` beside direct reads (two paths to one store). Accepted costs: interpretation is no longer centralized in Main, and dreams lose the routed questions as Observations; recurring needs show up only through the conversations themselves. Dreaming slice 9 (#320) drops the `main_questions` log instead of shipping `ask_main`.
 
+Existing question-derived Observations keep their full source question for comprehension before
+the log is dropped. Their content, provenance and source references stay unchanged; raw log rows
+without an Observation are discarded. A missing source question leaves Guidance waiting for
+more evidence: the stored Observation excerpt can be truncated or contain answer separators,
+so it cannot safely reconstruct an episode.
+
 ## Dreaming applies with undo and asks for approval for what reaches everyone (ADR 0035, Dreaming, ADR 0004)
 
 - The Dreamer applies changes itself, with a changelog entry and one-click undo, within one Project: Project Memory; tier changes; outdated marks; link repairs. It also applies global Memory the user stated in Main.

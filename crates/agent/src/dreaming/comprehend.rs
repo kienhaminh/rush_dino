@@ -197,7 +197,14 @@ impl Consolidator<'_> {
             return Ok(None);
         };
         if observation.source_id.starts_with("question:") {
-            return Ok(question_in_observation(&observation.content));
+            // The migration saved the source request; Observation excerpts can be truncated.
+            return Ok(sqlx::query_scalar(
+                "SELECT json_extract(evidence_json, '$.legacyQuestion') FROM observations WHERE id=?",
+            )
+            .bind(id)
+            .fetch_one(&**self.pool)
+            .await
+            .map_err(rushdino_common::AppError::from)?);
         }
         let (Some(conversation), Some(reply)) = (
             observation.evidence.conversation_id,
@@ -308,17 +315,6 @@ impl Consolidator<'_> {
     }
 }
 
-/// The question from a legacy question-and-answer Observation's text.
-pub(crate) fn question_in_observation(content: &str) -> Option<String> {
-    let rest = content.split(" asked Main: ").nth(1)?;
-    let question = rest.split(" Answer: ").next()?.trim();
-    (!question.is_empty()).then(|| question.to_owned())
-}
-
 fn object(content: &str) -> Option<Value> {
     serde_json::from_str(super::embedded_json(content)?).ok()
 }
-
-#[cfg(test)]
-#[path = "comprehend_tests.rs"]
-mod tests;
