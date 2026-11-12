@@ -5,15 +5,7 @@ use sqlx::SqlitePool;
 use super::*;
 
 async fn test_pool() -> Arc<SqlitePool> {
-    let pool = Arc::new(
-        sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap(),
-    );
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
-    pool
+    Arc::new(rushdino_common::test_db::memory_pool().await.unwrap())
 }
 
 async fn project_with_folder(pool: &SqlitePool, dir: &std::path::Path) {

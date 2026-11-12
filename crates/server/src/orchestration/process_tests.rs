@@ -4,10 +4,9 @@ use rushdino_common::AppConfig;
 #[tokio::test]
 async fn deletion_preserves_history_and_refuses_stale_or_referenced_definitions() {
     let home = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::init_pool(&home.path().join("work.db"))
+    let pool = rushdino_common::test_db::file_pool(&home.path().join("work.db"))
         .await
         .unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
     let config = AppConfig {
         data_dir: home.path().to_path_buf(),
         ..Default::default()

@@ -141,7 +141,7 @@ fn access_proxy_is_auto_unless_declared() {
 }
 
 #[test]
-fn data_strategies_copy_sqlite_or_clone_a_postgres_template() {
+fn data_strategies_use_no_database_or_copy_sqlite() {
     let base = "version = 1\n[[services]]\nname=\"a\"\nrun=\"x\"\n";
     assert_eq!(Spec::parse(base).unwrap().data, DataSpec::None);
     let sqlite = Spec::parse(&format!(
@@ -155,28 +155,6 @@ fn data_strategies_copy_sqlite_or_clone_a_postgres_template() {
         }
     );
     assert!(sqlite.seed.as_deref().unwrap().starts_with("sqlite3"));
-    let postgres = Spec::parse(&format!(
-        "{base}[data]\nstrategy = \"postgres-template\"\nsource = \"shop_seed\"\n"
-    ))
-    .unwrap();
-    assert_eq!(
-        postgres.data,
-        DataSpec::PostgresTemplate {
-            template: "shop_seed".into(),
-            url_env: "DATABASE_URL".into()
-        }
-    );
-    let renamed = Spec::parse(&format!(
-        "{base}[data]\nstrategy = \"postgres-template\"\nsource = \"shop_seed\"\nurl_env = \"SHOP_DB_URL\"\n"
-    ))
-    .unwrap();
-    assert_eq!(
-        renamed.data,
-        DataSpec::PostgresTemplate {
-            template: "shop_seed".into(),
-            url_env: "SHOP_DB_URL".into()
-        }
-    );
     let seeded = Spec::parse(&format!("{base}[data]\nseed = \"bun run seed\"\n")).unwrap();
     assert_eq!(seeded.data, DataSpec::None);
     assert_eq!(seeded.seed.as_deref(), Some("bun run seed"));
@@ -199,18 +177,10 @@ fn data_sources_and_variables_are_validated() {
             "strategy = \"sqlite-copy\"\nsource = \"db.sqlite\"\nurl_env = \"X\"",
             "url_env",
         ),
-        ("strategy = \"postgres-template\"", "source"),
+        ("strategy = \"postgres-template\"", "strategy"),
         (
-            "strategy = \"postgres-template\"\nsource = \"shop; DROP\"",
-            "database name",
-        ),
-        (
-            "strategy = \"postgres-template\"\nsource = \"s\"\nurl_env = \"PATH\"",
-            "url_env",
-        ),
-        (
-            "strategy = \"postgres-template\"\nsource = \"s\"\nurl_env = \"RUSHDINO_X\"",
-            "url_env",
+            "strategy = \"postgres-template\"\nsource = \"shop_seed\"",
+            "strategy",
         ),
         (
             "strategy = \"postgres-template\"\nsource = \"s\"\nurl_env = \"lower\"",

@@ -18,6 +18,29 @@ const panelSource = path.join(webRoot, "src/features/intelligent-ui");
 const output = path.join(webRoot, "dist-panel");
 const publicOutput = path.join(webRoot, "public/openui");
 
+const args = process.argv.slice(2);
+if (args.length > 1 || (args.length === 1 && args[0] !== "--write-prompt"))
+  throw new Error("Usage: bun run scripts/build-panel.mjs [--write-prompt]");
+const promptPath = path.join(
+  repositoryRoot,
+  "crates/agent/prompts/openui-prompt.txt",
+);
+const prompt = createPanelPrompt();
+if (args[0] === "--write-prompt") {
+  await writeFile(promptPath, prompt, "utf8");
+  console.log(`Prompt artifact: ${promptPath}`);
+  process.exit(0);
+}
+if (
+  (await readFile(promptPath, "utf8").catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  })) !== prompt
+)
+  throw new Error(
+    "OpenUI prompt is stale or missing. Preserve existing edits, then explicitly regenerate with bun run build:panel --write-prompt and review the diff.",
+  );
+
 const workerBuild = await Bun.build({
   entrypoints: [path.join(panelSource, "worker.ts")],
   target: "browser",
@@ -98,15 +121,6 @@ await writeFile(
 await rm(publicOutput, { recursive: true, force: true });
 await mkdir(path.dirname(publicOutput), { recursive: true });
 await cp(output, publicOutput, { recursive: true });
-
-const promptPath = path.join(
-  repositoryRoot,
-  "crates/agent/prompts/openui-prompt.txt",
-);
-await mkdir(path.dirname(promptPath), { recursive: true });
-const prompt = createPanelPrompt();
-if ((await readFile(promptPath, "utf8").catch(() => null)) !== prompt)
-  await writeFile(promptPath, prompt, "utf8");
 
 const generatedHtml = await readFile(path.join(output, "panel.html"), "utf8");
 if (

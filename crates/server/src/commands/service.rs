@@ -38,6 +38,8 @@ pub struct CommandService {
     pub(super) observations: Observations,
     pub(super) notices: tokio::sync::broadcast::Sender<events::EventNotice>,
     pub(super) workflow_agents: std::sync::OnceLock<Arc<dyn super::WorkflowAgents>>,
+    pub(super) management_runtime:
+        std::sync::OnceLock<std::sync::Weak<crate::runtime_state::RuntimeState>>,
     pub(super) environments: std::sync::OnceLock<Arc<crate::environments::EnvironmentService>>,
     pub(super) workflow_cancellations:
         Arc<std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>>,
@@ -59,6 +61,17 @@ impl CommandService {
             Arc::new(catalog_commands::Describe),
             Arc::new(system_commands::Health),
             Arc::new(system_commands::Status),
+            Arc::new(super::management::Command("task.list")),
+            Arc::new(super::management::Command("task.get")),
+            Arc::new(super::management::Command("task.create")),
+            Arc::new(super::management::Command("task.update")),
+            Arc::new(super::management::Command("task.delete")),
+            Arc::new(super::management::Command("task.start")),
+            Arc::new(super::management::Command("task.resume")),
+            Arc::new(super::management::Command("task.cancel")),
+            Arc::new(super::management::Command("run.start")),
+            Arc::new(super::management::Command("run.get")),
+            Arc::new(super::management::Command("run.wait")),
             Arc::new(machine::Status),
             Arc::new(machine::Cleanup),
             Arc::new(machine::Usage(scanner.clone())),
@@ -110,9 +123,18 @@ impl CommandService {
             observations: Observations::default(),
             notices: tokio::sync::broadcast::channel(256).0,
             workflow_agents: std::sync::OnceLock::new(),
+            management_runtime: std::sync::OnceLock::new(),
             environments: std::sync::OnceLock::new(),
             workflow_cancellations: Arc::new(std::sync::Mutex::new(HashMap::new())),
         })
+    }
+
+    /// Attaches the agent runtime `agent.run` sessions use.
+    pub(crate) fn set_management_runtime(
+        &self,
+        runtime: std::sync::Weak<crate::runtime_state::RuntimeState>,
+    ) {
+        let _ = self.management_runtime.set(runtime);
     }
 
     /// Attaches the agent runtime `agent.run` sessions use.
@@ -276,13 +298,18 @@ impl CommandService {
             }
             _ => None,
         };
+        let mut identity = agent.clone();
+        identity.project = project_id.clone();
         Ok(Caller::AgentRun {
+            identity: Box::new(identity),
             run_id,
             tool_call_id: "cli".to_owned(),
             reads_only,
             project_id,
             task,
-            trace: None,
+            trace: agent
+                .trace_parent()
+                .map(|(trace, span)| (trace.to_owned(), span.to_owned())),
         })
     }
 }

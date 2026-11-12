@@ -338,16 +338,23 @@ pub async fn flush() -> Result<()> {
         .await
 }
 
-/// A higher `gen` wins; sibling effects are kept only within the same tool batch.
+/// Transcript generations are independent of the turn-wide managed command ledger.
 pub fn merge_chains(existing: &mut Value, incoming: &Value) {
-    if !existing.is_object() {
-        *existing = incoming.clone();
-        return;
+    if let Err(error) = merge_chains_checked(existing, incoming) {
+        tracing::warn!(%error, "checkpoint merge rejected conflicting managed intent");
     }
-    if !incoming.is_object() {
-        return;
+}
+
+fn merge_chains_checked(existing: &mut Value, incoming: &Value) -> Result<()> {
+    if !existing.is_object() || !incoming.is_object() {
+        return Err(AppError::Agent("invalid approval checkpoint frame".into()));
     }
+    let ledger = crate::managed_commands::merge_ledger(existing, incoming)?;
     merge_frame(existing, incoming);
+    if let Some(ledger) = ledger {
+        existing["managed_commands"] = ledger;
+    }
+    Ok(())
 }
 
 fn merge_frame(existing: &mut Value, incoming: &Value) {
@@ -524,11 +531,39 @@ impl ApprovalCheckpointStore {
                 .bind(run_id)
                 .fetch_optional(&mut *tx)
                 .await?;
-        let mut merged = existing
+        let mut merged: Value = existing
             .as_deref()
-            .and_then(|raw| serde_json::from_str(raw).ok())
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(json_error)?
             .unwrap_or_else(|| serde_json::json!({}));
-        merge_chains(&mut merged, checkpoint);
+        let managed_only = merged.get("engine").is_none()
+            && (merged.get("managed_commands").is_some()
+                || (checkpoint.get("managed_commands").is_some()
+                    && checkpoint.get("engine").is_none()));
+        merge_chains_checked(&mut merged, checkpoint)?;
+        let ended: bool = sqlx::query_scalar(
+            "SELECT state IN ('completed','failed','aborted') OR abort_requested=1 FROM runtime_runs WHERE id=?",
+        )
+        .bind(run_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or(false);
+        if ended {
+            match crate::managed_commands::unresolved_checkpoint(run_id, &merged)? {
+                Some(retained) => merged = retained,
+                None => {
+                    sqlx::query("DELETE FROM turn_checkpoints WHERE run_id=?")
+                        .bind(run_id)
+                        .execute(&mut *tx)
+                        .await?;
+                    tx.commit().await?;
+                    return Ok(());
+                }
+            }
+        } else if managed_only {
+            merged = serde_json::json!({"run_id": run_id, "managed_commands": merged["managed_commands"]});
+        }
         let json = serde_json::to_string(&merged).map_err(json_error)?;
         let now = chrono::Utc::now().to_rfc3339();
         sqlx::query("INSERT INTO turn_checkpoints (run_id, checkpoint_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET checkpoint_json=excluded.checkpoint_json, updated_at=excluded.updated_at")
@@ -538,10 +573,37 @@ impl ApprovalCheckpointStore {
     }
 
     pub async fn delete_chain(&self, run_id: &str) -> Result<()> {
-        sqlx::query("DELETE FROM turn_checkpoints WHERE run_id=?")
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let saved: Option<String> =
+            sqlx::query_scalar("SELECT checkpoint_json FROM turn_checkpoints WHERE run_id=?")
+                .bind(run_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let retained = saved
+            .map(|raw| {
+                let checkpoint: Value = serde_json::from_str(&raw).map_err(json_error)?;
+                crate::managed_commands::unresolved_checkpoint(run_id, &checkpoint)
+            })
+            .transpose()?
+            .flatten();
+        if let Some(retained) = retained {
+            // Never merge a finished turn's engine/ReAct continuation back into this marker.
+            let json = serde_json::to_string(&retained).map_err(json_error)?;
+            sqlx::query(
+                "UPDATE turn_checkpoints SET checkpoint_json=?, updated_at=? WHERE run_id=?",
+            )
+            .bind(json)
+            .bind(chrono::Utc::now().to_rfc3339())
             .bind(run_id)
-            .execute(&*self.pool)
+            .execute(&mut *tx)
             .await?;
+        } else {
+            sqlx::query("DELETE FROM turn_checkpoints WHERE run_id=?")
+                .bind(run_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 
@@ -599,7 +661,7 @@ impl ApprovalCheckpointStore {
             let mut saved: Value =
                 serde_json::from_str(row.get("checkpoint_json")).map_err(json_error)?;
             let mut merged = serde_json::json!({});
-            merge_chains(&mut merged, &claim);
+            merge_chains_checked(&mut merged, &claim)?;
             if merged == saved && !has_other_inflight_frame(&saved, &claim_id) {
                 if settle_claimed_frame(&mut saved, &call_path, &claim_id) {
                     let json = serde_json::to_string(&saved).map_err(json_error)?;
@@ -632,6 +694,22 @@ impl ApprovalCheckpointStore {
     }
 
     pub async fn resumable(&self) -> Result<Vec<(String, Value, Option<InputRequest>)>> {
+        // Evidence-only turns have no authorized continuation. Resolve the interrupted
+        // owner at startup, retaining its uncertainty rather than replaying tools.
+        let now = chrono::Utc::now().to_rfc3339();
+        let evidence_only: Vec<String> = sqlx::query_scalar(
+            "UPDATE runtime_runs SET state=CASE WHEN abort_requested=1 THEN 'aborted' ELSE 'failed' END,error='server restarted before the managed command owner finished',reason='server restarted before the managed command owner finished',completed_at=?,updated_at=? \
+             WHERE state NOT IN ('completed','failed','aborted') \
+             AND EXISTS (SELECT 1 FROM turn_checkpoints t WHERE t.run_id=runtime_runs.id AND \
+                 CASE WHEN json_valid(t.checkpoint_json) THEN json_type(t.checkpoint_json,'$.managed_commands') IS NOT NULL AND json_type(t.checkpoint_json,'$.engine') IS NULL ELSE 1 END) \
+             RETURNING id",
+        )
+        .bind(&now).bind(&now).fetch_all(&*self.pool).await?;
+        for run_id in evidence_only {
+            if self.delete_chain(&run_id).await.is_err() {
+                tracing::warn!(%run_id, "startup retained invalid managed command evidence unchanged");
+            }
+        }
         let rows = sqlx::query(
             "SELECT r.id AS run_id, COALESCE(t.checkpoint_json, a.checkpoint_json) AS checkpoint_json, a.request_json \
              FROM runtime_runs r \
@@ -768,9 +846,11 @@ impl ApprovalCheckpointStore {
                 .await?;
                 let mut merged = existing
                     .as_deref()
-                    .and_then(|raw| serde_json::from_str(raw).ok())
+                    .map(serde_json::from_str)
+                    .transpose()
+                    .map_err(json_error)?
                     .unwrap_or_else(|| serde_json::json!({}));
-                merge_chains(&mut merged, &claimed.checkpoint);
+                merge_chains_checked(&mut merged, &claimed.checkpoint)?;
                 let path: Vec<String> = call_path
                     .split('/')
                     .filter(|key| !key.is_empty())

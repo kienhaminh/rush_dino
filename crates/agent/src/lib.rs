@@ -70,6 +70,7 @@ pub mod knowledge_graph;
 #[cfg(target_os = "linux")]
 mod landlock_fence;
 pub mod library;
+pub mod managed_commands;
 pub mod memory;
 pub mod memory_bootstrap;
 pub mod model_choice;
@@ -111,7 +112,6 @@ mod tool_dispatch;
 pub mod tool_registry;
 pub mod tools;
 pub mod tracing;
-mod turn_ack;
 mod usage_accounting;
 pub mod usage_metrics_store;
 mod workflow_reports;

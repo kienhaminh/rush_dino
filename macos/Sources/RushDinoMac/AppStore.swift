@@ -168,12 +168,6 @@ final class AppStore {
     var workflowError: String?
 
     var agents: [AgentSummary] = []
-    /// Lottie avatar file of each agent that has one, by agent id.
-    var agentAvatars: [String: Data] = [:]
-    /// Agents the server answered 404 for, so a reload does not ask again.
-    @ObservationIgnored var agentsWithoutAvatar: Set<String> = []
-    /// Agents with work running now; their avatars play.
-    var workingAgentIDs: Set<String> = []
     var selectedAgentID: String?
     var agentRuntime: AgentRuntime?
     var registeredTools: [RegisteredToolItem] = []
@@ -274,7 +268,6 @@ final class AppStore {
     @ObservationIgnored private(set) var socket: ChatSocket?
     @ObservationIgnored private(set) var conversationSocketRequestID = UUID()
     @ObservationIgnored private var conversationListPollingTask: Task<Void, Never>?
-    @ObservationIgnored private var agentActivityPollingTask: Task<Void, Never>?
     @ObservationIgnored var backgroundRunsRequestID = UUID()
     @ObservationIgnored var backgroundRunsPollingTask: Task<Void, Never>?
     @ObservationIgnored var backgroundRunsPollingGeneration = UUID()
@@ -324,12 +317,6 @@ final class AppStore {
                     await self?.reloadConversations()
                 }
             }
-            agentActivityPollingTask = Task { [weak self] in
-                while !Task.isCancelled {
-                    await self?.loadAgentActivity()
-                    do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
-                }
-            }
             bootStep = .ready
             try? await Task.sleep(for: .milliseconds(300))
             launching = false
@@ -351,7 +338,6 @@ final class AppStore {
         backgroundRunsPollingTask?.cancel()
         backgroundRunsPollingTask = nil
         conversationListPollingTask?.cancel()
-        agentActivityPollingTask?.cancel()
         questionPollingTask?.cancel()
         autonomyPollingTask?.cancel()
         conversationSocketRequestID = UUID()

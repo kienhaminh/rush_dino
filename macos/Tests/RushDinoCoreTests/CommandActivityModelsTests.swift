@@ -238,13 +238,6 @@ final class CommandActivityModelsTests: XCTestCase {
         XCTAssertNil(timeline.effect(ofInvocation: "inv_other"))
     }
 
-    func testCommandSpanKindsDecode() {
-        XCTAssertEqual(TraceSpanKind(rawValue: "command"), .command)
-        XCTAssertEqual(TraceSpanKind(rawValue: "script"), .script)
-        XCTAssertEqual(TraceSpanKind(rawValue: "process"), .process)
-        XCTAssertEqual(TraceSpanKind.process.rawValue, "process")
-    }
-
     private func event(_ cursor: Int, _ kind: String, state: String, execution: String? = nil,
                        detail: String) -> String {
         """
@@ -369,11 +362,5 @@ final class CommandActivityModelsTests: XCTestCase {
         XCTAssertEqual(second.taskVersion, 4)
         XCTAssertEqual(timeline.verifications.first?.outcome, "checks_failed")
         XCTAssertEqual(timeline.check(ofExecution: "exe_c2")?.result, "passed")
-    }
-
-    func testVerificationSpanKindDecodes() {
-        XCTAssertEqual(TraceSpanKind(rawValue: "verification"), .verification)
-        XCTAssertEqual(TraceSpanKind.verification.rawValue, "verification")
-        XCTAssertEqual(TraceSpanKind.verification.label, "Verification")
     }
 }

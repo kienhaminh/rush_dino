@@ -1,4 +1,4 @@
-import { ApiError, request, segment } from "../../lib/http";
+import { request, segment } from "../../lib/http";
 export type Agent = {
   id: string;
   name: string;
@@ -78,29 +78,9 @@ export type AgentInput = {
 };
 export const agentKeys = {
   all: ["agents"] as const,
-  avatar: (id: string) => ["agents", id, "avatar"] as const,
   runtime: (id: string) => ["agents", id, "runtime"] as const,
 };
 export const agentsApi = {
-  avatar: async (id: string, signal?: AbortSignal) => {
-    try {
-      const data = await request<Record<string, unknown>>(
-        `/api/agents/${segment(id)}/avatar.lottie.json`,
-        { signal },
-      );
-      if (
-        !data ||
-        !Array.isArray(data.layers) ||
-        typeof data.w !== "number" ||
-        typeof data.h !== "number"
-      )
-        throw new Error("Invalid agent avatar");
-      return data;
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 404) return null;
-      throw error;
-    }
-  },
   list: (signal?: AbortSignal) =>
     request<{ items: Agent[] }>("/api/agents", { signal }),
   runtime: (id: string, signal?: AbortSignal) =>

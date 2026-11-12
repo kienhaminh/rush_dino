@@ -8,7 +8,7 @@
 //! - `skills install` drops instructions piped on stdin;
 //! - `config set` patches the wrong key or stores a JSON value as text;
 //! - a server error exits zero;
-//! - `runs start --project` takes only an ID, so a project's name is a server error.
+//! - Run admission accepts a noncanonical Project selector instead of refusing it.
 use std::{
     io::Write,
     path::Path,
@@ -82,13 +82,9 @@ fn run_as(home: &Path, args: &[String], stdin: Option<String>, token: Option<&st
 #[tokio::test]
 async fn task_pause_is_rejected_by_cli() {
     let home = tempfile::tempdir().expect("temp home");
-    let result = rushdino(home.path(), &["task", "command", "task-id", "pause"], None).await;
+    let result = rushdino(home.path(), &["task", "pause", "--id", "task-id"], None).await;
     assert_eq!(result.code, 2, "{}", result.stderr);
-    assert!(
-        result.stderr.contains("invalid value 'pause'"),
-        "{}",
-        result.stderr
-    );
+    crate::support::assert_error(&result.json(), "unknown_command");
 }
 
 #[tokio::test]
@@ -214,35 +210,34 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
         .as_str()
         .expect("project id")
         .to_owned();
-    for project in [runs_id.as_str(), "Runs"] {
-        let started = call!(&[
-            "runs",
-            "start",
-            "--project",
-            project,
-            "--message",
-            "Check the folder",
-            "--json"
-        ])
-        .json();
-        assert!(started["id"].is_string(), "{started}");
-    }
-    let unknown_args = [
-        "runs",
+    let start_args = [
+        "run",
         "start",
-        "--project",
-        "no-such-project",
+        "--project-id",
+        &runs_id,
         "--message",
         "Check the folder",
     ];
-    let unknown = rushdino(home, &unknown_args, None).await;
-    transcript.push(unknown.record(&unknown_args));
-    assert_eq!(unknown.code, 1, "{}", unknown.stdout);
-    assert!(
-        unknown.stderr.contains("no-such-project") && !unknown.stderr.contains("500"),
-        "{}",
-        unknown.stderr
-    );
+    let admitted = rushdino(home, &start_args, None).await;
+    transcript.push(admitted.record(&start_args));
+    assert_eq!(admitted.code, 6, "{} {}", admitted.stdout, admitted.stderr);
+    let started = admitted.json();
+    assert_eq!(started["status"], "accepted", "{started}");
+    assert!(started["data"]["run"]["id"].is_string(), "{started}");
+    for project in ["Runs", "no-such-project"] {
+        let unknown_args = [
+            "run",
+            "start",
+            "--project-id",
+            project,
+            "--message",
+            "Check the folder",
+        ];
+        let unknown = rushdino(home, &unknown_args, None).await;
+        transcript.push(unknown.record(&unknown_args));
+        assert_eq!(unknown.code, 4, "{}", unknown.stdout);
+        crate::support::assert_error(&unknown.json(), "not_found");
+    }
     call!(
         &[
             "skills",
@@ -286,20 +281,17 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
 
     let runs = call!(&["runs", "list", "--state", "completed", "--json"]).json();
     assert!(runs["items"].is_array(), "{runs}");
-    let missing = rushdino(home, &["runs", "get", "no-such-run"], None).await;
-    transcript.push(missing.record(&["runs", "get", "no-such-run"]));
-    assert_eq!(missing.code, 1, "{}", missing.stdout);
-    assert!(
-        missing.stderr.contains("Server error"),
-        "{}",
-        missing.stderr
-    );
+    let missing_args = ["run", "get", "--id", "no-such-run"];
+    let missing = rushdino(home, &missing_args, None).await;
+    transcript.push(missing.record(&missing_args));
+    assert_eq!(missing.code, 4, "{}", missing.stdout);
+    crate::support::assert_error(&missing.json(), "not_found");
 
     // Tasks, Workflow drafts, Specs and recall reach the same routes the app uses.
     let draft = call!(&[
         "task",
         "create",
-        "--project",
+        "--project-id",
         &runs_id,
         "--title",
         "Price page",
@@ -307,27 +299,55 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
         "Write the price page",
         "--criterion",
         "The page lists three plans",
-        "--json",
     ])
-    .json();
+    .json()["data"]
+        .clone();
     let task_id = draft["id"].as_str().expect("task id").to_owned();
     assert_eq!(draft["state"], "draft", "{draft}");
-    let tasks = call!(&["task", "list", "--project", &runs_id, "--json"]).json();
+    let tasks = call!(&["task", "list", "--project-id", &runs_id]).json()["data"].clone();
     assert!(
         tasks["items"]
             .as_array()
             .is_some_and(|items| items.iter().any(|t| t["id"] == task_id.as_str())),
         "{tasks}"
     );
-    let cancelled = call!(&["task", "command", &task_id, "cancel", "--json"]).json();
+    let cancelled = call!(&[
+        "task",
+        "cancel",
+        "--id",
+        &task_id,
+        "--expected-version",
+        "0",
+    ])
+    .json()["data"]
+        .clone();
     assert_eq!(cancelled["state"], "cancelled", "{cancelled}");
-    let deleted = call!(&["task", "delete", &task_id, "--json"]).json();
-    assert_eq!(deleted, json!({"id": task_id, "deleted": true}));
-    let missing_args = ["task", "delete", &task_id, "--json"];
+    let deleted = call!(&[
+        "task",
+        "delete",
+        "--id",
+        &task_id,
+        "--expected-version",
+        "1",
+    ])
+    .json()["data"]
+        .clone();
+    assert_eq!(
+        deleted,
+        json!({"id": task_id, "deleted": true, "version": 2})
+    );
+    let missing_args = [
+        "task",
+        "delete",
+        "--id",
+        &task_id,
+        "--expected-version",
+        "2",
+    ];
     let missing = rushdino(home, &missing_args, None).await;
     transcript.push(missing.record(&missing_args));
-    assert_ne!(missing.code, 0, "{}", missing.stdout);
-    assert!(missing.stderr.contains("404"), "{}", missing.stderr);
+    assert_eq!(missing.code, 4, "{}", missing.stdout);
+    crate::support::assert_error(&missing.json(), "not_found");
 
     let process_file = home.join("process.json");
     std::fs::write(
@@ -669,18 +689,15 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
     };
     let elsewhere_token = issue(probe(Some("elsewhere"), 0));
     let elsewhere = &elsewhere_token;
-    let listed = as_agent(
-        elsewhere,
-        &["task", "list", "--project", &runs_id, "--json"],
-    )
-    .await
-    .expect("run rushdino");
+    let listed = as_agent(elsewhere, &["task", "list", "--project-id", &runs_id])
+        .await
+        .expect("run rushdino");
     assert_ne!(listed.code, 0, "{}", listed.stdout);
-    let own = as_agent(elsewhere, &["task", "list", "--json"])
+    let own = as_agent(elsewhere, &["task", "list"])
         .await
         .expect("run rushdino");
     assert_eq!(own.code, 0, "{}", own.stderr);
-    assert_eq!(own.json()["items"], json!([]), "{}", own.stdout);
+    assert_eq!(own.json()["data"]["items"], json!([]), "{}", own.stdout);
     let foreign = as_agent(
         elsewhere,
         &["project", "get", "--project-id", &runs_id, "--json"],
@@ -700,7 +717,7 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
         &[
             "task",
             "create",
-            "--project",
+            "--project-id",
             &runs_id,
             "--title",
             "Nope",
@@ -708,13 +725,12 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
             "Nope",
             "--criterion",
             "Never",
-            "--json",
         ],
     )
     .await
     .expect("run rushdino");
-    assert_ne!(refused.code, 0, "{}", refused.stdout);
-    assert!(refused.stderr.contains("delegated"), "{}", refused.stderr);
+    assert_eq!(refused.code, 2, "{}", refused.stdout);
+    crate::support::assert_error(&refused.json(), "unknown_command");
     // `project` is shared: catalog actions answer with an envelope, the rest are domain commands.
     let renamed = call!(&["project", "update", &runs_id, "--name", "Runs2", "--json"]).json();
     assert!(renamed.is_object(), "{renamed}");

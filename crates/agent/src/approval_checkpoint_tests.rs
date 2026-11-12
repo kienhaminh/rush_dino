@@ -190,7 +190,7 @@ async fn shell_side_effect_survives_restart(stale_request: bool) {
 
     let home = tempfile::tempdir().unwrap();
     let db = home.path().join("data.db");
-    let pool = Arc::new(rushdino_common::db::open_and_migrate(&db).await.unwrap());
+    let pool = Arc::new(rushdino_common::test_db::file_pool(&db).await.unwrap());
     sqlx::query("INSERT INTO runtime_runs(id,kind,state,title,provider,model,created_at,updated_at) VALUES('root','assistant','running','test','test','test','now','now')")
         .execute(&*pool).await.unwrap();
     let broker = Arc::new(RealShellBroker);

@@ -31,6 +31,7 @@ const FOLDER_CAPABILITIES: [&str; 2] = ["project.folder.link", "project.folder.u
 pub enum Caller {
     Operator,
     AgentRun {
+        identity: Box<rushdino_agent::caller::Caller>,
         run_id: String,
         tool_call_id: String,
         /// A delegated agent or a background session (ADR 0006, 0013): it holds only reads.
@@ -51,11 +52,28 @@ impl Caller {
         (matches!(self, Self::Operator) && task.is_none()
             || contract.audience == rushdino_common::commands::Audience::Task)
             && contract.required_capabilities.iter().all(|capability| {
-                self.holds(capability) && task.is_none_or(|task| task.grant.holds(capability))
+                self.holds(capability)
+                    && (contract.domain_owned()
+                        || task.is_none_or(|task| task.grant.holds(capability)))
             })
     }
 
     pub(super) fn holds(&self, capability: &str) -> bool {
+        if matches!(
+            capability,
+            "task.read" | "task.control" | "run.read" | "run.start"
+        ) {
+            return match self {
+                Self::Operator => true,
+                Self::Task(_) => false,
+                Self::AgentRun { identity, .. } => match capability {
+                    "task.read" | "run.read" => true,
+                    "task.control" => !identity.delegated() && !identity.reads_only(),
+                    "run.start" => identity.is_main(),
+                    _ => false,
+                },
+            };
+        }
         match self {
             Self::Operator | Self::Task(_) => true,
             Self::AgentRun {
@@ -67,6 +85,20 @@ impl Caller {
             Self::AgentRun {
                 reads_only: true, ..
             } => READ_CAPABILITIES.contains(&capability),
+        }
+    }
+
+    pub(super) fn domain_caller(
+        &self,
+    ) -> Result<Option<&rushdino_agent::caller::Caller>, rushdino_common::commands::CommandError>
+    {
+        match self {
+            Self::Operator => Ok(None),
+            Self::AgentRun { identity, .. } => Ok(Some(identity)),
+            Self::Task(_) => Err(rushdino_common::commands::CommandError::new(
+                rushdino_common::commands::ErrorCode::CapabilityDenied,
+                "a command-task credential is not a product management identity",
+            )),
         }
     }
 

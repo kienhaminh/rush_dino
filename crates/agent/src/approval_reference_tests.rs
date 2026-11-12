@@ -15,7 +15,7 @@ async fn save_run(pool: &SqlitePool, id: &str, conversation: &str, value: &serde
 async fn snapshot_survives_later_and_backdated_writes_and_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db.sqlite");
-    let pool = rushdino_common::db::open_and_migrate(&path).await.unwrap();
+    let pool = rushdino_common::test_db::file_pool(&path).await.unwrap();
     message(&pool, "one", "desktop", "original", "2020").await;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
     let snapshot = capture(&mut tx, "desktop").await.unwrap();
@@ -42,7 +42,7 @@ async fn snapshot_survives_later_and_backdated_writes_and_reopen() {
 #[tokio::test]
 async fn reference_is_conversation_scoped_and_oversize_is_explicit() {
     let dir = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::open_and_migrate(&dir.path().join("db.sqlite"))
+    let pool = rushdino_common::test_db::file_pool(&dir.path().join("db.sqlite"))
         .await
         .unwrap();
     sqlx::query("INSERT INTO conversations (id,title,source,created_at,updated_at) VALUES ('other','other','chat','now','now')").execute(&pool).await.unwrap();
@@ -67,7 +67,7 @@ async fn reference_is_conversation_scoped_and_oversize_is_explicit() {
 #[tokio::test]
 async fn only_direct_root_run_can_load_its_saved_reference() {
     let dir = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::open_and_migrate(&dir.path().join("db.sqlite"))
+    let pool = rushdino_common::test_db::file_pool(&dir.path().join("db.sqlite"))
         .await
         .unwrap();
     sqlx::query("INSERT INTO conversations (id,title,source,created_at,updated_at,parent_id) VALUES ('child','child','mobile','now','now','desktop')").execute(&pool).await.unwrap();
@@ -102,7 +102,7 @@ async fn only_direct_root_run_can_load_its_saved_reference() {
 #[tokio::test]
 async fn bounded_window_keeps_whole_newest_messages() {
     let dir = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::open_and_migrate(&dir.path().join("db.sqlite"))
+    let pool = rushdino_common::test_db::file_pool(&dir.path().join("db.sqlite"))
         .await
         .unwrap();
     for i in 0..30 {
@@ -131,7 +131,7 @@ async fn nested_execution_cannot_borrow_the_roots_reference_by_its_audit_run_id(
         tools::bash::with_tool_execution_context,
     };
     let dir = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::open_and_migrate(&dir.path().join("db.sqlite"))
+    let pool = rushdino_common::test_db::file_pool(&dir.path().join("db.sqlite"))
         .await
         .unwrap();
     let reference = serde_json::json!({"status":"available","reference_only":true,"omitted_older":false,"messages":[]});
@@ -190,7 +190,7 @@ async fn review(
 async fn snapshot_captures_only_latest_same_conversation_root_main_denial() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db.sqlite");
-    let pool = rushdino_common::db::open_and_migrate(&path).await.unwrap();
+    let pool = rushdino_common::test_db::file_pool(&path).await.unwrap();
     sqlx::query("INSERT INTO conversations (id,title,source,created_at,updated_at) VALUES ('other','other','mobile','now','now')").execute(&pool).await.unwrap();
     let empty = serde_json::json!({});
     for (id, conv) in [
@@ -342,7 +342,7 @@ async fn snapshot_captures_only_latest_same_conversation_root_main_denial() {
 #[tokio::test]
 async fn oversized_or_redacted_denied_command_is_explicitly_unavailable() {
     let dir = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::open_and_migrate(&dir.path().join("db.sqlite"))
+    let pool = rushdino_common::test_db::file_pool(&dir.path().join("db.sqlite"))
         .await
         .unwrap();
     save_run(&pool, "root", "desktop", &serde_json::json!({})).await;

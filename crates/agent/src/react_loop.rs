@@ -261,6 +261,7 @@ async fn drive(
             );
             messages = compacted;
         }
+        crate::managed_commands::set_iteration(iteration);
         let mut request =
             build_chat_request(messages.clone(), &session_ctx, config, &guard, &turn_time);
         if let Some(note) = verify_note.take() {
@@ -497,6 +498,21 @@ fn build_chat_request(
     };
     crate::prompt_cache::prepare_chat_request(&mut req);
     crate::runtime_context::insert_time_message(&mut req, turn_time.clone());
+    let pending = match crate::managed_commands::pending_projection() {
+        Ok(pending) if pending.is_empty() => None,
+        Ok(pending) => Some(format!(
+            "Pending managed commands (reuse their request identity to reconcile; do not start duplicates): {}",
+            serde_json::json!(pending)
+        )),
+        Err(_) => Some(
+            "Managed command recovery state is unavailable. Do not repeat managed mutations.".into(),
+        ),
+    };
+    if let Some(pending) = pending {
+        let mut message = Message::new("managed-commands-pending", Role::User, pending);
+        message.is_ephemeral = Some(true);
+        crate::runtime_context::insert_time_message(&mut req, message);
+    }
     req
 }
 

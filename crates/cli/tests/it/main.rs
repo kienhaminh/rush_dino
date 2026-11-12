@@ -32,6 +32,7 @@ mod session_cli;
 mod skill_proposals;
 mod task_admission;
 mod trial_cli;
+mod unified_management;
 mod verification_settle;
 mod verified_checks;
 mod workspace_integrate;

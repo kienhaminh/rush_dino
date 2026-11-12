@@ -8,7 +8,6 @@ mod agent_conversation_epochs;
 mod agent_team;
 #[cfg(target_os = "macos")]
 mod antigravity_images;
-mod avatar_anatomy;
 mod background_actions;
 mod background_model_choice;
 mod background_scope;
@@ -62,6 +61,7 @@ mod jev_shell;
 mod kill_switch;
 mod learning_removed;
 mod loop_stall;
+mod managed_project_commands;
 mod manual_compaction;
 mod mcp_rediscovery;
 mod mcp_tool_failures;

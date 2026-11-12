@@ -81,27 +81,42 @@ async fn scopes_stay_separate() {
 }
 
 #[tokio::test]
-async fn search_needs_a_shared_term() {
+async fn search_matches_literal_terms_unicode_and_whole_short_words() {
     let store = store().await;
-    store
-        .append(note("a", None, "The user prefers tabs over spaces"))
-        .await
-        .unwrap();
-    store
-        .append(note("b", None, "Deploys run on Fridays"))
-        .await
-        .unwrap();
-    let found = store
-        .search_unconsolidated(None, "Which TABS?", 10)
-        .await
-        .unwrap();
-    assert_eq!(found.len(), 1);
-    assert!(found[0].content.contains("tabs"));
-    assert!(store
-        .search_unconsolidated(None, "kubernetes", 10)
-        .await
-        .unwrap()
-        .is_empty());
+    for (source, content) in [
+        ("tabs", "The user prefers tabs over spaces"),
+        ("deploy", "Deploys run on Fridays"),
+        ("vi", "Đừng dùng spaces"),
+        ("kelvin", "Report in \u{212A}elvin"),
+        ("nul", "prefix\0use tabs"),
+        ("go", "We use Go."),
+        ("good", "A good while ago we used Google"),
+        ("both", "CI and CD run on every push"),
+        ("ci", "CI is slow today"),
+    ] {
+        store.append(note(source, None, content)).await.unwrap();
+    }
+    let cases: &[(&str, &[&str])] = &[
+        ("Which TABS?", &["nul", "tabs"]),
+        ("kubernetes", &[]),
+        ("  ", &[]),
+        ("%", &[]),
+        ("đừng", &["vi"]),
+        ("kelvin", &["kelvin"]),
+        ("Go", &["go"]),
+        ("CI CD", &["both", "ci"]),
+    ];
+    for (query, expected) in cases {
+        let found = store.search_unconsolidated(None, query, 10).await.unwrap();
+        assert_eq!(
+            found
+                .iter()
+                .map(|hit| hit.source_id.as_str())
+                .collect::<Vec<_>>(),
+            *expected,
+            "query {query:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -133,17 +148,6 @@ async fn an_older_record_matching_every_term_outranks_many_newer_partial_matches
 }
 
 #[tokio::test]
-async fn a_blank_query_returns_no_results() {
-    let store = store().await;
-    store.append(note("go", None, "Use Go")).await.unwrap();
-    assert!(store
-        .search_unconsolidated(None, "  ", 10)
-        .await
-        .unwrap()
-        .is_empty());
-}
-
-#[tokio::test]
 async fn a_full_match_in_non_ascii_capitals_outranks_newer_partial_matches() {
     let store = store().await;
     let full = store
@@ -164,98 +168,6 @@ async fn a_full_match_in_non_ascii_capitals_outranks_newer_partial_matches() {
         found.first().map(|hit| hit.id.as_str()),
         Some(full.id.as_str())
     );
-}
-
-#[tokio::test]
-async fn a_lowercase_query_finds_content_in_non_ascii_capitals() {
-    let store = store().await;
-    store
-        .append(note("vi", None, "Đừng dùng tabs"))
-        .await
-        .unwrap();
-    let found = store.search_unconsolidated(None, "đừng", 10).await.unwrap();
-    assert_eq!(found.len(), 1);
-}
-
-#[tokio::test]
-async fn a_wildcard_character_in_a_query_is_not_a_wildcard() {
-    let store = store().await;
-    store
-        .append(note("go", None, "Use Go, then CI."))
-        .await
-        .unwrap();
-    assert!(store
-        .search_unconsolidated(None, "%", 10)
-        .await
-        .unwrap()
-        .is_empty());
-}
-
-#[tokio::test]
-async fn a_short_word_matches_only_whole_words() {
-    let store = store().await;
-    store.append(note("go", None, "We use Go.")).await.unwrap();
-    store
-        .append(note("good", None, "A good while ago we used Google"))
-        .await
-        .unwrap();
-    let found = store.search_unconsolidated(None, "Go", 10).await.unwrap();
-    assert_eq!(
-        found
-            .iter()
-            .map(|hit| hit.source_id.as_str())
-            .collect::<Vec<_>>(),
-        ["go"]
-    );
-}
-
-#[tokio::test]
-async fn each_short_word_of_a_query_counts_on_its_own() {
-    let store = store().await;
-    store
-        .append(note("both", None, "CI and CD run on every push"))
-        .await
-        .unwrap();
-    store
-        .append(note("ci", None, "CI is slow today"))
-        .await
-        .unwrap();
-    let found = store
-        .search_unconsolidated(None, "CI CD", 10)
-        .await
-        .unwrap();
-    assert_eq!(
-        found
-            .iter()
-            .map(|hit| hit.source_id.as_str())
-            .collect::<Vec<_>>(),
-        ["both", "ci"]
-    );
-}
-
-#[tokio::test]
-async fn content_whose_lowercase_is_ascii_is_found() {
-    let store = store().await;
-    store
-        .append(note("kelvin", None, "Report in \u{212A}elvin"))
-        .await
-        .unwrap();
-    let found = store
-        .search_unconsolidated(None, "kelvin", 10)
-        .await
-        .unwrap();
-    assert_eq!(found.len(), 1);
-}
-
-#[tokio::test]
-async fn content_holding_a_nul_character_is_found() {
-    let store = store().await;
-    store
-        .append(note("nul", None, "prefix\0use tabs"))
-        .await
-        .unwrap();
-    let found = store.search_unconsolidated(None, "tabs", 10).await.unwrap();
-    assert_eq!(found.len(), 1);
 }
 
 #[tokio::test]

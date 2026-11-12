@@ -24,7 +24,7 @@ use crate::support::{server::open_db, tool_llm::ToolHarness};
 
 use reqwest::{Method, StatusCode};
 use rushdino_common::{skill_format, skills};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const SPEC_SKILLS: [&str; 6] = [
@@ -35,7 +35,7 @@ const SPEC_SKILLS: [&str; 6] = [
     "project-glossary",
     "spec-verification",
 ];
-const GENERAL_SKILLS: [&str; 14] = [
+const GENERAL_SKILLS: [&str; 13] = [
     "setup-project-docs",
     "implement",
     "testing",
@@ -49,7 +49,6 @@ const GENERAL_SKILLS: [&str; 14] = [
     "retro",
     "writing",
     "image-generator",
-    "avatar",
 ];
 /// Tools a Trial runs for real; a fixture for one of them is never returned.
 const TRIAL_LIVE_TOOLS: [&str; 17] = [

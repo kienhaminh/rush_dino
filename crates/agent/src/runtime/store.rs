@@ -63,6 +63,22 @@ pub struct RunStore {
     pub(crate) failing_reads: std::sync::atomic::AtomicUsize,
 }
 
+/// A new reservation, an uncertain prior attempt, or an immutable admission receipt.
+pub struct RunCommandAdmission {
+    reserved: bool,
+    receipt: Option<serde_json::Value>,
+}
+
+impl RunCommandAdmission {
+    pub fn is_reserved(&self) -> bool {
+        self.reserved
+    }
+
+    pub fn receipt(&self) -> Option<&serde_json::Value> {
+        self.receipt.as_ref()
+    }
+}
+
 impl RunStore {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self {
@@ -70,6 +86,94 @@ impl RunStore {
             #[cfg(test)]
             failing_reads: Default::default(),
         }
+    }
+
+    pub(super) async fn lookup_run_command(
+        &self,
+        owner: &str,
+        request_id: &str,
+        digest: &str,
+    ) -> Result<Option<RunCommandAdmission>> {
+        let row = sqlx::query(
+            "SELECT payload_digest, receipt_json FROM runtime_run_command_admissions \
+             WHERE logical_owner=? AND request_id=?",
+        )
+        .bind(owner)
+        .bind(request_id)
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+        row.map(|row| {
+            if row.get::<String, _>("payload_digest") != digest {
+                return Err(rushdino_common::AppError::Conflict(
+                    "request_content_conflict".into(),
+                ));
+            }
+            let receipt: Option<String> = row.get("receipt_json");
+            Ok(RunCommandAdmission {
+                reserved: false,
+                // Corrupt or unfinished evidence is uncertain, never permission to retry.
+                receipt: receipt.and_then(|json| serde_json::from_str(&json).ok()),
+            })
+        })
+        .transpose()
+    }
+
+    pub(super) async fn reserve_run_command(
+        &self,
+        owner: &str,
+        request_id: &str,
+        digest: &str,
+    ) -> Result<RunCommandAdmission> {
+        let inserted = sqlx::query(
+            "INSERT INTO runtime_run_command_admissions \
+             (logical_owner,request_id,payload_digest,created_at) VALUES(?,?,?,?) \
+             ON CONFLICT(logical_owner,request_id) DO NOTHING",
+        )
+        .bind(owner)
+        .bind(request_id)
+        .bind(digest)
+        .bind(Utc::now().to_rfc3339())
+        .execute(self.pool.as_ref())
+        .await?;
+        if inserted.rows_affected() == 1 {
+            return Ok(RunCommandAdmission {
+                reserved: true,
+                receipt: None,
+            });
+        }
+        self.lookup_run_command(owner, request_id, digest)
+            .await?
+            .ok_or_else(|| {
+                rushdino_common::AppError::Agent("run admission reservation disappeared".into())
+            })
+    }
+
+    pub(super) async fn complete_run_command(
+        &self,
+        owner: &str,
+        request_id: &str,
+        digest: &str,
+        run_id: &str,
+        receipt: &serde_json::Value,
+    ) -> Result<()> {
+        let updated = sqlx::query(
+            "UPDATE runtime_run_command_admissions SET run_id=?,receipt_json=?,completed_at=? \
+             WHERE logical_owner=? AND request_id=? AND payload_digest=? AND receipt_json IS NULL",
+        )
+        .bind(run_id)
+        .bind(receipt.to_string())
+        .bind(Utc::now().to_rfc3339())
+        .bind(owner)
+        .bind(request_id)
+        .bind(digest)
+        .execute(self.pool.as_ref())
+        .await?;
+        if updated.rows_affected() != 1 {
+            return Err(rushdino_common::AppError::Conflict(
+                "run admission receipt cannot be replaced".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub(super) async fn has_live_conversation_run(&self, conversation_id: &str) -> Result<bool> {
@@ -524,20 +628,78 @@ impl RunStore {
         Ok(())
     }
 
-    /// Delete the runs of a conversation when its session is reset, except an
-    /// unfinished Project result synthesis: it still owns the conversation
-    /// lane and delivers its answer after the reset.
+    /// Reset ordinary run history, retaining unresolved/invalid managed evidence and
+    /// unfinished Project synthesis. Retained ordinary workers are aborted, not revived;
+    /// their ids are returned too so the caller drops any held queue jobs.
+    /// Retained run input/output and events remain visible in run history even though
+    /// the conversation transcript is cleared separately by the reset caller.
     pub async fn delete_by_conversation_id(&self, conversation_id: &str) -> Result<Vec<String>> {
-        Ok(sqlx::query_scalar(
-            "DELETE FROM runtime_runs WHERE conversation_id = ?1 \
-             AND NOT (COALESCE(source, '') = ?2 \
-                      AND state NOT IN ('completed','failed','aborted')) \
-             RETURNING id",
-        )
+        // Invalid evidence is retained conservatively; JSON functions only see valid
+        // objects because CASE short-circuits malformed documents and scalar entries.
+        let evidence = r#"SELECT 1 FROM turn_checkpoints t WHERE t.run_id=runtime_runs.id AND
+            (t.run_id IN (SELECT value FROM json_each(?2)) OR
+            CASE WHEN json_valid(t.checkpoint_json)=0 THEN 1
+                 WHEN json_type(t.checkpoint_json)!='object' THEN 1
+                 WHEN json_type(t.checkpoint_json,'$.managed_commands') IS NULL THEN 0
+                 WHEN json_type(t.checkpoint_json,'$.managed_commands')!='array' THEN 1
+                 ELSE EXISTS (SELECT 1 FROM json_each(t.checkpoint_json,'$.managed_commands') e
+                     WHERE CASE WHEN e.type!='object' THEN 1 ELSE
+                         COALESCE(json_extract(e.value,'$.status'),'') NOT IN ('succeeded','failed')
+                         END)
+            END)"#;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let rows = sqlx::query("SELECT t.run_id,t.checkpoint_json FROM turn_checkpoints t JOIN runtime_runs r ON r.id=t.run_id WHERE r.conversation_id=?")
+            .bind(conversation_id).fetch_all(&mut *tx).await?;
+        let invalid: Vec<String> = rows
+            .into_iter()
+            .filter_map(|row| {
+                let id: String = row.get("run_id");
+                let valid = serde_json::from_str::<serde_json::Value>(row.get("checkpoint_json"))
+                    .ok()
+                    .is_some_and(|frame| {
+                        crate::managed_commands::unresolved_checkpoint(&id, &frame).is_ok()
+                    });
+                (!valid).then_some(id)
+            })
+            .collect();
+        let invalid = serde_json::json!(invalid).to_string();
+        let retained: Vec<String> = sqlx::query_scalar(&format!(
+            "SELECT id FROM runtime_runs WHERE conversation_id=?1 AND EXISTS ({evidence}) \
+             AND NOT (COALESCE(source,'')=?3 AND state NOT IN ('completed','failed','aborted'))"
+        ))
         .bind(conversation_id)
+        .bind(&invalid)
         .bind(PROJECT_SYNTHESIS_SOURCE)
-        .fetch_all(self.pool.as_ref())
-        .await?)
+        .fetch_all(&mut *tx)
+        .await?;
+        let now = Utc::now().to_rfc3339();
+        let retired: Vec<String> = sqlx::query_scalar(&format!(
+            "UPDATE runtime_runs SET state='aborted',abort_requested=1,queue_position=NULL,active_tool=NULL,completed_at=?4,updated_at=?4 \
+             WHERE conversation_id=?1 AND state NOT IN ('completed','failed','aborted') \
+             AND COALESCE(source,'')!=?3 AND EXISTS ({evidence}) RETURNING id"
+        ))
+        .bind(conversation_id).bind(&invalid).bind(PROJECT_SYNTHESIS_SOURCE).bind(now)
+        .fetch_all(&mut *tx).await?;
+        let mut cleared: Vec<String> = sqlx::query_scalar(&format!(
+            "DELETE FROM runtime_runs WHERE conversation_id=?1 \
+             AND NOT (COALESCE(source,'')=?3 AND state NOT IN ('completed','failed','aborted')) \
+             AND NOT EXISTS ({evidence}) RETURNING id"
+        ))
+        .bind(conversation_id)
+        .bind(&invalid)
+        .bind(PROJECT_SYNTHESIS_SOURCE)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        cleared.extend(retired);
+        let checkpoints =
+            crate::approval_checkpoint::ApprovalCheckpointStore::new(self.pool.clone());
+        for run_id in retained {
+            if checkpoints.delete_chain(&run_id).await.is_err() {
+                tracing::warn!(%run_id, "reset retained invalid managed command evidence unchanged");
+            }
+        }
+        Ok(cleared)
     }
 }
 

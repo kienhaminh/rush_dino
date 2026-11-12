@@ -16,7 +16,7 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 use tokio::sync::Mutex;
 
-use rushdino_common::{digest::sha256_hex, AppError, Result};
+use rushdino_common::{AppError, Result, digest::sha256_hex};
 
 use rushdino_common::config::ProcessConfig;
 
@@ -33,7 +33,7 @@ mod supervised;
 
 pub use handoff::{HandoffAction, HandoffOutcome, Preflight};
 pub use spec::ProxyRequest;
-use spec::{DataSpec, PortRequest, Spec, SPEC_PATH};
+use spec::{DataSpec, PortRequest, SPEC_PATH, Spec};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -188,9 +188,9 @@ pub struct EnvironmentRecord {
     pub state: EnvironmentState,
     pub services: Vec<ServiceRecord>,
     pub error: Option<String>,
-    /// `[data] strategy` at the base commit: `none`, `sqlite-copy` or `postgres-template`.
+    /// `[data] strategy` at the base commit: `none` or `sqlite-copy` for new environments.
     pub data_strategy: String,
-    /// The environment's database: the worktree-relative SQLite file or the Postgres database.
+    /// The worktree-relative SQLite file, or an external database retained by a legacy row.
     pub data_ref: Option<String>,
     /// The pull request opened from the branch, by a handoff or a Workflow's `environment.release`.
     pub pr_url: Option<String>,
@@ -223,8 +223,6 @@ pub struct EnvironmentService {
     routes: StdMutex<HashMap<String, (u16, ProxyMode)>>,
     proxy_port: OnceLock<u16>,
     shared_port: OnceLock<u16>,
-    /// `createdb`/`dropdb`'s directory and the admin URL, when set instead of discovered.
-    postgres: OnceLock<(PathBuf, data::AdminUrl)>,
     /// `gh`, when set instead of looked up on `PATH`.
     gh: OnceLock<PathBuf>,
 }
@@ -245,36 +243,8 @@ impl EnvironmentService {
             routes: StdMutex::new(HashMap::new()),
             proxy_port: OnceLock::new(),
             shared_port: OnceLock::new(),
-            postgres: OnceLock::new(),
             gh: OnceLock::new(),
         }
-    }
-
-    /// Uses `bin_dir` and `admin_url` for `postgres-template` instead of `PATH` and
-    /// `DATABASE_ADMIN_URL`.
-    #[doc(hidden)]
-    pub fn set_postgres(&self, bin_dir: PathBuf, admin_url: &str) -> Result<()> {
-        let _ = self
-            .postgres
-            .set((bin_dir, data::AdminUrl::parse(admin_url)?));
-        Ok(())
-    }
-
-    /// Where `createdb` and `dropdb` live and how they connect.
-    fn postgres(&self) -> Result<(PathBuf, data::AdminUrl)> {
-        if let Some(found) = self.postgres.get() {
-            return Ok(found.clone());
-        }
-        let admin = data::AdminUrl::from_server()?;
-        let bin = data::find_bin_dir(std::env::var_os("PATH"), &data::well_known_bin_dirs())
-            .ok_or_else(|| {
-                AppError::Validation(
-                    "[data] postgres-template needs createdb and dropdb on PATH or in a Homebrew \
-                     postgresql@N keg; install the PostgreSQL client tools"
-                        .into(),
-                )
-            })?;
-        Ok((bin, admin))
     }
 
     fn backend(&self) -> &Backend {
@@ -410,7 +380,7 @@ impl EnvironmentService {
                         return Err(AppError::Conflict(format!(
                             "node {node} is still setting up environment {}",
                             existing.id
-                        )))
+                        )));
                     }
                 }
             }
@@ -430,10 +400,6 @@ impl EnvironmentService {
         let spec = Spec::parse(&spec_text)?;
         let proxy = self.resolve_proxy(request.proxy.unwrap_or(spec.proxy))?;
 
-        let admin = match spec.data {
-            DataSpec::PostgresTemplate { .. } => Some(self.postgres()?),
-            _ => None,
-        };
         if let DataSpec::SqliteCopy { source } = &spec.data {
             data::check_inside(&repository, source)?;
         }
@@ -475,11 +441,9 @@ impl EnvironmentService {
                 .collect(),
             error: None,
             data_strategy: spec.data.strategy().to_owned(),
-            // Recorded before `createdb` runs, so `remove` drops a half-made database too.
             data_ref: match &spec.data {
                 DataSpec::None => None,
                 DataSpec::SqliteCopy { source } => Some(source.to_string_lossy().into_owned()),
-                DataSpec::PostgresTemplate { .. } => Some(data::database_name(&id)),
             },
             pr_url: None,
             created_at: chrono::Utc::now().to_rfc3339(),
@@ -501,20 +465,10 @@ impl EnvironmentService {
             git::add_worktree(&repository, &worktree, &branch, &base_commit).await?;
             git::copy_included(&repository, &worktree).await?;
             std::fs::create_dir_all(self.dir(&id))?;
-            match (&spec.data, &record.data_ref, &admin) {
-                (DataSpec::SqliteCopy { source }, _, _) => {
-                    data::copy_sqlite(&repository.join(source), &worktree.join(source)).await?;
-                }
-                (
-                    DataSpec::PostgresTemplate { template, .. },
-                    Some(database),
-                    Some((bin, admin)),
-                ) => {
-                    data::create_database(bin, admin, template, database).await?;
-                }
-                _ => {}
+            if let DataSpec::SqliteCopy { source } = &spec.data {
+                data::copy_sqlite(&repository.join(source), &worktree.join(source)).await?;
             }
-            let data = data_vars(&record, &spec.data, admin.as_ref().map(|(_, admin)| admin));
+            let data = data_vars(&record, &spec.data);
             let log = process::log_path(&self.dir(&id), "setup");
             let hook = worktree.join(git::SETUP_HOOK);
             if hook.exists() {
@@ -608,15 +562,14 @@ impl EnvironmentService {
         Ok(record)
     }
 
-    /// Stops the services, drops a `postgres-template` database, removes the worktree (and a
-    /// copied SQLite file with it) and forgets the environment; the branch stays. When the drop
-    /// fails the row stays, with the error, so a later `remove` or the collector tries again.
+    /// Stops services, removes the worktree and its SQLite copy, and forgets the environment;
+    /// the branch stays. Legacy external databases require manual cleanup first.
     pub async fn remove(&self, id: &str) -> Result<EnvironmentRecord> {
         let lock = self.lock(id)?;
         let _guard = lock.lock().await;
         let mut record = self.get(id).await?;
         self.stop_services(&mut record, "removed").await?;
-        if let Err(error) = self.drop_data(&record).await {
+        if let Err(error) = Self::check_data_cleanup(&record) {
             record.error = Some(error.to_string());
             store::save(&self.pool, &record).await?;
             return Err(error);
@@ -637,19 +590,17 @@ impl EnvironmentService {
         Ok(record)
     }
 
-    /// Drops a `postgres-template` database; a SQLite copy goes with the worktree.
-    async fn drop_data(&self, record: &EnvironmentRecord) -> Result<()> {
+    /// Never forget an external database created before its strategy was retired.
+    fn check_data_cleanup(record: &EnvironmentRecord) -> Result<()> {
         let ("postgres-template", Some(database)) =
             (record.data_strategy.as_str(), record.data_ref.as_deref())
         else {
             return Ok(());
         };
-        let (bin, admin) = self.postgres()?;
-        data::drop_database(&bin, &admin, database)
-            .await
-            .map_err(|error| {
-                AppError::Validation(format!("database {database} was not dropped: {error}"))
-            })
+        Err(AppError::Validation(format!(
+            "postgres-template is no longer supported; manually remove database {database}, \
+             then clear this environment's legacy data_ref before removing or handing it off"
+        )))
     }
 
     /// The last `lines` lines of a service's log, or of setup with `service = "setup"`.
@@ -901,11 +852,7 @@ impl EnvironmentService {
         }
         let spec =
             Spec::parse(&git_show(&record.repository, &record.base_commit, SPEC_PATH).await?)?;
-        let admin = match spec.data {
-            DataSpec::PostgresTemplate { .. } => Some(self.postgres()?.1),
-            _ => None,
-        };
-        Ok(data_vars(record, &spec.data, admin.as_ref()))
+        Ok(data_vars(record, &spec.data))
     }
 
     /// GETs `path` from the ready primary service over loopback and reports whether the
@@ -1091,29 +1038,17 @@ fn environment_vars(
     vars
 }
 
-/// `RUSHDINO_ENV_DATABASE_PATH` for a SQLite copy; the declared variable and
-/// `RUSHDINO_ENV_DATABASE_URL` for a Postgres database.
-fn data_vars(
-    record: &EnvironmentRecord,
-    data: &DataSpec,
-    admin: Option<&data::AdminUrl>,
-) -> Vec<(String, String)> {
+/// `RUSHDINO_ENV_DATABASE_PATH` for a SQLite copy.
+fn data_vars(record: &EnvironmentRecord, data: &DataSpec) -> Vec<(String, String)> {
     let Some(reference) = &record.data_ref else {
         return Vec::new();
     };
-    match (data, admin) {
-        (DataSpec::SqliteCopy { .. }, _) => vec![(
+    match data {
+        DataSpec::SqliteCopy { .. } => vec![(
             "RUSHDINO_ENV_DATABASE_PATH".to_owned(),
             record.worktree.join(reference).display().to_string(),
         )],
-        (DataSpec::PostgresTemplate { url_env, .. }, Some(admin)) => {
-            let url = admin.database_url(reference);
-            vec![
-                (url_env.clone(), url.clone()),
-                ("RUSHDINO_ENV_DATABASE_URL".to_owned(), url),
-            ]
-        }
-        _ => Vec::new(),
+        DataSpec::None => Vec::new(),
     }
 }
 

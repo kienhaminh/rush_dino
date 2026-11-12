@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -50,7 +51,10 @@ def timed_cargo(args, log):
     start = time.perf_counter()
     with log.open("wb") as output:
         try:
-            rc = subprocess.run(["cargo", *args], stdout=output, stderr=subprocess.STDOUT).returncode
+            env = os.environ.copy()
+            env.pop("RUSHDINO_ARTIFACT_LEASE", None)
+            rc = subprocess.run(["cargo", *args], stdout=output, stderr=subprocess.STDOUT,
+                                env=env).returncode
         except OSError as error:
             output.write(f"could not launch cargo: {error}\n".encode())
             rc = 127 if isinstance(error, FileNotFoundError) else 126
@@ -103,4 +107,7 @@ def main():
 
 
 if __name__ == "__main__":
+    if os.environ.get("RUSHDINO_ARTIFACT_LEASE") != str(os.getppid()):
+        os.execv(str(Path(__file__).with_name("prune-target.sh")),
+                 ["prune-target.sh", "run", sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]])
     sys.exit(main())

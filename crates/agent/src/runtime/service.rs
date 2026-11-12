@@ -94,6 +94,45 @@ impl AgentRuntime {
     pub fn database_pool(&self) -> Arc<SqlitePool> {
         self.store.pool.clone()
     }
+
+    /// Reads admission evidence without resolving today's run defaults or skills.
+    pub async fn lookup_run_command(
+        &self,
+        logical_owner: &str,
+        request_id: &str,
+        digest: &str,
+    ) -> Result<Option<super::store::RunCommandAdmission>> {
+        self.store
+            .lookup_run_command(logical_owner, request_id, digest)
+            .await
+    }
+
+    /// Only a new, durably committed reservation permits calling `start_run`.
+    pub async fn reserve_run_command(
+        &self,
+        logical_owner: &str,
+        request_id: &str,
+        digest: &str,
+    ) -> Result<super::store::RunCommandAdmission> {
+        self.store
+            .reserve_run_command(logical_owner, request_id, digest)
+            .await
+    }
+
+    /// Saves only the safe admission projection, never the full Run or credentials.
+    pub async fn complete_run_command(
+        &self,
+        logical_owner: &str,
+        request_id: &str,
+        digest: &str,
+        run_id: &str,
+        receipt: &serde_json::Value,
+    ) -> Result<()> {
+        self.store
+            .complete_run_command(logical_owner, request_id, digest, run_id, receipt)
+            .await
+    }
+
     pub(crate) fn track_trials(&self, experiment_id: &str, batch: TrialBatch) {
         let mut tasks = self.trial_tasks.lock().unwrap_or_else(|e| e.into_inner());
         let running = tasks.entry(experiment_id.to_owned()).or_default();
@@ -151,14 +190,9 @@ impl AgentRuntime {
     /// A runtime over a migrated in-memory database, with its pool.
     #[cfg(test)]
     pub(crate) async fn in_memory() -> (Self, Arc<SqlitePool>) {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
+        let pool = rushdino_common::test_db::memory_pool()
             .await
-            .expect("connect runtime test sqlite");
-        rushdino_common::db::run_migrations(&pool)
-            .await
-            .expect("run migrations");
+            .expect("runtime test database");
         let pool = Arc::new(pool);
         (Self::new(pool.clone()), pool)
     }
@@ -1070,6 +1104,10 @@ pub use crate::runtime::store::NewRunRecord;
 #[cfg(test)]
 #[path = "service_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "run_command_admission_tests.rs"]
+mod run_command_admission_tests;
 
 fn assistant_record(run_id: &str, p: AssistantRunParams<'_>) -> NewRunRecord {
     NewRunRecord {

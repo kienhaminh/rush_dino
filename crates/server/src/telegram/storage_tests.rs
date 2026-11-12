@@ -4,7 +4,7 @@ use super::*;
 async fn only_one_sender_claims_a_chunk_and_uncertain_chunks_hold_only_their_own_message() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("delivery.db");
-    let pool = rushdino_common::db::open_and_migrate(&path).await.unwrap();
+    let pool = rushdino_common::test_db::file_pool(&path).await.unwrap();
     let now = Utc::now().to_rfc3339();
     for (id, kind, chunk) in [
         ("first", "notification:a", 0),
@@ -89,7 +89,7 @@ async fn only_one_sender_claims_a_chunk_and_uncertain_chunks_hold_only_their_own
 async fn mtproto_claim_survives_crash_with_same_random_id_and_keeps_transports_separate() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("mtproto.db");
-    let pool = rushdino_common::db::open_and_migrate(&path).await.unwrap();
+    let pool = rushdino_common::test_db::file_pool(&path).await.unwrap();
     let now = Utc::now().to_rfc3339();
     for (id, kind, chunk, transport, state) in [
         ("mt-first", "notification:one", 0, None, "pending"),
@@ -267,7 +267,7 @@ async fn migration_pins_existing_pending_and_uncertain_rows_to_bot_api() {
 #[tokio::test]
 async fn switching_transports_holds_retrying_message_chunks_but_not_other_messages() {
     let home = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::open_and_migrate(&home.path().join("switch.db"))
+    let pool = rushdino_common::test_db::file_pool(&home.path().join("switch.db"))
         .await
         .unwrap();
     let now = Utc::now().to_rfc3339();

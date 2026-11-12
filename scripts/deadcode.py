@@ -9,14 +9,15 @@ Checks:
   orphan-files           tracked .rs files that no build compiled (reads target/ dep-info) and no
                          compiled file declares as a module, behind a cfg or not
   unused-scripts         files and folders in scripts/ that nothing in the repo mentions
-  unused-swift           unused Swift declarations in macos/ (--full, needs periphery)
+  unused-swift           unused Swift declarations in macos/ (--swift, needs periphery)
 
 Reviewed findings that stay go in .config/deadcode.toml. Exits 1 when anything else is found.
 
-    python3 scripts/deadcode.py [--build] [--full]
+    python3 scripts/deadcode.py [--build] [--full] [--swift]
 
 --full takes a few minutes: it indexes the workspace with rust-analyzer (set RUST_ANALYZER, e.g.
-"rustup run 1.98.0 rust-analyzer"; older versions miss method calls) and builds macos/ tests.
+"rustup run 1.98.0 rust-analyzer"; older versions miss method calls).
+--swift separately opts into building and scanning macos/ tests.
 """
 
 import argparse
@@ -35,6 +36,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 HACK = "rushdino-workspace-hack"
 FULL = False
+SWIFT = False
 DEP_SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
@@ -158,7 +160,7 @@ def semantic_unused_exports():
 
 def unused_swift():
     periphery = shutil.which("periphery")
-    if not FULL or not periphery:
+    if not SWIFT or not periphery:
         return None
     macos = ROOT / "macos"
     subprocess.run(["swift", "build", "--build-tests", "--quiet"], cwd=macos, check=True)
@@ -276,17 +278,19 @@ CHECKS = {
 SKIPPED = {
     "unused-deps": "cargo-machete not installed: cargo install --locked cargo-machete",
     "orphan-files": "no dep-info in target/: build first or pass --build",
-    "unused-swift": "needs --full and periphery (https://github.com/peripheryapp/periphery/releases/tag/3.8.0)",
+    "unused-swift": "needs --swift and periphery (https://github.com/peripheryapp/periphery/releases/tag/3.8.0)",
 }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--build", action="store_true", help="run cargo check --workspace --all-targets first")
-    parser.add_argument("--full", action="store_true", help="add the rust-analyzer and Swift checks")
+    parser.add_argument("--full", action="store_true", help="add the Rust semantic reference check")
+    parser.add_argument("--swift", action="store_true", help="build and scan macOS Swift tests with periphery")
     args = parser.parse_args()
-    global FULL
+    global FULL, SWIFT
     FULL = args.full
+    SWIFT = args.swift
 
     if args.build:
         subprocess.run(["cargo", "check", "--workspace", "--all-targets", "--quiet"], cwd=ROOT, check=True)

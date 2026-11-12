@@ -2,6 +2,10 @@
 
 Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add the reason and the way to close it in the commit or issue that records it. Earlier detail is in `git log -p docs/tech-debt.md`.
 
+## Agent identity
+
+- **Generated teammate avatars are deferred.** Web and native use initials until a replacement identity mechanism is designed; personality and the branded Dino mascot remain (ADR 0097).
+
 ## Shared interactive panels
 
 - **Panel appearance is sent at mount.**
@@ -69,8 +73,6 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **Automatic ports can race.**
 - **The dedicated proxy is best effort.**
 - **Unbuilt declaration sections are refused.**
-- **`postgres-template` uses one fixed admin login.**
-- **A Postgres environment needs the admin URL to go away.**
 - **`sqlite-copy` copies the whole file.**
 - **Seed shares setup's timeout and log.**
 - **v3 has no `agent.run` with an environment.**
@@ -147,7 +149,7 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 
 - **An incomplete Workflow session is not resumed** (ADR 0093). It fails closed and tells the operator the session was not resumed. Resuming it from a durable transcript boundary, without replaying tool effects, is still open.
 
-- **Some former tool actions have an HTTP route but no CLI command** (ADR 0045): Workflow nodes, attempts, events (`/api/workflows/:id/nodes`, `.../nodes/:node_id/attempts`, `.../events`), start, revise and delete; cron update; Task update; agent resume.
+- **Some former tool actions have an HTTP route but no CLI command** (ADR 0045): Workflow nodes, attempts, events (`/api/workflows/:id/nodes`, `.../nodes/:node_id/attempts`, `.../events`), start, revise and delete; cron update; agent resume.
 - **Project coordinators cannot ask the operator a question**: `request_user_input` is Main's alone under the basic harness.
 - **Background sessions are read-only by instruction, not by tool** (ADR 0013): every kind holds `bash` and `read`, so only the danger detector and the fence stand before a file write; only their `rushdino` calls are held to reads (ADR 0064).
 - **A background session reads every agent `GET`** (ADR 0013): Tasks, Workflows, cron jobs, Projects, agents and the processes it may see, beyond what its kind of UI action needs; a per-kind list of reading routes would narrow it.
@@ -177,9 +179,13 @@ Adapters that still hold rules; move each into the named domain function.
 - **`routes/agents.rs` reads and writes agent definition and workspace files**, validates ids and file names and builds file records in the handler; move into `AgentManager`.
 - **`routes/agent_view.rs` and `routes/agent_runtime_view.rs` query `project_pm` and assemble tool sections**; move into the agent crate next to `ProjectTeam` and the tool registry.
 - **`routes/soul_memory.rs` checks core-file names and daily-memory dates and writes the files**; move into the `memory` module.
-- **`routes/runs.rs` `create_run` chooses the run overrides and resolves the Project** before `AgentEngine::start_run`; move both into it.
+- **Legacy HTTP Run start still resolves Project names in its adapter.** Admission, provider/skill selection and relay rules now share the Run domain with catalog commands; moving name-or-ID selection into a common Project selector remains separate from the canonical-ID-only command contract.
 - **SQL runs in handlers** in `routes/panels.rs`, `routes/metrics*.rs`, `routes/conversations.rs`, `routes/pinned_instructions.rs`, `routes/trials.rs` and `routes/agent_view.rs`; move each query into its store.
 - **Catalog handlers query tables directly** (`commands/project.rs` `project.list`) instead of `project_store`.
+- **Only Task and Run start/get/wait have migrated to the unified management contract** (ADR 0099). Config and skill management still use legacy CLI/domain outcomes; Run list/abort and other namespaces are not advertised as migrated.
+- **Run admission has a conservative uncertain window** (ADR 0099). Reservation, enqueue and receipt completion are separate durable commits. An interrupted reservation returns unknown and never re-enqueues, but has no automatic reconciliation to an admitted Run.
+- **Nested approval frames refuse managed mutations.** Their parent may discard child frames, so they cannot yet promise durable managed-command identity. Read operations and current domain authority remain unchanged.
+- **Large no-task management results use the inline truncation marker.** They do not gain task-artifact ownership; Task list has no cursor paging yet.
 - **`routes/library.rs` refreshes Documents and swallows the error in the handler**; move into `Library`.
 - **The Telegram gateway (`crates/server/src/telegram/`) and the WebSocket handler (`ws.rs`) were audited only for authentication** (ADR 0063): the chat WebSocket sits behind the same middleware (signed, or a browser session on the web listener; a caller token gets `operator_only`), and the Telegram gateway has no local listener (it long-polls Telegram, which authenticates with the bot token, and admits only paired users). Their remaining domain rules were not reviewed beyond Telegram delivery and conversation provenance.
 
@@ -301,7 +307,6 @@ Adapters that still hold rules; move each into the named domain function.
 
 ## Task processing
 
-- **Task definition bounds are enforced only by the CLI (ADR 0086).** `rushdino task create` refuses a long definition; Preparation proposals and the HTTP API accept any length up to the storage limits, and existing long Tasks are not rewritten.
 - **Workflow `spentUsd` covers retained spans only (ADR 0033).**
 - **Tasks report no cost (ADR 0033).**
 - **A Task waits as long as its script nodes may run.**
@@ -328,7 +333,7 @@ Adapters that still hold rules; move each into the named domain function.
 
 ## Server API
 
-- **Unknown run ids answer 500.**
+- **Legacy HTTP Run reads return 500 for unknown IDs.** Migrated catalog `run.get` and `run.wait` return a definite `not_found` failure; the remaining HTTP read adapters still expose the database lookup error.
 - **Reading a project needs a provider.**
 
 ## Schema

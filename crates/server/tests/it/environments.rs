@@ -3,15 +3,107 @@ use crate::support;
 use std::{path::Path, process::Command};
 
 use axum::{
-    body::{to_bytes, Body},
+    body::{Body, to_bytes},
     http::{Method, Request, StatusCode},
 };
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, Provider, ProviderProfile},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tower::util::ServiceExt;
+
+// Own the home and repositories beyond every app incarnation, including the crash test.
+struct EnvironmentFixture {
+    home: tempfile::TempDir,
+    work: tempfile::TempDir,
+}
+
+impl EnvironmentFixture {
+    fn new() -> Self {
+        Self {
+            home: tempfile::tempdir().expect("home"),
+            work: tempfile::tempdir().expect("projects"),
+        }
+    }
+
+    fn path(&self) -> &Path {
+        self.home.path()
+    }
+
+    fn work(&self) -> &tempfile::TempDir {
+        &self.work
+    }
+}
+
+impl Drop for EnvironmentFixture {
+    fn drop(&mut self) {
+        if !self.path().join("data.db").exists() {
+            return;
+        }
+        let home = self.path().canonicalize().expect("fixture home");
+        // Never schedule teardown on the test runtime: it may already be stopped.
+        let cleanup = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("cleanup runtime")
+                .block_on(async {
+                    let pool = rushdino_common::test_db::file_pool(&home.join("data.db")).await?;
+                    let mut process = AppConfig::load_from_path(&home.join("config.toml"))?
+                        .commands
+                        .process;
+                    process.supervisor_path = Some(support::supervisor_helper());
+                    process.supervisor_idle_exit_secs = 1;
+                    let environments = rushdino_server::environments::EnvironmentService::new(
+                        &home,
+                        std::sync::Arc::new(pool),
+                        process,
+                    );
+                    let mut errors = Vec::new();
+                    for environment in environments.list().await? {
+                        if let Err(error) = environments.stop(&environment.id).await {
+                            errors.push(error.to_string());
+                        }
+                    }
+                    // Removed environments have no control directory left. Match only this
+                    // fixture's home, and let idle supervisors exit rather than signalling PIDs.
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                    loop {
+                        let processes = Command::new("ps").args(["-axo", "command="]).output()?;
+                        if !processes.status.success() {
+                            errors.push("could not inspect fixture supervisors".to_owned());
+                            break;
+                        }
+                        if !String::from_utf8_lossy(&processes.stdout)
+                            .lines()
+                            .any(|line| line.contains(home.to_str().expect("temporary home")))
+                        {
+                            break;
+                        }
+                        if std::time::Instant::now() >= deadline {
+                            errors.push("fixture supervisors did not exit".to_owned());
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    }
+                    if errors.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(rushdino_common::AppError::Validation(errors.join("; ")))
+                    }
+                })
+        })
+        .join();
+        if !matches!(cleanup, Ok(Ok(()))) {
+            if std::thread::panicking() {
+                eprintln!("environment fixture cleanup failed: {cleanup:?}");
+            } else {
+                panic!("environment fixture cleanup failed: {cleanup:?}");
+            }
+        }
+    }
+}
 
 const SPEC: &str = r#"version = 1
 
@@ -37,6 +129,7 @@ async fn app(home: &Path) -> (axum::Router, rushdino_server::AppState) {
     config.profiles = vec![profile];
     let supervisor = crate::support::supervisor_helper();
     config.commands.process.supervisor_path = Some(supervisor);
+    config.commands.process.supervisor_idle_exit_secs = 1;
     support::build_test_app_with_state(home, config, CredentialsConfig::default()).await
 }
 
@@ -112,9 +205,9 @@ async fn through_proxy(proxy: u16, host: &str, path: &str) -> Option<(u16, Strin
 
 #[tokio::test]
 async fn environment_serves_its_worktree_through_the_proxy_until_removed() {
-    let home = tempfile::tempdir().expect("home");
+    let home = EnvironmentFixture::new();
     let (app, state) = app(home.path()).await;
-    let work = tempfile::tempdir().expect("projects");
+    let work = home.work();
     let repo = work.path().join("shop");
     repository(&repo, Some(SPEC));
     let project_id = project(&app, "Shop Front", &repo).await;
@@ -283,9 +376,11 @@ async fn environment_serves_its_worktree_through_the_proxy_until_removed() {
     );
     let (_, list) = send(&app, Method::GET, "/api/environments", Value::Null).await;
     assert_eq!(list["items"], json!([]));
-    assert!(through_proxy(proxy, &host, "/")
-        .await
-        .is_some_and(|(s, _)| s == 404));
+    assert!(
+        through_proxy(proxy, &host, "/")
+            .await
+            .is_some_and(|(s, _)| s == 404)
+    );
 
     proxy_task.abort();
     support::server::write_artifact(
@@ -309,9 +404,9 @@ ready = { http = "/", timeout_s = 20 }
 async fn environment_worktrees_get_included_files_and_the_setup_hook() {
     use std::os::unix::fs::PermissionsExt;
 
-    let home = tempfile::tempdir().expect("home");
+    let home = EnvironmentFixture::new();
     let (app, _state) = app(home.path()).await;
-    let work = tempfile::tempdir().expect("projects");
+    let work = home.work();
     let repo = work.path().join("shop");
     let hooks = repo.join(".rushdino/hooks");
     std::fs::create_dir_all(&hooks).unwrap();
@@ -426,14 +521,16 @@ async fn environment_worktrees_get_included_files_and_the_setup_hook() {
 
 #[tokio::test]
 async fn unsupported_declarations_and_folders_are_refused_before_any_worktree() {
-    let home = tempfile::tempdir().expect("home");
+    let home = EnvironmentFixture::new();
     let (app, _state) = app(home.path()).await;
-    let work = tempfile::tempdir().expect("projects");
+    let work = home.work();
 
     let data = work.path().join("data");
     repository(
         &data,
-        Some("version = 1\n[[services]]\nname = \"web\"\nrun = \"x\"\n[data]\nstrategy = \"sqlite-copy\"\n"),
+        Some(
+            "version = 1\n[[services]]\nname = \"web\"\nrun = \"x\"\n[data]\nstrategy = \"sqlite-copy\"\n",
+        ),
     );
     let missing = work.path().join("missing");
     repository(&missing, None);
@@ -473,10 +570,83 @@ async fn accepting(port: u16) -> bool {
         .is_ok()
 }
 
+async fn running_fixture() -> (EnvironmentFixture, u16) {
+    let fixture = EnvironmentFixture::new();
+    let (app, _state) = app(fixture.path()).await;
+    let repo = fixture.work().path().join("shop");
+    repository(&repo, Some(SPEC));
+    let project_id = project(&app, "Cleanup", &repo).await;
+    let (status, created) = send(
+        &app,
+        Method::POST,
+        "/api/environments",
+        json!({ "project_id": project_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["state"], "ready", "{created}");
+    let port = created["services"][0]["port"].as_u64().unwrap() as u16;
+    assert!(accepting(port).await);
+    (fixture, port)
+}
+
+#[tokio::test]
+async fn fixture_cleanup_survives_assertion_unwind_and_task_cancellation() {
+    for unwind in [true, false] {
+        let (ready, started) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let (fixture, port) = running_fixture().await;
+            ready
+                .send((
+                    port,
+                    fixture.path().to_path_buf(),
+                    fixture.work().path().to_path_buf(),
+                ))
+                .expect("fixture started");
+            assert!(!unwind, "intentional fixture assertion unwind");
+            std::future::pending::<()>().await;
+            drop(fixture);
+        });
+        let (port, home, work) = started.await.expect("running service");
+        if !unwind {
+            task.abort();
+        }
+        let error = task.await.expect_err("test task must not finish normally");
+        assert_eq!(error.is_panic(), unwind, "{error}");
+        assert_eq!(error.is_cancelled(), !unwind, "{error}");
+        assert!(!accepting(port).await, "fixture stopped its service");
+        assert!(!home.exists(), "home removed after services stopped");
+        assert!(
+            !work.exists(),
+            "repositories removed after services stopped"
+        );
+    }
+}
+
+#[test]
+fn fixture_cleanup_survives_the_test_runtime() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let (fixture, port) = runtime.block_on(running_fixture());
+    let home = fixture.path().to_path_buf();
+    let work = fixture.work().path().to_path_buf();
+    drop(runtime);
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_ok(),
+        "service survives runtime shutdown until the fixture cleans it up"
+    );
+    drop(fixture);
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+    assert!(!home.exists());
+    assert!(!work.exists());
+}
+
 #[tokio::test]
 async fn a_restart_reaps_services_a_crashed_server_left_running() {
-    let home = tempfile::tempdir().expect("home");
-    let work = tempfile::tempdir().expect("projects");
+    let home = EnvironmentFixture::new();
+    let work = home.work();
     let (app, state) = app(home.path()).await;
     let repo = work.path().join("slow");
     repository(
@@ -624,8 +794,8 @@ async fn get_with_host(
 
 #[tokio::test]
 async fn shared_environments_route_on_the_web_listener_without_operator_admission() {
-    let home = tempfile::tempdir().expect("home");
-    let work = tempfile::tempdir().expect("projects");
+    let home = EnvironmentFixture::new();
+    let work = home.work();
     let (app, state) = app(home.path()).await;
     let repo = work.path().join("shop");
     repository(&repo, Some(SPEC));
@@ -805,8 +975,8 @@ async fn shared_environments_route_on_the_web_listener_without_operator_admissio
 async fn owned_environments_are_reused_probed_for_staleness_and_collected_after_release() {
     use rushdino_server::environments::{CreateRequest, Owner, ProxyRequest};
 
-    let home = tempfile::tempdir().expect("home");
-    let work = tempfile::tempdir().expect("projects");
+    let home = EnvironmentFixture::new();
+    let work = home.work();
     let (app, state) = app(home.path()).await;
     let repo = work.path().join("shop");
     repository(
@@ -924,9 +1094,9 @@ ready = { http = "/", timeout_s = 20 }
 /// copy, the user's database stays as it was, and removing the environment removes the copy.
 #[tokio::test]
 async fn sqlite_copy_gives_the_prototype_its_own_seeded_database() {
-    let home = tempfile::tempdir().expect("home");
+    let home = EnvironmentFixture::new();
     let (app, _state) = app(home.path()).await;
-    let work = tempfile::tempdir().expect("projects");
+    let work = home.work();
     let repo = work.path().join("notes");
     std::fs::create_dir_all(repo.join("data")).unwrap();
     std::fs::write(repo.join(".gitignore"), "data/\n").unwrap();
@@ -1000,115 +1170,74 @@ async fn sqlite_copy_gives_the_prototype_its_own_seeded_database() {
     assert_eq!(sqlite_rows(&source), "a,b");
 }
 
-fn fake_pg_tool(dir: &Path, name: &str, log: &Path, fail: bool) {
-    use std::os::unix::fs::PermissionsExt;
-    let path = dir.join(name);
-    let tail = if fail {
-        "echo 'database is being accessed by other users' >&2; exit 1"
-    } else {
-        "exit 0"
-    };
-    std::fs::write(
-        &path,
-        format!(
-            "#!/bin/sh\nprintf '%s %s|%s\\n' \"$(basename \"$0\")\" \"$*\" \"$PGPASSWORD\" >> '{}'\n{tail}\n",
-            log.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-/// `postgres-template` clones the template as `rushdino_env_<id>`, hands its URL to services,
-/// and drops it on removal; a failed drop keeps the environment so it can be retried.
+/// Retired declarations cannot provision, and old records cannot silently orphan an external
+/// database during removal or handoff.
 #[tokio::test]
-async fn postgres_template_clones_a_database_and_drops_it_on_remove() {
-    let home = tempfile::tempdir().expect("home");
+async fn retired_postgres_strategy_is_refused_and_legacy_resources_stay_tracked() {
+    let home = EnvironmentFixture::new();
     let (app, state) = app(home.path()).await;
-    let tools = tempfile::tempdir().expect("tools");
-    let log = tools.path().join("calls.log");
-    fake_pg_tool(tools.path(), "createdb", &log, false);
-    fake_pg_tool(tools.path(), "dropdb", &log, true);
-    state
-        .environments
-        .set_postgres(
-            tools.path().to_path_buf(),
-            "postgres://app:s3cret@127.0.0.1:55432/postgres",
-        )
-        .unwrap();
-    let work = tempfile::tempdir().expect("projects");
+    let work = home.work();
     let repo = work.path().join("shop");
     repository(
         &repo,
-        Some(
-            r#"version = 1
-
-[data]
-strategy = "postgres-template"
-source = "shop_seed"
-
-[[services]]
-name = "web"
-run = "printf '%s %s' \"$DATABASE_URL\" \"$RUSHDINO_ENV_DATABASE_URL\" > service-db.txt; exec python3 -m http.server $PORT --bind 127.0.0.1"
-ready = { http = "/", timeout_s = 20 }
-"#,
-        ),
+        Some(&format!(
+            "{SPEC}\n[data]\nstrategy = \"postgres-template\"\nsource = \"shop_seed\"\n"
+        )),
     );
     let project_id = project(&app, "Shop", &repo).await;
-
-    let (status, created) = send(
+    let (status, refused) = send(
         &app,
         Method::POST,
         "/api/environments",
         json!({ "project_id": project_id }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{created}");
-    let id = created["id"].as_str().unwrap().to_owned();
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(refused.to_string().contains("strategy"), "{refused}");
+    assert!(state.environments.list().await.unwrap().is_empty());
+    assert!(!repo.join(".rushdino/worktrees").exists());
+
+    std::fs::write(repo.join(".rushdino/environment.toml"), SPEC).unwrap();
+    git(&repo, &["add", ".rushdino/environment.toml"]);
+    git(
+        &repo,
+        &["commit", "--quiet", "-m", "Use supported strategy"],
+    );
+    let (id, worktree) = create_environment(&app, &project_id).await;
     let database = format!("rushdino_env_{id}");
-    assert_eq!(created["data_strategy"], "postgres-template");
-    assert_eq!(created["data_ref"], database.as_str());
-    assert!(!created.to_string().contains("s3cret"), "{created}");
-    let url = format!("postgres://app:s3cret@127.0.0.1:55432/{database}");
-    let worktree = repo.join(".rushdino/worktrees").join(&id);
-    assert_eq!(
-        std::fs::read_to_string(worktree.join("service-db.txt")).unwrap(),
-        format!("{url} {url}")
-    );
-    assert_eq!(
-        std::fs::read_to_string(&log).unwrap(),
-        format!("createdb -T shop_seed {database}|s3cret\n")
-    );
+    sqlx::query("UPDATE workflow_environments SET data_strategy = 'postgres-template', data_ref = ? WHERE id = ?")
+        .bind(&database)
+        .bind(&id)
+        .execute(state.pool().as_ref())
+        .await
+        .unwrap();
+    for (method, path, body) in [
+        (
+            Method::DELETE,
+            format!("/api/environments/{id}"),
+            Value::Null,
+        ),
+        (
+            Method::POST,
+            format!("/api/environments/{id}/handoff"),
+            json!({"action": "discard"}),
+        ),
+    ] {
+        let (status, refused) = send(&app, method, &path, body).await;
+        assert!(!status.is_success(), "{status} {refused}");
+        assert!(refused.to_string().contains(&database), "{refused}");
+        let kept = state.environments.get(&id).await.unwrap();
+        assert_eq!(kept.data_ref.as_deref(), Some(database.as_str()));
+        assert!(!kept.state.is_final());
+        assert!(worktree.exists());
+    }
 
-    let (status, refused) = send(
-        &app,
-        Method::DELETE,
-        &format!("/api/environments/{id}"),
-        Value::Null,
-    )
-    .await;
-    assert!(!status.is_success(), "{status} {refused}");
-    assert!(refused.to_string().contains("being accessed"), "{refused}");
-    let (_, kept) = send(
-        &app,
-        Method::GET,
-        &format!("/api/environments/{id}"),
-        Value::Null,
-    )
-    .await;
-    assert!(
-        kept["error"]
-            .as_str()
-            .unwrap_or_default()
-            .contains(&database),
-        "{kept}"
-    );
-    assert!(
-        worktree.exists(),
-        "the worktree stays until the drop succeeds"
-    );
-
-    fake_pg_tool(tools.path(), "dropdb", &log, false);
+    // An operator confirms external cleanup before allowing worktree removal.
+    sqlx::query("UPDATE workflow_environments SET data_ref = NULL WHERE id = ?")
+        .bind(&id)
+        .execute(state.pool().as_ref())
+        .await
+        .unwrap();
     let (status, removed) = send(
         &app,
         Method::DELETE,
@@ -1118,15 +1247,6 @@ ready = { http = "/", timeout_s = 20 }
     .await;
     assert_eq!(status, StatusCode::OK, "{removed}");
     assert!(!worktree.exists());
-    let calls = std::fs::read_to_string(&log).unwrap();
-    assert!(
-        calls.ends_with(&format!("dropdb --if-exists {database}|s3cret\n")),
-        "{calls}"
-    );
-    assert!(
-        !calls.contains("s3cret@"),
-        "the password never goes on a command line"
-    );
 }
 
 fn git_out(dir: &Path, args: &[&str]) -> String {
@@ -1180,9 +1300,9 @@ async fn hand_off(app: &axum::Router, id: &str, body: Value) -> (StatusCode, Val
 /// the first result.
 #[tokio::test]
 async fn handoff_merges_into_the_checked_out_base_or_discards_and_keeps_a_trace() {
-    let home = tempfile::tempdir().expect("home");
+    let home = EnvironmentFixture::new();
     let (app, _state) = app(home.path()).await;
-    let work = tempfile::tempdir().expect("projects");
+    let work = home.work();
     let repo = work.path().join("shop");
     handoff_repository(&repo);
     let project_id = project(&app, "Shop", &repo).await;
@@ -1291,7 +1411,7 @@ async fn handoff_merges_into_the_checked_out_base_or_discards_and_keeps_a_trace(
 #[tokio::test]
 async fn handoff_opens_one_draft_pull_request_through_gh() {
     use std::os::unix::fs::PermissionsExt;
-    let home = tempfile::tempdir().expect("home");
+    let home = EnvironmentFixture::new();
     let (app, state) = app(home.path()).await;
     let tools = tempfile::tempdir().expect("tools");
     let calls = tools.path().join("calls.log");
@@ -1318,7 +1438,7 @@ esac
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     state.environments.set_gh(gh);
 
-    let work = tempfile::tempdir().expect("projects");
+    let work = home.work();
     let repo = work.path().join("shop");
     handoff_repository(&repo);
     let project_id = project(&app, "Shop", &repo).await;
@@ -1406,8 +1526,8 @@ esac
 async fn a_retried_node_creates_again_after_its_environment_was_discarded() {
     use rushdino_server::environments::{CreateRequest, HandoffAction, Owner};
 
-    let home = tempfile::tempdir().expect("home");
-    let work = tempfile::tempdir().expect("projects");
+    let home = EnvironmentFixture::new();
+    let work = home.work();
     let (app, state) = app(home.path()).await;
     let repo = work.path().join("shop");
     handoff_repository(&repo);

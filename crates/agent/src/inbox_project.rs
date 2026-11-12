@@ -475,6 +475,8 @@ impl InboxDispatcher {
                 ),
             ),
         );
+        let execute =
+            crate::managed_commands::scope(&binding.run_id, requests.pool.clone(), execute);
         let execute = crate::model_choice::with_provider(Some(provider), execute);
         let result = crate::tracing::purpose::within(
             crate::tracing::Purpose::Inbox,
@@ -482,6 +484,15 @@ impl InboxDispatcher {
         )
         .await;
         let _ = forwarder.await;
+        // Project transcript checkpoints are independent; retain only unresolved command evidence.
+        let cleanup =
+            crate::approval_checkpoint::ApprovalCheckpointStore::new(requests.pool.clone())
+                .delete_chain(&binding.run_id)
+                .await
+                .inspect_err(
+                    |error| tracing::warn!(%error, "Project managed command cleanup failed"),
+                );
+        let result = result.and_then(|value| cleanup.map(|()| value));
         if let Err(error) = &result {
             trace.finish_error(Some(&error.to_string()));
         }
@@ -866,6 +877,8 @@ impl InboxDispatcher {
                 ),
             ),
         );
+        let execute =
+            crate::managed_commands::scope(&binding.run_id, requests.pool.clone(), execute);
         let execute = crate::model_choice::with_provider(Some(provider), execute);
         let result = crate::tracing::purpose::within(
             crate::tracing::Purpose::Inbox,
@@ -873,6 +886,15 @@ impl InboxDispatcher {
         )
         .await;
         let _ = forwarder.await;
+        // Project transcript checkpoints are independent; retain only unresolved command evidence.
+        let cleanup =
+            crate::approval_checkpoint::ApprovalCheckpointStore::new(requests.pool.clone())
+                .delete_chain(&binding.run_id)
+                .await
+                .inspect_err(
+                    |error| tracing::warn!(%error, "Project managed command cleanup failed"),
+                );
+        let result = result.and_then(|value| cleanup.map(|()| value));
         if let Err(error) = &result {
             trace.finish_error(Some(&error.to_string()));
         }

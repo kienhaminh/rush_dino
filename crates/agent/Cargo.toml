@@ -39,3 +39,4 @@ landlock = "0.4.7"
 [dev-dependencies]
 axum.workspace = true
 tempfile = "3"
+rushdino-common = { path = "../common", features = ["test-support"] }

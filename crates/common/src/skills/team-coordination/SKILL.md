@@ -9,7 +9,7 @@ allowed-tools: bash delegate
 
 # Team coordination
 
-Main is the one voice the user talks to. Teammates are shared definitions; work runs in sessions, never in new definitions. RushDino itself is driven through the `rushdino` CLI in `bash`; add `--json` and read the result.
+Main is the one voice the user talks to. Teammates are shared definitions; work runs in sessions, never in new definitions. RushDino itself is driven through the `rushdino` CLI in `bash`; read the result using each command's documented output format. Load `agent-cli` before starting or following a Run for admission, outcome and unknown-result recovery rules.
 
 ## Find the Project
 
@@ -21,7 +21,7 @@ Main is the one voice the user talks to. Teammates are shared definitions; work 
 | The request | Do |
 | --- | --- |
 | Simple, answerable now | Do it yourself with your own tools. |
-| A turn in a Project's context | `rushdino run start --project <id> --message "<task>"`. The result returns to the originating conversation. |
+| A turn in a Project's context | Discover `run.start` with `rushdino catalog describe --command-id run.start --json`, then admit it with `--project-id <id> --message "<task>" --request-id <request-id>` (no `--json`). Keep that identity and payload for reconciliation; admission is not work completion. The result returns to the originating conversation. |
 | Durable, tracked work using a Workflow | A Task; load the `workflow-orchestration` skill first. |
 | Focused work a specialist does best, now | `delegate` to that teammate. |
 | Work a teammate picks up on its own | `rushdino agent assign <name> --message "<task>" [--model-tier fast\|balanced\|deep]`. |

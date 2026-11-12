@@ -7,7 +7,7 @@ use std::{
 use async_trait::async_trait;
 use rushdino_common::{AppError, Result};
 use serde_json::Value;
-use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
+use sqlx::SqlitePool;
 use tokio::sync::Notify;
 
 use crate::{knowledge_graph::KnowledgeGraphAccess, project_scope::ProjectScope};
@@ -58,15 +58,7 @@ impl KnowledgeGraphAccess for Graph {
 }
 
 async fn pool() -> Arc<SqlitePool> {
-    let pool = Arc::new(
-        SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap(),
-    );
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
-    pool
+    Arc::new(rushdino_common::test_db::memory_pool().await.unwrap())
 }
 
 async fn enqueue(pool: &SqlitePool, conversation: &str, message: &str, project: Option<&str>) {

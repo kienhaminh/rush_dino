@@ -40,7 +40,7 @@ pub enum SessionsAction {
         #[arg(long)]
         json: bool,
     },
-    /// Removed: use `rushdino run start --conversation <id> --message <text>`
+    /// Removed: use `rushdino run start --conversation-id <id> --message <text>`
     #[command(hide = true)]
     Message {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -132,7 +132,7 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
         SessionsAction::Message { .. } => {
             return Err(removed(
                 "session message",
-                "rushdino run start --conversation <id> --message <text>",
+                "rushdino run start --conversation-id <id> --message <text>",
             ));
         }
         SessionsAction::Spawn { .. } => {

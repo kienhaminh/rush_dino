@@ -2,13 +2,13 @@
 
 RushDino uses one domain vocabulary across Rust, the web and macOS apps, and the landing site.
 
-## Before exploring, read these
+## Before domain or architecture work, read these
 
 - [GLOSSARY.md](../../GLOSSARY.md): canonical terms and alternatives to avoid.
 - [ARCHITECTURE.md](../../ARCHITECTURE.md): high-level model; code remains the implementation reference.
 - Relevant [ADRs](../adr/): architectural decisions.
 
-If a document is missing, proceed silently without creating it upfront. The `domain-modeling` skill creates domain docs when terms or decisions are resolved.
+If a referenced document is missing, report the gap and use the available code and docs; do not invent an architectural decision. Create domain docs only when the task resolves a term or decision, following the repository's documentation rules.
 
 ## Use the glossary's vocabulary
 

@@ -266,17 +266,17 @@ fn once(hold: &Path, dir: &Path, tag: &str) -> Value {
 
 async fn until_growing(files: &[PathBuf]) {
     let started = Instant::now();
+    let before: Vec<usize> = files.iter().map(|f| lines(f)).collect();
     loop {
-        let before: Vec<usize> = files.iter().map(|f| lines(f)).collect();
-        tokio::time::sleep(Duration::from_millis(300)).await;
         let after: Vec<usize> = files.iter().map(|f| lines(f)).collect();
-        if before.iter().zip(&after).all(|(b, a)| a > b && *b > 0) {
+        if before.iter().zip(&after).all(|(b, a)| *a > (*b).max(1)) {
             return;
         }
         assert!(
             started.elapsed() < Duration::from_secs(20),
             "writers never all ran: {files:?} {after:?}"
         );
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 

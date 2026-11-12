@@ -75,9 +75,6 @@ enum Command {
     Project(commands::projects::ProjectsArgs),
     /// Manage Workflow definitions and inspect Workflow runs
     Workflow(commands::workflow::WorkflowArgs),
-    /// Durable tasks: list, create and start, resume or cancel
-    #[command(alias = "tasks")]
-    Task(commands::tasks::TasksArgs),
     /// Teammates: list, create and assign work
     #[command(alias = "agents")]
     Agent(commands::agents::AgentsArgs),
@@ -164,7 +161,6 @@ async fn run() -> Result<()> {
         Command::Session(args) => commands::sessions::run(args).await,
         Command::Project(args) => commands::projects::run(args).await,
         Command::Workflow(args) => commands::workflow::run(args).await,
-        Command::Task(args) => commands::tasks::run(args).await,
         Command::Agent(args) => commands::agents::run(args).await,
         Command::Image(args) => commands::images::run(args).await,
         Command::Repo(args) => commands::repo::run(args),

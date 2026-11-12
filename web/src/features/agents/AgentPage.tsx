@@ -72,7 +72,7 @@ export function AgentPage() {
             <PageHeading
               title={
                 <span className="flex items-center gap-3">
-                  <AgentAvatar id={agent.id} size={56} />
+                  <AgentAvatar id={agent.id} name={agent.name} size={56} />
                   <span>{agent.name}</span>
                 </span>
               }

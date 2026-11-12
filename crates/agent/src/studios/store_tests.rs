@@ -4,12 +4,7 @@ use super::*;
 
 async fn store() -> (tempfile::TempDir, StudioStore) {
     let home = tempfile::tempdir().unwrap();
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     let store = StudioStore::new(pool, home.path().to_path_buf());
     (home, store)
 }

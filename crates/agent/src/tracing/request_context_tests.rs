@@ -64,11 +64,10 @@ async fn persisted_context_is_trace_scoped_and_deleted_with_its_span() {
     use std::{sync::Arc, time::Duration};
     let home = tempfile::tempdir().unwrap();
     let pool = Arc::new(
-        rushdino_common::db::init_pool(&home.path().join("data.db"))
+        rushdino_common::test_db::file_pool(&home.path().join("data.db"))
             .await
             .unwrap(),
     );
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
     let store = TraceStore::new(pool.clone(), vec!["private-secret".into()], 2000, 32);
     let trace = TraceContext::new(store, "context", None, "openai", "fixture", "apikey", None);
     let request: ChatRequest = serde_json::from_value(serde_json::json!({"messages": []})).unwrap();

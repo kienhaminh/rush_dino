@@ -158,8 +158,6 @@ struct RootView: View {
             DinoFileSheet(store: store, kind: kind)
                 .hintHost()
         }
-        .environment(\.agentAvatars, store.agentAvatars)
-        .environment(\.workingAgents, store.workingAgentIDs)
         .hintHost()
         .controlKit()
         .clipShape(RoundedRectangle(cornerRadius: Self.windowCornerRadius))

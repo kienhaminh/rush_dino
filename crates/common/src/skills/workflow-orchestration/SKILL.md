@@ -15,7 +15,7 @@ extend batches in the same phase. Each node runs JavaScript and passes its valid
 and the whole Workflow's validator passes every Workflow and Task criterion before
 the Task completes.
 
-Everything runs through the `rushdino` CLI in `bash`; add `--json` and read the result.
+Everything runs through the `rushdino` CLI in `bash`. Load `agent-cli` for Task/Run envelope interpretation and unknown-result recovery. Discover Task syntax with `rushdino catalog describe --command-id task.<operation> --json` or command `--help`; Task commands return one JSON envelope on stdout without `--json`. Other commands below retain their documented output flags.
 
 ## Steps
 
@@ -32,11 +32,8 @@ Everything runs through the `rushdino` CLI in `bash`; add `--json` and read the 
    pin one whose purpose fits, leave it `auto` for Main to choose, or pick `adaptive`
    for discovery. To write or revise a definition, read `references/graph.md` beside
    this file (in the RushDino home under `skills/workflow-orchestration/`).
-4. **Create and start.** `rushdino task create --project <id> --title <t> --request <r>
-   --criterion <c>` (repeat `--criterion`) with `--selection auto|pinned|adaptive`, and
-   `--process <id>` when pinned. Then `rushdino task command <taskId> start`.
-5. **Hand back.** Once start succeeds, tell the user the work has started, by its
-   short name, and end the turn; lifecycle updates reach this conversation.
+4. **Create and start.** Create a draft with the Project, brief, criteria and Workflow selection from the current `task.create` schema, using typed flags or one `--args-json` object. Retain each mutation's `--request-id` and original arguments for reconciliation. Use the returned Task `id` and `version` to call `rushdino task start --id <task-id> --expected-version <version> --request-id <start-request-id>`. Creation persists a draft; start commits a transition, not Task completion.
+5. **Hand back.** Once the start transition is confirmed, tell the user the work has started, by its short name; lifecycle updates reach this conversation. Report pending or unknown results as such, reconciling an unknown mutation with the same identity and payload before claiming it started.
 
 ## Task definition
 
@@ -55,7 +52,7 @@ their language, and route each kind of content to its place:
 
 ## Track and recover
 
-- **Status**: `rushdino task get <id> --json` shows phases and batches;
+- **Status**: `rushdino task get --id <task-id>` reads the current definition, state and version, without execution history;
   `rushdino workflow run get <run-id> --json` shows a run's execution audit, and
   `rushdino workflow run list --json` finds runs. `workflow get` addresses a definition.
 - **Not done yet**: `blocked` and `failed` are states to explain. Read the reported
@@ -64,8 +61,7 @@ their language, and route each kind of content to its place:
   new definition; an adaptive failure can guide another batch. Unknown effects need
   operator reconciliation before resume. `rushdino workflow run pause|resume|cancel|retry <id>`
   controls a run when its state permits: retry a failure you identified as transient,
-  cancel when the user asks to stop. `rushdino task command <id> resume|cancel`
-  recovers or cancels a Task needing attention.
+  cancel when the user asks to stop. Discover `task.resume` or `task.cancel` and pass the Task's `--id` and `--expected-version` with a distinct request identity for the intended action. A version conflict needs inspection and a new decision, not automatic reapplication against a newer version. Cancellation acknowledgement is not proof that children settled or effects rolled back.
 - **Completion**: report it only from the persisted completed Task. Check each
   criterion against the outputs and summarize the result with its unresolved limits.
 - **Operator actions**: deleting a Workflow and approving drafts happen in the app;

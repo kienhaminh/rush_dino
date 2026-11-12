@@ -3,10 +3,9 @@ use super::{build_tree, get_spans, list_roots, TraceListFilter};
 #[tokio::test]
 async fn terminal_runtime_stops_stale_request_roots_without_rewriting_span_evidence() {
     let home = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::init_pool(&home.path().join("traces.db"))
+    let pool = rushdino_common::test_db::file_pool(&home.path().join("traces.db"))
         .await
         .unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
     for (id, state, kind, extra_run, span_status, expected) in [
         ("done", "completed", "request", false, "running", "ok"),
         ("failed", "failed", "request", false, "running", "error"),

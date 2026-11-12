@@ -2,6 +2,8 @@
 
 Engineering issues and specs live in [kienhaminh/rush_dino](https://github.com/kienhaminh/rush_dino/issues). Run `gh` from this checkout; elsewhere, pass `--repo kienhaminh/rush_dino`. Supporting drafts live in `.scratch/<feature>/` and link to their published issues.
 
+Read-only audits and implementation requests do not authorize tracker writes. Create, edit, assign, label, comment on or close issues only when the user requests that operation or invokes a workflow that explicitly includes it; otherwise prepare the proposed change locally and ask before publishing.
+
 ## Conventions
 
 Write multiline Markdown to a file and use `--body-file`, preserving newlines.

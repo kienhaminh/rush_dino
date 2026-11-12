@@ -14,16 +14,17 @@
 //! Writes `oauth_refresh.json` to `$CARGO_TARGET_TMPDIR`.
 use std::sync::{Arc, Mutex};
 
-use axum::{Json, Router, body::Bytes, extract::State, http::StatusCode, routing::post};
+use axum::{body::Bytes, extract::State, http::StatusCode, routing::post, Json, Router};
 use reqwest::Method;
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
+use tokio::sync::Semaphore;
 
 use crate::support::{
-    server::{ServerProcess, start_server_with_env, write_artifact},
+    server::{start_server_with_env, wait_until, write_artifact, ServerProcess},
     signed::OwnedServer,
 };
 
@@ -31,7 +32,10 @@ const SECRET: &str = "oauth-refresh-operator-secret";
 
 type Seen = Arc<Mutex<Vec<String>>>;
 
-async fn token(State(seen): State<Seen>, body: Bytes) -> (StatusCode, Json<Value>) {
+async fn token(
+    State((seen, good_refresh)): State<(Seen, Arc<Semaphore>)>,
+    body: Bytes,
+) -> (StatusCode, Json<Value>) {
     let body = String::from_utf8_lossy(&body).into_owned();
     let refresh = serde_json::from_str::<Value>(&body)
         .ok()
@@ -49,6 +53,11 @@ async fn token(State(seen): State<Seen>, body: Bytes) -> (StatusCode, Json<Value
             Json(json!({"error": "invalid_grant"})),
         );
     }
+    good_refresh
+        .acquire()
+        .await
+        .expect("refresh released")
+        .forget();
     (
         StatusCode::OK,
         Json(json!({
@@ -153,11 +162,12 @@ fn stored(home: &std::path::Path, profile: &str) -> ProfileSecrets {
 #[tokio::test]
 async fn refused_refresh_asks_to_sign_in_again_and_a_good_one_is_stored() {
     let seen = Seen::default();
+    let good_refresh = Arc::new(Semaphore::new(0));
     let tokens = OwnedServer::start(
         Router::new()
             .route("/openai/token", post(token))
             .route("/anthropic/token", post(token))
-            .with_state(seen.clone()),
+            .with_state((seen.clone(), good_refresh.clone())),
     )
     .await;
     let main = OwnedServer::start(
@@ -235,7 +245,30 @@ async fn refused_refresh_asks_to_sign_in_again_and_a_good_one_is_stored() {
     .await;
     let good_health = good.api.get("/healthz").await;
     assert_eq!(good_health["chat_ready"], true, "{good_health}");
-    let refreshed = stored(good_home.path(), "anthropic-oauth");
+    wait_until("good refresh request", || async {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|r| r == "good-anthropic")
+            .then_some(())
+    })
+    .await;
+    // Main readiness does not await the quota worker's OAuth refresh.
+    assert_eq!(
+        stored(good_home.path(), "anthropic-oauth")
+            .access_token
+            .as_deref(),
+        Some("stale-good-anthropic")
+    );
+    good_refresh.add_permits(1);
+    let refreshed = wait_until("refreshed credentials stored", || async {
+        let secrets = stored(good_home.path(), "anthropic-oauth");
+        secrets
+            .token_expires_at
+            .is_some_and(|expiry| expiry > 1)
+            .then_some(secrets)
+    })
+    .await;
     assert_eq!(
         refreshed.access_token.as_deref(),
         Some("fresh-good-anthropic")

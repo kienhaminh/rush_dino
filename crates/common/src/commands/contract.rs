@@ -149,8 +149,9 @@ impl Catalog {
         catalog.validate()?;
         for command in &mut catalog.commands {
             let words = command.cli_words();
+            let domain_owned = command.domain_owned();
             for example in &mut command.examples {
-                example.cli = cli_line(&words, &example.arguments);
+                example.cli = cli_line(&words, &example.arguments, domain_owned);
             }
         }
         let canonical = canonical_json(&serde_json::to_value(&catalog).expect("catalog value"));
@@ -284,7 +285,7 @@ impl CommandContract {
         self.id.split('.').map(str::to_owned).collect()
     }
 
-    /// Scalar input properties that map to typed CLI flags, in schema order.
+    /// Inputs represented by one scalar or repeated string CLI flags.
     pub fn typed_flags(&self) -> Vec<(String, String, String)> {
         let Some(properties) = self.input_schema["properties"].as_object() else {
             return Vec::new();
@@ -293,12 +294,43 @@ impl CommandContract {
             .iter()
             .filter_map(|(name, schema)| {
                 let kind = schema["type"].as_str()?;
-                matches!(kind, "string" | "integer" | "boolean").then(|| {
-                    let description = schema["description"].as_str().unwrap_or_default();
-                    (name.clone(), kind.to_owned(), description.to_owned())
-                })
+                (matches!(kind, "string" | "integer" | "boolean")
+                    || kind == "array" && schema["items"]["type"] == "string")
+                    .then(|| {
+                        let description = schema["description"].as_str().unwrap_or_default();
+                        (name.clone(), kind.to_owned(), description.to_owned())
+                    })
             })
             .collect()
+    }
+
+    pub fn cli_flag(&self, name: &str) -> String {
+        self.input_schema["properties"][name]["x-cli-flag"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| kebab(name))
+    }
+
+    /// These operations keep admission and replay at their product domain,
+    /// independently of command-task execution receipts.
+    pub fn domain_owned(&self) -> bool {
+        matches!(self.scope.as_str(), "task" | "run")
+    }
+
+    pub fn canonical_arguments(&self, mut arguments: Value) -> Value {
+        if let (Some(object), Some(properties)) = (
+            arguments.as_object_mut(),
+            self.input_schema["properties"].as_object(),
+        ) {
+            for (name, schema) in properties {
+                if let Some(default) = schema.get("default") {
+                    object
+                        .entry(name.clone())
+                        .or_insert_with(|| default.clone());
+                }
+            }
+        }
+        arguments
     }
 
     /// The operator help text, also returned by `catalog.describe`.
@@ -307,15 +339,24 @@ impl CommandContract {
         let usage = self.cli_words().join(" ");
         let _ = writeln!(out, "{} (contract v{})", self.id, self.contract_version);
         let _ = writeln!(out, "{}\n", self.purpose);
-        let _ = writeln!(
-            out,
-            "Usage: rushdino {usage} [flags] [--args-file <path> | --args-json <object>] [--request-id <id>] [--task-id <id>] [--json]\n"
-        );
+        let legacy_output = if self.domain_owned() { "" } else { " [--json]" };
+        let task_binding = if self.domain_owned() {
+            ""
+        } else {
+            " [--task-id <id>]"
+        };
+        let _ = writeln!(out, "Usage: rushdino {usage} [flags] [--args-file <path> | --args-json <object>] [--request-id <id>]{task_binding}{legacy_output}\n");
         let flags = self.typed_flags();
         if !flags.is_empty() {
             let _ = writeln!(out, "Flags:");
             for (name, kind, description) in flags {
-                let _ = writeln!(out, "  --{} <{kind}>  {description}", kebab(&name));
+                let flag = self.cli_flag(&name);
+                let default = self.input_schema["properties"][&name]
+                    .get("default")
+                    .map(|value| format!(" (default: {value})"))
+                    .unwrap_or_default();
+                let repeat = if kind == "array" { " (repeatable)" } else { "" };
+                let _ = writeln!(out, "  --{flag} <{kind}>  {description}{default}{repeat}");
             }
             let _ = writeln!(out);
         }
@@ -419,8 +460,16 @@ pub fn kebab(name: &str) -> String {
     out
 }
 
-fn cli_line(words: &[String], arguments: &Value) -> String {
+fn cli_line(words: &[String], arguments: &Value, domain_owned: bool) -> String {
     let mut line = format!("rushdino {}", words.join(" "));
+    if domain_owned {
+        let _ = write!(
+            line,
+            " --args-json '{}'",
+            arguments.to_string().replace('\'', "'\\''")
+        );
+        return line;
+    }
     let Some(arguments) = arguments.as_object() else {
         return line;
     };

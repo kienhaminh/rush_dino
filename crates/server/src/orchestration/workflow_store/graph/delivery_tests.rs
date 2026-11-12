@@ -12,10 +12,9 @@ const OWNER: &str = "owner-a";
 
 async fn setup() -> (TempDir, SqlitePool, WorkflowStore) {
     let home = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::init_pool(&home.path().join("delivery.db"))
+    let pool = rushdino_common::test_db::file_pool(&home.path().join("delivery.db"))
         .await
         .unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
     let at = crate::orchestration::workflow_store::now_rfc3339_millis();
     sqlx::query("INSERT INTO conversations (id,title,kind,owner_id,source,created_at,updated_at) VALUES (?,?,'user',?,'desktop',?,?)")
         .bind(CONVERSATION)

@@ -32,6 +32,9 @@ async fn project(h: &ToolHarness, name: &str) -> (String, String) {
         ))
         .await;
     assert_eq!(waited["state"], "completed", "{waited}");
+    // Main synthesizes the Project result after its run becomes terminal.
+    h.message_in("desktop", &format!("project-result-{run_id}"))
+        .await;
     (id, conversation)
 }
 

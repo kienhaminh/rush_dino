@@ -49,11 +49,11 @@ The connected provider used for unattended work (cron, inbox, Project turns, Wor
 _Avoid_: Background model
 
 **Temperament**:
-An Agent's permanent personality: one primary and at most one secondary trait, stored at creation, expressed as manner without reducing quality, and drawn by its Avatar. Changing it requires replacing the Agent.
+An Agent's permanent personality: one primary and at most one secondary trait, stored at creation and expressed as manner without reducing quality. Changing it requires replacing the Agent.
 _Avoid_: Persona, mood
 
 **Avatar**:
-An Agent's dinosaur SVG and five-second looping Lottie animation, generated from its Temperament and anatomy-checked by `avatar`. The app animates it only while work runs.
+An Agent's uppercase display-name initial, falling back to its ID. Generated teammate drawings are retired; the branded Dino mascot remains separate.
 _Avoid_: Icon, profile picture
 
 **Starter team**:
@@ -138,6 +138,9 @@ An isolated conversation and tool execution context using a shared Agent definit
 
 **Agent run**:
 An isolated Agent session a Workflow script starts with `agent.run`: RushDino's own agent working on one task with the basic tools, writing only inside one workspace or Environment, on the Workflow's model (ADR 0056).
+
+**Managed command**:
+A RushDino management operation whose execution owner retains its intent and unresolved outcome independently of the agent's conversation summary. Admission of work is not completion of that work.
 
 **Background process**:
 A long-running shell command (a dev server, a watcher, a long test run) the server keeps after the `bash` call that started it, with `rushdino process start`: run like that agent's `bash` command, with bounded output to read and wait on, stopped on request, at the end of its lifetime, on the kill switch, a conversation reset or server stop (ADR 0060). Not a Workflow process execution (`exec.process`).

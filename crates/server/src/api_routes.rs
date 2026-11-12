@@ -1,10 +1,10 @@
 //! Every route the server serves, one line per method with what it is for.
 use axum::{
-    routing::{MethodFilter, MethodRouter},
     Router,
+    routing::{MethodFilter, MethodRouter},
 };
 
-use crate::{commands, orchestration, routes, telegram, ws, AppState};
+use crate::{AppState, commands, orchestration, routes, telegram, ws};
 
 /// Who may call a route besides the operator (ADR 0063, 0064).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,9 +258,6 @@ api_routes! {
     }
     "/api/agents/:id/resume" {
         POST routes::agents::resume_agent => Main "Resume a paused agent",
-    }
-    "/api/agents/:id/avatar.lottie.json" {
-        GET routes::agents::get_agent_avatar => "Agent avatar animation",
     }
     "/api/agents/:id/runtime" {
         GET routes::agents::get_agent_runtime => Agent "Agent runtime state",

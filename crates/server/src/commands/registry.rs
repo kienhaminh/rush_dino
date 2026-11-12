@@ -5,7 +5,9 @@ use std::{
 };
 
 use async_trait::async_trait;
-use rushdino_common::commands::{Catalog, CommandContract, CommandError, Declared};
+use rushdino_common::commands::{
+    Catalog, CommandContract, CommandError, CommandRequest, CommandResult, Declared, ErrorCode,
+};
 use serde_json::{json, Value};
 
 use super::{process, ArtifactStore, Caller, RuntimeFacts, TaskBinding, TaskStore};
@@ -68,6 +70,8 @@ impl Availability {
 
 #[derive(Clone, Copy)]
 pub struct Invocation<'a> {
+    pub(crate) service: &'a super::CommandService,
+    pub(crate) wait_execution: crate::run_operations::WaitExecution,
     pub caller: &'a Caller,
     pub request_id: &'a str,
     pub task: Option<&'a TaskBinding>,
@@ -116,7 +120,33 @@ impl Invocation<'_> {
 pub trait CommandHandler: Send + Sync {
     fn command_id(&self) -> &'static str;
     fn contract_version(&self) -> u32;
-    async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError>;
+    async fn run(&self, _call: &Invocation<'_>, _arguments: Value) -> Result<Value, CommandError> {
+        Err(CommandError::new(
+            ErrorCode::CommandUnavailable,
+            "this handler returns an owner result",
+        ))
+    }
+
+    /// Owners with durable admission return their status and replay metadata
+    /// without placing private control fields inside user data.
+    async fn invoke(&self, call: &Invocation<'_>, request: &CommandRequest) -> CommandResult {
+        match self.run(call, request.arguments.clone()).await {
+            Ok(data) => {
+                let contract = call
+                    .registry
+                    .catalog()
+                    .command(&request.command_id)
+                    .expect("registered contract");
+                super::pipeline::bounded(call, contract, self, request, data).await
+            }
+            Err(error) => CommandResult::failed(
+                Some(request.command_id.clone()),
+                Some(request.contract_version),
+                Some(request.request_id.clone()),
+                error,
+            ),
+        }
+    }
 
     /// Artifact references the result lists for `data`.
     fn artifacts(&self, _data: &Value) -> Vec<Value> {

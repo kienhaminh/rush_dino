@@ -1,0 +1,61 @@
+started 2026-11-10T23:37:45+0900
+expect=34026c5d126b456a4aebc071f616ae9aa1ff55d9
+pre head=34026c5d126b456a4aebc071f616ae9aa1ff55d9 tracked_dirty=0
+origin/dev=046d952dab03f9c42bc49578aa9ee438485ca0d7 merge-base=046d952dab03f9c42bc49578aa9ee438485ca0d7
+ crates/agent/src/seatbelt.rs                       | 25 ++++---
+ crates/agent/src/tools/bash.rs                     | 10 +++
+ crates/agent/src/tools/delegate_to_agent.rs        | 86 +++++++++++++++++++++-
+ crates/server/src/orchestration/task.rs            | 10 ++-
+ .../server/src/orchestration/task_preparation.rs   | 12 ++-
+ scripts/check-always-on.sh                         |  7 ++
+ 6 files changed, 130 insertions(+), 20 deletions(-)
+added #[test]/#[tokio::test]: 2
+mock mentions added: 0
+supervisor procs before: 0
+0 []
+check-always-on s1 rc=0 4 PASS lines wall=188s
+check-always-on s2 rc=0 3 PASS lines wall=2s
+check-always-on s3 rc=0 4 PASS lines wall=2s
+check-always-on h3 rc=0 3 PASS lines wall=87s
+check-always-on h6 rc=0 5 PASS lines wall=12s
+ws-1 start 2026-11-10T23:42:36+0900
+ws-1 rc=101 pass=1355 fail=1 ign=6 aborts=0 failed=[epoch_retention::epoch_retention_config_preview_cleanup_and_protection_contract ]
+test_result_lines=30
+ws-1 wall=1106s finished 2026-11-11T00:01:02+0900
+ws-1 test tools::delegate_to_agent::tests::temp_lock_released_after_shell_failure ... ok
+ws-1 test tools::delegate_to_agent::tests::temp_paths_share_one_write_lock ... ok
+ws-1 test tools::delegate_to_agent::tests::the_same_write_scope_is_serialized_and_another_scope_is_not ... ok
+ws-1 test project_pm::an_interrupted_project_request_recovers_after_server_restart ... ok
+ws-1 test task_preparation::preparation_uses_responses_without_temperature_for_gpt_6 ... ok
+ws-1 test caller_tokens::a_background_process_takes_owner_and_workspace_from_the_token_and_its_own_token_ends_with_it ... ok
+ws-1 test cli_approval_restart::cli_process_approval_resumes_shell_after_restart ... ok
+ws-1 test epoch_retention::epoch_retention_config_preview_cleanup_and_protection_contract ... FAILED
+ws-1 test delegate_child_run_lifecycle::child_runs_reach_terminal_state_after_parent_abort_or_restart ... ok
+ws-1 test delegate_child_run_lifecycle::delegate_processes_stop_when_delegation_ends ... ok
+ws-1 orphan supervisors from this tree: 20 [11884 11929 12070 12074 12078 16009 16456 16607 16736 17225 17887 18013 18041 18080 18229 18285 18364 18669 18676 18826]
+ws-1 after reap: 0
+ws-2 start 2026-11-11T00:01:04+0900
+ws-2 rc=0 pass=1356 fail=0 ign=6 aborts=0 failed=[]
+test_result_lines=30
+ws-2 wall=1006s finished 2026-11-11T00:17:50+0900
+ws-2 test tools::delegate_to_agent::tests::temp_lock_released_after_shell_failure ... ok
+ws-2 test tools::delegate_to_agent::tests::temp_paths_share_one_write_lock ... ok
+ws-2 test tools::delegate_to_agent::tests::the_same_write_scope_is_serialized_and_another_scope_is_not ... ok
+ws-2 test project_pm::an_interrupted_project_request_recovers_after_server_restart ... ok
+ws-2 test task_preparation::preparation_uses_responses_without_temperature_for_gpt_6 ... ok
+ws-2 test caller_tokens::a_background_process_takes_owner_and_workspace_from_the_token_and_its_own_token_ends_with_it ... ok
+ws-2 test cli_approval_restart::cli_process_approval_resumes_shell_after_restart ... ok
+ws-2 test epoch_retention::epoch_retention_config_preview_cleanup_and_protection_contract ... ok
+ws-2 test delegate_child_run_lifecycle::child_runs_reach_terminal_state_after_parent_abort_or_restart ... ok
+ws-2 test delegate_child_run_lifecycle::delegate_processes_stop_when_delegation_ends ... ok
+ws-2 orphan supervisors from this tree: 19 [19061 19062 19066 19070 24145 24562 24936 24965 25069 25097 25106 25135 25227 25288 25342 25428 25733 25737 25887]
+ws-2 after reap: 0
+bun-install rc=0
+bun-test-1 rc=0
+bun-test-2 rc=0
+bun-build rc=0
+bun-test-1 341 pass  0 fail
+bun-test-2 341 pass  0 fail
+post head=34026c5d126b456a4aebc071f616ae9aa1ff55d9 tracked_dirty=0
+cleanup target/ macos/.build landing/.next web/dist web/dist-panel removed; 32Gi free
+DONE 2026-11-11T00:18:06+0900

@@ -43,12 +43,14 @@ pub fn handles(args: &[String]) -> bool {
         .map(String::as_str)
         .take_while(|a| !a.starts_with('-'))
         .collect();
-    let id = format!("{word}.{}", words.join("."));
-    in_scope.iter().any(|contract| contract.id == id)
+    words.is_empty() && word == "run"
+        || in_scope
+            .iter()
+            .any(|contract| args[1..].starts_with(&contract.cli_words()))
 }
 
 /// Scopes that also name a domain command of the CLI.
-const SHARED_SCOPES: [&str; 2] = ["project", "agent"];
+const SHARED_SCOPES: [&str; 3] = ["project", "agent", "run"];
 
 pub async fn run(args: Vec<String>) -> i32 {
     let catalog = Catalog::compiled();
@@ -81,24 +83,52 @@ pub async fn run(args: Vec<String>) -> i32 {
             .collect::<Vec<_>>()
             .join(".")
     );
-    let Some(contract) = commands.iter().find(|c| c.id == id) else {
+    let Some(contract) = commands
+        .iter()
+        .filter(|contract| args[1..].starts_with(&contract.cli_words()))
+        .max_by_key(|contract| contract.cli_words().len())
+    else {
         return emit(local_failure(
             None,
             CommandError::new(ErrorCode::UnknownCommand, format!("unknown command {id}")),
         ));
     };
-    let flags = &args[2 + words.len()..];
+    let flags = &args[1 + contract.cli_words().len()..];
     if flags.iter().any(|a| a == "--help" || a == "-h") {
         print!("{}", contract.help());
         return 0;
     }
     let request = match build_request(contract, flags) {
         Ok(request) => request,
-        Err(error) => return emit(local_failure(Some(contract), error)),
+        Err(error) => {
+            let mut result = local_failure(Some(contract), error);
+            result.request_id = flags.iter().enumerate().find_map(|(index, flag)| {
+                flag.strip_prefix("--request-id=")
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        (flag == "--request-id")
+                            .then(|| flags.get(index + 1).cloned())
+                            .flatten()
+                    })
+            });
+            return emit(result);
+        }
     };
     let task_channel = std::env::var(CHANNEL_ENV)
         .ok()
         .and_then(|fd| fd.parse::<i32>().ok());
+    let parsed: CommandRequest =
+        serde_json::from_value(request.clone()).expect("built request parses");
+    let route = if contract.id == "exec.task" && parsed.task_id.is_none() {
+        "/api/commands/v1/tasks"
+    } else {
+        "/api/commands/v1/invoke"
+    };
+    if contract.domain_owned()
+        && contract.effects == [rushdino_common::commands::Effect::Observation]
+    {
+        return emit(send(contract, &request, route, task_channel).await);
+    }
     let journal_root = match &task_channel {
         Some(_) => match std::env::var(TASK_STATE_ENV) {
             Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
@@ -112,13 +142,6 @@ pub async fn run(args: Vec<String>) -> i32 {
             }
         },
         None => rushdino_common::init::default_home_dir(),
-    };
-    let parsed: CommandRequest =
-        serde_json::from_value(request.clone()).expect("built request parses");
-    let route = if contract.id == "exec.task" && parsed.task_id.is_none() {
-        "/api/commands/v1/tasks"
-    } else {
-        "/api/commands/v1/invoke"
     };
     let request_id = parsed.request_id.clone();
     match journal::record(&journal_root, &parsed, route) {
@@ -189,7 +212,12 @@ async fn send(
     task_channel: Option<i32>,
 ) -> CommandResult {
     let request_id = request["requestId"].as_str().map(str::to_owned);
-    let failure = |error: CommandError| {
+    let failure = |mut error: CommandError| {
+        if contract.domain_owned() && error.code == ErrorCode::TransportUnavailable {
+            error.recovery = rushdino_common::commands::Recovery::InspectState;
+            error.details =
+                serde_json::json!({"requestId":request_id, "id":request["arguments"].get("id")});
+        }
         CommandResult::failed(
             Some(contract.id.clone()),
             Some(contract.contract_version),

@@ -39,21 +39,37 @@ async fn cli_reads_skip_review_but_mutations_and_shell_effects_do_not() {
         Arc::new(AtomicU8::new(1)),
     );
     for command in [
-        "rushdino task list --json; rushdino workflow list --json; rushdino workflow run list --json",
-        "rushdino tasks get task_123 --json",
+        "rushdino task list; rushdino workflow list --json; rushdino workflow run list --json",
+        "rushdino task get --id task_123",
+        "rushdino run get --id run_123",
+        "rushdino run wait --id run_123 --until terminal --timeout-ms 60000",
         "rushdino project get --project-id p1 --json",
         "rushdino sessions search 'release notes' --limit 5 --json",
         "rushdino skill get workflow-orchestration --json",
         "rushdino workflow create --help",
         "rushdino task delete --help",
     ] {
-        assert!(guard.authorize_with_policy(GuardPolicy::AutoReview { task: None }, "main", None, command, None).await.is_ok(), "read needs review: {command}");
+        assert!(
+            guard
+                .authorize_with_policy(
+                    GuardPolicy::AutoReview { task: None },
+                    "main",
+                    None,
+                    command,
+                    None
+                )
+                .await
+                .is_ok(),
+            "read needs review: {command}"
+        );
     }
     for command in [
-        "rushdino task delete task_123 --json",
-        "rushdino task list --json; rushdino workflow delete w1 --json",
+        "rushdino task delete --id task_123 --expected-version 0 --request-id delete-task",
+        "rushdino task list; rushdino workflow delete w1 --json",
         "rushdino task list > tasks.json",
-        "rushdino task list --project $(touch /tmp/changed)",
+        "rushdino task list --project-id $(touch /tmp/changed)",
+        "rushdino task get --args-json '{\"id\":\"task_123\"}'",
+        "rushdino run wait --id run_123 --timeout-ms 60001",
         "RUSHDINO_HOST=elsewhere rushdino task list",
         "rushdino agent inbox --json",
         "rushdino updates check",

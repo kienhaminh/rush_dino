@@ -32,12 +32,21 @@ pub(crate) async fn resolve_run_overrides(
     model: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
 ) -> rushdino_common::Result<AssistantRunOverrides> {
+    resolve_runtime_run_overrides(state.runtime.as_ref(), profile_id, model, thinking_mode).await
+}
+
+pub(crate) async fn resolve_runtime_run_overrides(
+    runtime: &RuntimeState,
+    profile_id: Option<String>,
+    model: Option<String>,
+    thinking_mode: Option<ThinkingLevel>,
+) -> rushdino_common::Result<AssistantRunOverrides> {
     let mut overrides = AssistantRunOverrides {
         thinking_level: thinking_mode.clone(),
         ..AssistantRunOverrides::default()
     };
 
-    let config = state.config();
+    let config = runtime.config();
     let requested_profile = profile_id.filter(|value| !value.trim().is_empty());
     if requested_profile.is_some() || model.is_some() {
         overrides.model_selection = Some(if model.is_some() {
@@ -47,23 +56,16 @@ pub(crate) async fn resolve_run_overrides(
         });
     }
     if requested_profile.is_none() && model.is_none() {
-        return resolve_main_run_overrides(state.runtime.as_ref(), thinking_mode).await;
+        return resolve_main_run_overrides(runtime, thinking_mode).await;
     }
     let profile_id = match &requested_profile {
         Some(profile_id) => profile_id.clone(),
-        None => {
-            state
-                .runtime
-                .background_choices()
-                .resolve()
-                .await?
-                .profile_id
-        }
+        None => runtime.background_choices().resolve().await?.profile_id,
     };
     let model = model.or_else(|| config.chat_model_for(&profile_id).map(str::to_owned));
     let profile_overrides = resolve_profile_override(
         config.as_ref(),
-        &state.credentials_path,
+        runtime.credentials_path(),
         &profile_id,
         model.as_deref(),
         thinking_mode,
@@ -88,20 +90,24 @@ pub(crate) async fn resolve_project_run_overrides(
     model: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
 ) -> rushdino_common::Result<AssistantRunOverrides> {
+    resolve_runtime_project_run_overrides(state.runtime.as_ref(), profile_id, model, thinking_mode)
+        .await
+}
+
+pub(crate) async fn resolve_runtime_project_run_overrides(
+    runtime: &RuntimeState,
+    profile_id: Option<String>,
+    model: Option<String>,
+    thinking_mode: Option<ThinkingLevel>,
+) -> rushdino_common::Result<AssistantRunOverrides> {
     let requested_profile = profile_id
         .as_deref()
         .is_some_and(|profile_id| !profile_id.trim().is_empty());
     let explicit_model = model.is_some();
-    let mut overrides = resolve_run_overrides(state, profile_id, model, thinking_mode).await?;
+    let mut overrides =
+        resolve_runtime_run_overrides(runtime, profile_id, model, thinking_mode).await?;
     if overrides.profile_id.is_none() {
-        overrides.profile_id = Some(
-            state
-                .runtime
-                .background_choices()
-                .resolve()
-                .await?
-                .profile_id,
-        );
+        overrides.profile_id = Some(runtime.background_choices().resolve().await?.profile_id);
     }
     if explicit_model && !requested_profile {
         overrides.model_selection = Some(rushdino_common::config::ModelSelection::Manual);

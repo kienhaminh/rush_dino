@@ -240,6 +240,22 @@ impl Tool for ShellExecTool {
             safety
                 .kill_switch
                 .guard(async {
+                    let managed_mutation = request.host_cwd.is_none()
+                        && request.caller.as_ref().is_some_and(|caller| caller.run == request.run_id)
+                        && rushdino_common::commands::split_cli_words(command).is_some_and(|words| {
+                            words.first().is_some_and(|program| program == "rushdino")
+                                && rushdino_common::commands::Catalog::compiled()
+                                    .command(&words.iter().skip(1).take_while(|word| !word.starts_with('-')).cloned().collect::<Vec<_>>().join("."))
+                                    .is_some_and(|contract| contract.domain_owned() && contract.effects != [rushdino_common::commands::Effect::Observation])
+                        });
+                    if managed_mutation {
+                        let policy = crate::danger::GuardPolicy::from_snapshot(permission_policy,
+                            context.as_ref().and_then(|ctx| ctx.permission_task.as_deref()));
+                        let chat = context.as_ref().and_then(crate::danger::Chat::of);
+                        let agent = context.as_ref().map_or("main", |ctx| ctx.actor_id.as_str());
+                        guard.authorize_launch(policy, agent, chat.as_ref(), command,
+                            Some(&request.workspace), Some(&request.workspace), None).await?;
+                    }
                     if let Some(result) = self.broker.execute_cli(&request).await? {
                         return Ok(result);
                     }

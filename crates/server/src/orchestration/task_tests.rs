@@ -3,10 +3,9 @@ use rushdino_common::AppConfig;
 
 async fn setup() -> (tempfile::TempDir, OrchestrationService, String) {
     let home = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::init_pool(&home.path().join("work.db"))
+    let pool = rushdino_common::test_db::file_pool(&home.path().join("work.db"))
         .await
         .unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
     let config = AppConfig {
         data_dir: home.path().to_path_buf(),
         ..Default::default()
@@ -378,4 +377,616 @@ async fn task_cancel_reports_once_to_its_authenticated_telegram_origin() {
             .await
             .unwrap();
     assert!(origin.is_none());
+}
+
+#[tokio::test]
+async fn agent_task_patch_merges_validates_and_replays_without_reapplying() {
+    let (_home, service, owner) = setup().await;
+    let caller = agent(Some("p-a"), 0);
+    let task = service
+        .create_task(&owner, Some(&caller), input("patch-draft", "p-a"))
+        .await
+        .unwrap();
+    let id = task["id"].as_str().unwrap();
+    let patch = || {
+        serde_json::from_value::<TaskPatch>(json!({
+            "commandId": "patch-title", "expectedVersion": 0, "title": " Renamed "
+        }))
+        .unwrap()
+    };
+    let changed = service
+        .patch_task(&owner, Some(&caller), id, patch())
+        .await
+        .unwrap();
+    assert_eq!(changed["title"], "Renamed");
+    assert_eq!(changed["request"], "Ship the release.");
+    assert_eq!(changed["criteria"], json!(["Released"]));
+    assert_eq!(changed["projectId"], "p-a");
+    assert_eq!(changed["version"], 1);
+    assert_eq!(changed["replayed"], false);
+    let replay = service
+        .patch_task(&owner, Some(&caller), id, patch())
+        .await
+        .unwrap();
+    assert_eq!(replay["version"], 1);
+    assert_eq!(replay["replayed"], true);
+    for (command, expected, fields, code) in [
+        ("empty", 1, json!({}), "empty"),
+        (
+            "stale",
+            0,
+            json!({"request": "Another request"}),
+            "version_conflict",
+        ),
+        (
+            "invalid-final",
+            1,
+            json!({"workflowSelection": "pinned"}),
+            "workflowSelection",
+        ),
+        (
+            "patch-title",
+            0,
+            json!({"title": "Different"}),
+            "command_content_conflict",
+        ),
+    ] {
+        let mut value = json!({"commandId": command, "expectedVersion": expected});
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let error = service
+            .patch_task(
+                &owner,
+                Some(&caller),
+                id,
+                serde_json::from_value(value).unwrap(),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(code), "{command}: {error}");
+    }
+    let cancel: TaskCommand = serde_json::from_value(
+        json!({"commandId":"cancel-patched", "expectedVersion":1, "action":"cancel"}),
+    )
+    .unwrap();
+    service
+        .command_task(&owner, Some(&caller), id, &cancel)
+        .await
+        .unwrap();
+    let patch = serde_json::from_value(
+        json!({"commandId":"after-cancel", "expectedVersion":2, "title":"No"}),
+    )
+    .unwrap();
+    assert!(
+        matches!(service.patch_task(&owner, Some(&caller), id, patch).await, Err(AppError::Conflict(code)) if code == "task_not_draft")
+    );
+}
+
+#[tokio::test]
+async fn every_agent_task_write_enforces_compact_definition_limits_not_operator_reads() {
+    let (_home, service, owner) = setup().await;
+    let caller = agent(Some("p-a"), 0);
+    for (name, field, invalid) in [
+        ("title", "title", json!("t".repeat(81))),
+        ("request", "request", json!("r".repeat(501))),
+        (
+            "criteria-count",
+            "criteria",
+            json!(["one", "two", "three", "four", "five", "six"]),
+        ),
+        ("criteria-length", "criteria", json!(["c".repeat(161)])),
+        ("criteria-line", "criteria", json!(["one\ntwo"])),
+    ] {
+        let mut value = json!({"commandId":name, "expectedVersion":0, "title":"Okay", "request":"Okay", "criteria":["Okay"], "projectId":"p-a"});
+        value[field] = invalid;
+        assert!(
+            service
+                .create_task(
+                    &owner,
+                    Some(&caller),
+                    serde_json::from_value(value.clone()).unwrap()
+                )
+                .await
+                .is_err(),
+            "{name}"
+        );
+        let legacy = service
+            .create_task(&owner, None, serde_json::from_value(value.clone()).unwrap())
+            .await
+            .unwrap();
+        let id = legacy["id"].as_str().unwrap();
+        assert!(service.get_task(&owner, Some(&caller), id).await.is_ok());
+        value["commandId"] = json!(format!("update-{name}"));
+        assert!(
+            service
+                .update_task(
+                    &owner,
+                    Some(&caller),
+                    id,
+                    serde_json::from_value(value).unwrap()
+                )
+                .await
+                .is_err(),
+            "{name}"
+        );
+        let unchanged_field = if field == "title" { "request" } else { "title" };
+        let mut patch = json!({"commandId":format!("patch-{name}"), "expectedVersion":0});
+        patch[unchanged_field] = json!("Still legacy");
+        let patch = serde_json::from_value(patch).unwrap();
+        assert!(
+            service
+                .patch_task(&owner, Some(&caller), id, patch)
+                .await
+                .is_err(),
+            "final definition: {name}"
+        );
+    }
+    let mut boundary = input("boundaries", "p-a");
+    boundary.title = format!(" {} ", "t".repeat(80));
+    boundary.request = "界".repeat(500);
+    boundary.criteria = vec!["界".repeat(160); 5];
+    assert!(service
+        .create_task(&owner, Some(&caller), boundary)
+        .await
+        .is_ok());
+}
+
+#[tokio::test]
+async fn task_delete_receipt_replays_hidden_outcome_and_rechecks_authorization() {
+    let (home, service, owner) = setup().await;
+    let caller = agent(Some("p-a"), 0);
+    let task = service
+        .create_task(&owner, Some(&caller), input("receipt-delete", "p-a"))
+        .await
+        .unwrap();
+    let id = task["id"].as_str().unwrap();
+    let request = || TaskDeleteCommand {
+        command_id: "delete-once".into(),
+        expected_version: 0,
+    };
+    let deleted = service
+        .delete_task_command(&owner, Some(&caller), id, &request())
+        .await
+        .unwrap();
+    assert_eq!(
+        deleted,
+        json!({"id":id, "deleted":true, "version":1, "replayed":false})
+    );
+    assert!(service.get_task(&owner, Some(&caller), id).await.is_err());
+    let replayed = service
+        .delete_task_command(&owner, Some(&caller), id, &request())
+        .await
+        .unwrap();
+    assert_eq!(
+        replayed,
+        json!({"id":id, "deleted":true, "version":1, "replayed":true})
+    );
+    let reopened_pool = rushdino_common::db::init_pool(&home.path().join("work.db"))
+        .await
+        .unwrap();
+    let reopened = OrchestrationService::new(
+        &AppConfig {
+            data_dir: home.path().to_path_buf(),
+            ..Default::default()
+        },
+        &reopened_pool,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        reopened
+            .delete_task_command(&owner, Some(&caller), id, &request())
+            .await
+            .unwrap(),
+        replayed
+    );
+    for denied in [agent(Some("p-b"), 0), agent(Some("p-a"), 1)] {
+        assert!(service
+            .delete_task_command(&owner, Some(&denied), id, &request())
+            .await
+            .is_err());
+    }
+    let changed = TaskDeleteCommand {
+        expected_version: 1,
+        ..request()
+    };
+    assert!(
+        matches!(service.delete_task_command(&owner, Some(&caller), id, &changed).await, Err(AppError::Conflict(code)) if code == "command_content_conflict")
+    );
+    let other = service
+        .create_task(&owner, Some(&caller), input("another-delete", "p-a"))
+        .await
+        .unwrap();
+    assert!(
+        matches!(service.delete_task_command(&owner, Some(&caller), other["id"].as_str().unwrap(), &request()).await, Err(AppError::Conflict(code)) if code == "command_content_conflict")
+    );
+    assert_eq!(
+        service
+            .get_task(&owner, Some(&caller), other["id"].as_str().unwrap())
+            .await
+            .unwrap()["version"],
+        0
+    );
+}
+
+#[tokio::test]
+async fn task_command_identity_binds_target_within_owner_and_operation() {
+    let (_home, service, owner) = setup().await;
+    let first = service
+        .create_task(&owner, None, input("identity-a", "p-a"))
+        .await
+        .unwrap();
+    let second = service
+        .create_task(&owner, None, input("identity-b", "p-a"))
+        .await
+        .unwrap();
+    let first_id = first["id"].as_str().unwrap();
+    let second_id = second["id"].as_str().unwrap();
+    let cancel = TaskCommand {
+        command_id: "stable".into(),
+        expected_version: 0,
+        action: "cancel".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        service
+            .command_task(&owner, None, first_id, &cancel)
+            .await
+            .unwrap()["replayed"],
+        false
+    );
+    assert_eq!(
+        service
+            .command_task(&owner, None, first_id, &cancel)
+            .await
+            .unwrap()["replayed"],
+        true
+    );
+    assert!(
+        matches!(service.command_task(&owner, None, second_id, &cancel).await, Err(AppError::Conflict(code)) if code == "command_content_conflict")
+    );
+    let patch = serde_json::from_value(
+        json!({"commandId":"stable", "expectedVersion":0, "title":"Other operation"}),
+    )
+    .unwrap();
+    service
+        .patch_task(&owner, None, second_id, patch)
+        .await
+        .unwrap();
+    let patch = serde_json::from_value(
+        json!({"commandId":"stable", "expectedVersion":1, "title":"Wrong target"}),
+    )
+    .unwrap();
+    assert!(
+        matches!(service.patch_task(&owner, None, first_id, patch).await, Err(AppError::Conflict(code)) if code == "command_content_conflict")
+    );
+}
+
+#[tokio::test]
+async fn catalog_task_commands_own_caller_scoped_replay_and_compact_projections() {
+    let (_home, service, owner) = setup().await;
+    let caller = Caller {
+        session: Some("session-a".into()),
+        ..agent(Some("p-a"), 0)
+    };
+    let arguments = json!({"projectId":"p-a", "title":"Release", "request":"Ship the release", "criteria":["Released"], "expectedVersion":0});
+    let created = service
+        .invoke_task_command(
+            &owner,
+            Some(&caller),
+            "task.create",
+            "request-1",
+            arguments.clone(),
+        )
+        .await
+        .unwrap();
+    let id = created["id"].as_str().unwrap();
+    assert_eq!(created["state"], "draft");
+    assert_eq!(created["replayed"], false);
+    assert!(created.get("request").is_none());
+    assert_eq!(
+        service
+            .invoke_task_command(
+                &owner,
+                Some(&caller),
+                "task.create",
+                "request-1",
+                arguments.clone()
+            )
+            .await
+            .unwrap()["replayed"],
+        true
+    );
+    let other_caller = Caller {
+        session: Some("session-b".into()),
+        ..caller.clone()
+    };
+    let independent = service
+        .invoke_task_command(
+            &owner,
+            Some(&other_caller),
+            "task.create",
+            "request-1",
+            arguments,
+        )
+        .await
+        .unwrap();
+    assert_ne!(independent["id"], created["id"]);
+    assert_eq!(independent["replayed"], false);
+    let detail = service
+        .invoke_task_command(&owner, Some(&caller), "task.get", "get", json!({"id":id}))
+        .await
+        .unwrap();
+    assert_eq!(detail["request"], "Ship the release");
+    assert_eq!(detail["criteria"], json!(["Released"]));
+    assert!(detail.get("phases").is_none());
+    assert!(detail.get("originConversationId").is_none());
+    let updated = service
+        .invoke_task_command(
+            &owner,
+            Some(&caller),
+            "task.update",
+            "request-1",
+            json!({"id":id, "expectedVersion":0, "title":"Ready"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated["title"], "Ready");
+    assert_eq!(updated["version"], 1);
+    let wrong_target = service
+        .invoke_task_command(
+            &owner,
+            Some(&caller),
+            "task.update",
+            "request-1",
+            json!({"id":independent["id"], "expectedVersion":0, "title":"Ready"}),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(wrong_target, AppError::Conflict(code) if code == "command_content_conflict"));
+    let listed = service
+        .invoke_task_command(&owner, Some(&caller), "task.list", "list", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(listed["items"].as_array().unwrap().len(), 2);
+    assert!(listed["items"][0].get("criteria").is_none());
+    let deletion = json!({"id":id,"expectedVersion":1});
+    let deleted = service
+        .invoke_task_command(
+            &owner,
+            Some(&caller),
+            "task.delete",
+            "request-1",
+            deletion.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        deleted,
+        json!({"id":id,"deleted":true,"version":2,"replayed":false})
+    );
+    assert_eq!(
+        service
+            .invoke_task_command(&owner, Some(&caller), "task.delete", "request-1", deletion)
+            .await
+            .unwrap()["replayed"],
+        true
+    );
+}
+
+#[tokio::test]
+async fn concurrent_task_patches_admit_one_version_without_lost_fields() {
+    let (_home, service, owner) = setup().await;
+    let caller = agent(Some("p-a"), 0);
+    let task = service
+        .create_task(&owner, Some(&caller), input("patch-race", "p-a"))
+        .await
+        .unwrap();
+    let id = task["id"].as_str().unwrap();
+    let title = json!({"id":id, "expectedVersion":0, "title":"Title winner"});
+    let request = json!({"id":id, "expectedVersion":0, "request":"Request winner"});
+    let (first, second) = tokio::join!(
+        service.invoke_task_command(
+            &owner,
+            Some(&caller),
+            "task.update",
+            "title-race",
+            title.clone()
+        ),
+        service.invoke_task_command(
+            &owner,
+            Some(&caller),
+            "task.update",
+            "request-race",
+            request.clone()
+        ),
+    );
+    let (winner, loser, request_id, arguments, expected_title, expected_request) =
+        match (first, second) {
+            (Ok(winner), Err(loser)) => (
+                winner,
+                loser,
+                "title-race",
+                title,
+                "Title winner",
+                "Ship the release.",
+            ),
+            (Err(loser), Ok(winner)) => (
+                winner,
+                loser,
+                "request-race",
+                request,
+                "Ship it",
+                "Request winner",
+            ),
+            other => panic!("exactly one patch must win: {other:?}"),
+        };
+    assert_eq!(winner["version"], 1);
+    assert!(matches!(loser, AppError::Conflict(code) if code == "version_conflict"));
+    let current = service.get_task(&owner, Some(&caller), id).await.unwrap();
+    assert_eq!(current["title"], expected_title);
+    assert_eq!(current["request"], expected_request);
+    assert_eq!(current["criteria"], json!(["Released"]));
+    assert_eq!(
+        service
+            .invoke_task_command(&owner, Some(&caller), "task.update", request_id, arguments)
+            .await
+            .unwrap()["replayed"],
+        true
+    );
+}
+
+#[tokio::test]
+async fn task_patch_distinguishes_explicit_workflow_clear_from_omission() {
+    let (_home, service, owner) = setup().await;
+    let task = service
+        .create_task(&owner, None, input("patch-null", "p-a"))
+        .await
+        .unwrap();
+    let id = task["id"].as_str().unwrap();
+    let arguments =
+        json!({"id":id,"expectedVersion":0,"title":"Clear workflow","preferredProcessId":null});
+    let updated = service
+        .invoke_task_command(&owner, None, "task.update", "clear", arguments.clone())
+        .await
+        .unwrap();
+    assert_eq!(updated["version"], 1);
+    assert_eq!(
+        service
+            .invoke_task_command(&owner, None, "task.update", "clear", arguments)
+            .await
+            .unwrap()["replayed"],
+        true
+    );
+    let omitted = json!({"id":id,"expectedVersion":0,"title":"Clear workflow"});
+    assert!(
+        matches!(service.invoke_task_command(&owner, None, "task.update", "clear", omitted).await, Err(AppError::Conflict(code)) if code == "command_content_conflict")
+    );
+    assert!(service
+        .invoke_task_command(
+            &owner,
+            None,
+            "task.update",
+            "null-title",
+            json!({"id":id,"expectedVersion":1,"title":null})
+        )
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn catalog_task_lifecycle_replays_and_preserves_agent_admission() {
+    let (_home, service, owner) = setup().await;
+    let caller = agent(Some("p-a"), 0);
+    let task = service
+        .create_task(&owner, Some(&caller), input("lifecycle", "p-a"))
+        .await
+        .unwrap();
+    let id = task["id"].as_str().unwrap();
+    for denied in [
+        agent(Some("p-b"), 0),
+        agent(Some("p-a"), 1),
+        Caller {
+            permission_policy: rushdino_agent::caller::PermissionPolicy::FullAccess,
+            ..caller.clone()
+        },
+    ] {
+        assert!(service
+            .invoke_task_command(
+                &owner,
+                Some(&denied),
+                "task.start",
+                "start",
+                json!({"id":id,"expectedVersion":0})
+            )
+            .await
+            .is_err());
+    }
+    let started = service
+        .invoke_task_command(
+            &owner,
+            Some(&caller),
+            "task.start",
+            "start",
+            json!({"id":id,"expectedVersion":0}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        started,
+        json!({"id":id,"title":"Ship it","state":"planning","version":1,"replayed":false})
+    );
+    assert_eq!(
+        service
+            .invoke_task_command(
+                &owner,
+                Some(&caller),
+                "task.start",
+                "start",
+                json!({"id":id,"expectedVersion":0})
+            )
+            .await
+            .unwrap()["replayed"],
+        true
+    );
+    sqlx::query("UPDATE tasks SET state='needs_attention' WHERE owner_id=? AND task_id=?")
+        .bind(&owner)
+        .bind(id)
+        .execute(service.store.pool())
+        .await
+        .unwrap();
+    let resumed = service
+        .invoke_task_command(
+            &owner,
+            Some(&caller),
+            "task.resume",
+            "resume",
+            json!({"id":id,"expectedVersion":1}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resumed["state"], "planning");
+    assert_eq!(resumed["version"], 2);
+    assert_eq!(resumed["replayed"], false);
+    assert_eq!(
+        service
+            .invoke_task_command(
+                &owner,
+                Some(&caller),
+                "task.resume",
+                "resume",
+                json!({"id":id,"expectedVersion":1})
+            )
+            .await
+            .unwrap()["replayed"],
+        true
+    );
+    let cancelled = service
+        .invoke_task_command(
+            &owner,
+            Some(&caller),
+            "task.cancel",
+            "cancel",
+            json!({"id":id,"expectedVersion":2}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cancelled["state"], "cancelled");
+    assert_eq!(cancelled["version"], 3);
+    assert_eq!(cancelled["replayed"], false);
+    assert_eq!(
+        service
+            .invoke_task_command(
+                &owner,
+                Some(&caller),
+                "task.cancel",
+                "cancel",
+                json!({"id":id,"expectedVersion":2})
+            )
+            .await
+            .unwrap()["replayed"],
+        true
+    );
 }

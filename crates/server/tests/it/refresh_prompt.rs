@@ -2,7 +2,7 @@
 //! rebinds the Epoch without clearing stored messages, under the conversation lane lock.
 //!
 //! Writes artifacts to `$CARGO_TARGET_TMPDIR/refresh_prompt.json` and
-//! `refresh_prompt_guards.json`.
+//! `refresh_prompt_disk_revert.json`.
 use crate::support;
 use crate::support::{
     server::{open_db, write_artifact},
@@ -82,59 +82,6 @@ async fn upsert_skill(api: &Signed, description: &str) {
 }
 
 #[tokio::test]
-async fn refresh_prompt_rebinds_without_clearing_messages() {
-    let home = tempfile::tempdir().expect("temp home");
-    let (api, _) = start(home.path()).await;
-
-    upsert_skill(&api, SHORT).await;
-    api.turn("desktop", "First turn.").await;
-    let epoch_one = api.get("/api/conversations/desktop?pending=true").await["epochId"]
-        .as_str()
-        .expect("first epoch")
-        .to_owned();
-    let messages_before = api.get("/api/conversations/desktop").await["messages"]
-        .as_array()
-        .expect("messages")
-        .len();
-
-    upsert_skill(&api, LONG).await;
-    let pending = api.get("/api/conversations/desktop?pending=true").await;
-    assert_eq!(pending["epochId"], epoch_one.as_str(), "{pending}");
-    assert_eq!(pending["pendingChanges"], true, "{pending}");
-
-    let refreshed = api
-        .post("/api/conversations/desktop/refresh-prompt", json!({}))
-        .await;
-    assert_eq!(refreshed["status"], "refreshed", "{refreshed}");
-    let epoch_two = refreshed["epochId"]
-        .as_str()
-        .expect("epoch after refresh")
-        .to_owned();
-    assert_ne!(epoch_one, epoch_two);
-
-    let after = api.get("/api/conversations/desktop?pending=true").await;
-    assert_eq!(after["pendingChanges"], false, "{after}");
-    assert_eq!(after["epochId"], epoch_two.as_str(), "{after}");
-    let messages_after = after["messages"].as_array().expect("messages").len();
-    assert_eq!(messages_before, messages_after, "refresh cleared messages");
-
-    let unchanged = api
-        .post("/api/conversations/desktop/refresh-prompt", json!({}))
-        .await;
-    assert_eq!(unchanged["status"], "unchanged", "{unchanged}");
-
-    write_artifact(
-        "refresh_prompt.json",
-        &json!({
-            "epochBefore": epoch_one,
-            "epochAfter": epoch_two,
-            "messagesKept": messages_before,
-            "pendingCleared": after["pendingChanges"] == false,
-        }),
-    );
-}
-
-#[tokio::test]
 async fn pending_poll_reflects_disk_prompt_edits_without_cache_invalidation() {
     let home = tempfile::tempdir().expect("temp home");
     let (api, _) = start(home.path()).await;
@@ -181,18 +128,20 @@ async fn pending_poll_reflects_disk_prompt_edits_without_cache_invalidation() {
 }
 
 #[tokio::test]
-async fn refresh_prompt_guards_and_side_effects() {
+async fn refresh_prompt_checks_admission_then_rebinds_without_clearing_messages() {
     let home = tempfile::tempdir().expect("temp home");
     let (api, base) = start(home.path()).await;
     let pool = open_db(home.path()).await;
 
     upsert_skill(&api, SHORT).await;
     api.turn("desktop", "Warm up.").await;
+    let before = api.get("/api/conversations/desktop?pending=true").await;
+    let epoch_one = before["epochId"].as_str().expect("first epoch");
+    let messages_before = before["messages"].as_array().expect("messages");
     upsert_skill(&api, LONG).await;
-    assert_eq!(
-        api.get("/api/conversations/desktop?pending=true").await["pendingChanges"],
-        true
-    );
+    let pending = api.get("/api/conversations/desktop?pending=true").await;
+    assert_eq!(pending["epochId"], epoch_one, "{pending}");
+    assert_eq!(pending["pendingChanges"], true, "{pending}");
 
     std::fs::write(
         home.path().join("IDENTITY.md"),
@@ -303,8 +252,12 @@ async fn refresh_prompt_guards_and_side_effects() {
         .await;
     assert_eq!(unknown_status, StatusCode::NOT_FOUND);
 
-    api.post("/api/conversations/desktop/refresh-prompt", json!({}))
+    let refreshed = api
+        .post("/api/conversations/desktop/refresh-prompt", json!({}))
         .await;
+    assert_eq!(refreshed["status"], "refreshed", "{refreshed}");
+    let epoch_two = refreshed["epochId"].as_str().expect("epoch after refresh");
+    assert_ne!(epoch_one, epoch_two);
     assert!(
         !home.path().join("BOOTSTRAP.md").exists(),
         "refresh did not retire BOOTSTRAP.md"
@@ -312,14 +265,29 @@ async fn refresh_prompt_guards_and_side_effects() {
 
     let first_pending = api.get("/api/conversations/desktop?pending=true").await;
     let second_pending = api.get("/api/conversations/desktop?pending=true").await;
+    assert_eq!(first_pending["pendingChanges"], false, "{first_pending}");
+    assert_eq!(first_pending["epochId"], epoch_two, "{first_pending}");
+    assert_eq!(
+        first_pending["messages"].as_array().expect("messages"),
+        messages_before,
+        "refresh changed the stored transcript"
+    );
     assert_eq!(
         first_pending["pendingChanges"], second_pending["pendingChanges"],
         "pending poll should stay stable while inputs are unchanged"
     );
 
+    let unchanged = api
+        .post("/api/conversations/desktop/refresh-prompt", json!({}))
+        .await;
+    assert_eq!(unchanged["status"], "unchanged", "{unchanged}");
+
     write_artifact(
-        "refresh_prompt_guards.json",
+        "refresh_prompt.json",
         &json!({
+            "epochBefore": epoch_one,
+            "epochAfter": epoch_two,
+            "messagesKept": messages_before.len(),
             "busyStatus": busy_status.as_u16(),
             "unauthStatus": unauth.status().as_u16(),
             "foreignOwnerStatus": foreign_status.as_u16(),

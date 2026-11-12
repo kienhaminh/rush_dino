@@ -26,7 +26,6 @@ pub mod specs;
 pub mod start;
 pub mod status;
 pub mod stop;
-pub mod tasks;
 pub mod trial_cli;
 pub mod uninstall;
 pub mod upgrade;

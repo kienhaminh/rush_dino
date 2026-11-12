@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 async fn failed_recovery_revokes_a_restored_capability_without_a_reattached_waiter() {
     let home = tempfile::tempdir().unwrap();
     let pool = Arc::new(
-        rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+        rushdino_common::test_db::file_pool(&home.path().join("data.db"))
             .await
             .unwrap(),
     );

@@ -2,8 +2,6 @@ name: Release
 
 on:
   push:
-    branches: [dev]
-    paths: [Cargo.toml, Cargo.lock, .github/workflows/release.yml, "crates/server/tests/**"]
     tags:
       - "v*"
 
@@ -22,8 +20,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - name: Check workspace
-        run: cargo check --workspace
       - name: Lint workspace
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test workspace before publication

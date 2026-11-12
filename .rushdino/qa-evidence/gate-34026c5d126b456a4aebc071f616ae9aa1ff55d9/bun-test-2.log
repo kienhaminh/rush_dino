@@ -1,0 +1,515 @@
+$ bun test server.test.mjs src
+bun test v1.4.2 (744846f84)
+
+server.test.mjs:
+(pass) serves static assets over HTTP with browser protections and keeps runtime credentials private [16.66ms]
+(pass) workspace deep links serve the app while missing assets stay 404 [7.12ms]
+(pass) loads only public OpenUI assets from an opaque iframe without granting backend access [6.06ms]
+(pass) serves Studio frames through the signed file route with the revision policy [7.53ms]
+(pass) forwards exact body bytes and query while signing the backend pathname, then preserves status and response stream [253.17ms]
+(pass) loads only the top-level api_secret from the explicitly selected runtime home [5.37ms]
+(pass) accepts a configured loopback Vite origin only for its same-origin proxied requests [5.80ms]
+(pass) cancels the upstream response when the browser disconnects [4.86ms]
+(pass) rejects foreign hosts and origins, missing mutation Origin, cross-site fetches, and encoded paths [5.62ms]
+(pass) bridges OpenRouter sign-in through the signed backend and consumes one strict callback [8.04ms]
+(pass) keeps callback admission narrow and consumes malformed known states safely [10.21ms]
+(pass) rejects untrusted OpenRouter authorization URLs and cancels the backend session [5.32ms]
+(pass) cancels an in-flight OpenRouter completion and reports its safe terminal status [6.55ms]
+(pass) sanitizes backend completion failures and never returns callback codes or credentials [5.58ms]
+(pass) refuses API requests without a session, with a forged one or with a caller token, and starts one from a launch link once [6.92ms]
+(pass) refuses to start without an API secret to sign with [0.62ms]
+(pass) refuses a non-loopback backend before binding the gateway [0.10ms]
+(pass) rejects request bodies over 2 MiB before proxying [4.42ms]
+(pass) fails the waiting OpenRouter sign-in when the user denies access [5.04ms]
+(pass) leaves concurrent OpenRouter sign-ins waiting when a denial cannot name one [5.21ms]
+(pass) caps OpenRouter sign-in sessions and frees them when they expire [15.06ms]
+(pass) browser sessions survive restart but reject tampering, expiry and secret rotation [7.68ms]
+(pass) proxies only authenticated dictation upgrades with signed credentials and both upgrade heads [3.71ms]
+(pass) rejects untrusted dictation upgrades before reaching the backend [6.05ms]
+
+src/app/useSidebarPeek.test.tsx:
+(pass) a closed sidebar slides only for the toggle, never after a peek [11.59ms]
+(pass) following a link ends the peek at once [1.01ms]
+(pass) pinning the sidebar forgets the peek, so the next close slides [0.68ms]
+(pass) Escape closes the peek [0.49ms]
+
+src/app/WorkspaceRail.test.tsx:
+(pass) every destination is an icon link named for screen readers [25.46ms]
+(pass) Projects sits right under Home [5.52ms]
+(pass) hovering Projects peeks at the sidebar while it is closed [8.16ms]
+(pass) the sidebar toggle pins the sidebar and reports its state [1.59ms]
+(pass) search opens quick navigation [3.24ms]
+
+src/app/ReloadOnRebuild.test.tsx:
+(pass) checks for a rebuild on in-app navigation and on a missing chunk [1.73ms]
+
+src/app/BoardListSwitch.test.tsx:
+(pass) a page that needs it gets Board and List in the title bar [6.53ms]
+
+src/app/SubscriptionQuotaRail.test.tsx:
+(pass) only connected subscriptions appear and connection changes update the rail [55.54ms]
+
+src/app/PendingSkillReviewNotice.test.tsx:
+(pass) groups new reviews after the initial list and ignores unchanged polls [5.81ms]
+
+src/app/HeaderIconButton.test.tsx:
+(pass) every header control is the same named icon button [1.84ms]
+(pass) a toggle reports whether its panel is open [0.75ms]
+
+src/app/HeaderViewSwitch.test.tsx:
+(pass) the switch is a named toggle group marking the current view [3.25ms]
+
+src/components/PageActions.test.tsx:
+(pass) a page's actions render in the title bar slot [0.47ms]
+(pass) without a title bar the actions stay in the page [0.24ms]
+(pass) a page's own controls join the workspace controls [0.29ms]
+
+src/lib/http.test.ts:
+(pass) request errors > turns a stored error code into words a person can act on [0.27ms]
+(pass) request errors > keeps other messages and falls back to the status [0.07ms]
+(pass) request bodies > sends text as a raw UTF-8 body [0.06ms]
+
+src/lib/buildFreshness.test.ts:
+(pass) build freshness > reads the module entry of a built page [0.06ms]
+(pass) build freshness > reloads only when the served build differs from the running one [0.10ms]
+(pass) build freshness > stays put when the page cannot be read or the build is unknown [0.06ms]
+
+src/lib/workspaceUrl.test.ts:
+(pass) normalizes workspace entry /chat#/chat to /chat [0.05ms]
+(pass) normalizes workspace entry /projects/abc to /projects/abc
+(pass) normalizes workspace entry /settings?section=providers to /settings?section=providers
+(pass) normalizes workspace entry /chat#/settings?section=providers to /settings?section=providers
+(pass) normalizes workspace entry /#/chat to /chat
+(pass) normalizes workspace entry /#/projects/abc?tab=library#file to /projects/abc?tab=library#file
+(pass) normalizes workspace entry /chat#workspace-content to /chat#workspace-content
+(pass) normalizes workspace entry /#//other.example/path to /#//other.example/path
+(pass) normalizes workspace entry / to /
+
+src/features/metrics/format.test.ts:
+(pass) pricedCost > says the price is unavailable when no request was priced [1.24ms]
+(pass) pricedCost > keeps the partial total and counts unpriced requests [0.39ms]
+(pass) pricedCost > shows the total alone when every request is priced [0.12ms]
+
+src/features/metrics/MetricsOverview.test.tsx:
+(pass) omits empty charts, KPI sparklines, and status groups when there are no measurements [4.31ms]
+(pass) keeps independently measured latency and status data when token data is empty [6.64ms]
+(pass) keeps aggregate usage and run totals visible when time buckets are unavailable [0.54ms]
+(pass) shows no cache hit rate when the range has no measured cache calls [0.86ms]
+(pass) labels new conversations and omits an error rate without tool calls [0.80ms]
+
+src/features/settings/subscriptionSignIn.test.ts:
+(pass) signInUrl > accepts each provider's own authorize page [0.04ms]
+(pass) signInUrl > refuses another provider's host, a non-HTTPS URL or another path [0.03ms]
+(pass) canSignIn > only OAuth profiles of providers with a sign-in flow [0.02ms]
+(pass) isLegacyProfile > marks the rows the server derives from top-level keys [0.02ms]
+
+src/features/settings/quotaReset.test.ts:
+(pass) reset countdown uses at most two units [0.08ms]
+
+src/features/settings/ProviderSignIn.test.tsx:
+(pass) one click opens a tab before OAuth resolves, then navigates to the validated provider [51.90ms]
+(pass) sign-in recovers from blocked without leaving an unused tab [30.38ms]
+(pass) sign-in recovers from server without leaving an unused tab [28.92ms]
+(pass) sign-in recovers from invalid-url without leaving an unused tab [28.95ms]
+
+src/features/settings/AutoCompactionSettings.test.tsx:
+(pass) global maintenance loads saved values, validates edits and saves only its settings with retry [75.56ms]
+
+src/features/settings/FreeModels.test.tsx:
+(pass) tags a model from the last week with how long ago it turned up [2.93ms]
+
+src/features/settings/TypeSafeCredential.test.tsx:
+(pass) a saved TypeSafe key is unverified until an explicit remote test passes [43.07ms]
+
+src/features/settings/ProviderRow.test.tsx:
+(pass) successful usage establishes connection while model test results remain separate [28.31ms]
+
+src/features/settings/subscriptionQuota.test.ts:
+(pass) quota reflects the tightest limit, including full and exhausted subscriptions [0.07ms]
+(pass) missing, invalid and unavailable measurements do not invent quota [0.02ms]
+(pass) weekly Codex usage has a shared display label without hiding other limits [0.02ms]
+
+src/features/settings/SecuritySettings.test.tsx:
+(pass) selection saves immediately and restores the saved policy on failure [69.51ms]
+(pass) the saved value follows a settings refresh [2.94ms]
+(pass) a pending save blocks another selection until it settles [25.25ms]
+
+src/features/tasks/preparation-model.test.ts:
+(pass) approvedText > names the planner when no Workflow is pinned [0.05ms]
+(pass) phaseOneText > lists a pinned Workflow's steps without internal nodes [0.08ms]
+
+src/features/tasks/TaskDetailPage.test.tsx:
+(pass) the header carries project, phase, request and Done when [10.22ms]
+(pass) a fixed phase links to its Workflow; a Task-local one does not [4.07ms]
+An update to TaskPrototypes inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to TaskBatchSteps inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to TaskBatchSteps inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+(pass) steps sit on the rail with their status, time and failure [5.77ms]
+
+src/features/inbox/AgentInboxPage.test.tsx:
+(pass) the List shows Tasks beside the first Task's details [12.83ms]
+(pass) choosing a row shows that Task [12.53ms]
+
+src/features/chat/ThinkingTrace.test.tsx:
+(pass) turns each tool into a step, and leaves the reply's panels to the answer [11.68ms]
+(pass) shows each teammate Dino asks, what it is doing and how it ended [4.13ms]
+(pass) shows a teammate from its delegation span, which the server records beside the delegate call [2.15ms]
+(pass) distinguishes schedule actions, unknown input, and failed calls [4.60ms]
+(pass) hides completed answer-only traces but keeps activity, actions, and failures [3.38ms]
+(pass) formats running and finished elapsed time in seconds, minutes and hours [4.39ms]
+
+src/features/chat/useDictation.test.ts:
+(pass) streams replacement transcripts and flushes before finishing [605.42ms]
+(pass) cancelling pending permission stops the late stream [0.56ms]
+(pass) invalid server events end the session without injecting a transcript [0.42ms]
+(pass) shows the service error and releases the microphone for retry [0.33ms]
+(pass) reports a silent recording without changing the draft and allows retry [603.70ms]
+(pass) the session deadline flushes and receives the final transcript before closing [652.25ms]
+
+src/features/chat/ChatPage.test.tsx:
+(pass) failed run before ledger persistence leaves the message retryable [62.30ms]
+(pass) aborted run before ledger persistence leaves the message retryable [38.82ms]
+(pass) connection recovery keeps the draft and retries failed chat dependencies [33.11ms]
+
+src/features/chat/dinoStatus.test.mjs:
+(pass) dinoStatus > idle without an active run [0.02ms]
+(pass) dinoStatus > thinking while running without a tool [0.01ms]
+(pass) dinoStatus > says what the tool is doing [0.06ms]
+(pass) dinoStatus > names the server of a connector tool [0.01ms]
+(pass) dinoStatus > falls back to the tool name in words [0.01ms]
+(pass) dinoStatus > waits on the user [0.01ms]
+(pass) dinoStatus > stopping wins over the run state
+
+src/features/chat/ContextWindow.test.tsx:
+(pass) last primary call shows unscaled estimates despite aggregate turn usage and later side calls [2.64ms]
+(pass) provider-reported latest input is matched per call, with estimated allocations [2.77ms]
+(pass) missing latest-call breakdown does not borrow an older call's tools or treat turn totals as context [0.85ms]
+(pass) prompt cache rate: turn totals rather than last-call context [1.61ms]
+(pass) prompt cache rate: reported cache miss [7.39ms]
+(pass) prompt cache rate: fully cached input [1.70ms]
+(pass) prompt cache rate: unreported caching [1.27ms]
+(pass) prompt cache rate: no input tokens [1.24ms]
+(pass) prompt cache rate: inconsistent usage [1.21ms]
+(pass) collapsed context shows latest-call occupancy rather than aggregate input [1.72ms]
+(pass) collapsed context does not invent a percentage without a window limit [0.28ms]
+(pass) uses the request's actual model for breakdown when historical usage recorded the default model [1.33ms]
+(pass) context details uses the selected call snapshot and labels historical excerpts [37.74ms]
+(pass) manual compaction stays disabled during an active run [0.98ms]
+(pass) manual compaction shows pending and completion without replacing recorded usage [49.97ms]
+(pass) manual compaction reports failures and can be retried [46.80ms]
+(pass) compact threshold with 0 tokens used [1.21ms]
+(pass) compact threshold with 750 tokens used [0.72ms]
+(pass) compact threshold with 751 tokens used [0.69ms]
+(pass) compacted sessions do not present the previous turn's occupancy as current [0.41ms]
+
+src/features/chat/turnLayout.test.ts:
+(pass) a turn's steps head its first reply even when that reply has no trace link [0.12ms]
+(pass) each turn gets its own header and the run in flight gets none [0.04ms]
+(pass) tool-call prose is hidden while the trace remains attached to the answer [0.04ms]
+(pass) a turn that ends on its tool call keeps that line as the answer [0.02ms]
+(pass) the run in flight hides tool-call prose without adding live notes [0.02ms]
+(pass) live steps precede the first persisted answer while the run is still active [0.02ms]
+(pass) live placement also covers the persistence gap before answer trace links arrive [0.01ms]
+
+src/features/chat/QuestionForm.test.tsx:
+(pass) approval displays the complete action and handles decisions and retry [2.86ms]
+(pass) a request without approval metadata remains an ordinary question [1.53ms]
+(pass) an approval with unavailable action details can only be denied [0.99ms]
+(pass) only approval allow sends the full displayed command [6.47ms]
+(pass) answer includes the displayed command in the submitted request body [0.20ms]
+
+src/features/chat/outgoingMessage.test.ts:
+(pass) keeps the outgoing message through admission and stale conversation refreshes [0.06ms]
+(pass) reconciles before the submit response and handles messages without trace metadata [0.02ms]
+
+src/features/chat/contextContent.test.ts:
+(pass) separates tool definitions without dropping multiline descriptions [0.08ms]
+(pass) keeps truncated or unrecognized tool text visible [0.07ms]
+(pass) separates roles while retaining tool calls [0.04ms]
+(pass) preserves role names inside fenced examples [0.02ms]
+(pass) formats embedded JSON without changing fenced code [0.06ms]
+
+src/features/chat/ThinkingTrace.restart.test.tsx:
+(pass) a shell in flight at restart is unknown and not Continuing [1.37ms]
+(pass) a resumed teammate with no shell interruption can say Continuing [0.81ms]
+
+src/features/chat/MarkdownContent.test.tsx:
+(pass) renders headings, emphasis and nested lists as GFM [4.36ms]
+(pass) keeps a numbered list's numbers, with each item's explanation inside it [3.89ms]
+(pass) reads a table right after a paragraph, with alignment [3.71ms]
+(pass) reads a table right under a list item [2.02ms]
+(pass) ends a table at its last row when text follows without a blank line [1.27ms]
+(pass) splits a title the model ran into a pipe-led table's header [1.17ms]
+(pass) opens workspace links in the app and keeps unsafe links as text [2.56ms]
+(pass) renders a fenced block with its language and copy button, and no images [2.03ms]
+
+src/features/chat/ChatComposer.automatic-model.test.tsx:
+(pass) chat sends without a saved model and leaves model routing to the server [21.80ms]
+
+src/features/chat/TurnView.test.tsx:
+(pass) a run in flight shows its live steps once the trace has a root [1.18ms]
+(pass) a run whose trace is not written yet shows the typing dots [0.32ms]
+(pass) a finished answer sits open under a folded 'Worked for' header [1.81ms]
+(pass) what Dino said before a tool call reads among the steps, before that call [1.47ms]
+(pass) a run error keeps only the provider's message [0.05ms]
+(pass) a message being sent shows at once, marked Sending [0.55ms]
+(pass) a message that was not sent offers Retry [0.95ms]
+
+src/features/chat/ChatComposer.dictation.test.tsx:
+(pass) checks capability on demand and shows unavailable reason [3.98ms]
+(pass) replaces selection with final dictation and protects against premature send [8.17ms]
+(pass) shows dictation errors without losing the draft [4.98ms]
+
+src/features/studios/actionHost.test.ts:
+(pass) the page polls as its own host and delivers calls [2.51ms]
+(pass) unmounting or switching the session closes this page's hold [3.49ms]
+(pass) a hidden page closes with keepalive and resumes as a new host [5.86ms]
+
+src/features/studios/bridge.test.ts:
+(pass) studio bridge requests > accepts each v1 method with exact params [0.33ms]
+(pass) studio bridge requests > refuses forged or malformed messages [0.10ms]
+(pass) studio bridge requests > ids only move forward [0.03ms]
+(pass) studio bridge requests > oversized requests get a refusal instead of silence [4.88ms]
+(pass) studio bridge requests > content that cannot be encoded is refused with a reply [0.14ms]
+(pass) studio bridge requests > a 1 MiB file write fits however JSON escapes it [0.92ms]
+(pass) studio bridge requests > methods need their permission [0.06ms]
+(pass) studio bridge requests > project file paths stay relative [0.07ms]
+(pass) studio bridge requests > storage keys are one safe segment [0.04ms]
+(pass) studio bridge requests > replies carry the request id and its document [0.03ms]
+(pass) bridge document lifecycle > calls wait for bridge.ready, then go to the document [0.11ms]
+(pass) bridge document lifecycle > a reloaded document restarts its ids and fails unanswered calls [0.05ms]
+(pass) bridge document lifecycle > late completions belong to their own generation [0.02ms]
+(pass) bridge document lifecycle > a session change drops queued calls and fails delivered ones [0.04ms]
+(pass) bridge document lifecycle > a hidden document holds new actions but can still save [0.05ms]
+(pass) bridge document lifecycle > the same document shown again opens in its generation [0.03ms]
+(pass) bridge document lifecycle > actions are stamped with the opening they are sent under [0.05ms]
+(pass) bridge document lifecycle > letting go of the session forgets every call [0.02ms]
+(pass) bridge host > bridge.closing fails held actions and gets no reply [2.49ms]
+(pass) bridge host > a reply finishing after a session switch is not posted [1.21ms]
+(pass) bridge host > switching session or revision fails delivered and queued calls [0.04ms]
+(pass) bridge host > a files.read pending across a Project switch never answers the new frame [0.13ms]
+(pass) bridge host > refusals and failures are replied to and reported [1.66ms]
+
+src/features/studios/sdk.test.ts:
+(pass) an action that arrives before its handler waits for it [4.10ms]
+(pass) an action whose handler never comes fails once after the wait [3.59ms]
+(pass) events from anything but the host are ignored [1.21ms]
+(pass) replies and events for another document are ignored [2.44ms]
+(pass) hiding rejects requests in flight and drops waiting actions [2.46ms]
+(pass) a save from the app's own pagehide still completes [0.10ms]
+(pass) a document restored from the back/forward cache opens again [0.09ms]
+(pass) an action from before hiding that arrives after a restore never runs [1.23ms]
+(pass) an action still running when the page hides sends no result [1.25ms]
+(pass) an action that arrives while the page is hidden never runs [1.22ms]
+
+src/features/studios/api.test.ts:
+(pass) studios > requested domains are the ones not yet approved [0.04ms]
+(pass) studios > project files widen from none to read to readwrite [0.04ms]
+(pass) studios > frame source addresses the revision entry [0.03ms]
+(pass) studios > the banner reviews the chosen pending revision, else the newest [0.05ms]
+(pass) studios > bridge permissions list all asked for, requested only the new ones [0.03ms]
+(pass) project file writes > send the content raw with the revision and base digest [0.14ms]
+
+src/features/environments/handoff.test.ts:
+(pass) handoffBlockers > nothing blocks a clean merge into the checked-out base [0.03ms]
+(pass) handoffBlockers > a merge needs the base checked out and both trees clean [0.01ms]
+(pass) handoffBlockers > a pull request needs a remote and a signed-in gh, unless one exists [0.01ms]
+(pass) handoffBlockers > a detached base must be chosen except to discard
+(pass) handoffWarnings > stale prototypes and uncommitted changes are called out [0.02ms]
+(pass) final states and refusal text [0.04ms]
+
+src/features/learning/learning-model.test.ts:
+(pass) sorts the journal into proposals, waiting items and decided changes [0.07ms]
+(pass) a new Guidance proposal shows why it waits and its test examples [0.13ms]
+(pass) a proposed rephrase quotes the wording it replaces [0.02ms]
+(pass) a retire shows the record it retires and the dream's reason [0.02ms]
+(pass) a measured retire reports compliance [0.03ms]
+(pass) a decided change shows its outcome, decision reason and effect [0.05ms]
+(pass) a library change without a record shows its document path [0.03ms]
+(pass) a pin line names its scope, attribute and delivery [0.07ms]
+
+src/features/learning/LearningPage.test.tsx:
+(pass) shows the global proposals and pins, and approves against the proposed version [54.23ms]
+(pass) Dream now starts a global dream [56.47ms]
+(pass) reviews evidence and diff, records acknowledgement, and changes scope [54.03ms]
+(pass) a stale skill proposal cannot be acknowledged but can be dismissed [36.44ms]
+(pass) a scoped review link opens the requested proposal and closes cleanly [32.14ms]
+(pass) a review link to a missing proposal explains that it is unavailable [27.25ms]
+
+src/features/experiments/ExperimentDetail.test.tsx:
+(pass) shows each model's trials with status, output and figures [6.71ms]
+(pass) offers Stop while a trial is running [1.14ms]
+(pass) an archived experiment can no longer run or change [0.54ms]
+(pass) separates mixed Epoch figures and labels the pooled mean [1.43ms]
+(pass) keeps an Epoch label stable when another Epoch is added [2.88ms]
+(pass) disambiguates colliding Epoch fingerprints [1.30ms]
+
+src/features/experiments/experiment-model.test.ts:
+(pass) trial status > names each status and colours finished outcomes [0.06ms]
+(pass) trial status > words stop codes instead of showing them raw [0.02ms]
+(pass) summaries > formats durations in seconds and minutes [0.02ms]
+(pass) activity > is active while a trial is queued or running [0.06ms]
+(pass) requests > runs an input again with its project and fixtures [0.03ms]
+(pass) requests > removes one model and keeps the others in order [0.03ms]
+
+src/features/processes/ProcessesPage.test.tsx:
+(pass) cards show the step count, checks, version and attention badge [5.37ms]
+(pass) the editor creates fixed Workflows only [24.39ms]
+(pass) editing a fixed workflow retains its existing details and graph [20.37ms]
+(pass) the details page draws the saved steps and opens a step [16.97ms]
+
+src/features/projects/ProjectsIndex.test.tsx:
+(pass) Projects opens the first project [2.06ms]
+(pass) with no projects it says where to make one [0.94ms]
+
+src/features/team-activity/teamActivity.test.ts:
+(pass) lanes: Dino first, then teammates in roster order, only those who talk [0.29ms]
+(pass) a filtered agent keeps its lane even when it said nothing [0.08ms]
+(pass) someone outside the roster gets a lane after the team [0.04ms]
+(pass) rows read oldest to newest, with lane indexes and a day break [0.09ms]
+(pass) the timeline and the lanes share one status palette [0.01ms]
+(pass) times read relative to now [0.11ms]
+(pass) a message's exact time reads to the second [0.46ms]
+(pass) a time range becomes the earliest time to show [0.05ms]
+(pass) back-and-forth between one pair folds into a burst [0.46ms]
+(pass) a burst needs three messages, close in time, on one day [0.16ms]
+(pass) a burst shows its most urgent state [0.10ms]
+
+src/features/agents/AgentsTeamPage.test.tsx:
+(pass) Agents and Activity share one page, switched from the title bar [3.28ms]
+(pass) the activity view opens from its URL [1.42ms]
+
+src/features/inline-ui/evaluate.test.mjs:
+(pass) evaluate > matches the server on every shared case [0.59ms]
+(pass) evaluate > reads names from scope and treats unknown ones as null [0.03ms]
+(pass) evaluate > shows values the way the fallback text does [0.02ms]
+
+src/features/inline-ui/InlineUi.test.tsx:
+(pass) shares state across a message's blocks and sends the reader's choice [2.03ms]
+(pass) disables sending while the chat cannot take a message [0.38ms]
+
+src/features/brain/brain-model.test.ts:
+(pass) reads a tab from the route and falls back to memory [0.03ms]
+(pass) describes a memory file by lines, size and update time [0.42ms]
+(pass) formats byte sizes [0.03ms]
+(pass) takes the date of a daily note from its path label [0.05ms]
+(pass) derives entities and connections from facts [0.09ms]
+(pass) collects an entity's facts and connections in both directions [0.07ms]
+(pass) lays a graph out the same way every time, inside the canvas [1.58ms]
+(pass) keeps many unconnected groups off the edges of the canvas [72.52ms]
+(pass) places a single entity in the middle [0.10ms]
+(pass) splits skills into yours and built-in, by name [0.11ms]
+(pass) accepts the skill names the server accepts [0.06ms]
+(pass) shows a timestamp it cannot read as it came [0.02ms]
+(pass) reads a skill's eval status from its latest run [0.05ms]
+
+src/features/automations/automation-model.test.ts:
+(pass) describeSchedule > names intervals in the largest whole unit [0.08ms]
+(pass) describeSchedule > reads daily, weekly, monthly and hourly cron expressions [0.14ms]
+(pass) describeSchedule > names a one-off run with its date [0.01ms]
+(pass) automationStatus > an auto-pause outranks every other state [0.08ms]
+(pass) filters > auto-paused and paused jobs count as paused [0.05ms]
+(pass) nextRunText > speaks in the nearest whole unit [0.05ms]
+(pass) runDots > keeps the newest seven and pads with empty slots [0.06ms]
+(pass) autoPausedNotice > names the job and its failure count [0.02ms]
+(pass) scheduleFromForm > builds an interval in seconds [0.04ms]
+(pass) scheduleFromForm > builds daily and weekly cron expressions from a time [0.03ms]
+(pass) scheduleFromForm > refuses an interval that is not a positive whole number [0.01ms]
+
+src/features/automations/AutomationEditor.test.tsx:
+(pass) creates an agent turn on the default schedule [16.36ms]
+(pass) creates a scheduled task only with a project, approved workflow and complete task [87.11ms]
+
+src/features/automations/AutomationsPage.test.tsx:
+(pass) lists automations with their schedule, target and status [13.70ms]
+(pass) the auto-pause banner resumes its automation [20.79ms]
+
+src/features/intelligent-ui/types.test.mjs:
+(pass) panel document contract validation > accepts field sizes allowed by the shared 256 KiB document limit [0.45ms]
+(pass) panel document contract validation > rejects empty required text and actions that do not match their rows [0.15ms]
+
+src/features/intelligent-ui/bridge.test.mjs:
+(pass) panel bridge events > accepts a content height (ready: false) [0.10ms]
+(pass) panel bridge events > accepts a content height (ready: true) [0.01ms]
+(pass) panel bridge events > rejects a malformed height: {"height":-1} [0.01ms]
+(pass) panel bridge events > rejects a malformed height: {"height":12.5}
+(pass) panel bridge events > rejects a malformed height: {"height":"412"} [0.02ms]
+(pass) panel bridge events > rejects a malformed height: {"height":20001}
+(pass) panel bridge events > rejects a malformed height: {"height":412,"width":300}
+(pass) panel bridge events > rejects a malformed height: {}
+(pass) panel bridge events > keeps event ids monotonic for resize [0.01ms]
+(pass) panel bridge events > still accepts ready once [0.02ms]
+
+src/features/intelligent-ui/registry.test.mjs:
+(pass) panel prompt > lists templates before free composition components [0.03ms]
+
+src/features/intelligent-ui/admission.test.mjs:
+(pass) OpenUI source admission > admits the bounded component grammar and canonicalizes string literals [0.63ms]
+(pass) OpenUI source admission > rejects tokens the expression parser would leave after the root AST [0.08ms]
+(pass) OpenUI source admission > rejects characters the statement splitter would silently skip [0.05ms]
+(pass) OpenUI source admission > rejects expressions outside the read-only panel contract: root = Panel([Metrics($tasks)]) [0.06ms]
+(pass) OpenUI source admission > rejects expressions outside the read-only panel contract: root = Panel([Metrics(Query("tasks"))]) [0.02ms]
+(pass) OpenUI source admission > rejects expressions outside the read-only panel contract: root = Panel([OpenEntity("tasks:task-1")]) [0.03ms]
+(pass) OpenUI source admission > rejects expressions outside the read-only panel contract: root = Panel([Text("safe")])
+$reviewed = true [0.02ms]
+(pass) OpenUI source admission > rejects expressions outside the read-only panel contract: root = Unknown([Checklist()]) [0.03ms]
+(pass) OpenUI source admission > rejects expressions outside the read-only panel contract: root = Panel([Text("safe"), DataTable("missing")]) [0.03ms]
+(pass) OpenUI source admission > admits a template bound to its entity kind: root = Panel([TaskOverview("tasks")]) [0.08ms]
+(pass) OpenUI source admission > admits a template bound to its entity kind: root = Panel([ProjectOverview("projects")]) [0.06ms]
+(pass) OpenUI source admission > admits a template bound to its entity kind: root = Panel([WorkflowStatus("workflows")]) [0.04ms]
+(pass) OpenUI source admission > admits a template bound to its entity kind: root = Panel([ReviewList("projects")]) [0.05ms]
+(pass) OpenUI source admission > canonicalizes a titled template beside free composition [0.09ms]
+(pass) OpenUI source admission > rejects a template bound to another entity kind: root = Panel([TaskOverview("projects")]) [0.04ms]
+(pass) OpenUI source admission > rejects a template bound to another entity kind: root = Panel([ProjectOverview("tasks")]) [0.03ms]
+(pass) OpenUI source admission > rejects a template bound to another entity kind: root = Panel([WorkflowStatus("tasks")]) [0.03ms]
+(pass) OpenUI source admission > rejects template calls without one known binding: root = Panel([TaskOverview()]) [0.03ms]
+(pass) OpenUI source admission > rejects template calls without one known binding: root = Panel([ReviewList("missing")]) [0.02ms]
+(pass) OpenUI source admission > rejects template calls without one known binding: root = Panel([TaskOverview("tasks", "projects")]) [0.04ms]
+
+src/features/intelligent-ui/explanation.test.mjs:
+(pass) panelExplanation > drops the server snapshot appended to the agent text [0.03ms]
+
+src/features/channels/ChannelMetrics.test.tsx:
+(pass) channel metrics preserve recorded connection history, delivery, conversations and models [18.00ms]
+
+src/features/channels/ChannelSidebar.test.tsx:
+(pass) Home lists Telegram conversations separately and navigates back to Main chat [10.86ms]
+(pass) Telegram view reads only its selected channel and rejects a desktop conversation [32.60ms]
+(pass) a saved bot token can be reused without replacing credentials when Telegram is disabled [23.26ms]
+(pass) returning to Telegram opens its existing conversation instead of the connection form [7.62ms]
+(pass) a connected bot with pending account pairing explains the remaining step after refresh [7.38ms]
+
+src/features/channels/ChannelsSettings.test.tsx:
+(pass) MTProto settings save credentials before selecting transport and keep a saved hash private [84.13ms]
+
+ 341 pass
+ 0 fail
+ 1224 expect() calls
+Ran 341 tests across 68 files. [4.51s]

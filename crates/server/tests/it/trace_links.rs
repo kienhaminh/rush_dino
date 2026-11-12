@@ -18,6 +18,7 @@ async fn trace_detail_exposes_separate_linked_background_costs() {
     let (app, state) =
         support::build_test_app_with_state(home.path(), AppConfig::default(), credentials).await;
     let pool = state.pool();
+    let now = chrono::Utc::now().to_rfc3339();
     for (id, trace, parent, status, attrs, cost, duration) in [
         ("chat-root", "chat", None, "ok", "{}", 2, 10),
         (
@@ -41,11 +42,19 @@ async fn trace_detail_exposes_separate_linked_background_costs() {
             5,
         ),
     ] {
-        sqlx::query("INSERT INTO trace_spans (span_id, trace_id, parent_span_id, kind, name, status, attributes_json, cost_micro_usd, duration_ms, started_at, ended_at, created_at) VALUES (?, ?, ?, 'request', 'test', ?, ?, ?, ?, '2026-01-01', '2026-01-01', '2026-01-01')")
-            .bind(id).bind(trace).bind(parent).bind(status).bind(attrs).bind(cost).bind(duration).execute(pool.as_ref()).await.unwrap();
+        sqlx::query("INSERT INTO trace_spans (span_id, trace_id, parent_span_id, kind, name, status, attributes_json, cost_micro_usd, duration_ms, started_at, ended_at, created_at) VALUES (?, ?, ?, 'request', 'test', ?, ?, ?, ?, ?8, ?8, ?8)")
+            .bind(id).bind(trace).bind(parent).bind(status).bind(attrs).bind(cost).bind(duration).bind(&now).execute(pool.as_ref()).await.unwrap();
     }
     sqlx::query("UPDATE trace_spans SET conversation_id = 'conversation', project_id = 'project' WHERE span_id = 'bg-root'")
         .execute(pool.as_ref()).await.unwrap();
+    // Retained trace details must survive maintenance before the first read.
+    rushdino_agent::tracing::retention::run(
+        pool.as_ref(),
+        AppConfig::default().tracing.retention_days,
+        chrono::Utc::now(),
+    )
+    .await
+    .unwrap();
     let server = OwnedServer::start(app).await;
     let path = "/api/traces/chat";
     let unsigned = reqwest::get(format!("{}{path}", server.base))

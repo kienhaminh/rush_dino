@@ -11,6 +11,7 @@
 #
 # Optional:
 #   APP_NAME                 default: RushDino
+#   RUSHDINO_DIST_DIR        default: <checkout>/dist (same as build-macos.sh)
 #
 # Usage:
 #   export APPLE_SIGNING_IDENTITY="Developer ID Application: ... (TEAMID)"
@@ -18,10 +19,15 @@
 #   scripts/sign-and-notarize.sh
 set -euo pipefail
 
+if [[ $# -ne 0 ]]; then
+  echo "usage: $0" >&2
+  exit 2
+fi
+
 cd "$(dirname "$0")/.."
 
 APP_NAME="${APP_NAME:-RushDino}"
-APP_PATH="dist/${APP_NAME}.app"
+APP_PATH="${RUSHDINO_DIST_DIR:-$PWD/dist}/${APP_NAME}.app"
 APP_ENTITLEMENTS="macos/Resources/RushDino.entitlements"
 
 : "${APPLE_SIGNING_IDENTITY:?APPLE_SIGNING_IDENTITY is required}"

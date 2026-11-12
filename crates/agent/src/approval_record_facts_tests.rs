@@ -3,7 +3,7 @@ use super::lookup;
 #[tokio::test]
 async fn resolves_only_operator_owned_record_identities_and_ignores_claimed_names() {
     let dir = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::open_and_migrate(&dir.path().join("db.sqlite"))
+    let pool = rushdino_common::test_db::file_pool(&dir.path().join("db.sqlite"))
         .await
         .unwrap();
     sqlx::query("INSERT INTO operator(singleton,operator_id) VALUES (1,'owner')")
@@ -31,7 +31,7 @@ async fn resolves_only_operator_owned_record_identities_and_ignores_claimed_name
 #[tokio::test]
 async fn bounds_distinct_ids_and_reports_omission() {
     let dir = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::open_and_migrate(&dir.path().join("db.sqlite"))
+    let pool = rushdino_common::test_db::file_pool(&dir.path().join("db.sqlite"))
         .await
         .unwrap();
     let command = (0..20)

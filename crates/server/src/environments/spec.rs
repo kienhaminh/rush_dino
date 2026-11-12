@@ -6,8 +6,8 @@ use std::{
 };
 
 use figment::{
-    providers::{Format, Toml},
     Figment,
+    providers::{Format, Toml},
 };
 use serde::Deserialize;
 
@@ -34,12 +34,6 @@ pub(crate) enum DataSpec {
     SqliteCopy {
         source: PathBuf,
     },
-    /// `CREATE DATABASE rushdino_env_<id> TEMPLATE <template>` on the local Postgres; its URL
-    /// goes to `url_env` and `RUSHDINO_ENV_DATABASE_URL`.
-    PostgresTemplate {
-        template: String,
-        url_env: String,
-    },
 }
 
 impl DataSpec {
@@ -48,15 +42,9 @@ impl DataSpec {
         match self {
             Self::None => "none",
             Self::SqliteCopy { .. } => "sqlite-copy",
-            Self::PostgresTemplate { .. } => "postgres-template",
         }
     }
 }
-
-/// Variables a declaration may not take over as its database URL.
-const RESERVED_VARIABLES: [&str; 8] = [
-    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR", "PORT",
-];
 
 #[derive(Debug, Clone)]
 pub(crate) struct ServiceSpec {
@@ -168,24 +156,17 @@ struct RawData {
     source: Option<String>,
     #[serde(default)]
     seed: Option<String>,
-    #[serde(default)]
-    url_env: Option<String>,
 }
 
 impl RawData {
     fn resolve(self) -> Result<(DataSpec, Option<String>)> {
         let seed = match self.seed {
             Some(seed) if seed.trim().is_empty() => {
-                return Err(invalid("[data] seed must be a non-empty command"))
+                return Err(invalid("[data] seed must be a non-empty command"));
             }
             seed => seed,
         };
         let strategy = self.strategy.as_deref().unwrap_or("none");
-        if self.url_env.is_some() && strategy != "postgres-template" {
-            return Err(invalid(
-                "[data] url_env applies only to strategy = \"postgres-template\"",
-            ));
-        }
         let data = match strategy {
             "none" => {
                 if self.source.is_some() {
@@ -209,48 +190,13 @@ impl RawData {
                 }
                 DataSpec::SqliteCopy { source: path }
             }
-            "postgres-template" => {
-                let template = self
-                    .source
-                    .ok_or_else(|| invalid("[data] postgres-template needs a source database"))?;
-                let valid = template.len() <= 63
-                    && template
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-                    && template
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '_');
-                if !valid {
-                    return Err(invalid(format!(
-                        "[data] source {template:?} must be a database name of letters, digits and _"
-                    )));
-                }
-                let url_env = self.url_env.unwrap_or_else(|| "DATABASE_URL".to_owned());
-                let valid = url_env
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c.is_ascii_uppercase() || c == '_')
-                    && url_env
-                        .chars()
-                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-                    && !url_env.starts_with("RUSHDINO_")
-                    && !RESERVED_VARIABLES.contains(&url_env.as_str());
-                if !valid {
-                    return Err(invalid(format!(
-                        "[data] url_env {url_env:?} must be an upper-case variable name that is \
-                         not reserved or RUSHDINO_*"
-                    )));
-                }
-                DataSpec::PostgresTemplate { template, url_env }
-            }
             "supabase-branch" | "neon-branch" | "container" => {
-                return Err(not_yet(&format!("[data] strategy = {strategy:?}")))
+                return Err(not_yet(&format!("[data] strategy = {strategy:?}")));
             }
             other => {
                 return Err(invalid(format!(
-                    "[data] strategy {other:?} is not none, sqlite-copy or postgres-template"
-                )))
+                    "[data] strategy {other:?} is not none or sqlite-copy"
+                )));
             }
         };
         Ok((data, seed))
@@ -328,7 +274,7 @@ impl Spec {
             _ => {
                 return Err(invalid(
                     "mark exactly one service with primary = true; its URL is the prototype's",
-                ))
+                ));
             }
         }
         Ok(Self {
