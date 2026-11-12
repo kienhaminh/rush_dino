@@ -105,11 +105,6 @@ public struct ConversationDetail: Decodable, Sendable {
     }
 }
 
-public struct RefreshConversationPromptResponse: Decodable, Sendable {
-    public let status: String
-    public let epochId: String?
-}
-
 /// Token usage of the conversation's last recorded turn.
 public struct ConversationMetrics: Decodable, Equatable, Sendable {
     public let model: String

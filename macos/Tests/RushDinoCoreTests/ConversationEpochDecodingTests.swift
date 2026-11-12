@@ -16,13 +16,4 @@ final class ConversationEpochDecodingTests: XCTestCase {
         XCTAssertEqual(detail.epochId, "ep_test")
         XCTAssertEqual(detail.pendingChanges, true)
     }
-
-    func testRefreshConversationPromptResponseDecodes() throws {
-        let json = """
-        {"status": "refreshed", "epochId": "ep_new"}
-        """.data(using: .utf8)!
-        let response = try JSONDecoder().decode(RefreshConversationPromptResponse.self, from: json)
-        XCTAssertEqual(response.status, "refreshed")
-        XCTAssertEqual(response.epochId, "ep_new")
-    }
 }

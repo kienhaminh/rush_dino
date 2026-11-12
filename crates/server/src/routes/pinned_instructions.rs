@@ -149,17 +149,19 @@ pub async fn create(
             None => String::new(),
         },
     };
-    Ok(Json(
-        store(&state)
-            .create(NewPin {
-                project_id: request.project_id,
-                text: request.text,
-                attribute,
-                instructed_at: Some(sent_at),
-                ..NewPin::default()
-            })
-            .await?,
-    ))
+    let pin = store(&state)
+        .create(NewPin {
+            project_id: request.project_id,
+            text: request.text,
+            attribute,
+            instructed_at: Some(sent_at),
+            ..NewPin::default()
+        })
+        .await?;
+    if let Some(engine) = state.engine_opt() {
+        engine.invalidate_pending_epoch_cache();
+    }
+    Ok(Json(pin))
 }
 
 pub async fn edit(
@@ -172,11 +174,13 @@ pub async fn edit(
     if request.text.is_none() && request.attribute.is_none() {
         return Err(AppError::Validation("Send text or an attribute to change.".into()).into());
     }
-    Ok(Json(
-        store(&state)
-            .edit(&id, request.text.as_deref(), request.attribute.as_deref())
-            .await?,
-    ))
+    let pin = store(&state)
+        .edit(&id, request.text.as_deref(), request.attribute.as_deref())
+        .await?;
+    if let Some(engine) = state.engine_opt() {
+        engine.invalidate_pending_epoch_cache();
+    }
+    Ok(Json(pin))
 }
 
 pub async fn remove(
@@ -186,5 +190,8 @@ pub async fn remove(
 ) -> std::result::Result<StatusCode, PilotApiError> {
     state.orchestration.owner(principal)?;
     store(&state).remove(&id).await?;
+    if let Some(engine) = state.engine_opt() {
+        engine.invalidate_pending_epoch_cache();
+    }
     Ok(StatusCode::NO_CONTENT)
 }

@@ -246,7 +246,6 @@ final class AppStore {
     var killSwitchPending = false
     var conversationEpochId: String?
     var pendingPromptChanges: Bool?
-    var promptRefreshPending = false
     var cronJobs: [CronJob] = []
     /// Cron job or Agent id with a resume in flight.
     var resumingItemID: String?
@@ -483,7 +482,6 @@ final class AppStore {
         latestMetrics = nil
         conversationEpochId = nil
         pendingPromptChanges = nil
-        promptRefreshPending = false
         Task {
             await reloadHistory(conversationID: id, requestID: requestID)
             guard selectedConversationID == id, conversationSocketRequestID == requestID else { return }

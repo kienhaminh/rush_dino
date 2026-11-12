@@ -18,7 +18,7 @@ async fn project_prompt_only_receives_its_project_wide_active_guidance() {
         sqlx::query("INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'project:one', 'guidance', 's', 'a', ?2, 'positive', ?3, ?1, ?4, 'now', 'now')")
             .bind(id).bind(claim_scope).bind(target).bind(status).execute(&pool).await.unwrap();
     }
-    let prompt = project_guidance_section(&pool, "one").await;
+    let prompt = project_guidance_section(&pool, "one").await.unwrap();
     assert!(prompt.contains("- own"));
     for excluded in ["agent", "tool", "skill", "main", "other", "retired"] {
         assert!(
@@ -45,8 +45,8 @@ async fn global_prompts_receive_only_their_target() {
         sqlx::query("INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'global', 'guidance', 's', 'a', 'global', 'positive', ?1, ?1, 'active', 'now', 'now')")
             .bind(target).execute(&pool).await.unwrap();
     }
-    let main = global_guidance_section(&pool, "main").await;
-    let team = global_guidance_section(&pool, "team").await;
+    let main = global_guidance_section(&pool, "main").await.unwrap();
+    let team = global_guidance_section(&pool, "team").await.unwrap();
     assert!(main.contains("- main"));
     assert!(team.contains("- team"));
     for target in [
@@ -140,7 +140,9 @@ async fn agent_guidance_is_scoped_and_frozen_in_the_epoch() {
             .collect(),
         tool_digest: String::new(),
     };
-    super::add_agent_guidance(pool.as_ref(), Some("one"), false, &mut snapshot).await;
+    super::add_agent_guidance(pool.as_ref(), Some("one"), false, &mut snapshot)
+        .await
+        .unwrap();
     let store = EpochStore::new(pool.clone());
     let epoch = store.capture(snapshot).await.unwrap();
     sqlx::query("UPDATE derived_records SET status='retired' WHERE id='project-writer'")

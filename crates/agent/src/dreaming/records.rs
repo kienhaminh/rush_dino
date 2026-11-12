@@ -208,37 +208,27 @@ pub(crate) async fn project_guidance(
 }
 
 /// The prompt section of Project `project`'s approved Guidance, for the Project's Main session
-/// and its PM; empty when there is none or it cannot be read.
-pub(crate) async fn project_guidance_section(pool: &SqlitePool, project: &str) -> String {
-    match project_guidance(pool, project).await {
-        Ok(items) => guidance_section(
-            items
-                .iter()
-                .filter(|item| item.target.as_deref() == Some("project"))
-                .map(|item| item.text.as_str()),
-        ),
-        Err(error) => {
-            tracing::warn!(project, "Project guidance unavailable: {error}");
-            String::new()
-        }
-    }
+/// and its PM; empty when there is none.
+pub(crate) async fn project_guidance_section(pool: &SqlitePool, project: &str) -> Result<String> {
+    let items = project_guidance(pool, project).await?;
+    Ok(guidance_section(
+        items
+            .iter()
+            .filter(|item| item.target.as_deref() == Some("project"))
+            .map(|item| item.text.as_str()),
+    ))
 }
 
 /// Global Guidance for a shared prompt recipient. Named targets are delivered only where
 /// that recipient is known, never through a shared prompt.
-pub(crate) async fn global_guidance_section(pool: &SqlitePool, target: &str) -> String {
-    match active_guidance(pool, &DreamScope::Global).await {
-        Ok(items) => guidance_section(
-            items
-                .iter()
-                .filter(|item| item.target.as_deref() == Some(target))
-                .map(|item| item.text.as_str()),
-        ),
-        Err(error) => {
-            tracing::warn!("approved guidance unavailable: {error}");
-            String::new()
-        }
-    }
+pub(crate) async fn global_guidance_section(pool: &SqlitePool, target: &str) -> Result<String> {
+    let items = active_guidance(pool, &DreamScope::Global).await?;
+    Ok(guidance_section(
+        items
+            .iter()
+            .filter(|item| item.target.as_deref() == Some(target))
+            .map(|item| item.text.as_str()),
+    ))
 }
 
 /// Freezes named-agent Guidance into only the matching agent's prompt.
@@ -247,34 +237,30 @@ pub(crate) async fn add_agent_guidance(
     project: Option<&str>,
     include_team: bool,
     snapshot: &mut crate::epoch::EpochSnapshot,
-) {
+) -> Result<()> {
     let items = match project {
         Some(project) => project_guidance(pool, project).await,
         None => active_guidance(pool, &DreamScope::Global).await,
-    };
-    match items {
-        Ok(items) => {
-            for agent in &mut snapshot.agents {
-                let target = format!("agent:{}", agent.name);
-                let section = guidance_section(
-                    items
-                        .iter()
-                        .filter(|item| {
-                            item.target.as_deref() == Some(target.as_str())
-                                || (include_team
-                                    && project.is_none()
-                                    && item.target.as_deref() == Some("team"))
-                        })
-                        .map(|item| item.text.as_str()),
-                );
-                if !section.is_empty() {
-                    agent.system_prompt.push_str("\n\n");
-                    agent.system_prompt.push_str(&section);
-                }
-            }
+    }?;
+    for agent in &mut snapshot.agents {
+        let target = format!("agent:{}", agent.name);
+        let section = guidance_section(
+            items
+                .iter()
+                .filter(|item| {
+                    item.target.as_deref() == Some(target.as_str())
+                        || (include_team
+                            && project.is_none()
+                            && item.target.as_deref() == Some("team"))
+                })
+                .map(|item| item.text.as_str()),
+        );
+        if !section.is_empty() {
+            agent.system_prompt.push_str("\n\n");
+            agent.system_prompt.push_str(&section);
         }
-        Err(error) => tracing::warn!(?project, "agent guidance unavailable: {error}"),
     }
+    Ok(())
 }
 
 /// Whether an active Guidance item of the scope was last tested under a model other than

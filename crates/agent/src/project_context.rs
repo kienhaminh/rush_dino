@@ -28,7 +28,7 @@ pub(crate) async fn main_snapshot(
     )
     .await;
     fill_layers(pool, memory.root(), project, &mut snapshot.layers).await?;
-    crate::dreaming::records::add_agent_guidance(pool, Some(project), false, &mut snapshot).await;
+    crate::dreaming::records::add_agent_guidance(pool, Some(project), false, &mut snapshot).await?;
     Ok(snapshot)
 }
 
@@ -41,7 +41,7 @@ pub(crate) async fn fill_layers(
     layers: &mut crate::system_prompt::PromptLayers,
 ) -> Result<()> {
     layers.project_context = snapshot(pool, home, project).await?;
-    layers.guidance = crate::dreaming::records::project_guidance_section(pool, project).await;
+    layers.guidance = crate::dreaming::records::project_guidance_section(pool, project).await?;
     Ok(())
 }
 

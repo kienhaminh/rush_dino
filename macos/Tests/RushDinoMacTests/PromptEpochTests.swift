@@ -5,80 +5,6 @@ import RushDinoCore
 
 @MainActor
 final class PromptEpochTests: XCTestCase {
-    func testApplyFinishingAfterAnotherConversationLoadsDoesNotPublish() async throws {
-        let fixture = EpochFixture()
-        defer { fixture.close() }
-        let store = fixture.store
-        let apply = Task { await store.applyPendingPromptChanges() }
-        await fulfillment(of: [fixture.applyStarted], timeout: 2)
-
-        await fixture.select("B")
-        XCTAssertNil(store.conversationEpochId)
-        XCTAssertNil(store.pendingPromptChanges)
-        XCTAssertFalse(store.promptRefreshPending)
-        await store.reloadHistory()
-        XCTAssertEqual(store.conversationEpochId, "epoch-B")
-        let history = store.messages
-
-        fixture.finishApply()
-        await apply.value
-
-        XCTAssertEqual(store.conversationEpochId, "epoch-B")
-        XCTAssertEqual(store.pendingPromptChanges, true)
-        XCTAssertEqual(store.messages, history)
-        XCTAssertNil(store.error)
-    }
-
-    func testStaleApplyErrorDoesNotReplaceSelectedConversationsError() async {
-        let fixture = EpochFixture()
-        defer { fixture.close() }
-        let store = fixture.store
-        let apply = Task { await store.applyPendingPromptChanges() }
-        await fulfillment(of: [fixture.applyStarted], timeout: 2)
-        await fixture.select("B")
-        await store.reloadHistory()
-        store.error = "B's current error"
-
-        fixture.finishApply(status: 500)
-        await apply.value
-
-        XCTAssertEqual(store.error, "B's current error")
-        XCTAssertEqual(store.conversationEpochId, "epoch-B")
-        XCTAssertEqual(store.pendingPromptChanges, true)
-        XCTAssertFalse(store.promptRefreshPending)
-    }
-
-    func testEarlierApplyCannotPublishOrClearNewApplyAfterSwitchingAwayAndBack() async {
-        for status in [200, 500] {
-            let fixture = EpochFixture()
-            defer { fixture.close() }
-            let store = fixture.store
-            let conversationID = store.selectedConversationID
-            let oldApply = Task { await store.applyPendingPromptChanges() }
-            await fulfillment(of: [fixture.applyStarted], timeout: 2)
-            await fixture.select("B")
-            await store.reloadHistory()
-            await fixture.select(conversationID)
-            await store.reloadHistory()
-            let currentEpoch = store.conversationEpochId
-
-            fixture.applyStarted = XCTestExpectation(description: "New Apply reached the API")
-            let newApply = Task { await store.applyPendingPromptChanges() }
-            await fulfillment(of: [fixture.applyStarted], timeout: 2)
-            store.error = "Current selection's error"
-            fixture.finishApply(status: status)
-            await oldApply.value
-
-            XCTAssertEqual(store.conversationEpochId, currentEpoch)
-            XCTAssertEqual(store.pendingPromptChanges, true)
-            XCTAssertEqual(store.error, "Current selection's error")
-            XCTAssertTrue(store.promptRefreshPending)
-            fixture.finishApply()
-            await newApply.value
-            XCTAssertFalse(store.promptRefreshPending)
-        }
-    }
-
     func testEpochReadCannotPublishAfterSwitchingAwayAndBack() async {
         let fixture = EpochFixture()
         defer { fixture.close() }
@@ -99,46 +25,7 @@ final class PromptEpochTests: XCTestCase {
         XCTAssertEqual(store.pendingPromptChanges, true)
     }
 
-    func testCurrentApplyRefreshesEpochWithoutReplacingHistory() async {
-        let fixture = EpochFixture()
-        defer { fixture.close() }
-        let store = fixture.store
-        await store.reloadHistory()
-        let history = store.messages
-        let apply = Task { await store.applyPendingPromptChanges() }
-        await fulfillment(of: [fixture.applyStarted], timeout: 2)
-        XCTAssertTrue(store.promptRefreshPending)
-        fixture.pending = false
-        fixture.epochOverride = "fresh-epoch"
-        fixture.historyContent = "Remote history"
-
-        fixture.finishApply()
-        await apply.value
-
-        XCTAssertEqual(store.conversationEpochId, "fresh-epoch")
-        XCTAssertEqual(store.pendingPromptChanges, false)
-        XCTAssertFalse(store.promptRefreshPending)
-        XCTAssertNil(store.error)
-        XCTAssertEqual(store.messages, history)
-    }
-
-    func testCurrentApplyFailureRemainsVisibleAndAllowsRetry() async {
-        let fixture = EpochFixture()
-        defer { fixture.close() }
-        let store = fixture.store
-        let apply = Task { await store.applyPendingPromptChanges() }
-        await fulfillment(of: [fixture.applyStarted], timeout: 2)
-
-        fixture.finishApply(status: 500)
-        await apply.value
-
-        XCTAssertEqual(store.error, "Could not apply prompt changes: Server returned HTTP 500")
-        XCTAssertEqual(store.pendingPromptChanges, true)
-        XCTAssertFalse(store.promptRefreshPending)
-        XCTAssertTrue(store.canApplyPromptChanges)
-    }
-
-    func testIdlePollingUpdatesPendingChangesWithoutReplacingHistoryOrDraft() async {
+    func testIdlePollingObservesAutomaticRebindWithoutReplacingHistoryOrDraft() async {
         let fixture = EpochFixture()
         defer { fixture.close() }
         let store = fixture.store
@@ -151,10 +38,13 @@ final class PromptEpochTests: XCTestCase {
         fixture.pending = true
         await store.refreshAutonomy()
         XCTAssertEqual(store.pendingPromptChanges, true)
-        XCTAssertTrue(store.canApplyPromptChanges)
+        let previousEpoch = store.conversationEpochId
 
         fixture.pending = false
+        fixture.epochOverride = "automatically-refreshed-epoch"
         await store.refreshAutonomy()
+        XCTAssertNotEqual(store.conversationEpochId, previousEpoch)
+        XCTAssertEqual(store.conversationEpochId, "automatically-refreshed-epoch")
         XCTAssertEqual(store.pendingPromptChanges, false)
         XCTAssertEqual(store.messages, history)
         XCTAssertEqual(store.composerText, "Unsent draft")
@@ -174,7 +64,6 @@ final class PromptEpochTests: XCTestCase {
 
         XCTAssertTrue(saved)
         XCTAssertEqual(store.pendingPromptChanges, true)
-        XCTAssertTrue(store.canApplyPromptChanges)
         XCTAssertEqual(store.messages, history)
     }
 }
@@ -183,7 +72,6 @@ final class PromptEpochTests: XCTestCase {
 @MainActor
 private final class EpochFixture {
     let store = AppStore()
-    var applyStarted = XCTestExpectation(description: "Apply reached the API")
     let epochStarted = XCTestExpectation(description: "Epoch read reached the API")
     var holdNextEpoch = false
     var pending = true
@@ -191,7 +79,6 @@ private final class EpochFixture {
     var historyContent = "Stored history"
     private let host = "epoch-\(UUID().uuidString.lowercased()).example"
     private let session: URLSession
-    private var applies: [EpochURLProtocol] = []
     private var heldEpoch: EpochURLProtocol?
 
     init() {
@@ -218,14 +105,6 @@ private final class EpochFixture {
         store.api = api
     }
 
-    func finishApply(status: Int = 200) {
-        guard !applies.isEmpty else {
-            XCTFail("No Apply request reached the API")
-            return
-        }
-        applies.removeFirst().respond(status, #"{"status":"refreshed","epochId":"stale-epoch-A"}"#)
-    }
-
     func finishEpoch() {
         guard let heldEpoch else {
             XCTFail("No Epoch read reached the API")
@@ -243,10 +122,7 @@ private final class EpochFixture {
 
     private func receive(_ request: EpochURLProtocol) {
         let path = request.request.url!.path
-        if path.hasSuffix("/refresh-prompt") {
-            applies.append(request)
-            applyStarted.fulfill()
-        } else if path == "/api/system/soul-memory/file", request.request.httpMethod == "PATCH" {
+        if path == "/api/system/soul-memory/file", request.request.httpMethod == "PATCH" {
             pending = true
             request.respond(200, Self.soul)
         } else if path == "/api/system/soul-memory" {

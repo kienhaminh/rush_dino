@@ -42,7 +42,7 @@ impl crate::engine::AgentEngine {
         models: &[ExperimentModel],
         repeats: u32,
     ) -> Result<Vec<Trial>> {
-        let snapshot = self.current_epoch_snapshot(PromptVariant::Operator).await;
+        let snapshot = self.current_epoch_snapshot(PromptVariant::Operator).await?;
         let epoch = self.epochs.capture(snapshot).await?;
         let mut trials = Vec::new();
         for model in models {

@@ -679,7 +679,7 @@ impl InboxDispatcher {
             false,
             &mut fresh,
         )
-        .await;
+        .await?;
         let epoch = self
             .turn
             .epochs
@@ -926,7 +926,7 @@ impl InboxDispatcher {
                         false,
                         &mut fresh,
                     )
-                    .await;
+                    .await?;
                     Ok(Some((crate::epoch::PromptVariant::AgentTurn, fresh)))
                 },
             )

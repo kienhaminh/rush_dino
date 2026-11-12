@@ -209,13 +209,12 @@ Why: operators need one place to find Workflows and their execution history with
   older session history when the latest context usage exceeds 75%. The button shows
   pending and compacted states; unchanged and failure are reported inline;
   usage remains the last recorded measurement until the next message.
-- The macOS composer shows a chip when the bound prompt snapshot differs from the
-  current files (`pendingChanges`) and applies it through
-  `POST /api/conversations/:id/refresh-prompt`, which rebinds the Epoch without
-  clearing stored messages. Compaction and context reset remain alternate boundaries.
-  The indicator refreshes while idle and after identity or preference saves. Apply
-  results and errors belong to the conversation selection that initiated them;
-  changing conversations cannot publish an earlier selection's result into the new one.
+- Prompt changes remain pending until automatic idle/Dreaming maintenance,
+  compaction or context reset; the composer has no Apply now control. Pending
+  state refreshes while idle and after identity or preference saves, without
+  replacing the transcript or draft. Responses belong to the conversation
+  selection that requested them. The authenticated refresh-prompt endpoint
+  remains available to tooling, not product UI.
 - The Context panel reports prompt caching as cache-read tokens divided by all
   input tokens across the latest turn, independently of context-window occupancy.
   Missing or inconsistent usage is unavailable, not a zero-percent cache hit.

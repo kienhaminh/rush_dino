@@ -342,6 +342,13 @@ pub struct PromptConfig {
         deserialize_with = "deserialize_pinned_instructions_max_chars"
     )]
     pub pinned_instructions_max_chars: usize,
+    /// Minutes without operator conversation activity before idle maintenance may rebind pending
+    /// Epochs (ADR context: pending boundaries).
+    #[serde(
+        default = "default_pending_epoch_idle_minutes",
+        deserialize_with = "deserialize_pending_epoch_idle_minutes"
+    )]
+    pub pending_epoch_idle_minutes: u32,
 }
 
 impl Default for PromptConfig {
@@ -349,8 +356,25 @@ impl Default for PromptConfig {
         Self {
             epoch_retention_days: 0,
             pinned_instructions_max_chars: default_pinned_instructions_max_chars(),
+            pending_epoch_idle_minutes: default_pending_epoch_idle_minutes(),
         }
     }
+}
+
+fn default_pending_epoch_idle_minutes() -> u32 {
+    5
+}
+
+fn deserialize_pending_epoch_idle_minutes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<u32, D::Error> {
+    let minutes = u32::deserialize(deserializer)?;
+    if !(0..=10_080).contains(&minutes) {
+        return Err(serde::de::Error::custom(
+            "pending_epoch_idle_minutes must be between 0 and 10080",
+        ));
+    }
+    Ok(minutes)
 }
 
 fn default_pinned_instructions_max_chars() -> usize {

@@ -65,8 +65,13 @@ async fn run_due_dream(state: &AppState, booted: DateTime<Utc>, scope: DreamScop
     }
     match engine
         .dreamer(&scope)
-        .await
-        .run(scope, DreamTrigger::Schedule, settings)
+        .await?
+        .run(
+            scope,
+            DreamTrigger::Schedule,
+            settings,
+            crate::idle_pending_epochs::after_dream(state.runtime.clone()),
+        )
         .await
     {
         Ok(_) | Err(AppError::Conflict(_)) => Ok(()),

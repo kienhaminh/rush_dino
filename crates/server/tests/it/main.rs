@@ -44,6 +44,7 @@ mod dreaming_library;
 mod dreaming_measurement;
 mod dreaming_projects;
 mod dreaming_runs;
+mod dreaming_pending_epochs;
 mod dreaming_schedule;
 mod dreaming_skill_notices;
 mod dreaming_skill_proposals;

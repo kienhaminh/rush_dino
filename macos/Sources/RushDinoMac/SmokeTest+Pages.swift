@@ -240,6 +240,18 @@ private func renderSeededScenes(_ output: URL) throws {
         try snapshot(RootView(store: loading).environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance,
                      size: pageSize, to: output.appendingPathComponent("scene-chat-history-loading-\(scheme.name).png"))
     }
+
+    // Automatic Epoch refresh never adds an action to the composer.
+    let epochChat = try seededChat()
+    for pending in [true, false] {
+        epochChat.pendingPromptChanges = pending
+        epochChat.conversationEpochId = pending ? "epoch-before-refresh" : "epoch-after-refresh"
+        let state = pending ? "pending" : "settled"
+        for scheme in PageScheme.all {
+            try snapshot(RootView(store: epochChat).environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance,
+                         size: pageSize, to: output.appendingPathComponent("scene-chat-epoch-\(state)-\(scheme.name).png"))
+        }
+    }
 }
 
 /// The launch splash at each fill stage and after a failed start, and the dino meter across its range.

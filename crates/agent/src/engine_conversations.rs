@@ -124,7 +124,7 @@ impl crate::engine::AgentEngine {
                 };
                 let fresh = self
                     .conversation_snapshot(conversation_id, binding.variant)
-                    .await;
+                    .await?;
                 self.invalidate_pending_epoch_cache();
                 if binding.epoch.digest == fresh.digest() {
                     return Ok((false, Some(binding.epoch.id)));
@@ -333,7 +333,7 @@ impl crate::engine::AgentEngine {
                                 conversation_id,
                                 crate::epoch::PromptVariant::Operator,
                             )
-                            .await,
+                            .await?,
                         )
                     } else {
                         None

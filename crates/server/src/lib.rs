@@ -14,7 +14,9 @@ mod dream_schedule;
 pub mod environments;
 mod epoch_retention;
 mod host_metrics;
+mod idle_activity;
 mod idle_compaction;
+mod idle_pending_epochs;
 #[cfg(target_os = "macos")]
 mod image_artifacts;
 pub mod input_request_gate;
@@ -66,6 +68,15 @@ pub async fn run_due_dreams_for_tests(
     booted: chrono::DateTime<chrono::Utc>,
 ) -> rushdino_common::Result<()> {
     dream_schedule::run_due_dreams(state, booted).await
+}
+
+/// Runs the production idle-Epoch scan without changing the production timer.
+#[cfg(feature = "test-support")]
+pub async fn run_pending_epochs_for_tests(
+    state: &AppState,
+    booted: chrono::DateTime<chrono::Utc>,
+) -> rushdino_common::Result<()> {
+    idle_pending_epochs::run_once(state.runtime.as_ref(), booted).await
 }
 
 #[cfg(all(target_os = "macos", feature = "test-support"))]
@@ -251,6 +262,7 @@ async fn run_server_with_state(
         }
     });
 
+    let idle_epochs = tokio::spawn(idle_pending_epochs::run(state.runtime.clone()));
     let idle_compaction = tokio::spawn(crate::idle_compaction::run(state.runtime.clone()));
     let api = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
     let serving = async {
@@ -278,6 +290,8 @@ async fn run_server_with_state(
         let marker = init::default_home_dir().join("service/stop-request");
         let _ = tokio::fs::remove_file(marker).await;
     }
+    idle_epochs.abort();
+    let _ = idle_epochs.await;
     idle_compaction.abort();
     let _ = idle_compaction.await;
     state.environments.stop_all().await;

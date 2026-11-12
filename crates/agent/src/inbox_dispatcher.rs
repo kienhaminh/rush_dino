@@ -412,7 +412,7 @@ impl InboxDispatcher {
             true,
             &mut fresh,
         )
-        .await;
+        .await?;
         let epoch = self
             .turn
             .epochs
@@ -557,7 +557,7 @@ impl InboxDispatcher {
                         true,
                         &mut fresh,
                     )
-                    .await;
+                    .await?;
                     Ok(Some((PromptVariant::AgentTurn, fresh)))
                 },
             )

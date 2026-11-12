@@ -76,12 +76,6 @@ public final class APIClient: Sendable {
         return try await get(path)
     }
 
-    public func refreshConversationPrompt(_ conversationID: String) async throws -> RefreshConversationPromptResponse {
-        let path = "/api/conversations/\(Self.pathSegment(conversationID))/refresh-prompt"
-        let data = try await request("POST", path, body: Data("{}".utf8))
-        return try JSONDecoder().decode(RefreshConversationPromptResponse.self, from: data)
-    }
-
     public func getPanelState(conversationID: String, messageID: String, panelID: String) async throws -> PanelStateResponse {
         try await get(panelPath(conversationID: conversationID, messageID: messageID, panelID: panelID) + "/state")
     }

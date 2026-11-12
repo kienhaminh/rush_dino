@@ -14,7 +14,7 @@ pub mod runs;
 pub mod schedule;
 pub mod skill_proposals;
 
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 
 use rushdino_common::{config::DreamingConfig, jev::JevClient, Result};
 use serde_json::json;
@@ -49,12 +49,12 @@ pub struct Dreamer {
 impl crate::engine::AgentEngine {
     /// A Dreamer for `scope`; its comprehension test reads the prompt `scope`'s next Epoch would
     /// freeze: Main's, or the Project Main session's, with its tools, context and Guidance.
-    pub async fn dreamer(&self, scope: &DreamScope) -> Dreamer {
+    pub async fn dreamer(&self, scope: &DreamScope) -> Result<Dreamer> {
         let epoch = match scope.project() {
-            None => self.current_epoch_snapshot(PromptVariant::Operator).await,
-            Some(project) => self.project_main_snapshot(project).await,
+            None => self.current_epoch_snapshot(PromptVariant::Operator).await?,
+            Some(project) => self.project_main_snapshot(project).await?,
         };
-        Dreamer {
+        Ok(Dreamer {
             pool: self.pool.clone(),
             kill: self.safety.kill_switch.clone(),
             jev: self.jev.clone(),
@@ -62,7 +62,7 @@ impl crate::engine::AgentEngine {
             background: self.background.clone(),
             epoch: Arc::new(epoch.layers),
             home: self.memory.root().clone(),
-        }
+        })
     }
 }
 
@@ -76,11 +76,12 @@ impl Dreamer {
         scope: DreamScope,
         trigger: DreamTrigger,
         settings: DreamingConfig,
+        maintenance: impl Future<Output = Result<()>> + Send + 'static,
     ) -> Result<DreamRun> {
         let run = self.begin(&scope, trigger).await?;
         let dreamer = self.clone();
         let id = run.id.clone();
-        tokio::spawn(async move { dreamer.execute(&scope, &id, &settings).await });
+        tokio::spawn(async move { dreamer.execute(&scope, &id, &settings, maintenance).await });
         Ok(run)
     }
 
@@ -90,9 +91,10 @@ impl Dreamer {
         scope: DreamScope,
         trigger: DreamTrigger,
         settings: DreamingConfig,
+        maintenance: impl Future<Output = Result<()>>,
     ) -> Result<DreamRun> {
         let run = self.begin(&scope, trigger).await?;
-        self.execute(&scope, &run.id, &settings).await;
+        self.execute(&scope, &run.id, &settings, maintenance).await;
         runs::get(&self.pool, &run.id).await
     }
 
@@ -112,7 +114,13 @@ impl Dreamer {
         runs::begin(&self.pool, scope, trigger).await
     }
 
-    async fn execute(&self, scope: &DreamScope, id: &str, settings: &DreamingConfig) {
+    async fn execute(
+        &self,
+        scope: &DreamScope,
+        id: &str,
+        settings: &DreamingConfig,
+        maintenance: impl Future<Output = Result<()>>,
+    ) {
         let dreamed = safety::guarded::killable(
             self.kill.clone(),
             self.kill.guard(self.dream(scope, id, settings)),
@@ -129,6 +137,11 @@ impl Dreamer {
                 (DreamStatus::Failed, Some(error.to_string()))
             }
         };
+        if matches!(status, DreamStatus::Completed | DreamStatus::Skipped) {
+            if let Err(error) = maintenance.await {
+                tracing::warn!(%error, "pending prompt epoch apply after dream failed");
+            }
+        }
         if let Err(error) = runs::finish(&self.pool, id, status, detail.as_deref()).await {
             tracing::warn!(dream = id, %error, "dream outcome not saved");
         }

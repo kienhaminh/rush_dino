@@ -10,12 +10,15 @@ use crate::{
 };
 
 impl crate::engine::AgentEngine {
-    pub(crate) async fn current_epoch_snapshot(&self, variant: PromptVariant) -> EpochSnapshot {
+    pub(crate) async fn current_epoch_snapshot(
+        &self,
+        variant: PromptVariant,
+    ) -> Result<EpochSnapshot> {
         let mut snapshot = self
             .epoch_snapshot_with(variant, &self.main_tooling(), self.agent_manager.list())
-            .await;
-        crate::dreaming::records::add_agent_guidance(&self.pool, None, true, &mut snapshot).await;
-        snapshot
+            .await?;
+        crate::dreaming::records::add_agent_guidance(&self.pool, None, true, &mut snapshot).await?;
+        Ok(snapshot)
     }
 
     /// Global agent definitions are reusable from every Project and appear in Main's prompt too.
@@ -29,7 +32,7 @@ impl crate::engine::AgentEngine {
         variant: PromptVariant,
         tools: &SessionToolContext,
         agents: Vec<AgentTemplate>,
-    ) -> EpochSnapshot {
+    ) -> Result<EpochSnapshot> {
         let mut snapshot = prompt_snapshot(
             &self.config,
             self.memory.as_ref(),
@@ -40,40 +43,25 @@ impl crate::engine::AgentEngine {
         )
         .await;
         snapshot.layers.guidance =
-            crate::dreaming::records::global_guidance_section(&self.pool, "main").await;
-        snapshot
+            crate::dreaming::records::global_guidance_section(&self.pool, "main").await?;
+        Ok(snapshot)
     }
 
     /// The prompt a Project Main session's next turn would freeze: Project Main's tools, the
     /// Project's context and its own Guidance only.
-    pub(crate) async fn project_main_snapshot(&self, project: &str) -> EpochSnapshot {
+    pub(crate) async fn project_main_snapshot(&self, project: &str) -> Result<EpochSnapshot> {
         let tools = self.session_ctx.for_project_main();
         let agents = self.agent_manager.list();
-        match crate::project_context::main_snapshot(
+        crate::project_context::main_snapshot(
             &self.config,
             self.memory.as_ref(),
             self.skill_manager.as_ref(),
             &tools,
-            agents.clone(),
+            agents,
             &self.pool,
             project,
         )
         .await
-        {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                tracing::warn!(project, "Project context: {error}");
-                prompt_snapshot(
-                    &self.config,
-                    self.memory.as_ref(),
-                    self.skill_manager.as_ref(),
-                    &tools,
-                    agents,
-                    PromptVariant::Operator,
-                )
-                .await
-            }
-        }
     }
 
     /// The prompt a conversation's next Epoch would freeze, with its Project's
@@ -83,15 +71,11 @@ impl crate::engine::AgentEngine {
         &self,
         conversation_id: &str,
         variant: PromptVariant,
-    ) -> EpochSnapshot {
-        let tools = match self.background_kind(conversation_id).await {
-            Ok(None) => None,
-            Ok(Some(kind)) => Some(self.background_tooling(kind)),
-            Err(error) => {
-                tracing::warn!(conversation_id, "background session scope: {error}");
-                Some(SessionToolContext::new(Vec::new()))
-            }
-        };
+    ) -> Result<EpochSnapshot> {
+        let tools = self
+            .background_kind(conversation_id)
+            .await?
+            .map(|kind| self.background_tooling(kind));
         let agents = self.listed_agents(variant).await;
         let mut snapshot = match &tools {
             Some(tools) => self.epoch_snapshot_with(variant, tools, agents).await,
@@ -103,37 +87,26 @@ impl crate::engine::AgentEngine {
                 self.epoch_snapshot_with(variant, &self.main_tooling(), agents)
                     .await
             }
-        };
-        let conversation = self
-            .conversation
-            .get_conversation(conversation_id)
-            .await
-            .ok();
-        if let Some(project) = conversation
-            .as_ref()
-            .and_then(|conversation| conversation.project_id.as_ref())
-        {
-            match crate::project_context::snapshot(&self.pool, self.memory.root(), project).await {
-                Ok(context) => snapshot.layers.project_context = context,
-                Err(error) => tracing::warn!(project, "Project context: {error}"),
-            }
+        }?;
+        let conversation = self.conversation.get_conversation(conversation_id).await?;
+        if let Some(project) = conversation.project_id.as_ref() {
+            snapshot.layers.project_context =
+                crate::project_context::snapshot(&self.pool, self.memory.root(), project).await?;
         }
-        let project = conversation
-            .as_ref()
-            .and_then(|conversation| conversation.project_id.as_deref());
+        let project = conversation.project_id.as_deref();
         if let Some(project) = project {
             snapshot.layers.guidance =
-                crate::dreaming::records::project_guidance_section(&self.pool, project).await;
+                crate::dreaming::records::project_guidance_section(&self.pool, project).await?;
         }
         crate::dreaming::records::add_agent_guidance(&self.pool, project, true, &mut snapshot)
-            .await;
-        if let Some(body) = self.pinned_section(project).await {
+            .await?;
+        if let Some(body) = self.pinned_instructions().section(project).await? {
             snapshot.layers.pinned_instructions = crate::pinned_instructions::titled(&body);
         }
-        if conversation.is_some_and(|conversation| conversation.source == "background") {
+        if conversation.source == "background" {
             snapshot.layers.l1_static.push_str("\n\nYou are executing a UI action in a dedicated background session. Complete the requested work and report its result in this session. This is separate from the operator's Main conversation.");
         }
-        snapshot
+        Ok(snapshot)
     }
 
     pub(crate) async fn conversation_epoch(&self, conversation_id: &str) -> Result<Epoch> {
@@ -151,7 +124,7 @@ impl crate::engine::AgentEngine {
                 return Ok(binding.epoch);
             }
             if old_main_presentation {
-                let fresh = self.conversation_snapshot(conversation_id, variant).await;
+                let fresh = self.conversation_snapshot(conversation_id, variant).await?;
                 return self
                     .epochs
                     .rebind_conversation(conversation_id, variant, fresh)
@@ -159,7 +132,7 @@ impl crate::engine::AgentEngine {
             }
         }
         self.retire_bootstrap();
-        let fresh = self.conversation_snapshot(conversation_id, variant).await;
+        let fresh = self.conversation_snapshot(conversation_id, variant).await?;
         self.epochs
             .conversation_epoch(conversation_id, variant, fresh)
             .await
@@ -192,7 +165,7 @@ impl crate::engine::AgentEngine {
                 Ok(Some((
                     PromptVariant::Operator,
                     self.conversation_snapshot(conversation_id, PromptVariant::Operator)
-                        .await,
+                        .await?,
                 )))
             })
             .await
@@ -220,7 +193,7 @@ impl crate::engine::AgentEngine {
             } else {
                 let fresh = self
                     .conversation_snapshot(conversation_id, binding.variant)
-                    .await;
+                    .await?;
                 let pending = binding.epoch.digest != fresh.digest();
                 self.pending_epoch_cache.store(
                     conversation_id,
@@ -270,18 +243,18 @@ impl crate::engine::AgentEngine {
                 &self.main_tooling(),
                 self.agent_manager.list(),
             )
-            .await;
+            .await?;
         if let Some(project) = project {
             snapshot.layers.project_context =
                 crate::project_context::snapshot(&self.pool, self.memory.root(), project).await?;
             snapshot.layers.guidance =
-                crate::dreaming::records::project_guidance_section(&self.pool, project).await;
+                crate::dreaming::records::project_guidance_section(&self.pool, project).await?;
         } else {
             snapshot.layers.guidance =
-                crate::dreaming::records::global_guidance_section(&self.pool, "team").await;
+                crate::dreaming::records::global_guidance_section(&self.pool, "team").await?;
         }
         crate::dreaming::records::add_agent_guidance(&self.pool, project, false, &mut snapshot)
-            .await;
+            .await?;
         Ok(self.epochs.capture(snapshot).await?.id)
     }
 

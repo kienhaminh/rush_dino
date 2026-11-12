@@ -40,8 +40,13 @@ pub async fn start(
     let run = state
         .engine()?
         .dreamer(&scope)
-        .await
-        .start(scope, DreamTrigger::Manual, state.config().dreaming.clone())
+        .await?
+        .start(
+            scope,
+            DreamTrigger::Manual,
+            state.config().dreaming.clone(),
+            crate::idle_pending_epochs::after_dream(state.runtime.clone()),
+        )
         .await?;
     Ok((StatusCode::ACCEPTED, Json(json!({"run": run}))))
 }
@@ -195,15 +200,17 @@ pub async fn approve(
     Json(request): Json<ApproveRequest>,
 ) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
     state.orchestration.owner(principal)?;
-    Ok(Json(
-        dreaming::records::approve(
-            state.pool().as_ref(),
-            &state.config().data_dir,
-            &id,
-            request.expected_version,
-        )
-        .await?,
-    ))
+    let change = dreaming::records::approve(
+        state.pool().as_ref(),
+        &state.config().data_dir,
+        &id,
+        request.expected_version,
+    )
+    .await?;
+    if let Some(engine) = state.engine_opt() {
+        engine.invalidate_pending_epoch_cache();
+    }
+    Ok(Json(change))
 }
 
 pub async fn reject(
@@ -226,9 +233,11 @@ pub async fn undo(
     Json(request): Json<RejectRequest>,
 ) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
     state.orchestration.owner(principal)?;
-    Ok(Json(
-        dreaming::records::undo(state.pool().as_ref(), &id, &request.reason).await?,
-    ))
+    let change = dreaming::records::undo(state.pool().as_ref(), &id, &request.reason).await?;
+    if let Some(engine) = state.engine_opt() {
+        engine.invalidate_pending_epoch_cache();
+    }
+    Ok(Json(change))
 }
 
 /// The Main turns measured for a Guidance item, oldest first.
