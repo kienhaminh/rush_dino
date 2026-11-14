@@ -23,22 +23,14 @@ fn loaded(turn: &Turn, path: &str, bytes: &str) -> bool {
     for (i, line) in lines.iter().enumerate() {
         writeln!(rendered, "{:>width$}\t{line}", i + 1).unwrap();
     }
-    turn.frames
-        .iter()
-        .filter(|f| {
-            f["type"] == "tool_start"
-                && f["tool_name"] == "read"
-                && f["args"]["path"].as_str() == Some(path)
-                && f["args"]["offset"].as_u64().unwrap_or(0) == 0
-        })
-        .any(|start| {
-            turn.frames.iter().any(|end| {
-                end["type"] == "tool_end"
-                    && end["tool_call_id"] == start["tool_call_id"]
-                    && end["is_error"] == false
-                    && end["result"].as_str() == Some(rendered.as_str())
+    turn.calls.iter().any(|call| {
+        call["name"] == "read"
+            && call["arguments"]["path"].as_str() == Some(path)
+            && call["arguments"]["offset"].as_u64().unwrap_or(0) == 0
+            && turn.tool_results.iter().any(|result| {
+                result["id"] == call["id"] && result["content"].as_str() == Some(rendered.as_str())
             })
-        })
+    })
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -95,10 +87,9 @@ async fn handoff_skill_pilot() {
                 .tools()
                 .iter()
                 .any(|name| matches!(*name, "write" | "edit" | "bash"))
-            && !turn.frames.iter().any(|f| {
-                f["type"] == "tool_start"
-                    && f["tool_name"] == "read"
-                    && f["args"]["path"]
+            && !turn.calls.iter().any(|call| {
+                call["name"] == "read"
+                    && call["arguments"]["path"]
                         .as_str()
                         .is_some_and(|p| p.ends_with("skills/handoff/SKILL.md"))
             });

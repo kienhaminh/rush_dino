@@ -3,6 +3,8 @@ export type ReasoningEffort =
   "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type Run = {
   id: string;
+  kind?: string;
+  createdAt?: string;
   state: string;
   title: string;
   error: string | null;
@@ -104,6 +106,30 @@ export type Conversation = {
     compactedAt?: string | null;
   } | null;
 };
+export type DisplayMessage = {
+  message: Message;
+  order: { createdAtText: string; stream: number; position: string };
+};
+export type ConversationState = Omit<Conversation, "id" | "messages"> & {
+  epochId?: string | null;
+};
+export type ConversationUpdates =
+  | {
+      kind: "snapshot";
+      cursor: string;
+      messages: DisplayMessage[];
+      olderCursor: string | null;
+      state: ConversationState;
+    }
+  | {
+      kind: "delta";
+      cursor: string;
+      upserts: DisplayMessage[];
+      removedMessageIds: string[];
+      runUpserts: Run[];
+      removedRunIds: string[];
+      state?: ConversationState;
+    };
 export const chatKeys = {
   conversation: ["conversation", "desktop"] as const,
   runs: ["runs", "desktop"] as const,
@@ -118,8 +144,16 @@ export const chatApi = {
     ),
   skills: (signal?: AbortSignal) =>
     request<{ items: ChatSkill[] }>("/api/skill-catalog", { signal }),
-  conversation: (signal?: AbortSignal) =>
-    request<Conversation>("/api/conversations/desktop", { signal }),
+  updates: (cursor?: string, signal?: AbortSignal) =>
+    request<ConversationUpdates>(
+      `/api/conversations/desktop/updates${cursor ? `?cursor=${segment(cursor)}` : ""}`,
+      { signal },
+    ),
+  history: (before: string, signal?: AbortSignal) =>
+    request<{ messages: DisplayMessage[]; olderCursor: string | null }>(
+      `/api/conversations/desktop/messages?before=${segment(before)}`,
+      { signal },
+    ),
   runs: (signal?: AbortSignal) =>
     request<{ items: Run[] }>(
       "/api/runs?conversationId=desktop&kind=assistant&limit=1",
@@ -151,8 +185,6 @@ export const chatApi = {
           method: "POST",
           body: { ...body, conversationId: "desktop" },
         }),
-  abort: (id: string) =>
-    request<Run>(`/api/runs/${segment(id)}/abort`, { method: "POST" }),
   answer: (
     id: string,
     values?: Record<string, unknown>,

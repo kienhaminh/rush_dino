@@ -17,7 +17,7 @@ struct SettingsData {
 }
 
 /// Application state shared by all views. Owns the backend process,
-/// API client, and chat socket.
+/// API client, and conversation synchronization.
 @MainActor
 @Observable
 final class AppStore {
@@ -65,8 +65,7 @@ final class AppStore {
     var streamingMessageId: String?
     /// Run id of this window's in-flight turn, once the server accepts it.
     var localRunId: String?
-    /// Another run changed this conversation while our turn was in flight.
-    @ObservationIgnored private var historyStale = false
+    @ObservationIgnored private var admittingChat = false
     /// When the current run started, for the live elapsed readout.
     var streamingStartedAt: Date?
     /// Assistant turns the operator stopped mid-run, labeled in the transcript.
@@ -177,8 +176,6 @@ final class AppStore {
     @ObservationIgnored var needsDiskRescan = false
     let tokenAnalytics = TokenAnalytics()
 
-    var killSwitch: KillSwitchState?
-    var killSwitchPending = false
     var conversationEpochId: String?
     var pendingPromptChanges: Bool?
     /// Agent id with a resume in flight.
@@ -194,8 +191,8 @@ final class AppStore {
 
     @ObservationIgnored private var backend: BackendProcess?
     @ObservationIgnored var api: APIClient?
-    @ObservationIgnored private(set) var socket: ChatSocket?
-    @ObservationIgnored private(set) var conversationSocketRequestID = UUID()
+    @ObservationIgnored private(set) var conversationFeed: ConversationFeed?
+    @ObservationIgnored private(set) var conversationRequestID = UUID()
     @ObservationIgnored private var conversationListPollingTask: Task<Void, Never>?
     @ObservationIgnored var backgroundRunsRequestID = UUID()
     @ObservationIgnored var backgroundRunsPollingTask: Task<Void, Never>?
@@ -228,9 +225,7 @@ final class AppStore {
             await reloadHistory()
 
             bootStep = .chat
-            let socketRequestID = UUID()
-            conversationSocketRequestID = socketRequestID
-            await connectChatSocket(conversationID: selectedConversationID, requestID: socketRequestID)
+            conversationFeed?.start()
             startQuestionPolling()
             startAutonomyPolling()
             conversationListPollingTask = Task { [weak self] in
@@ -263,11 +258,11 @@ final class AppStore {
         conversationListPollingTask?.cancel()
         questionPollingTask?.cancel()
         autonomyPollingTask?.cancel()
-        conversationSocketRequestID = UUID()
+        conversationRequestID = UUID()
         agentListRequestID = UUID()
         agentDetailRequestID = UUID()
         metricsRequestID = UUID()
-        socket?.close()
+        conversationFeed?.stop()
         backend?.stop()
     }
 
@@ -280,29 +275,31 @@ final class AppStore {
             return
         }
         let text = (override ?? composerText).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isSending, !chatBusy, booted, let socket else { return }
+        guard !text.isEmpty, !admittingChat, !chatBusy, booted, let api else { return }
         guard canSendChat else { return }
         let conversationID = selectedConversationID
+        let requestID = conversationRequestID
+        let steering = localRunId.map { ChatSteering(runID: $0) }
         if override == nil { composerText = "" }
         error = nil
-        messages.append(ChatMessage(
-            role: .user,
-            content: text,
-            createdAt: Date().ISO8601Format()
-        ))
-        let streaming = ChatMessage(role: .assistant, content: "")
-        streamingMessageId = streaming.id
-        messages.append(streaming)
         streamingStartedAt = Date()
         isSending = true
-        localRunId = nil
+        admittingChat = true
 
         Task {
             do {
-                try await socket.sendChat(text)
+                let run = try await api.submitChat(text, conversationID: conversationID, steering: steering)
+                guard selectedConversationID == conversationID, conversationRequestID == requestID else { return }
+                admittingChat = false
+                localRunId = run.id
+                conversationFeed?.observeAdmission(run)
+                await reloadHistory()
             } catch {
-                guard selectedConversationID == conversationID else { return }
-                handle(.failure(error.localizedDescription))
+                guard selectedConversationID == conversationID, conversationRequestID == requestID else { return }
+                admittingChat = false
+                self.error = "Could not confirm submission. Check the conversation before sending again: \(error.localizedDescription)"
+                await reloadHistory()
+                if conversationFeed?.state?.activeRun == nil { finishStreaming() }
             }
         }
     }
@@ -348,14 +345,14 @@ final class AppStore {
         guard changed else { return }
 
         let requestID = UUID()
-        conversationSocketRequestID = requestID
-        socket?.close()
-        socket = nil
+        conversationRequestID = requestID
+        conversationFeed?.stop()
+        conversationFeed = nil
+        admittingChat = false
         isSending = false
         localRunId = nil
         streamingMessageId = nil
         streamingStartedAt = nil
-        historyStale = false
         composerText = ""
         error = nil
         pendingInputRequests = []
@@ -367,8 +364,8 @@ final class AppStore {
         pendingPromptChanges = nil
         Task {
             await reloadHistory(conversationID: id, requestID: requestID)
-            guard selectedConversationID == id, conversationSocketRequestID == requestID else { return }
-            await connectChatSocket(conversationID: id, requestID: requestID)
+            guard selectedConversationID == id, conversationRequestID == requestID else { return }
+            conversationFeed?.start()
         }
     }
 
@@ -382,18 +379,17 @@ final class AppStore {
     /// summary the transcript keeps of a submitted question.
     func resolveInputRequest(_ request: InputRequest, values: [String: JSONValue]?, answer: String? = nil) {
         guard let api else { return }
-        var body: [String: JSONValue] = ["status": .string(values == nil ? "cancelled" : "submitted")]
-        if let values { body["values"] = .object(values) }
         let anchor = messages.last?.id
         Task {
             do {
-                try await api.postJSON("/api/input-requests/\(request.requestId)", body: .object(body))
+                try await api.answerChatInput(request.requestId, values: values, displayedCommand: request.approvalCommand)
                 pendingInputRequests.removeAll { $0.requestId == request.requestId }
                 inputRequestQueue.removeAll { $0.requestId == request.requestId }
                 answeredQuestions.append(AnsweredQuestion(
                     id: request.requestId, title: request.spec.title, answer: values == nil ? nil : answer,
                     skipped: values == nil, conversationId: request.conversationId, afterMessageID: anchor
                 ))
+                await reloadHistory()
             } catch {
                 self.error = error.localizedDescription
             }
@@ -404,7 +400,7 @@ final class AppStore {
         error = nil
     }
 
-    // MARK: Socket events
+    // MARK: Conversation synchronization
 
     func reloadConversations() async {
         guard let api else { return }
@@ -427,68 +423,46 @@ final class AppStore {
         }
     }
 
-    private func connectChatSocket(conversationID: String, requestID: UUID) async {
-        guard let api else { return }
-        guard selectedConversationID == conversationID,
-              requestID == conversationSocketRequestID else { return }
-        do {
-            let socket = try ChatSocket(api: api, conversationID: conversationID)
-            try await socket.connect(conversationID: conversationID)
-            guard requestID == conversationSocketRequestID,
-                  selectedConversationID == conversationID else {
-                socket.close()
-                return
-            }
-            self.socket = socket
-            Task { [weak self] in
-                for await event in socket.events {
-                    guard let self,
-                          self.selectedConversationID == conversationID,
-                          self.conversationSocketRequestID == requestID else { continue }
-                    self.handle(event)
-                }
-            }
-        } catch {
-            guard selectedConversationID == conversationID,
-                  requestID == conversationSocketRequestID else { return }
-            self.error = error.localizedDescription
-        }
-    }
-
     func reloadHistory(conversationID: String? = nil, requestID: UUID? = nil) async {
         let conversationID = conversationID ?? selectedConversationID
-        let requestID = requestID ?? conversationSocketRequestID
+        let requestID = requestID ?? conversationRequestID
+        guard selectedConversationID == conversationID, conversationRequestID == requestID else { return }
         historyLoading = true
         defer {
-            if selectedConversationID == conversationID, conversationSocketRequestID == requestID { historyLoading = false }
+            if selectedConversationID == conversationID, conversationRequestID == requestID { historyLoading = false }
+        }
+        guard chatReady != false else {
+            conversationFeed?.stop()
+            conversationFeed = nil
+            return
         }
         guard let api else { return }
-        do {
-            let detail = try await api.getConversation(conversationID, includePendingEpoch: true)
-            guard !Task.isCancelled,
-                  selectedConversationID == conversationID,
-                  conversationSocketRequestID == requestID else { return }
-            messages = detail.messages
-            latestMetrics = detail.latestMetrics
-            conversationEpochId = detail.epochId
-            pendingPromptChanges = detail.pendingChanges
-            for request in detail.pendingInputRequests ?? []
-            where !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
-                pendingInputRequests.append(request)
+        if conversationFeed == nil {
+            let feed = ConversationFeed(api: api, conversationID: conversationID)
+            feed.onRunFailure = { [weak self] run in
+                guard let self, self.selectedConversationID == conversationID,
+                      self.conversationRequestID == requestID else { return }
+                self.error = run.error ?? "The run failed. Open its trace for details."
             }
-        } catch {
-            let health = try? await api.get("/healthz", as: HealthResponse.self)
-            if let health {
-                chatReady = health.chatReady ?? health.connectionRequired.map { !$0 } ?? chatReady
+            feed.onChange = { [weak self, weak feed] in
+                guard let self, let feed, self.selectedConversationID == conversationID,
+                      self.conversationRequestID == requestID else { return }
+                self.messages = feed.messages
+                if let state = feed.state {
+                    self.latestMetrics = state.latestMetrics
+                    self.conversationEpochId = state.epochId
+                    self.pendingInputRequests = state.pendingInputRequests
+                    self.localRunId = state.activeRun?.id
+                    self.isSending = self.admittingChat || state.activeRun != nil
+                    if !self.isSending { self.streamingStartedAt = nil }
+                }
+                if let error = feed.error { self.error = error }
             }
-            let executionOffline = health?.connectionRequired == true
-                || health?.chatReady == false
-                || health?.status == "degraded"
-            guard !Task.isCancelled,
-                  selectedConversationID == conversationID,
-                  conversationSocketRequestID == requestID else { return }
-            self.error = executionOffline ? nil : error.localizedDescription
+            conversationFeed = feed
         }
+        await conversationFeed?.refresh()
+        guard selectedConversationID == conversationID, conversationRequestID == requestID else { return }
+        await reloadConversationEpoch(conversationID: conversationID)
     }
 
     func reloadMetrics() async {
@@ -500,104 +474,16 @@ final class AppStore {
         adoptLatestTraceID(from: detail.messages)
     }
 
-    /// True when a run-scoped event belongs to another channel's turn.
-    private func isRemote(_ runId: String?) -> Bool {
-        guard let runId else { return false }
-        return runId != localRunId
-    }
-
-    func handle(_ event: ChatSocketEvent) {
-        switch event {
-        case .runAccepted(let runId):
-            localRunId = runId
-        case .chunk(let delta, let runId):
-            guard !isRemote(runId) else { return }
-            if let index = streamingIndex { messages[index].content += delta }
-        case .completed(let assistantMessage, let runId):
-            if isRemote(runId) || !isSending {
-                remoteHistoryChanged()
-                return
-            }
-            if let assistantMessage, let index = streamingIndex {
-                if !assistantMessage.content.isEmpty { messages[index].content = assistantMessage.content }
-                if !assistantMessage.id.isEmpty { messages[index].id = assistantMessage.id }
-                messages[index].createdAt = assistantMessage.createdAt ?? messages[index].createdAt
-                messages[index].traceId = assistantMessage.traceId
-            }
-            finishStreaming()
-            if historyStale {
-                historyStale = false
-                Task { await reloadHistory() }
-            } else {
-                Task {
-                    await reloadMetrics()
-                    await reloadConversationEpoch()
-                }
-            }
-        case .reset:
-            removeStreaming()
-            pendingPromptChanges = false
-            Task { await reloadConversationEpoch() }
-        case .tool(let step, let runId):
-            guard !isRemote(runId) else { return }
-            let started = messages.lastIndex { message in
-                guard let live = message.liveStep, live.state == .running else { return false }
-                return step.id.isEmpty ? live.name == step.name : live.id == step.id
-            }
-            if step.state != .running, let index = started {
-                messages[index].liveStep?.result = step.result
-                messages[index].liveStep?.state = step.state
-            } else {
-                let message = ChatMessage(role: .tool, content: "", liveStep: step)
-                messages.insert(message, at: streamingIndex ?? messages.endIndex)
-            }
-        case .inputRequest(let request):
-            if !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
-                pendingInputRequests.append(request)
-            }
-        case .conversationActivity(let conversationID, _, _):
-            Task { await loadQuestions() }
-            Task { await refreshBackgroundRuns() }
-            if conversationID == selectedConversationID {
-                remoteHistoryChanged()
-            } else {
-                conversationActivityCount[conversationID, default: 0] += 1
-                if !conversations.contains(where: { $0.id == conversationID }) {
-                    Task { await reloadConversations() }
-                }
-            }
-        case .failure(let message):
-            error = message
-            removeStreaming()
-            Task { await reloadHistory() }
-        }
-    }
-
     var streamingIndex: Int? {
         guard let id = streamingMessageId else { return nil }
         return messages.firstIndex { $0.id == id }
     }
 
-    /// A remote run wrote to this conversation: refresh now, or after our
-    /// turn finishes so the live stream is not replaced mid-run.
-    private func remoteHistoryChanged() {
-        if isSending {
-            historyStale = true
-        } else {
-            Task { await reloadHistory() }
-        }
-    }
-
     func finishStreaming() {
-        if let index = streamingIndex { messages[index].createdAt = Date().ISO8601Format() }
         localRunId = nil
         streamingMessageId = nil
         streamingStartedAt = nil
         isSending = false
     }
 
-    private func removeStreaming() {
-        if let index = streamingIndex { messages.remove(at: index) }
-        finishStreaming()
-    }
 }

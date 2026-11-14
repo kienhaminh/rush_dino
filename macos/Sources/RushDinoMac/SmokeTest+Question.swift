@@ -20,8 +20,7 @@ func questionRoundTrip(_ store: AppStore, api: APIClient) async throws {
     store.selection = .workspace(.chat)
     store.agentChatVisible = false
     store.selectConversation(id: ConversationSelection.desktopDefaultID, navigate: false)
-    try await waitForHandoff(store) { store.socket != nil && !store.historyLoading && !store.chatBusy && !store.isSending }
-    try await store.socket?.ping()
+    try await waitForHandoff(store) { store.conversationFeed?.connected == true && !store.historyLoading && !store.chatBusy && !store.isSending }
 
     func ask() async throws -> (InputRequest, InputFieldSpec) {
         store.composerText = "ASK_QUESTION_SMOKE"

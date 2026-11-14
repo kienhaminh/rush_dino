@@ -220,7 +220,6 @@ async fn shell_side_effect_survives_restart(stale_request: bool) {
         root_run_id: None,
         root_chat: None,
         parent_context: None,
-        ws_event_tx: None,
         turn: crate::caller::Turn::Agent,
         permission_policy: crate::caller::PermissionPolicy::FullAccess,
         permission_task: None,

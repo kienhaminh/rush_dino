@@ -88,9 +88,7 @@ async fn connection_checks_persist_per_profile_until_the_profile_changes() {
         .await
         .expect("bind fake provider");
     let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
-    let fake = Router::new()
-        .route("/v1/chat/completions", post(fake_chat_completion))
-        .with_state(fail.clone());
+    let fake = support::responses_mock::routes(post(fake_chat_completion)).with_state(fail.clone());
     let fake_task = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
 
     let mut secrets = HashMap::new();
@@ -122,7 +120,7 @@ async fn connection_checks_persist_per_profile_until_the_profile_changes() {
     assert_eq!(status, StatusCode::OK, "{unchecked}");
     assert!(unchecked.is_null(), "an untested profile has no status");
 
-    // A test runs the model Main chat picked, so a profile with none is not tested yet.
+    // A fresh OpenAI connection can test the harness model without a picker or CLI setup.
     let (_, unpicked) = send(
         &app,
         Method::POST,
@@ -130,13 +128,10 @@ async fn connection_checks_persist_per_profile_until_the_profile_changes() {
         None,
     )
     .await;
-    assert_eq!(unpicked["ok"], false, "{unpicked}");
-    assert_eq!(
-        unpicked["message"],
-        "Set a model for second with `rushdino configure --model` first, then test again."
-    );
+    assert_eq!(unpicked["ok"], true, "{unpicked}");
+    assert_eq!(unpicked["model"], "gpt-6.1-terra");
     let (_, second) = send(&app, Method::GET, "/api/providers/second/connection", None).await;
-    assert!(second.is_null(), "a refused test records nothing: {second}");
+    assert_eq!(second["connected"], true, "{second}");
 
     let (_, tested) = send(
         &app,
@@ -213,5 +208,80 @@ async fn connection_checks_persist_per_profile_until_the_profile_changes() {
         .expect("read stored checks");
     assert!(!stored.contains("\"second\""), "{stored}");
 
+    fake_task.abort();
+}
+
+#[tokio::test]
+async fn fresh_settings_connection_starts_main_without_model_configuration() {
+    let home = tempfile::tempdir().expect("create fixture home");
+    let fail = Arc::new(AtomicBool::new(true));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let fake = support::responses_mock::routes(post(fake_chat_completion)).with_state(fail.clone());
+    let fake_task = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+    let (app, state) = support::build_test_app_with_state(
+        home.path(),
+        AppConfig::default(),
+        CredentialsConfig::default(),
+    )
+    .await;
+    assert!(state.engine_opt().is_none());
+    let (status, profile) = send(
+        &app,
+        Method::POST,
+        "/api/profiles",
+        Some(json!({
+            "name": "Settings connection",
+            "provider_kind": "openai",
+            "auth_method": "apikey",
+            "base_url": base_url,
+            "api_key": "fixture-api-key",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{profile}");
+    let id = profile["id"].as_str().unwrap();
+    assert!(
+        state.engine_opt().is_some(),
+        "saving the first connection starts Main"
+    );
+    let (_, failed) = send(
+        &app,
+        Method::POST,
+        &format!("/api/providers/{id}/test-connection"),
+        None,
+    )
+    .await;
+    assert_eq!(failed["ok"], false, "{failed}");
+    assert_eq!(
+        failed["message"],
+        "Connection test failed. Check the profile credentials."
+    );
+    fail.store(false, Ordering::SeqCst);
+    let (_, passed) = send(
+        &app,
+        Method::POST,
+        &format!("/api/providers/{id}/test-connection"),
+        None,
+    )
+    .await;
+    assert_eq!(passed["ok"], true, "{passed}");
+    assert_eq!(passed["model"], "gpt-6.1-terra");
+    let (_, health) = send(&app, Method::GET, "/healthz", None).await;
+    assert_eq!(health["chat_ready"], true, "{health}");
+    // A second connection must not silently replace the one just configured.
+    send(
+        &app,
+        Method::POST,
+        "/api/profiles",
+        Some(json!({
+            "name": "Other connection", "provider_kind": "openai", "auth_method": "apikey",
+            "base_url": base_url, "api_key": "other-key",
+        })),
+    )
+    .await;
+    let (_, config) = send(&app, Method::GET, "/api/config", None).await;
+    assert_eq!(config["chat_model_choice"]["profile_id"], id);
+    assert_eq!(config["chat_model_choice"]["model"], "gpt-6.1-terra");
     fake_task.abort();
 }

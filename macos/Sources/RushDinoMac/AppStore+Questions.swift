@@ -31,7 +31,7 @@ extension AppStore {
         }
     }
 
-    /// Questions raised in other conversations send no event on this socket, so poll.
+    /// The selected conversation feed does not notify about other conversations.
     func startQuestionPolling() {
         questionPollingTask?.cancel()
         questionPollingTask = Task { [weak self] in

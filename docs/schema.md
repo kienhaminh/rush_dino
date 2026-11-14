@@ -36,6 +36,13 @@ Main Steering requests retain their request identity and canonical user message 
 without duplicating a message. Admission and the run's closing barrier use the
 same SQLite writer transaction boundary (ADR 0010).
 
+The display feed journals identifiers, never transcript bodies, in
+`conversation_changes`. Source mutations and invalidations commit together;
+`conversation_change_meta` retains the head and pruning floor independently of
+the bounded journal. `conversation_feed_generations` changes inside reset's
+transaction, including an empty reset, so old update and history cursors cannot
+silently resume across it (ADR 0031).
+
 ## Rules
 
 - Put each semantic change in a new `crates/common/migrations/<UTC YYYYMMDDHHMMSS>_description.sql`

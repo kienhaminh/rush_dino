@@ -9,25 +9,16 @@ func autonomyRoundTrip(_ api: APIClient) async throws {
     }
     var artifact: [String: JSONValue] = [:]
 
-    let initial = try await api.getKillSwitch()
-    try check(!initial.engaged, "kill switch engaged in a fresh home")
-    let engaged = try await api.setKillSwitch(engaged: true)
-    try check(engaged.engaged && engaged.changedBy == "operator:desktop", "engage returned \(engaged)")
-    try check(try await api.getKillSwitch().engaged, "engaged state not persisted")
-    let released = try await api.setKillSwitch(engaged: false)
-    let afterRelease = try await api.getKillSwitch()
-    try check(!released.engaged && !afterRelease.engaged, "release did not stick")
-    artifact["killSwitch"] = .object([
-        "engagedBy": .string(engaged.changedBy ?? ""),
-        "releasedAt": .string(released.changedAt ?? ""),
-    ])
-    print("smoke: kill switch engage/release ok (\(engaged.changedBy ?? "?"))")
-
     do {
         _ = try await api.resumeAgent("smoke-missing-agent")
         throw APIError(message: "autonomy: resuming an unknown agent succeeded")
     } catch let error as APIError where error.statusCode == 404 {}
-    _ = try await api.getAgents()
+    let agents = try await api.getAgents()
+    try check(agents.items.allSatisfy { !$0.health.autoPaused }, "agent auto-paused in a fresh home")
+    artifact["agents"] = .object([
+        "count": .number(Double(agents.items.count)),
+        "unknownResumeRefused": .bool(true),
+    ])
     print("smoke: agent resume ok")
 
     if let path = ProcessInfo.processInfo.environment["RUSHDINO_SMOKE_ARTIFACT"] {

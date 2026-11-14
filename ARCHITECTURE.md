@@ -20,19 +20,24 @@ request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
 Main resolves its default model and agent runtime configuration through one fallible
 resolver; a failed resolution never selects a stale fallback.
+Chat's Auto choice uses that resolver; an explicit browser choice pins only the next
+turn. Steering and unconfirmed-send recovery retain the admitted request's model.
 User-directed progress (`send_user`) is a durable notification intent tied to its current
 run, never a model-selected destination. Canonical outcome publication and notification
 intents commit together. Progress events project into the web transcript without entering the
 model's assistant/tool-result sequence.
 The conversation domain also owns the web's display transcript: sent messages retain
 their identity across completion, separately from model context. A run ends on a
-model response without tool calls; reaching a safety limit fails it without an extra
-summary call. Run status is not a required closing message (ADR 0090, 0101).
+model response without tool calls. The tool-round budget permits a response to the
+last allowed round, but no further tool execution; an over-budget tool request or
+persistent repetition fails without a forced summary. Run status is not a required
+closing message (ADR 0090, 0101).
 The runtime owns operator Steering requests for the active Main run, distinct from
 the queue of new turns. Durable admission and completion share a serialization
 boundary so the model cannot finish with accepted steering unread. Steering
-preserves completed effects and frozen authority; cancellation suppresses late
-completion output without removing messages already delivered (ADR 0010).
+preserves completed effects and frozen authority; cancellation closes in-flight
+model requests and suppresses late completion output without removing messages
+already delivered (ADR 0010, 0033).
 Safety belongs to the core runtime. Bootstrap loads it once and preserves the
 lifetimes of caller tokens and background processes across provider refreshes. Core app construction
 recovers interrupted effects and prepares chat without starting inbox dispatch or
@@ -88,7 +93,7 @@ pending projections are rebuilt for each model request (ADR 0099).
 | --- | --- |
 | Web app (`web/`) | Primary operator surface; origin-scoped browser storage holds a session started by a one-time launch link. The web listener or dev gateway admits explicit session credentials as the operator; API signing and provider secrets stay server-side |
 | macOS app (`macos/`) | Optional native client; launches its own local server |
-| Server | HTTP/WebSocket adapters, provider resolution, the web host and background timers (idle compaction, Dreaming schedule, retention) |
+| Server | HTTP/SSE/WebSocket adapters, provider resolution, the web host and background timers (idle compaction, Dreaming schedule, retention) |
 | Agent runtime | Turns, delegation, conversation completion, queues, Epochs, cancellation, tools, Background processes, Memory, Dreaming |
 | Providers | LLM transports, model catalog/tiers and subscription quotas |
 | Auth | Provider subscription sign-in (OAuth) and token refresh |
@@ -99,6 +104,15 @@ pending projections are rebuilt for each model request (ADR 0099).
 Web screens compose the shadcn design-system components in `web/src/components/ui/`.
 Those components own appearance and variants; screens own layout. The web lint
 gate enforces this boundary and semantic theme colors (ADR 0031).
+The agent's display reader owns transaction-consistent transcript projection and
+durable invalidations. The server combines it with live-input revisions and
+signed cursors; web and macOS merge delta identities and pages without replacing the
+live cursor. An authenticated, conversation-scoped SSE stream wakes that reader;
+it carries no transcript or applied cursor and never admits work. HTTP still
+owns mutations, and delta polling covers a disconnected stream. This feed is a
+display synchronization boundary, not a second event runtime or an execution
+replay log. There is no chat WebSocket; the separate dictation WebSocket carries
+bidirectional audio only (ADR 0031).
 Agent identity uses client-rendered initials; generated teammate drawings and their
 server endpoint are retired. The branded Dino mascot remains separate (ADR 0097).
 
@@ -109,7 +123,7 @@ WSL2 is an optional Linux runtime path (ADR 0078).
 ```text
 web app / macOS app / rushdino CLI
                 |
-       Local HTTP + WebSocket server
+       Local HTTP + SSE server (dictation: WebSocket)
                 |
        Runtime ---> Providers
           |        |        |

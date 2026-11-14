@@ -177,6 +177,20 @@ pub async fn create_profile(
 
     validate_base_url(&profile)?;
 
+    // Explicitly adding the first OpenAI connection also admits custom endpoints to Main.
+    if profile.provider_kind == Provider::OpenAI
+        && config.chat_model_choice.is_none()
+        && !config
+            .profiles
+            .iter()
+            .any(|other| other.id != profile.id && other.provider_kind == Provider::OpenAI)
+    {
+        config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+            profile_id: profile.id.clone(),
+            model: crate::provider_runtime::DEFAULT_MAIN_MODEL.to_owned(),
+        });
+    }
+
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;
     drop(config_file_guard);
@@ -576,14 +590,14 @@ pub async fn test_provider_connection(
             false,
         ),
     };
-    // A test runs the model Main chat picked; with none there is nothing to test yet.
-    if is_saved_profile && config.chat_model_for(&profile.id).is_none() {
+    if is_saved_profile
+        && profile.provider_kind != Provider::OpenAI
+        && config.chat_model_for(&profile.id).is_none()
+    {
         return Ok(Json(TestConnectionResponse {
             ok: false,
-            message: format!(
-                "Set a model for {} with `rushdino configure --model` first, then test again.",
-                profile.name
-            ),
+            message: "Main currently requires an OpenAI connection. Add one in Settings to start chatting."
+                .to_owned(),
             remote_verified: false,
             verification: "failed".to_owned(),
             model: None,

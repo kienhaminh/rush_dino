@@ -16,13 +16,8 @@ struct RushDinoApp: App {
         MenuBarExtra {
             MenuBarContent(store: appDelegate.store)
         } label: {
-            if appDelegate.store.killSwitchEngaged {
-                Image(systemName: "poweroff")
-                    .accessibilityLabel("RushDino, kill switch enabled")
-            } else {
-                Image(nsImage: MenuBarIcon.image)
-                    .accessibilityLabel("RushDino")
-            }
+            Image(nsImage: MenuBarIcon.image)
+                .accessibilityLabel("RushDino")
         }
         .commands {
             CommandGroup(before: .sidebar) {

@@ -65,10 +65,8 @@ impl IpRateLimiter {
 
 /// Pre-configured limiters for the standard RushDino endpoints.
 pub struct EndpointLimiters {
-    /// POST /api/chat — 10 req/min burst, 2 req/s sustained
+    /// Chat and run admission — burst 10, 2 req/s sustained
     pub chat: IpRateLimiter,
-    /// GET /api/ws/chat — 5 connections/min
-    pub ws_chat: IpRateLimiter,
     /// GET /api/conversations/* — 60 req/min
     pub conversations: IpRateLimiter,
 }
@@ -77,7 +75,6 @@ impl EndpointLimiters {
     pub fn new() -> Self {
         Self {
             chat: IpRateLimiter::new(2, 10),
-            ws_chat: IpRateLimiter::new(1, 5),
             conversations: IpRateLimiter::new(60, 60),
         }
     }

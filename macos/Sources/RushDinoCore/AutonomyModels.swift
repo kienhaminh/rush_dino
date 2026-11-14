@@ -1,18 +1,5 @@
 import Foundation
 
-/// `GET/POST /api/system/kill-switch`.
-public struct KillSwitchState: Decodable, Equatable, Sendable {
-    public let engaged: Bool
-    public let changedBy: String?
-    public let changedAt: String?
-
-    public init(engaged: Bool, changedBy: String?, changedAt: String?) {
-        self.engaged = engaged
-        self.changedBy = changedBy
-        self.changedAt = changedAt
-    }
-}
-
 /// Failure counters flattened into Agents.
 public struct ItemHealth: Decodable, Hashable, Sendable {
     public let consecutiveFailures: Int

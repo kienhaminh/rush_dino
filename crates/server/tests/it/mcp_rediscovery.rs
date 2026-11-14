@@ -38,14 +38,13 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use futures::{SinkExt, StreamExt};
+use futures::StreamExt;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig, McpServerConfig,
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::Message;
 
 const SECRET: &str = "mcp-rediscovery-operator-secret";
 
@@ -226,28 +225,9 @@ impl Harness {
     }
 
     async fn turn(&self, message: &str) -> (Value, String) {
-        let mut socket = signed::connect_chat(&self.base, SECRET).await;
-        socket
-            .send(Message::Text(
-                json!({"conversation_id": "desktop", "message": message}).to_string(),
-            ))
-            .await
-            .expect("send chat");
-        tokio::time::timeout(Duration::from_secs(20), async {
-            while let Some(Ok(frame)) = socket.next().await {
-                let Message::Text(text) = frame else { continue };
-                let payload: Value = serde_json::from_str(&text).unwrap_or_default();
-                match payload["type"].as_str() {
-                    Some("assistant_message") => return,
-                    Some("error") => panic!("chat {message:?} failed: {payload}"),
-                    _ => {}
-                }
-            }
-            panic!("socket closed before the reply");
-        })
-        .await
-        .expect("reply within timeout");
-        let _ = socket.close(None).await;
+        signed::Signed::new(self.base.clone(), SECRET)
+            .turn("desktop", message)
+            .await;
         let detail = self
             .request(reqwest::Method::GET, "/api/conversations/desktop")
             .await;

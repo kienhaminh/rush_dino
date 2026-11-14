@@ -222,7 +222,7 @@ async fn drive(
         }
     }
     let mut iteration = first_iteration;
-    while iteration < config.max_iterations {
+    while iteration <= config.max_iterations && !guard.stalled() {
         if inject_steering(&mut messages, &archived, false).await? {
             last_sent_user_content = None;
         }
@@ -284,6 +284,11 @@ async fn drive(
                 completion_transcript(messages, archived),
                 all_timing,
             ));
+        }
+
+        // The last tool round still needs a response, but cannot authorize more tools.
+        if iteration == config.max_iterations {
+            break;
         }
 
         messages.push(Message {

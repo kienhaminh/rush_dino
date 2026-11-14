@@ -54,6 +54,43 @@ Why: an operator can dictate into the same draft they review and send, without e
 - Local development reuses `~/.rushdino` by default, including config, provider
   credentials and database, so starting dev preserves the operator's setup.
   An explicit `RUSHDINO_HOME` selects a different home; tests use isolated homes.
+- Main chat reads a bounded display feed, not the full transcript. Its signed,
+  opaque cursor joins a durable invalidation sequence with the live-input
+  revision; it is scoped to the operator, conversation, reset generation and
+  server instance. It synchronizes current display state, not every intermediate
+  transition.
+- SSE sends conversation-change notices; HTTP owns chat admission, steering,
+  approval answers and durable snapshot/delta reads. A notice carries no transcript
+  or recovery cursor. Each connection starts with a notice so reconnect reconciles
+  from the client's last applied delta cursor, not its last received SSE event.
+  Web and macOS use authenticated HTTP streams, pause transcript polling while
+  connected and resume polling on transport or delta failure. Reconnect backs
+  off from one to thirty seconds; heartbeats are not transcript updates.
+- When health reports chat unavailable, macOS leaves the engine-owned history
+  feed stopped and shows the Settings connection guidance. Connecting a provider
+  through Settings resumes history and SSE without a conversation switch or app
+  restart. Read failures while chat is ready remain visible errors.
+- The server checks identifier-only watermarks every 250 ms while a stream is
+  subscribed, with no database connection held between checks and no new worker.
+  Streams have a shared concurrency limit and release capacity on disconnect.
+  This bounds the first implementation without wiring every writer to a separate
+  event bus. Web and macOS share this contract; the legacy chat WebSocket,
+  its command frames and transport-specific agent plumbing are removed.
+  Dictation retains its separate bidirectional audio WebSocket.
+- The initial snapshot contains the newest 100 messages. Older pages preserve
+  raw stored timestamp, stream and rowid ordering; live upserts and removals win
+  over overlapping history responses. Identity, never text, deduplicates bubbles.
+  MessageScroller owns prepend anchoring. A failed history request retains the
+  transcript and can be retried.
+- SQL-derived messages, traces, run state, metrics and approvals share one read
+  transaction. Live-input publication and cleanup advance a synchronous revision;
+  a concurrent change retries the read. A 65,536-entry identifier-only journal
+  bounds retention; more than 500 invalidations in one delta requires resync.
+  Expired, foreign, reset or restart cursors return
+  `conversation_resync_required`; inaccessible conversations remain not found.
+  Resync replaces the accumulated display with a fresh bounded snapshot. History
+  pagination never advances the live cursor; prompt/configuration diffs remain
+  an explicit, on-demand read.
 - Navigation uses browser history paths such as `/chat` and
   `/settings?section=providers`. Legacy hash links are upgraded before the router
   starts. Both web hosts serve the app shell for workspace paths on direct entry
@@ -83,6 +120,7 @@ Why: an operator can dictate into the same draft they review and send, without e
   `tokens.css`. The root is 16 px, so Tailwind's spacing unit is 4 px.
 
 - Home has a collapsible left sidebar with Main chat.
+- The chat composer offers a searchable provider/model picker with Auto first, grouped with microphone and Send on the right; skill selection stays on the left. The model trigger is a compact pill with bounded text, and its menu opens end-aligned. Auto uses the harness default; explicit selections are browser-local and apply to the next turn. The picker stays disabled during a run so steering cannot replace its frozen model. Settings owns connection credentials and testing; new OpenAI connections need no CLI model setup.
 - System-wide auto compaction controls belong in Settings → General: enabled state, inactivity in minutes and context threshold as a percentage, with validated values and an explicit Save action.
 - Settings keeps one centered, scrollable column and the existing navigation.
   Grouped rows use the shared Card surface with a flush variant; each group
@@ -171,7 +209,7 @@ Why: an operator can dictate into the same draft they review and send, without e
   returns that space to Chat; the mobile overlay reserves no conversation width.
 - Chat motion follows actual state changes: persistent accordion chevrons and
   panel tracks explain expansion, meters interpolate through transforms, and
-  changed status labels and send/stop icons settle in place. Transitions last
+  changed status labels and send icons settle in place. Transitions last
   160–200 ms and respect reduced motion. Transcript streaming and scroll anchoring
   remain owned by MessageScroller; polling does not replay whole panels.
 - Sending a chat message moves the draft into the transcript immediately.
@@ -195,9 +233,10 @@ ports right.
 
 ## Main sends deliberate progress through `send_user` (ADR 0090)
 
-- Main communicates with the operator proactively through `send_user` for status updates, milestones, blockers, and answers. Plain model text produced alongside tool calls stays internal. The ReAct loop ends when the model returns no tool calls, even with empty text; no `final_answer`, `finish` or extra model call is required. Plain text is a fallback only when no presentation tool succeeded in the turn. Questions still use `request_user_input`; a sent message does not suspend the run or capture the next incoming message.
+- Main can use `send_user` throughout its active run for status updates, milestones, blockers, and answers. The prompt does not instruct Main to stop after sending or prescribe a finish sequence. Plain model text produced alongside tool calls stays internal. The ReAct loop ends when the model returns no tool calls, even with empty text; no `final_answer` or `finish` is required. Plain text is a fallback only when no presentation tool succeeded in the turn. Questions still use `request_user_input`; a sent message does not suspend the run or capture the next incoming message.
+- Main chat has no Stop control. The operator sends steering messages while work continues in the same run; runtime cancellation remains available to internal lifecycle owners and the run API.
 - In the web chat, each sent message is its own bubble, visible while the run continues. Completion changes the working indicator, not the delivered bubbles' identities, timestamps or count. The conversation domain owns this display projection separately from the model's assistant/tool-result sequence; an internal completion copy of an already sent message is not another bubble. Trace details open on demand rather than framing each turn with a completion banner.
-- A safety stop (persistent tool repetition or the iteration limit) fails the run without asking the model for a forced summary. Already delivered messages remain visible; a safety stop is not a successful answer.
+- The iteration limit bounds executed tool rounds. After the last allowed round, the model may consume its results and return without tool calls; that completes normally, including after `send_user`. Any further tool request fails the run before dispatch, and persistent repetition still fails without another provider call. No forced-summary prompt or hidden tools turn exhaustion into success. Already delivered messages remain visible; a safety stop is not a successful answer.
 - The tool accepts text only. Its active run determines the destination; a model cannot name another conversation. Delegates and background agents do not receive this capability.
 - Progress events are stored in `user_notifications` separately from model messages so they cannot split assistant/tool-result groups. The transcript projects these events and hides an identical final duplication; identical progress/final presentation uses a message link committed with the final answer, never lossy trace links. Reset clears the conversation's progress events.
 

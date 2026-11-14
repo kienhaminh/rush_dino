@@ -199,6 +199,14 @@ def main():
                 backend = subprocess.Popen([str(binary)], env=env, cwd=ROOT, stdout=backend_log, stderr=subprocess.STDOUT)
                 processes.append(backend)
                 ready(f'http://127.0.0.1:{backend_port}/healthz', backend)
+                if '--updates' in sys.argv:
+                    with sqlite3.connect(home / 'data.db') as db:
+                        db.executemany(
+                            'INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES(?,?,?,?,?)',
+                            [(f'history-{i:03}', 'desktop', 'user' if i % 2 == 0 else 'assistant',
+                              f'Historical message {i:03}: reviewing the Main chat implementation and its acceptance criteria.',
+                              f'2026-11-01T10:{i // 60:02}:{i % 60:02}.000001Z') for i in range(250)],
+                        )
                 if '--tool-activity' in sys.argv:
                     now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
                     rows = []
@@ -268,6 +276,8 @@ def main():
                     browser_args.append('--skills')
                 if '--steering' in sys.argv:
                     browser_args.append('--steering')
+                if '--updates' in sys.argv:
+                    browser_args.append('--updates')
                 result = subprocess.run(browser_args, cwd=ROOT / 'web', env=env)
                 if result.returncode:
                     raise RuntimeError('Browser smoke failed; see ' + str(evidence))

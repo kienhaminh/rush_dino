@@ -1,13 +1,11 @@
-//! HMAC-signed HTTP and WebSocket client for a server bound to a real port.
+//! HMAC-signed HTTP client for a server bound to a real port.
 use std::time::Duration;
 
 use axum::Router;
-use futures::{SinkExt, StreamExt};
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::{sync::oneshot, task::JoinHandle};
-use tokio_tungstenite::tungstenite::Message;
 
 pub async fn serve(app: Router) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -211,78 +209,75 @@ impl Signed {
             .is_ok()
     }
 
-    /// One chat turn over WebSocket; returns the final assistant message.
+    pub async fn events(&self, conversation: &str) -> reqwest::Response {
+        let path = format!("/api/conversations/{conversation}/events");
+        let response = self
+            .client
+            .get(format!("{}{path}", self.base))
+            .header("authorization", self.authorization("GET", &path, b""))
+            .send()
+            .await
+            .expect("open conversation events");
+        assert!(
+            response.status().is_success(),
+            "events: {}",
+            response.status()
+        );
+        assert_eq!(response.headers()["content-type"], "text/event-stream");
+        response
+    }
+
+    /// One admitted HTTP turn; returns its persisted display message through updates.
     pub async fn turn(&self, conversation: &str, message: &str) -> Value {
         self.turn_with(conversation, message, json!({})).await
     }
 
     /// A chat turn whose payload also carries `extra` fields, e.g. `profile_id`.
     pub async fn turn_with(&self, conversation: &str, message: &str, extra: Value) -> Value {
-        let mut socket = connect_chat(&self.base, &self.secret).await;
-        let mut payload = json!({"conversation_id": conversation, "message": message});
+        let before = self
+            .get(&format!("/api/conversations/{conversation}/updates"))
+            .await;
+        let mut payload = json!({"conversationId": conversation, "message": message});
         for (key, value) in extra.as_object().into_iter().flatten() {
             payload[key] = value.clone();
         }
-        socket
-            .send(Message::Text(payload.to_string()))
-            .await
-            .expect("send chat");
-        let reply = tokio::time::timeout(Duration::from_secs(20), async {
-            let mut accepted_run = None;
-            while let Some(Ok(frame)) = socket.next().await {
-                let Message::Text(text) = frame else { continue };
-                let payload: Value = serde_json::from_str(&text).unwrap_or_default();
-                match payload["type"].as_str() {
-                    Some("run_accepted") => {
-                        accepted_run = payload["run_id"].as_str().map(str::to_owned);
-                    }
-                    Some("assistant_message")
-                        if accepted_run
-                            .as_deref()
-                            .is_some_and(|run| payload["run_id"] == run) =>
-                    {
-                        return payload;
-                    }
-                    Some("error") => {
-                        panic!("chat failed while awaiting run {accepted_run:?}: {payload}")
-                    }
-                    _ => {}
+        let run = self.post("/api/runs", payload).await;
+        let terminal = self
+            .wait_terminal(run["id"].as_str().expect("admitted run id"))
+            .await;
+        assert_eq!(terminal["state"], "completed", "{terminal}");
+        let updates = self
+            .get(&format!(
+                "/api/conversations/{conversation}/updates?cursor={}",
+                before["cursor"].as_str().unwrap()
+            ))
+            .await;
+        updates["upserts"]
+            .as_array()
+            .expect("delta upserts")
+            .iter()
+            .map(|entry| &entry["message"])
+            .rev()
+            .find(|message| message["role"] == "assistant" && message["tool_calls"].is_null())
+            .cloned()
+            .unwrap_or_else(|| panic!("completed turn has no delivered reply: {updates}"))
+    }
+
+    pub async fn wait_terminal(&self, run: &str) -> Value {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let detail = self.get(&format!("/api/runs/{run}")).await;
+                let snapshot = &detail["snapshot"];
+                if matches!(
+                    snapshot["state"].as_str(),
+                    Some("completed" | "failed" | "aborted")
+                ) {
+                    return snapshot.clone();
                 }
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            panic!("socket closed before the reply");
         })
         .await
-        .expect("reply within timeout");
-        let _ = socket.close(None).await;
-        reply
+        .expect("run reaches a terminal state")
     }
-}
-
-/// Opens a signed chat WebSocket, waiting out the server's one-socket-a-second limit.
-pub async fn connect_chat(
-    base: &str,
-    secret: &str,
-) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
-    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error};
-    let url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-    for _ in 0..6 {
-        let mut request = url
-            .clone()
-            .into_client_request()
-            .expect("websocket request");
-        request.headers_mut().insert(
-            "authorization",
-            authorization(secret, "GET", "/api/ws/chat", b"")
-                .parse()
-                .unwrap(),
-        );
-        match tokio_tungstenite::connect_async(request).await {
-            Ok((socket, _)) => return socket,
-            Err(Error::Http(response)) if response.status() == 429 => {
-                tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
-            }
-            Err(error) => panic!("connect websocket: {error:?}"),
-        }
-    }
-    panic!("the chat WebSocket stayed rate limited");
 }

@@ -22,6 +22,7 @@ pub mod conversation;
 mod conversation_completion;
 mod conversation_mapper;
 mod conversation_storage;
+pub mod conversation_updates;
 pub mod danger;
 pub mod dreaming;
 pub mod engine;

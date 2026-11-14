@@ -11,7 +11,6 @@ func renderBrainScenes(_ output: URL) throws {
     let store = AppStore()
     store.launching = false
     store.booted = true
-    store.killSwitch = KillSwitchState(engaged: false, changedBy: nil, changedAt: nil)
     store.selection = .workspace(.brain)
     if let note = memory.dailyFiles.first {
         store.brainDrafts[note.path] = note.content + "\n- Ask to confirm the rollback scope."

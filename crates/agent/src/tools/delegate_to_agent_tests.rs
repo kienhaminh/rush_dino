@@ -1,6 +1,7 @@
 use super::*;
 use crate::agent_manager::AgentTemplate;
 use rushdino_providers::CompletionsProvider;
+use tokio::sync::mpsc;
 
 async fn delegation_fixture() -> (
     tempfile::TempDir,
@@ -98,7 +99,6 @@ async fn interrogate_early_checkpoint_drops_teammate_tools() {
             root_run_id: None,
             root_chat: None,
             parent_context: None,
-            ws_event_tx: None,
         };
         crate::approval_checkpoint::scope(
             json!({}),
@@ -196,7 +196,6 @@ async fn resume(tool: &DelegateToAgentTool, saved: Value) -> (Result<String>, Va
         root_run_id: None,
         root_chat: None,
         parent_context: None,
-        ws_event_tx: None,
     };
     crate::approval_checkpoint::scope(
         json!({}),

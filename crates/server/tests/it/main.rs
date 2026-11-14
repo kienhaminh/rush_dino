@@ -20,6 +20,7 @@ mod cli_approval_restart;
 #[cfg(target_os = "macos")]
 mod codex_images;
 mod config_concurrency;
+mod conversation_updates;
 mod dangerous_commands;
 mod delegate_child_run_lifecycle;
 mod delegate_failures;
@@ -77,6 +78,7 @@ mod provider_secrets;
 mod reasoning_persistence;
 mod refresh_prompt;
 mod reply_surface;
+mod run_overrides;
 mod run_titles;
 mod runtime_clock;
 mod selected_skills;
@@ -105,6 +107,5 @@ mod vercel;
 mod web_host;
 mod web_search_failures;
 mod worktree_scripts;
-mod ws_chat_overrides;
 
 mod claimed_approval_recovery;

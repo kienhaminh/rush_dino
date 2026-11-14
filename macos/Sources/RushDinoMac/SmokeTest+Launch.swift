@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import RushDinoCore
+import SwiftUI
 
 /// Drives the launch splash through a real `AppStore` in a throwaway home: a
 /// server that exits at once keeps the splash up with the error, then Retry
@@ -54,8 +56,21 @@ func launchRoundTrip() async throws {
         throw APIError(message: "launch: retry did not walk the boot steps to a lifted splash: \(steps.map(\.0))")
     }
     print("smoke: launch retry reached ready and lifted the splash in \(Int(lifted * 1000)) ms")
-    guard store.needsProviderConnection, store.error == nil else {
+    guard store.needsProviderConnection, !store.canSendChat, store.error == nil,
+          !store.historyLoading, store.conversationFeed == nil else {
         throw APIError(message: "launch: a home without a connected provider did not say how to enable chats: \(store.error ?? "no error")")
+    }
+    print("smoke: providerless launch shows Settings guidance without a chat feed or error")
+    if let directory = environment["RUSHDINO_PAGES_ARTIFACT_DIR"] {
+        let output = URL(fileURLWithPath: directory, isDirectory: true)
+        try fm.createDirectory(at: output, withIntermediateDirectories: true)
+        for scheme in [ColorScheme.dark, .light] {
+            let name = scheme == .dark ? "dark" : "light"
+            try snapshot(RootView(store: store).environment(\.colorScheme, scheme),
+                         appearance: scheme == .dark ? .darkAqua : .aqua,
+                         size: NSSize(width: 1180, height: 720),
+                         to: output.appendingPathComponent("launch-providerless-\(name).png"))
+        }
     }
 
     // Quick switches through a stale load: the loader must clear whether the
@@ -63,9 +78,12 @@ func launchRoundTrip() async throws {
     store.selectConversation(id: "launch-smoke-a", navigate: false)
     store.selectConversation(id: "launch-smoke-b", navigate: false)
     _ = try await historyLoaderSettles(store, on: "launch-smoke-b")
-    guard store.needsProviderConnection, store.error == nil, store.messages.isEmpty else {
+    guard store.needsProviderConnection, store.error == nil, store.messages.isEmpty,
+          store.conversationFeed == nil else {
         throw APIError(message: "launch: offline history without a connected provider showed \(store.error ?? "no error")")
     }
+    store.selectConversation(id: ConversationSelection.desktopDefaultID, navigate: false)
+    _ = try await historyLoaderSettles(store, on: ConversationSelection.desktopDefaultID)
     guard let api = store.api else { throw APIError(message: "launch: booted store has no API client") }
     let profile = try await api.createProfile(ProfileDraft(
         name: "Launch smoke", providerKind: .openai, defaultModel: "gpt-6.1-terra",
@@ -78,9 +96,11 @@ func launchRoundTrip() async throws {
         throw APIError(message: "launch: connecting a provider did not enable independent chat")
     }
     await store.loadProfiles()
-    guard !store.needsProviderConnection, store.canSendChat else {
-        throw APIError(message: "launch: a connected provider did not enable sending")
+    guard !store.needsProviderConnection, store.canSendChat, store.error == nil,
+          store.conversationFeed?.state != nil else {
+        throw APIError(message: "launch: a connected provider did not enable sending and resume history: \(store.error ?? "no error")")
     }
+    print("smoke: connecting a provider resumes chat history without a conversation switch")
     store.selectConversation(id: "launch-smoke-c", navigate: false)
     store.selectConversation(id: ConversationSelection.desktopDefaultID, navigate: false)
     let historyLoaded = try await historyLoaderSettles(store, on: ConversationSelection.desktopDefaultID)

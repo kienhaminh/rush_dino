@@ -128,7 +128,7 @@ pub async fn rate_limit_middleware(
 
     let result = match path.as_str() {
         "/api/chat" => limiters.chat.check(ip),
-        "/api/ws/chat" => limiters.ws_chat.check(ip),
+        "/api/runs" if request.method() == axum::http::Method::POST => limiters.chat.check(ip),
         p if p.starts_with("/api/conversations") => limiters.conversations.check(ip),
         _ => Ok(()),
     };

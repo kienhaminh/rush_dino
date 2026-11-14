@@ -31,8 +31,14 @@ struct PendingInputRequest {
     generation: Uuid,
 }
 
+#[derive(Default)]
+struct PendingRequests {
+    entries: HashMap<String, PendingInputRequest>,
+    revision: u64,
+}
+
 struct PendingGuard<'a> {
-    pending: &'a StdMutex<HashMap<String, PendingInputRequest>>,
+    pending: &'a StdMutex<PendingRequests>,
     request_id: String,
     generation: Uuid,
 }
@@ -41,17 +47,19 @@ impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
         let mut pending = self.pending.lock().expect("pending requests lock poisoned");
         if pending
+            .entries
             .get(&self.request_id)
             .is_some_and(|entry| entry.generation == self.generation)
         {
-            pending.remove(&self.request_id);
+            pending.entries.remove(&self.request_id);
+            pending.revision += 1;
         }
     }
 }
 
 pub struct InputRequestGate {
     sessions: Mutex<HashMap<String, mpsc::Sender<InputRequest>>>,
-    pending: StdMutex<HashMap<String, PendingInputRequest>>,
+    pending: StdMutex<PendingRequests>,
     timeout: Duration,
     durable: Option<ApprovalCheckpointStore>,
     durable_lock: Mutex<()>,
@@ -65,7 +73,7 @@ impl InputRequestGate {
     pub fn with_timeout(timeout: Duration) -> Arc<Self> {
         Arc::new(Self {
             sessions: Mutex::new(HashMap::new()),
-            pending: StdMutex::new(HashMap::new()),
+            pending: StdMutex::new(PendingRequests::default()),
             timeout,
             durable: None,
             durable_lock: Mutex::new(()),
@@ -75,7 +83,7 @@ impl InputRequestGate {
     pub fn with_durable_store(pool: Arc<sqlx::SqlitePool>) -> Arc<Self> {
         Arc::new(Self {
             sessions: Mutex::new(HashMap::new()),
-            pending: StdMutex::new(HashMap::new()),
+            pending: StdMutex::new(PendingRequests::default()),
             timeout: DEFAULT_INPUT_REQUEST_TIMEOUT,
             durable: Some(ApprovalCheckpointStore::new(pool)),
             durable_lock: Mutex::new(()),
@@ -214,10 +222,9 @@ impl InputRequestGate {
         let (response_tx, response_rx) = oneshot::channel();
 
         let generation = Uuid::new_v4();
-        self.pending
-            .lock()
-            .expect("pending requests lock poisoned")
-            .insert(
+        {
+            let mut pending = self.pending.lock().expect("pending requests lock poisoned");
+            pending.entries.insert(
                 request_id.clone(),
                 PendingInputRequest {
                     request: request.clone(),
@@ -225,6 +232,8 @@ impl InputRequestGate {
                     generation,
                 },
             );
+            pending.revision += 1;
+        }
 
         let _guard = PendingGuard {
             pending: &self.pending,
@@ -292,11 +301,32 @@ impl InputRequestGate {
             .any(|request| request.request_id == request_id)
     }
 
+    pub(crate) fn live_snapshot_for_conversation(&self, id: &str) -> (u64, Vec<InputRequest>) {
+        let pending = self.pending.lock().expect("pending requests lock poisoned");
+        (
+            pending.revision,
+            pending
+                .entries
+                .values()
+                .filter(|entry| entry.request.conversation_id == id)
+                .map(|entry| entry.request.clone())
+                .collect(),
+        )
+    }
+
+    pub(crate) fn live_revision(&self) -> u64 {
+        self.pending
+            .lock()
+            .expect("pending requests lock poisoned")
+            .revision
+    }
+
     pub async fn list_pending(&self) -> Vec<InputRequest> {
         let mut pending: Vec<InputRequest> = self
             .pending
             .lock()
             .expect("pending requests lock poisoned")
+            .entries
             .values()
             .map(|entry| entry.request.clone())
             .collect();
@@ -368,6 +398,7 @@ impl InputRequestGate {
             .pending
             .lock()
             .expect("pending requests lock poisoned")
+            .entries
             .get(request_id)
             .map(|entry| entry.request.clone());
         let durable = if let Some(store) = &self.durable {
@@ -418,11 +449,14 @@ impl InputRequestGate {
                 )));
             }
         }
-        let entry = self
-            .pending
-            .lock()
-            .expect("pending requests lock poisoned")
-            .remove(request_id);
+        let entry = {
+            let mut pending = self.pending.lock().expect("pending requests lock poisoned");
+            let entry = pending.entries.remove(request_id);
+            if entry.is_some() {
+                pending.revision += 1;
+            }
+            entry
+        };
         if let Some(entry) = entry {
             let _ = entry.responder.send(result);
         }
@@ -628,6 +662,7 @@ mod tests {
     #[tokio::test]
     async fn request_times_out_when_unanswered() {
         let gate = InputRequestGate::with_timeout(Duration::from_millis(50));
+        let before = gate.live_revision();
 
         let result = gate
             .request_input(
@@ -642,6 +677,13 @@ mod tests {
             .await;
 
         assert!(result.is_err());
+        let (after, pending) = gate.live_snapshot_for_conversation("conv-1");
+        assert!(pending.is_empty());
+        assert_eq!(
+            after,
+            before + 2,
+            "publication and timeout cleanup both advance the cursor"
+        );
     }
 }
 

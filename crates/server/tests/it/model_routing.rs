@@ -173,10 +173,10 @@ async fn start(auto: bool, with_key: bool) -> Instance {
     }
 }
 
-/// Sends `message` as a chat turn, over HTTP or the app's WebSocket, and returns the model and
+/// Sends `message` through HTTP admission, awaiting run state or delivered updates, and returns the model and
 /// reasoning effort of the request the recorded LLM got for it.
-async fn ask(instance: &Instance, message: &str, over_websocket: bool) -> (String, Value) {
-    if over_websocket {
+async fn ask(instance: &Instance, message: &str, admitted: bool) -> (String, Value) {
+    if admitted {
         instance.server.api.turn("desktop", message).await;
     } else {
         let (status, run) = instance
@@ -231,11 +231,11 @@ async fn ask(instance: &Instance, message: &str, over_websocket: bool) -> (Strin
 async fn main_uses_its_model_without_jev_routing() {
     let auto = start(true, true).await;
     let mut outcomes = Vec::new();
-    for (message, socket) in [
+    for (message, delivered_updates) in [
         ("deep-please plan the migration", false),
-        ("fast-please over the socket", true),
+        ("fast-please through conversation updates", true),
     ] {
-        let (model, effort) = ask(&auto, message, socket).await;
+        let (model, effort) = ask(&auto, message, delivered_updates).await;
         assert_eq!(model, MAIN_MODEL, "{message}");
         outcomes.push(json!({"message": message, "model": model, "effort": effort}));
     }

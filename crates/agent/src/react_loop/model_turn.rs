@@ -50,10 +50,13 @@ impl ModelTurns<'_> {
             message_count = messages.len(),
             "llm_call_context_size"
         );
-        let result = match self.delivery {
-            Delivery::Blocking => self.provider.chat(request).await,
-            Delivery::Streaming(events) => stream_reply(self.provider, request, events).await,
-        };
+        let result = crate::runtime::interrupt_on_abort(async {
+            match self.delivery {
+                Delivery::Blocking => self.provider.chat(request).await,
+                Delivery::Streaming(events) => stream_reply(self.provider, request, events).await,
+            }
+        })
+        .await;
         let mut response = match result {
             Ok(response) => response,
             Err(err) => {

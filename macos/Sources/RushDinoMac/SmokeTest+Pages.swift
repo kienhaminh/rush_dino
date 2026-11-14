@@ -9,11 +9,10 @@ func renderPages() throws {
     guard let directory = ProcessInfo.processInfo.environment["RUSHDINO_PAGES_ARTIFACT_DIR"] else { return }
     let output = URL(fileURLWithPath: directory, isDirectory: true)
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-    let pages: [(String, Selection, Bool, SettingsSection)] = Destination.sections.map { ($0.rawValue, .workspace($0), false, .general) }
-        + SettingsSection.allCases.map { ("settings-\($0.rawValue)", .settings, false, $0) }
-        + [("master-switch-off", .workspace(.agents), true, .general)]
+    let pages: [(String, Selection, SettingsSection)] = Destination.sections.map { ($0.rawValue, .workspace($0), .general) }
+        + SettingsSection.allCases.map { ("settings-\($0.rawValue)", .settings, $0) }
     for scheme in PageScheme.all {
-        for (name, selection, masterOff, section) in pages {
+        for (name, selection, section) in pages {
             let store = AppStore()
             store.launching = false
             store.selection = selection
@@ -22,13 +21,23 @@ func renderPages() throws {
                 store.agentChatVisible = false
                 store.settings = SettingsData(config: .object([:]), credentials: .object([:]))
             }
-            store.killSwitch = KillSwitchState(engaged: masterOff, changedBy: masterOff ? "operator:desktop" : nil, changedAt: nil)
             let root = RootView(store: store).environment(\.colorScheme, scheme.colorScheme)
             try snapshot(root, appearance: scheme.appearance, size: pageSize,
                          to: output.appendingPathComponent("page-\(name)-\(scheme.name).png"))
         }
         try snapshot(ControlsGallery().environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance, size: nil,
                      to: output.appendingPathComponent("controls-\(scheme.name).png"))
+        let menuStore = try seededStore()
+        for autoPaused in [false, true] {
+            menuStore.agents = autoPaused ? try WorkspaceFixtures.team() : []
+            let menu = VStack(alignment: .leading) { MenuBarContent(store: menuStore) }
+                .padding(12)
+                .background(Theme.canvas)
+                .foregroundStyle(Theme.text)
+                .environment(\.colorScheme, scheme.colorScheme)
+            try snapshot(menu, appearance: scheme.appearance, size: NSSize(width: 260, height: 100),
+                         to: output.appendingPathComponent("menu-\(autoPaused ? "paused" : "idle")-\(scheme.name).png"))
+        }
     }
     try renderSeededScenes(output)
     try renderBrainScenes(output)
@@ -77,8 +86,6 @@ private func renderSeededScenes(_ output: URL) throws {
     defaults.set(HerdViewMode.grid.rawValue, forKey: HerdViewMode.storageKey)
 
     let idle = try seededChat()
-    let masterOff = try seededChat()
-    masterOff.killSwitch = KillSwitchState(engaged: true, changedBy: "operator:desktop", changedAt: "2026-09-28T09:15:00Z")
 
     let working = try seededChat()
     let liveSteps = [
@@ -134,7 +141,6 @@ private func renderSeededScenes(_ output: URL) throws {
     let scenes: [(String, PageScheme, AnyView, NSSize)] = [
         ("herd-docked-chat", .dark, AnyView(RootView(store: herd).defaultAppStorage(defaults)), pageSize),
         ("agent-editor", .light, AnyView(editorView), NSSize(width: 940, height: 1080)),
-        ("chat-master-switch-off", .dark, AnyView(RootView(store: masterOff)), pageSize),
         ("chat-idle", .dark, AnyView(RootView(store: idle)), pageSize),
         ("chat-working", .light, AnyView(RootView(store: working)), pageSize),
         ("chat-stopped", .dark, AnyView(RootView(store: stopped)), pageSize),
@@ -200,7 +206,6 @@ func seededStore() throws -> AppStore {
     let store = AppStore()
     store.launching = false
     store.booted = true
-    store.killSwitch = KillSwitchState(engaged: false, changedBy: nil, changedAt: nil)
     store.conversations = try SeedFixtures.conversations()
     return store
 }

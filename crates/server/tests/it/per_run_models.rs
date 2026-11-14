@@ -9,13 +9,11 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::support::{self, signed::serve};
 
@@ -183,32 +181,13 @@ async fn selected_models_route_each_run_without_global_or_background_mutation() 
         captured_anthropic.lock().unwrap().last().unwrap()["model"],
         "claude-sonnet-5"
     );
-    let (mut socket, _) = connect_async(base.replacen("http://", "ws://", 1) + "/api/ws/chat")
-        .await
-        .unwrap();
-    socket
-        .send(Message::Text(
-            json!({"message": "switch back", "profile_id": "openai-chat", "model": "gpt-4.1-mini"})
-                .to_string(),
-        ))
-        .await
-        .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(15), async {
-        while let Some(frame) = socket.next().await {
-            let frame = frame.unwrap();
-            if let Message::Text(text) = frame {
-                let event: Value = serde_json::from_str(&text).unwrap();
-                assert_ne!(event["type"], "error", "{event}");
-                if event["type"] == "assistant_message" {
-                    return;
-                }
-            }
-        }
-        panic!("socket closed before completion");
-    })
-    .await
-    .unwrap();
-    socket.close(None).await.unwrap();
+    support::signed::Signed::new(base.clone(), "fixture")
+        .turn_with(
+            "desktop",
+            "switch back",
+            json!({"profileId":"openai-chat","model":"gpt-4.1-mini"}),
+        )
+        .await;
     assert_eq!(
         captured_openai.lock().unwrap().last().unwrap()["model"],
         "gpt-4.1-mini"
@@ -487,28 +466,30 @@ async fn runs_without_a_model_use_main_default_and_auto_needs_a_key() {
     std::fs::write(path, serde_json::to_vec_pretty(&evidence).unwrap()).unwrap();
 }
 
-/// A profile has no model of its own: a run on one Main chat never picked a model for names
-/// none, so it is refused with what to do, while the picked profile still runs.
+/// OpenAI connections can use the harness default; other unpicked providers still need
+/// an explicit model. Neither connection may inherit the picked profile's model.
 #[tokio::test]
-async fn a_run_on_a_profile_with_no_chat_model_asks_to_choose_one() {
+async fn unpicked_profiles_use_only_their_provider_default_or_an_explicit_model() {
     let home = tempfile::tempdir().unwrap();
     let captured: Captured = Arc::default();
     let openai_base = serve(
         Router::new()
-            .route("/v1/chat/completions", post(openai))
+            .route("/v1/messages", post(anthropic))
+            .merge(support::responses_mock::routes(post(openai)))
             .with_state(captured.clone()),
     )
     .await;
     let config = AppConfig {
         profiles: vec![
             profile("picked", Provider::OpenAI, format!("{openai_base}/v1")),
-            profile("unpicked", Provider::OpenAI, format!("{openai_base}/v1")),
+            profile("unpicked", Provider::Anthropic, openai_base.clone()),
+            profile("new-openai", Provider::OpenAI, format!("{openai_base}/v1")),
         ],
         chat_model_choice: Some(support::chat_on("picked", "gpt-4.1")),
         ..Default::default()
     };
     let mut credentials = CredentialsConfig::default();
-    for id in ["picked", "unpicked"] {
+    for id in ["picked", "unpicked", "new-openai"] {
         credentials.profiles.insert(
             id.into(),
             ProfileSecrets {
@@ -538,19 +519,34 @@ async fn a_run_on_a_profile_with_no_chat_model_asks_to_choose_one() {
         "nothing reached the provider"
     );
 
-    let named = client
-        .post(format!("{base}/api/chat"))
-        .json(&json!({"message": "hi", "profile_id": "unpicked", "model": "gpt-4.1-mini"}))
-        .send()
-        .await
-        .unwrap();
-    assert!(
-        named.status().is_success(),
-        "{}",
-        named.text().await.unwrap()
-    );
-    assert_eq!(
-        captured.lock().unwrap().last().unwrap()["model"],
-        "gpt-4.1-mini"
-    );
+    for (request, expected_model) in [
+        (
+            json!({"message": "hi", "profile_id": "new-openai"}),
+            "gpt-6.1-terra",
+        ),
+        (
+            json!({"message": "hi", "profile_id": "new-openai", "model": "gpt-4.1-mini"}),
+            "gpt-4.1-mini",
+        ),
+        (
+            json!({"message": "hi", "profile_id": "unpicked", "model": "claude-sonnet-4-5"}),
+            "claude-sonnet-4-5",
+        ),
+    ] {
+        let response = client
+            .post(format!("{base}/api/chat"))
+            .json(&request)
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            response.status().is_success(),
+            "{request}: {}",
+            response.text().await.unwrap()
+        );
+        assert_eq!(
+            captured.lock().unwrap().last().unwrap()["model"],
+            expected_model
+        );
+    }
 }

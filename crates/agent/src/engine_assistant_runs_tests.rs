@@ -82,6 +82,7 @@ fn main_and_background_sessions_keep_their_rules() {
     assert!(!accepts_new_work("background", "bg-1", "other", true));
 }
 
+
 mod recovery {
     use tokio::sync::oneshot;
 
@@ -126,7 +127,6 @@ mod recovery {
             thinking_level_override: None,
             permission_policy: Default::default(),
             permission_task: None,
-            ws_event_tx: None,
             completion_tx: Some(tx),
         };
         (job, rx)

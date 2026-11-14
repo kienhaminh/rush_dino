@@ -79,6 +79,7 @@ async fn sent_bubbles_keep_their_identity_when_the_run_completes() {
     std::fs::write(&notes, "Local reference: 37 blue widgets, 12 red widgets.").unwrap();
     let h = ToolHarness::start(home.path(), |config| {
         config.security.permission_policy = rushdino_common::config::PermissionPolicy::FullAccess;
+        config.agent.max_iterations = Some(3);
     })
     .await;
     *h.llm.call_id.lock().unwrap() = Some("call_bubble_probe".to_owned());
@@ -151,6 +152,63 @@ async fn sent_bubbles_keep_their_identity_when_the_run_completes() {
     assert_eq!(after[1]["created_at"], before[1]["created_at"]);
     assert!(settled["activeRun"].is_null(), "{settled}");
     h.stop().await;
+}
+
+#[tokio::test]
+async fn last_budgeted_send_can_complete_but_cannot_authorize_more_tools() {
+    for excess_work in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let effect = home.path().join("over-budget.txt");
+        let h = ToolHarness::start(home.path(), |config| {
+            config.agent.max_iterations = Some(1);
+            config.security.permission_policy =
+                rushdino_common::config::PermissionPolicy::FullAccess;
+        })
+        .await;
+        let mut steps = vec![json!([{"tool":"send_user","args":{"text":"Delivered result."}}])];
+        if excess_work {
+            steps.push(
+                json!([{"tool":"write","args":{"path":effect,"content":"must not execute"}}]),
+            );
+        }
+        let run = h
+            .api
+            .post(
+                "/api/runs",
+                json!({"message":json!({"steps":steps}).to_string()}),
+            )
+            .await;
+        let id = run["id"].as_str().unwrap();
+        let terminal = h
+            .api
+            .get(&format!(
+                "/api/runs/{id}/wait?timeoutMs=30000&requireTerminal=true"
+            ))
+            .await;
+        assert_eq!(
+            terminal["state"],
+            if excess_work { "failed" } else { "completed" },
+            "{terminal}"
+        );
+        if excess_work {
+            assert!(terminal["error"]
+                .as_str()
+                .unwrap()
+                .contains("tool-call limit"));
+        }
+        assert!(!effect.exists(), "no tool beyond the budget may execute");
+        let detail = h.api.get("/api/conversations/desktop").await;
+        let shown: Vec<_> = detail["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] == "assistant" && m["tool_calls"].is_null())
+            .collect();
+        assert_eq!(shown.len(), 1, "{detail}");
+        assert_eq!(shown[0]["content"], "Delivered result.");
+        assert!(detail["activeRun"].is_null(), "{detail}");
+        h.stop().await;
+    }
 }
 
 #[tokio::test]
@@ -252,7 +310,7 @@ async fn steering_is_durable_ordered_and_idempotent_in_the_active_run() {
 }
 
 #[tokio::test]
-async fn stop_discards_a_plain_reply_returning_after_the_active_step() {
+async fn stop_interrupts_a_provider_without_waiting_for_its_reply() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let barrier = h.llm.pause_request_containing("stop-late-probe");
@@ -268,11 +326,14 @@ async fn stop_discards_a_plain_reply_returning_after_the_active_step() {
     h.api
         .post(&format!("/api/runs/{id}/abort"), json!({}))
         .await;
+    let stopped = tokio::time::timeout(
+        Duration::from_secs(2),
+        h.api
+            .get(&format!("/api/runs/{id}/wait?requireTerminal=true")),
+    )
+    .await;
     barrier.release();
-    let done = h
-        .api
-        .get(&format!("/api/runs/{id}/wait?requireTerminal=true"))
-        .await;
+    let done = stopped.expect("Stop must not wait for the provider to reply");
     assert_eq!(done["state"], "aborted", "{done}");
     let after = h.api.get("/api/conversations/desktop").await;
     assert!(

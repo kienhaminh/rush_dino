@@ -15,17 +15,15 @@ use rushdino_common::{
 };
 use rushdino_providers::Provider;
 
-use tokio::sync::mpsc;
-
 use crate::{
     agent_manager::AgentManager,
     agent_task_memory::AgentTaskMemory,
     conversation::ConversationManager,
     conversation_completion::{TranscriptPolicy, TurnCompletion},
-    engine::{AgentConfig, WsStreamEvent},
+    engine::AgentConfig,
     engine_bootstrap::title_from,
     epoch::EpochStore,
-    react_loop::{run_react_loop, StreamingEvent},
+    react_loop::run_react_loop,
     session_hook::ChildRunStartParams,
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
     tools::bash::{
@@ -470,7 +468,6 @@ impl Tool for DelegateToAgentTool {
             root_run_id: None,
             root_chat: None,
             parent_context: None,
-            ws_event_tx: None,
         });
         let current_depth = parent_ctx.delegation_depth;
         let requested_tier = args
@@ -801,8 +798,6 @@ impl Tool for DelegateToAgentTool {
             // Use the sub-agent's own conv_id as its session_id so that tool calls
             // (sandbox approvals, usage metrics) are attributed to the sub-agent's
             // session rather than leaking into the main session.
-            // Propagate ws_event_tx so nested delegations also stream events.
-            let parent_ws_tx = parent_ctx.ws_event_tx.clone();
             let child_ctx = ToolExecutionContext {
                 actor_id: agent_name.to_owned(),
                 session_id: Some(conv_id_str.clone()),
@@ -821,7 +816,6 @@ impl Tool for DelegateToAgentTool {
                     })
                 }),
                 parent_context: child_parent_context,
-                ws_event_tx: parent_ws_tx.clone(),
             };
 
             Ok::<_, AppError>((
@@ -831,32 +825,23 @@ impl Tool for DelegateToAgentTool {
                 messages,
                 persisted,
                 child_ctx,
-                parent_ws_tx,
                 choice,
             ))
         }
         .await;
-        let (
-            scoped_ctx,
-            provider,
-            child_config,
-            messages,
-            persisted,
-            child_ctx,
-            parent_ws_tx,
-            choice,
-        ) = match setup {
-            Ok(setup) => setup,
-            Err(error) => {
-                if let Some(hook) = &self.session_hook {
-                    let _ = hook
-                        .on_child_run_completed(&child_run_id, None, Some(&error.to_string()))
-                        .await;
+        let (scoped_ctx, provider, child_config, messages, persisted, child_ctx, choice) =
+            match setup {
+                Ok(setup) => setup,
+                Err(error) => {
+                    if let Some(hook) = &self.session_hook {
+                        let _ = hook
+                            .on_child_run_completed(&child_run_id, None, Some(&error.to_string()))
+                            .await;
+                    }
+                    child_run_guard.disarm().await;
+                    return Err(error);
                 }
-                child_run_guard.disarm().await;
-                return Err(error);
-            }
-        };
+            };
         let _write_scope = child_ctx
             .workspace_override
             .as_ref()
@@ -880,69 +865,6 @@ impl Tool for DelegateToAgentTool {
         .map_err(|error| AppError::Agent(format!("invalid delegation continuation: {error}")))?;
         crate::approval_checkpoint::set_child_metadata(metadata.clone(), true);
         crate::approval_checkpoint::flush().await?;
-
-        // Create a streaming channel for the delegate's react loop. If the
-        // parent has a ws_event_tx, spawn a forwarder task that wraps each
-        // child event in a DelegateEvent and sends it upstream. Otherwise
-        // pass None so the loop runs silently (same as before).
-        let child_event_tx = if let Some(ref ws_tx) = parent_ws_tx {
-            let (child_tx, mut child_rx) = mpsc::channel::<StreamingEvent>(128);
-            let ws_tx = ws_tx.clone();
-            let delegate_conv_id = conv_id_str.clone();
-            let delegate_agent_name = agent_name.to_owned();
-            let depth = current_depth + 1;
-            tokio::spawn(async move {
-                while let Some(event) = child_rx.recv().await {
-                    let inner = match event {
-                        StreamingEvent::ChatChunk(chunk) => WsStreamEvent::ChatChunk {
-                            run_id: String::new(),
-                            conversation_id: delegate_conv_id.clone(),
-                            chunk,
-                        },
-                        StreamingEvent::AssistantReset => WsStreamEvent::AssistantReset {
-                            run_id: String::new(),
-                            conversation_id: delegate_conv_id.clone(),
-                        },
-                        StreamingEvent::ToolStart {
-                            tool_call_id,
-                            tool_name,
-                            args,
-                        } => WsStreamEvent::ToolStart {
-                            run_id: String::new(),
-                            conversation_id: delegate_conv_id.clone(),
-                            tool_call_id,
-                            tool_name,
-                            args,
-                        },
-                        StreamingEvent::ToolEnd {
-                            tool_call_id,
-                            tool_name,
-                            result,
-                            is_error,
-                        } => WsStreamEvent::ToolEnd {
-                            run_id: String::new(),
-                            conversation_id: delegate_conv_id.clone(),
-                            tool_call_id,
-                            tool_name,
-                            result,
-                            is_error,
-                        },
-                    };
-                    let delegate_event = WsStreamEvent::DelegateEvent {
-                        delegate_conversation_id: delegate_conv_id.clone(),
-                        agent_name: delegate_agent_name.clone(),
-                        delegation_depth: depth,
-                        inner: Box::new(inner),
-                    };
-                    if ws_tx.send(delegate_event).await.is_err() {
-                        break;
-                    }
-                }
-            });
-            Some(child_tx)
-        } else {
-            None
-        };
 
         let trace = crate::tracing::scope::current().map(|parent| {
             parent.child(crate::tracing::SpanStart {
@@ -979,7 +901,7 @@ impl Tool for DelegateToAgentTool {
                             scoped_ctx,
                             messages,
                             &child_config,
-                            child_event_tx,
+                            None,
                             None,
                             trace.as_ref(),
                         )),
@@ -1256,7 +1178,6 @@ mod tests {
             root_run_id: None,
             root_chat: None,
             parent_context: None,
-            ws_event_tx: None,
         };
 
         let result = with_tool_execution_context(

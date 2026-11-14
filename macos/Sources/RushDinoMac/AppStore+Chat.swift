@@ -45,10 +45,7 @@ extension AppStore {
             && !(messages.isEmpty && pendingInputRequests.isEmpty)
     }
 
-    /// Aborts the local run and ends the turn here. A running run only stops
-    /// after its active step returns and sends no event when it does, so the
-    /// client cannot wait for one; late chunks are dropped as remote once
-    /// `localRunId` is cleared.
+    /// Requests an abort over HTTP, then reconciles the durable run state.
     func stopRun() {
         guard canStopRun, let runID = localRunId, let api else { return }
         chatBusy = true
@@ -71,6 +68,7 @@ extension AppStore {
             // The server resolves the run's gates; drop their cards now.
             pendingInputRequests = []
             finishStreaming()
+            await reloadHistory()
             Task { await adoptStoppedTurnTraceID() }
         }
     }

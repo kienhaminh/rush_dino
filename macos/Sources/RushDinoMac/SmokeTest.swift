@@ -3,7 +3,7 @@ import Foundation
 import RushDinoCore
 
 /// Headless `--smoke` check: boot the server, make a signed request, open
-/// the chat socket, and exit 0 on success. Used by `scripts/build-and-run.sh smoke`.
+/// conversation notifications, and exit 0 on success.
 enum SmokeTest {
     @MainActor
     static func runAndExit() -> Never {
@@ -65,19 +65,6 @@ enum SmokeTest {
             // ...and a signed one is accepted (this path needs no provider).
             _ = try await api.getJSON("/api/profiles")
             print("smoke: unsigned → 401, signed GET /api/profiles ok")
-            let socket = try ChatSocket(api: api, conversationID: "desktop")
-            try await socket.connect(conversationID: ConversationSelection.desktopDefaultID)
-            try await socket.ping()
-            print("smoke: chat socket ok")
-            // Send a real chat frame; any server-authored reply (an `error`
-            // frame without a provider) proves the payload shape is accepted.
-            try await socket.sendChat("ping")
-            let reply = try await firstEvent(socket.events, timeout: .seconds(10))
-            socket.close()
-            if case .failure(let message) = reply, message == "Chat connection closed" {
-                throw APIError(message: "socket closed after chat send")
-            }
-            print("smoke: chat send answered with \(reply)")
             // Main requires OpenAI even when a test only reads engine-owned state.
             // The closed endpoint keeps stop/failure checks offline and deterministic.
             let profile = try await api.createProfile(ProfileDraft(
@@ -88,6 +75,16 @@ enum SmokeTest {
                 throw APIError(message: "smoke: Main profile has no id")
             }
             try await api.setChatModelChoice(profileID: profileID, model: "gpt-6.1-terra")
+            let snapshot = try await api.conversationUpdates("desktop")
+            guard snapshot.kind == .snapshot else { throw APIError(message: "chat: expected snapshot") }
+            try await firstConversationChange(api)
+            let delta = try await api.conversationUpdates("desktop", cursor: snapshot.cursor)
+            guard delta.kind == .delta else { throw APIError(message: "chat: expected delta") }
+            print("smoke: authenticated SSE initial hint and HTTP snapshot/delta ok")
+            if CommandLine.arguments.contains("--chat-transport-only") {
+                try await chatTransportRoundTrip(api)
+                return 0
+            }
             try await herdRoundTrip(api)
             try await chatControlsRoundTrip(api)
             try await settingsRoundTrip(api)
@@ -109,6 +106,7 @@ enum SmokeTest {
 /// profile pointed at a closed port gets a run accepted, the
 /// run is aborted (twice, a finished run must still accept it) and waited to
 /// a terminal state, then the desktop conversation resets to empty history.
+@MainActor
 private func chatControlsRoundTrip(_ api: APIClient) async throws {
     let desktop = ConversationSelection.desktopDefaultID
     let profile = try await api.createProfile(ProfileDraft(
@@ -117,24 +115,26 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
     ))
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "chat: profile has no id") }
 
-    let socket = try ChatSocket(api: api, conversationID: desktop)
-    try await socket.connect(conversationID: desktop)
-    defer { socket.close() }
-    try await socket.sendChat("stop me")
-    let accepted = try await firstEvent(socket.events, timeout: .seconds(10)) {
-        if case .runAccepted = $0 { return true }
-        if case .failure = $0 { return true }
-        return false
+    let feed = ConversationFeed(api: api, conversationID: desktop)
+    defer { feed.stop() }
+    await feed.refresh()
+    feed.start()
+    let accepted = try await api.submitChat("stop me", conversationID: desktop)
+    feed.observeAdmission(accepted)
+    let runID = accepted.id
+    let deadline = Date().addingTimeInterval(10)
+    while !feed.messages.contains(where: { $0.role == .user && $0.content == "stop me" }), Date() < deadline {
+        try await Task.sleep(for: .milliseconds(20))
     }
-    guard case .runAccepted(let runID) = accepted else {
-        throw APIError(message: "chat: expected run_accepted, got \(accepted)")
+    guard feed.messages.contains(where: { $0.role == .user && $0.content == "stop me" }) else {
+        throw APIError(message: "chat: admitted message missing from SSE-reconciled history")
     }
     let runPath = "/api/runs/\(APIClient.pathSegment(runID))"
     for _ in 0..<2 {
         let run = try await api.send("POST", "\(runPath)/abort")
         guard run["id"]?.stringValue == runID else { throw APIError(message: "chat: abort returned \(run)") }
     }
-    let finished = try await api.getJSON("\(runPath)/wait?timeout_ms=10000&require_terminal=true")
+    let finished = try await api.getJSON("\(runPath)/wait?timeoutMs=10000&requireTerminal=true")
     let state = finished["state"]?.stringValue ?? "?"
     guard ["aborted", "failed", "completed"].contains(state) else {
         throw APIError(message: "chat: run not terminal after abort (\(state))")
@@ -316,23 +316,24 @@ private func traceRoundTrip(_ api: APIClient, conversationID: String) async thro
     print("smoke: trace panel opened \(traceID) (\(rows.count) spans, root \(root.span.status.rawValue))")
 }
 
-func firstEvent(
-    _ events: AsyncStream<ChatSocketEvent>,
-    timeout: Duration,
-    where matches: @escaping @Sendable (ChatSocketEvent) -> Bool = { _ in true }
-) async throws -> ChatSocketEvent {
-    try await withThrowingTaskGroup(of: ChatSocketEvent?.self) { group in
+func firstConversationChange(_ api: APIClient) async throws {
+    let (events, continuation) = AsyncStream<Void>.makeStream()
+    let watcher = Task {
+        defer { continuation.finish() }
+        try await api.watchConversationChanges("desktop") { continuation.yield(()) }
+    }
+    defer { watcher.cancel(); continuation.finish() }
+    try await withThrowingTaskGroup(of: Bool.self) { group in
         group.addTask {
-            for await event in events where matches(event) { return event }
-            return nil
+            for await _ in events { return true }
+            return false
         }
         group.addTask {
-            try await Task.sleep(for: timeout)
-            return nil
+            try await Task.sleep(for: .seconds(10))
+            return false
         }
-        let first = try await group.next() ?? nil
+        let first = try await group.next() ?? false
         group.cancelAll()
-        guard let first else { throw APIError(message: "no reply to chat send") }
-        return first
+        guard first else { throw APIError(message: "no initial conversation changed notification") }
     }
 }

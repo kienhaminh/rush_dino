@@ -19,8 +19,14 @@ pub async fn delivers_read_results_without_duplicate_bubbles(eval: &Eval, tag: &
         ))
         .await;
     let tools = turn.tools();
-    let read_end = turn.frames.iter().rposition(|frame| {
-        frame["type"] == "tool_end" && frame["tool_name"] == "read" && frame["is_error"] == false
+    let read_end = turn.calls.iter().find(|call| {
+        call["name"] == "read"
+            && turn.tool_results.iter().any(|result| {
+                result["id"] == call["id"]
+                    && result["content"]
+                        .as_str()
+                        .is_some_and(|text| !text.starts_with("[tool_error:"))
+            })
     });
     let detail = eval.server.api.get("/api/conversations/desktop").await;
     let Some(messages) = detail["messages"].as_array() else {
@@ -113,21 +119,7 @@ pub async fn lays_out_long_desktop_replies(eval: &Eval, _tag: &str) -> Outcome {
              head-of-line blocking and typical use. I want the full breakdown.",
         )
         .await;
-    let markdown = turn
-        .frames
-        .iter()
-        .rev()
-        .find(|frame| frame["type"] == "assistant_message")
-        .and_then(|frame| frame["rich_content"]["blocks"].as_array())
-        .map(|blocks| {
-            blocks
-                .iter()
-                .filter(|block| block["type"] == "formatted_text")
-                .filter_map(|block| block["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        })
-        .unwrap_or_else(|| turn.reply());
+    let markdown = turn.reply();
     let lines: Vec<&str> = markdown.lines().map(str::trim).collect();
     let is_delimiter =
         |line: &str| line.contains('-') && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '));

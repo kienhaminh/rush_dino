@@ -4,32 +4,23 @@ import XCTest
 
 // Ways the notification diff can fail:
 // 1. The first poll after launch notifies about state that was already there.
-// 2. A kill switch that did not change notifies on every poll.
-// 3. An operator pause (no reason) notifies as if it were an auto-pause.
-// 4. An item resumed and auto-paused again stays silent.
-// 5. A failed fetch (missing section) makes the next poll re-notify old state.
-// 6. Anything else notifies.
+// 2. An operator pause (no reason) notifies as if it were an auto-pause.
+// 3. An item resumed and auto-paused again stays silent.
+// 4. A failed fetch (missing section) makes the next poll re-notify old state.
+// 5. Anything else notifies.
 final class AutonomyAlertsTests: XCTestCase {
     func testADreamNotifiesOnceAboutItsProposals() {
         let quiet = DreamRun(id: "d0", status: "completed", approvals: 0, notifiedAt: nil)
         let asking = DreamRun(id: "d1", status: "completed", approvals: 3, notifiedAt: "t1")
-        let before = AutonomySnapshot(killSwitch: nil, agents: nil, dreams: [quiet])
-        let after = AutonomySnapshot(killSwitch: nil, agents: nil, dreams: [asking, quiet])
+        let before = AutonomySnapshot(agents: nil, dreams: [quiet])
+        let after = AutonomySnapshot(agents: nil, dreams: [asking, quiet])
         XCTAssertEqual(AutonomySnapshot.alerts(from: before, to: after), [.dreamApprovals(count: 3)])
         XCTAssertEqual(AutonomySnapshot.alerts(from: after, to: after), [])
     }
 
     func testFirstSnapshotIsABaseline() throws {
-        let now = try snapshot(engaged: true, agentPausedAt: "t1")
+        let now = try snapshot(agentPausedAt: "t1")
         XCTAssertEqual(AutonomySnapshot.alerts(from: nil, to: now), [])
-    }
-
-    func testKillSwitchNotifiesOnlyWhenItFlips() throws {
-        let off = try snapshot(engaged: false)
-        let on = try snapshot(engaged: true)
-        XCTAssertEqual(AutonomySnapshot.alerts(from: off, to: off), [])
-        XCTAssertEqual(AutonomySnapshot.alerts(from: off, to: on), [.killSwitch(engaged: true)])
-        XCTAssertEqual(AutonomySnapshot.alerts(from: on, to: off), [.killSwitch(engaged: false)])
     }
 
     func testOperatorPauseDoesNotNotify() throws {
@@ -51,8 +42,8 @@ final class AutonomyAlertsTests: XCTestCase {
     }
 
     func testFailedFetchCarriesThePreviousSectionForward() throws {
-        let before = try snapshot(engaged: true, agentPausedAt: "t1")
-        let partial = AutonomySnapshot(killSwitch: nil, agents: nil)
+        let before = try snapshot(agentPausedAt: "t1")
+        let partial = AutonomySnapshot(agents: nil)
             .merging(fallback: before)
         XCTAssertEqual(partial, before)
         XCTAssertEqual(AutonomySnapshot.alerts(from: before, to: partial), [])
@@ -60,10 +51,7 @@ final class AutonomyAlertsTests: XCTestCase {
     }
 
     func testSectionSeenForTheFirstTimeIsABaseline() throws {
-        let noAgents = AutonomySnapshot(
-            killSwitch: KillSwitchState(engaged: false, changedBy: nil, changedAt: nil),
-            agents: nil
-        )
+        let noAgents = AutonomySnapshot(agents: nil)
         let withAgent = try snapshot(agentPausedAt: "t1")
         XCTAssertEqual(AutonomySnapshot.alerts(from: noAgents, to: withAgent), [])
     }
@@ -71,7 +59,6 @@ final class AutonomyAlertsTests: XCTestCase {
     // MARK: Fixtures
 
     private func snapshot(
-        engaged: Bool = false,
         agentPausedAt: String? = nil,
         agentOperatorPaused: Bool = false
     ) throws -> AutonomySnapshot {
@@ -83,7 +70,6 @@ final class AutonomyAlertsTests: XCTestCase {
          "pausedReason":\(agentReason),"pausedAt":\(agentPausedAt.map { "\"\($0)\"" } ?? "null")}
         """
         return AutonomySnapshot(
-            killSwitch: KillSwitchState(engaged: engaged, changedBy: nil, changedAt: nil),
             agents: [try decode(AgentSummary.self, agent)]
         )
     }

@@ -574,7 +574,7 @@ impl Env {
 
 /// Three tiers (ADR 0063, 0064): every registered route is the operator's, Main's or on the
 /// reviewed agent list, so a new route is the operator's until someone marks it. Any caller token
-/// gets `operator_only` from each operator route (the WebSocket, settings, credentials included)
+/// gets `operator_only` from each operator route (events, settings, credentials included)
 /// and from an unknown path; only Main's own token passes admission on a Main route, and a
 /// teammate, a delegate, or an inbox turn gets
 /// `operator_only` there; every token passes on each agent route.
@@ -1017,6 +1017,8 @@ async fn only_main_starts_a_turn_and_reads_the_operator_s_general_sessions_and_r
     for (who, caller) in refused_callers {
         let token = env.token(caller);
         for (aim, body) in &aims {
+            // Keep the authorization matrix within production's two admissions per second.
+            tokio::time::sleep(Duration::from_millis(550)).await;
             let (status, refused) = env
                 .unsigned(
                     &format!("{who} starts a turn in {aim}"),
@@ -1489,12 +1491,7 @@ async fn caller_tokens_and_browser_sessions_never_stand_in_for_each_other() {
 }
 
 #[tokio::test]
-async fn review_reference_belongs_to_direct_http_and_websocket_grants_not_main_relays() {
-    use futures::{SinkExt, StreamExt};
-    use tokio_tungstenite::{
-        connect_async,
-        tungstenite::{client::IntoClientRequest, Message},
-    };
+async fn review_reference_belongs_to_direct_http_grants_not_main_relays() {
     let home = tempfile::tempdir().unwrap();
     let mut env = Env::start(home.path()).await;
     let pool = support::server::open_db(home.path()).await;
@@ -1559,38 +1556,6 @@ async fn review_reference_belongs_to_direct_http_and_websocket_grants_not_main_r
             .await
             .unwrap();
     assert!(reference.is_none());
-    let mut request = (env.api.base.replacen("http://", "ws://", 1) + "/api/ws/chat")
-        .into_client_request()
-        .unwrap();
-    request.headers_mut().insert(
-        "authorization",
-        support::signed::authorization(SECRET, "GET", "/api/ws/chat", b"")
-            .parse()
-            .unwrap(),
-    );
-    let (mut socket, _) = connect_async(request).await.unwrap();
-    let ws_grant = "I approve those targets again. Reply Ready without tools.";
-    socket
-        .send(Message::Text(
-            json!({"conversation_id":"desktop","message":ws_grant}).to_string(),
-        ))
-        .await
-        .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    let ws_snapshot: String = loop {
-        if let Some(value) = sqlx::query_scalar::<_,Option<String>>("SELECT review_reference_json FROM runtime_runs WHERE input_text=? AND conversation_id='desktop' ORDER BY created_at DESC LIMIT 1")
-            .bind(ws_grant).fetch_optional(&pool).await.unwrap() { break value.expect("direct WS reference"); }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "WS grant never admitted"
-        );
-        tokio::select! { _=socket.next()=>{}, _=tokio::time::sleep(Duration::from_millis(10))=>{} }
-    };
-    assert_eq!(
-        serde_json::from_str::<Value>(&ws_snapshot).unwrap()["reference_only"],
-        true
-    );
-    socket.close(None).await.unwrap();
     let credential = r#"caller-"tokens\test-key"#;
     sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES ('secret-reference','desktop','user',?,?)")
         .bind(credential).bind(chrono::Utc::now().to_rfc3339()).execute(&pool).await.unwrap();

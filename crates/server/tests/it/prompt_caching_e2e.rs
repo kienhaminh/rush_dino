@@ -7,18 +7,15 @@ use crate::support;
 use std::{
     path::Path,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use axum::{extract::State, routing::post, Json, Router};
-use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
-use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 async fn serve(app: Router) -> String {
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -29,41 +26,20 @@ async fn serve(app: Router) -> String {
     format!("http://{addr}")
 }
 
-async fn chat_over_socket(
+async fn admitted_chat(
     base: &str,
     conversation_id: &str,
     text: &str,
     override_model: Option<(&str, &str)>,
 ) {
-    let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-    let (mut socket, _) = connect_async(&ws_url).await.expect("connect websocket");
-    let mut request = json!({"conversation_id": conversation_id, "message": text});
+    let mut request = json!({});
     if let Some((profile, model)) = override_model {
         request["profile_id"] = json!(profile);
         request["model"] = json!(model);
     }
-    socket
-        .send(Message::Text(request.to_string()))
-        .await
-        .expect("send chat");
-
-    let finished = tokio::time::timeout(Duration::from_secs(25), async {
-        while let Some(Ok(frame)) = socket.next().await {
-            let Message::Text(msg_text) = frame else {
-                continue;
-            };
-            let payload: Value = serde_json::from_str(&msg_text).unwrap_or_default();
-            match payload["type"].as_str() {
-                Some("assistant_message") => return,
-                Some("error") => panic!("chat failed: {payload}"),
-                _ => {}
-            }
-        }
-        panic!("socket closed before reply");
-    })
-    .await;
-    finished.expect("reply within timeout");
-    let _ = socket.close(None).await;
+    support::signed::Signed::new(base.to_owned(), "fixture")
+        .turn_with(conversation_id, text, request)
+        .await;
 }
 
 async fn mock_anthropic_handler(
@@ -192,21 +168,21 @@ async fn prompt_caching_e2e_full_verification() {
     let base = serve(app).await;
 
     // 3. Execute 3 consecutive chat turns
-    chat_over_socket(
+    admitted_chat(
         &base,
         "desktop",
         "Turn 1 request",
         Some((&profile_id, "claude-3-7-sonnet")),
     )
     .await;
-    chat_over_socket(
+    admitted_chat(
         &base,
         "desktop",
         "Turn 2 request",
         Some((&profile_id, "claude-3-7-sonnet")),
     )
     .await;
-    chat_over_socket(
+    admitted_chat(
         &base,
         "desktop",
         "Turn 3 request",
@@ -390,7 +366,7 @@ async fn openai_prompt_cache_key_e2e() {
     let app = support::build_test_app(home.path(), config, credentials).await;
     let base = serve(app).await;
 
-    chat_over_socket(&base, "desktop", "Hello OpenAI", None).await;
+    admitted_chat(&base, "desktop", "Hello OpenAI", None).await;
 
     let requests = recorded_openai.lock().unwrap().clone();
     assert_eq!(requests.len(), 1, "expected 1 recorded OpenAI request");

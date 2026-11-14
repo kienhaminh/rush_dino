@@ -4,7 +4,7 @@ use axum::{
     Router,
 };
 
-use crate::{commands, routes, ws, AppState};
+use crate::{commands, routes, AppState};
 
 /// Who may call a route besides the operator (ADR 0063, 0064).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,9 +81,6 @@ api_routes! {
     }
     "/api/chat" {
         POST routes::chat::chat => "Send a chat message to Main and wait for the reply",
-    }
-    "/api/ws/chat" {
-        GET ws::ws_chat => "Chat WebSocket",
     }
     "/api/ws/dictation" {
         GET routes::dictation::socket => "Dictation WebSocket",
@@ -246,6 +243,15 @@ api_routes! {
     "/api/conversations/:id" {
         GET routes::conversations::get_conversation => "Get a conversation",
     }
+    "/api/conversations/:id/updates" {
+        GET routes::conversations::get_updates => "Read incremental conversation display updates",
+    }
+    "/api/conversations/:id/events" {
+        GET routes::conversations::get_events => "Watch conversation display invalidations",
+    }
+    "/api/conversations/:id/messages" {
+        GET routes::conversations::get_messages => "Read an older conversation display page",
+    }
     "/api/conversations/:id/compact" {
         POST routes::conversations::compact_conversation => "Manually compact a conversation",
     }
@@ -253,8 +259,8 @@ api_routes! {
         POST routes::conversations::refresh_conversation_prompt => "Apply pending prompt changes without clearing history",
     }
     "/api/dreams" {
-        GET routes::dreams::list => "List a scope's dreams, newest first",
         POST routes::dreams::start => "Start a dream of a scope (operator trigger)",
+        GET routes::dreams::list => "List a scope's dreams, newest first",
     }
     "/api/dreams/pending-skill-reviews" {
         GET routes::dreams::pending_skill_reviews => "List pending skill reviews across dream scopes",

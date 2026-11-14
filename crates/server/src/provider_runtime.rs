@@ -164,7 +164,6 @@ pub async fn refresh_runtime_from_disk(
                     system_broker: runtime.system_broker(),
                     jev,
                     review_jev,
-                    broadcast_tx: runtime.broadcast_tx(),
                     tracing_config: config.tracing.clone(),
                     trace_secrets: collect_trace_secrets(&credentials),
                     safety: runtime.safety().clone(),
@@ -207,7 +206,7 @@ pub async fn refresh_runtime_from_disk(
     Ok(())
 }
 
-const DEFAULT_MAIN_MODEL: &str = "gpt-6.1-terra";
+pub(crate) const DEFAULT_MAIN_MODEL: &str = "gpt-6.1-terra";
 
 pub(crate) async fn resolve_default_provider(
     config: &AppConfig,
@@ -410,17 +409,20 @@ async fn resolve_profile(
     })
 }
 
-/// The model Main chat picked for `profile`; a profile has no model of its own.
+/// Explicit API selections remain valid; new OpenAI connections use the harness model.
 pub(crate) fn profile_model<'a>(
     config: &'a AppConfig,
     profile: &ProviderProfile,
 ) -> Result<&'a str> {
-    config.chat_model_for(&profile.id).ok_or_else(|| {
-        AppError::Provider(format!(
-            "Set a model for {} with `rushdino configure --model` first",
-            profile.name
-        ))
-    })
+    config
+        .chat_model_for(&profile.id)
+        .or_else(|| (profile.provider_kind == Provider::OpenAI).then_some(DEFAULT_MAIN_MODEL))
+        .ok_or_else(|| {
+            AppError::Provider(format!(
+                "Set a model for {} with `rushdino configure --model` first",
+                profile.name
+            ))
+        })
 }
 
 fn set_model(provider_config: &mut ProviderConfig, model: &str) {

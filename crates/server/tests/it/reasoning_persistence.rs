@@ -1,11 +1,8 @@
-//! A blocking `/api/chat` turn and a streamed `/api/ws/chat` turn against the same
+//! A blocking `/api/chat` turn and an HTTP-admitted turn against the same
 //! Anthropic fixture persist the same model reasoning on every assistant message.
 //! Writes `$CARGO_TARGET_TMPDIR/reasoning_persistence.json`.
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::sync::{Arc, Mutex};
 
 use axum::{
     extract::State,
@@ -13,13 +10,11 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::support::{self, signed::serve};
 
@@ -146,11 +141,10 @@ async fn create_conversation(client: &reqwest::Client, base: &str) -> String {
 
 // Failure modes: the blocking turn drops reasoning the provider returned; one path
 // keeps reasoning only on the final reply and loses it on the tool-call message;
-// the streamed turn persists reasoning the blocking turn does not, so the same
-// conversation reads differently depending on the transport that ran it; the streamed
-// tool call loses its arguments when a thinking block comes before it.
+// the HTTP-admitted async turn persists reasoning the blocking turn does not;
+// a provider thinking block before a tool call causes its arguments to be lost.
 #[tokio::test]
-async fn blocking_and_streamed_turns_persist_the_same_reasoning() {
+async fn blocking_and_http_admitted_turns_persist_the_same_reasoning() {
     let home = tempfile::tempdir().unwrap();
     let captured: Captured = Arc::default();
     let anthropic_base = serve(
@@ -209,48 +203,27 @@ async fn blocking_and_streamed_turns_persist_the_same_reasoning() {
         .unwrap();
     assert_eq!(blocking["content"], "Done.", "{blocking}");
 
-    let streamed_id = create_conversation(&client, &base).await;
-    assert_ne!(blocking_id, streamed_id);
-    let (mut socket, _) = connect_async(base.replacen("http://", "ws://", 1) + "/api/ws/chat")
-        .await
-        .unwrap();
-    socket
-        .send(Message::Text(
-            json!({"message": PROMPT, "profile_id": "anthropic-chat", "model": "claude-sonnet-5", "conversation_id": streamed_id})
-                .to_string(),
-        ))
-        .await
-        .unwrap();
-    let mut streamed_thinking = String::new();
-    tokio::time::timeout(Duration::from_secs(25), async {
-        while let Some(frame) = socket.next().await {
-            let Message::Text(text) = frame.unwrap() else {
-                continue;
-            };
-            let event: Value = serde_json::from_str(&text).unwrap();
-            assert_ne!(event["type"], "error", "{event}");
-            if let Some(delta) = event["thinking_delta"].as_str() {
-                streamed_thinking.push_str(delta);
-            }
-            if event["type"] == "assistant_message" {
-                return;
-            }
-        }
-        panic!("socket closed before the reply");
-    })
-    .await
-    .expect("streamed reply within timeout");
-    let _ = socket.close(None).await;
+    let admitted_id = create_conversation(&client, &base).await;
+    assert_ne!(blocking_id, admitted_id);
+    let delivered = support::signed::Signed::new(base.clone(), "fixture")
+        .turn_with(
+            &admitted_id,
+            PROMPT,
+            json!({"profileId":"anthropic-chat","model":"claude-sonnet-5"}),
+        )
+        .await;
+    assert_eq!(delivered["content"], "Done.");
+    assert_eq!(delivered["thinking"], WRAP_THOUGHT, "{delivered}");
 
     let pool = support::server::open_db(home.path()).await;
     let blocking_rows = assistant_thinking(&pool, &blocking_id).await;
-    let streamed_rows = assistant_thinking(&pool, &streamed_id).await;
+    let admitted_rows = assistant_thinking(&pool, &admitted_id).await;
     support::server::write_artifact(
         "reasoning_persistence.json",
         &json!({
             "blocking": blocking_rows,
-            "streamed": streamed_rows,
-            "streamedThinkingDeltas": streamed_thinking,
+            "admitted": admitted_rows,
+            "delivered": delivered,
             "providerCalls": *captured.lock().unwrap(),
         }),
     );
@@ -260,9 +233,8 @@ async fn blocking_and_streamed_turns_persist_the_same_reasoning() {
         json!({"content": "Done.", "toolCall": false, "thinking": WRAP_THOUGHT}),
     ];
     assert_eq!(blocking_rows, expected, "blocking turn");
-    assert_eq!(streamed_rows, expected, "streamed turn");
-    assert_eq!(streamed_thinking, format!("{PLAN_THOUGHT}{WRAP_THOUGHT}"));
-    for conversation_id in [&blocking_id, &streamed_id] {
+    assert_eq!(admitted_rows, expected, "HTTP-admitted async turn");
+    for conversation_id in [&blocking_id, &admitted_id] {
         let calls: String = sqlx::query_scalar(
             "SELECT tool_calls FROM messages WHERE conversation_id = ? AND tool_calls IS NOT NULL",
         )

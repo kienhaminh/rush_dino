@@ -1,17 +1,15 @@
-//! A desktop turn over the WebSocket records the provider's reported prompt
+//! An HTTP-admitted desktop turn records the provider's reported prompt
 //! cache usage and the context size of the last call, and the conversation
 //! detail exposes both as `latestMetrics`. Writes the metrics to
 //! `$CARGO_TARGET_TMPDIR/usage_cache_metrics.json`.
 use crate::support;
 use crate::support::signed::serve;
 
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
-use axum::{Json, Router, routing::post};
-use futures::{SinkExt, StreamExt};
+use axum::{routing::post, Json, Router};
 use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
-use serde_json::{Value, json};
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+use serde_json::{json, Value};
 
 async fn mock_completions(Json(_body): Json<Value>) -> String {
     let text = json!({
@@ -31,32 +29,6 @@ async fn mock_completions(Json(_body): Json<Value>) -> String {
         },
     });
     format!("data: {text}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
-}
-
-async fn chat_over_socket(base: &str, conversation_id: &str) {
-    let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-    let (mut socket, _) = connect_async(&ws_url).await.expect("connect websocket");
-    socket
-        .send(Message::Text(
-            json!({"conversation_id": conversation_id, "message": "hello"}).to_string(),
-        ))
-        .await
-        .expect("send chat");
-    let finished = tokio::time::timeout(Duration::from_secs(20), async {
-        while let Some(Ok(frame)) = socket.next().await {
-            let Message::Text(text) = frame else { continue };
-            let payload: Value = serde_json::from_str(&text).unwrap_or_default();
-            match payload["type"].as_str() {
-                Some("assistant_message") => return,
-                Some("error") => panic!("chat failed: {payload}"),
-                _ => {}
-            }
-        }
-        panic!("socket closed before the reply");
-    })
-    .await;
-    finished.expect("reply within timeout");
-    let _ = socket.close(None).await;
 }
 
 async fn run(home: &Path) -> Value {
@@ -100,7 +72,9 @@ async fn run(home: &Path) -> Value {
         .await
         .expect("saved config");
     assert_eq!(updated["agent"]["max_context_tokens"], 262_000);
-    chat_over_socket(&base, "desktop").await;
+    support::signed::Signed::new(base.clone(), "fixture")
+        .turn("desktop", "hello")
+        .await;
 
     let detail: Value = reqwest::get(format!("{base}/api/conversations/desktop"))
         .await
@@ -127,7 +101,7 @@ async fn run(home: &Path) -> Value {
 }
 
 #[tokio::test]
-async fn websocket_turn_reports_prompt_cache_and_context_usage() {
+async fn admitted_turn_reports_prompt_cache_and_context_usage() {
     let home = tempfile::tempdir().expect("temp home");
     let metrics = run(home.path()).await;
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("usage_cache_metrics.json");

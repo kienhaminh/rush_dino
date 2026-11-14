@@ -11,7 +11,7 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     public var createdAt: String?
     /// Calls an assistant message asked for; their results follow as tool messages.
     public var toolCalls: [ToolCallInfo]?
-    /// Set on tool messages streamed live over the socket.
+    /// Presentation-only tool progress used by transcript fixtures.
     public var liveStep: ToolStep?
     public var traceId: String?
 
@@ -38,7 +38,6 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
 
     private enum ServerKeys: String, CodingKey {
         case richContent = "rich_content"
-        case messageID = "message_id"
     }
 
     public init(from decoder: Decoder) throws {
@@ -46,7 +45,6 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         // Server-loaded messages may arrive without ids; views key off them.
         let server = try decoder.container(keyedBy: ServerKeys.self)
         let id = try container.decodeIfPresent(String.self, forKey: .id)
-            ?? server.decodeIfPresent(String.self, forKey: .messageID)
             ?? ""
         self.id = id.isEmpty ? UUID().uuidString : id
         role = try container.decode(ChatRole.self, forKey: .role)
@@ -72,8 +70,7 @@ public struct ToolCallInfo: Codable, Hashable, Sendable {
 public struct ConversationDetail: Decodable, Sendable {
     public let id: String
     public let messages: [ChatMessage]
-    /// Input requests still waiting on an answer, e.g. after the socket that
-    /// first received them closed.
+    /// Input requests still waiting on an answer.
     public let pendingInputRequests: [InputRequest]?
     public let latestMetrics: ConversationMetrics?
     public let epochId: String?
@@ -289,26 +286,26 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
     public let requestId: String
     public let conversationId: String?
     public let spec: InputRequestSpec
+    public let approvalCommand: String?
     public var id: String { requestId }
 
-    /// Socket frames use snake_case; REST payloads use camelCase.
     enum CodingKeys: String, CodingKey {
-        case requestId = "request_id"
-        case conversationId = "conversation_id"
-        case requestIdCamel = "requestId"
-        case conversationIdCamel = "conversationId"
-        case payload
+        case requestId, conversationId, payload
     }
 
-    struct Payload: Decodable { let spec: InputRequestSpec }
+    struct Payload: Decodable {
+        let spec: InputRequestSpec
+        let approval: Approval?
+    }
+    struct Approval: Decodable { let command: String }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        requestId = try container.decodeIfPresent(String.self, forKey: .requestId)
-            ?? container.decode(String.self, forKey: .requestIdCamel)
+        requestId = try container.decode(String.self, forKey: .requestId)
         conversationId = try container.decodeIfPresent(String.self, forKey: .conversationId)
-            ?? container.decodeIfPresent(String.self, forKey: .conversationIdCamel)
-        spec = try container.decode(Payload.self, forKey: .payload).spec
+        let payload = try container.decode(Payload.self, forKey: .payload)
+        spec = payload.spec
+        approvalCommand = payload.approval?.command
     }
 }
 

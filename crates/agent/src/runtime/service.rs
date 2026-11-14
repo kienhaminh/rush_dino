@@ -703,7 +703,7 @@ impl AgentRuntime {
                 abort_requested: Some(true),
                 event_type: Some("abort_requested".to_owned()),
                 event_message: Some(
-                    "Abort requested. The runtime will stop the run after the active step returns."
+                    "Abort requested. In-flight model requests are cancelled; no new steps will start."
                         .to_owned(),
                 ),
                 ..RunPatch::default()

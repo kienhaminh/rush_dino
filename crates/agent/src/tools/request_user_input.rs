@@ -511,7 +511,6 @@ mod tests {
             root_run_id: None,
             root_chat: None,
             parent_context: None,
-            ws_event_tx: None,
         }
     }
 

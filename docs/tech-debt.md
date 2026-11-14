@@ -77,7 +77,7 @@ Order of work: the core first, following the adopted list in [ADR 0101](adr/dire
 - **`PATCH /api/config` keeps its validation and reloads in the route** (ADR 0053); only Main's key allowlist and the redaction live in the config domain (`config::agent_access`, ADR 0064).
 - **`rushdino start --foreground` leaves `RUSH_DINO_API_SECRET` in the server's environment** when it is set; only the `rushdino-server` binary removes it before starting threads.
 - **Main writes `IDENTITY.md` and `SOUL.md` with `write`**, which skips the core-file size check; an oversized file is only cut in the prompt.
-- **The web chat poll still returns the whole message history every second** while a run is active; add a `since` cursor or push updates.
+- **SSE checks watermarks per subscriber every 250 ms** (ADR 0031). It avoids transcript reads and client polling while connected, but multiplies metadata checks with open clients. Measure this bounded implementation before adding shared commit notifications.
 - **The context budget reads only the static OpenAI and Anthropic catalog.** OpenRouter, OpenCode and Vercel models, whose catalogs carry a context window, fall back to the 272k cap (ADR 0040). The token estimate (characters / 4) also leaves out tool schemas.
 - **agent-cli still hand-documents older CLI commands.**
 - **The eval shows Dino over-asks and under-delivers in places.**
@@ -142,7 +142,7 @@ Decisions in `docs/adr/` that the code does not yet follow.
 
 - **Dropped delegation futures do not always complete their child-run record.** Cancellation needs a durable lifecycle owner to reconcile the run after an interrupted setup.
 
-- **`manual` still routes an API request that names a profile but no model.** The run is forced to `auto`, so Jev routes it with a TypeSafe key set. The web always sends a model.
+- **`manual` still routes an API request that names a profile but no model.** The run is forced to `auto`, so Jev routes it with a TypeSafe key set. Explicit chat choices send a model; Auto omits overrides.
 - **`rushdino configure --help` omits `vercel`** although the provider parser accepts it.
 
 - **Context inspection is text-only and bounded.** Per-call snapshots omit media and keep at most 256 KiB of redacted text; truncated sections are labelled. Historical traces without snapshots retain only their short input excerpt. Provider-specific wire formatting is outside this view.

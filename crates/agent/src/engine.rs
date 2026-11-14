@@ -1,12 +1,9 @@
 use std::sync::{Arc, RwLock};
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 
-use rushdino_common::{
-    config::AuthMethod, jev::JevClient, models::Message, models::Role, Result, RichContent,
-};
-use rushdino_providers::{types::ChatChunk, types::ChatResponse, types::ThinkingLevel, Provider};
-use serde_json::Value;
+use rushdino_common::{config::AuthMethod, jev::JevClient, models::Message, models::Role, Result};
+use rushdino_providers::{types::ChatResponse, types::ThinkingLevel, Provider};
 use uuid::Uuid;
 
 use crate::{
@@ -102,55 +99,6 @@ pub struct AgentEngine {
     pub(crate) pending_epoch_cache: Arc<crate::pending_epoch_cache::PendingEpochCache>,
 }
 
-#[derive(Debug, Clone)]
-pub enum WsStreamEvent {
-    ChatChunk {
-        run_id: String,
-        conversation_id: String,
-        chunk: ChatChunk,
-    },
-    AssistantReset {
-        run_id: String,
-        conversation_id: String,
-    },
-    ToolStart {
-        run_id: String,
-        conversation_id: String,
-        tool_call_id: String,
-        tool_name: String,
-        args: Value,
-    },
-    ToolEnd {
-        run_id: String,
-        conversation_id: String,
-        tool_call_id: String,
-        tool_name: String,
-        result: String,
-        is_error: bool,
-    },
-    AssistantMessage {
-        run_id: String,
-        conversation_id: String,
-        /// The saved reply, so a client can address it (e.g. its panel state).
-        message_id: Option<String>,
-        content: String,
-        rich_content: Option<RichContent>,
-    },
-    Error {
-        run_id: String,
-        conversation_id: String,
-        message: String,
-    },
-    /// Wraps an inner event from a delegated agent, carrying metadata so the
-    /// frontend can route it to the correct nested timeline.
-    DelegateEvent {
-        delegate_conversation_id: String,
-        agent_name: String,
-        delegation_depth: u8,
-        inner: Box<WsStreamEvent>,
-    },
-}
-
 pub(crate) struct AssistantRunJob {
     pub(crate) run_id: String,
     pub(crate) session_id: String,
@@ -162,7 +110,6 @@ pub(crate) struct AssistantRunJob {
     pub(crate) thinking_level_override: Option<ThinkingLevel>,
     pub(crate) permission_policy: crate::caller::PermissionPolicy,
     pub(crate) permission_task: Option<String>,
-    pub(crate) ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     pub(crate) completion_tx:
         Option<oneshot::Sender<std::result::Result<AssistantRunOutput, String>>>,
 }

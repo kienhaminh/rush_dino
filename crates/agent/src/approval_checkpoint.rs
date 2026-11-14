@@ -494,7 +494,7 @@ fn recover_legacy_action(request: &mut InputRequest, checkpoint: Option<&Value>)
     }));
 }
 
-fn read_request(request_json: &str, checkpoint: Option<&Value>) -> Result<InputRequest> {
+pub(crate) fn read_request(request_json: &str, checkpoint: Option<&Value>) -> Result<InputRequest> {
     let mut request: InputRequest = serde_json::from_str(request_json).map_err(json_error)?;
     recover_legacy_action(&mut request, checkpoint);
     Ok(request)

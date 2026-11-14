@@ -12,6 +12,7 @@ import { smokeQuestions } from "./smoke-questions.mjs";
 import { smokeMetrics } from "./smoke-metrics.mjs";
 import { smokeSkills } from "./smoke-skills.mjs";
 import { smokeSteering } from "./smoke-steering.mjs";
+import { smokeUpdates } from "./smoke-updates.mjs";
 import { createSelectHelpers } from "./select-helpers.mjs";
 import { browserExpression } from "./browser-expression.mjs";
 
@@ -288,7 +289,18 @@ try {
       "launch session captured before navigation",
     );
   }
-  if (process.argv.includes("--steering")) {
+  if (process.argv.includes("--updates")) {
+    await smokeUpdates({
+      base,
+      send,
+      evaluate,
+      wait,
+      click,
+      input,
+      screenshot,
+      pass,
+    });
+  } else if (process.argv.includes("--steering")) {
     await smokeSteering({
       base,
       send,
@@ -413,7 +425,7 @@ try {
     );
     await click("Send message");
     await wait(
-      "document.querySelector('#cscroll')?.textContent.includes('web-smoke-scroll-new-message') && !document.querySelector('[aria-label=\"Stop run\"]')",
+      "document.querySelector('#cscroll')?.textContent.includes('web-smoke-scroll-new-message') && !!document.querySelector('[aria-label=\"Send message\"]')",
       "new exchange visible",
     );
     await pause(3500);
@@ -503,7 +515,7 @@ try {
     );
     await click("Send message");
     await wait(
-      "document.querySelector('#cscroll').textContent.includes('web-smoke-scroll-send-from-history') && !document.querySelector('[aria-label=\"Stop run\"]')",
+      "document.querySelector('#cscroll').textContent.includes('web-smoke-scroll-send-from-history') && !!document.querySelector('[aria-label=\"Send message\"]')",
       "sent from history exchange loaded",
     );
     await pause(3500);
@@ -550,10 +562,10 @@ try {
     );
     assert.equal(
       await evaluate(
-        `!!document.querySelector('button[aria-label^="Model: "]')`,
+        `document.querySelector('button[aria-label="Choose model"]')?.textContent.trim()`,
       ),
-      false,
-      "model picker remains absent after reload",
+      "Auto",
+      "model picker keeps Auto after reload",
     );
     await screenshot("chat-automatic-model");
     await verifyContext();
@@ -783,10 +795,10 @@ try {
 
     assert.equal(
       await evaluate(
-        `!!document.querySelector('button[aria-label^="Model: "]')`,
+        `document.querySelector('button[aria-label="Choose model"]')?.textContent.trim()`,
       ),
-      false,
-      "chat does not show a model picker",
+      "Auto",
+      "chat starts with Auto selected",
     );
     await input('textarea[aria-label="Message RushDino"]', "web-smoke-chat");
     await click("Send message");
@@ -879,7 +891,7 @@ try {
     pass("Send again keeps the failed turn and appends a new turn");
 
     await wait(
-      `!document.querySelector('button[aria-label="Stop run"]') && !!document.querySelector('button[aria-label="Copy to composer"]')`,
+      `!!document.querySelector('button[aria-label="Send message"]') && !!document.querySelector('button[aria-label="Copy to composer"]')`,
       "completed turn exposes its composer action",
     );
     const lastUserPoint = await evaluate(`(()=>{
@@ -957,7 +969,7 @@ try {
     );
     pass("Copy to composer followed by Send appends without replacing history");
     await wait(
-      `!document.querySelector('button[aria-label="Stop run"]') && !!document.querySelector('button[aria-label="Copy to composer"]')`,
+      `!!document.querySelector('button[aria-label="Send message"]') && !!document.querySelector('button[aria-label="Copy to composer"]')`,
       "copied turn settles in the interface before the next scenario",
     );
 
@@ -975,19 +987,28 @@ try {
     await input('textarea[aria-label="Message RushDino"]', "web-smoke-cancel");
     await click("Send message");
     await wait(
-      `[...document.querySelectorAll('button')].some(node => node.getAttribute('aria-label') === 'Stop run' && !node.disabled)`,
-      "run stop button",
+      `!!document.querySelector('[aria-label="Steer Main"]')`,
+      "active Main steering control",
     );
-    await click("Stop run");
+    assert.equal(
+      await evaluate(`!!document.querySelector('[aria-label="Stop run"]')`),
+      false,
+      "Main chat has no Stop control",
+    );
+    await evaluate(
+      `(async()=>{const d=await (await fetch('/api/conversations/desktop')).json();await fetch('/api/runs/'+d.activeRun.id+'/abort',{method:'POST'})})()`,
+    );
     await wait(
-      `document.querySelector('.chat-toolbar [role="status"]')?.textContent.trim() === 'Ready'`,
+      `!!document.querySelector('[aria-label="Send message"]')`,
       "run cancellation",
     );
     const aborted = await evaluate(
       `(async () => (await (await fetch('/api/runs?conversationId=desktop&kind=assistant&limit=1')).json()).items[0].state)()`,
     );
     assert.equal(aborted, "aborted");
-    pass("Stop run aborts the persisted runtime run");
+    pass(
+      "Main chat has no Stop control; runtime cancellation remains available through API",
+    );
     await screenshot("chat-transcript");
 
     await route("/agents", "#agent-search");
@@ -1520,24 +1541,26 @@ try {
         results,
         exceptions,
         consoleIssues,
-        viewport: process.argv.includes("--steering")
-          ? { desktop: [1440, 900], mobile: [390, 640] }
-          : process.argv.includes("--runtime-layout")
-            ? {
-                desktop: [
-                  [1259, 954],
-                  [1024, 954],
-                ],
-                mobile: [390, 480],
-              }
-            : process.argv.includes("--context") ||
-                process.argv.includes("--settings-layout") ||
-                process.argv.includes("--tool-activity")
-              ? { desktop: [1440, 900], mobile: [390, 480] }
-              : process.argv.includes("--model-choice") ||
-                  process.argv.includes("--scroll")
-                ? { desktop: [1440, 900] }
-                : { desktop: [1440, 900], mobile: [390, 844] },
+        viewport:
+          process.argv.includes("--steering") ||
+          process.argv.includes("--updates")
+            ? { desktop: [1440, 900], mobile: [390, 640] }
+            : process.argv.includes("--runtime-layout")
+              ? {
+                  desktop: [
+                    [1259, 954],
+                    [1024, 954],
+                  ],
+                  mobile: [390, 480],
+                }
+              : process.argv.includes("--context") ||
+                  process.argv.includes("--settings-layout") ||
+                  process.argv.includes("--tool-activity")
+                ? { desktop: [1440, 900], mobile: [390, 480] }
+                : process.argv.includes("--model-choice") ||
+                    process.argv.includes("--scroll")
+                  ? { desktop: [1440, 900] }
+                  : { desktop: [1440, 900], mobile: [390, 844] },
       },
       null,
       2,

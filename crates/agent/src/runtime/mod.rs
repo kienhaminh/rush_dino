@@ -8,7 +8,7 @@ pub use types::{
     RunSnapshot, RunState, SelectedSkillProvenance,
 };
 
-/// Stop waits for the active step, but never starts another model/tool step.
+/// A stopped run or ancestor must not start or publish another step.
 pub(crate) async fn check_active_execution() -> rushdino_common::Result<()> {
     let Some(context) = crate::tools::bash::current_tool_execution_context() else {
         return Ok(());
@@ -22,7 +22,31 @@ pub(crate) async fn check_active_execution() -> rushdino_common::Result<()> {
         Ok(())
     } else {
         Err(rushdino_common::AppError::Agent(
-            "run aborted or closed".into(),
+            "run cancelled or closed".into(),
         ))
+    }
+}
+
+/// Drop an in-flight provider request when its durable execution owner stops.
+pub(crate) async fn interrupt_on_abort<T>(
+    work: impl std::future::Future<Output = rushdino_common::Result<T>>,
+) -> rushdino_common::Result<T> {
+    if crate::tools::bash::current_tool_execution_context()
+        .and_then(|context| context.run_id)
+        .is_none()
+        || crate::approval_checkpoint::bound_pool().is_none()
+    {
+        return work.await;
+    }
+    let stopped = async {
+        loop {
+            check_active_execution().await?;
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        result = stopped => result,
+        result = work => result,
     }
 }

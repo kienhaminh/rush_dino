@@ -1,10 +1,10 @@
 //! Operator authentication has no off switch (ADR 0063): a fresh or upgraded home gets an API
-//! secret on first start, every unsigned request, the chat WebSocket included, is refused, and
+//! secret on first start, every unsigned request, conversation events included, is refused, and
 //! the secret the server wrote is the one that signs. Writes
 //! `$CARGO_TARGET_TMPDIR/operator_auth.json`.
 //!
 //! Failure modes this guards (negative cases first):
-//! - an unsigned request, or a WebSocket upgrade, reaches the API on a fresh home;
+//! - an unsigned request or event subscription reaches the API on a fresh home;
 //! - an upgraded config that still says `hmac_auth_enabled = false` turns authentication off;
 //! - the server starts without a secret, keeps it only in memory, or replaces one the home has;
 //! - the API's credential patch overwrites the operator's secret.
@@ -13,7 +13,6 @@ use std::{path::Path, sync::Arc};
 use reqwest::{Method, StatusCode};
 use rushdino_common::{db, AppConfig, CredentialsConfig};
 use serde_json::{json, Value};
-use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error};
 
 use crate::support::{self, signed::Signed};
 
@@ -75,7 +74,7 @@ async fn a_fresh_or_upgraded_home_is_authenticated_from_its_first_start() {
             .status();
         assert_eq!(unsigned, StatusCode::UNAUTHORIZED, "{case}: unsigned read");
         let unsigned_write = client
-            .post(format!("{}/api/sessions/desktop/reset", server.base))
+            .post(format!("{}/api/runs", server.base))
             .json(&json!({}))
             .send()
             .await
@@ -86,14 +85,18 @@ async fn a_fresh_or_upgraded_home_is_authenticated_from_its_first_start() {
             StatusCode::UNAUTHORIZED,
             "{case}: unsigned write"
         );
-        let url = server.base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-        let socket = tokio_tungstenite::connect_async(url.into_client_request().unwrap()).await;
-        let socket_status = match socket {
-            Err(Error::Http(response)) => response.status().as_u16(),
-            Err(other) => panic!("{case}: {other:?}"),
-            Ok(_) => 101,
-        };
-        assert_eq!(socket_status, 401, "{case}: unsigned WebSocket upgrade");
+        let events_path = "/api/conversations/desktop/events";
+        let events_status = client
+            .get(format!("{}{events_path}", server.base))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(
+            events_status,
+            StatusCode::UNAUTHORIZED,
+            "{case}: unsigned event subscription"
+        );
 
         let secret = file_secret(home.path()).expect("the first start wrote a secret");
         #[cfg(unix)]
@@ -108,8 +111,26 @@ async fn a_fresh_or_upgraded_home_is_authenticated_from_its_first_start() {
         let api = Signed::new(server.base.clone(), &secret);
         let (status, _) = api.call(Method::GET, "/api/config", None).await;
         assert_eq!(status, StatusCode::OK, "{case}: the written secret signs");
-        let socket = support::signed::connect_chat(&server.base, &secret).await;
-        drop(socket);
+        let (status, _) = api.call(Method::GET, "/api/ws/chat", None).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "retired authenticated chat socket"
+        );
+        let mut events = api.events("desktop").await;
+        assert_eq!(events.status(), StatusCode::OK);
+        assert_eq!(events.headers()["content-type"], "text/event-stream");
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let mut bytes = Vec::new();
+            while !bytes.windows(2).any(|window| window == b"\n\n") {
+                bytes.extend_from_slice(&events.chunk().await.unwrap().expect("initial SSE event"));
+            }
+            String::from_utf8(bytes).unwrap()
+        })
+        .await
+        .expect("initial SSE event within timeout");
+        assert_eq!(frame, "event: changed\ndata: {}\n\n");
+        drop(events);
 
         // The credential patch cannot replace the operator's secret.
         api.send(
@@ -127,7 +148,8 @@ async fn a_fresh_or_upgraded_home_is_authenticated_from_its_first_start() {
             "case": case,
             "unsigned": unsigned.as_u16(),
             "unsignedWrite": unsigned_write.as_u16(),
-            "unsignedWebSocket": socket_status,
+            "unsignedEvents": events_status.as_u16(),
+            "retiredChatSocket": 404,
             "signedWithWrittenSecret": 200,
         }));
         drop(server);

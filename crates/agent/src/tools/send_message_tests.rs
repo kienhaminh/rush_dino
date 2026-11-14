@@ -21,7 +21,6 @@ fn context() -> ToolExecutionContext {
         root_run_id: None,
         root_chat: None,
         parent_context: None,
-        ws_event_tx: None,
         turn: Turn::Main,
         permission_policy: PermissionPolicy::default(),
         permission_task: None,

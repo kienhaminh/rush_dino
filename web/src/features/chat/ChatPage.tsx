@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   useMessageScroller,
@@ -37,13 +38,14 @@ import { useTurnTrace } from "./useTurnTrace";
 import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
 import { dinoStatus, liveTeammateCount } from "./dinoStatus";
+import { messageOf } from "../../lib/http";
 import type { Message } from "./api";
 import { type ChatComposerHandle, ChatComposer } from "./ChatComposer";
 import "./chat-layout.css";
 
 export function ChatPage() {
   const chat = useChat();
-  const { conversation, runs, submit, abort } = chat;
+  const { conversation, runs, submit } = chat;
   const composerRef = useRef<ChatComposerHandle>(null);
   const [sendScrollRequest, setSendScrollRequest] = useState(0);
   const isMobile = useIsMobile(1024);
@@ -156,13 +158,11 @@ export function ChatPage() {
         <Badge variant="secondary" role="status" className="sr-only">
           {connectionLost
             ? "Offline"
-            : abort.isPending
-              ? "Stopping…"
-              : submit.isPending
-                ? "Submitting…"
-                : activeRun
-                  ? runStatus.label
-                  : "Ready"}
+            : submit.isPending
+              ? "Submitting…"
+              : activeRun
+                ? runStatus.label
+                : "Ready"}
         </Badge>
         <PageActions at="controls">
           <HeaderIconButton
@@ -191,7 +191,10 @@ export function ChatPage() {
             <>
               <div className="relative min-h-0 flex-1 overflow-hidden">
                 <div className="chat-header-blur" aria-hidden="true" />
-                {messages.length === 0 && !outgoing && !activeRun ? (
+                {messages.length === 0 &&
+                !data.olderCursor &&
+                !outgoing &&
+                !activeRun ? (
                   <ScrollArea
                     className="size-full"
                     viewportProps={{
@@ -215,9 +218,32 @@ export function ChatPage() {
                   >
                     <ScrollOnSend request={sendScrollRequest} />
                     <MessageScroller>
+                      {data.olderCursor && (
+                        <div className="flex shrink-0 flex-col items-center gap-1 py-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={chat.history.isPending}
+                            onClick={() => chat.history.mutate()}
+                          >
+                            {chat.history.isPending
+                              ? "Loading earlier messages…"
+                              : "Load earlier messages"}
+                          </Button>
+                          {chat.history.isError && (
+                            <p
+                              role="alert"
+                              className="text-sm text-destructive"
+                            >
+                              {messageOf(chat.history.error)}
+                            </p>
+                          )}
+                        </div>
+                      )}
                       <MessageScrollerViewport
                         id="cscroll"
                         aria-label="Main conversation"
+                        preserveScrollOnPrepend
                       >
                         <MessageScrollerContent
                           className="mx-auto w-full max-w-[816px]"
@@ -254,6 +280,10 @@ export function ChatPage() {
                                         outgoing.body.steering?.runId
                                       ? outgoing.body.steering
                                       : undefined,
+                                    {
+                                      profileId: outgoing.body.profileId,
+                                      model: outgoing.body.model,
+                                    },
                                   )
                                 }
                                 onDismiss={

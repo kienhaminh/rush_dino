@@ -7,8 +7,8 @@
 //! - Three identical calls in one response are refused the same way.
 //! - The same repetition inside a delegation fails the delegation; the
 //!   delegating turn can still answer through the `delegate` result.
-//! - A turn that reaches `max_iterations` stops with an error and
-//!   carries `maxIterationsReached: true`.
+//! - A turn that requests more tools after `max_iterations` stops with an error
+//!   and carries `maxIterationsReached: true`; that last request executes no tools.
 //! - `[limits] repeated_tool_calls` raises the threshold; a partial `[limits]`
 //!   section keeps the other defaults.
 //!
@@ -34,16 +34,11 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-};
 
 const MODEL: &str = "gpt-6-astra";
 const SECRET: &str = "loop-stall-secret";
@@ -204,38 +199,16 @@ async fn post_json(client: &reqwest::Client, url: String, body: Value) -> Value 
     body
 }
 
-/// Sends one chat message and returns the final `assistant_message` or `error` frame.
+/// Sends one chat message and returns its durable terminal run snapshot.
 async fn turn(base: &str, message: &str) -> Value {
-    let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-    let mut request = ws_url.into_client_request().expect("websocket request");
-    request.headers_mut().insert(
-        "authorization",
-        signed::authorization(SECRET, "GET", "/api/ws/chat", b"")
-            .parse()
-            .unwrap(),
-    );
-    let (mut socket, _) = connect_async(request).await.expect("connect websocket");
-    socket
-        .send(Message::Text(
-            json!({"conversation_id": "desktop", "message": message}).to_string(),
-        ))
-        .await
-        .expect("send chat");
-    let outcome = tokio::time::timeout(Duration::from_secs(30), async {
-        while let Some(Ok(frame)) = socket.next().await {
-            let Message::Text(text) = frame else { continue };
-            let payload: Value = serde_json::from_str(&text).unwrap_or_default();
-            match payload["type"].as_str() {
-                Some("assistant_message") | Some("error") => return payload,
-                _ => {}
-            }
-        }
-        panic!("socket closed before the reply");
-    })
-    .await
-    .expect("reply within timeout");
-    let _ = socket.close(None).await;
-    outcome
+    let api = signed::Signed::new(base.to_owned(), SECRET);
+    let run = api
+        .post(
+            "/api/runs",
+            json!({"conversationId":"desktop","message":message}),
+        )
+        .await;
+    api.wait_terminal(run["id"].as_str().unwrap()).await
 }
 
 async fn start_app(home: &Path, config_toml: &str) -> (String, AppConfig) {
@@ -370,7 +343,7 @@ async fn identical_tool_calls_stop_without_a_forced_answer() {
         let client = reqwest::Client::new();
 
         let outcome = turn(&base, message).await;
-        assert_eq!(outcome["type"], "error", "{case}: {outcome}");
+        assert_eq!(outcome["state"], "failed", "{case}: {outcome}");
 
         let tree = settled_turn_trace(&client, &base).await;
         let root = &tree["root"];
@@ -405,9 +378,9 @@ async fn identical_tool_calls_stop_without_a_forced_answer() {
     let (base, _) = start_app(home.path(), "").await;
     let client = reqwest::Client::new();
     let outcome = turn(&base, "pivot please").await;
-    assert_eq!(outcome["type"], "assistant_message", "pivot: {outcome}");
+    assert_eq!(outcome["state"], "completed", "pivot: {outcome}");
     assert_eq!(
-        outcome["content"], "Pivoted after refusal.",
+        outcome["outputText"], "Pivoted after refusal.",
         "pivot: {outcome}"
     );
     let tree = settled_turn_trace(&client, &base).await;
@@ -442,8 +415,8 @@ async fn repeated_calls_fail_the_delegation_without_failing_its_parent() {
     .await;
 
     let outcome = turn(&base, "delegate loop").await;
-    assert_eq!(outcome["type"], "assistant_message", "{outcome}");
-    assert_eq!(outcome["content"], "Delegation settled.", "{outcome}");
+    assert_eq!(outcome["state"], "completed", "{outcome}");
+    assert_eq!(outcome["outputText"], "Delegation settled.", "{outcome}");
 
     let tree = settled_turn_trace(&client, &base).await;
     let root = &tree["root"];
@@ -486,7 +459,7 @@ async fn max_iterations_stops_without_a_forced_answer() {
     let client = reqwest::Client::new();
 
     let outcome = turn(&base, "wander please").await;
-    assert_eq!(outcome["type"], "error", "{outcome}");
+    assert_eq!(outcome["state"], "failed", "{outcome}");
 
     let tree = settled_turn_trace(&client, &base).await;
     let root = &tree["root"];
@@ -504,7 +477,11 @@ async fn max_iterations_stops_without_a_forced_answer() {
         .into_iter()
         .filter(|child| child["span"]["kind"] == "llm_call")
         .collect();
-    assert_eq!(calls.len(), 3, "no extra summary request: {root}");
+    assert_eq!(
+        calls.len(),
+        4,
+        "one response to the last tool round: {root}"
+    );
 
     write_artifact(
         "loop_max_iterations.json",
@@ -531,9 +508,9 @@ async fn repeated_call_threshold_comes_from_a_partial_limits_section() {
     let client = reqwest::Client::new();
 
     let outcome = turn(&base, "four times please").await;
-    assert_eq!(outcome["type"], "assistant_message", "{outcome}");
+    assert_eq!(outcome["state"], "completed", "{outcome}");
     assert_eq!(
-        outcome["content"], "Done after four identical calls.",
+        outcome["outputText"], "Done after four identical calls.",
         "{outcome}"
     );
     let tree = settled_turn_trace(&client, &base).await;

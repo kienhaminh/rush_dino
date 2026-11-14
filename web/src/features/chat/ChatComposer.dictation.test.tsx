@@ -98,7 +98,6 @@ async function setup(available: boolean, reason: string | null = null) {
         sent.push(body);
       },
     },
-    abort: { isPending: false, error: null },
   } as unknown as React.ComponentProps<typeof ChatComposer>["chat"];
   await act(async () =>
     root.render(

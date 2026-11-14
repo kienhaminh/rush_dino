@@ -3,7 +3,7 @@ import Foundation
 public struct APIError: LocalizedError, Sendable {
     public let message: String
     public let statusCode: Int?
-    /// Machine code from the body's `error`, e.g. `kill_switch_engaged`.
+    /// Machine code from the body's `error`, e.g. `conversation_resync_required`.
     public let code: String?
     public var errorDescription: String? { message }
 
@@ -26,7 +26,7 @@ public struct APIError: LocalizedError, Sendable {
 public final class APIClient: Sendable {
     public let baseURL: String
     private let secret: Data
-    private let session: URLSession
+    let session: URLSession
 
     public init(baseURL: String, secretHex: String, session: URLSession = .shared) {
         self.baseURL = baseURL
@@ -141,16 +141,6 @@ public final class APIClient: Sendable {
         let body = try JSONEncoder().encode(BrainFileRequest(filename: nil, content: ""))
         let data = try await request("PUT", path, body: body)
         return try JSONDecoder().decode(BrainMemoryFile.self, from: data)
-    }
-
-    public func getKillSwitch() async throws -> KillSwitchState {
-        try await get("/api/system/kill-switch")
-    }
-
-    public func setKillSwitch(engaged: Bool) async throws -> KillSwitchState {
-        let body: JSONValue = .object(["engaged": .bool(engaged), "source": .string("desktop")])
-        let data = try await request("POST", "/api/system/kill-switch", body: try JSONEncoder().encode(body))
-        return try JSONDecoder().decode(KillSwitchState.self, from: data)
     }
 
     public func resumeAgent(_ id: String) async throws -> AgentSummary {

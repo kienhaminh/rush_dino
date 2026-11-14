@@ -108,7 +108,7 @@ private struct PageScheme {
 private enum DinoFixtures {
     static func question() throws -> InputRequest {
         try decode("""
-        {"request_id": "req-gate", "conversation_id": "\(SeedFixtures.conversationID)",
+        {"requestId": "req-gate", "conversationId": "\(SeedFixtures.conversationID)",
          "payload": {"spec": {"title": "Which check should I run first?",
            "fields": [{"name": "check", "label": "Check", "type": "select", "required": true,
              "options": [{"label": "Appearance review", "value": "appearance"},
@@ -119,7 +119,7 @@ private enum DinoFixtures {
 
     static func form() throws -> InputRequest {
         try decode("""
-        {"request_id": "req-form", "conversation_id": "\(SeedFixtures.conversationID)",
+        {"requestId": "req-form", "conversationId": "\(SeedFixtures.conversationID)",
          "payload": {"spec": {"title": "Name the release branch", "description": "The branch the notes are written on.",
            "fields": [{"name": "branch", "label": "Branch", "type": "text", "required": true, "placeholder": "release/0.9"},
                       {"name": "draft", "label": "Open as a draft PR", "type": "boolean"}]}}}

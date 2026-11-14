@@ -23,7 +23,7 @@ export async function smokeContext({
     );
     await click("Send message");
     await wait(
-      `document.querySelector('#cscroll')?.textContent.includes(${JSON.stringify(message)}) && !document.querySelector('[aria-label="Stop run"]')`,
+      `document.querySelector('#cscroll')?.textContent.includes(${JSON.stringify(message)}) && !!document.querySelector('[aria-label="Send message"]')`,
       "reply settled",
     );
   };

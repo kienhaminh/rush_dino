@@ -19,8 +19,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     guard store.selectedConversationID == main else { throw APIError(message: "main chat: launch selected another session") }
     store.selectConversation(id: "background-smoke-profile-switch", navigate: false)
     store.selectConversation(id: main, navigate: false)
-    try await waitForHandoff(store) { store.socket != nil && !store.historyLoading && !store.chatBusy && !store.isSending }
-    try await store.socket?.ping()
+    try await waitForHandoff(store) { store.conversationFeed?.connected == true && !store.historyLoading && !store.chatBusy && !store.isSending }
 
     let typedMain = "MANUAL_MAIN_CHAT_SMOKE"
     store.composerText = typedMain
@@ -34,7 +33,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     guard originalMain.messages.contains(where: { $0.role == .user && $0.content == typedMain }) else {
         throw APIError(message: "main chat: manually typed request was not persisted")
     }
-    guard let mainSocket = store.socket else { throw APIError(message: "main chat: socket missing before background work") }
+    guard let mainFeed = store.conversationFeed else { throw APIError(message: "main chat: feed missing before background work") }
     store.composerText = "Keep this Main draft"
     store.selection = .workspace(.skills)
     store.agentChatVisible = false
@@ -55,9 +54,9 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
           generalRun.conversationId == generalSession,
           store.selection == .workspace(.skills), store.selectedConversationID == main,
           store.messages == originalMessages, store.composerText == "Keep this Main draft",
-          store.socket === mainSocket, !store.isSending,
+          store.conversationFeed === mainFeed, !store.isSending,
           mainAfterGeneral.messages == originalMain.messages else {
-        throw APIError(message: "main chat: general action state=\(generalFinished["state"]?.stringValue ?? "missing"), selection=\(String(describing: store.selection)), conversation=\(store.selectedConversationID), messagesSame=\(store.messages == originalMessages), draft=\(store.composerText), socketSame=\(store.socket === mainSocket), sending=\(store.isSending), historySame=\(mainAfterGeneral.messages == originalMain.messages)")
+        throw APIError(message: "main chat: general action state=\(generalFinished["state"]?.stringValue ?? "missing"), selection=\(String(describing: store.selection)), conversation=\(store.selectedConversationID), messagesSame=\(store.messages == originalMessages), draft=\(store.composerText), feedSame=\(store.conversationFeed === mainFeed), sending=\(store.isSending), historySame=\(mainAfterGeneral.messages == originalMain.messages)")
     }
     let conversationList = try await api.getConversations()
     guard let generalSummary = conversationList.items.first(where: { $0.id == generalSession }),
@@ -94,8 +93,8 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     store.openSourceConversation(main)
     guard store.sourceConversation?.id == main, store.selectedConversationID == main,
           store.selection == .workspace(.skills), store.messages == mainMessages,
-          store.composerText == "Keep this Main draft", store.socket === mainSocket else {
-        throw APIError(message: "main chat: inspecting a source replaced Main's session, draft or socket")
+          store.composerText == "Keep this Main draft", store.conversationFeed === mainFeed else {
+        throw APIError(message: "main chat: inspecting a source replaced Main's session, draft or feed")
     }
     store.sourceConversation = nil
     store.composerText = ""

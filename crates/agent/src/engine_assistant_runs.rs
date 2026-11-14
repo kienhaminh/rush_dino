@@ -18,10 +18,9 @@ use crate::{
     conversation_completion::{TranscriptPolicy, TurnCompletion},
     engine::{
         persist_usage_metric_from_execution, AgentConfig, AssistantRunJob, AssistantRunOverrides,
-        WsStreamEvent,
     },
     engine_bootstrap::{title_from, user_message},
-    react_loop::{run_react_loop, run_react_loop_streaming, StreamingEvent},
+    react_loop::{run_react_loop, StreamingEvent},
     runtime::{
         AgentRuntime, AssistantRunParams, RunCounts, RunDetail, RunListFilter, RunOriginMetadata,
         RunSnapshot,
@@ -107,11 +106,6 @@ impl PendingAssistantRuns {
         }
         None
     }
-}
-
-enum RunReply {
-    Completion(oneshot::Sender<std::result::Result<crate::engine::AssistantRunOutput, String>>),
-    Stream(mpsc::Sender<WsStreamEvent>),
 }
 
 /// A turn `start_run` starts.
@@ -233,7 +227,6 @@ impl crate::engine::AgentEngine {
                 thinking_level_override: metadata.thinking_level,
                 permission_policy: crate::caller::PermissionPolicy::Standard,
                 permission_task: metadata.permission_task,
-                ws_event_tx: None,
                 completion_tx: None,
             };
             if let Err(error) = self.admit_held_run(job).await {
@@ -359,30 +352,10 @@ impl crate::engine::AgentEngine {
                 user_input,
                 origin,
                 overrides,
-                RunReply::Completion(result_tx),
+                result_tx,
             )
             .await?;
         Ok((snapshot, result_rx))
-    }
-
-    pub async fn submit_ws_run(
-        self: &Arc<Self>,
-        session_id: &str,
-        conversation_id: &str,
-        user_input: &str,
-        mut overrides: AssistantRunOverrides,
-        event_tx: mpsc::Sender<WsStreamEvent>,
-    ) -> Result<RunSnapshot> {
-        overrides.permission_task = Some(user_input.to_owned());
-        self.admit_assistant_run(
-            session_id,
-            conversation_id,
-            user_input,
-            AdmissionOrigin::DirectOperator,
-            overrides,
-            RunReply::Stream(event_tx),
-        )
-        .await
     }
 
     /// Checks the conversation accepts new work, picks the model, queues the
@@ -394,7 +367,9 @@ impl crate::engine::AgentEngine {
         user_input: &str,
         origin: AdmissionOrigin,
         overrides: AssistantRunOverrides,
-        reply: RunReply,
+        completion_tx: oneshot::Sender<
+            std::result::Result<crate::engine::AssistantRunOutput, String>,
+        >,
     ) -> Result<RunSnapshot> {
         let background = matches!(origin, AdmissionOrigin::Background);
         let conversation = self
@@ -479,10 +454,6 @@ impl crate::engine::AgentEngine {
         }
         tx.commit().await?;
 
-        let (ws_event_tx, completion_tx) = match reply {
-            RunReply::Completion(tx) => (None, Some(tx)),
-            RunReply::Stream(tx) => (Some(tx), None),
-        };
         let (snapshot, _) = self
             .admit_held_run(AssistantRunJob {
                 run_id,
@@ -495,8 +466,7 @@ impl crate::engine::AgentEngine {
                 thinking_level_override,
                 permission_policy: overrides.permission_policy,
                 permission_task: overrides.permission_task,
-                ws_event_tx,
-                completion_tx,
+                completion_tx: Some(completion_tx),
             })
             .await?;
         Ok(snapshot)
@@ -613,7 +583,6 @@ impl crate::engine::AgentEngine {
             let provider_override = job.provider_override.clone();
             let model = job.model.clone();
             let thinking_level_override = job.thinking_level_override.clone();
-            let ws_event_tx = job.ws_event_tx.clone();
             let result = Box::pin(self.execute_assistant_with_runtime(
                 &run_id,
                 &session_id,
@@ -626,13 +595,12 @@ impl crate::engine::AgentEngine {
                 job.permission_policy,
                 job.permission_task.clone(),
                 true,
-                ws_event_tx.clone(),
             ))
             .await;
             let completion_tx = job.completion_tx.take();
 
             match result {
-                Ok((response, reply_id)) => {
+                Ok(response) => {
                     match self
                         .runtime
                         .mark_completed(&run_id, &response.content)
@@ -652,19 +620,6 @@ impl crate::engine::AgentEngine {
                             )
                             .delete_chain(&run_id)
                             .await;
-                            if snapshot.state == crate::runtime::RunState::Completed {
-                                if let Some(ws_event_tx) = ws_event_tx.as_ref() {
-                                    let _ = ws_event_tx
-                                        .send(WsStreamEvent::AssistantMessage {
-                                            run_id: run_id.clone(),
-                                            conversation_id: conversation_id.clone(),
-                                            message_id: reply_id,
-                                            content: response.content.clone(),
-                                            rich_content: response.rich_content.clone(),
-                                        })
-                                        .await;
-                                }
-                            }
                             if let Some(tx) = completion_tx {
                                 let _ = tx.send(
                                     if snapshot.state == crate::runtime::RunState::Completed {
@@ -698,18 +653,6 @@ impl crate::engine::AgentEngine {
                         )
                         .delete_chain(&run_id)
                         .await;
-                        if snapshot.state != crate::runtime::RunState::Aborted {
-                            if let Some(ws_event_tx) = ws_event_tx.as_ref() {
-                                let _ = ws_event_tx
-                                    .send(WsStreamEvent::Error {
-                                        run_id: run_id.clone(),
-                                        conversation_id: conversation_id.clone(),
-                                        message: err.to_string(),
-                                    })
-                                    .await;
-                            }
-                        }
-
                         if let Some(tx) = completion_tx {
                             let message = if snapshot.state == crate::runtime::RunState::Aborted {
                                 snapshot
@@ -757,8 +700,7 @@ impl crate::engine::AgentEngine {
         permission_policy: crate::caller::PermissionPolicy,
         permission_task: Option<String>,
         recoverable: bool,
-        ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
-    ) -> Result<(ChatResponse, Option<String>)> {
+    ) -> Result<ChatResponse> {
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
         let identity = crate::tracing::ModelIdentity {
             provider: provider_name.to_owned(),
@@ -879,17 +821,8 @@ impl crate::engine::AgentEngine {
         let run_id = run_id.to_owned();
         let conversation_id = conversation_id.to_owned();
         let run_id_for_events = run_id.clone();
-        let conversation_id_for_events = conversation_id.clone();
-        let ws_event_tx_clone = ws_event_tx.clone();
         let forwarder = tokio::spawn(async move {
-            forward_runtime_events(
-                runtime,
-                run_id_for_events,
-                conversation_id_for_events,
-                internal_rx,
-                ws_event_tx_clone,
-            )
-            .await;
+            forward_runtime_events(runtime, run_id_for_events, internal_rx).await;
         });
 
         let tool_context = ToolExecutionContext {
@@ -905,7 +838,6 @@ impl crate::engine::AgentEngine {
             root_run_id: None,
             root_chat: None,
             parent_context: None,
-            ws_event_tx: ws_event_tx.clone(),
         };
 
         let effective_config = AgentConfig {
@@ -928,37 +860,20 @@ impl crate::engine::AgentEngine {
             (self.tool_registry.clone(), self.main_tooling())
         };
         let model_call = crate::model_choice::with_provider(Some(provider.clone()), async {
-            if ws_event_tx.is_some() {
-                with_tool_execution_context(
-                    tool_context,
-                    Box::pin(run_react_loop_streaming(
-                        provider.clone(),
-                        tool_registry,
-                        session_ctx,
-                        messages,
-                        &effective_config,
-                        internal_tx,
-                        Some(run_id.as_str()),
-                        Some(&trace),
-                    )),
-                )
-                .await
-            } else {
-                with_tool_execution_context(
-                    tool_context,
-                    Box::pin(run_react_loop(
-                        provider,
-                        tool_registry,
-                        session_ctx,
-                        messages,
-                        &effective_config,
-                        Some(internal_tx),
-                        Some(run_id.as_str()),
-                        Some(&trace),
-                    )),
-                )
-                .await
-            }
+            with_tool_execution_context(
+                tool_context,
+                Box::pin(run_react_loop(
+                    provider,
+                    tool_registry,
+                    session_ctx,
+                    messages,
+                    &effective_config,
+                    Some(internal_tx),
+                    Some(run_id.as_str()),
+                    Some(&trace),
+                )),
+            )
+            .await
         });
         let model_call = async {
             let pooled = crate::approval_checkpoint::bind_pool(self.pool.clone(), async {
@@ -1014,13 +929,7 @@ impl crate::engine::AgentEngine {
         )
         .await;
         trace.finish_ok(Some(&response.content));
-        // The reply the user reads is the turn's last saved assistant message.
-        let reply_id = stored
-            .iter()
-            .rev()
-            .find(|m| m.role == Role::Assistant)
-            .map(|m| m.id.clone());
-        Ok((response, reply_id))
+        Ok(response)
     }
 
     /// The body of the conversation's pinned instructions when they differ from those its
@@ -1217,9 +1126,7 @@ impl OutputThrottle {
 pub(crate) async fn forward_runtime_events(
     runtime: Arc<AgentRuntime>,
     run_id: String,
-    conversation_id: String,
     mut internal_rx: mpsc::Receiver<StreamingEvent>,
-    ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
 ) {
     let mut streamed_output = String::new();
     let mut throttle = OutputThrottle::new(OUTPUT_WRITE_INTERVAL);
@@ -1234,36 +1141,13 @@ pub(crate) async fn forward_runtime_events(
                     streamed_output.push_str(&chunk.delta);
                     throttle.push(Instant::now())
                 };
-                // The client gets the chunk before the run row is saved.
-                if let Some(ws_event_tx) = ws_event_tx.as_ref() {
-                    let _ = ws_event_tx
-                        .send(WsStreamEvent::ChatChunk {
-                            run_id: run_id.clone(),
-                            conversation_id: conversation_id.clone(),
-                            chunk,
-                        })
-                        .await;
-                }
                 if write {
                     let _ = runtime.record_output_text(&run_id, &streamed_output).await;
                     throttle.written(Instant::now());
                 }
             }
-            StreamingEvent::AssistantReset => {
-                if let Some(ws_event_tx) = ws_event_tx.as_ref() {
-                    let _ = ws_event_tx
-                        .send(WsStreamEvent::AssistantReset {
-                            run_id: run_id.clone(),
-                            conversation_id: conversation_id.clone(),
-                        })
-                        .await;
-                }
-            }
-            StreamingEvent::ToolStart {
-                tool_call_id,
-                tool_name,
-                args,
-            } => {
+            StreamingEvent::AssistantReset => {}
+            StreamingEvent::ToolStart { tool_name, .. } => {
                 let _ = runtime
                     .mark_tool_started(
                         &run_id,
@@ -1271,23 +1155,11 @@ pub(crate) async fn forward_runtime_events(
                         Some(format!("Tool `{tool_name}` started execution.")),
                     )
                     .await;
-                if let Some(ws_event_tx) = ws_event_tx.as_ref() {
-                    let _ = ws_event_tx
-                        .send(WsStreamEvent::ToolStart {
-                            run_id: run_id.clone(),
-                            conversation_id: conversation_id.clone(),
-                            tool_call_id,
-                            tool_name,
-                            args,
-                        })
-                        .await;
-                }
             }
             StreamingEvent::ToolEnd {
-                tool_call_id,
                 tool_name,
-                result,
                 is_error,
+                ..
             } => {
                 let _ = runtime
                     .mark_tool_finished(
@@ -1301,18 +1173,6 @@ pub(crate) async fn forward_runtime_events(
                         },
                     )
                     .await;
-                if let Some(ws_event_tx) = ws_event_tx.as_ref() {
-                    let _ = ws_event_tx
-                        .send(WsStreamEvent::ToolEnd {
-                            run_id: run_id.clone(),
-                            conversation_id: conversation_id.clone(),
-                            tool_call_id,
-                            tool_name,
-                            result,
-                            is_error,
-                        })
-                        .await;
-                }
             }
         }
     }

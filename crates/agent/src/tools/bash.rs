@@ -2,12 +2,10 @@ use std::{future::Future, path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use tokio::sync::mpsc;
 
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    engine::WsStreamEvent,
     system_broker::{SharedSystemBroker, ShellExecRequest},
     tool_registry::Tool,
 };
@@ -36,9 +34,6 @@ pub struct ToolExecutionContext {
     /// Brief summary of the parent/delegating agent's context, passed down so
     /// child agents understand the broader task chain they belong to.
     pub parent_context: Option<String>,
-    /// WebSocket event sender from the parent run. When set, delegated agents
-    /// can forward their streaming events up to the frontend for live display.
-    pub ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     /// The kind of turn, which decides whether actor `main` is Main (ADR 0064); a context built
     /// for another agent from this one never copies it.
     pub turn: crate::caller::Turn,

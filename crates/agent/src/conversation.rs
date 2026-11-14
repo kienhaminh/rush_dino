@@ -430,6 +430,13 @@ impl ConversationManager {
     pub async fn reset_conversation(&self, id: &str) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let updated = Utc::now().to_rfc3339();
+        sqlx::query(
+            "UPDATE conversation_feed_generations SET generation=? WHERE conversation_id=?",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("DELETE FROM user_notifications WHERE conversation_id = ?")
             .bind(id)
             .execute(&mut *tx)

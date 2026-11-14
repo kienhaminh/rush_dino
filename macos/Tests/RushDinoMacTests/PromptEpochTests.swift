@@ -32,6 +32,7 @@ final class PromptEpochTests: XCTestCase {
         fixture.pending = false
         await store.reloadHistory()
         let history = store.messages
+        XCTAssertEqual(history.map(\.content), ["Stored history"])
         store.composerText = "Unsent draft"
         fixture.historyContent = "Remote history"
 
@@ -95,7 +96,7 @@ private final class EpochFixture {
     }
 
     func select(_ id: String) async {
-        // Selection's socket is outside this HTTP test seam. Load history explicitly below.
+        // Keep automatic subscription out of this epoch-only HTTP scenario.
         let api = store.api
         store.api = nil
         store.selectConversation(id: id)
@@ -132,6 +133,16 @@ private final class EpochFixture {
                 """)
         } else if path == "/api/skills" {
             request.respond(200, #"{"items":[]}"#)
+        } else if path.hasSuffix("/updates") {
+            if request.request.url?.query == nil {
+                request.respond(200, """
+                    {"kind":"snapshot","cursor":"live","messages":[{"message":{"id":"message-desktop","role":"user","content":"\(historyContent)"},
+                     "order":{"createdAtText":"2026","stream":0,"position":"1"}}],"olderCursor":null,
+                     "state":{"activeRun":null,"pendingInputRequests":[],"latestMetrics":null,"epochId":"epoch-desktop"}}
+                    """)
+            } else {
+                request.respond(200, #"{"kind":"delta","cursor":"live","upserts":[],"removedMessageIds":[],"runUpserts":[],"removedRunIds":[]}"#)
+            }
         } else if path.hasPrefix("/api/conversations/") {
             if holdNextEpoch, request.request.url?.query == "pending=true" {
                 holdNextEpoch = false

@@ -100,7 +100,7 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     let mut lines = vec!["## Tooling".to_owned()];
     if tools.iter().any(|tool| tool.name == "send_user") {
         lines.push(
-            "Proactive user communication: use `send_user` to send messages, status updates, and your final answer to the user. Plain text produced alongside tool calls is internal reasoning and is not shown to the user. When you are done, stop calling tools — the loop ends automatically when you return no tool calls (no finish tool is needed).".to_owned(),
+            "Use `send_user` whenever you need to communicate with the user during your work, including progress updates and answers. Plain text produced alongside tool calls is internal reasoning and is not shown to the user.".to_owned(),
         );
     } else if tools.iter().any(|tool| tool.name == "message") {
         lines.push(

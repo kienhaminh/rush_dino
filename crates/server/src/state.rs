@@ -8,7 +8,6 @@ use std::{
 use rushdino_security::rate_limit::EndpointLimiters;
 use tokio::sync::RwLock;
 
-use crate::chat_broadcast::ChatBroadcastHub;
 use crate::input_request_gate::InputRequestGate;
 use crate::mcp_manager::McpManager;
 use crate::request_auth::{BrowserSessions, HmacAuthState};
@@ -215,6 +214,8 @@ impl PendingOAuthStore {
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) background_workers: Arc<tokio::sync::OnceCell<()>>,
+    pub(crate) conversation_feed_epoch: uuid::Uuid,
+    pub(crate) conversation_event_slots: Arc<tokio::sync::Semaphore>,
     pub(crate) host_metrics: Arc<crate::host_metrics::HostMetricsCollector>,
     pub(crate) openrouter_catalog: Arc<crate::openrouter_catalog::OpenRouterCatalog>,
     pub(crate) opencode_catalog: Arc<crate::opencode_catalog::OpenCodeCatalog>,
@@ -238,8 +239,6 @@ pub struct AppState {
     pub rate_limiters: Option<Arc<EndpointLimiters>>,
     /// SQLite-backed runtime logs store.
     pub runtime_logs: Arc<RuntimeLogStore>,
-    /// Broadcast hub for server-originated chat and log events.
-    pub chat_broadcast: Arc<ChatBroadcastHub>,
     /// Temporary OAuth PKCE sessions for UI-driven headless login.
     pub pending_oauth: Arc<PendingOAuthStore>,
     pub pending_openrouter_oauth: Arc<PendingOpenRouterOAuthStore>,
@@ -258,7 +257,6 @@ pub struct AppStateConfig {
     pub commands: Arc<crate::commands::CommandService>,
     pub rate_limiters: Option<Arc<EndpointLimiters>>,
     pub runtime_logs: Arc<RuntimeLogStore>,
-    pub chat_broadcast: Arc<ChatBroadcastHub>,
     pub pending_oauth: Arc<PendingOAuthStore>,
     pub mcp_manager: Arc<McpManager>,
 }
@@ -267,6 +265,8 @@ impl AppState {
     pub fn new(cfg: AppStateConfig) -> Self {
         Self {
             background_workers: Arc::new(tokio::sync::OnceCell::new()),
+            conversation_feed_epoch: uuid::Uuid::new_v4(),
+            conversation_event_slots: Arc::new(tokio::sync::Semaphore::new(32)),
             host_metrics: Arc::new(crate::host_metrics::HostMetricsCollector::default()),
             openrouter_catalog: Arc::new(crate::openrouter_catalog::OpenRouterCatalog::new(
                 cfg.runtime.config().data_dir.clone(),
@@ -290,7 +290,6 @@ impl AppState {
             commands: cfg.commands,
             rate_limiters: cfg.rate_limiters,
             runtime_logs: cfg.runtime_logs,
-            chat_broadcast: cfg.chat_broadcast,
             pending_oauth: cfg.pending_oauth,
             pending_openrouter_oauth: PendingOpenRouterOAuthStore::new(),
             oauth_callback: Arc::default(),
@@ -307,7 +306,6 @@ impl AppState {
         use rushdino_security::rate_limit::IpRateLimiter;
         self.rate_limiters = Some(Arc::new(EndpointLimiters {
             chat: IpRateLimiter::new(100, 200),
-            ws_chat: IpRateLimiter::new(100, 200),
             conversations: IpRateLimiter::new(200, 200),
         }));
         self

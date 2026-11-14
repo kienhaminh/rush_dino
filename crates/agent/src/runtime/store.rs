@@ -706,7 +706,7 @@ impl RunStore {
     }
 }
 
-fn map_run_row(row: sqlx::sqlite::SqliteRow) -> Result<RunSnapshot> {
+pub(crate) fn map_run_row(row: sqlx::sqlite::SqliteRow) -> Result<RunSnapshot> {
     let selected_skills: Vec<crate::runtime::SelectedSkillProvenance> = serde_json::from_str(
         row.try_get::<String, _>("selected_skills_json")?.as_str(),
     )

@@ -24,10 +24,6 @@ struct PageScaffold<Leading: View, Content: View>: View {
         VStack(spacing: 0) {
             header
                 .zIndex(1)
-            if store.killSwitchEngaged {
-                MasterSwitchBanner(store: store)
-                    .padding(.top, 4)
-            }
             if let error = store.error {
                 ErrorBanner(message: error) { store.dismissError() }
                     .padding(.top, 4)
@@ -95,13 +91,12 @@ struct Breadcrumb: View {
     }
 }
 
-/// Right side of a page header: the master switch, and on the chat pages the Dino settings toggle.
+/// Right side of a page header: background work and the chat's Dino settings toggle.
 struct HeaderStatus: View {
     @Bindable var store: AppStore
 
     var body: some View {
         HStack(spacing: 4) {
-            MasterSwitchButton(store: store)
             BackgroundWorkToggle(store: store)
             if store.showsChat { DinoPanelToggle(store: store) }
         }

@@ -43,8 +43,6 @@ pub struct RuntimeState {
     /// Runtime-only override for the agent's thinking level.
     /// Shared with the engine via Arc so it survives engine swaps.
     pub thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
-    /// Broadcast channel sender for pushing runtime events to WebSocket clients.
-    pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
 }
 
 impl RuntimeState {
@@ -58,7 +56,6 @@ impl RuntimeState {
         runtime: Arc<AgentRuntime>,
         system_broker: SharedSystemBroker,
         paths: RuntimeConfigPaths,
-        broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
         safety: Arc<rushdino_agent::safety::Safety>,
     ) -> Self {
         runtime.set_permission_policy(initial_config.security.permission_policy);
@@ -89,7 +86,6 @@ impl RuntimeState {
                     .as_deref()
                     .and_then(ThinkingLevel::parse),
             )),
-            broadcast_tx,
         }
     }
 
@@ -149,10 +145,6 @@ impl RuntimeState {
 
     pub(crate) fn system_broker(&self) -> SharedSystemBroker {
         self.system_broker.clone()
-    }
-
-    pub(crate) fn broadcast_tx(&self) -> tokio::sync::broadcast::Sender<serde_json::Value> {
-        self.broadcast_tx.clone()
     }
 
     pub(crate) fn config_path(&self) -> &Path {

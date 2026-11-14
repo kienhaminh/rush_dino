@@ -47,8 +47,7 @@ export function ProviderEditor({
       const apiKey = String(form.get("api_key") ?? "").trim();
       const input = {
         name: String(form.get("name")).trim(),
-        auth_method:
-          profile?.auth_method === "oauth" ? "oauth" : "apikey",
+        auth_method: profile?.auth_method === "oauth" ? "oauth" : "apikey",
         ...(baseUrl ? { base_url: baseUrl } : {}),
         ...(apiKey ? { api_key: apiKey } : {}),
       };
@@ -117,6 +116,10 @@ export function ProviderEditor({
         }}
       >
         <FieldGroup>
+          <FieldDescription>
+            Auto uses an OpenAI connection. You can choose a specific model in
+            chat; no CLI setup is needed for a new OpenAI connection.
+          </FieldDescription>
           <Field>
             <FieldLabel htmlFor="provider-name">Name</FieldLabel>
             <Input

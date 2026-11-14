@@ -1,35 +1,26 @@
-use axum::{extract::Path, extract::Query, extract::State, Json};
+use std::{convert::Infallible, time::Duration};
+
+use axum::{
+    extract::{Path, Query, State},
+    http::{header, HeaderValue},
+    response::{
+        sse::{Event, KeepAlive, Sse},
+        IntoResponse, Response,
+    },
+    Json,
+};
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
+use crate::state::AppState;
 use rushdino_agent::{epoch::EpochStatus, InputRequest, RunSnapshot, RunState};
 use rushdino_common::{
     models::{Conversation, LOCAL_CONVERSATION_OWNER_ID},
     AppError, Result,
 };
-use rushdino_providers::catalog::context_budget;
 
-use crate::{state::AppState, usage_pricing::compute_usage_costs};
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConversationMetrics {
-    pub compacted_at: Option<String>,
-    pub provider: String,
-    pub model: String,
-    pub prompt_tokens: i64,
-    pub completion_tokens: i64,
-    pub total_tokens: i64,
-    pub cache_read_tokens: Option<i64>,
-    pub cache_write_tokens: Option<i64>,
-    pub context_tokens: Option<i64>,
-    pub limit_tokens: Option<i64>,
-    pub input_cost: f64,
-    pub output_cost: f64,
-    pub total_cost: f64,
-    pub response_time_ms: Option<i64>,
-    pub measured_at: String,
-}
+pub use crate::conversation_updates::ConversationMetrics;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -148,6 +139,65 @@ pub struct EpochQuery {
     pub pending: bool,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdatesQuery {
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MessagesQuery {
+    pub before: String,
+    pub limit: Option<usize>,
+}
+
+pub async fn get_updates(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Query(query): Query<UpdatesQuery>,
+) -> Result<Json<crate::conversation_updates::ConversationUpdates>> {
+    crate::conversation_updates::read_owned_updates(&state, &id, query.cursor.as_deref())
+        .await
+        .map(Json)
+}
+
+pub async fn get_events(Path(id): Path<String>, State(state): State<AppState>) -> Result<Response> {
+    let notifications = crate::conversation_updates::owned_notifications(state, id).await?;
+    let mut response = Sse::new(
+        notifications.map(|()| Ok::<_, Infallible>(Event::default().event("changed").data("{}"))),
+    )
+    .keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(15))
+            .text("keepalive"),
+    )
+    .into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-transform"),
+    );
+    response
+        .headers_mut()
+        .insert("x-accel-buffering", HeaderValue::from_static("no"));
+    Ok(response)
+}
+
+pub async fn get_messages(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Query(query): Query<MessagesQuery>,
+) -> Result<Json<crate::conversation_updates::ConversationMessages>> {
+    crate::conversation_updates::read_owned_messages(
+        &state,
+        &id,
+        &query.before,
+        query.limit.unwrap_or(100),
+    )
+    .await
+    .map(Json)
+}
+
 pub async fn get_conversation(
     Path(id): Path<String>,
     State(state): State<AppState>,
@@ -188,14 +238,6 @@ async fn build_latest_metrics(
     let Some(usage) = engine.latest_usage_metric(conversation_id).await? else {
         return Ok(None);
     };
-    let limit_tokens =
-        Some(context_budget(&usage.model, engine.config().max_context_tokens) as i64);
-    let (input_cost, output_cost) = compute_usage_costs(
-        &usage.provider,
-        &usage.model,
-        usage.prompt_tokens,
-        usage.completion_tokens,
-    );
     let response_time_ms = engine
         .latest_run_timing_for_conversation(conversation_id)
         .await
@@ -203,21 +245,9 @@ async fn build_latest_metrics(
             debug!("Could not fetch run timing for conversation {conversation_id}: {err}");
             None
         });
-    Ok(Some(ConversationMetrics {
-        compacted_at: usage.compacted_at,
-        provider: usage.provider,
-        model: usage.model,
-        prompt_tokens: usage.prompt_tokens,
-        completion_tokens: usage.completion_tokens,
-        total_tokens: usage.total_tokens,
-        cache_read_tokens: usage.cache_read_tokens,
-        cache_write_tokens: usage.cache_write_tokens,
-        context_tokens: usage.context_tokens,
-        limit_tokens,
-        input_cost,
-        output_cost,
-        total_cost: input_cost + output_cost,
+    Ok(Some(ConversationMetrics::from_usage(
+        usage,
         response_time_ms,
-        measured_at: usage.created_at,
-    }))
+        engine.config().max_context_tokens,
+    )))
 }

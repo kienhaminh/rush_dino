@@ -6,10 +6,10 @@ extension AppStore {
     func reloadConversationEpoch(conversationID: String? = nil) async {
         guard let api else { return }
         let conversationID = conversationID ?? selectedConversationID
-        let requestID = conversationSocketRequestID
+        let requestID = conversationRequestID
         guard let detail = try? await api.getConversation(conversationID, includePendingEpoch: true),
               conversationID == selectedConversationID,
-              conversationSocketRequestID == requestID else { return }
+              conversationRequestID == requestID else { return }
         conversationEpochId = detail.epochId
         pendingPromptChanges = detail.pendingChanges
     }

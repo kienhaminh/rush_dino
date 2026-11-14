@@ -1,4 +1,4 @@
-//! Two desktop turns over the WebSocket show up in `/api/metrics`: totals,
+//! Two HTTP-admitted desktop turns show up in `/api/metrics`: totals,
 //! a zero-filled timeline per range, and the per-model breakdown. Writes the
 //! 24h response to `$CARGO_TARGET_TMPDIR/metrics.json`.
 use crate::support;
@@ -6,11 +6,9 @@ use crate::support::signed::serve;
 
 use std::{path::Path, time::Duration};
 
-use axum::{Json, Router, routing::post};
-use futures::{SinkExt, StreamExt};
+use axum::{routing::post, Json, Router};
 use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
-use serde_json::{Value, json};
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+use serde_json::{json, Value};
 
 async fn mock_completions(Json(_body): Json<Value>) -> String {
     let text = json!({
@@ -32,30 +30,10 @@ async fn mock_completions(Json(_body): Json<Value>) -> String {
     format!("data: {text}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
-async fn chat_over_socket(base: &str, conversation_id: &str) {
-    let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-    let (mut socket, _) = connect_async(&ws_url).await.expect("connect websocket");
-    socket
-        .send(Message::Text(
-            json!({"conversation_id": conversation_id, "message": "hello"}).to_string(),
-        ))
-        .await
-        .expect("send chat");
-    let finished = tokio::time::timeout(Duration::from_secs(20), async {
-        while let Some(Ok(frame)) = socket.next().await {
-            let Message::Text(text) = frame else { continue };
-            let payload: Value = serde_json::from_str(&text).unwrap_or_default();
-            match payload["type"].as_str() {
-                Some("assistant_message") => return,
-                Some("error") => panic!("chat failed: {payload}"),
-                _ => {}
-            }
-        }
-        panic!("socket closed before the reply");
-    })
-    .await;
-    finished.expect("reply within timeout");
-    let _ = socket.close(None).await;
+async fn chat(base: &str, conversation_id: &str) {
+    support::signed::Signed::new(base.to_owned(), "fixture")
+        .turn(conversation_id, "hello")
+        .await;
 }
 
 async fn metrics(base: &str, query: &str) -> reqwest::Response {
@@ -92,8 +70,8 @@ async fn run(home: &Path) -> Value {
     let app = support::build_test_app(home, config, credentials).await;
     let base = serve(app).await;
 
-    chat_over_socket(&base, "desktop").await;
-    chat_over_socket(&base, "desktop").await;
+    chat(&base, "desktop").await;
+    chat(&base, "desktop").await;
 
     // Trace spans are persisted asynchronously after the provider call finishes.
     let day: Value = tokio::time::timeout(Duration::from_secs(10), async {

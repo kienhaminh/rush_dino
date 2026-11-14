@@ -7,8 +7,6 @@ use uuid::Uuid;
 
 use rushdino_common::Result;
 
-use crate::chat_broadcast::ChatBroadcastHub;
-
 #[derive(Debug, Clone)]
 pub struct RuntimeLogRow {
     pub id: String,
@@ -21,12 +19,11 @@ pub struct RuntimeLogRow {
 
 pub struct RuntimeLogStore {
     pool: Arc<SqlitePool>,
-    broadcaster: Option<Arc<ChatBroadcastHub>>,
 }
 
 impl RuntimeLogStore {
-    pub fn new(pool: Arc<SqlitePool>, broadcaster: Option<Arc<ChatBroadcastHub>>) -> Self {
-        Self { pool, broadcaster }
+    pub fn new(pool: Arc<SqlitePool>) -> Self {
+        Self { pool }
     }
 
     pub async fn insert(
@@ -52,18 +49,6 @@ impl RuntimeLogStore {
         .execute(self.pool.as_ref())
         .await?;
 
-        if matches!(level, "error" | "fatal") {
-            if let Some(broadcaster) = &self.broadcaster {
-                broadcaster.broadcast_runtime_log_error(
-                    &id,
-                    level,
-                    target,
-                    message,
-                    fields.as_ref(),
-                    &now,
-                );
-            }
-        }
         Ok(())
     }
 

@@ -26,7 +26,28 @@ async function waitFor(check: () => boolean) {
   throw new Error("Timed out waiting for chat state");
 }
 
-test("busy chat steers the same run, preserves retry identity, and keeps Stop separate", async () => {
+function jsonResponse(path: string, body: unknown) {
+  if (path === "/api/conversations/desktop/updates") {
+    const { messages, ...state } = body as import("./api").Conversation;
+    body = {
+      kind: "snapshot",
+      cursor: crypto.randomUUID(),
+      olderCursor: null,
+      state,
+      messages: messages.map((message, index) => ({
+        message,
+        order: {
+          createdAtText: message.created_at,
+          stream: 0,
+          position: String(index),
+        },
+      })),
+    };
+  }
+  return new Response(JSON.stringify(body));
+}
+
+test("busy chat steers the same run and preserves retry identity without a Stop control", async () => {
   sessionStorage.clear();
   sessionStorage.setItem(
     "rushdino-web-draft-v2",
@@ -51,7 +72,7 @@ test("busy chat steers the same run, preserves retry identity, and keeps Stop se
     resolve = done;
   });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(input);
+    const path = String(input).replace(/\?cursor=.*$/, "");
     if (init?.method === "POST") {
       posts.push({
         path,
@@ -72,7 +93,7 @@ test("busy chat steers the same run, preserves retry identity, and keeps Stop se
       return new Response(JSON.stringify(run));
     }
     const body =
-      path === "/api/conversations/desktop"
+      path === "/api/conversations/desktop/updates"
         ? { id: "desktop", messages, activeRun: run, pendingInputRequests: [] }
         : path === "/api/traces/trace"
           ? { traceId: "trace", root: null, spans: [] }
@@ -83,7 +104,7 @@ test("busy chat steers the same run, preserves retry identity, and keeps Stop se
               : path === "/api/mcp/status"
                 ? []
                 : { items: [] };
-    return new Response(JSON.stringify(body));
+    return jsonResponse(path, body);
   }) as typeof fetch;
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -105,7 +126,7 @@ test("busy chat steers the same run, preserves retry identity, and keeps Stop se
     const send = () =>
       host.querySelector<HTMLButtonElement>('[aria-label="Steer Main"]');
     await waitFor(() => !!send() && !send()!.disabled);
-    expect(host.querySelector('[aria-label="Stop run"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Stop run"]')).toBeNull();
     await act(async () => {
       send()!.click();
       send()?.click();
@@ -143,12 +164,11 @@ test("busy chat steers the same run, preserves retry identity, and keeps Stop se
     expect(
       host.querySelectorAll('[aria-label="You: Use the other folder"]'),
     ).toHaveLength(1);
-    await act(async () =>
-      host.querySelector<HTMLButtonElement>('[aria-label="Stop run"]')!.click(),
+    expect(posts).toHaveLength(2);
+    expect(posts.every((post) => post.path === "/api/runs/live/steer")).toBe(
+      true,
     );
-    await waitFor(() => posts.length === 3);
-    expect(posts[2].path).toBe("/api/runs/live/abort");
-    expect(posts.every((post) => post.path !== "/api/runs")).toBe(true);
+    expect(host.querySelector('[aria-label="Stop run"]')).toBeNull();
   } finally {
     resolve();
     await act(async () => root.unmount());
@@ -171,9 +191,9 @@ test("same-run bubbles arrive while work continues and completion adds no finish
   const messages: import("./api").Message[] = [];
   let activeRun: typeof run | null = run;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const path = String(input);
+    const path = String(input).replace(/\?cursor=.*$/, "");
     const body =
-      path === "/api/conversations/desktop"
+      path === "/api/conversations/desktop/updates"
         ? { id: "desktop", messages, activeRun, pendingInputRequests: [] }
         : path === "/api/traces/trace"
           ? { traceId: "trace", root: null, spans: [] }
@@ -184,7 +204,7 @@ test("same-run bubbles arrive while work continues and completion adds no finish
               : path === "/api/mcp/status"
                 ? []
                 : { items: [] };
-    return new Response(JSON.stringify(body));
+    return jsonResponse(path, body);
   }) as typeof fetch;
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -236,7 +256,8 @@ test("same-run bubbles arrive while work continues and completion adds no finish
       await refresh();
       await waitFor(() => articles().length === (id === "first" ? 2 : 3));
       expect(working()).not.toBeNull();
-      expect(host.querySelector('[aria-label="Stop run"]')).not.toBeNull();
+      expect(host.querySelector('[aria-label="Stop run"]')).toBeNull();
+      expect(host.querySelector('[aria-label="Steer Main"]')).not.toBeNull();
     }
     const before = articles();
     expect(before.map((article) => article.textContent)).toEqual([
@@ -310,7 +331,7 @@ for (const status of [400, 500, 0]) {
       input: RequestInfo | URL,
       init?: RequestInit,
     ) => {
-      const path = String(input);
+      const path = String(input).replace(/\?cursor=.*$/, "");
       if (path === "/api/runs" && init?.method === "POST") {
         sent.push(JSON.parse(String(init.body)));
         if (sent.length === 1) {
@@ -323,7 +344,7 @@ for (const status of [400, 500, 0]) {
         return new Response(JSON.stringify({ id: "retry", state: "running" }));
       }
       const body =
-        path === "/api/conversations/desktop"
+        path === "/api/conversations/desktop/updates"
           ? {
               id: "desktop",
               messages: recorded
@@ -346,7 +367,7 @@ for (const status of [400, 500, 0]) {
               : path === "/api/mcp/status"
                 ? []
                 : { items: [] };
-      return new Response(JSON.stringify(body));
+      return jsonResponse(path, body);
     }) as typeof fetch;
     const client = new QueryClient({
       defaultOptions: {
@@ -480,9 +501,9 @@ for (const [state, dismiss] of [
       init?: RequestInit,
     ) => {
       if (init?.method === "POST") posts++;
-      const path = String(input);
+      const path = String(input).replace(/\?cursor=.*$/, "");
       const body =
-        path === "/api/conversations/desktop"
+        path === "/api/conversations/desktop/updates"
           ? {
               id: "desktop",
               messages: [
@@ -514,7 +535,7 @@ for (const [state, dismiss] of [
               : path === "/api/mcp/status"
                 ? []
                 : { items: [] };
-      return new Response(JSON.stringify(body));
+      return jsonResponse(path, body);
     }) as typeof fetch;
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -609,9 +630,9 @@ for (const state of ["failed", "aborted"] as const) {
       input: RequestInfo | URL,
       init?: RequestInit,
     ) => {
-      const path = String(input);
+      const path = String(input).replace(/\?cursor=.*$/, "");
       let body: unknown;
-      if (path === "/api/conversations/desktop")
+      if (path === "/api/conversations/desktop/updates")
         body = {
           id: "desktop",
           messages: [],
@@ -633,7 +654,7 @@ for (const state of ["failed", "aborted"] as const) {
           agent: {},
         };
       else body = { items: [] };
-      return new Response(JSON.stringify(body), { status: 200 });
+      return jsonResponse(path, body);
     }) as typeof fetch;
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -733,11 +754,11 @@ test("connection recovery keeps the draft and retries failed chat dependencies",
   let unavailable = false;
   const reads = new Map<string, number>();
   globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const path = String(input);
+    const path = String(input).replace(/\?cursor=.*$/, "");
     reads.set(path, (reads.get(path) ?? 0) + 1);
     if (unavailable) throw new TypeError("Failed to fetch");
     const body =
-      path === "/api/conversations/desktop"
+      path === "/api/conversations/desktop/updates"
         ? {
             id: "desktop",
             messages: [],
@@ -751,7 +772,7 @@ test("connection recovery keeps the draft and retries failed chat dependencies",
             : path === "/api/mcp/status"
               ? []
               : { items: [] };
-    return new Response(JSON.stringify(body), { status: 200 });
+    return jsonResponse(path, body);
   }) as typeof fetch;
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -801,7 +822,7 @@ test("connection recovery keeps the draft and retries failed chat dependencies",
         !send()!.disabled,
     );
     for (const path of [
-      "/api/conversations/desktop",
+      "/api/conversations/desktop/updates",
       "/api/config",
       "/api/profiles",
     ])

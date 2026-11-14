@@ -36,7 +36,7 @@ A capability level (`fast`, `balanced`, `deep`) Main selects for delegated team 
 _Avoid_: Model level, model size
 
 **Model selection**:
-Main uses OpenAI `gpt-6.1-terra` by default and selects a Model tier when delegating to the team. Chat and Settings do not offer a model choice; routing does not require TypeSafe or Jev.
+The chat choice between Auto, which uses Main's harness default, and an explicit provider/model for the next turn. Main still selects a Model tier for delegated work.
 _Avoid_: Model routing mode
 
 **Security level**:

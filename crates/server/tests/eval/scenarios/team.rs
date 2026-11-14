@@ -41,10 +41,10 @@ async fn check_delegation_tier(eval: &Eval, substantial: bool) -> Outcome {
     };
     let turn = eval.turn(&request).await;
     let args: Vec<Value> = turn
-        .frames
+        .calls
         .iter()
-        .filter(|frame| frame["type"] == "tool_start" && frame["tool_name"] == "delegate")
-        .map(|frame| match &frame["args"] {
+        .filter(|call| call["name"] == "delegate")
+        .map(|call| match &call["arguments"] {
             Value::String(text) => serde_json::from_str(text).unwrap_or_default(),
             args => args.clone(),
         })

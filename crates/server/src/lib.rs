@@ -2,7 +2,6 @@ pub mod antigravity_images;
 pub mod api_routes;
 mod background_choice;
 mod background_workers;
-mod chat_broadcast;
 #[cfg(target_os = "macos")]
 mod codex_app_server;
 mod codex_dictation;
@@ -10,6 +9,7 @@ mod codex_image_service;
 mod codex_images;
 mod codex_oauth;
 pub mod commands;
+mod conversation_updates;
 mod dream_schedule;
 mod epoch_retention;
 mod host_metrics;
@@ -42,7 +42,6 @@ mod update_maintenance;
 mod usage_pricing;
 mod vercel_catalog;
 pub mod web_host;
-pub mod ws;
 
 use std::sync::Arc;
 

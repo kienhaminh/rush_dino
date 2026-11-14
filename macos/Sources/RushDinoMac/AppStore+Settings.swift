@@ -45,6 +45,7 @@ extension AppStore {
         let loadedProfiles = await fetched ?? []
         let loadedHealth = await health
         guard profilesRequestID == requestID else { return }
+        let previousChatReady = chatReady
         profiles = loadedProfiles
         if let loadedHealth {
             chatReady = loadedHealth.chatReady ?? loadedHealth.connectionRequired.map { !$0 } ?? chatReady
@@ -52,6 +53,10 @@ extension AppStore {
         await loadOpenRouterCatalogs(for: loadedProfiles, requestID: requestID)
         guard profilesRequestID == requestID else { return }
         profilesLoading = false
+        if chatReady == false || previousChatReady == false && chatReady == true {
+            await reloadHistory()
+            conversationFeed?.start()
+        }
     }
 
     /// Fetches each OpenRouter profile's model catalog for Settings. A profile without a

@@ -32,7 +32,6 @@ enum OpsFixtures {
         store.launching = false
         store.booted = true
         store.agentChatVisible = false
-        store.killSwitch = KillSwitchState(engaged: false, changedBy: nil, changedAt: nil)
         store.conversations = (try? SeedFixtures.conversations()) ?? []
         return store
     }

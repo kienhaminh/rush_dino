@@ -129,6 +129,13 @@ impl UsageMetricsStore {
         &self,
         conversation_id: &str,
     ) -> Result<Option<UsageMetricSnapshot>> {
+        Self::latest_usage_on(&mut *self.pool.acquire().await?, conversation_id).await
+    }
+
+    pub(crate) async fn latest_usage_on(
+        connection: &mut sqlx::SqliteConnection,
+        conversation_id: &str,
+    ) -> Result<Option<UsageMetricSnapshot>> {
         let row = sqlx::query(
             "SELECT provider, model, prompt_tokens, completion_tokens, total_tokens, \
                     cache_read_tokens, cache_write_tokens, context_tokens, created_at, \
@@ -139,7 +146,7 @@ impl UsageMetricsStore {
              LIMIT 1",
         )
         .bind(conversation_id)
-        .fetch_optional(self.pool.as_ref())
+        .fetch_optional(connection)
         .await?;
 
         Ok(row.map(|row| UsageMetricSnapshot {

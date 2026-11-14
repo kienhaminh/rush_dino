@@ -1,4 +1,4 @@
-//! Real WebSocket chats verify per-request clock context at both provider wire
+//! Real HTTP-admitted chats verify per-request clock context at both provider wire
 //! boundaries. Writes `$CARGO_TARGET_TMPDIR/runtime_clock.json`.
 
 use crate::support;
@@ -11,14 +11,12 @@ use std::{
 
 use axum::{extract::State, routing::post, Json, Router};
 use chrono::{DateTime, Local, SecondsFormat, TimeZone, Utc};
-use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
-use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 type TimedRequests = Arc<Mutex<Vec<(Value, DateTime<Utc>)>>>;
 
@@ -78,30 +76,13 @@ async fn serve(app: Router) -> String {
 }
 
 async fn chat(base: &str, conversation_id: &str, prompt: &str, profile: &str, model: &str) {
-    let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-    let (mut socket, _) = connect_async(&ws_url).await.expect("connect websocket");
-    socket
-        .send(Message::Text(
-            json!({"conversation_id": conversation_id, "message": prompt, "profile_id": profile, "model": model}).to_string(),
-        ))
-        .await
-        .expect("send chat");
-
-    tokio::time::timeout(Duration::from_secs(25), async {
-        while let Some(Ok(frame)) = socket.next().await {
-            let Message::Text(text) = frame else { continue };
-            let payload: Value = serde_json::from_str(&text).unwrap_or_default();
-            match payload["type"].as_str() {
-                Some("assistant_message") => return,
-                Some("error") => panic!("chat failed: {payload}"),
-                _ => {}
-            }
-        }
-        panic!("socket closed before the reply");
-    })
-    .await
-    .expect("reply within timeout");
-    let _ = socket.close(None).await;
+    support::signed::Signed::new(base.to_owned(), "fixture")
+        .turn_with(
+            conversation_id,
+            prompt,
+            json!({"profileId":profile,"model":model}),
+        )
+        .await;
 }
 
 fn messages(body: &Value) -> &Vec<Value> {

@@ -93,7 +93,6 @@ async fn shell_exec_forwards_request_to_broker() {
         root_run_id: None,
         root_chat: None,
         parent_context: None,
-        ws_event_tx: None,
     };
     let output = super::with_tool_execution_context(
         context.clone(),

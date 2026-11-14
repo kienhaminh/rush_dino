@@ -105,21 +105,22 @@ async fn history_index_upgrade_and_writes_preserve_searchable_evidence() {
         .execute(&pool).await.unwrap();
     assert_eq!(hits("mercury").await, ["new", "old"]);
     let mut connection = pool.acquire().await.unwrap();
-    let before: i64 = sqlx::query_scalar("SELECT total_changes()")
-        .fetch_one(&mut *connection)
-        .await
-        .unwrap();
+    let before: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT id, block FROM messages_fts_data ORDER BY id")
+            .fetch_all(&mut *connection)
+            .await
+            .unwrap();
     sqlx::query("UPDATE messages SET content=content WHERE id='old'")
         .execute(&mut *connection)
         .await
         .unwrap();
-    let after: i64 = sqlx::query_scalar("SELECT total_changes()")
-        .fetch_one(&mut *connection)
-        .await
-        .unwrap();
+    let after: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT id, block FROM messages_fts_data ORDER BY id")
+            .fetch_all(&mut *connection)
+            .await
+            .unwrap();
     assert_eq!(
-        after - before,
-        1,
+        after, before,
         "unchanged text must not rewrite the FTS index"
     );
     drop(connection);

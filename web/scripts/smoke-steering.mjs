@@ -43,9 +43,7 @@ export async function smokeSteering({
     ),
     "Retired system controls are absent",
   );
-  pass(
-    "System kill-switch API and controls are removed; per-run Stop remains available",
-  );
+  pass("System kill-switch API and controls are removed");
   for (const [label, width, height] of [
     ["desktop", 1440, 900],
     ["mobile", 390, 640],
@@ -60,6 +58,10 @@ export async function smokeSteering({
       `Array.from(document.querySelectorAll('[role="article"]')).filter(n=>n.textContent.includes('Progress delivered before steering or Stop.')).length`,
     );
     await input(composer, `web-smoke-steering-start ${label}`);
+    await wait(
+      `document.querySelector('[aria-label="Send message"]')?.disabled===false`,
+      "opening message ready",
+    );
     await click("Send message");
     await wait(`(async()=>!!${conversation}.activeRun)()`, "Main active");
     const run = (await read()).activeRun;
@@ -72,8 +74,13 @@ export async function smokeSteering({
       "progress bubble rendered",
     );
     await wait(
-      `!!document.querySelector('[aria-label="Steer Main"]') && !!document.querySelector('[aria-label="Stop run"]')`,
-      "steering and Stop controls",
+      `!!document.querySelector('[aria-label="Steer Main"]')`,
+      "steering control",
+    );
+    assert.equal(
+      await evaluate(`!!document.querySelector('[aria-label="Stop run"]')`),
+      false,
+      "Active Main chat has no Stop control",
     );
     await input(composer, `web-smoke-steering-update ${label}`);
     await screenshot(`steering-${label}-active`);
@@ -136,7 +143,7 @@ export async function smokeSteering({
       "A new steering request cannot enter a closed run",
     );
     await wait(
-      `document.querySelector('#cscroll')?.textContent.includes('Steering applied to 2 messages:') && !document.querySelector('[aria-label="Stop run"]')`,
+      `document.querySelector('#cscroll')?.textContent.includes(${JSON.stringify(`Steering applied to 2 messages: web-smoke-steering-update ${label}`)}) && !!document.querySelector('[aria-label="Send message"]') && !document.querySelector('[aria-label="RushDino is working"]')`,
       "completed steering bubbles",
     );
     assert.ok(
@@ -182,6 +189,10 @@ export async function smokeSteering({
     );
 
     await input(composer, `web-smoke-steering-start stop-${label}`);
+    await wait(
+      `document.querySelector('[aria-label="Send message"]')?.disabled===false`,
+      "next message ready after steering completion",
+    );
     await click("Send message");
     await wait(
       `(async()=>!!${conversation}.activeRun)()`,
@@ -192,7 +203,7 @@ export async function smokeSteering({
       `(async()=>${conversation}.messages.some(m=>m.traceId===${JSON.stringify(cancelled.traceId)}&&m.content==='Progress delivered before steering or Stop.'))()`,
       "progress before Stop",
     );
-    await click("Stop run");
+    await evaluate(`fetch('/api/runs/${cancelled.id}/abort',{method:'POST'})`);
     assert.equal((await terminal(cancelled.id)).state, "aborted");
     const stopped = (await read()).messages.filter(
       (m) => m.traceId === cancelled.traceId && m.role === "assistant",
@@ -200,16 +211,22 @@ export async function smokeSteering({
     assert.deepEqual(
       stopped.map((m) => m.content),
       ["Progress delivered before steering or Stop."],
-      "Stop preserves earlier progress but publishes no late reply",
+      "Runtime cancellation preserves earlier progress but publishes no late reply",
     );
     await wait(
       `!!document.querySelector('[aria-label="Send message"]') && !document.querySelector('[aria-label="Stop run"]')`,
-      "ready after Stop",
+      "ready after runtime cancellation",
     );
     await screenshot(`steering-${label}-stopped`);
-    pass(`${label}: Stop remains separate and publishes no late fallback`);
+    pass(
+      `${label}: no Stop UI; internal cancellation publishes no late fallback`,
+    );
 
     await input(composer, `web-smoke-cancel plain-${label}`);
+    await wait(
+      `document.querySelector('[aria-label="Send message"]')?.disabled===false`,
+      "plain message ready",
+    );
     await click("Send message");
     await wait(
       `(async()=>!!${conversation}.activeRun)()`,
@@ -218,7 +235,7 @@ export async function smokeSteering({
     const plain = (await read()).activeRun;
     // The external provider holds this request for ten seconds.
     await new Promise((resolve) => setTimeout(resolve, 1200));
-    await click("Stop run");
+    await evaluate(`fetch('/api/runs/${plain.id}/abort',{method:'POST'})`);
     assert.equal((await terminal(plain.id)).state, "aborted");
     const plainMessages = (await read()).messages.filter(
       (m) => m.traceId === plain.traceId && m.role === "assistant",
@@ -246,11 +263,17 @@ export async function smokeSteering({
     );
     await wait(
       `!!document.querySelector('[aria-label="Send message"]') && !document.querySelector('[aria-label="Stop run"]')`,
-      "ready after plain Stop",
+      "ready after plain runtime cancellation",
     );
-    pass(`${label}: Stop suppresses a late first reply with no prior progress`);
+    pass(
+      `${label}: internal cancellation suppresses a late first reply with no prior progress`,
+    );
   }
   await input(composer, "Continue after Stop");
+  await wait(
+    `document.querySelector('[aria-label="Send message"]')?.disabled===false`,
+    "recovery message ready",
+  );
   await click("Send message");
   await wait(
     `(async()=>${conversation}.messages.some(m=>m.role==='user'&&m.content==='Continue after Stop')&&!${conversation}.activeRun)()`,

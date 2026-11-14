@@ -22,9 +22,11 @@ import type { ChatSkill, Conversation, Run } from "./api";
 import type { OutgoingMessage } from "./outgoingMessage";
 import { useDictation } from "./useDictation";
 import { DictationWaveform } from "./DictationWaveform";
+import { ModelPicker, type ChatModelChoice } from "./ModelPicker";
 
 const draftKey = "rushdino-web-draft-v2";
 const legacyDraftKey = "rushdino-web-draft-v1";
+const modelChoiceKey = "rushdino-chat-model-choice";
 type ComposerDraft = {
   version: 2;
   text: string;
@@ -85,6 +87,7 @@ export type ChatComposerHandle = {
     text: string,
     skillNames: string[],
     steering?: OutgoingMessage["body"]["steering"],
+    modelOverride?: Pick<OutgoingMessage["body"], "profileId" | "model">,
   ) => void;
 };
 
@@ -94,7 +97,7 @@ export type ChatComposerHandle = {
  */
 export function ChatComposer({
   ref,
-  chat: { profiles, config, submit, abort },
+  chat: { profiles, config, submit },
   activeRun,
   connectionLost,
   reconnecting,
@@ -105,10 +108,7 @@ export function ChatComposer({
   onSend,
 }: {
   ref?: Ref<ChatComposerHandle>;
-  chat: Pick<
-    ReturnType<typeof useChat>,
-    "profiles" | "config" | "submit" | "abort"
-  >;
+  chat: Pick<ReturnType<typeof useChat>, "profiles" | "config" | "submit">;
   activeRun: Conversation["activeRun"] | undefined;
   connectionLost: boolean;
   reconnecting: boolean;
@@ -123,6 +123,33 @@ export function ChatComposer({
 }) {
   const [savedDraft] = useState(readComposerDraft);
   const [draft, setDraft] = useState(savedDraft.text);
+  const [modelChoice, setModelChoice] = useState<ChatModelChoice>(() => {
+    try {
+      const choice = JSON.parse(localStorage.getItem(modelChoiceKey) ?? "null");
+      if (
+        choice &&
+        typeof choice.profileId === "string" &&
+        typeof choice.model === "string" &&
+        choice.model.trim()
+      )
+        return { profileId: choice.profileId, model: choice.model };
+    } catch {
+      /* Default to Auto when browser storage is unavailable. */
+    }
+    return null;
+  });
+  const changeModel = (choice: ChatModelChoice) => {
+    setModelChoice(choice);
+    try {
+      localStorage.setItem(modelChoiceKey, JSON.stringify(choice));
+    } catch {
+      /* Keep the in-memory choice. */
+    }
+  };
+  const modelUnavailable =
+    !!modelChoice &&
+    !!profiles.data &&
+    !profiles.data.some((profile) => profile.id === modelChoice.profileId);
   const dictationSelection = useRef<{ before: string; after: string } | null>(
     null,
   );
@@ -226,7 +253,6 @@ export function ChatComposer({
   const busy =
     submit.isPending ||
     awaitingMessage ||
-    abort.isPending ||
     !!activeRun?.abortRequested ||
     (!!activeRun &&
       !["running", "awaiting_input", "awaiting_approval"].includes(
@@ -240,16 +266,15 @@ export function ChatComposer({
     !profiles.isPending &&
     !config.isPending &&
     !config.isError &&
+    (!modelUnavailable || !!activeRun) &&
     !skillPickerOpen &&
     !unresolvedSend &&
     !busy;
-  const stopRun = () => {
-    if (activeRun && !abort.isPending) abort.mutate(activeRun.id);
-  };
   function send(
     text?: string,
     skillNames?: string[],
     steering?: OutgoingMessage["body"]["steering"],
+    modelOverride?: Pick<OutgoingMessage["body"], "profileId" | "model">,
   ) {
     const message = (text ?? draft).trim();
     if (
@@ -263,6 +288,7 @@ export function ChatComposer({
       (text === undefined && unresolvedSend) ||
       config.isPending ||
       config.isError ||
+      (modelUnavailable && !activeRun && !modelOverride) ||
       skillPickerOpen
     )
       return;
@@ -270,6 +296,7 @@ export function ChatComposer({
     const body = {
       message,
       skillNames: skills,
+      ...(!steering && !activeRun && (modelOverride ?? modelChoice)),
       ...((steering || activeRun) && {
         steering: steering ?? {
           runId: activeRun!.id,
@@ -314,9 +341,9 @@ export function ChatComposer({
   };
   useImperativeHandle(ref, () => ({
     pickDraft,
-    send: (text, skillNames, steering) => send(text, skillNames, steering),
+    send: (text, skillNames, steering, modelOverride) =>
+      send(text, skillNames, steering, modelOverride),
   }));
-  const composerError = abort.error ?? runError;
   return (
     <div className="chat-composer mx-auto flex w-full shrink-0 flex-col">
       {connectionLost && (
@@ -347,6 +374,11 @@ export function ChatComposer({
         </div>
       )}
       <InputGroup ref={composerRef} variant="composer">
+        {modelUnavailable && !activeRun && (
+          <p role="alert" className="px-2 pt-2 text-xs text-destructive">
+            The selected provider is unavailable. Choose another model or Auto.
+          </p>
+        )}
         {selectedSkills.length > 0 && (
           <div
             className="flex flex-wrap gap-1 px-2 pt-1"
@@ -442,11 +474,11 @@ export function ChatComposer({
             }
           }}
         />
-        {composerError && (
+        {runError && (
           <div className="flex items-start gap-2 px-2 pt-1 text-xs text-destructive">
             <CircleAlert className="mt-1 size-3 shrink-0" aria-hidden="true" />
             <p role="alert" className="min-w-0 flex-1 py-1">
-              {messageOf(composerError)}
+              {messageOf(runError)}
             </p>
           </div>
         )}
@@ -495,75 +527,67 @@ export function ChatComposer({
                 </span>
               </span>
             ))}
-          <InputGroupButton
-            className="ml-auto"
-            size="icon-sm"
-            disabled={
-              dictation.phase === "finalizing" || (connectionLost && !dictating)
-            }
-            aria-label={
-              dictation.phase === "listening"
-                ? "Stop dictation"
-                : dictating
-                  ? "Cancel dictation"
-                  : "Start dictation"
-            }
-            title={
-              dictation.phase === "listening"
-                ? "Stop dictation"
-                : dictating
-                  ? "Cancel dictation"
-                  : "Start dictation"
-            }
-            onClick={() => {
-              if (dictation.phase === "listening") void dictation.stop();
-              else if (dictating) cancelDictation();
-              else void startDictation();
-            }}
-          >
-            <QuietIcon
-              name={dictation.phase === "listening" ? "stop" : "mic"}
+          <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5">
+            <ModelPicker
+              profiles={profiles.data ?? []}
+              choice={modelChoice}
+              onChange={changeModel}
+              disabled={!!activeRun || busy || dictating || unresolvedSend}
             />
-          </InputGroupButton>
-          {activeRun && (
             <InputGroupButton
-              variant="destructive"
               size="icon-sm"
-              disabled={abort.isPending}
-              onClick={stopRun}
-              aria-label={abort.isPending ? "Stopping run" : "Stop run"}
+              disabled={
+                dictation.phase === "finalizing" ||
+                (connectionLost && !dictating)
+              }
+              aria-label={
+                dictation.phase === "listening"
+                  ? "Stop dictation"
+                  : dictating
+                    ? "Cancel dictation"
+                    : "Start dictation"
+              }
+              title={
+                dictation.phase === "listening"
+                  ? "Stop dictation"
+                  : dictating
+                    ? "Cancel dictation"
+                    : "Start dictation"
+              }
+              onClick={() => {
+                if (dictation.phase === "listening") void dictation.stop();
+                else if (dictating) cancelDictation();
+                else void startDictation();
+              }}
+            >
+              <QuietIcon
+                name={dictation.phase === "listening" ? "stop" : "mic"}
+              />
+            </InputGroupButton>
+            <InputGroupButton
+              variant="default"
+              size="icon-sm"
+              disabled={!canSend}
+              onClick={() => send()}
+              aria-label={
+                submit.isPending
+                  ? "Sending message"
+                  : activeRun
+                    ? "Steer Main"
+                    : "Send message"
+              }
+              title={
+                activeRun ? "Steer Main at the next safe step" : "Send message"
+              }
             >
               <span
                 className="chat-state-icon"
-                key={abort.isPending ? "stopping" : "stop"}
+                key={submit.isPending ? "sending" : "send"}
               >
-                {abort.isPending ? <Spinner /> : <QuietIcon name="stop" />}
+                {submit.isPending ? <Spinner /> : <QuietIcon name="up" />}
               </span>
             </InputGroupButton>
-          )}
-          <InputGroupButton
-            variant="default"
-            size="icon-sm"
-            disabled={!canSend}
-            onClick={() => send()}
-            aria-label={
-              submit.isPending
-                ? "Sending message"
-                : activeRun
-                  ? "Steer Main"
-                  : "Send message"
-            }
-            title={
-              activeRun ? "Steer Main at the next safe step" : "Send message"
-            }
-          >
-            <span
-              className="chat-state-icon"
-              key={submit.isPending ? "sending" : "send"}
-            >
-              {submit.isPending ? <Spinner /> : <QuietIcon name="up" />}
-            </span>
-          </InputGroupButton>
+          </div>
         </InputGroupAddon>
       </InputGroup>
     </div>

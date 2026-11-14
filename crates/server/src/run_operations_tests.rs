@@ -83,7 +83,6 @@ async fn state(home: &std::path::Path) -> crate::runtime_state::RuntimeState {
         "127.0.0.1".into(),
         0,
     ));
-    let (broadcast, _) = tokio::sync::broadcast::channel(16);
     let state = crate::runtime_state::RuntimeState::new(
         config,
         pool,
@@ -93,7 +92,6 @@ async fn state(home: &std::path::Path) -> crate::runtime_state::RuntimeState {
             config: home.join("config.toml"),
             credentials: home.join("credentials.toml"),
         },
-        broadcast,
         safety,
     );
     rushdino_agent::conversation::ConversationManager::new(state.pool())

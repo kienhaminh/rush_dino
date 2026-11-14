@@ -5,7 +5,6 @@
 use std::sync::Arc;
 
 use crate::{
-    chat_broadcast::ChatBroadcastHub,
     input_request_gate::InputRequestGate,
     log_runtime,
     mcp_manager::McpManager,
@@ -29,7 +28,6 @@ pub(crate) struct ServerServices {
     credentials: Arc<CredentialsConfig>,
     runtime_state: Arc<RuntimeState>,
     runtime_logs: Arc<RuntimeLogStore>,
-    chat_broadcast: Arc<ChatBroadcastHub>,
     input_gate: Arc<InputRequestGate>,
     pending_oauth: Arc<state::PendingOAuthStore>,
     mcp_manager: Arc<McpManager>,
@@ -49,11 +47,7 @@ impl ServerServices {
             config: config_path,
             credentials: credentials_path,
         } = paths;
-        let chat_broadcast = Arc::new(ChatBroadcastHub::new());
-        let runtime_logs = Arc::new(RuntimeLogStore::new(
-            pool.clone(),
-            Some(chat_broadcast.clone()),
-        ));
+        let runtime_logs = Arc::new(RuntimeLogStore::new(pool.clone()));
         let input_gate = InputRequestGate::with_durable_store(pool.clone());
         let runtime = Arc::new(AgentRuntime::new(pool.clone()));
         let commands = Arc::new(crate::commands::CommandService::new(
@@ -101,7 +95,6 @@ impl ServerServices {
                 config: config_path.clone(),
                 credentials: credentials_path,
             },
-            chat_broadcast.sender(),
             safety,
         ));
         commands.set_management_runtime(Arc::downgrade(&runtime_state), Arc::downgrade(&operator));
@@ -115,7 +108,6 @@ impl ServerServices {
             credentials,
             runtime_state,
             runtime_logs,
-            chat_broadcast,
             input_gate,
             pending_oauth,
             mcp_manager,
@@ -132,7 +124,6 @@ impl ServerServices {
             credentials,
             runtime_state,
             runtime_logs,
-            chat_broadcast,
             input_gate,
             pending_oauth,
             mcp_manager,
@@ -247,7 +238,6 @@ impl ServerServices {
             commands,
             rate_limiters,
             runtime_logs: runtime_logs.clone(),
-            chat_broadcast,
             pending_oauth,
             mcp_manager: mcp_manager.clone(),
         });

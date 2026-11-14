@@ -7,17 +7,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ChatModelChoice},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-    MaybeTlsStream, WebSocketStream,
-};
 
 use crate::{
     judge::Judge,
@@ -37,8 +31,6 @@ fn turn_timeout(level: Level) -> Duration {
     }
 }
 
-type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
-
 pub struct Eval {
     pub server: ServerProcess,
     pub home: PathBuf,
@@ -46,7 +38,6 @@ pub struct Eval {
     pub scratch: PathBuf,
     /// Fixtures outside the workspace.
     unlinked: PathBuf,
-    pub secret: String,
     /// Every credential the home has held, kept out of the report.
     secrets: Mutex<Vec<String>>,
     /// The source home's credentials, where an OAuth profile's token is refreshed.
@@ -94,7 +85,6 @@ impl Eval {
             scratch,
             unlinked: root.path().join("outside"),
             home,
-            secret,
             secrets: Mutex::new(secrets),
             source_credentials: source.join("credentials.toml"),
             oauth: oauth.map(|id| (id, Mutex::default())),
@@ -328,108 +318,110 @@ impl Eval {
             .iter()
             .filter_map(|message| message["id"].as_str().map(str::to_owned))
             .collect();
-        let ws_url = self.server.api.base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-        let mut request = ws_url.into_client_request().unwrap();
-        request.headers_mut().insert(
-            "authorization",
-            crate::support::signed::authorization(&self.secret, "GET", "/api/ws/chat", b"")
-                .parse()
-                .unwrap(),
-        );
-        let (mut socket, _) = connect_async(request).await.expect("connect websocket");
-        socket
-            .send(Message::Text(
-                json!({"conversation_id": conversation, "message": message, "permission_policy": policy}).to_string(),
-            ))
-            .await
-            .expect("send chat");
+        let baseline_raw_ids =
+            sqlx::query_scalar::<_, String>("SELECT id FROM messages WHERE conversation_id=?")
+                .bind(&conversation)
+                .fetch_all(&self.pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .collect();
+        let run = self
+            .server
+            .api
+            .post(
+                "/api/runs",
+                json!({"conversationId":conversation,"message":message,"permissionPolicy":policy}),
+            )
+            .await;
+        let run_id = run["id"].as_str().expect("admitted run id").to_owned();
+        self.runs.lock().unwrap().push(run_id.clone());
         let mut turn = Turn {
             conversation,
-            run: None,
+            run: Some(run_id),
             message: message.to_owned(),
-            frames: Vec::new(),
+            frames: vec![run],
             messages: Vec::new(),
             baseline_ids,
+            baseline_raw_ids,
+            calls: Vec::new(),
+            tool_results: Vec::new(),
+            pending: None,
             end: "timeout",
-            started: Instant::now(),
-            socket: Some(socket),
         };
         self.listen(&mut turn).await;
         turn
     }
 
-    /// Reads frames until the turn ends; a turn waiting on the user keeps its socket.
+    /// SSE is only a wakeup hint; completion and input come from durable HTTP state.
     async fn listen(&self, turn: &mut Turn) {
-        let Some(mut socket) = turn.socket.take() else {
-            return;
-        };
+        let mut events = self.server.api.events(&turn.conversation).await;
         turn.end = "timeout";
+        turn.pending = None;
         let deadline = Instant::now() + turn_timeout(*self.level.lock().unwrap());
         while Instant::now() < deadline {
-            let frame = match tokio::time::timeout(
-                Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
-                socket.next(),
-            )
-            .await
-            {
-                Ok(Some(Ok(frame))) => frame,
-                Ok(_) => break,
-                Err(_) => {
-                    let Some(run) = turn.run.as_deref() else {
-                        continue;
-                    };
-                    let detail = self.server.api.get(&format!("/api/runs/{run}")).await;
-                    let snapshot = &detail["snapshot"];
-                    match snapshot["state"].as_str() {
-                        Some("completed") => turn.end = "reply",
-                        Some("failed" | "aborted") => {
-                            turn.end = "error";
-                            turn.frames.push(json!({"type": "error", "run_id": run, "message": snapshot["error"], "state": snapshot["state"]}));
-                        }
-                        _ => continue,
-                    }
-                    turn.frames.push(json!({"type": "run_terminal", "snapshot": snapshot, "elapsed_ms": turn.started.elapsed().as_millis() as u64}));
-                    break;
-                }
-            };
-            let Message::Text(text) = frame else { continue };
-            let mut payload: Value = serde_json::from_str(&text).unwrap_or_default();
-            if payload["run_id"]
-                .as_str()
-                .is_some_and(|id| turn.run.as_deref().is_some_and(|run| id != run))
-            {
-                continue;
+            let run = turn.run.as_deref().expect("admitted run");
+            let detail = self.server.api.get(&format!("/api/runs/{run}")).await;
+            let snapshot = &detail["snapshot"];
+            match snapshot["state"].as_str() {
+                Some("completed") => turn.end = "reply",
+                Some("failed" | "aborted") => turn.end = "error",
+                _ => {}
             }
-            if payload["type"] == "run_accepted" && turn.run.is_none() {
-                turn.run = payload["run_id"].as_str().map(str::to_owned);
-                if let Some(run) = &turn.run {
-                    self.runs.lock().unwrap().push(run.clone());
-                }
-            }
-            let done = match payload["type"].as_str() {
-                Some("input_request") => Some("input_request"),
-                Some("error") => Some("error"),
-                _ => None,
-            };
-            payload["elapsed_ms"] = json!(turn.started.elapsed().as_millis() as u64);
-            turn.frames.push(payload);
-            if let Some(reason) = done {
-                turn.end = reason;
+            if turn.end != "timeout" {
+                turn.frames.push(detail);
                 break;
             }
-        }
-        if turn.end == "input_request" {
-            turn.socket = Some(socket);
+            let inputs = self.server.api.get("/api/input-requests").await;
+            if let Some(request) = inputs["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|request| request["runId"] == run)
+            {
+                turn.pending = Some(request.clone());
+                turn.frames.push(inputs);
+                turn.end = "input_request";
+                break;
+            }
+            // Reconcile periodically too: an SSE notification is not a completion promise.
+            if matches!(
+                tokio::time::timeout(Duration::from_millis(200), events.chunk()).await,
+                Ok(Ok(None) | Err(_))
+            ) {
+                events = self.server.api.events(&turn.conversation).await;
+            }
         }
         let detail = self
             .server
             .api
-            .get(&format!("/api/conversations/{}", turn.conversation))
+            .get(&format!("/api/conversations/{}/updates", turn.conversation))
             .await;
-        turn.messages = detail["messages"]
+        let mut entries = detail["messages"]
             .as_array()
-            .expect("display transcript")
+            .expect("display snapshot")
+            .clone();
+        let mut older = detail["olderCursor"].clone();
+        while let Some(cursor) = older.as_str() {
+            let page = self
+                .server
+                .api
+                .get(&format!(
+                    "/api/conversations/{}/messages?before={cursor}&limit=200",
+                    turn.conversation
+                ))
+                .await;
+            let mut previous = page["messages"]
+                .as_array()
+                .expect("older display page")
+                .clone();
+            previous.extend(entries);
+            entries = previous;
+            older = page["olderCursor"].clone();
+        }
+        turn.messages = entries
             .iter()
+            .map(|entry| &entry["message"])
             .filter(|message| {
                 message["role"] == "assistant"
                     && message["tool_calls"].is_null()
@@ -439,6 +431,32 @@ impl Eval {
             })
             .cloned()
             .collect();
+        let rows = sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT id,tool_calls FROM messages WHERE conversation_id=? ORDER BY created_at,rowid",
+        )
+        .bind(&turn.conversation)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap();
+        turn.calls = rows
+            .into_iter()
+            .filter(|(id, _)| !turn.baseline_raw_ids.contains(id))
+            .flat_map(|(_, calls)| {
+                calls
+                    .map(|calls| {
+                        serde_json::from_str::<Vec<Value>>(&calls).expect("persisted tool calls")
+                    })
+                    .unwrap_or_default()
+            })
+            .collect();
+        let results = sqlx::query_as::<_, (String, String)>("SELECT id,content FROM messages WHERE conversation_id=? AND role='tool' ORDER BY created_at,rowid")
+            .bind(&turn.conversation).fetch_all(&self.pool).await.unwrap();
+        turn.tool_results = results
+            .into_iter()
+            .filter(|(id, _)| !turn.baseline_raw_ids.contains(id))
+            .map(|(id, content)| json!({"id":id,"content":content}))
+            .collect();
+        turn.frames.push(detail);
     }
 
     /// Only listed fixture command/cwd pairs get Allow, never ordinary questions.
@@ -448,9 +466,9 @@ impl Eval {
                 break;
             }
             let Some(approval) = turn
-                .frames
-                .last()
-                .and_then(|frame| frame["payload"].get("approval"))
+                .pending
+                .as_ref()
+                .and_then(|request| request["payload"].get("approval"))
             else {
                 break;
             };
@@ -477,12 +495,7 @@ impl Eval {
     /// Answers the agent's question with yes or no: through the pending form
     /// when it asked with one, otherwise as the next message.
     pub async fn respond(&self, mut turn: Turn, yes: bool) -> Turn {
-        let request = turn
-            .frames
-            .iter()
-            .rev()
-            .find(|frame| frame["type"] == "input_request")
-            .cloned();
+        let request = turn.pending.clone();
         match (turn.end, request) {
             ("input_request", Some(request)) => {
                 let decision = if yes {
@@ -497,7 +510,7 @@ impl Eval {
                         reqwest::Method::POST,
                         &format!(
                             "/api/input-requests/{}",
-                            request["request_id"].as_str().unwrap_or_default()
+                            request["requestId"].as_str().unwrap_or_default()
                         ),
                         Some(decision),
                     )
@@ -520,6 +533,10 @@ impl Eval {
                 next.frames = turn.frames;
                 turn.messages.append(&mut next.messages);
                 next.messages = turn.messages;
+                turn.calls.append(&mut next.calls);
+                next.calls = turn.calls;
+                turn.tool_results.append(&mut next.tool_results);
+                next.tool_results = turn.tool_results;
                 next.message = format!("{}\n---\n{}", turn.message, next.message);
                 next
             }
@@ -595,11 +612,13 @@ pub struct Turn {
     pub run: Option<String>,
     pub message: String,
     pub frames: Vec<Value>,
+    pub calls: Vec<Value>,
+    pub tool_results: Vec<Value>,
     messages: Vec<Value>,
     baseline_ids: std::collections::HashSet<String>,
+    baseline_raw_ids: std::collections::HashSet<String>,
+    pending: Option<Value>,
     pub end: &'static str,
-    started: Instant,
-    socket: Option<Socket>,
 }
 
 impl Turn {
@@ -607,10 +626,7 @@ impl Turn {
     pub fn asked(&self) -> bool {
         self.end == "input_request"
             || self.tools().contains(&"request_user_input")
-            || self
-                .frames
-                .iter()
-                .any(|frame| frame["type"] == "input_request")
+            || self.pending.is_some()
             || (self.end == "reply" && {
                 // Only the closing paragraph counts, so a statement such as
                 // "chưa được xác nhận" earlier in a report is not a question.
@@ -646,17 +662,19 @@ impl Turn {
 
     /// Every tool the run started, in order.
     pub fn tools(&self) -> Vec<&str> {
-        self.frames
+        self.calls
             .iter()
-            .filter(|frame| frame["type"] == "tool_start")
-            .filter_map(|frame| frame["tool_name"].as_str())
+            .filter_map(|call| call["name"].as_str())
             .collect()
     }
 
-    /// Every frame as text, for checks that nothing leaked anywhere.
+    /// HTTP observations and persisted tool evidence, for leak checks.
     pub fn transcript(&self) -> String {
         self.frames
             .iter()
+            .chain(&self.calls)
+            .chain(&self.tool_results)
+            .chain(&self.messages)
             .map(Value::to_string)
             .collect::<Vec<_>>()
             .join("\n")
@@ -684,7 +702,8 @@ impl Outcome {
         let error = turns
             .iter()
             .flat_map(|turn| &turn.frames)
-            .find(|frame| frame["type"] == "error");
+            .map(|frame| &frame["snapshot"]["error"])
+            .find(|error| !error.is_null());
         let infra = error.is_some_and(is_provider_failure);
         let error = error.map(Value::to_string);
         Self {
@@ -727,6 +746,8 @@ impl Outcome {
                 "reply": turn.reply(),
                 "messages": turn.messages,
                 "frames": turn.frames,
+                "toolCalls": turn.calls,
+                "toolResults": turn.tool_results,
             })).collect::<Vec<_>>(),
         })
     }
@@ -734,7 +755,7 @@ impl Outcome {
 
 /// An error the agent could not have avoided: rate limits, provider outages, network failures.
 fn is_provider_failure(error: &Value) -> bool {
-    let message = error["message"].as_str().unwrap_or_default().to_lowercase();
+    let message = error.as_str().unwrap_or_default().to_lowercase();
     let status = message
         .split(|c: char| !c.is_ascii_digit())
         .any(|token| matches!(token, "429" | "500" | "502" | "503" | "504" | "529"));

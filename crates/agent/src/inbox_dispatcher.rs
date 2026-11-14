@@ -411,7 +411,6 @@ impl InboxDispatcher {
                 "Inbox message from {} ({})",
                 message.from_agent, message.id
             )),
-            ws_event_tx: None,
         };
 
         let span_name = format!("inbox: {agent_name}");

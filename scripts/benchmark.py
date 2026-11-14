@@ -575,7 +575,7 @@ def report(results, compare):
         "",
         "## Definitions",
         "",
-        "- **Binary size**: stripped release `rushdino-server` (LTO, `codegen-units = 1`).",
+        "- **Binary size**: executable selected by `--binary`, or the default release `rushdino-server` (LTO, `codegen-units = 1`). Explicit executables retain their supplied build profile.",
         "- **Binary identity**: SHA256 of each executable used by this run, recorded alongside byte sizes in `results.json`.",
         "- **Cold boot**: spawn to first `GET /healthz` 200 on an empty home, so it includes creating the home and running every migration. Bundled-asset sync continues in the background after this point.",
         "- **Warm boot**: the same, on a home whose database is already migrated.",
@@ -595,6 +595,7 @@ def report(results, compare):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--skip-build", action="store_true", help="use the existing release binaries")
+    parser.add_argument("--binary", type=Path, help="benchmark this pinned server executable without rebuilding")
     parser.add_argument("--boots", type=int, default=5)
     parser.add_argument("--requests", type=int, default=300)
     parser.add_argument("--chat-turns", type=int, default=30)
@@ -617,12 +618,15 @@ def main():
     out = params.out / run_id
     out.mkdir(parents=True)
 
-    if not params.skip_build:
+    if not params.skip_build and params.binary is None:
         print("building release rushdino-server ...", flush=True)
         subprocess.run(["cargo", "build", "--release", "-p", "rushdino-server"], check=True, cwd=ROOT)
-    target = Path(json.loads(run(["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"])
-    binary = target / "release" / "rushdino-server"
-    binary_paths = {name: target / "release" / name for name in ("rushdino-server",)}
+    if params.binary is not None:
+        binary = params.binary.resolve(strict=True)
+    else:
+        target = Path(json.loads(run(["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"])
+        binary = target / "release" / "rushdino-server"
+    binary_paths = {"rushdino-server": binary}
     binaries = {name: path.stat().st_size for name, path in binary_paths.items()}
     binary_sha256 = {}
     for name, path in binary_paths.items():
