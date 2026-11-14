@@ -39,15 +39,11 @@ async fn cli_reads_skip_review_but_mutations_and_shell_effects_do_not() {
         Arc::new(AtomicU8::new(1)),
     );
     for command in [
-        "rushdino task list; rushdino workflow list --json; rushdino workflow run list --json",
-        "rushdino task get --id task_123",
+        "rushdino status; rushdino session list --json",
         "rushdino run get --id run_123",
         "rushdino run wait --id run_123 --until terminal --timeout-ms 60000",
-        "rushdino project get --project-id p1 --json",
         "rushdino sessions search 'release notes' --limit 5 --json",
-        "rushdino skill get workflow-orchestration --json",
-        "rushdino workflow create --help",
-        "rushdino task delete --help",
+        "rushdino skill get agent-cli --json",
     ] {
         assert!(
             guard
@@ -64,19 +60,16 @@ async fn cli_reads_skip_review_but_mutations_and_shell_effects_do_not() {
         );
     }
     for command in [
-        "rushdino task delete --id task_123 --expected-version 0 --request-id delete-task",
-        "rushdino task list; rushdino workflow delete w1 --json",
-        "rushdino task list > tasks.json",
-        "rushdino task list --project-id $(touch /tmp/changed)",
-        "rushdino task get --args-json '{\"id\":\"task_123\"}'",
+        "rushdino status; rushdino agent delete researcher --json",
+        "rushdino status > status.json",
+        "rushdino run get --id $(touch /tmp/changed)",
         "rushdino run wait --id run_123 --timeout-ms 60001",
-        "RUSHDINO_HOST=elsewhere rushdino task list",
+        "RUSHDINO_HOST=elsewhere rushdino status",
         "rushdino agent inbox --json",
         "rushdino updates check",
         "rushdino repo diff --dir /workspace",
-        "rushdino task list --delete",
+        "rushdino status --delete",
         "rushdino run start --message hello --help=false",
-        "rushdino workflow run cancel r1 --json",
     ] {
         assert!(
             matches!(
@@ -193,11 +186,11 @@ async fn non_plain_unflagged_commands_use_review_and_never_claim_the_user_decide
         .unwrap();
     for (response, expected) in [
         (
-            r#"{"model":"jev-test","answers":{"risk":{"type":"choice","choice":"low","confidence":1.0,"probabilities":{"low":1.0,"medium":0.0,"high":0.0,"critical":0.0}},"authorization":{"type":"choice","choice":"high","confidence":1.0,"probabilities":{"unknown":0.0,"low":0.0,"medium":0.0,"high":1.0}},"effects_clear":{"type":"noul","noul":1.0},"scope_match":{"type":"noul","noul":1.0},"action_reference":{"type":"choice","choice":"current_request","confidence":1.0,"probabilities":{"current_request":1.0,"latest_visible_action":0.0,"previous_denied_action":0.0,"unknown":0.0}}}}"#,
+            r#"{"model":"jev-test","answers":{"risk":{"type":"choice","choice":"low","confidence":1.0,"probabilities":{"low":1.0,"medium":0.0,"high":0.0,"critical":0.0}},"authorization":{"type":"choice","choice":"high","confidence":1.0,"probabilities":{"unknown":0.0,"low":0.0,"medium":0.0,"high":1.0}},"effects_clear":{"type":"noul","noul":1.0},"scope_match":{"type":"noul","noul":1.0}}}"#,
             "allow",
         ),
         (
-            r#"{"model":"jev-test","answers":{"risk":{"type":"choice","choice":"high","confidence":1.0,"probabilities":{"low":0.0,"medium":0.0,"high":1.0,"critical":0.0}},"authorization":{"type":"choice","choice":"low","confidence":1.0,"probabilities":{"unknown":0.0,"low":1.0,"medium":0.0,"high":0.0}},"effects_clear":{"type":"noul","noul":1.0},"scope_match":{"type":"noul","noul":1.0},"action_reference":{"type":"choice","choice":"current_request","confidence":1.0,"probabilities":{"current_request":1.0,"latest_visible_action":0.0,"previous_denied_action":0.0,"unknown":0.0}}}}"#,
+            r#"{"model":"jev-test","answers":{"risk":{"type":"choice","choice":"high","confidence":1.0,"probabilities":{"low":0.0,"medium":0.0,"high":1.0,"critical":0.0}},"authorization":{"type":"choice","choice":"low","confidence":1.0,"probabilities":{"unknown":0.0,"low":1.0,"medium":0.0,"high":0.0}},"effects_clear":{"type":"noul","noul":1.0},"scope_match":{"type":"noul","noul":1.0}}}"#,
             "deny",
         ),
         ("invalid", "unavailable"),
@@ -299,7 +292,7 @@ async fn uncertain_review_waits_for_human_and_uses_the_exact_resolved_action() {
     let captured_calls = calls.clone();
     let app = Router::new().route("/v1/systemone", post(move |Json(_): Json<Value>| {
         let calls = captured_calls.clone();
-        async move { calls.fetch_add(1, Ordering::SeqCst); ([(header::CONTENT_TYPE, "application/json")], r#"{"model":"jev-test","answers":{"risk":{"type":"choice","choice":"medium","confidence":1.0,"probabilities":{"low":0.0,"medium":1.0,"high":0.0,"critical":0.0}},"authorization":{"type":"choice","choice":"high","confidence":1.0,"probabilities":{"unknown":0.0,"low":0.0,"medium":0.0,"high":1.0}},"effects_clear":{"type":"noul","noul":0.95},"scope_match":{"type":"noul","noul":0.65},"action_reference":{"type":"choice","choice":"current_request","confidence":1.0,"probabilities":{"current_request":1.0,"latest_visible_action":0.0,"previous_denied_action":0.0,"unknown":0.0}}}}"#) }
+        async move { calls.fetch_add(1, Ordering::SeqCst); ([(header::CONTENT_TYPE, "application/json")], r#"{"model":"jev-test","answers":{"risk":{"type":"choice","choice":"medium","confidence":1.0,"probabilities":{"low":0.0,"medium":1.0,"high":0.0,"critical":0.0}},"authorization":{"type":"choice","choice":"high","confidence":1.0,"probabilities":{"unknown":0.0,"low":0.0,"medium":0.0,"high":1.0}},"effects_clear":{"type":"noul","noul":0.95},"scope_match":{"type":"noul","noul":0.65}}}"#) }
     }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let jev = JevClient::with_endpoint(

@@ -1,7 +1,7 @@
 use uuid::Uuid;
 
 use rushdino_common::core_files;
-use rushdino_common::models::{Message, Role, DESKTOP_CONVERSATION_ID};
+use rushdino_common::models::{Message, Role};
 use rushdino_common::templates::{self, get_template};
 use rushdino_providers::types::ToolDefinition;
 
@@ -42,38 +42,6 @@ pub fn title_from(input: &str) -> &str {
         return input;
     }
     &input[..input.floor_char_boundary(60)]
-}
-
-/// Derive a human-readable title from a structured session ID.
-/// Returns `None` for opaque UUIDs (fall back to first-message title).
-///
-/// Examples:
-///   "desktop"                 → "Desktop"
-///   "writer"                  → "Writer"
-///   "code-reviewer"           → "Code Reviewer"
-pub fn session_title_from_id(id: &str) -> Option<String> {
-    // UUID: 36 chars, exactly 4 hyphens at fixed positions — use first-message title.
-    if id.len() == 36 && id.chars().filter(|c| *c == '-').count() == 4 {
-        return None;
-    }
-    if id == DESKTOP_CONVERSATION_ID {
-        return Some("Desktop".to_owned());
-    }
-    // Agent name: "code-reviewer" → "Code Reviewer"
-    Some(
-        id.split('-')
-            .map(capitalize_word)
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
-}
-
-fn capitalize_word(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        None => String::new(),
-        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-    }
 }
 
 pub fn system_prompt_layers(
@@ -218,17 +186,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn freshly_initialized_home_discovers_embedded_workflow_skill() {
+    async fn freshly_initialized_home_discovers_embedded_skills() {
         let home = tempfile::tempdir().unwrap();
         rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
         let skill_manager = SkillManager::new(home.path().join("skills"));
 
         let listed = resolve_skills_for_prompt(&skill_manager).await;
         assert!(listed.iter().any(|skill| {
-            skill.name == "workflow-orchestration" && skill.description.contains("durable")
+            skill.name == "agent-cli" && skill.description.contains("rushdino CLI")
         }));
-        let loaded = skill_manager.load("workflow-orchestration").unwrap();
-        assert!(loaded.instructions.contains("Task definition"));
-        assert_eq!(loaded.tools.unwrap(), vec!["bash", "read", "write"]);
+        let loaded = skill_manager.load("agent-cli").unwrap();
+        assert!(loaded
+            .instructions
+            .contains("Runs: discover, act, reconcile"));
     }
 }

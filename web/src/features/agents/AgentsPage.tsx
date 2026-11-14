@@ -18,7 +18,7 @@ import {
   EmptyState,
   ErrorNotice,
 } from "../../components/AsyncContent";
-import { agentsApi, agentKeys, agentProjectLabel, agentRoleTags } from "./api";
+import { agentsApi, agentKeys, agentRoleTags } from "./api";
 import type { Agent } from "./api";
 import { AgentEditor } from "./AgentEditor";
 import "./agents.css";
@@ -63,7 +63,6 @@ function AgentCard({
   const isMain = agent.id === "main";
   const isPaused = Boolean(agent.pausedReason);
   const tools = toolCount(agent);
-  const projectLabel = agentProjectLabel(agent);
   const roleTags = agentRoleTags(agent);
   const assignmentRole =
     !isMain && !roleTags.length
@@ -112,12 +111,6 @@ function AgentCard({
           {assignmentRole ? (
             <Badge variant="secondary">{assignmentRole}</Badge>
           ) : null}
-          {projectLabel ? (
-            <Badge variant="secondary">
-              <QuietIcon name="folder" aria-hidden="true" />
-              <span className="truncate">{projectLabel}</span>
-            </Badge>
-          ) : null}
           {tools !== null ? (
             <span className="agent-tool-count">
               {tools} {tools === 1 ? "tool" : "tools"}
@@ -161,7 +154,6 @@ export function AgentsPage() {
         [
           agent.name,
           agent.description,
-          agentProjectLabel(agent),
           ...agentRoleTags(agent),
           agent.teamRole,
           agent.resolvedModel,
@@ -258,7 +250,7 @@ export function AgentsPage() {
             title={filter ? "No matching agents" : "Your team starts here"}
             description={
               filter
-                ? "Try another name, project, or role."
+                ? "Try another name or role."
                 : "Add a member with its own instructions, tools, and skills."
             }
           >

@@ -1,2 +1,0 @@
-# Keep the linked-worktree limit in docs/agents/development.md for this checkout.
-max_linked_worktrees = 2

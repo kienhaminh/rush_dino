@@ -111,10 +111,6 @@ func windowChromeRoundTrip() async throws {
                      appearance: scheme.appearance, size: NSSize(width: 1180, height: 780),
                      to: output.appendingPathComponent("search-\(scheme.name)-hover.png"))
         store.searchVisible = false
-        try snapshot(NewProjectSheet(store: store, isPresented: .constant(true))
-                        .environment(\.colorScheme, scheme.colorScheme).environment(\.controlPreview, .hover),
-                     appearance: scheme.appearance, size: nil,
-                     to: output.appendingPathComponent("new-project-\(scheme.name)-hover.png"))
     }
     let evidence: [String: Any] = [
         "keyboardFocus": true, "searchFocusCycles": 10, "searchPreservedMainDraft": true, "resize": true, "zoomRoundTrip": true,

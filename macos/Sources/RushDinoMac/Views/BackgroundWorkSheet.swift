@@ -65,7 +65,7 @@ struct BackgroundWorkSheet: View {
                 EmptyNote(
                     symbol: "list.bullet.rectangle",
                     title: store.backgroundRunsLoading ? "Loading background work…" : "No background work yet",
-                    message: "Actions started from Projects and Machine appear here with their progress and results."
+                    message: "Actions started from Machine appear here with their progress and results."
                 )
                 Spacer()
             } else {
@@ -191,7 +191,6 @@ private struct BackgroundRunCard: View {
 
     private var sourceLabel: String? {
         switch run.source {
-        case .some("project_pm"), .some("project_main"): "Project action"
         case .some("ui_action"): "Workspace action"
         default: nil
         }
@@ -200,7 +199,7 @@ private struct BackgroundRunCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 10) {
-                StateMark(kind: ProjectState.kind(run: run.state))
+                StateMark(kind: RunState.kind(run: run.state))
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(run.displayTitle)
@@ -220,7 +219,7 @@ private struct BackgroundRunCard: View {
                         }
                     }
                     HStack(spacing: 7) {
-                        Text(ProjectState.label(run.state))
+                        Text(RunState.label(run.state))
                         if let sourceLabel {
                             Text("· \(sourceLabel)")
                         }
@@ -282,12 +281,12 @@ private struct BackgroundRunCard: View {
                         VStack(spacing: 4) {
                             ForEach(childRuns) { child in
                                 HStack(spacing: 8) {
-                                    StateMark(kind: ProjectState.kind(run: child.state))
+                                    StateMark(kind: RunState.kind(run: child.state))
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(child.displayTitle)
                                             .font(.system(size: 12, weight: .medium))
                                             .lineLimit(1)
-                                        Text(ProjectState.label(child.state))
+                                        Text(RunState.label(child.state))
                                             .font(.system(size: 10.5))
                                             .foregroundStyle(Theme.textSubtle)
                                     }

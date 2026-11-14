@@ -7,7 +7,6 @@ fn run_start_wire_contract_rejects_null_unknown_blank_and_duplicate_inputs() {
     for invalid in [
         json!({}),
         json!({"message":" \n\t"}),
-        json!({"message":"hello","projectId":null}),
         json!({"message":"hello","skillNames":null}),
         json!({"message":"hello","model":null}),
         json!({"message":"hello","profileId":" "}),
@@ -69,16 +68,18 @@ async fn state(home: &std::path::Path) -> crate::runtime_state::RuntimeState {
             .await
             .unwrap(),
     );
-    let orchestration = Arc::new(
-        crate::orchestration::OrchestrationService::new(&config, &pool)
-            .await
-            .unwrap(),
+    let safety = Arc::new(
+        rushdino_agent::safety::Safety::load(
+            (*pool).clone(),
+            config.limits.consecutive_failures_before_pause,
+        )
+        .await
+        .unwrap(),
     );
     let runtime = Arc::new(rushdino_agent::AgentRuntime::new(pool.clone()));
     let broker = Arc::new(crate::system_broker::LocalSystemBroker::new(
         crate::input_request_gate::InputRequestGate::new(),
         runtime.clone(),
-        orchestration.safety.clone(),
         "127.0.0.1".into(),
         0,
     ));
@@ -93,7 +94,7 @@ async fn state(home: &std::path::Path) -> crate::runtime_state::RuntimeState {
             credentials: home.join("credentials.toml"),
         },
         broadcast,
-        orchestration,
+        safety,
     );
     rushdino_agent::conversation::ConversationManager::new(state.pool())
         .create_user_conversation_with_id("desktop", "Main", "local", "desktop")
@@ -114,7 +115,7 @@ async fn start_replays_original_admission_without_engine_skills_or_current_defau
             "commandId":"run.start", "contractVersion":1,
             "input":{
                 "message":"keep this request", "skillNames":["removed-skill"],
-                "projectId":null,"conversationId":null,"sessionId":null,
+                "conversationId":null,"sessionId":null,
                 "profileId":null,"model":null,"thinkingMode":null
             },
             "conversationId":"desktop", "relaySessionId":null
@@ -167,7 +168,7 @@ async fn start_replays_original_admission_without_engine_skills_or_current_defau
         original
     );
     let mut changed_target = input.clone();
-    changed_target["projectId"] = json!("different-project");
+    changed_target["sessionId"] = json!("different-session");
     assert!(matches!(
         super::start(
             &state,
@@ -335,4 +336,108 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
     .unwrap();
     assert_eq!(unknown.status, CommandStatus::Unknown);
     assert!(unknown.data.is_none());
+}
+
+#[tokio::test]
+async fn standalone_chat_survives_provider_refresh() {
+    use rushdino_common::config::{
+        AuthMethod, ChatModelChoice, ProfileSecrets, Provider, ProviderProfile,
+    };
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let provider = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            axum::Router::new().route(
+                "/v1/responses",
+                axum::routing::post(|| async {
+                    (
+                        [("content-type", "text/event-stream")],
+                        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Core chat ready.\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":40,\"output_tokens\":4}}}\n\n",
+                    )
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+    });
+    let mut config = (*state.config()).clone();
+    config.db_path = home.path().join("data.db");
+    config.profiles = vec![ProviderProfile {
+        id: "local-fixture".into(),
+        name: "local-fixture".into(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("http://{endpoint}/v1")),
+    }];
+    config.chat_model_choice = Some(ChatModelChoice {
+        profile_id: "local-fixture".into(),
+        model: "fixture".into(),
+    });
+    config.save_to_path(state.config_path()).unwrap();
+    rushdino_common::CredentialsConfig {
+        profiles: [(
+            "local-fixture".into(),
+            ProfileSecrets {
+                api_key: Some("local-fixture-only".into()),
+                ..Default::default()
+            },
+        )]
+        .into_iter()
+        .collect(),
+        ..Default::default()
+    }
+    .save_to_path(state.credentials_path())
+    .unwrap();
+    for request in ["before-refresh", "after-refresh"] {
+        crate::provider_runtime::refresh_runtime_from_disk(&state, None)
+            .await
+            .unwrap();
+        let run = super::start(
+            &state,
+            "operator",
+            None,
+            request,
+            serde_json::from_value(json!({"message":request})).unwrap(),
+        )
+        .await
+        .unwrap();
+        let result = super::wait(
+            &state,
+            None,
+            serde_json::from_value(json!({
+                "id":run.data.unwrap().run.id,"until":"terminal","timeoutMs":10000
+            }))
+            .unwrap(),
+            super::WaitExecution::ShellFree,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(result.data.unwrap()).unwrap()["run"]["outcome"],
+            "success"
+        );
+    }
+    let messages = rushdino_agent::conversation::ConversationManager::new(state.pool())
+        .display_messages("desktop")
+        .await
+        .unwrap();
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|message| message.content == "Core chat ready.")
+            .count(),
+        2
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM operator")
+            .fetch_one(state.pool().as_ref())
+            .await
+            .unwrap(),
+        0
+    );
+    state.engine().unwrap().stop_background_work().await;
+    provider.abort();
 }

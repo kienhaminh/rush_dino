@@ -23,17 +23,11 @@ async fn broker(home: &Path) -> (LocalSystemBroker, Arc<CallerTokens>) {
     let pool = rushdino_common::test_db::file_pool(&home.join("data.db"))
         .await
         .expect("open db");
-    let safety = Arc::new(
-        rushdino_agent::safety::Safety::load(pool.clone(), 3)
-            .await
-            .expect("safety"),
-    );
     let runtime = Arc::new(rushdino_agent::AgentRuntime::new(Arc::new(pool)));
     let tokens = runtime.caller_tokens().clone();
     let broker = LocalSystemBroker::new(
         crate::input_request_gate::InputRequestGate::new(),
         runtime,
-        safety,
         "127.0.0.1".to_owned(),
         45678,
     );
@@ -52,7 +46,6 @@ fn request(
         command: command.to_owned(),
         workspace: home.to_path_buf(),
         runtime_home: home.join("runtime"),
-        writable: Vec::new(),
         host_cwd: None,
         timeout_secs,
         session_id: None,
@@ -66,7 +59,6 @@ fn bronto() -> Caller {
     Caller {
         actor: "bronto".into(),
         conversation: Some("desktop".into()),
-        project: Some("p1".into()),
         ..Default::default()
     }
 }

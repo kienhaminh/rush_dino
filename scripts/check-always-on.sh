@@ -53,12 +53,6 @@ case "$1" in
     check child_runs_reach_terminal_state_after_parent_abort_or_restart rushdino-server '--test=it' delegate_child_run_lifecycle::child_runs_reach_terminal_state_after_parent_abort_or_restart
     check delegate_processes_stop_when_delegation_ends rushdino-server '--test=it' delegate_child_run_lifecycle::delegate_processes_stop_when_delegation_ends
     ;;
-  h6)
-    check parallel_delegations_get_separate_worktrees_and_branches rushdino-server '--test=it' delegation_worktrees::parallel_delegations_get_separate_worktrees_and_branches
-    check worktree_list_shows_owner_branch_and_state rushdino-server '--test=it' delegation_worktrees::worktree_list_shows_owner_branch_and_state
-    check delegation_worktree_cap_is_enforced rushdino-server '--test=it' delegation_worktrees::delegation_worktree_cap_is_enforced
-    check gc_removes_only_clean_merged_delegation_worktrees rushdino-server '--test=it' delegation_worktrees::gc_removes_only_clean_merged_delegation_worktrees
-    ;;
   *) echo 'usage: scripts/check-always-on.sh <slice>' >&2; exit 2 ;;
 esac
 if [[ -n $failed ]]; then echo "FAIL $1: $failed"; exit 1; fi

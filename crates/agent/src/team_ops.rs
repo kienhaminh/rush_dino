@@ -25,20 +25,14 @@ pub const DEFAULT_TEAM_TOOLS: &str = "bash, read";
 pub const DEFAULT_DATA_TOOLS: &str = "read, write, edit, bash, glob, grep";
 
 /// Checks a definition's tools and skills (ADR 0045): a tool the live configuration disables
-/// or a skill that is unavailable is refused, and a Project agent needs an explicit tool list.
+/// or a skill that is unavailable is refused.
 /// Other tool names are dropped when the agent runs, so they are not refused here.
 pub fn validate_capabilities(
     registry: &crate::tool_registry::ToolRegistry,
     skills: &crate::skill_manager::SkillManager,
     tools: Option<&str>,
     configured_skills: Option<&str>,
-    project_scoped: bool,
 ) -> Result<()> {
-    if project_scoped && tools.is_none_or(|tools| tools.trim().is_empty()) {
-        return Err(AppError::Validation(
-            "Project agents must have an explicit bounded tool list".into(),
-        ));
-    }
     let names = |list: Option<&str>| {
         list.unwrap_or_default()
             .split(',')
@@ -147,7 +141,7 @@ pub struct PersistTeammateInput {
     pub create: bool,
 }
 
-/// Workflow the operator (or another agent) wants a named teammate to take.
+/// Work the operator (or another agent) wants a named teammate to take.
 #[derive(Debug, Clone)]
 pub struct AssignWorkInput {
     pub agent_id: String,

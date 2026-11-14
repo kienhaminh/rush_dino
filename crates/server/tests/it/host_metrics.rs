@@ -1,7 +1,7 @@
 use crate::support::{self, signed};
 use chrono::DateTime;
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::Value;
@@ -16,21 +16,30 @@ async fn host_metrics_are_authenticated_and_report_server_values() {
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("load test config");
     config.profiles = vec![ProviderProfile {
-        id: "offline-ollama".to_owned(),
-        name: "Offline Ollama".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some("http://127.0.0.1:11434".to_owned()),
+        id: "offline-openai".to_owned(),
+        name: "Offline OpenAI".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some("http://127.0.0.1:9/v1".to_owned()),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
-        profile_id: "offline-ollama".to_owned(),
-        model: "llama3.2".to_owned(),
+        profile_id: "offline-openai".to_owned(),
+        model: "fixture-model".to_owned(),
     });
     let (app, _) = support::build_test_app_with_state(
         home.path(),
         config,
         CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
+            profiles: [(
+                "offline-openai".to_owned(),
+                ProfileSecrets {
+                    api_key: Some("fixture-key".to_owned()),
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
             ..Default::default()
         },
     )

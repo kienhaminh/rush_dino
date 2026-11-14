@@ -35,19 +35,11 @@ fn management_commands_share_json_and_typed_input_without_legacy_flags() {
         "--message review --json",
         "--message review --args-json '{}'",
         "--message review --project project_demo",
+        "--message review --project-id project_demo",
     ] {
         assert!(parse("run.start", args).is_err(), "{args}");
     }
     assert!(parse("run.wait", "--id run_demo --finished").is_err());
-    let task = parse(
-        "task.update",
-        "--id task_demo --expected-version 7 --title Revised",
-    )
-    .unwrap();
-    assert_eq!(
-        task["arguments"],
-        json!({"id":"task_demo", "expectedVersion":7,"title":"Revised"})
-    );
 }
 
 #[test]

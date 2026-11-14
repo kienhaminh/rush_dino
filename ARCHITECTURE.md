@@ -1,43 +1,52 @@
 # RushDino Architecture
 
-RushDino is a local AI workspace: Main (Dino) presents one outward identity while
-shared teammates selected by role carry out the user's work on the user's own
-machine. [GLOSSARY.md](GLOSSARY.md) defines the vocabulary; the
+RushDino is a local place to chat with a team of bots: the operator talks
+to Main (Dino), and the team carries out the work on the operator's own machine.
+Everything outside chat with a team was removed, not moved. Planned (ADR 0102):
+the operator can talk to a teammate directly, and Spaces extend the core with
+modules of their own; neither is built. [GLOSSARY.md](GLOSSARY.md) defines the vocabulary; the
 [decisions](docs/adr/) record why things are the way they are. The code is the
 implementation reference, so this file keeps only the shape and the rules.
 
 ## Boundaries
 
-SQLite owns durable run, policy, approval and delivery state; workspace files own
-instructions and Documents. Derived indexes, Knowledge and trace projections never
+SQLite owns durable run, policy and approval state; workspace files own
+instructions. Derived indexes and trace projections never
 replace those sources of truth. A terminal assistant run settles an unfinished request-root
 status and timer when the trace/run identity is unambiguous; child evidence stays intact.
 The common SQLite pool never reuses a connection with an abandoned transaction after cancellation.
 Model-context inspection reads a bounded, redacted
 request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
-Main and Telegram share default model resolution and agent runtime configuration.
-Each channel owns its conversation context and delivery; group access rules remain
-separate from model selection. A failed shared model resolution never selects a
-stale Telegram-only fallback.
-User-directed Telegram progress crosses the SystemBroker with its current run,
-never a model-selected destination. Canonical outcome publication and notification
-intents commit together; the gateway owns origin routing, authorization and durable
-outbox delivery. Progress events project into channel history without entering the
-model's assistant/tool-result sequence. Telegram binds each outgoing attempt to its transport.
-Bot API persists uncertainty before HTTP and requeues only verified non-delivery (ADR 0091).
-Optional outbound-only MTProto persists a stable random ID before sending, retries missing
-acknowledgements with that ID, and recovers interrupted sends after restart (ADR 0092).
-The Bot API gateway remains the sole inbound owner; changing transports never replays
-a previously bound message through the other protocol.
+Main resolves its default model and agent runtime configuration through one fallible
+resolver; a failed resolution never selects a stale fallback.
+User-directed progress (`send_user`) is a durable notification intent tied to its current
+run, never a model-selected destination. Canonical outcome publication and notification
+intents commit together. Progress events project into the web transcript without entering the
+model's assistant/tool-result sequence.
+The conversation domain also owns the web's display transcript: sent messages retain
+their identity across completion, separately from model context. A run ends on a
+model response without tool calls; reaching a safety limit fails it without an extra
+summary call. Run status is not a required closing message (ADR 0090, 0101).
+The runtime owns operator Steering requests for the active Main run, distinct from
+the queue of new turns. Durable admission and completion share a serialization
+boundary so the model cannot finish with accepted steering unread. Steering
+preserves completed effects and frozen authority; cancellation suppresses late
+completion output without removing messages already delivered (ADR 0010).
+Safety belongs to the core runtime. Bootstrap loads it once and preserves the
+lifetimes of caller tokens and background processes across provider refreshes. Core app construction
+recovers interrupted effects and prepares chat without starting inbox dispatch or
+Dreaming; `AppState::start_background_workers` starts them once across state clones,
+and provider replacement preserves that activation, including when a provider becomes
+unavailable and reconnects.
 The server schedules system-wide idle context maintenance; the agent runtime owns
 eligibility, conversation serialization and atomic context persistence. Reusable context owners share a runtime-owned context lock with maintenance;
-agent prompt bindings and single-use Workflow recovery stay with their execution owner.
+agent prompt bindings stay with their execution owner.
 Idle maintenance defaults to 45 minutes without a minimum context occupancy.
 A successful compaction durably invalidates older occupancy measurements.
 Pending prompt changes apply automatically to idle local user conversations and
 after Dreaming, without an Apply now control. The runtime serializes refresh with
-turns and transactionally defers active work and unfinished Task Plans; it preserves
+turns and transactionally defers active work; it preserves
 transcripts, historical Epochs, and agent-owned or frozen bindings. The authenticated
 explicit refresh endpoint remains for tooling, with owned-conversation admission.
 
@@ -55,8 +64,7 @@ remain subject to normal review.
 Auto Review uses risk-tiered authorization: ordinary bounded workspace work, including
 covered cleanup, can proceed without repeated confirmation. High-risk actions keep
 stricter evidence thresholds and critical actions remain denied. Reference-only action
-candidates let Jev resolve confirmations while code checks concrete CLI deletion IDs;
-matching a past action never supplies permission. Uncertain judgments enter the
+candidates let Jev resolve confirmations; matching a past action never supplies permission. Uncertain judgments enter the
 same operator approval boundary as Standard; clear violations and review failures
 remain blocked. The operator approves the full pending command and working directory,
 not a general grant.
@@ -71,27 +79,22 @@ The shell execution owner serializes shared temp writes within one runtime home,
 server and detached-worker processes. Workspace-only fences outside temp remain independent.
 Literal run-wait tool calls use the authorized runtime without a shell, so an observer does
 not hold temp while the run it follows needs that scope.
-Literal catalog Task/Run calls likewise preserve the authenticated Caller and execute through
-their domain owners. Mutations retain the shell approval policy and kill switch. Their
+Literal catalog Run calls likewise preserve the authenticated Caller and execute through
+their domain owners. Mutations retain the shell approval policy and run cancellation. Their
 private canonical requests are execution state, not skill instructions or compaction summaries;
 pending projections are rebuilt for each model request (ADR 0099).
 
 | Boundary | Owns |
 | --- | --- |
 | Web app (`web/`) | Primary operator surface; origin-scoped browser storage holds a session started by a one-time launch link. The web listener or dev gateway admits explicit session credentials as the operator; API signing and provider secrets stay server-side |
-| macOS app (`macos/`) | Optional native client; launches its own server and shares Telegram setup with the web app |
-| Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch, Telegram gateway, runnable environments |
-| Agent runtime | Turns, conversation completion, queues, cron, Epochs, kill switch, tools, Library, Specs, Trials, Dreaming |
+| macOS app (`macos/`) | Optional native client; launches its own local server |
+| Server | HTTP/WebSocket adapters, provider resolution, the web host and background timers (idle compaction, Dreaming schedule, retention) |
+| Agent runtime | Turns, delegation, conversation completion, queues, Epochs, cancellation, tools, Background processes, Memory, Dreaming |
 | Providers | LLM transports, model catalog/tiers and subscription quotas |
 | Auth | Provider subscription sign-in (OAuth) and token refresh |
-| Knowledge graph | Facts extracted from sources, with their evidence |
-| Security | Authentication, policy, path confinement and task grants |
-| Supervisor | Confined process execution, journaling and recovery |
+| Security | Authentication, policy, the shell fence (`confinement`), shell danger rating |
 | Common | Shared contracts, configuration, migrations, Jev and bundled assets |
-| CLI | Headless bootstrap, service control and recovery; managed macOS/Linux service updates own backend child replacement, while the kill switch works with the server down |
-
-Environment data stays worktree-owned: no data or a SQLite snapshot. The server
-does not administer external PostgreSQL databases (ADR 0039).
+| CLI | Headless bootstrap, service control and recovery; managed macOS/Linux service updates own backend child replacement |
 
 Web screens compose the shadcn design-system components in `web/src/components/ui/`.
 Those components own appearance and variants; screens own layout. The web lint
@@ -99,25 +102,19 @@ gate enforces this boundary and semantic theme colors (ADR 0031).
 Agent identity uses client-rendered initials; generated teammate drawings and their
 server endpoint are retired. The branded Dino mascot remains separate (ADR 0097).
 
-Windows shares the Rust runtime and web workspace, with native filesystem and
-Task Scheduler adapters. Confined process execution remains unavailable on Windows;
+Windows shares the Rust runtime and web app, with native filesystem and
+Scheduled Task service adapters. The shell fence remains unavailable on Windows;
 WSL2 is an optional Linux runtime path (ADR 0078).
 
-The Workflow page manages saved, fixed definitions used by Tasks. A Task owns its execution
-history and retains its admitted Workflow policy. Reusable definitions and execution
-graphs have distinct lifecycles and records; ad-hoc adaptive execution uses a
-Task-local policy.
-
 ```text
-web app / macOS app / Telegram / rushdino CLI
+web app / macOS app / rushdino CLI
                 |
        Local HTTP + WebSocket server
                 |
-       Runtime + Workflow dispatcher ---> Providers
+       Runtime ---> Providers
           |        |        |
-          |        |        +--> Supervisor --> confined execution
-          |        +--> Main / shared role teammates
-          +--> Tools / Library / Memory / Knowledge / MCP
+          |        +--> Main and its team
+          +--> Tools / Memory / MCP
                 |
        SQLite + RUSHDINO_HOME files
 ```
@@ -129,13 +126,14 @@ keeps its original ADR number, so code that cites "ADR 00xx" still resolves.
 
 | File | Covers |
 | --- | --- |
-| [team.md](docs/adr/team.md) | Main and shared teammates, the Main conversation, background sessions, when agents ask |
-| [workflows.md](docs/adr/workflows.md) | Tasks and phases, fixed and adaptive script Workflows, runnable environments |
-| [runtime-and-safety.md](docs/adr/runtime-and-safety.md) | Command interface, domain functions and adapters, tracing, shell risk rating, the shell fence (Seatbelt, Landlock), Agent runs, the file tools' edit and stale-write contract, code verification checks, repository context, background processes, caller tokens, operator authentication, agent and Main routes, no budgets |
-| [context-and-knowledge.md](docs/adr/context-and-knowledge.md) | Epoch prompts, Project context, Specs, Library search, skills |
-| [memory-and-improvement.md](docs/adr/memory-and-improvement.md) | Memory, Dreaming and Guidance, risk tiers, Trials that compare models |
+| [team.md](docs/adr/team.md) | Main and teammates, conversations, background sessions, when agents ask |
+| [workflows.md](docs/adr/workflows.md) | Retired orchestration decisions (ADR numbers reserved) |
+| [runtime-and-safety.md](docs/adr/runtime-and-safety.md) | Command interface, domain functions and adapters, tracing, shell risk rating, the shell fence (Seatbelt, Landlock), the file tools' edit and stale-write contract, background processes, caller tokens, operator authentication, agent and Main routes, no budgets |
+| [context-and-knowledge.md](docs/adr/context-and-knowledge.md) | Epoch prompts, Memory recall, skills |
+| [memory-and-improvement.md](docs/adr/memory-and-improvement.md) | Memory, Dreaming and Guidance, risk tiers |
 | [models.md](docs/adr/models.md) | Which model and effort each run uses |
-| [surfaces.md](docs/adr/surfaces.md) | Headless web workspace, inline UI, OpenUI panels, Studios |
+| [surfaces.md](docs/adr/surfaces.md) | The web app |
+| [direction.md](docs/adr/direction.md) | The chat-only core and planned Spaces, fast chat on one local runtime; what is adopted from other agent products |
 
 ## Architectural rules
 
@@ -143,32 +141,32 @@ Production startup fixes endpoint admission quotas. Relaxed integration quotas
 require a Cargo-gated AppState builder called by a separate test executable;
 production entry points cannot select them (ADR 0094).
 
-- **Coherence over fragmentation.** Route team results through Main so the
-  operator receives one coherent voice.
+- **Each conversation has one voice.** Work that goes through Main comes back as
+  Main's answer.
 - **Runtime first.** Make important behavior visible in durable runtime state and
   events; interrupted effects stay unknown until reconciled, never replayed blindly.
-- **Memory is product state.** Identity and shared memory have explicit ownership
+- **Memory is product state.** Identity and Memory have explicit ownership
   and refresh rules.
 - **Safety is structural.** Policy and execution scope live in admission and
   execution contracts, not in prompts. The operator's run security level travels
   with delegated work; Full Access explicitly removes shell confinement (ADR 0066).
   Development scripts also separate verification from destructive or external effects;
   their explicit-scope guards are not an authorization system (ADR 0100).
-- **Lean core.** Core owns continuity, orchestration, safety and operability.
-  Optional capability goes to teammates, skills, workspace assets or extensions.
-- **Logic lives in domain functions.** Tools, CLI commands, HTTP routes and the
-  Telegram gateway are adapters: they parse input, resolve the caller, call one
+- **Lean core.** The core owns chat with a team: continuity, safety and
+  operability. Modules outside it are removed, not moved, and not kept behind a
+  flag (ADR 0102). A capability that needs one is a Space or a skill; a Space
+  is a planned module that connects through one contract and that the core
+  never imports. None is built.
+- **Logic lives in domain functions.** Tools, CLI commands and HTTP routes
+  are adapters: they parse input, resolve the caller, call one
   domain function and format its result. Adapters hold no rules and never call
   another adapter (ADR 0053).
-  Command tasks parse literal catalog CLI calls without starting a host shell;
-  the catalog enforces their existing grants, scope, limits and receipts (ADR 0045).
-  Product Task/Run commands share that catalog, not command-task authority or cached
-  observations. Task owns versioned mutations and deletion receipts; Run owns admission
-  deduplication and fresh observation. Command completion and Run outcome remain separate.
+  The command catalog keeps only `catalog`, `system`, `machine` and `run` commands (ADR 0045).
+  Run owns admission deduplication and fresh observation. Command completion and Run outcome remain separate.
 
 ## Direction
 
 The web app and local server come first; the macOS app follows once the web is
-stable. Keep runtime, UI, memory and tool changes aligned with persistent teams,
-one outward identity and a local operator surface. Library Parts and Plugins
-remain planned; see the [glossary](GLOSSARY.md).
+stable. The core is chat with a team and nothing else; Spaces, if built, extend
+it without the core importing them (ADR 0102). Chat must feel immediate, and
+background work must not slow it (ADR 0101).

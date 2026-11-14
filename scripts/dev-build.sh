@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Debug-build the workspace, then ad-hoc re-sign the supervisor so macOS lets it run.
+# Debug-build the workspace.
 #
 #   scripts/dev-build.sh
 #
@@ -31,8 +31,4 @@ else
     export RUSTC_WRAPPER=""
     cargo build --workspace
   fi
-fi
-
-if [[ "$(uname -s)" == Darwin ]]; then
-  codesign --force --sign - target/debug/rushdino-supervisor
 fi

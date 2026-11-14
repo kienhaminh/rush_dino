@@ -1,6 +1,6 @@
 use std::fs;
 
-use axum::{Json, extract::Path, extract::State};
+use axum::{extract::Path, extract::State, Json};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
@@ -9,7 +9,7 @@ use rushdino_common::{AppError, Result};
 
 use super::{
     agent_runtime_view::{self, AgentSkillRecord, AgentToolSection},
-    agent_view::{agent_definition_path, agent_to_list_item, agent_workspace, project_owner},
+    agent_view::{agent_definition_path, agent_to_list_item, agent_workspace},
 };
 use crate::state::AppState;
 
@@ -43,12 +43,12 @@ pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_jso
 
     let agents_dir = config.data_dir.join("agents");
     let mut health = state
-        .orchestration
-        .safety
+        .runtime
+        .safety()
         .auto_pause
         .health_map(ItemKind::Agent)
         .await?;
-    let mut mapped = items
+    let mapped = items
         .into_iter()
         .map(|agent| {
             let workspace = agent_workspace(&agents_dir, &agent.name);
@@ -62,9 +62,6 @@ pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_jso
             }
         })
         .collect::<Vec<_>>();
-    for agent in &mut mapped {
-        project_owner(agent, state.pool().as_ref()).await?;
-    }
 
     Ok(Json(serde_json::json!({ "items": mapped })))
 }
@@ -78,17 +75,16 @@ pub async fn resume_agent(
     let agent = engine
         .get_agent_template(&id)
         .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
-    let auto_pause = &state.orchestration.safety.auto_pause;
+    let auto_pause = &state.runtime.safety().auto_pause;
     auto_pause.reset(ItemKind::Agent, &id).await?;
     let workspace = agent_workspace(&state.config().data_dir.join("agents"), &id);
     let choice = engine.resolve_agent_model(&agent);
-    let mut item = AgentListItem {
+    let item = AgentListItem {
         health: auto_pause.health(ItemKind::Agent, &id).await?,
         resolved_model: Some(choice.model),
         model_source: Some(choice.source),
         ..agent_to_list_item(agent, workspace)
     };
-    project_owner(&mut item, state.pool().as_ref()).await?;
     Ok(Json(item))
 }
 
@@ -122,7 +118,7 @@ pub async fn get_agent_runtime(
         files.push(read_workspace_file_record(&agents_dir, &id, ws_file));
     }
 
-    let tool_sections = agent_runtime_view::tool_sections(&engine, &id, &agent).await?;
+    let tool_sections = agent_runtime_view::tool_sections(&engine, &agent).await?;
     let skills = agent_runtime_view::skills(&engine, &agent);
 
     Ok(Json(AgentRuntimeResponse {

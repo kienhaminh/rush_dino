@@ -150,7 +150,7 @@ impl TraceStore {
         }
     }
 
-    /// Marks a closed span running again, e.g. a Workflow run resumed by a retry.
+    /// Marks a closed span running again.
     pub fn reopen(&self, span_id: &str) {
         if self
             .tx
@@ -265,12 +265,12 @@ where
     let now = Utc::now().to_rfc3339();
     sqlx::query(
         "INSERT OR IGNORE INTO trace_spans \
-         (span_id, trace_id, parent_span_id, kind, name, status, conversation_id, workflow_id, node_attempt_id, \
-          cron_job_id, project_id, agent_id, epoch_id, failure_class, attributes_json, retention_pin, \
+         (span_id, trace_id, parent_span_id, kind, name, status, conversation_id, \
+          agent_id, epoch_id, failure_class, attributes_json, retention_pin, \
           provider, model, auth_method, prompt_tokens, completion_tokens, cache_read_tokens, cache_write_tokens, \
           cost_micro_usd, duration_ms, input_excerpt, output_excerpt, started_at, ended_at, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
-                 ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
     )
     .bind(&span.span_id)
     .bind(&span.trace_id)
@@ -279,10 +279,6 @@ where
     .bind(&span.name)
     .bind(span.status.as_str())
     .bind(&span.conversation_id)
-    .bind(&span.workflow_id)
-    .bind(&span.node_attempt_id)
-    .bind(&span.cron_job_id)
-    .bind(&span.project_id)
     .bind(&span.agent_id)
     .bind(&span.epoch_id)
     .bind(&span.failure_class)

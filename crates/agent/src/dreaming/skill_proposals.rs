@@ -64,7 +64,7 @@ async fn evidence(
         return Ok(Vec::new());
     }
     let after: i64 = sqlx::query_scalar("SELECT COALESCE((SELECT through_sequence FROM dream_skill_checkpoints WHERE scope=?1 AND skill=?2), 0)").bind(scope.as_str()).bind(SKILL).fetch_one(pool).await?;
-    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM observations WHERE project_id IS ?1 AND sequence>?2 AND provenance IN ('user','system') AND instr(lower(content),'skill:handoff')>0 AND length(CAST(content AS BLOB))<=?3 ORDER BY sequence LIMIT 20").bind(scope.project()).bind(after).bind(i64::try_from(max_content).unwrap_or(i64::MAX)).fetch_all(pool).await?;
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM observations WHERE sequence>?1 AND provenance IN ('user','system') AND instr(lower(content),'skill:handoff')>0 AND length(CAST(content AS BLOB))<=?2 ORDER BY sequence LIMIT 20").bind(after).bind(i64::try_from(max_content).unwrap_or(i64::MAX)).fetch_all(pool).await?;
     ObservationStore::new(Arc::new(pool.clone()))
         .by_ids(&ids)
         .await
@@ -257,8 +257,8 @@ impl Proposer<'_> {
         }
         let through = observations.iter().map(|o| o.sequence).max().unwrap_or(0);
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        sqlx::query("INSERT OR IGNORE INTO dream_skill_skipped_observations (scope,skill,observation_id,reason,created_at) SELECT ?1,?2,id,'exceeds the per-observation proposal limit',?3 FROM observations WHERE project_id IS ?4 AND sequence > COALESCE((SELECT through_sequence FROM dream_skill_checkpoints WHERE scope=?1 AND skill=?2),0) AND sequence<=?5 AND provenance IN ('user','system') AND instr(lower(content),'skill:handoff')>0 AND length(CAST(content AS BLOB))>?6")
-            .bind(scope.as_str()).bind(SKILL).bind(Utc::now().to_rfc3339()).bind(scope.project()).bind(through).bind(i64::try_from(max_content).unwrap_or(i64::MAX)).execute(&mut *tx).await?;
+        sqlx::query("INSERT OR IGNORE INTO dream_skill_skipped_observations (scope,skill,observation_id,reason,created_at) SELECT ?1,?2,id,'exceeds the per-observation proposal limit',?3 FROM observations WHERE sequence > COALESCE((SELECT through_sequence FROM dream_skill_checkpoints WHERE scope=?1 AND skill=?2),0) AND sequence<=?4 AND provenance IN ('user','system') AND instr(lower(content),'skill:handoff')>0 AND length(CAST(content AS BLOB))>?5")
+            .bind(scope.as_str()).bind(SKILL).bind(Utc::now().to_rfc3339()).bind(through).bind(i64::try_from(max_content).unwrap_or(i64::MAX)).execute(&mut *tx).await?;
         let mut inserted = 0;
         if valid {
             let diff = similar::TextDiff::from_lines(&base, &draft.candidate)

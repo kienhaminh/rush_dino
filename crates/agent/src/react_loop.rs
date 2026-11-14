@@ -1,4 +1,4 @@
-use std::{collections::HashSet, future::Future, path::PathBuf, pin::Pin, sync::Arc};
+use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc};
 
 use uuid::Uuid;
 
@@ -164,13 +164,10 @@ async fn drive(
     let session_ctx = Arc::new(session_ctx);
     let mut tool_observer =
         session_ctx.tool_observer(&tool_assessment_task(&messages), provider, config, trace);
-    let mut last_presented_content: Option<RichContent> = None;
     let mut last_sent_user_content: Option<RichContent> = None;
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
     let mut archived = Vec::new();
     let mut guard = TurnGuard::new(config.repeated_tool_calls);
-    let mut reminders = crate::code_checks::VerifyReminders::default();
-    let mut verify_note: Option<String> = None;
     let turn_time = crate::runtime_context::current_time_message_for(&messages);
 
     let context_budget = rushdino_providers::catalog::context_budget(
@@ -196,15 +193,13 @@ async fn drive(
         messages = restore(&saved, "messages")?;
         archived = restore(&saved, "archived")?;
         guard = restore(&saved, "guard")?;
-        reminders = restore(&saved, "reminders")?;
         all_timing = restore(&saved, "timing")?;
-        last_presented_content = restore(&saved, "presented")?;
-        last_sent_user_content = last_presented_content.clone();
+        last_sent_user_content = restore(&saved, "presented")?;
         turns.total_usage = restore(&saved, "usage")?;
         compaction_stuck = restore(&saved, "compaction_stuck")?;
         first_iteration = restore::<usize>(&saved, "iteration")? + 1;
         let calls = restore(&saved, "calls")?;
-        let (outcome, changed) = dispatch_recording_changes(
+        let outcome = dispatch(
             calls,
             DispatchContext {
                 registry: registry.clone(),
@@ -217,22 +212,23 @@ async fn drive(
             },
         )
         .await;
-        verify_note = reminders.note_for(&changed);
         messages.extend(outcome.messages);
         all_timing.extend(outcome.timing);
         if let Some(rc) = outcome.presented {
-            last_sent_user_content = Some(rc.clone());
-            last_presented_content = (!outcome.non_presentation_ran_after).then_some(rc);
-        } else {
-            last_presented_content = None;
+            last_sent_user_content = Some(rc);
         }
-        crate::project_checkpoint::flush(&messages).await?;
-        crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
         if guard.stalled() {
             first_iteration = config.max_iterations;
         }
     }
-    for iteration in first_iteration..config.max_iterations {
+    let mut iteration = first_iteration;
+    while iteration < config.max_iterations {
+        if inject_steering(&mut messages, &archived, false).await? {
+            last_sent_user_content = None;
+        }
+        if let Some(observer) = tool_observer.as_mut() {
+            observer.task = tool_assessment_task(&messages);
+        }
         if !compaction_stuck && needs_compaction(&messages, context_budget, &config.compaction) {
             let (compacted, failed) =
                 compaction(trace, provider, messages.clone(), context_budget, config).await;
@@ -262,28 +258,27 @@ async fn drive(
             messages = compacted;
         }
         crate::managed_commands::set_iteration(iteration);
-        let mut request =
+        let request =
             build_chat_request(messages.clone(), &session_ctx, config, &guard, &turn_time);
-        if let Some(note) = verify_note.take() {
-            request.messages.push(ephemeral_note(note));
-        }
         let call = crate::tracing::LlmCall::start(
             &request,
             crate::tracing::purpose::of_iteration(iteration),
         )
         .with_context(&request, trace);
         let response = turns.call(request, &call, &messages).await?;
+        crate::runtime::check_active_execution().await?;
 
         if response.tool_calls.is_empty() {
-            let presented = last_presented_content.take().or_else(|| {
-                response
-                    .content
-                    .trim()
-                    .is_empty()
-                    .then(|| last_sent_user_content.take())
-                    .flatten()
-            });
-            let response = turns.conclude(response, presented, &mut messages).await?;
+            if inject_steering(&mut messages, &archived, true).await? {
+                last_sent_user_content = None;
+                if let Some(events) = tool_events {
+                    let _ = events.send(StreamingEvent::AssistantReset).await;
+                }
+                continue;
+            }
+            let response = turns
+                .conclude(response, last_sent_user_content.take(), &mut messages)
+                .await?;
             return Ok((
                 response,
                 completion_transcript(messages, archived),
@@ -300,8 +295,6 @@ async fn drive(
                 response.content.clone(),
             )
         });
-        crate::project_checkpoint::flush(&messages).await?;
-        crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
 
         if let Some(observer) = tool_observer.as_mut() {
             session_ctx.refresh_tool_observer(observer);
@@ -309,14 +302,14 @@ async fn drive(
         if let Some(mut checkpoint) = crate::approval_checkpoint::current() {
             checkpoint["react"] = serde_json::json!({
                 "messages": messages, "archived": archived, "guard": guard,
-                "reminders": reminders, "timing": all_timing, "presented": last_presented_content,
+                "timing": all_timing, "presented": last_sent_user_content,
                 "usage": turns.total_usage, "compaction_stuck": compaction_stuck,
                 "iteration": iteration, "calls": response.tool_calls, "completed": {},
             });
             crate::approval_checkpoint::update(checkpoint);
             let _ = crate::approval_checkpoint::flush().await;
         }
-        let (outcome, changed) = dispatch_recording_changes(
+        let outcome = dispatch(
             response.tool_calls,
             DispatchContext {
                 registry: registry.clone(),
@@ -329,18 +322,13 @@ async fn drive(
             },
         )
         .await;
-        verify_note = reminders.note_for(&changed);
         messages.extend(outcome.messages);
-        crate::project_checkpoint::flush(&messages).await?;
-        crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
         all_timing.extend(outcome.timing);
         if let Some(rc) = outcome.presented {
-            last_sent_user_content = Some(rc.clone());
-            last_presented_content = (!outcome.non_presentation_ran_after).then_some(rc);
-        } else {
-            last_presented_content = None;
+            last_sent_user_content = Some(rc);
         }
 
+        iteration += 1;
         if guard.stalled() {
             break;
         }
@@ -350,49 +338,49 @@ async fn drive(
         }
     }
 
-    // Max iterations or a loop stall — make one final no-tools call so the model can
-    // summarise what it has done and give the user a coherent response.
-    // The persisted conversation history means the user can continue with a follow-up.
-    if config.max_iterations == 0 {
-        return Err(AppError::Agent("empty ReAct execution".to_owned()));
+    let (attribute, reason) = if guard.stalled() {
+        ("loopStall", "Agent stopped after repeated tool calls")
+    } else {
+        ("maxIterationsReached", "Agent reached its tool-call limit")
+    };
+    if let Some(trace) = trace {
+        trace.set_attribute(attribute, serde_json::Value::Bool(true));
     }
-    note_wrap_up_reason(trace, &guard);
+    Err(AppError::Agent(reason.to_owned()))
+}
 
-    let mut wrap_up_request =
-        build_chat_request(messages.clone(), &session_ctx, config, &guard, &turn_time);
-    wrap_up_request.tools = None;
-    wrap_up_request
-        .messages
-        .push(wrap_up_notice(guard.stalled(), &all_timing));
-    let wrap_up_call =
-        crate::tracing::LlmCall::wrap_up(&wrap_up_request).with_context(&wrap_up_request, trace);
-    let response = turns
-        .call(wrap_up_request, &wrap_up_call, &messages)
-        .await?;
-    let presented = last_presented_content.take().or_else(|| {
-        response
-            .content
-            .trim()
-            .is_empty()
-            .then(|| last_sent_user_content.take())
-            .flatten()
-    });
-    let response = turns.conclude(response, presented, &mut messages).await?;
-    Ok((
-        response,
-        completion_transcript(messages, archived),
-        all_timing,
-    ))
+async fn inject_steering(
+    messages: &mut Vec<Message>,
+    archived: &[Message],
+    close: bool,
+) -> Result<bool> {
+    let Some(context) = crate::tools::bash::current_tool_execution_context()
+        .filter(|context| context.actor_id == "main" && context.delegation_depth == 0)
+    else {
+        return Ok(false);
+    };
+    let (Some(run), Some(pool)) = (context.run_id, crate::approval_checkpoint::bound_pool()) else {
+        return Ok(false);
+    };
+    let seen = messages
+        .iter()
+        .chain(archived)
+        .map(|message| message.id.as_str())
+        .collect();
+    let pending = crate::steering::boundary(&pool, &run, &seen, close).await?;
+    let changed = !pending.is_empty();
+    messages.extend(pending);
+    Ok(changed)
 }
 
 // The helpers below build their futures boxed and outside `drive`, whose poll frame
 // every delegation level repeats on one stack.
 
-fn dispatch_recording_changes<'a>(
+fn dispatch<'a>(
     calls: Vec<ToolCall>,
     ctx: DispatchContext<'a>,
-) -> impl Future<Output = (DispatchOutcome, Vec<PathBuf>)> + 'a {
-    crate::code_checks::recording_changes(Box::pin(dispatch_tool_calls(calls, ctx)))
+) -> Pin<Box<impl Future<Output = DispatchOutcome> + 'a>> {
+    Box::pin(dispatch_tool_calls(calls, ctx))
 }
 
 fn compaction<'a>(
@@ -408,47 +396,6 @@ fn compaction<'a>(
     ))
 }
 
-/// Tells the tool-free wrap-up call which file changes this turn actually made,
-/// so a turn stopped mid-task cannot report an edit it never ran.
-fn wrap_up_notice(stalled: bool, timing: &[ToolTimingRecord]) -> Message {
-    let reason = if stalled {
-        "A repeated tool call was refused, so tool use stopped, possibly before the task was done."
-    } else {
-        "The turn reached its tool-call limit, so tool use stopped, possibly before the task was done."
-    };
-    let changes: Vec<_> = ["write", "edit"]
-        .into_iter()
-        .filter_map(|tool| {
-            let count = timing
-                .iter()
-                .filter(|record| record.tool_name == tool && !record.is_error)
-                .count();
-            (count > 0).then(|| {
-                let times = if count == 1 { "time" } else { "times" };
-                format!("`{tool}` succeeded {count} {times} this turn.")
-            })
-        })
-        .collect();
-    let changes = if changes.is_empty() {
-        "No `write` or `edit` call succeeded this turn.".to_owned()
-    } else {
-        changes.join(" ")
-    };
-    ephemeral_note(format!(
-        "[runtime context — ephemeral]\n## Tools stopped\n{reason} {changes} \
-         Report only what the tool results above show. Do not say you created, added, \
-         changed or saved anything that no successful tool result shows; say plainly \
-         what is still undone."
-    ))
-}
-
-/// Runtime context for one model request: never saved, never sent again.
-fn ephemeral_note(content: String) -> Message {
-    let mut message = Message::new(Uuid::new_v4().to_string(), Role::User, content);
-    message.is_ephemeral = Some(true);
-    message
-}
-
 // Compacted originals belong in persistence, never in subsequent model requests.
 fn completion_transcript(mut messages: Vec<Message>, archived: Vec<Message>) -> Vec<Message> {
     let prefix = messages
@@ -457,17 +404,6 @@ fn completion_transcript(mut messages: Vec<Message>, archived: Vec<Message>) -> 
         .count();
     messages.splice(prefix..prefix, archived);
     messages
-}
-
-fn note_wrap_up_reason(trace: Option<&Arc<crate::tracing::TraceContext>>, guard: &TurnGuard) {
-    if let Some(trace) = trace {
-        let reason = if guard.stalled() {
-            "loopStall"
-        } else {
-            "maxIterationsReached"
-        };
-        trace.set_attribute(reason, serde_json::Value::Bool(true));
-    }
 }
 
 fn build_chat_request(

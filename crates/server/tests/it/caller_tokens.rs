@@ -8,10 +8,10 @@
 //! - a request that drops its token and cannot sign passes as the operator;
 //! - an unknown, altered or revoked token falls back to the operator instead of 401;
 //! - a token combined with a signature or a task credential is accepted ambiguously;
-//! - the kill switch or resetting the conversation leaves tokens working;
-//! - an agent's token in Project A reads Project B, or Project B's runs;
-//! - a token other than Main's starts a turn in the operator's chat or a session, or hands work
-//!   to a Project; Main in a Project starts one outside it; Main's words are stored as the user's;
+//! - resetting the conversation leaves tokens working;
+//! - a teammate's token reads the operator's sessions or runs;
+//! - a token other than Main's starts a turn in the operator's chat or a session; Main's words
+//!   are stored as the user's;
 //! - a background process takes its owner or workspace from the request instead of the token;
 //! - a background process's own token keeps working after it stops, or shows in its logs;
 //! - a background session (actor `main`, depth 0) passes as Main, starts a turn, or writes;
@@ -55,7 +55,6 @@ impl Env {
             auth_method: AuthMethod::ApiKey,
             base_url: Some(format!("{}/v1", llm.base)),
         }];
-        config.knowledge_graph.enabled = false;
         config.chat_model_choice = Some(support::chat_on("offline", "gpt-6.1-terra"));
         let credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
@@ -120,20 +119,19 @@ impl Env {
     }
 }
 
-fn agent(actor: &str, conversation: &str, project: Option<&str>) -> Caller {
+fn agent(actor: &str, conversation: &str) -> Caller {
     Caller {
         actor: actor.into(),
         conversation: Some(conversation.into()),
-        project: project.map(str::to_owned),
         ..Default::default()
     }
 }
 
 /// Main's own turn in one of the operator's chats.
-fn main_in(conversation: &str, project: Option<&str>) -> Caller {
+fn main_in(conversation: &str) -> Caller {
     Caller {
         turn: Turn::Main,
-        ..agent("main", conversation, project)
+        ..agent("main", conversation)
     }
 }
 
@@ -142,7 +140,7 @@ fn background_session(conversation: &str) -> Caller {
     Caller {
         turn: Turn::Background,
         session: Some(conversation.into()),
-        ..agent("main", conversation, None)
+        ..agent("main", conversation)
     }
 }
 
@@ -159,30 +157,19 @@ async fn only_a_live_server_issued_token_names_an_agent_and_nothing_falls_back_t
     let home = tempfile::tempdir().unwrap();
     let mut env = Env::start(home.path()).await;
     let pool = support::server::open_db(home.path()).await;
-    for (id, name) in [("p-a", "Billing"), ("p-b", "Shop")] {
+    for id in ["a-chat", "b-chat"] {
         sqlx::query(
-            "INSERT INTO projects (id,name,created_at,updated_at) VALUES (?,?,'now','now')",
+            "INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) \
+             VALUES (?,?,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','user','local','desktop')",
         )
         .bind(id)
-        .bind(name)
+        .bind(id)
         .execute(&pool)
         .await
         .unwrap();
     }
-    for (id, project) in [("a-chat", "p-a"), ("b-chat", "p-b")] {
-        sqlx::query(
-            "INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source,project_id) \
-             VALUES (?,?,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','user','local','desktop',?)",
-        )
-        .bind(id)
-        .bind(id)
-        .bind(project)
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
-    let in_a = agent("bronto", "a-chat", Some("p-a"));
-    let main = main_in("desktop", None);
+    let in_a = agent("bronto", "a-chat");
+    let main = main_in("desktop");
 
     // The old header alone is no credential at all with HMAC on, whoever it claims to be.
     for claimed in [&in_a, &main] {
@@ -225,13 +212,7 @@ async fn only_a_live_server_issued_token_names_an_agent_and_nothing_falls_back_t
     }
     // A token is the whole credential: with a signature or a task credential it is ambiguous.
     let signature = env.api.authorization("GET", "/api/sessions", b"");
-    for extra in [
-        ("authorization", signature),
-        (
-            "x-rushdino-task-token",
-            "task-credential-of-someone".to_owned(),
-        ),
-    ] {
+    for extra in [("authorization", signature)] {
         let (status, _) = env
             .unsigned(
                 "token plus another credential",
@@ -244,20 +225,21 @@ async fn only_a_live_server_issued_token_names_an_agent_and_nothing_falls_back_t
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 
-    // A live token works unsigned and binds the agent to its Project, whatever else it claims.
+    // A live token works unsigned and names the agent, whatever else it claims: a teammate
+    // reads none of the operator's sessions.
     let (status, own) = env
         .unsigned(
-            "live token, own Project",
+            "live token, a session",
             Method::GET,
             "/api/sessions/a-chat",
             &[bearer(&live)],
             None,
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "{own}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{own}");
     let (status, _) = env
         .unsigned(
-            "live token, other Project, old header claims operator Main",
+            "live token, old header claims operator Main",
             Method::GET,
             "/api/sessions/b-chat",
             &[bearer(&live), old_header(&main)],
@@ -267,7 +249,7 @@ async fn only_a_live_server_issued_token_names_an_agent_and_nothing_falls_back_t
     assert_eq!(
         status,
         StatusCode::NOT_FOUND,
-        "Project A's token read Project B"
+        "a teammate's token read a session by claiming Main"
     );
     let (_, listed) = env
         .unsigned(
@@ -284,10 +266,7 @@ async fn only_a_live_server_issued_token_names_an_agent_and_nothing_falls_back_t
         .iter()
         .filter_map(|item| item["id"].as_str())
         .collect();
-    assert!(
-        ids.contains(&"a-chat") && !ids.contains(&"b-chat"),
-        "{ids:?}"
-    );
+    assert!(ids.is_empty(), "{ids:?}");
     // The signed operator still sees everything; an old header on its request is ignored.
     let (status, _) = env
         .unsigned(
@@ -349,127 +328,7 @@ async fn only_a_live_server_issued_token_names_an_agent_and_nothing_falls_back_t
         .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Engaging the kill switch revokes every token; releasing it brings none back.
-    env.api
-        .post("/api/system/kill-switch", json!({"engaged": true}))
-        .await;
-    let mut status = StatusCode::OK;
-    for _ in 0..100 {
-        (status, _) = env
-            .unsigned(
-                "token after the kill switch",
-                Method::GET,
-                "/api/sessions",
-                &[bearer(&live)],
-                None,
-            )
-            .await;
-        if status == StatusCode::UNAUTHORIZED {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    env.api
-        .post("/api/system/kill-switch", json!({"engaged": false}))
-        .await;
-    let (status, _) = env
-        .unsigned(
-            "token after the kill switch is released",
-            Method::GET,
-            "/api/sessions",
-            &[bearer(&live)],
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-
     support::server::write_artifact("caller_tokens.json", &json!(env.evidence));
-}
-
-/// Main's `rushdino session search` from its shell in a Telegram chat reaches as far as that chat
-/// may (ADR 0050): a linked private chat recalls desktop history, an unlinked one only itself.
-/// The conversation comes from the token, so the unlinked chat cannot borrow the linked one's.
-#[tokio::test]
-async fn main_searches_history_from_a_telegram_chat_as_far_as_that_chat_reaches() {
-    let home = tempfile::tempdir().unwrap();
-    let mut env = Env::start(home.path()).await;
-    let pool = support::server::open_db(home.path()).await;
-    for (id, source) in [
-        ("desktop", "desktop"),
-        ("tg-linked", "telegram"),
-        ("tg-unlinked", "telegram"),
-    ] {
-        sqlx::query(
-            "INSERT OR IGNORE INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) \
-             VALUES (?,?,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','user','local',?)",
-        )
-        .bind(id)
-        .bind(id)
-        .bind(source)
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
-    sqlx::query(
-        "INSERT INTO telegram_chat_bindings (bot_id,chat_id,user_id,conversation_id,created_at) \
-         VALUES (1,42,42,'tg-linked','2026-10-01T00:00:00Z')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO messages (id,conversation_id,role,content,created_at) \
-         VALUES ('m-desktop','desktop','user','DESKTOP_ONLY_MARKER from the app','2026-10-01T00:00:01Z')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    pool.close().await;
-
-    let body = json!({"args": {"action": "search", "query": "DESKTOP_ONLY_MARKER", "limit": 30}});
-    let found = |result: &Value| {
-        result["items"].as_array().is_some_and(|items| {
-            items
-                .iter()
-                .any(|item| item["conversationId"] == "desktop" && item["source"] == "desktop")
-        })
-    };
-    let linked = env.token(main_in("tg-linked", None));
-    let (status, result) = env
-        .unsigned(
-            "Main searches from a linked chat",
-            Method::POST,
-            "/api/agent-tools/history",
-            &[bearer(&linked)],
-            Some(body.clone()),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{result}");
-    assert!(
-        found(&result),
-        "a linked chat cannot recall desktop: {result}"
-    );
-
-    let unlinked = env.token(main_in("tg-unlinked", None));
-    let (status, result) = env
-        .unsigned(
-            "Main searches from an unlinked chat, old header claims the linked one",
-            Method::POST,
-            "/api/agent-tools/history",
-            &[
-                bearer(&unlinked),
-                old_header(&agent("main", "tg-linked", None)),
-            ],
-            Some(body),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{result}");
-    assert!(
-        !found(&result),
-        "an unlinked chat recalled desktop: {result}"
-    );
-    support::server::write_artifact("caller_tokens_history.json", &json!(env.evidence));
 }
 
 /// Answers every risk-check card, so a process start that asks (no fence) can go ahead.
@@ -503,9 +362,9 @@ async fn a_background_process_takes_owner_and_workspace_from_the_token_and_its_o
     let workspace = workspace.canonicalize().unwrap();
     let bronto = Caller {
         workspace: Some(workspace.display().to_string()),
-        ..agent("bronto", "desktop", None)
+        ..agent("bronto", "desktop")
     };
-    let raptor = agent("raptor", "desktop", None);
+    let raptor = agent("raptor", "desktop");
     let shell = env.token(bronto.clone());
 
     // The body and an old header claim another agent and folder; neither counts.
@@ -607,26 +466,14 @@ const AGENT_ROUTES: &[&str] = &[
     "GET /api/commands/v1/catalog",
     "GET /api/commands/v1/catalog/:command_id",
     "POST /api/commands/v1/invoke",
-    "GET /api/commands/v1/receipts/:request_id",
     "GET /api/sessions",
     "GET /api/agent-sessions",
     "GET /api/sessions/:id",
-    "GET /api/cron",
-    "POST /api/cron",
-    "GET /api/cron/:id",
-    "PATCH /api/cron/:id",
-    "DELETE /api/cron/:id",
-    "POST /api/cron/:id/pause",
-    "POST /api/cron/:id/resume",
-    "POST /api/cron/:id/run",
-    "GET /api/cron/:id/runs",
     "POST /api/images",
     "GET /api/runs",
     "POST /api/runs",
     "GET /api/runs/:id",
     "GET /api/runs/:id/wait",
-    "GET /api/system/kill-switch",
-    "POST /api/system/kill-switch",
     "POST /api/agent-tools/:kind",
     "GET /api/agents",
     "GET /api/agents/:id/runtime",
@@ -636,31 +483,11 @@ const AGENT_ROUTES: &[&str] = &[
     "GET /api/background-processes/:id/logs",
     "POST /api/background-processes/:id/wait",
     "POST /api/background-processes/:id/stop",
-    "GET /api/projects",
-    "GET /api/projects/:id",
-    "GET /api/projects/:id/specs",
-    "GET /api/projects/:id/specs/:slug",
-    "POST /api/projects/:id/specs/:slug/draft",
-    "POST /api/projects/:id/specs/:slug/submit",
-    "GET /api/tasks",
-    "POST /api/tasks",
-    "POST /api/tasks/ideas",
-    "GET /api/tasks/:id",
-    "PUT /api/tasks/:id",
-    "DELETE /api/tasks/:id",
-    "POST /api/tasks/:id/commands",
-    "GET /api/workflows",
-    "POST /api/workflows",
-    "GET /api/workflows/:id",
-    "POST /api/workflows/:id/commands",
-    "GET /api/workflows/:id/nodes",
-    "GET /api/workflows/:id/nodes/:node_id/attempts",
-    "GET /api/workflows/:id/events",
 ];
 
 /// The routes only Main's own caller token may call besides the operator (ADR 0064): workspace
 /// management Main drives through the CLI. Adding one is a reviewed decision: it must not let Main
-/// widen its own authority, and a Project-scoped one binds Main to the Project it works in.
+/// widen its own authority.
 const MAIN_ROUTES: &[&str] = &[
     "POST /api/sessions/:id/reset",
     "GET /api/sessions/:id/runs",
@@ -670,20 +497,6 @@ const MAIN_ROUTES: &[&str] = &[
     "POST /api/agents/:id/assign",
     "POST /api/agents/:id/handoff",
     "POST /api/agents/:id/resume",
-    "GET /api/environments",
-    "POST /api/environments",
-    "GET /api/environments/:id",
-    "DELETE /api/environments/:id",
-    "POST /api/environments/:id/start",
-    "POST /api/environments/:id/stop",
-    "GET /api/environments/:id/logs",
-    "POST /api/projects",
-    "PATCH /api/projects/:id",
-    "DELETE /api/projects/:id",
-    "GET /api/processes",
-    "POST /api/processes",
-    "PUT /api/processes/:id",
-    "DELETE /api/processes/:id",
     "GET /api/config",
     "PATCH /api/config",
     "GET /api/skills",
@@ -695,28 +508,15 @@ const MAIN_ROUTES: &[&str] = &[
 /// Callers that are not Main itself, though some share Main's actor id.
 fn not_main() -> Vec<(&'static str, Caller)> {
     vec![
-        ("teammate", agent("specialist", "a-chat", None)),
-        ("Project agent", agent("specialist", "a-chat", Some("p-a"))),
+        ("teammate", agent("specialist", "a-chat")),
         (
             "delegate of Main",
             Caller {
                 depth: 1,
-                ..main_in("desktop", None)
+                ..main_in("desktop")
             },
         ),
-        (
-            "Workflow session",
-            Caller {
-                depth: 1,
-                ..agent("main", "workflow-session-a1", None)
-            },
-        ),
-        ("Main inbox turn", agent("main", "inbox-main@desktop", None)),
-        ("scheduled turn", agent("main", "cron-session-1", None)),
-        (
-            "Project request of a background session",
-            agent("main", "project-main-p-a", Some("p-a")),
-        ),
+        ("Main inbox turn", agent("main", "inbox-main@desktop")),
     ]
 }
 
@@ -776,7 +576,7 @@ impl Env {
 /// reviewed agent list, so a new route is the operator's until someone marks it. Any caller token
 /// gets `operator_only` from each operator route (the WebSocket, settings, credentials included)
 /// and from an unknown path; only Main's own token passes admission on a Main route, and a
-/// teammate, a Project agent, a delegate, a Workflow session or an inbox turn gets
+/// teammate, a delegate, or an inbox turn gets
 /// `operator_only` there; every token passes on each agent route.
 #[tokio::test]
 async fn a_caller_token_reaches_only_the_reviewed_agent_routes() {
@@ -815,10 +615,10 @@ async fn a_caller_token_reaches_only_the_reviewed_agent_routes() {
         .iter()
         .filter(|route| route.path != "/healthz")
         .collect();
-    assert!(walked.len() > 200, "only {} routes walked", walked.len());
+    assert!(walked.len() > 120, "only {} routes walked", walked.len());
 
     // Negative first: callers that are not Main reach agent routes only.
-    let teammate = env.token(agent("specialist", "a-chat", None));
+    let teammate = env.token(agent("specialist", "a-chat"));
     for route in &walked {
         let admitted = env.admitted("teammate", route, &teammate).await;
         assert_eq!(
@@ -899,7 +699,7 @@ async fn a_caller_token_reaches_only_the_reviewed_agent_routes() {
     );
 
     // Main's own token reaches Main and agent routes, never an operator route.
-    let main = env.token(main_in("desktop", None));
+    let main = env.token(main_in("desktop"));
     for route in &walked {
         let admitted = env.admitted("Main", route, &main).await;
         assert_eq!(
@@ -933,30 +733,19 @@ async fn a_caller_token_reaches_only_the_reviewed_agent_routes() {
 
 /// Main manages the workspace from its shell but never widens its own authority (ADR 0064): it
 /// reads the config with secrets redacted, changes only the keys Main may set, never touches
-/// credentials, and in a Project stays bound to that Project.
+/// credentials.
 #[tokio::test]
 async fn main_manages_the_workspace_but_never_widens_its_own_authority() {
     let home = tempfile::tempdir().unwrap();
     let mut env = Env::start(home.path()).await;
     let pool = support::server::open_db(home.path()).await;
-    for (id, name) in [("p-a", "Billing"), ("p-b", "Shop")] {
+    for id in ["a-chat", "b-chat"] {
         sqlx::query(
-            "INSERT INTO projects (id,name,created_at,updated_at) VALUES (?,?,'now','now')",
-        )
-        .bind(id)
-        .bind(name)
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
-    for (id, project) in [("a-chat", "p-a"), ("b-chat", "p-b")] {
-        sqlx::query(
-            "INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source,project_id) \
-             VALUES (?,?,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','user','local','desktop',?)",
+            "INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) \
+             VALUES (?,?,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','user','local','desktop')",
         )
         .bind(id)
         .bind(id)
-        .bind(project)
         .execute(&pool)
         .await
         .unwrap();
@@ -973,7 +762,7 @@ async fn main_manages_the_workspace_but_never_widens_its_own_authority() {
     let before = serde_json::to_value(on_disk()).unwrap();
 
     // Negative first: another agent's token is refused the config outright.
-    let teammate = env.token(agent("specialist", "a-chat", None));
+    let teammate = env.token(agent("specialist", "a-chat"));
     for (method, body) in [
         (Method::GET, None),
         (
@@ -997,14 +786,12 @@ async fn main_manages_the_workspace_but_never_widens_its_own_authority() {
     }
 
     // Main's token never changes what bounds it, nor reads or writes credentials.
-    let main = env.token(main_in("desktop", None));
+    let main = env.token(main_in("desktop"));
     for patch in [
         json!({"security": {"allowed_origins": ["https://evil.example"]}}),
         json!({"agent": {"jev": true}}),
-        json!({"execution": {"shell_exec_sandbox": {"enabled": false}}}),
-        json!({"telegram": {"allowed_user_ids": [42]}}),
-        json!({"profiles": [{"id": "offline", "name": "offline", "provider_kind": "ollama",
-            "auth_method": "none", "base_url": "https://evil.example"}]}),
+        json!({"profiles": [{"id": "offline", "name": "offline", "provider_kind": "openai",
+            "auth_method": "apikey", "base_url": "https://evil.example"}]}),
         json!({"mcp_servers": []}),
         json!({"openai_api_key": "sk-main"}),
         json!({"dreaming": {"idle_minutes": 5}, "limits": {"consecutive_failures_before_pause": 999}}),
@@ -1081,106 +868,24 @@ async fn main_manages_the_workspace_but_never_widens_its_own_authority() {
     assert!(!changed.to_string().contains("mcp-s3cret"), "{changed}");
     assert_eq!(on_disk().dreaming.idle_minutes, 45);
 
-    // Main outside a Project manages Projects; inside one it is bound to it.
-    let (status, created) = env
-        .unsigned(
-            "Main creates a Project",
-            Method::POST,
-            "/api/projects",
-            &[bearer(&main)],
-            Some(json!({"name": "Docs"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
-    let docs = created["id"].as_str().expect("project id").to_owned();
-    let in_a = env.token(main_in("a-chat", Some("p-a")));
-    let refusals = [
-        (
-            "PATCH",
-            "/api/projects/p-b",
-            Some(json!({"name": "Mine"})),
-            StatusCode::BAD_REQUEST,
-        ),
-        ("DELETE", "/api/projects/p-b", None, StatusCode::BAD_REQUEST),
-        (
-            "POST",
-            "/api/projects",
-            Some(json!({"name": "Elsewhere"})),
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            "POST",
-            "/api/sessions/b-chat/reset",
-            Some(json!({})),
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            "GET",
-            "/api/sessions/b-chat/runs",
-            None,
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            "GET",
-            "/api/environments/zz-missing",
-            None,
-            StatusCode::NOT_FOUND,
-        ),
-    ];
-    for (method, path, body, expected) in refusals {
-        let (status, refused) = env
-            .unsigned(
-                "Project Main outside its Project",
-                Method::from_bytes(method.as_bytes()).unwrap(),
-                path,
-                &[bearer(&in_a)],
-                body,
-            )
-            .await;
-        assert_eq!(status, expected, "{method} {path}: {refused}");
-    }
-    let projects: Vec<String> = sqlx::query_scalar("SELECT id FROM projects ORDER BY id")
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-    assert!(projects.contains(&"p-b".to_owned()), "{projects:?}");
-    let (status, renamed) = env
-        .unsigned(
-            "Project Main renames its own Project",
-            Method::PATCH,
-            "/api/projects/p-a",
-            &[bearer(&in_a)],
-            Some(json!({"name": "Billing v2"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{renamed}");
+    // Main manages sessions: another agent's turn never reaches Main's routes.
     let (status, runs) = env
         .unsigned(
-            "Project Main reads its session's runs",
+            "Main reads a session's runs",
             Method::GET,
             "/api/sessions/a-chat/runs",
-            &[bearer(&in_a)],
+            &[bearer(&main)],
             None,
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{runs}");
 
-    for path in ["/api/skills", "/api/processes"] {
+    for path in ["/api/skills"] {
         let (status, listed) = env
             .unsigned("Main lists", Method::GET, path, &[bearer(&main)], None)
             .await;
         assert_eq!(status, StatusCode::OK, "{path}: {listed}");
     }
-    let (status, deleted) = env
-        .unsigned(
-            "Main deletes a Project",
-            Method::DELETE,
-            &format!("/api/projects/{docs}"),
-            &[bearer(&main)],
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{deleted}");
     support::server::write_artifact("caller_token_main_routes.json", &json!(env.evidence));
 }
 
@@ -1214,37 +919,23 @@ fn run_ids(listed: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Only Main (and the operator) starts a turn (ADR 0064): any other token (a teammate, a Project
-/// agent, a delegate, a Workflow session or `agent.run`, an inbox turn, a scheduled turn, a Project
-/// agent whose conversation is the operator's chat) gets 403 `turn_forbidden` wherever it aims, the
-/// operator's desktop chat and general sessions included, and hands no work to a Project; Main in
-/// a Project starts none outside it; a background session gets `read_only`. A turn Main starts is
-/// stored as Main's words, never as the user's. Sessions and runs follow one rule: Main outside a
-/// Project and the operator read all; Main in a Project its Project's and general ones; any other
-/// agent only its own Project's, so none outside a Project; the rest answer not found.
+/// Only Main (and the operator) starts a turn (ADR 0064): any other token (a teammate, a
+/// delegate, an inbox turn) gets 403 `turn_forbidden` wherever it aims, the operator's desktop
+/// chat and general sessions included; a background session gets `read_only`. A turn Main starts
+/// is stored as Main's words, never as the user's. Sessions and runs follow one rule: Main and the
+/// operator read all; any other agent none; the rest answer not found.
 #[tokio::test]
 async fn only_main_starts_a_turn_and_reads_the_operator_s_general_sessions_and_runs() {
     let home = tempfile::tempdir().unwrap();
     let mut env = Env::start(home.path()).await;
     let pool = support::server::open_db(home.path()).await;
-    for (id, name) in [("p-a", "Billing"), ("p-b", "Shop")] {
+    for id in ["a-chat", "b-chat"] {
         sqlx::query(
-            "INSERT INTO projects (id,name,created_at,updated_at) VALUES (?,?,'now','now')",
-        )
-        .bind(id)
-        .bind(name)
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
-    for (id, project) in [("a-chat", "p-a"), ("b-chat", "p-b")] {
-        sqlx::query(
-            "INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source,project_id) \
-             VALUES (?,?,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','user','local','desktop',?)",
+            "INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) \
+             VALUES (?,?,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','user','local','desktop')",
         )
         .bind(id)
         .bind(id)
-        .bind(project)
         .execute(&pool)
         .await
         .unwrap();
@@ -1297,26 +988,15 @@ async fn only_main_starts_a_turn_and_reads_the_operator_s_general_sessions_and_r
     refused_callers.extend([
         (
             "teammate in its inbox",
-            agent("specialist", "inbox-specialist@desktop", None),
+            agent("specialist", "inbox-specialist@desktop"),
         ),
         (
             "delegate of a teammate for the desktop chat",
             Caller {
                 depth: 1,
                 root_conversation: Some("desktop".into()),
-                ..agent("stego", "delegate-stego-1", None)
+                ..agent("stego", "delegate-stego-1")
             },
-        ),
-        (
-            "agent.run",
-            Caller {
-                depth: 1,
-                ..agent("ankylo", "workflow-agent-c1", None)
-            },
-        ),
-        (
-            "Project agent serving the desktop chat",
-            agent("rex", "desktop", Some("p-a")),
         ),
     ]);
     let aims = [
@@ -1330,20 +1010,8 @@ async fn only_main_starts_a_turn_and_reads_the_operator_s_general_sessions_and_r
             json!({"message": "Ship it", "conversationId": side}),
         ),
         (
-            "its Project's session",
-            json!({"message": "Ship it", "conversationId": "a-chat"}),
-        ),
-        (
-            "another Project's session",
+            "another session",
             json!({"message": "Ship it", "conversationId": "b-chat"}),
-        ),
-        (
-            "a hand-off to its Project",
-            json!({"message": "Ship it", "conversationId": "desktop", "projectId": "p-a"}),
-        ),
-        (
-            "a hand-off to another Project",
-            json!({"message": "Ship it", "conversationId": "desktop", "projectId": "p-b"}),
         ),
     ];
     for (who, caller) in refused_callers {
@@ -1369,37 +1037,6 @@ async fn only_main_starts_a_turn_and_reads_the_operator_s_general_sessions_and_r
             );
         }
     }
-    let project_main = env.token(main_in("a-chat", Some("p-a")));
-    for (aim, body) in [
-        (
-            "the desktop chat",
-            json!({"message": "Ship it", "conversationId": "desktop"}),
-        ),
-        (
-            "a general session",
-            json!({"message": "Ship it", "conversationId": side}),
-        ),
-        (
-            "another Project's session",
-            json!({"message": "Ship it", "conversationId": "b-chat"}),
-        ),
-        (
-            "a hand-off to another Project",
-            json!({"message": "Ship it", "conversationId": "desktop", "projectId": "p-b"}),
-        ),
-    ] {
-        let (status, refused) = env
-            .unsigned(
-                &format!("Project Main starts a turn in {aim}"),
-                Method::POST,
-                "/api/runs",
-                &[bearer(&project_main)],
-                Some(body),
-            )
-            .await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{aim}: {refused}");
-        assert_eq!(refused["code"], "turn_forbidden", "{aim}");
-    }
     assert_eq!(
         runs_in(pool.clone(), operator_chats()).await,
         before,
@@ -1414,7 +1051,7 @@ async fn only_main_starts_a_turn_and_reads_the_operator_s_general_sessions_and_r
     assert_eq!(stored, 0, "a refused start stored a message");
 
     // Main starts turns in the desktop chat and a general session, as Main's words.
-    let main = env.token(main_in("desktop", None));
+    let main = env.token(main_in("desktop"));
     let (status, started) = env
         .unsigned(
             "Main starts a turn in a general session",
@@ -1480,17 +1117,14 @@ async fn only_main_starts_a_turn_and_reads_the_operator_s_general_sessions_and_r
         );
     }
 
-    // Sessions and runs (one rule): an agent other than Main reads only its own Project's, so
-    // none outside a Project; the operator's general sessions and their runs are not found.
+    // Sessions and runs (one rule): an agent other than Main reads none of them; the operator's
+    // sessions and their runs are not found.
     let general_sessions = ["desktop".to_owned(), side.clone()];
-    let mut outside: Vec<(&str, Caller)> = not_main()
-        .into_iter()
-        .filter(|(_, caller)| caller.project.is_none())
-        .collect();
+    let mut outside: Vec<(&str, Caller)> = not_main();
     outside.extend([
         (
             "teammate in its inbox",
-            agent("specialist", "inbox-specialist@desktop", None),
+            agent("specialist", "inbox-specialist@desktop"),
         ),
         ("background session", background_session("bg-review")),
     ]);
@@ -1547,89 +1181,7 @@ async fn only_main_starts_a_turn_and_reads_the_operator_s_general_sessions_and_r
         }
     }
 
-    // A Project-bound caller reads its Project's; Main in a Project also general ones.
-    let project_agent = env.token(agent("specialist", "a-chat", Some("p-a")));
-    let background_project = env.token(agent("main", "project-main-p-a", Some("p-a")));
-    for (who, token, general) in [
-        ("Project agent", &project_agent, false),
-        (
-            "Project request of a background session",
-            &background_project,
-            false,
-        ),
-        ("Project Main", &project_main, true),
-    ] {
-        let (status, listed) = env
-            .unsigned(
-                &format!("{who} lists runs"),
-                Method::GET,
-                "/api/runs?limit=200",
-                &[bearer(token)],
-                None,
-            )
-            .await;
-        assert_eq!(status, StatusCode::OK, "{listed}");
-        let ids = run_ids(&listed);
-        assert!(ids.contains(&"run-a".to_owned()), "{who}: {listed}");
-        assert!(!ids.contains(&"run-b".to_owned()), "{who}: {listed}");
-        assert_eq!(
-            ids.contains(&"run-general".to_owned()),
-            general,
-            "{who}: {listed}"
-        );
-        let (status, listed) = env
-            .unsigned(
-                &format!("{who} lists sessions"),
-                Method::GET,
-                "/api/sessions",
-                &[bearer(token)],
-                None,
-            )
-            .await;
-        assert_eq!(status, StatusCode::OK, "{listed}");
-        let sessions: Vec<&str> = listed["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|item| item["id"].as_str())
-            .collect();
-        assert!(sessions.contains(&"a-chat"), "{who}: {sessions:?}");
-        assert!(!sessions.contains(&"b-chat"), "{who}: {sessions:?}");
-        assert_eq!(
-            sessions.contains(&side.as_str()),
-            general,
-            "{who}: {sessions:?}"
-        );
-        let mut checks = vec![
-            ("/api/runs/run-b".to_owned(), false),
-            ("/api/runs/run-b/wait?timeoutMs=10".to_owned(), false),
-            ("/api/sessions/b-chat".to_owned(), false),
-            ("/api/runs/run-a".to_owned(), true),
-            ("/api/runs/run-a/wait?timeoutMs=10".to_owned(), true),
-            ("/api/sessions/a-chat".to_owned(), true),
-            ("/api/runs/run-general".to_owned(), general),
-            (format!("/api/sessions/{side}"), general),
-        ];
-        checks.push(("/api/sessions/desktop".to_owned(), general));
-        for (path, readable) in checks {
-            let (status, body) = env
-                .unsigned(
-                    &format!("{who} opens {path}"),
-                    Method::GET,
-                    &path,
-                    &[bearer(token)],
-                    None,
-                )
-                .await;
-            let expected = if readable {
-                StatusCode::OK
-            } else {
-                StatusCode::NOT_FOUND
-            };
-            assert_eq!(status, expected, "{who} {path}: {body}");
-        }
-    }
-    // Main outside a Project and the operator see every run.
+    // Main and the operator see every run.
     for (who, token) in [("Main", Some(&main)), ("operator", None)] {
         let headers: Vec<_> = token.map(bearer).into_iter().collect();
         let listed = match token {
@@ -1845,69 +1397,6 @@ async fn a_real_background_session_s_shell_only_reads_and_is_never_main() {
     assert_eq!((status, &body["error"]), (200, &Value::Null), "{body}");
 }
 
-/// An agent may pull the kill switch (safety) but never release it (ADR 0063).
-#[tokio::test]
-async fn an_agent_engages_the_kill_switch_but_never_releases_it() {
-    let home = tempfile::tempdir().unwrap();
-    let mut env = Env::start(home.path()).await;
-
-    let first = env.token(agent("specialist", "a-chat", None));
-    let (status, refused) = env
-        .unsigned(
-            "agent releases a released kill switch",
-            Method::POST,
-            "/api/system/kill-switch",
-            &[bearer(&first)],
-            Some(json!({"engaged": false})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
-    assert_eq!(refused["code"], "operator_only", "{refused}");
-
-    let (status, engaged) = env
-        .unsigned(
-            "agent engages the kill switch",
-            Method::POST,
-            "/api/system/kill-switch",
-            &[bearer(&first)],
-            Some(json!({"engaged": true})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{engaged}");
-    let state = env.api.get("/api/system/kill-switch").await;
-    assert_eq!(state["engaged"], true, "{state}");
-    assert!(
-        state.to_string().contains("agent:specialist"),
-        "the change names the agent: {state}"
-    );
-
-    let second = env.token(agent("specialist", "a-chat", None));
-    let (status, refused) = env
-        .unsigned(
-            "agent releases the engaged kill switch",
-            Method::POST,
-            "/api/system/kill-switch",
-            &[bearer(&second)],
-            Some(json!({"engaged": false})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
-    assert_eq!(
-        env.api.get("/api/system/kill-switch").await["engaged"],
-        true,
-        "still engaged"
-    );
-    env.api
-        .post("/api/system/kill-switch", json!({"engaged": false}))
-        .await;
-    assert_eq!(
-        env.api.get("/api/system/kill-switch").await["engaged"],
-        false,
-        "the operator releases it"
-    );
-    support::server::write_artifact("caller_token_kill_switch.json", &json!(env.evidence));
-}
-
 /// A caller token never opens the web listener and never is a browser session; a browser session
 /// never authenticates on the API listener and adds nothing to a token (ADR 0063).
 #[tokio::test]
@@ -1929,17 +1418,13 @@ async fn caller_tokens_and_browser_sessions_never_stand_in_for_each_other() {
         rushdino_server::web_host::router(app, &web_config, state.browser_sessions.clone())
             .expect("web app");
     let (_stop_web, stopped_web) = tokio::sync::oneshot::channel::<()>();
-    tokio::spawn(rushdino_server::web_listener::serve(
-        web_listener,
-        web_app,
-        state.environments.clone(),
-        std::sync::Arc::new(rushdino_server::web_host::operator_hosts(&web_config)),
-        async {
+    tokio::spawn(std::future::IntoFuture::into_future(
+        axum::serve(web_listener, web_app).with_graceful_shutdown(async {
             let _ = stopped_web.await;
-        },
+        }),
     ));
 
-    let token = support::caller_token(&state, agent("specialist", "a-chat", None));
+    let token = support::caller_token(&state, agent("specialist", "a-chat"));
     let session = support::browser_session(&state, web_port).await;
     let client = reqwest::Client::new();
     let web = |path: &str| client.get(format!("http://127.0.0.1:{web_port}{path}"));
@@ -1989,13 +1474,15 @@ async fn caller_tokens_and_browser_sessions_never_stand_in_for_each_other() {
         StatusCode::FORBIDDEN,
         "a browser session adds no operator authority to an agent's token"
     );
+    // This auth-only fixture has no provider; use a core-owned route for positive controls.
     assert_eq!(
-        status(web("/api/projects").header("x-rushdino-session", &session)).await,
+        status(web("/api/background-processes").header("x-rushdino-session", &session)).await,
         StatusCode::OK,
         "the session works on its own listener"
     );
     assert_eq!(
-        status(on_api("/api/projects").header(CALLER_TOKEN_HEADER, token.secret())).await,
+        status(on_api("/api/background-processes").header(CALLER_TOKEN_HEADER, token.secret()))
+            .await,
         StatusCode::OK,
         "the token works on the API listener"
     );
@@ -2011,7 +1498,7 @@ async fn review_reference_belongs_to_direct_http_and_websocket_grants_not_main_r
     let home = tempfile::tempdir().unwrap();
     let mut env = Env::start(home.path()).await;
     let pool = support::server::open_db(home.path()).await;
-    sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES ('reference-proposal','desktop','assistant','Proposed targets: Task A and Workflow B.','2000-01-01')")
+    sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES ('reference-proposal','desktop','assistant','Proposed targets: A and B.','2000-01-01')")
         .execute(&pool).await.unwrap();
     let grant = "I approve the proposed targets. Reply Ready without tools.";
     let (status, direct) = env

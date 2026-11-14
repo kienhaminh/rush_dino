@@ -24,7 +24,7 @@ async fn spawn_worker(
     command: String,
     workspace_only: bool,
 ) -> Child {
-    let mut fence = Fence::for_workspace(workspace, home, &[]);
+    let mut fence = Fence::for_workspace(workspace, home);
     if workspace_only {
         fence.writable = vec![workspace.to_path_buf()];
     }
@@ -268,10 +268,7 @@ async fn detached_workers_serialize_implicit_temp_writes_and_release_on_cancel()
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility() {
     use crate::support::tool_llm::ToolHarness;
-    use rushdino_agent::{
-        project_scope::{self, ProjectScope},
-        tools::bash,
-    };
+    use rushdino_agent::tools::bash;
 
     if seatbelt::shell_fence().is_none() {
         write_artifact(
@@ -285,12 +282,18 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
     let effect = target_files.path().join("target-effect");
     let compound_effect = target_files.path().join("compound-effect");
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let (project_b, _) = h.create_project("Wait target").await;
-    let (_, project_a_session) = h.create_project("Unrelated waiter").await;
+    let target_session = h
+        .api
+        .post(
+            "/api/conversations",
+            json!({"title":"Wait target", "source":"mobile"}),
+        )
+        .await;
+    assert_ne!(target_session["id"], "desktop", "target needs its own lane");
     let target_command = format!("printf temp-wait-target-shell > {}", quoted(&effect),);
     let paused = h.llm.pause_request_containing("temp-wait-target-shell");
     let target = h.api.post("/api/runs", json!({
-        "conversationId": "desktop", "projectId": project_b,
+        "conversationId": target_session["id"],
         "message": json!({"tool": "bash", "args": {"command": target_command, "timeoutSeconds": 10}}).to_string(),
     })).await;
     let target_id = target["id"].as_str().expect("target run id").to_owned();
@@ -304,15 +307,23 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
     let wait_command =
         format!("rushdino run wait --id {target_id} --until terminal --timeout-ms 60000");
 
-    let denied = h
-        .tool(
-            &project_a_session,
-            "bash",
-            json!({
-                "command": wait_command, "timeoutSeconds": 3,
-            }),
-        )
-        .await;
+    let bash_tool = h
+        .state
+        .engine()
+        .unwrap()
+        .tool_registry()
+        .get("bash")
+        .unwrap();
+    let denied = bash::with_tool_execution_context(
+        Caller {
+            actor: "specialist".into(),
+            ..Default::default()
+        }
+        .context(),
+        bash_tool.execute(json!({"command":wait_command,"timeoutSeconds":3})),
+    )
+    .await
+    .unwrap_or_else(|error| error.to_string());
     let invalid = h
         .tool(
             "desktop",
@@ -363,8 +374,8 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
         )
         .await;
     let temp_caller = Caller {
-        actor: "workspace-only-waiter".into(),
-        project: Some(project_b.clone()),
+        actor: "main".into(),
+        turn: rushdino_agent::caller::Turn::Main,
         workspace: Some(
             target_files
                 .path()
@@ -378,31 +389,18 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
     };
     let mut temp_context = temp_caller.context();
     temp_context.workspace_override = Some(target_files.path().canonicalize().unwrap());
-    let bash_tool = h
-        .state
-        .engine()
-        .unwrap()
-        .tool_registry()
-        .get("bash")
-        .unwrap();
-    let temp_workspace_compound = project_scope::within(
-        Some(ProjectScope::Project(project_b.clone())),
-        bash::workspace_only(bash::with_tool_execution_context(
-            temp_context.clone(),
-            bash_tool.execute(json!({"command": compound_command, "timeoutSeconds": 10})),
-        )),
-    )
+    let temp_workspace_compound = bash::workspace_only(bash::with_tool_execution_context(
+        temp_context.clone(),
+        bash_tool.execute(json!({"command": compound_command, "timeoutSeconds": 10})),
+    ))
     .await
     .unwrap_or_else(|error| error.to_string());
-    let nonblocking = project_scope::within(
-        Some(ProjectScope::Project(project_b.clone())),
-        bash::workspace_only(bash::with_tool_execution_context(temp_context,
-            bash_tool.execute(json!({
-                "command": format!("{endpoint_env} rushdino run wait --id {target_id} --until terminal --timeout-ms 0"),
-                "timeoutSeconds": 3,
-            })),
-        )),
-    ).await.unwrap_or_else(|error| error.to_string());
+    let nonblocking = bash::workspace_only(bash::with_tool_execution_context(temp_context,
+        bash_tool.execute(json!({
+            "command": format!("{endpoint_env} rushdino run wait --id {target_id} --until terminal --timeout-ms 0"),
+            "timeoutSeconds": 3,
+        })),
+    )).await.unwrap_or_else(|error| error.to_string());
     let nonblocking_snapshot = bash_snapshot(&nonblocking);
     let compound_wrote = compound_effect.exists();
     let before_wait = h.api.get(&format!("/api/runs/{target_id}")).await;
@@ -445,7 +443,7 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
         &json!({
             "target": target, "targetBeforeRelease": before_wait,
             "waiterStarted": waiting, "waiterBeforeRelease": before_release,
-            "waiterShellAdmissions": shell_admissions, "unauthorizedProject": denied,
+            "waiterShellAdmissions": shell_admissions, "unauthorizedWait": denied,
             "invalidFlag": invalid, "compoundWait": compound,
             "tempWorkspaceCompoundWait": temp_workspace_compound,
             "directBashDeadline": deadline_result, "deadlineElapsedMs": deadline_elapsed_ms,
@@ -485,7 +483,7 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
             "targetAfterRelease": target_done, "waiterAfterRelease": waiter_done,
             "waitToolOutput": wait_output, "returnedSnapshot": waited_snapshot,
             "targetEffect": effect_text, "targetWroteBeforeRelease": target_wrote_before_release,
-            "unauthorizedProject": denied, "invalidFlag": invalid,
+            "unauthorizedWait": denied, "invalidFlag": invalid,
             "compoundWait": compound, "compoundWrote": compound_wrote,
             "tempWorkspaceCompoundWait": temp_workspace_compound,
             "directBashDeadline": deadline_result, "deadlineElapsedMs": deadline_elapsed_ms,
@@ -519,7 +517,7 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
     let snapshot = waited_snapshot.expect("bash wait returns a JSON run snapshot in stdout");
     assert_eq!(snapshot["id"], target_id, "{snapshot}");
     assert_eq!(snapshot["state"], "completed", "{snapshot}");
-    let denied_envelope = bash_envelope(&denied).expect("cross-Project wait returns an envelope");
+    let denied_envelope = bash_envelope(&denied).expect("cross-owner wait returns an envelope");
     assert_eq!(denied_envelope["error"]["code"], "not_found", "{denied}");
     assert!(
         invalid.contains("unexpected argument") && invalid.contains("--not-a-wait-flag"),
@@ -562,67 +560,4 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
         !compound_wrote,
         "compound wait bypassed trusted CLI dispatch"
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn managed_mutations_get_distinct_batch_identities_with_and_without_approval_recovery() {
-    use crate::support::tool_llm::ToolHarness;
-    use rushdino_common::config::PermissionPolicy;
-
-    let mut evidence = Vec::new();
-    for policy in [PermissionPolicy::Standard, PermissionPolicy::FullAccess] {
-        let home = tempfile::tempdir().unwrap();
-        let workspace = tempfile::tempdir().unwrap();
-        let h = ToolHarness::start(home.path(), |config| {
-            config.security.permission_policy = policy;
-        })
-        .await;
-        let project = h
-            .api
-            .post(
-                "/api/projects",
-                json!({
-                    "name":"Managed mutation fixture", "path":workspace.path(),
-                }),
-            )
-            .await;
-        let project = project["id"].as_str().unwrap();
-        let command = format!("rushdino task create --project-id {project} --title 'Independent draft' --request 'Inspect the harness' --criterion 'Findings are recorded'");
-        let results = h
-            .steps(
-                "desktop",
-                vec![
-                    vec![("bash", json!({"command":command, "timeoutSeconds":10}))],
-                    vec![("bash", json!({"command":command, "timeoutSeconds":10}))],
-                ],
-            )
-            .await;
-        assert_eq!(results.len(), 2, "{results:?}");
-        let envelopes: Vec<_> = results
-            .iter()
-            .map(|result| {
-                let output = result["content"].as_str().unwrap();
-                bash_envelope(output).unwrap_or_else(|| panic!("managed JSON result: {output}"))
-            })
-            .collect();
-        for result in &envelopes {
-            assert_eq!(result["status"], "succeeded", "{result}");
-            assert_eq!(result["replayed"], false, "{result}");
-            assert_eq!(result["data"]["version"], 0, "{result}");
-        }
-        assert_ne!(envelopes[0]["requestId"], envelopes[1]["requestId"]);
-        assert_ne!(envelopes[0]["data"]["id"], envelopes[1]["data"]["id"]);
-        let tasks = h.api.get("/api/tasks").await;
-        assert_eq!(tasks["items"].as_array().unwrap().len(), 2, "{tasks}");
-        let shell_admissions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM shell_inflight")
-            .fetch_one(h.state.pool().as_ref())
-            .await
-            .unwrap();
-        assert_eq!(
-            shell_admissions, 0,
-            "managed mutation launched a host shell"
-        );
-        evidence.push(json!({"policy":policy, "commands":envelopes, "tasks":tasks, "shellAdmissions":shell_admissions}));
-    }
-    write_artifact("managed_command_batches.json", &json!(evidence));
 }

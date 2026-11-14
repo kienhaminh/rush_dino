@@ -289,7 +289,7 @@ impl Harness {
                 let Message::Text(text) = frame else { continue };
                 let payload: Value = serde_json::from_str(&text).unwrap_or_default();
                 match payload["type"].as_str() {
-                    Some("assistant_message") if payload.get("workflow_id").is_none() => {
+                    Some("assistant_message") => {
                         return Ok(());
                     }
                     Some("error") => return Err(payload.to_string()),
@@ -866,12 +866,12 @@ async fn prompt_epochs_hold_changes_until_compaction_or_reset() {
 }
 
 #[tokio::test]
-async fn idle_telegram_compaction_preserves_history_and_consumes_only_fresh_metrics() {
+async fn idle_compaction_preserves_history_and_consumes_only_fresh_metrics() {
     let home = tempfile::tempdir().unwrap();
     let h = Harness::start(home.path(), Some(1000)).await;
     let engine = h.state.engine().unwrap();
     let conversation = engine
-        .create_owned_conversation("local", "telegram", "Idle Telegram")
+        .create_owned_conversation("local", "desktop", "Idle chat")
         .await
         .unwrap();
     let id = &conversation.id;
@@ -1019,16 +1019,6 @@ async fn idle_telegram_compaction_preserves_history_and_consumes_only_fresh_metr
         .execute(pool.as_ref())
         .await
         .unwrap();
-    sqlx::query("INSERT INTO telegram_chat_bindings(bot_id,chat_id,user_id,conversation_id,created_at) VALUES (1,2,3,?,?)").bind(id).bind(&old).execute(pool.as_ref()).await.unwrap();
-    sqlx::query("INSERT INTO telegram_updates(bot_id,update_id,chat_id,state,created_at,updated_at) VALUES (1,1,2,'received',?,?)").bind(&old).bind(&old).execute(pool.as_ref()).await.unwrap();
-    assert!(
-        !compact_idle(&engine, id, &settings).await.unwrap(),
-        "receipt before run admission must block maintenance"
-    );
-    sqlx::query("DELETE FROM telegram_updates WHERE bot_id=1")
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
     std::fs::write(
         home.path().join("IDENTITY.md"),
         "An onboarded test assistant",
@@ -1048,11 +1038,13 @@ async fn idle_telegram_compaction_preserves_history_and_consumes_only_fresh_metr
     tokio::time::timeout(Duration::from_secs(10), entered.notified())
         .await
         .unwrap();
-    sqlx::query("INSERT INTO telegram_updates(bot_id,update_id,chat_id,state,created_at,updated_at) VALUES (1,2,2,'received',?,?)").bind(chrono::Utc::now().to_rfc3339()).bind(chrono::Utc::now().to_rfc3339()).execute(pool.as_ref()).await.unwrap();
+    let arrived = chrono::Utc::now().to_rfc3339();
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES ('late-run','assistant','queued',?,'Late','openai','gpt-6.1-terra',?,?)")
+        .bind(id).bind(&arrived).bind(&arrived).execute(pool.as_ref()).await.unwrap();
     release.notify_one();
     assert!(
         !pending.await.unwrap().unwrap(),
-        "a receipt arriving during summary must prevent publishing it"
+        "a run arriving during summary must prevent publishing it"
     );
     assert_eq!(
         std::fs::read(home.path().join("BOOTSTRAP.md")).unwrap(),
@@ -1060,7 +1052,7 @@ async fn idle_telegram_compaction_preserves_history_and_consumes_only_fresh_metr
         "rejected compaction must not retire onboarding files"
     );
     *h.mock.summary_gate.lock().unwrap() = None;
-    sqlx::query("DELETE FROM telegram_updates WHERE bot_id=1")
+    sqlx::query("DELETE FROM runtime_runs WHERE id='late-run'")
         .execute(pool.as_ref())
         .await
         .unwrap();
@@ -1130,7 +1122,7 @@ async fn idle_telegram_compaction_preserves_history_and_consumes_only_fresh_metr
             .await
             .unwrap();
     assert!(reset_context.is_none());
-    std::fs::write(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("idle_telegram_compaction.json"), serde_json::to_vec_pretty(&json!({"historyMessages":count,"summarySaved":true,"staleMetricsSkipped":true,"failedCompactionPreservedContext":true})).unwrap()).unwrap();
+    std::fs::write(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("idle_compaction.json"), serde_json::to_vec_pretty(&json!({"historyMessages":count,"summarySaved":true,"staleMetricsSkipped":true,"failedCompactionPreservedContext":true})).unwrap()).unwrap();
 }
 
 async fn compact_idle(
@@ -1175,22 +1167,6 @@ async fn idle_compaction_applies_to_main_and_preserves_agent_owned_epochs() {
             "gpt-6.1-terra",
         ),
         (
-            "telegram-global-idle",
-            "user",
-            "telegram",
-            "operator",
-            "chat",
-            "gpt-6.1-terra",
-        ),
-        (
-            "project-main-global-idle",
-            "agent",
-            "agent",
-            "operator",
-            "inbox",
-            "gpt-6.1-terra",
-        ),
-        (
             "teammate-global-idle",
             "agent",
             "agent",
@@ -1199,27 +1175,11 @@ async fn idle_compaction_applies_to_main_and_preserves_agent_owned_epochs() {
             "idle-alt-model",
         ),
         (
-            "cron-global-idle",
-            "agent",
-            "agent",
-            "operator",
-            "cron",
-            "gpt-6.1-terra",
-        ),
-        (
             "inbox-global-idle",
             "agent",
             "agent",
             "agent_turn",
             "agent_turn",
-            "gpt-6.1-terra",
-        ),
-        (
-            "workflow-session-global-idle",
-            "agent",
-            "workflow_session",
-            "agent_turn",
-            "workflow_node",
             "gpt-6.1-terra",
         ),
     ] {
@@ -1238,16 +1198,6 @@ async fn idle_compaction_applies_to_main_and_preserves_agent_owned_epochs() {
                 .layers
                 .l1_static
                 .push_str(&format!("\nOwner-specific prompt for {id}"));
-            if purpose == "inbox" {
-                sqlx::query("INSERT INTO projects(id,name,path,created_at,updated_at) VALUES ('global-idle-project','Scoped Project',?,?,?)").bind(home.path().to_string_lossy().as_ref()).bind(&old).bind(&old).execute(pool.as_ref()).await.unwrap();
-                sqlx::query("UPDATE conversations SET project_id='global-idle-project' WHERE id=?")
-                    .bind(id)
-                    .execute(pool.as_ref())
-                    .await
-                    .unwrap();
-                snapshot.layers.project_context =
-                    "Project-owned instructions and approved Specs".to_owned();
-            }
             let owner = if variant == "agent_turn" {
                 rushdino_agent::epoch::PromptVariant::AgentTurn
             } else {
@@ -1259,16 +1209,12 @@ async fn idle_compaction_applies_to_main_and_preserves_agent_owned_epochs() {
                 .unwrap();
         }
         sqlx::query("UPDATE conversations SET context_model=? WHERE id=?")
-            .bind(if id == "cron-global-idle" {
-                model.to_owned()
-            } else {
-                format!("openai/{model}")
-            })
+            .bind(format!("openai/{model}"))
             .bind(id)
             .execute(pool.as_ref())
             .await
             .unwrap();
-        let reusable = source != "workflow_session" && !id.starts_with("inbox-");
+        let reusable = !id.starts_with("inbox-");
         let epoch: String =
             sqlx::query_scalar("SELECT epoch_id FROM conversation_epochs WHERE conversation_id=?")
                 .bind(id)
@@ -1299,7 +1245,7 @@ async fn idle_compaction_applies_to_main_and_preserves_agent_owned_epochs() {
             sqlx::query("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES (?,?,?,?,?)")
                 .bind(format!("{id}-{i}")).bind(id).bind(if i%2==0 {"user"} else {"assistant"}).bind("History ".repeat(300)).bind(&old).execute(pool.as_ref()).await.unwrap();
         }
-        // Project/agent owners can have primary trace measurements without usage rollups.
+        // Agent owners can have primary trace measurements without usage rollups.
         sqlx::query("INSERT INTO trace_spans(span_id,trace_id,kind,name,status,conversation_id,provider,model,prompt_tokens,completion_tokens,attributes_json,started_at,ended_at,created_at) VALUES (?,?,'llm_call','chat','ok',?,'openai',?,10,0,?, ?,?,?)")
             .bind(format!("measure-{id}")).bind(format!("trace-{id}")).bind(id).bind(model).bind(json!({"purpose":purpose}).to_string()).bind(&old).bind(&old).bind(&old).execute(pool.as_ref()).await.unwrap();
         if id == "desktop" {

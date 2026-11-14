@@ -11,7 +11,7 @@
           "3829e096-5229-44d8-9d25-68b9de0fa3c0"
         ],
         "gate": "approval",
-        "gateReason": "Guidance outside one Project reaches every Project",
+        "gateReason": "Guidance reaches Main and the team",
         "id": "1e924318-a882-45af-a551-55c297a1f191",
         "inputs": [],
         "operation": "return",
@@ -39,7 +39,6 @@
             "restore": [
               {
                 "attribute": "summary language",
-                "claimScope": "global",
                 "conditions": "when writing summaries",
                 "createdAt": "2026-10-19T09:51:32.769126+00:00",
                 "evidence": [
@@ -69,7 +68,7 @@
         "dreamId": "e5f3a69a-5030-4c73-865d-921f54f2ee4e",
         "evidence": [],
         "gate": "approval",
-        "gateReason": "Guidance outside one Project reaches every Project",
+        "gateReason": "Guidance reaches Main and the team",
         "id": "52371fa0-4532-40f7-8cef-0c516267b2aa",
         "inputs": [],
         "operation": "retire",
@@ -115,7 +114,7 @@
           "53631f8e-2723-412e-a7ff-9b6783665085"
         ],
         "gate": "approval",
-        "gateReason": "Guidance outside one Project reaches every Project",
+        "gateReason": "Guidance reaches Main and the team",
         "id": "73bb07d6-18c8-4f0b-be67-1f14ece8f118",
         "inputs": [],
         "operation": "add",
@@ -161,7 +160,7 @@
           "b0890060-5259-4375-89c0-5d48288a615d"
         ],
         "gate": "approval",
-        "gateReason": "Guidance outside one Project reaches every Project",
+        "gateReason": "Guidance reaches Main and the team",
         "id": "e929c023-04ad-4ade-9627-bc1b83d61d55",
         "inputs": [],
         "operation": "add",
@@ -193,7 +192,6 @@
   "records": [
     {
       "attribute": "summary language",
-      "claimScope": "global",
       "conditions": "when writing summaries",
       "createdAt": "2026-10-19T09:51:32.769126+00:00",
       "effect": {
@@ -224,7 +222,6 @@
     },
     {
       "attribute": "summary title",
-      "claimScope": "global",
       "conditions": "when writing summaries",
       "createdAt": "2026-10-19T09:51:32.777395+00:00",
       "effect": {

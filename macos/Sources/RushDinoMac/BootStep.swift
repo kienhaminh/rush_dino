@@ -2,15 +2,14 @@ import Foundation
 
 /// Launch steps in order, each owning a share of the splash's fill.
 enum BootStep: Int, CaseIterable {
-    case server, conversations, projects, profiles, history, chat, ready
+    case server, conversations, profiles, history, chat, ready
 
-    private static let starts: [Double] = [0, 0.6, 0.7, 0.78, 0.86, 0.93, 1]
+    private static let starts: [Double] = [0, 0.6, 0.75, 0.87, 0.94, 1]
 
     var label: String {
         switch self {
         case .server: "Starting the local server…"
         case .conversations: "Loading conversations…"
-        case .projects: "Loading projects…"
         case .profiles: "Loading model profiles…"
         case .history: "Loading chat history…"
         case .chat: "Connecting chat…"

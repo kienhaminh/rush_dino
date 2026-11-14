@@ -65,6 +65,68 @@ async fn reference_is_conversation_scoped_and_oversize_is_explicit() {
 }
 
 #[tokio::test]
+async fn steering_review_reference_is_bounded_without_mutating_the_frozen_grant() {
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    let snapshot = serde_json::json!({"status":"available","reference_only":true,"omitted_older":false,"messages":[]});
+    for (run, count, content) in [
+        ("small", 24, "stay within scope".to_owned()),
+        ("large", 1, "é".repeat(4501)),
+    ] {
+        save_run(&pool, run, "desktop", &snapshot).await;
+        for index in 0..count {
+            let id = format!("{run}-{index}");
+            message(&pool, &id, "desktop", &content, "now").await;
+            sqlx::query("INSERT INTO run_steering(run_id,request_id,message_id) VALUES(?,?,?)")
+                .bind(run)
+                .bind(&id)
+                .bind(&id)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let reference = load(&pool, Some(run), "current", "main")
+            .await
+            .unwrap()
+            .unwrap();
+        if run == "small" {
+            assert_eq!(reference["status"], "available");
+            assert_eq!(reference["steering"].as_array().unwrap().len(), 24);
+            assert!(reference.to_string().len() <= 9000);
+            message(&pool, "overflow", "desktop", "25th input", "now").await;
+            sqlx::query("INSERT INTO run_steering(run_id,request_id,message_id) VALUES('small','overflow','overflow')")
+                .execute(&pool).await.unwrap();
+            assert_eq!(
+                load(&pool, Some(run), "current", "main")
+                    .await
+                    .unwrap()
+                    .unwrap()["status"],
+                "unavailable"
+            );
+        } else {
+            assert_eq!(reference["status"], "unavailable");
+            assert_eq!(reference["reason"], "steering_reference_too_large");
+            assert!(!reference.to_string().contains(&"é".repeat(100)));
+        }
+        let frozen: String =
+            sqlx::query_scalar("SELECT review_reference_json FROM runtime_runs WHERE id=?")
+                .bind(run)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&frozen).unwrap(),
+            snapshot
+        );
+        let grant: String = sqlx::query_scalar("SELECT input_text FROM runtime_runs WHERE id=?")
+            .bind(run)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(grant, "current");
+    }
+}
+
+#[tokio::test]
 async fn only_direct_root_run_can_load_its_saved_reference() {
     let dir = tempfile::tempdir().unwrap();
     let pool = rushdino_common::test_db::file_pool(&dir.path().join("db.sqlite"))

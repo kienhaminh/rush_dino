@@ -3,20 +3,17 @@
 //! Failure scenarios this E2E guards:
 //! - a learning review or lesson route still answers after the upgrade;
 //! - the upgrade fails on a database that already holds reviews, issue occurrences and an active lesson;
-//! - `learning_review` Issues survive the upgrade, or the cleanup also deletes `spec_drift` Issues;
+//! - the Issues table survives the upgrade;
 //! - a lesson saved before the upgrade still reaches the next Main Epoch, the team agent prompts
 //!   frozen in it, or the provider request;
 //! - a conversation bound before the upgrade to an Epoch whose agent prompts carry the lesson
 //!   section keeps that Epoch, so a delegated team agent still receives the lesson;
-//! - an unfinished Workflow run bound before the upgrade to such an Epoch keeps it, or its
-//!   schema 2 graph stays resumable (ADR 0036 fails it);
 //! - the upgrade deletes that historical Epoch instead of only unbinding it, or also unbinds a
-//!   conversation or unfinished Workflow run whose Epoch never carried a lesson, or a finished
-//!   Workflow run's record of the Epoch it ran under.
+//!   conversation whose Epoch never carried a lesson.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/learning_removed.json` for repeatable API evidence.
 use crate::support::{
-    mock_provider::{project_conversation, setup_with_state, Mock},
+    mock_provider::{setup_with_state, Mock},
     server::write_artifact,
 };
 use reqwest::{Method, StatusCode};
@@ -31,51 +28,6 @@ const LEGACY_EPOCH: &str = "legacy-epoch";
 const CLEAN_EPOCH: &str = "clean-epoch";
 /// First migration version that no longer knows the learning tables.
 const REMOVAL_VERSION: i64 = 20261018090000;
-/// The signed operator, who owns the paused Workflow run.
-const OPERATOR: &str = "legacy-operator";
-/// Marks the system prompt of a Workflow node request.
-const WORKFLOW_NODE: &str = "isolated workflow node";
-
-/// Seeds the paused Workflow run `paused-run`: operator-paused before its only node, which runs on
-/// the team agent, with a provider policy and limits the dispatcher can launch it under.
-async fn seed_paused_workflow(pool: &sqlx::SqlitePool, now: &str) {
-    sqlx::query("INSERT INTO operator (singleton,operator_id) VALUES (1,?1)")
-        .bind(OPERATOR)
-        .execute(pool)
-        .await
-        .expect("seed operator");
-    let graph = json!({
-        "schemaVersion": 2,
-        "objective": "Check the release",
-        "criteria": ["The release is checked"],
-        "maxConcurrency": 1,
-        "nodes": [{"id": "check", "capability": "agent", "agentId": AGENT, "instructions": "Check the release.", "dependsOn": [], "inputs": [], "outputs": ["report"], "timeoutSeconds": 60, "maxAttempts": 1}],
-    });
-    let admission = json!({"kind": "workflow_graph", "providerProfileId": "mock-provider", "model": "gpt-6-astra", "sourceRunId": null, "capabilities": ["agent"]});
-    let limits = json!({"id": "legacy-limits", "max_attempts": 8, "max_wall_time_seconds": 86_400, "max_planning_attempts": 1, "max_workflow_nodes": 32, "max_output_bytes": 65_536, "max_artifact_bytes": 2_097_152});
-    let deadline = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
-    sqlx::query(
-        "INSERT INTO works (work_id,owner_id,command_id,request,objective,criteria_json,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) VALUES ('paused-run',?6,'paused-run',?1,?1,'[\"The release is checked\"]',?2,?3,?4,'waiting_for_input','paused',2,2,'paused-revision',?5,?5)",
-    )
-    .bind(&graph["objective"])
-    .bind(admission.to_string())
-    .bind(limits.to_string())
-    .bind(deadline)
-    .bind(now)
-    .bind(OPERATOR)
-    .execute(pool)
-    .await
-    .expect("seed paused Workflow run");
-    sqlx::query("INSERT INTO workflow_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES ('paused-revision',?4,'paused-run',1,?1,?2,?3)")
-        .bind(graph.to_string())
-        .bind("legacy-digest")
-        .bind(now)
-        .bind(OPERATOR)
-        .execute(pool)
-        .await
-        .expect("seed paused Workflow graph");
-}
-
 /// Builds `home/data.db` with every migration before the removal and seeds learning history.
 async fn seed_legacy_learning(home: &Path) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create test home");
@@ -159,40 +111,6 @@ async fn seed_legacy_learning(home: &Path) {
             .await
             .expect("seed conversation bound to an Epoch without lessons");
     }
-    seed_paused_workflow(&pool, &now).await;
-    sqlx::query(
-        "INSERT INTO workflow_run_epochs (workflow_id,epoch_id,bound_at) VALUES ('paused-run',?1,?2)",
-    )
-    .bind(LEGACY_EPOCH)
-    .bind(&now)
-    .execute(&pool)
-    .await
-    .expect("bind the paused Workflow run to the frozen Epoch");
-    for (work, state, epoch) in [
-        ("finished-run", "completed", LEGACY_EPOCH),
-        ("failed-run", "failed", LEGACY_EPOCH),
-        ("cancelled-run", "cancelled", LEGACY_EPOCH),
-        ("clean-run", "waiting_for_input", CLEAN_EPOCH),
-    ] {
-        sqlx::query(
-            "INSERT INTO works (work_id,owner_id,command_id,request,criteria_json,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,created_at,updated_at) VALUES (?1,'local',?1,'request','[]','{}','{\"id\":\"legacy-limits\"}',?3,?2,'legacy',1,1,?3,?3)",
-        )
-        .bind(work)
-        .bind(state)
-        .bind(&now)
-        .execute(&pool)
-        .await
-        .expect("seed Workflow run");
-        sqlx::query(
-            "INSERT INTO workflow_run_epochs (workflow_id,epoch_id,bound_at) VALUES (?1,?2,?3)",
-        )
-        .bind(work)
-        .bind(epoch)
-        .bind(&now)
-        .execute(&pool)
-        .await
-        .expect("bind Workflow run to its Epoch");
-    }
     pool.close().await;
     std::fs::write(home.join("IDENTITY.md"), "Name: Probe").expect("finish onboarding");
     std::fs::remove_file(home.join("BOOTSTRAP.md")).expect("finish onboarding");
@@ -212,15 +130,11 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
     let mock = Mock::new("Verified completion.".to_owned());
     let (api, state) = setup_with_state(home.path(), mock.clone()).await;
     let pool = state.pool().as_ref().clone();
-    let issues: Vec<(String, String)> = sqlx::query_as("SELECT id,kind FROM issues ORDER BY id")
-        .fetch_all(&pool)
+    let issues: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE name='issues'")
+        .fetch_one(&pool)
         .await
-        .expect("Issues after upgrade");
-    assert_eq!(
-        issues,
-        [("legacy-drift".to_owned(), "spec_drift".to_owned())],
-        "only the spec_drift Issue survives"
-    );
+        .expect("Issues table after upgrade");
+    assert_eq!(issues, 0, "the Issues table is dropped");
     let bindings: Vec<(String, String)> = sqlx::query_as(
         "SELECT conversation_id,epoch_id FROM conversation_epochs ORDER BY conversation_id",
     )
@@ -232,40 +146,11 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
         [("clean".to_owned(), CLEAN_EPOCH.to_owned())],
         "only the conversation bound to a lesson-free Epoch keeps its binding"
     );
-    let run_bindings: Vec<(String, String)> =
-        sqlx::query_as("SELECT workflow_id,epoch_id FROM workflow_run_epochs ORDER BY workflow_id")
-            .fetch_all(&pool)
-            .await
-            .expect("Workflow run bindings after upgrade");
-    assert_eq!(
-        run_bindings,
-        [
-            ("cancelled-run".to_owned(), LEGACY_EPOCH.to_owned()),
-            ("clean-run".to_owned(), CLEAN_EPOCH.to_owned()),
-            ("failed-run".to_owned(), LEGACY_EPOCH.to_owned()),
-            ("finished-run".to_owned(), LEGACY_EPOCH.to_owned()),
-        ],
-        "only the unfinished run bound to the lesson-bearing Epoch loses its binding"
-    );
-    let paused: (String, String) =
-        sqlx::query_as("SELECT state,reason FROM works WHERE work_id='paused-run'")
-            .fetch_one(&pool)
-            .await
-            .expect("paused Workflow run after upgrade");
-    assert_eq!(
-        paused,
-        ("failed".to_owned(), "graph_schema_retired".to_owned()),
-        "the paused schema 2 run cannot resume onto the lesson (ADR 0036)"
-    );
-    let (project_id, _) = project_conversation(&api, &pool, "legacy").await;
-    let project_reviews = format!("/api/projects/{project_id}/learning-reviews");
 
     let mut statuses = Vec::new();
     for (method, path, body) in [
         (Method::GET, "/api/learning-reviews", None),
         (Method::POST, "/api/learning-reviews", Some(json!({}))),
-        (Method::GET, project_reviews.as_str(), None),
-        (Method::POST, project_reviews.as_str(), Some(json!({}))),
         (Method::GET, "/api/learning-lessons", None),
         (
             Method::POST,
@@ -302,7 +187,7 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
         .iter()
         .find(|request| {
             let system = request["messages"][0].to_string();
-            system.contains(AGENT_PROMPT) && !system.contains(WORKFLOW_NODE)
+            system.contains(AGENT_PROMPT)
         })
         .expect("delegated team agent request");
     for request in &requests {
@@ -346,10 +231,8 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
         "learning_removed.json",
         &json!({
             "routes": statuses,
-            "issuesAfterUpgrade": issues,
+            "issuesTableAfterUpgrade": issues,
             "bindingsAfterUpgrade": bindings,
-            "workflowRunBindingsAfterUpgrade": run_bindings,
-            "pausedWorkflowRun": paused,
             "mainEpochLayers": serde_json::from_str::<Value>(&layers).unwrap(),
             "teamAgents": agents.len(),
             "replacedEpoch": LEGACY_EPOCH,

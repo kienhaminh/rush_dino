@@ -287,7 +287,7 @@ test("workspace deep links serve the app while missing assets stay 404", async (
   for (const path of [
     "/chat",
     "/settings?section=providers",
-    "/projects/project-1",
+    "/agents/agent-1",
     "/brain/memory",
   ]) {
     const response = await browserFetch(`${url}${path}`);
@@ -295,183 +295,19 @@ test("workspace deep links serve the app while missing assets stay 404", async (
     assert.match(response.headers.get("content-type"), /^text\/html/);
     assert.match(await response.text(), /gateway fixture/);
   }
-  const head = await browserFetch(`${url}/projects/project-1`, {
+  const head = await browserFetch(`${url}/agents/agent-1`, {
     method: "HEAD",
   });
   assert.equal(head.status, 200);
   assert.equal(await head.text(), "");
   for (const path of [
     "/assets/missing.js",
-    "/openui/missing.html",
     "/settings.js",
-    "/projects/missing.js",
+    "/agents/missing.js",
     "/unknown",
   ]) {
     assert.equal((await browserFetch(`${url}${path}`)).status, 404, path);
   }
-});
-
-test("loads only public OpenUI assets from an opaque iframe without granting backend access", async (t) => {
-  let proxied = 0;
-  const { url, publicDir } = await fixture(t, {
-    envSecret: "panel-fixture-secret",
-    upstreamHandler: async () => {
-      proxied += 1;
-    },
-  });
-  await mkdir(join(publicDir, "openui", "assets"), { recursive: true });
-  await writeFile(
-    join(publicDir, "openui", "panel.html"),
-    "<!doctype html><title>Panel</title>",
-  );
-  await writeFile(
-    join(publicDir, "openui", "assets", "panel.js"),
-    "globalThis.panel = true;",
-  );
-  const panel = await browserFetch(`${url}/openui/panel.html`);
-  assert.equal(panel.status, 200);
-  assert.match(
-    panel.headers.get("content-security-policy"),
-    /frame-ancestors 'self'/,
-  );
-  assert.match(
-    panel.headers.get("content-security-policy"),
-    /connect-src 'none'/,
-  );
-  assert.match(
-    panel.headers.get("content-security-policy"),
-    /worker-src blob:/,
-  );
-  assert.notEqual(panel.headers.get("x-frame-options"), "DENY");
-  const opaque = { origin: "null", "sec-fetch-site": "cross-site" };
-  const script = await browserFetch(`${url}/openui/assets/panel.js`, {
-    headers: opaque,
-  });
-  assert.equal(script.status, 200);
-  assert.equal(await script.text(), "globalThis.panel = true;");
-  for (const path of [
-    "/",
-    "/app.js",
-    "/api/conversations/desktop",
-    "/openui/assets/config.toml",
-  ]) {
-    const denied = await browserFetch(`${url}${path}`, { headers: opaque });
-    assert.equal(denied.status, 403, path);
-  }
-  const write = await browserFetch(`${url}/api/runs`, {
-    method: "POST",
-    headers: opaque,
-    body: "{}",
-  });
-  assert.equal(write.status, 403);
-  const foreign = await browserFetch(`${url}/openui/panel.html`, {
-    headers: {
-      origin: "https://foreign.example",
-      "sec-fetch-site": "cross-site",
-    },
-  });
-  assert.equal(foreign.status, 403);
-  assert.equal(proxied, 0, "opaque requests must never reach the signed proxy");
-});
-
-test("serves Studio frames through the signed file route with the revision policy", async (t) => {
-  const forwarded = [];
-  const policy =
-    "sandbox allow-scripts; default-src 'none'; connect-src 'none'";
-  const { url } = await fixture(t, {
-    envSecret: "studio-fixture-secret",
-    upstreamHandler: async (request, response) => {
-      forwarded.push({
-        url: request.url,
-        authorization: request.headers.authorization,
-        frameKey: request.headers["x-rushdino-studio-frame-key"],
-      });
-      if (request.url.endsWith("/missing.js")) {
-        response.writeHead(404, { "content-type": "application/json" });
-        response.end('{"error":"not found"}');
-        return;
-      }
-      response.writeHead(200, {
-        "content-type": "text/html; charset=utf-8",
-        "content-security-policy": "default-src *",
-        "x-rushdino-studio-csp": policy,
-      });
-      response.end("<!doctype html><title>studio</title>");
-    },
-  });
-  const opaque = { origin: "null", "sec-fetch-site": "cross-site" };
-
-  const frame = await fetch(`${url}/studio-frame/music/2/k3y/index.html`, {
-    headers: opaque,
-  });
-  assert.equal(frame.status, 200);
-  assert.equal(frame.headers.get("content-security-policy"), policy);
-  assert.equal(frame.headers.get("x-frame-options"), "SAMEORIGIN");
-  assert.equal(frame.headers.get("x-rushdino-studio-csp"), null);
-  assert.equal(frame.headers.get("access-control-allow-origin"), "*");
-  assert.equal(await frame.text(), "<!doctype html><title>studio</title>");
-  assert.equal(
-    forwarded[0].url,
-    "/api/studios/music/revisions/2/files/index.html",
-  );
-  assert.match(forwarded[0].authorization, /^HMAC-SHA256 /);
-  assert.equal(forwarded[0].frameKey, "k3y");
-
-  const direct = await browserFetch(
-    `${url}/api/studios/music/revisions/2/files/index.html`,
-  );
-  assert.equal(direct.headers.get("content-security-policy"), policy);
-
-  const missing = await browserFetch(
-    `${url}/studio-frame/music/2/k3y/missing.js`,
-    {
-      headers: opaque,
-    },
-  );
-  assert.equal(missing.status, 404);
-  assert.match(missing.headers.get("content-security-policy"), /^sandbox;/);
-
-  const before = forwarded.length;
-  for (const [path, init, status] of [
-    [
-      "/studio-frame/music/2/k3y/index.html",
-      { method: "POST", headers: opaque },
-      403,
-    ],
-    ["/studio-frame/music/latest/k3y/index.html", { headers: opaque }, 404],
-    ["/studio-frame/Music/2/k3y/index.html", { headers: opaque }, 404],
-    [
-      "/studio-frame/music/2/k3y/index.html",
-      {
-        headers: {
-          origin: "https://foreign.example",
-          "sec-fetch-site": "cross-site",
-        },
-      },
-      403,
-    ],
-    ["/studio-frame/music/2/index.html", { headers: opaque }, 404],
-    ["/studio-frame/music/2/k.y/index.html", { headers: opaque }, 404],
-    [
-      "/studio-frame/music/2/k3y/index.html",
-      { headers: { "sec-fetch-dest": "document", "sec-fetch-site": "none" } },
-      403,
-    ],
-    [
-      "/api/studios/music/revisions/2/files/index.html",
-      { headers: { "sec-fetch-dest": "document", "sec-fetch-site": "none" } },
-      403,
-    ],
-    ["/api/studios", { headers: opaque }, 403],
-  ]) {
-    const response = await browserFetch(`${url}${path}`, init);
-    assert.equal(response.status, status, path);
-  }
-  assert.equal(
-    forwarded.length,
-    before,
-    "refused frames never reach the proxy",
-  );
 });
 
 test("forwards exact body bytes and query while signing the backend pathname, then preserves status and response stream", async (t) => {
@@ -556,7 +392,7 @@ test("forwards exact body bytes and query while signing the backend pathname, th
   assert.equal(upstreamFinished, true);
 
   const deletionBody = Buffer.from('{"expectedVersion":34}', "utf8");
-  const deletion = await browserFetch(`${url}/api/workflows/test-workflow`, {
+  const deletion = await browserFetch(`${url}/api/agents/test-agent`, {
     method: "DELETE",
     headers: { origin: url, "content-type": "application/json" },
     body: deletionBody,
@@ -574,7 +410,7 @@ test("forwards exact body bytes and query while signing the backend pathname, th
     expectedSignature(
       secret,
       "DELETE",
-      "/api/workflows/test-workflow",
+      "/api/agents/test-agent",
       forwarded.body,
       deletionAuthorization[1],
       deletionAuthorization[2],
@@ -1554,7 +1390,7 @@ test("proxies only authenticated dictation upgrades with signed credentials and 
     socket.once("error", reject);
   });
   socket.write(
-    `GET /api/ws/dictation?mode=test HTTP/1.1\r\nHost: 127.0.0.1:${gateway.address().port}\r\nOrigin: ${url}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Protocol: rushdino-session.${cookie}\r\nAuthorization: client-secret\r\nX-Rushdino-Task-Token: client-task\r\n\r\nclient-head`,
+    `GET /api/ws/dictation?mode=test HTTP/1.1\r\nHost: 127.0.0.1:${gateway.address().port}\r\nOrigin: ${url}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Protocol: rushdino-session.${cookie}\r\nAuthorization: client-secret\r\n\r\nclient-head`,
   );
   const handshake = await response;
   assert.match(handshake, /^HTTP\/1\.1 101 /);
@@ -1564,7 +1400,6 @@ test("proxies only authenticated dictation upgrades with signed credentials and 
   assert.equal(seen.headers.cookie, undefined);
   assert.equal(seen.headers["sec-websocket-protocol"], undefined);
   assert.equal(seen.headers["x-rushdino-session"], undefined);
-  assert.equal(seen.headers["x-rushdino-task-token"], undefined);
   const auth = /^HMAC-SHA256 (\d+)\.([a-f\d]{32})\.([A-Za-z\d_-]+)$/.exec(
     seen.headers.authorization,
   );

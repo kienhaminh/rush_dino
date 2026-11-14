@@ -41,7 +41,7 @@
           "62419695-e3f8-4ccd-9f01-6c8b7baf9dcb"
         ],
         "gate": "approval",
-        "gateReason": "Guidance outside one Project reaches every Project",
+        "gateReason": "Guidance reaches Main and the team",
         "id": "1f39c743-dfa3-4402-ada8-e1531ff01b5c",
         "inputs": [],
         "operation": "add",
@@ -94,7 +94,7 @@
           "50635bb8-e9fe-4822-86cd-55b9ef023f4f"
         ],
         "gate": "approval",
-        "gateReason": "Guidance outside one Project reaches every Project",
+        "gateReason": "Guidance reaches Main and the team",
         "id": "ce1d6752-80d5-4641-bb5e-38e6498fc819",
         "inputs": [],
         "operation": "add",
@@ -225,7 +225,6 @@
   "records": [
     {
       "attribute": "summary language",
-      "claimScope": "global",
       "conditions": "when writing summaries",
       "createdAt": "2026-10-19T09:51:32.771567+00:00",
       "effect": {
@@ -255,7 +254,6 @@
     },
     {
       "attribute": "summary title",
-      "claimScope": "global",
       "conditions": "when writing summaries",
       "createdAt": "2026-10-19T09:51:32.779569+00:00",
       "effect": {

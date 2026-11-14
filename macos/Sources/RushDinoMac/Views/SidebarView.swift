@@ -1,10 +1,9 @@
 import RushDinoCore
 import SwiftUI
 
-/// Sidebar: search, the desktop chat, workspace sections, Projects, Channels and a pinned Settings row.
+/// Sidebar: search, the desktop chat, workspace sections and a pinned Settings row.
 struct SidebarView: View {
     @Bindable var store: AppStore
-    @State private var pendingDelete: ProjectSummary?
 
     private var chatSelected: Bool {
         switch store.selection {
@@ -20,10 +19,6 @@ struct SidebarView: View {
                     SearchField { store.searchVisible = true }
                         .padding(.bottom, 12)
                     chatRow
-                    NavRow(symbol: Destination.workflows.symbol, title: Destination.workflows.title,
-                           selected: store.selection == .workspace(.workflows)) {
-                        store.loadDestination(.workflows)
-                    }
                     SidebarLabel("Workspace")
                     ForEach(Destination.workspaceSections, id: \.self) { destination in
                         NavRow(symbol: destination.symbol, title: destination.title,
@@ -31,20 +26,6 @@ struct SidebarView: View {
                             store.loadDestination(destination)
                         }
                     }
-                    SidebarLabel("Projects") {
-                        Button { store.showingNewProjectSheet = true } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 11, weight: .medium))
-                                .frame(width: 20, height: 20)
-                        }
-                        .buttonStyle(.icon)
-                        .controlSize(.small)
-                        .hoverHint("New project")
-                        .accessibilityLabel("New project")
-                    }
-                    projects
-                    SidebarLabel("Channels")
-                    channels
                 }
                 .padding(.horizontal, 10)
                 .padding(.bottom, 12)
@@ -54,21 +35,6 @@ struct SidebarView: View {
         }
         .padding(.top, RootView.titleBarHeight)
         .background(Theme.chrome)
-        .confirmationDialog(
-            "Delete \(pendingDelete?.name ?? "this project")?",
-            isPresented: Binding(
-                get: { pendingDelete != nil },
-                set: { if !$0 { pendingDelete = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingDelete
-        ) { project in
-            Button("Delete Project", role: .destructive) {
-                Task { await store.deleteProject(project.id) }
-            }
-        } message: { _ in
-            Text("Linked workflows and files on disk are kept.")
-        }
     }
 
     private var chatRow: some View {
@@ -83,78 +49,6 @@ struct SidebarView: View {
             if let count = store.conversationActivityCount[AppStore.defaultDesktopConversationID], count > 0 {
                 SidebarBadge(count: count, tone: .live)
                     .accessibilityLabel("\(count) new updates")
-            }
-        }
-    }
-
-    @ViewBuilder private var projects: some View {
-        ForEach(store.projects) { project in
-            NavRow(selected: store.selection == .project(project.id)) {
-                store.openProject(project.id)
-            } icon: {
-                ProjectTile(name: project.name)
-            } title: {
-                Text(project.name)
-            } trailing: {
-                if project.workflowCount > 0 {
-                    Text("\(project.workflowCount)")
-                        .font(.system(size: 11.5))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.textSubtle)
-                        .accessibilityLabel("\(project.workflowCount) workflows")
-                }
-            }
-            .help(project.path.isEmpty ? project.name : project.path)
-            .contextMenu {
-                Button("Open Project") { store.openProject(project.id) }
-                if !project.path.isEmpty {
-                    Button("Reveal in Finder") {
-                        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: project.path)
-                    }
-                }
-                Divider()
-                Button("Delete Project…", role: .destructive) { pendingDelete = project }
-            }
-        }
-        if store.projects.isEmpty {
-            Text("No projects yet")
-                .font(.system(size: Theme.secondary))
-                .foregroundStyle(Theme.textSubtle)
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-        }
-    }
-
-    @ViewBuilder private var channels: some View {
-        NavRow(selected: store.selection == .telegramChannel) {
-            store.openTelegramChannel()
-        } icon: {
-            TelegramLogo().frame(width: 16, height: 16)
-        } title: {
-            Text("Telegram")
-        } trailing: {
-            EmptyView()
-        }
-        .help("Manage Telegram connection and accounts")
-        ForEach(store.conversations.filter { $0.source == "telegram" }) { conversation in
-            NavRow(selected: store.selection == .telegramConversation(conversation.id), height: 28) {
-                store.selectTelegramConversation(id: conversation.id)
-            } icon: {
-                Color.clear.frame(width: 16, height: 1)
-            } title: {
-                Text(conversation.displayTitle).font(.system(size: 12.5))
-            } trailing: {
-                if let count = store.conversationActivityCount[conversation.id], count > 0 {
-                    Text(count > 99 ? "99+" : String(count))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Theme.accentText)
-                        .accessibilityLabel("\(count) new updates")
-                }
-            }
-            .contextMenu {
-                Button("Manage Telegram connection") {
-                    store.openTelegramChannel()
-                }
             }
         }
     }
@@ -256,23 +150,6 @@ private struct SidebarBadge: View {
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 16)
             .background(tone.surface, in: Capsule())
-    }
-}
-
-private struct ProjectTile: View {
-    let name: String
-
-    var body: some View {
-        Text(monogram)
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(Theme.textMuted)
-            .frame(width: 18, height: 18)
-            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.xs))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.xs).strokeBorder(Theme.border))
-    }
-
-    private var monogram: String {
-        name.first(where: { $0.isLetter || $0.isNumber }).map { String($0).uppercased() } ?? "#"
     }
 }
 

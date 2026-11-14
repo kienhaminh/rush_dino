@@ -1,5 +1,5 @@
 //! E2E tests for layered prompts, prefix stability, Anthropic cache breakpoints,
-//! OpenAI prompt_cache_key, ephemeral context handling, and workflow node breakpoints.
+//! OpenAI prompt_cache_key, ephemeral context handling.
 //! Writes verifiable artifact to `$CARGO_TARGET_TMPDIR/prompt_caching_e2e_artifact.json`.
 
 use crate::support;
@@ -10,15 +10,13 @@ use std::{
     time::Duration,
 };
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{extract::State, routing::post, Json, Router};
 use futures::{SinkExt, StreamExt};
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
-    models::Role,
-    orchestration::WorkflowNode,
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -94,7 +92,7 @@ async fn mock_anthropic_handler(
             "id": "msg_plan_node_mock",
             "type": "message",
             "role": "assistant",
-            "content": [{"type": "text", "text": "Mock workflow node output."}],
+            "content": [{"type": "text", "text": "Mock delegated output."}],
             "model": "claude-3-7-sonnet",
             "stop_reason": "end_turn",
             "usage": {
@@ -190,7 +188,7 @@ async fn prompt_caching_e2e_full_verification() {
         },
     );
 
-    let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
+    let (app, _state) = support::build_test_app_with_state(home.path(), config, credentials).await;
     let base = serve(app).await;
 
     // 3. Execute 3 consecutive chat turns
@@ -233,13 +231,11 @@ async fn prompt_caching_e2e_full_verification() {
     );
 
     // System prompt has breakpoint on last layer >= 1024 tokens
-    assert!(
-        sys_turn1
-            .as_array()
-            .expect("system blocks")
-            .iter()
-            .any(|b| b.get("cache_control").is_some())
-    );
+    assert!(sys_turn1
+        .as_array()
+        .expect("system blocks")
+        .iter()
+        .any(|b| b.get("cache_control").is_some()));
 
     // Verification 2: Total breakpoints never exceed 4 in any turn
     let bp_turn1 = count_breakpoints(&requests[0]);
@@ -309,141 +305,6 @@ async fn prompt_caching_e2e_full_verification() {
         assert!(!content.contains("memory context block"));
     }
 
-    // Verification 6: Workflow Node prompt sends cache breakpoint through engine
-    let engine = state.engine().expect("runtime engine must be available");
-    let node = WorkflowNode {
-        script: None,
-        validator: None,
-        function: None,
-        input_schema: None,
-        output_schema: None,
-        arguments: serde_json::json!({}),
-        id: "node_1".to_owned(),
-        capability: rushdino_common::orchestration::WorkflowGraphCapability::Agent,
-        agent_id: None,
-        instructions: "execute node step".to_owned(),
-        depends_on: vec![],
-        inputs: vec![],
-        outputs: vec![],
-        timeout_seconds: 60,
-        max_attempts: 1,
-        covers: Vec::new(),
-    };
-    let epoch = engine
-        .workflow_run_epoch("workflow_cache_e2e")
-        .await
-        .expect("workflow run epoch");
-    let workflow_req = engine
-        .prepare_workflow_node(
-            &epoch,
-            &node,
-            "execute workflow objective",
-            &["step completed".to_string()],
-            &json!({"key": "val"}),
-        )
-        .expect("prepare_workflow_node should succeed");
-
-    assert_eq!(
-        workflow_req.messages[0].role,
-        Role::System,
-        "first message must be system prompt"
-    );
-    assert_eq!(
-        workflow_req.messages[0].cache_breakpoint,
-        Some(true),
-        "engine.prepare_workflow_node must set cache_breakpoint on system message"
-    );
-    assert!(
-        workflow_req.messages[0]
-            .content
-            .contains("This is one isolated workflow node"),
-        "system prompt must contain isolated workflow node instruction"
-    );
-
-    let initial_requests_count = recorded_anthropic.lock().unwrap().len();
-    let provider = rushdino_providers::Provider::from_config(
-        &rushdino_providers::types::ProviderConfig::Anthropic {
-            auth: rushdino_providers::types::AnthropicAuth::ApiKey {
-                api_key: "test-anthropic-key".into(),
-            },
-            model: "claude-3-7-sonnet".into(),
-            base_url: Some(mock_anthropic_base),
-        },
-    )
-    .expect("Anthropic provider under test");
-    let exec_reply = engine
-        .execute_prepared_workflow_node(workflow_req, &provider, None)
-        .await
-        .expect("execute_prepared_workflow_node should succeed");
-    assert!(
-        !exec_reply.is_empty(),
-        "workflow node reply should not be empty"
-    );
-
-    let recorded_after = recorded_anthropic.lock().unwrap().clone();
-    assert_eq!(
-        recorded_after.len(),
-        initial_requests_count + 1,
-        "expected one new request sent to Anthropic"
-    );
-    let workflow_wire_req = recorded_after.last().unwrap();
-    let workflow_sys = workflow_wire_req
-        .get("system")
-        .and_then(Value::as_array)
-        .expect("wire request must have system array");
-    let has_cache_control = workflow_sys
-        .iter()
-        .any(|block| block.get("cache_control").is_some());
-    assert!(
-        has_cache_control,
-        "workflow node system prompt sent over wire must contain cache_control breakpoint"
-    );
-    let workflow_bp_count = count_breakpoints(workflow_wire_req);
-    assert_eq!(
-        workflow_bp_count, 1,
-        "workflow node should have exactly 1 system breakpoint over wire"
-    );
-
-    // Also verify workflow node with explicit agent_id runs through engine and sets breakpoint
-    let engineer_node = WorkflowNode {
-        script: None,
-        validator: None,
-        function: None,
-        input_schema: None,
-        output_schema: None,
-        arguments: serde_json::json!({}),
-        id: "node_engineer".to_owned(),
-        capability: rushdino_common::orchestration::WorkflowGraphCapability::Agent,
-        agent_id: Some("software-engineer".to_owned()),
-        instructions: "write module code".to_owned(),
-        depends_on: vec![],
-        inputs: vec![],
-        outputs: vec![],
-        timeout_seconds: 60,
-        max_attempts: 1,
-        covers: Vec::new(),
-    };
-    let engineer_req = engine
-        .prepare_workflow_node(
-            &epoch,
-            &engineer_node,
-            "implement feature",
-            &["feature works".to_string()],
-            &json!({}),
-        )
-        .expect("prepare_workflow_node with agent_id should succeed");
-    assert_eq!(
-        engineer_req.messages[0].cache_breakpoint,
-        Some(true),
-        "engine.prepare_workflow_node with agent_id must set cache_breakpoint"
-    );
-    assert!(
-        engineer_req.messages[0]
-            .content
-            .contains("offline smoke-test agent"),
-        "system prompt must contain agent-specific instructions"
-    );
-
     // 4. Produce verifiable artifact JSON
     let artifact = json!({
         "status": "PASS",
@@ -454,9 +315,6 @@ async fn prompt_caching_e2e_full_verification() {
         "rolling_breakpoint_verified": true,
         "history_prefix_stable": true,
         "ephemeral_not_persisted_to_db": true,
-        "workflow_node_breakpoint_verified": true,
-        "workflow_node_wire_breakpoint_verified": true,
-        "workflow_node_breakpoints_count": workflow_bp_count,
         "sample_turn1_system_layers_count": sys_turn1.as_array().map(|a| a.len()),
         "sample_turn2_message_count": t2_msgs.len(),
         "sample_turn3_message_count": t3_msgs.len(),

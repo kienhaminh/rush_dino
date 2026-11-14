@@ -97,8 +97,7 @@ async fn auto_review_uses_jev_with_harness_disabled_and_never_calls_llm_reviewer
                 "risk":choice(if allowed {"medium"} else {"high"},&["low","medium","high","critical"]),
                 "authorization":authorization,
                 "effects_clear":{"type":"noul","noul":if routine {0.85} else {1.0}},
-                "scope_match":{"type":"noul","noul":if command.contains("uncertain-dir") {0.65} else if routine {0.85} else {1.0}},
-                "action_reference":choice("current_request",&["current_request","latest_visible_action","previous_denied_action","unknown"])
+                "scope_match":{"type":"noul","noul":if command.contains("uncertain-dir") {0.65} else if routine {0.85} else {1.0}}
             }})
         };
         seen.lock().unwrap().push(body);
@@ -129,7 +128,6 @@ async fn auto_review_uses_jev_with_harness_disabled_and_never_calls_llm_reviewer
     });
     config.agent.jev = false;
     config.agent.acknowledge_tool_work = false;
-    config.knowledge_graph.enabled = false;
     config.host = "127.0.0.1".into();
     config.port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -234,7 +232,7 @@ async fn auto_review_uses_jev_with_harness_disabled_and_never_calls_llm_reviewer
         json!({"case":"standard_cleanup_requires_human", "target_retained":standard_target.exists(),"approval":standard_card}),
     ];
     if seatbelt::shell_fence().is_some() {
-        let read_command = "rushdino task list --json && rushdino workflow list --json && rushdino workflow run list --json && printf 'cli-read-complete\\n'";
+        let read_command = "rushdino run list --json && rushdino agent list --json && printf 'cli-read-complete\\n'";
         let read_task = json!({"tool":"bash","args":{"command":read_command}}).to_string();
         let read_done = run(&server.api, &read_task, "standard").await;
         assert!(

@@ -35,10 +35,6 @@ export type Span = {
   agentId: string | null;
   failureClass: string | null;
   conversationId: string | null;
-  workflowId: string | null;
-  nodeAttemptId: string | null;
-  cronJobId: string | null;
-  projectId: string | null;
   epochId: string | null;
   authMethod: string | null;
   retentionPin: boolean;
@@ -59,7 +55,6 @@ export type Trace = {
   traceId: string;
   root: TraceNode | null;
   spans: Span[];
-  linkedTraces?: { traceId: string; status: string; costMicroUsd: number }[];
 };
 
 export function MessageTraceButton({ traceId }: { traceId?: string | null }) {
@@ -399,7 +394,6 @@ function MessageTrace({
                   trace={trace}
                   filter={filter}
                   onFilterChange={setFilter}
-                  onSelectTrace={setTraceId}
                 />
               )}
             </AsyncContent>
@@ -414,12 +408,10 @@ export function TraceView({
   trace,
   filter,
   onFilterChange,
-  onSelectTrace,
 }: {
   trace: Trace;
   filter: SpanFilter;
   onFilterChange: (filter: SpanFilter) => void;
-  onSelectTrace?: (traceId: string) => void;
 }) {
   const [selectedId, select] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -511,22 +503,6 @@ export function TraceView({
                 ? ` · ${cost(sum("costMicroUsd")!)}`
                 : ""}
             </p>
-            {!!trace.linkedTraces?.length && onSelectTrace && (
-              <section>
-                <p>Background knowledge extraction</p>
-                {trace.linkedTraces.map((linked, index) => (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    key={linked.traceId}
-                    onClick={() => onSelectTrace(linked.traceId)}
-                  >
-                    Extraction {index + 1} · {linked.status} ·{" "}
-                    {cost(linked.costMicroUsd)}
-                  </Button>
-                ))}
-              </section>
-            )}
             {failure && (
               <button
                 type="button"
@@ -764,10 +740,6 @@ export function SpanDetails({
       "Attribution",
       [
         ["Conversation", span.conversationId],
-        ["Workflow", span.workflowId],
-        ["Node attempt", span.nodeAttemptId],
-        ["Cron job", span.cronJobId],
-        ["Project", span.projectId],
         ["Agent", span.agentId],
         ["Epoch", span.epochId],
         ["Span", span.spanId],

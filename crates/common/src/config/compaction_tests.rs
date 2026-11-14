@@ -1,50 +1,7 @@
 use super::*;
 
 #[test]
-fn global_auto_compaction_migrates_legacy_settings_without_overriding_explicit_global_values() {
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("config.toml");
-    let legacy="[telegram.auto_compaction]\nenabled=false\nidle_minutes=90\ncontext_threshold_percent=80\n";
-    std::fs::write(&path, legacy).unwrap();
-    let old = crate::AppConfig::load_from_path(&path).unwrap();
-    assert_eq!(
-        old.auto_compaction,
-        AutoCompactionConfig {
-            enabled: false,
-            idle_minutes: 90,
-            context_threshold_percent: 80
-        }
-    );
-    old.save_to_path(&path).unwrap();
-    let saved = std::fs::read_to_string(&path).unwrap();
-    assert!(!saved.contains("telegram.auto_compaction"));
-    assert_eq!(
-        crate::AppConfig::load_from_path(&path)
-            .unwrap()
-            .auto_compaction,
-        old.auto_compaction
-    );
-    for (global, expected) in [
-        (
-            "[auto_compaction]\nenabled=true\nidle_minutes=45\ncontext_threshold_percent=0\n",
-            AutoCompactionConfig::default(),
-        ),
-        (
-            "[auto_compaction]\nidle_minutes=15\n",
-            AutoCompactionConfig {
-                idle_minutes: 15,
-                ..Default::default()
-            },
-        ),
-    ] {
-        std::fs::write(&path, format!("{legacy}\n{global}")).unwrap();
-        assert_eq!(
-            crate::AppConfig::load_from_path(&path)
-                .unwrap()
-                .auto_compaction,
-            expected
-        );
-    }
+fn auto_compaction_bounds_validation() {
     for (minutes, percent, valid) in [
         (1, 1, true),
         (10080, 99, true),

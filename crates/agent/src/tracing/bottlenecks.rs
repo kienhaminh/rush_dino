@@ -14,7 +14,7 @@ use super::rollup::RollupFilter;
 const TOP_ITEMS: usize = 20;
 const TOP_TRACES: usize = 3;
 const SUB_PARTS: [&str; 2] = ["skillIndex", "agentIndex"];
-const SIDE_PURPOSES: [&str; 4] = ["compaction", "kg_extraction", "web_fetch", "dreaming"];
+const SIDE_PURPOSES: [&str; 3] = ["compaction", "web_fetch", "dreaming"];
 
 pub const SKILLS_NOTE: &str = "Correlation, not cause: turns that read a skill may differ from \
      turns that did not for reasons other than the skill.";
@@ -158,14 +158,13 @@ async fn load_spans(pool: &SqlitePool, filter: &RollupFilter) -> Result<Vec<Span
          input_excerpt, prompt_tokens, completion_tokens, cache_write_tokens, started_at \
          FROM trace_spans WHERE kind IN ('llm_call', 'tool_call') \
          AND (?1 IS NULL OR started_at >= ?1) AND (?2 IS NULL OR started_at < ?2) \
-         AND (?3 IS NULL OR project_id = ?3) AND (?4 IS NULL OR agent_id = ?4) \
-         AND (?5 IS NULL OR provider = ?5) AND (?6 IS NULL OR model = ?6) \
-         AND (?7 IS NULL OR epoch_id = ?7) AND (?8 IS NULL OR conversation_id = ?8) \
+         AND (?3 IS NULL OR agent_id = ?3) \
+         AND (?4 IS NULL OR provider = ?4) AND (?5 IS NULL OR model = ?5) \
+         AND (?6 IS NULL OR epoch_id = ?6) AND (?7 IS NULL OR conversation_id = ?7) \
          ORDER BY started_at, rowid",
     )
     .bind(&filter.from)
     .bind(&filter.to)
-    .bind(&filter.project_id)
     .bind(&filter.agent_id)
     .bind(&filter.provider)
     .bind(&filter.model)

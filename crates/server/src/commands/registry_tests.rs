@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use rushdino_common::commands::{Catalog, CommandError};
 use serde_json::{json, Value};
 
-use super::{Backends, CommandHandler, Invocation, Registry};
+use super::{CommandHandler, Invocation, Registry};
 
 struct Fake(&'static str, u32);
 
@@ -54,14 +54,6 @@ fn shipped_handlers() -> Vec<Arc<dyn CommandHandler>> {
         "catalog.describe",
         "system.health",
         "system.status",
-        "task.list",
-        "task.get",
-        "task.create",
-        "task.update",
-        "task.delete",
-        "task.start",
-        "task.resume",
-        "task.cancel",
         "run.start",
         "run.get",
         "run.wait",
@@ -69,37 +61,14 @@ fn shipped_handlers() -> Vec<Arc<dyn CommandHandler>> {
         "machine.cleanup",
         "machine.usage",
         "machine.scan",
-        "exec.task",
-        "execution.get",
-        "execution.wait",
-        "execution.input",
-        "execution.cancel",
-        "execution.reconcile",
-        "artifact.put",
-        "artifact.get",
-        "artifact.list",
-        "project.list",
-        "project.get",
-        "project.folder.list",
-        "project.folder.link",
-        "project.folder.unlink",
-        "files.find",
-        "files.search",
-        "files.read",
-        "files.write",
-        "files.patch",
-        "workspace.status",
-        "workspace.diff",
-        "workspace.isolate",
-        "workspace.integrate",
     ]
     .into_iter()
     .map(|id| Arc::new(Fake(id, 1)) as Arc<dyn CommandHandler>)
     .collect()
 }
 
-fn build(catalog: Catalog, handlers: Vec<Arc<dyn CommandHandler>>, backends: Backends) -> String {
-    match Registry::build(Arc::new(catalog), handlers, backends) {
+fn build(catalog: Catalog, handlers: Vec<Arc<dyn CommandHandler>>) -> String {
+    match Registry::build(Arc::new(catalog), handlers) {
         Ok(_) => String::new(),
         Err(error) => error,
     }
@@ -109,7 +78,11 @@ fn build(catalog: Catalog, handlers: Vec<Arc<dyn CommandHandler>>, backends: Bac
 fn handlers_must_match_the_catalog_one_to_one() {
     for (remove, add, expected) in [
         (Some("system.status"), None, &["system.status"][..]),
-        (None, Some(("files.teleport", 1)), &["files.teleport"][..]),
+        (
+            None,
+            Some(("machine.teleport", 1)),
+            &["machine.teleport"][..],
+        ),
         (
             Some("system.health"),
             Some(("system.health", 2)),
@@ -125,11 +98,7 @@ fn handlers_must_match_the_catalog_one_to_one() {
         if let Some((id, version)) = add {
             handlers.push(Arc::new(Fake(id, version)));
         }
-        let error = build(
-            Catalog::compiled().clone(),
-            handlers,
-            Backends::unqualified(),
-        );
+        let error = build(Catalog::compiled().clone(), handlers);
         for text in expected {
             assert!(error.contains(text), "{remove:?} {add:?}: {error}");
         }

@@ -1,6 +1,3 @@
-#[path = "engine_telegram_groups.rs"]
-pub(crate) mod telegram_groups;
-
 use std::sync::{Arc, RwLock};
 
 use tokio::sync::{mpsc, oneshot};
@@ -15,12 +12,9 @@ use uuid::Uuid;
 use crate::{
     agent_manager::AgentManager,
     conversation::ConversationManager,
-    cron_manager::CronManager,
     engine_deps::build_engine_deps,
-    knowledge_graph::KnowledgeGraphAccess,
     memory::MemoryManager,
     runtime::AgentRuntime,
-    system_broker::SharedSystemBroker,
     tool_registry::{SessionToolContext, ToolRegistry},
     usage_metrics_store::UsageMetricsStore,
 };
@@ -87,38 +81,24 @@ pub struct AgentEngine {
     pub(crate) memory: Arc<MemoryManager>,
     pub(crate) skill_manager: Arc<crate::skill_manager::SkillManager>,
     pub(crate) agent_manager: Arc<AgentManager>,
-    pub(crate) cron_manager: Arc<CronManager>,
-    pub(crate) workflow_broker: SharedSystemBroker,
     pub(crate) usage_metrics: Arc<UsageMetricsStore>,
     pub(crate) provider_name: String,
     pub(crate) auth_method: AuthMethod,
-    pub(crate) knowledge_graph: Option<Arc<dyn KnowledgeGraphAccess>>,
     pub(crate) jev: Option<Arc<JevClient>>,
     pub(crate) session_ctx: Arc<SessionToolContext>,
     pub(crate) message_store: Arc<crate::agent_message_store::AgentMessageStore>,
-    pub project_team: Arc<crate::project_team::ProjectTeam>,
-    pub project_requests: Arc<crate::project_requests::ProjectRequests>,
-    /// Studio action calls waiting for the page that hosts their session.
-    pub studio_actions: Arc<crate::studios::actions::StudioActionGate>,
     pub(crate) config: AgentConfig,
     /// Shared runtime override — same Arc as RuntimeState.thinking_level_override.
     pub(crate) thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
     pub(crate) runtime: Arc<AgentRuntime>,
     pub(crate) pending_assistant_runs: crate::engine_assistant_runs::PendingAssistantRuns,
     pub(crate) tracer: Arc<crate::tracing::TraceStore>,
-    pub(crate) safety: Arc<crate::safety::Safety>,
     pub(crate) epochs: Arc<crate::epoch::EpochStore>,
-    pub(crate) experiments: Arc<crate::experiments::ExperimentStore>,
-    pub(crate) trials: Arc<crate::experiments::TrialStore>,
-    pub(crate) suites: Arc<crate::experiments::SuiteStore>,
-    pub(crate) trials_dir: std::path::PathBuf,
     pub(crate) background: crate::background_model::BackgroundModels,
     pub(crate) images: Arc<crate::images::ImageGenerator>,
     pub(crate) process_launcher: Arc<crate::engine_background_processes::ProcessLauncher>,
     inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
     inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
-    pub(crate) kg_ingestion_notify: Arc<tokio::sync::Notify>,
-    kg_ingestion_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
     pub(crate) pending_epoch_cache: Arc<crate::pending_epoch_cache::PendingEpochCache>,
 }
 
@@ -185,9 +165,6 @@ pub(crate) struct AssistantRunJob {
     pub(crate) ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     pub(crate) completion_tx:
         Option<oneshot::Sender<std::result::Result<AssistantRunOutput, String>>>,
-    pub(crate) task_id: Option<String>,
-    /// The source the run was inserted with.
-    pub(crate) source: Option<String>,
 }
 
 #[derive(Default)]
@@ -231,41 +208,16 @@ pub(crate) async fn persist_usage_metric_from_execution(
 
 impl AgentEngine {
     pub fn start_background_work(self: &Arc<Self>) {
-        let mut kg_task = self
-            .kg_ingestion_task
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if kg_task.is_none() {
-            if let Some(graph) = &self.knowledge_graph {
-                *kg_task = Some(crate::engine_kg_ingestion::start(
-                    self.pool.clone(),
-                    graph.clone(),
-                    self.kg_ingestion_notify.clone(),
-                    self.tracer.clone(),
-                    self.trace_identity(),
-                ));
-            }
-        }
-        drop(kg_task);
         let mut task = self
             .inbox_task
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if task.is_none() {
-            *task = Some(self.inbox_dispatcher.clone().start(Arc::downgrade(self)));
+            *task = Some(self.inbox_dispatcher.clone().start());
         }
     }
 
     pub async fn stop_background_work(&self) {
-        let kg_task = self
-            .kg_ingestion_task
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .take();
-        if let Some(task) = kg_task {
-            let _ = task.stop.send(true);
-            let _ = task.task.await;
-        }
         let task = self
             .inbox_task
             .lock()
@@ -274,13 +226,6 @@ impl AgentEngine {
         if let Some(task) = task {
             let _ = task.stop.send(true);
             let _ = task.task.await;
-            match sqlx::query_scalar::<_,String>("SELECT p.run_id FROM runtime_run_projects p JOIN runtime_runs r ON r.id=p.run_id WHERE r.source IN ('project_pm','project_main') AND r.state NOT IN ('completed','failed','aborted')").fetch_all(self.pool.as_ref()).await {
-                Ok(runs) => for run in runs {
-                    if let Err(error) = self.workflow_broker.discard_run_decisions(&run).await { tracing::warn!(%error, "Project decisions cleanup failed"); }
-                },
-                Err(error) => tracing::warn!(%error, "Project run cleanup failed"),
-            }
-            let _ = self.project_requests.broadcast.send(serde_json::json!({"type":"conversation_activity","conversation_id":"desktop","source":"desktop","activity":"project_restart"}));
         }
     }
 
@@ -290,7 +235,6 @@ impl AgentEngine {
         auth_method: AuthMethod,
     ) -> Result<Self> {
         let provider = input.provider.clone();
-        let knowledge_graph = input.knowledge_graph.clone();
         let jev = input.jev.clone();
         let config = input.config.clone();
         let runtime = input.runtime.clone();
@@ -310,17 +254,12 @@ impl AgentEngine {
                 auth_method: match auth_method {
                     AuthMethod::ApiKey => "apikey",
                     AuthMethod::OAuth => "oauth",
-                    AuthMethod::None => "none",
                 }
                 .to_owned(),
             },
         )?;
 
         let usage_metrics = Arc::new(UsageMetricsStore::new(deps.pool.clone()));
-        let experiments = Arc::new(crate::experiments::ExperimentStore::new(deps.pool.clone()));
-        let trials = Arc::new(crate::experiments::TrialStore::new(deps.pool.clone()));
-        let suites = Arc::new(crate::experiments::SuiteStore::new(deps.pool.clone()));
-        let trials_dir = crate::experiments::trials_dir(&deps.home_dir);
 
         let inbox_dispatcher = Arc::new(
             crate::inbox_dispatcher::InboxDispatcher::new(
@@ -329,33 +268,24 @@ impl AgentEngine {
                 deps.task_memory.clone(),
                 deps.home_dir.clone(),
                 deps.message_notify.clone(),
-                safety.clone(),
+                safety,
             )
-            .with_projects(deps.project_requests.clone())
             .with_background(background.clone()),
         );
 
         Ok(Self {
             inbox_dispatcher,
             inbox_task: Default::default(),
-            kg_ingestion_task: Default::default(),
-            kg_ingestion_notify: Arc::new(tokio::sync::Notify::new()),
             provider,
             pool: deps.pool.clone(),
-            project_team: deps.project_team,
-            project_requests: deps.project_requests,
-            studio_actions: deps.studio_actions,
             conversation: deps.conversation,
             tool_registry: deps.tool_registry,
             memory: deps.memory,
             skill_manager: deps.skill_manager,
             agent_manager: deps.agent_manager,
-            cron_manager: deps.cron_manager,
-            workflow_broker: deps.workflow_broker,
             usage_metrics,
             provider_name,
             auth_method,
-            knowledge_graph,
             jev,
             session_ctx: deps.session_ctx,
             message_store: deps.message_store,
@@ -364,12 +294,7 @@ impl AgentEngine {
             runtime,
             pending_assistant_runs: Default::default(),
             tracer: deps.tracer,
-            safety,
             epochs: deps.epochs,
-            experiments,
-            trials,
-            suites,
-            trials_dir,
             background,
             images: deps.images,
             process_launcher: deps.process_launcher,
@@ -381,40 +306,14 @@ impl AgentEngine {
         self.pending_epoch_cache.bump();
     }
 
-    pub(crate) async fn maybe_ingest_message(&self, source_type: &str, message: &Message) {
-        if self.jev.is_some() && message.role != Role::User {
-            return;
-        }
-        let Some(graph) = &self.knowledge_graph else {
-            return;
-        };
-        if let Err(err) = graph
-            .ingest_text(
-                source_type,
-                &message.id,
-                &message.content,
-                crate::project_scope::current().as_ref(),
-            )
-            .await
-        {
-            tracing::debug!("knowledge graph ingest failed for {}: {err}", message.id);
-        }
-    }
-
     /// The recall hint for `user_input` (ADR 0051): a pointer at the tail of the context to the
-    /// most related Memory item and Library document of the turn's scope, if any clearly relates.
+    /// most related Memory item, if it clearly relates.
     pub(crate) async fn recall_hint_message(&self, user_input: &str) -> Option<Message> {
-        let library =
-            crate::library::Library::new((*self.pool).clone(), self.memory.root().clone(), None);
         let sources = crate::recall_hint::RecallSources {
             pool: self.pool.as_ref(),
             memory: self.memory.as_ref(),
-            library: &library,
-            graph: self.knowledge_graph.as_deref(),
         };
-        let scope =
-            crate::project_scope::current().unwrap_or(crate::project_scope::ProjectScope::Main);
-        let hint = crate::recall_hint::hint(&sources, user_input, &scope).await?;
+        let hint = crate::recall_hint::hint(&sources, user_input).await?;
         let mut message = Message::new(Uuid::new_v4().to_string(), Role::User, hint);
         message.is_ephemeral = Some(true);
         Some(message)
@@ -428,53 +327,16 @@ impl AgentEngine {
         )
     }
 
-    /// The body of the pinned instructions delivered in `project`, or globally.
-    pub(crate) async fn pinned_section(&self, project: Option<&str>) -> Option<String> {
-        self.pinned_instructions().brief(project).await
+    /// The body of the pinned instructions delivered.
+    pub(crate) async fn pinned_section(&self) -> Option<String> {
+        self.pinned_instructions().brief().await
     }
 
-    /// The attribute a pin of `text` in `project` sets, chosen by Jev when it is available.
-    pub async fn pin_attribute(&self, project: Option<&str>, text: &str) -> String {
+    /// The attribute a pin of `text` sets, chosen by Jev when it is available.
+    pub async fn pin_attribute(&self, text: &str) -> String {
         self.pinned_instructions()
-            .classify_attribute(self.jev.as_deref(), project, text)
+            .classify_attribute(self.jev.as_deref(), text)
             .await
-    }
-
-    pub async fn route_model_effort_with_jev(
-        &self,
-        user_input: &str,
-        provider: &Provider,
-    ) -> Option<(String, ThinkingLevel)> {
-        let (tier, effort) = self.background.route(user_input).await?;
-        let resolved = provider.resolve_tier(tier);
-        tracing::info!(
-            model = %resolved.model,
-            tier = %tier.as_str(),
-            effort = ?effort,
-            "Jev routed model and reasoning effort"
-        );
-        Some((resolved.model, effort))
-    }
-
-    /// Jev's model and effort for a Workflow node, never above `pinned`, the model the Workflow was
-    /// made with; `None` in manual mode, where the node runs `pinned`.
-    pub async fn route_workflow_node(
-        &self,
-        instructions: &str,
-        provider: &Provider,
-        pinned: &str,
-    ) -> Option<(String, ThinkingLevel)> {
-        if self.config.model_selection != rushdino_common::config::ModelSelection::Auto {
-            return None;
-        }
-        let (tier, effort) = self.background.route(instructions).await?;
-        let resolved = provider.resolve_tier(provider.cap_tier(tier, pinned));
-        tracing::info!(model = %resolved.model, tier = %tier.as_str(), effort = ?effort, "Jev routed a Workflow node");
-        Some((resolved.model, effort))
-    }
-
-    pub fn trace_store(&self) -> &Arc<crate::tracing::TraceStore> {
-        &self.tracer
     }
 
     pub fn trace_identity(&self) -> crate::tracing::ModelIdentity {
@@ -484,7 +346,6 @@ impl AgentEngine {
             auth_method: match self.auth_method {
                 rushdino_common::config::AuthMethod::ApiKey => "apikey",
                 rushdino_common::config::AuthMethod::OAuth => "oauth",
-                rushdino_common::config::AuthMethod::None => "none",
             }
             .to_owned(),
         }
@@ -528,14 +389,6 @@ impl AgentEngine {
 
 impl Drop for AgentEngine {
     fn drop(&mut self) {
-        if let Some(task) = self
-            .kg_ingestion_task
-            .get_mut()
-            .unwrap_or_else(|error| error.into_inner())
-            .take()
-        {
-            task.task.abort();
-        }
         if let Some(task) = self
             .inbox_task
             .get_mut()

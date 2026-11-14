@@ -1,6 +1,6 @@
 ---
 name: prototype
-description: Build throwaway code that answers one design question. Use when asked to sanity-check a state model or logic, or to explore what a UI should look like, before committing to an implementation or a Spec.
+description: Build throwaway code that answers one design question. Use when asked to sanity-check a state model or logic, or to explore what a UI should look like, before committing to an implementation.
 license: MIT; adapted from Matt Pocock's skills, see NOTICE.md
 metadata:
   author: RushDino
@@ -25,4 +25,4 @@ When the question is ambiguous and nobody is reachable, pick the branch that mat
 3. **In-memory state**, unless persistence is the question.
 4. **No polish**: no tests, no abstractions, only what makes it runnable.
 5. **Show the state** after every action or variant switch.
-6. **Capture the answer**: record the verdict and the question it settled in the Spec's `## Notes` or a Decision, fold the validated decision into real code, and keep the prototype itself out of the main branch.
+6. **Capture the answer**: record the verdict and the question it settled in a Decision, fold the validated decision into real code, and keep the prototype itself out of the main branch.

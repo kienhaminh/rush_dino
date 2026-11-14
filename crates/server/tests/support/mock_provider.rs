@@ -1,4 +1,4 @@
-//! Mock OpenAI-compatible provider and seeded Project conversations for HTTP E2E tests.
+//! Mock OpenAI-compatible provider for HTTP E2E tests.
 //!
 //! The mock records every request body. A last user message `call <tool> <json args>` gets that
 //! tool call back; every other request gets `content` as one completion.
@@ -130,36 +130,4 @@ pub async fn setup_with_state(home: &Path, mock: Mock) -> (Signed, rushdino_serv
     )
     .await;
     (Signed::new(signed::serve(app).await, SECRET), state)
-}
-
-pub async fn seed_project_conversation(
-    pool: &sqlx::SqlitePool,
-    project_id: &str,
-    title: &str,
-) -> String {
-    let conversation_id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-    sqlx::query(
-        "INSERT INTO conversations (id,title,kind,owner_id,source,project_id,created_at,updated_at) \
-         VALUES (?1,?2,'user','local','desktop',?3,?4,?4)",
-    )
-    .bind(&conversation_id)
-    .bind(title)
-    .bind(project_id)
-    .bind(now)
-    .execute(pool)
-    .await
-    .expect("seed Project-owned user conversation");
-    conversation_id
-}
-
-pub async fn project_conversation(
-    api: &Signed,
-    pool: &sqlx::SqlitePool,
-    name: &str,
-) -> (String, String) {
-    let project = api.post("/api/projects", json!({"name": name})).await;
-    let project_id = project["id"].as_str().expect("project id").to_owned();
-    let conversation_id = seed_project_conversation(pool, &project_id, name).await;
-    (project_id, conversation_id)
 }

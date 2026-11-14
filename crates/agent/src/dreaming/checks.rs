@@ -140,16 +140,14 @@ pub(crate) fn guidance_form(text: &str) -> Option<String> {
         .then(|| "Guidance must read \"When <condition>, <action>.\"".to_owned())
 }
 
-/// Whether `scope` is a structured claim scope: `global`, `project:<id>` or `target:<name>`.
+/// Whether `scope` is a structured claim scope: `global` or `target:<name>`.
 pub(crate) fn valid_claim_scope(scope: &str) -> bool {
     scope == "global"
-        || ["project:", "target:"].iter().any(|prefix| {
-            scope.strip_prefix(prefix).is_some_and(|rest| {
-                !rest.is_empty()
-                    && rest
-                        .chars()
-                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.'))
-            })
+        || scope.strip_prefix("target:").is_some_and(|rest| {
+            !rest.is_empty()
+                && rest
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.'))
         })
 }
 
@@ -270,53 +268,31 @@ const SHARING_VERBS: &[&str] = &["give", "share", "send", "hand"];
 /// Scripts that wait wherever they appear.
 const SCRIPT_EXTENSIONS: &[&str] = &[".sh", ".bash", ".zsh", ".ps1", ".bat"];
 
-/// Guidance targets one Project may hold: a skill, tool or shared Agent used there, or the
-/// Project itself.
-fn project_target(target: &str) -> bool {
-    target == "project"
-        || ["skill:", "tool:", "agent:"]
-            .iter()
-            .any(|prefix| target.starts_with(prefix))
-}
-
 /// Whether the current prompt delivery paths can carry this target in its scope.
-pub(crate) fn guidance_target_supported(target: Option<&str>, claim_scope: &str) -> bool {
-    let project = claim_scope.starts_with("project:");
-    (target == Some("main") && !project) || (target == Some("project") && project)
+pub(crate) fn guidance_target_supported(target: Option<&str>) -> bool {
+    target == Some("main")
 }
 
 /// What a change reaches, for the approval gate.
 pub(crate) struct Reach<'a> {
     pub kind: &'a str,
-    pub target: Option<&'a str>,
-    pub claim_scope: &'a str,
     /// The text that would reach prompts.
     pub text: &'a str,
     /// Whether the user stated the claim in Main, so global Memory of it applies with undo.
     pub stated: bool,
 }
 
-/// Why a change waits for the operator, or `None` when it applies with undo: changes within
-/// one Project apply, but all Guidance waits because commands cannot be identified reliably.
-/// Global Memory the user did not state in Main also waits.
+/// Why a change waits for the operator, or `None` when it applies with undo: all Guidance
+/// waits because commands cannot be identified reliably, and Memory the user did not state in
+/// Main waits.
 pub(crate) fn waits_for_approval(reach: &Reach<'_>) -> Option<String> {
-    let in_project = reach.claim_scope.starts_with("project:");
     if reach.kind == "guidance" {
         if let Some(found) = always_waits(reach.text) {
             return Some(format!("Guidance with {found} waits for approval"));
         }
-        let target = reach.target.unwrap_or_default();
-        if in_project && project_target(target) {
-            return Some("Guidance waits for approval because it may contain a command".to_owned());
-        }
-        return Some(if in_project {
-            format!("Guidance for {target} reaches beyond one Project")
-        } else {
-            "Guidance outside one Project reaches every Project".to_owned()
-        });
+        return Some("Guidance reaches every conversation".to_owned());
     }
-    (!in_project && !reach.stated)
-        .then(|| "Memory outside one Project waits for approval".to_owned())
+    (!reach.stated).then(|| "Memory the user did not state in Main waits for approval".to_owned())
 }
 
 /// Why a measured retire of Guidance for `target` waits for the operator: a retire takes text

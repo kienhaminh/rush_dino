@@ -16,7 +16,9 @@ type Trace = import("./MessageTrace").Trace;
 
 const start = "2026-11-05T10:00:00.000Z";
 
-function span(partial: Partial<Span> & Pick<Span, "spanId" | "kind" | "name" | "status">): Span {
+function span(
+  partial: Partial<Span> & Pick<Span, "spanId" | "kind" | "name" | "status">,
+): Span {
   return {
     parentSpanId: partial.spanId === "root" ? null : "root",
     provider: null,
@@ -24,10 +26,7 @@ function span(partial: Partial<Span> & Pick<Span, "spanId" | "kind" | "name" | "
     agentId: null,
     failureClass: null,
     conversationId: null,
-    workflowId: null,
     nodeAttemptId: null,
-    cronJobId: null,
-    projectId: null,
     epochId: null,
     authMethod: null,
     retentionPin: false,
@@ -53,7 +52,11 @@ function traceOf(shell: Span): Trace {
     name: "request",
     status: "running",
   });
-  return { traceId: "tr", root: { span: root, children: [] }, spans: [root, shell] };
+  return {
+    traceId: "tr",
+    root: { span: root, children: [] },
+    spans: [root, shell],
+  };
 }
 
 async function textOf(trace: Trace): Promise<string> {

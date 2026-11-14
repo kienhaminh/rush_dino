@@ -75,8 +75,8 @@ async fn a_fresh_or_upgraded_home_is_authenticated_from_its_first_start() {
             .status();
         assert_eq!(unsigned, StatusCode::UNAUTHORIZED, "{case}: unsigned read");
         let unsigned_write = client
-            .post(format!("{}/api/system/kill-switch", server.base))
-            .json(&json!({"engaged": true}))
+            .post(format!("{}/api/sessions/desktop/reset", server.base))
+            .json(&json!({}))
             .send()
             .await
             .unwrap()

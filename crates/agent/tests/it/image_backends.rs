@@ -49,7 +49,7 @@ impl Outcome {
                     "invalid image or tool guard failure".into(),
                 ))
             }
-            Self::Halted => return Err(AppError::Halted(HaltReason::KillSwitch, "stopped".into())),
+            Self::Halted => return Err(AppError::Halted(HaltReason::AgentPaused, "paused".into())),
             Self::Refused => {
                 return Err(AppError::Refused {
                     kind: RefusalKind::Invalid,
@@ -352,7 +352,7 @@ async fn invalid_arguments_do_not_attempt_a_backend_and_exhaustion_reports_conne
 }
 
 #[tokio::test]
-async fn image_skill_is_installed_offline_with_its_evaluation_suite() {
+async fn image_skill_is_installed_offline() {
     let home = tempfile::tempdir().unwrap();
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
     let skill = home.path().join("skills/image-generator/SKILL.md");
@@ -362,11 +362,6 @@ async fn image_skill_is_installed_offline_with_its_evaluation_suite() {
         include_str!("../../../common/src/skills/image-generator/SKILL.md")
     );
     rushdino_common::skill_format::parse_installed("image-generator", &installed).unwrap();
-    let suite: Value = serde_json::from_slice(
-        &std::fs::read(home.path().join("skills/image-generator/evals/suite.json")).unwrap(),
-    )
-    .unwrap();
-    assert!(suite["inputs"].as_array().unwrap().len() >= 3);
     let artifact =
         std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("image_generator_installed.md");
     std::fs::write(artifact, installed).unwrap();

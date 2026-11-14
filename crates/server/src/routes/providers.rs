@@ -581,7 +581,7 @@ pub async fn test_provider_connection(
         return Ok(Json(TestConnectionResponse {
             ok: false,
             message: format!(
-                "Choose a model for {} in chat first, then test again.",
+                "Set a model for {} with `rushdino configure --model` first, then test again.",
                 profile.name
             ),
             remote_verified: false,
@@ -771,20 +771,6 @@ pub(crate) fn load_profile_catalog(
         );
         return Ok((profile, defaults));
     }
-    if profile_id.eq_ignore_ascii_case("ollama") {
-        let profile = ProviderProfile {
-            id: "ollama".to_owned(),
-            name: "Ollama".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            base_url: Some(config.ollama.base_url.clone()),
-        };
-        let defaults = rushdino_providers::catalog::get_static_models_for_auth(
-            profile.provider_kind.clone(),
-            &profile.auth_method,
-        );
-        return Ok((profile, defaults));
-    }
 
     let profile = config
         .profiles
@@ -931,10 +917,10 @@ mod tests {
                 true,
             ),
             (
-                "OAuth for Ollama",
-                Provider::Ollama,
+                "OAuth for a key-only provider",
+                Provider::OpenRouter,
                 AuthMethod::OAuth,
-                Some("http://localhost:11434".to_owned()),
+                None,
                 false,
             ),
         ] {

@@ -8,7 +8,7 @@ use rushdino_common::Result;
 
 use crate::runtime::types::{
     RunDetail, RunEventRecord, RunKind, RunListFilter, RunOriginMetadata, RunPolicySnapshot,
-    RunSnapshot, RunState, PROJECT_SYNTHESIS_SOURCE,
+    RunSnapshot, RunState,
 };
 
 #[derive(Debug, Clone)]
@@ -193,10 +193,9 @@ impl RunStore {
         // Collect IDs of non-terminal runs before the batch update (for event insertion).
         let stale_ids: Vec<String> = sqlx::query(
             "SELECT id FROM runtime_runs WHERE state NOT IN ('completed', 'failed', 'aborted') \
-             AND created_at < ?1 AND COALESCE(source,'') != ?2 AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id) AND NOT EXISTS (SELECT 1 FROM approval_checkpoints a WHERE a.run_id=runtime_runs.id AND a.state IN ('pending','answered')) AND NOT EXISTS (SELECT 1 FROM approval_requests q WHERE q.run_id=runtime_runs.id AND q.state IN ('pending','answered')) AND NOT EXISTS (SELECT 1 FROM turn_checkpoints t WHERE t.run_id=runtime_runs.id) AND NOT EXISTS (WITH RECURSIVE frames(frame) AS (SELECT a.checkpoint_json FROM approval_checkpoints a JOIN runtime_runs r ON r.id=a.run_id WHERE a.state IN ('pending','answered') AND r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT t.checkpoint_json FROM turn_checkpoints t JOIN runtime_runs r ON r.id=t.run_id WHERE r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT child.value FROM frames,json_each(frames.frame,'$.react.children') child WHERE child.type='object') SELECT 1 FROM frames WHERE json_extract(frame,'$.metadata.child_run_id')=runtime_runs.id) LIMIT 500",
+             AND created_at < ?1 AND NOT EXISTS (SELECT 1 FROM approval_checkpoints a WHERE a.run_id=runtime_runs.id AND a.state IN ('pending','answered')) AND NOT EXISTS (SELECT 1 FROM approval_requests q WHERE q.run_id=runtime_runs.id AND q.state IN ('pending','answered')) AND NOT EXISTS (SELECT 1 FROM turn_checkpoints t WHERE t.run_id=runtime_runs.id) AND NOT EXISTS (WITH RECURSIVE frames(frame) AS (SELECT a.checkpoint_json FROM approval_checkpoints a JOIN runtime_runs r ON r.id=a.run_id WHERE a.state IN ('pending','answered') AND r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT t.checkpoint_json FROM turn_checkpoints t JOIN runtime_runs r ON r.id=t.run_id WHERE r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT child.value FROM frames,json_each(frames.frame,'$.react.children') child WHERE child.type='object') SELECT 1 FROM frames WHERE json_extract(frame,'$.metadata.child_run_id')=runtime_runs.id) LIMIT 500",
         )
         .bind(booted_at)
-        .bind(PROJECT_SYNTHESIS_SOURCE)
         .fetch_all(self.pool.as_ref())
         .await?
         .into_iter()
@@ -218,13 +217,11 @@ impl RunStore {
                 completed_at = ?1,
                 updated_at   = ?1
             WHERE state NOT IN ('completed', 'failed', 'aborted') AND created_at < ?2
-              AND COALESCE(source,'') != ?3 AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id)
               AND NOT EXISTS (SELECT 1 FROM approval_checkpoints a WHERE a.run_id=runtime_runs.id AND a.state IN ('pending','answered')) AND NOT EXISTS (SELECT 1 FROM approval_requests q WHERE q.run_id=runtime_runs.id AND q.state IN ('pending','answered')) AND NOT EXISTS (SELECT 1 FROM turn_checkpoints t WHERE t.run_id=runtime_runs.id) AND NOT EXISTS (WITH RECURSIVE frames(frame) AS (SELECT a.checkpoint_json FROM approval_checkpoints a JOIN runtime_runs r ON r.id=a.run_id WHERE a.state IN ('pending','answered') AND r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT t.checkpoint_json FROM turn_checkpoints t JOIN runtime_runs r ON r.id=t.run_id WHERE r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT child.value FROM frames,json_each(frames.frame,'$.react.children') child WHERE child.type='object') SELECT 1 FROM frames WHERE json_extract(frame,'$.metadata.child_run_id')=runtime_runs.id)
             "#,
         )
         .bind(&now)
         .bind(booted_at)
-        .bind(PROJECT_SYNTHESIS_SOURCE)
         .execute(self.pool.as_ref())
         .await?;
 
@@ -361,14 +358,7 @@ impl RunStore {
               AND (?3 IS NULL OR source = ?3)
               AND (?4 IS NULL OR session_id = ?4)
               AND (?5 IS NULL OR conversation_id = ?5)
-              AND (?7 = 0 OR (
-                SELECT (?8 IS NOT NULL AND project = ?8) OR (?9 = 1 AND project IS NULL)
-                FROM (SELECT CASE
-                  WHEN EXISTS (SELECT 1 FROM conversations c WHERE c.id = runtime_runs.conversation_id)
-                  THEN (SELECT c.project_id FROM conversations c WHERE c.id = runtime_runs.conversation_id)
-                  ELSE (SELECT c.project_id FROM conversations c WHERE c.id = runtime_runs.session_id)
-                END AS project)
-              ))
+              AND ?7
             ORDER BY created_at DESC
             LIMIT ?6
             "#,
@@ -379,9 +369,7 @@ impl RunStore {
         .bind(filter.session_id)
         .bind(filter.conversation_id)
         .bind(filter.limit.max(1))
-        .bind(filter.reach.as_ref().is_some_and(|reach| !reach.all))
-        .bind(filter.reach.as_ref().and_then(|reach| reach.project.clone()))
-        .bind(filter.reach.as_ref().is_some_and(|reach| reach.general))
+        .bind(filter.reach.as_ref().is_none_or(|reach| reach.all))
         .fetch_all(self.pool.as_ref())
         .await?;
 
@@ -457,11 +445,31 @@ impl RunStore {
 
     pub async fn patch_run(&self, run_id: &str, patch: RunPatch) -> Result<RunSnapshot> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let snapshot = Self::patch_run_on(&mut tx, run_id, patch).await?;
+        tx.commit().await?;
+        Ok(snapshot)
+    }
+
+    pub(crate) async fn patch_run_on(
+        connection: &mut SqliteConnection,
+        run_id: &str,
+        mut patch: RunPatch,
+    ) -> Result<RunSnapshot> {
         let row = sqlx::query("SELECT * FROM runtime_runs WHERE id=?")
             .bind(run_id)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut *connection)
             .await?;
         let mut current = map_run_row(row)?;
+        if current.state.is_terminal() {
+            return Ok(current);
+        }
+        if current.abort_requested && patch.state.is_some_and(RunState::is_terminal) {
+            patch.state = Some(RunState::Aborted);
+            patch.output_text = FieldUpdate::Clear;
+            patch.event_type = Some("aborted".into());
+            patch.event_message =
+                Some("Run output was discarded because an abort was requested.".into());
+        }
         let now = Utc::now().to_rfc3339();
 
         if let Some(state) = patch.state {
@@ -540,7 +548,7 @@ impl RunStore {
         .bind(&current.started_at)
         .bind(&current.completed_at)
         .bind(&current.updated_at)
-        .execute(&mut *tx)
+        .execute(&mut *connection)
         .await?;
 
         if let Some(event_type) = patch.event_type {
@@ -552,10 +560,9 @@ impl RunStore {
                 patch.event_message,
                 &current.policy,
             )
-            .execute(&mut *tx)
+            .execute(&mut *connection)
             .await?;
         }
-        tx.commit().await?;
         Ok(current)
     }
 
@@ -628,8 +635,8 @@ impl RunStore {
         Ok(())
     }
 
-    /// Reset ordinary run history, retaining unresolved/invalid managed evidence and
-    /// unfinished Project synthesis. Retained ordinary workers are aborted, not revived;
+    /// Reset run history, retaining unresolved/invalid managed evidence.
+    /// Retained workers are aborted, not revived;
     /// their ids are returned too so the caller drops any held queue jobs.
     /// Retained run input/output and events remain visible in run history even though
     /// the conversation transcript is cleared separately by the reset caller.
@@ -664,30 +671,26 @@ impl RunStore {
             .collect();
         let invalid = serde_json::json!(invalid).to_string();
         let retained: Vec<String> = sqlx::query_scalar(&format!(
-            "SELECT id FROM runtime_runs WHERE conversation_id=?1 AND EXISTS ({evidence}) \
-             AND NOT (COALESCE(source,'')=?3 AND state NOT IN ('completed','failed','aborted'))"
+            "SELECT id FROM runtime_runs WHERE conversation_id=?1 AND EXISTS ({evidence})"
         ))
         .bind(conversation_id)
         .bind(&invalid)
-        .bind(PROJECT_SYNTHESIS_SOURCE)
         .fetch_all(&mut *tx)
         .await?;
         let now = Utc::now().to_rfc3339();
         let retired: Vec<String> = sqlx::query_scalar(&format!(
-            "UPDATE runtime_runs SET state='aborted',abort_requested=1,queue_position=NULL,active_tool=NULL,completed_at=?4,updated_at=?4 \
+            "UPDATE runtime_runs SET state='aborted',abort_requested=1,queue_position=NULL,active_tool=NULL,completed_at=?3,updated_at=?3 \
              WHERE conversation_id=?1 AND state NOT IN ('completed','failed','aborted') \
-             AND COALESCE(source,'')!=?3 AND EXISTS ({evidence}) RETURNING id"
+             AND EXISTS ({evidence}) RETURNING id"
         ))
-        .bind(conversation_id).bind(&invalid).bind(PROJECT_SYNTHESIS_SOURCE).bind(now)
+        .bind(conversation_id).bind(&invalid).bind(now)
         .fetch_all(&mut *tx).await?;
         let mut cleared: Vec<String> = sqlx::query_scalar(&format!(
             "DELETE FROM runtime_runs WHERE conversation_id=?1 \
-             AND NOT (COALESCE(source,'')=?3 AND state NOT IN ('completed','failed','aborted')) \
              AND NOT EXISTS ({evidence}) RETURNING id"
         ))
         .bind(conversation_id)
         .bind(&invalid)
-        .bind(PROJECT_SYNTHESIS_SOURCE)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;

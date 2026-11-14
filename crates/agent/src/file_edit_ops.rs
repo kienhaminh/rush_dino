@@ -474,7 +474,6 @@ pub async fn edit_file(
     let out = file.encode(&applied.text);
     fs::write(&canonical, &out).await?;
     states.record(session, &canonical, &out, modified(&canonical).await);
-    crate::code_checks::record_change(&canonical);
     Ok(Changed {
         diff: if secret {
             WITHHELD.to_owned()
@@ -515,7 +514,6 @@ pub async fn write_file(
             content.as_bytes(),
             modified(&canonical).await,
         );
-        crate::code_checks::record_change(&canonical);
         return Ok(Changed {
             path: canonical,
             created: true,
@@ -541,9 +539,6 @@ pub async fn write_file(
     fs::write(&canonical, &out).await?;
     states.record(session, &canonical, &out, modified(&canonical).await);
     let new_text = TextFile::decode(&out).map(|f| f.text).unwrap_or_default();
-    if new_text != file.text {
-        crate::code_checks::record_change(&canonical);
-    }
     Ok(Changed {
         diff: if secret {
             WITHHELD.to_owned()

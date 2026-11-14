@@ -1,18 +1,18 @@
 ---
 name: rushdino-cli
-description: Use the rushdino CLI to manage RushDino system operations. Covers session management, images, sending messages to agents, recovering workflows, and managing projects, skills, config and runs. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
+description: Use the rushdino CLI to manage RushDino system operations. Covers session management, images, sending messages to agents, and managing skills, config and runs. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
 metadata:
   category: system
-  tags: rushdino, cli, sessions, images, workflows, projects, skills, config, runs
+  tags: rushdino, cli, sessions, images, skills, config, runs
 ---
 
 # rushdino CLI Reference
 
-Use the `bash` tool to invoke these commands. Discover current contracts with `rushdino catalog list --json`, `rushdino catalog describe --command-id <scope.operation> --json` and command `--help`. Task and Run catalog commands return one JSON envelope on stdout by default; older commands use `--json` where documented. Config and skill management below have not migrated to the catalog contract.
+Use the `bash` tool to invoke these commands. Discover current contracts with `rushdino catalog list --json`, `rushdino catalog describe --command-id <scope.operation> --json` and command `--help`. Run catalog commands return one JSON envelope on stdout by default; older commands use `--json` where documented. Config and skill management below have not migrated to the catalog contract.
 
-For Task and Run result interpretation, version conflicts and recovery after an unknown result, load `agent-cli` and follow its “Tasks and Runs” section. Full argument syntax belongs to the live catalog/help, not this reference.
+For Run result interpretation and recovery after an unknown result, load `agent-cli` and follow its “Runs” section. Full argument syntax belongs to the live catalog/help, not this reference.
 
-From an agent's shell the CLI runs as that agent. Rows marked **Main** run only from Main's own shell (in its own chat, not delegated; Main in a Project acts only on that Project); a teammate, delegate, Project agent, Workflow session, scheduled turn or background session gets 403 `operator_only` from them, so ask Main or the user. A background session (a UI action) only reads: a command that changes anything gets 403 `read_only`. Credentials and provider keys, `security.*` and the other settings that bound agents, approving drafts, Specs and Workflows, Environment handoff and releasing the kill switch are the operator's alone: everyone gets `operator_only`, so ask the user to do them in the app.
+From an agent's shell the CLI runs as that agent. Rows marked **Main** run only from Main's own shell (in its own chat, not delegated); a teammate, delegate or background session gets 403 `operator_only` from them, so ask Main or the user. A background session (a UI action) only reads: a command that changes anything gets 403 `read_only`. Credentials and provider keys, `security.*` and the other settings that bound agents are the operator's alone: everyone gets `operator_only`, so ask the user to do them in the app.
 
 ---
 
@@ -20,8 +20,8 @@ From an agent's shell the CLI runs as that agent. Rows marked **Main** run only 
 
 | Command | Purpose | Example |
 |---------|---------|---------|
-| `rushdino session list [--project <id> \| --global] [--json]` | List sessions; each has `layer` (`project` with `projectName`, or `global`). General sessions are the user's and Main's: Main in a Project sees that Project's and general ones, any other agent only its own Project's (none outside a Project; recall past talk with `session search`) | `rushdino session list --project p1 --json` |
-| `rushdino session get <id> [--json]` | Get session details, with its layer and Project | `rushdino session get abc123 --json` |
+| `rushdino session list [--json]` | List sessions; they are the user's and Main's, and only Main sees them (recall past talk with `session search`) | `rushdino session list --json` |
+| `rushdino session get <id> [--json]` | Get session details | `rushdino session get abc123 --json` |
 | `rushdino session history <id> [--limit N] [--json]` | **Main.** A session's latest runs | `rushdino session history abc123 --json` |
 
 Sessions are not created, archived or deleted from the CLI.
@@ -50,36 +50,13 @@ It waits minutes: give the `bash` call a `timeoutSeconds` of 200.
 
 ---
 
-## Workflow recovery
-
-| Command | Purpose | Example |
-|---------|---------|---------|
-| `rushdino workflow list [--json]` | List Workflow definitions | `rushdino workflow list --json` |
-| `rushdino workflow get <id> [--json]` | Inspect a Workflow definition | `rushdino workflow get workflow-id --json` |
-| `rushdino workflow delete <id> [--json]` | **Main.** Hide an unused Workflow definition; revisions remain in history | `rushdino workflow delete workflow-id --json` |
-| `rushdino workflow run list [--json]` | List Workflow runs | `rushdino workflow run list --json` |
-| `rushdino workflow run get <id> [--json]` | Inspect a Workflow run and its attempts | `rushdino workflow run get run-id --json` |
-| `rushdino workflow run pause <id> [--json]` | Pause a running Workflow run | `rushdino workflow run pause run-id --json` |
-| `rushdino workflow run resume <id> [--json]` | Resume a paused Workflow run | `rushdino workflow run resume run-id --json` |
-| `rushdino workflow run cancel <id> [--json]` | Cancel a Workflow run | `rushdino workflow run cancel run-id --json` |
-| `rushdino workflow run retry <id> [--json]` | Retry a failed Workflow run within saved limits | `rushdino workflow run retry run-id --json` |
-
-Main drafts Workflow definitions for operator approval. Select a definition when creating a Task; `workflow run get` and recovery commands use a Workflow run ID.
 
 ---
 
-## Projects, skills, config and runs
+## Processes, skills, config and runs
 
 | Command | Purpose | Example |
 |---------|---------|---------|
-| `rushdino project list\|get <id> [--json]` | List or show projects | `rushdino project list --json` |
-| `rushdino project create --name <n> [...]` | **Main.** Create a project | `rushdino project create --name Docs --path ~/docs --json` |
-| `rushdino project update <id> [...]` | **Main.** Change name, description or folder | `rushdino project update p1 --name Notes` |
-| `rushdino project delete <id>` | **Main.** Delete a project | `rushdino project delete p1` |
-| `rushdino project checks [--dir <path>] [--json]` | The format, type, lint and test commands that verify code in any folder, fast ones first, each with its `cwd`; works without the server | `rushdino project checks --dir crates/api --json` |
-| `rushdino repo map [--dir <path>] [--query <words>] [--budget <tokens>] [--json]` | Outline a code folder within a token budget: folders with file counts, then the most relevant files with their functions, types and methods and line numbers; works without the server | `rushdino repo map --query "billing invoice"` |
-| `rushdino repo symbol <name> [--dir <path>] [--refs] [--json]` | Where a function or type is defined, and with `--refs` every use, as `path:line` | `rushdino repo symbol Config::load --refs` |
-| `rushdino repo status [--dir <path>] [--json]` / `rushdino repo diff [<path>] [--staged]` | Branch, upstream, changed files, diff stat and recent commits; a bounded diff | `rushdino repo diff src/lib.rs` |
 | `rushdino process start [--dir <path>] [--name <n>] [--max-lifetime <secs>] -- <command…>` | Run a long-running command (dev server, watcher) in the server, under the caller's fence and risk check; never `&` in `bash` | `rushdino process start --name dev -- npm run dev` |
 | `rushdino process wait <id\|name> [--for-output <regex>] [--timeout <secs>]` / `logs <id\|name> [--tail N] [--since <cursor>] [--follow-for <secs>] [--grep <regex>]` / `list` / `status` / `stop` | Wait for a ready line (exits 1 if the process ends first or time runs out), read bounded output, stop the process group | `rushdino process wait dev --for-output "listening on"` |
 | `rushdino skill list\|catalog [--json]` | **Main.** Installed or installable skills | `rushdino skill list --json` |
@@ -87,21 +64,14 @@ Main drafts Workflow definitions for operator approval. Select a definition when
 | `rushdino skill install --name <n> --description <d> [--file <path>]` | **Main.** Install or replace a skill; instructions from the file or stdin | `rushdino skill install --name notes --description "Take notes" --file SKILL.md` |
 | `rushdino skill remove <name>` | **Main.** Remove a skill | `rushdino skill remove notes` |
 | `rushdino config get [<key>]` | **Main.** All of `config.toml`, or one dotted key; secrets read as `***` | `rushdino config get agent.model_selection` |
-| `rushdino config set <key> <value>` | **Main.** Change one key; the value is JSON, else text. Only model, thinking, iteration, `dreaming`, `knowledge_graph`, `prompt`, `bootstrap`, `experiments` and `compaction` keys; others are the operator's | `rushdino config set agent.thinking_level high` |
+| `rushdino config set <key> <value>` | **Main.** Change one key; the value is JSON, else text. Only model, thinking, iteration, `dreaming`, `prompt`, `bootstrap` and `compaction` keys; others are the operator's | `rushdino config set agent.thinking_level high` |
 | `rushdino run list [--state <s>] [--limit N] [--json]` | Recent runs of the sessions you see (`session list`); any other run is not found | `rushdino run list --state failed --json` |
 | `rushdino run abort <id> [--json]` | **Main.** Abort a run (older CLI) | `rushdino run abort r1 --json` |
-| `rushdino env create --project <id> [--folder <id>] [--base <ref>]` / `list` / `get <id>` / `start <id>` / `stop <id>` / `logs <id> [--service <s>]` / `rm <id>` | **Main.** A Project's worktree Environments and their services; handing one off is the operator's | `rushdino env create --project p1 --json` |
-| `rushdino workflow list [--json]` | **Main.** List Workflow definitions | `rushdino workflow list --json` |
-| `rushdino workflow create\|update [<id>] --file <json>` | **Main.** Draft a Workflow; the operator approves it in the app | `rushdino workflow create --file review.json --json` |
-| `rushdino project spec list\|get --project <id> [<slug>]` | A project's Specs | `rushdino project spec list --project p1 --json` |
-| `rushdino project spec draft --project <id> <slug> [--title <t>] --file <md>` | Open or replace a Spec's draft | `rushdino project spec draft --project p1 login --title Login --file login.md --json` |
-| `rushdino project spec submit --project <id> <slug>` | Send a Spec's draft for the operator's approval | `rushdino project spec submit --project p1 login --json` |
-| `rushdino session search <query> [--project <id>]` | Search past conversations. Inside a Project: that Project's and general conversations, never another Project's; outside: all of them. Each result has a `layer` (`project` with `projectName`, or `global`) | `rushdino session search "pricing decision" --json` |
-| `rushdino memory search <query> [--layer all\|project\|global] [--project <id>]` | Search Memory in labelled layers: `project` (inside a Project: that Project only; wins for its work) or `projects` (outside any Project: one layer per Project), and `global` (the user across all work). An agent inside a Project always reads its own Project's layer | `rushdino memory search oolong --layer global --json` |
-| `rushdino knowledge search <query> [--project <id>]` | Search Knowledge: `documents` (a Project's files, sources of truth) and `facts` (derived by the knowledge graph, may be stale; a document wins). Layers: `project` inside a Project, `projects` (one per Project) outside, and `global` (facts only) | `rushdino knowledge search pricing --json` |
+| `rushdino session search <query>` | Search past conversations | `rushdino session search "pricing decision" --json` |
+| `rushdino memory search <query>` | Search Memory: distilled records, Observations not yet consolidated, and memory-file excerpts | `rushdino memory search "currency" --json` |
 
-- Task list/get/create/update/delete/start/resume/cancel and Run start/get/wait use the catalog contract; load `workflow-orchestration` before creating or recovering a Task. A Task brief and Workflow are distinct from a Run's agent execution.
-- `project delete`, `agent delete`, `task delete`, `workflow delete`, `skill remove` and `env rm` use the existing destructive-command check.
+- Run start/get/wait use the catalog contract.
+- `agent delete` and `skill remove` use the existing destructive-command check.
 
 ---
 
@@ -116,17 +86,15 @@ Set API keys and add provider profiles non-interactively. Multiple key flags can
 | `--brave-api-key <key>` | Brave Search API key |
 | `--gemini-key <key>` | Google Gemini API key |
 | `--typesafe-key <key>` | TypeSafe API key for Jev |
-| `--model-selection <auto\|manual>` | `auto`: Jev picks each message's model and effort (needs a TypeSafe key); `manual`: runs use the model picked in Main chat |
-| `--provider <ollama\|openai\|anthropic\|openrouter\|opencode\|vercel>` | Add a provider profile; with `--model`, `--base-url`, `--name` and `--api-key-stdin` |
+| `--model-selection <auto\|manual>` | `auto` is disabled and runs as `manual`; the harness chooses the model |
+| `--provider <openai\|anthropic\|openrouter\|opencode\|vercel>` | Add a provider profile; with `--model`, `--base-url`, `--name` and `--api-key-stdin` |
 
 Pass `--model` with `--provider` to set the model Main chat runs on that profile; without it, choose a model in Main chat before chatting. Restart the server (`rushdino restart`) for changes to take effect.
-
-Configure Telegram connections and the bot token in the native app's Telegram settings.
 
 Example:
 ```bash
 rushdino configure --openai-key sk-... --anthropic-key ant-...
-rushdino configure --provider ollama --model qwen3:8b
+printf %s "$OPENROUTER_API_KEY" | rushdino configure --provider openrouter --model openrouter/auto --api-key-stdin
 ```
 Output: `✔ Credentials saved.` / `✔ Added provider profile ...`
 
@@ -138,5 +106,5 @@ Output: `✔ Credentials saved.` / `✔ Added provider profile ...`
 
 ## Error handling
 
-- Task and Run catalog operations return their envelope on stdout, including errors. Read status, data and error; `accepted` is pending, `unknown` requires reconciliation, and command `succeeded` is not proof of work success. For Runs, inspect `data.run.outcome`.
+- Run catalog operations return their envelope on stdout, including errors. Read status, data and error; `accepted` is pending, `unknown` requires reconciliation, and command `succeeded` is not proof of work success. Inspect `data.run.outcome`.
 - For older commands, use `--json` where documented and inspect the exit code and stderr according to their help.

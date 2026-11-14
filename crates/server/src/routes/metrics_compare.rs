@@ -1,9 +1,8 @@
 //! Cohort comparison of token usage: `GET /api/metrics/compare`.
 //!
 //! Cohort filters are `model`, `provider`, `agentId`, `epochId`, `purpose`
-//! (comma-separated), `projectId`, `conversationId`, `from` and `to` (UTC
-//! RFC 3339 or `YYYY-MM-DD`, `to` exclusive), and `suiteId` with an optional
-//! `suiteVersion` for a benchmark suite's scheduled drift runs. Unprefixed filters apply to both
+//! (comma-separated), `conversationId`, `from` and `to` (UTC
+//! RFC 3339 or `YYYY-MM-DD`, `to` exclusive). Unprefixed filters apply to both
 //! cohorts; `a.`/`b.` prefixed ones to one. `groupBy` returns the figures of
 //! every value of one dimension under the unprefixed filters instead.
 use std::collections::{BTreeMap, HashMap};
@@ -13,30 +12,24 @@ use axum::{
     Json,
 };
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
-use rushdino_agent::{
-    experiments::SuiteStore,
-    tracing::{
-        cohort::{self, CohortDelta, CohortFigures},
-        rollup::{self, RollupFilter, RollupRow},
-    },
+use rushdino_agent::tracing::{
+    cohort::{self, CohortDelta, CohortFigures},
+    rollup::{self, RollupFilter, RollupRow},
 };
 use rushdino_common::{AppError, Result};
 use serde::Serialize;
 
 use crate::state::AppState;
 
-const FILTER_KEYS: [&str; 11] = [
+const FILTER_KEYS: [&str; 8] = [
     "model",
     "provider",
     "agentId",
     "epochId",
     "purpose",
-    "projectId",
     "conversationId",
     "from",
     "to",
-    "suiteId",
-    "suiteVersion",
 ];
 
 #[derive(Debug, Serialize)]
@@ -47,34 +40,25 @@ pub struct CohortFilterDto {
     pub agent_id: Option<String>,
     pub epoch_id: Option<String>,
     pub purposes: Vec<String>,
-    pub project_id: Option<String>,
     pub conversation_id: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
-    pub suite_id: Option<String>,
-    pub suite_version: Option<i64>,
 }
 
 impl CohortFilterDto {
-    fn of(filter: &RollupFilter, suite: Option<SuiteScope>) -> Self {
-        let (suite_id, suite_version) = suite.unzip();
+    fn of(filter: &RollupFilter) -> Self {
         Self {
             model: filter.model.clone(),
             provider: filter.provider.clone(),
             agent_id: filter.agent_id.clone(),
             epoch_id: filter.epoch_id.clone(),
             purposes: filter.purposes.clone(),
-            project_id: filter.project_id.clone(),
             conversation_id: filter.conversation_id.clone(),
             from: filter.from.clone(),
             to: filter.to.clone(),
-            suite_id,
-            suite_version: suite_version.flatten(),
         }
     }
 }
-
-type SuiteScope = (String, Option<i64>);
 
 fn param<'a>(params: &'a HashMap<String, String>, prefix: &str, key: &str) -> Option<&'a str> {
     params
@@ -82,45 +66,6 @@ fn param<'a>(params: &'a HashMap<String, String>, prefix: &str, key: &str) -> Op
         .or_else(|| params.get(key))
         .map(|value| value.trim())
         .filter(|value| !value.is_empty())
-}
-
-fn suite_of(params: &HashMap<String, String>, prefix: &str) -> Result<Option<SuiteScope>> {
-    let version = param(params, prefix, "suiteVersion")
-        .map(|raw| {
-            raw.parse::<i64>().map_err(|_| {
-                AppError::Validation(format!("suiteVersion must be an integer, got {raw}"))
-            })
-        })
-        .transpose()?;
-    match param(params, prefix, "suiteId") {
-        Some(suite) => Ok(Some((suite.to_owned(), version))),
-        None if version.is_some() => Err(AppError::Validation(
-            "suiteVersion needs suiteId".to_owned(),
-        )),
-        None => Ok(None),
-    }
-}
-
-/// `filter_of` narrowed to the suite's scheduled drift runs, when one is given.
-async fn cohort_filter(
-    state: &AppState,
-    params: &HashMap<String, String>,
-    prefix: &str,
-) -> Result<(RollupFilter, Option<SuiteScope>)> {
-    let mut filter = filter_of(params, prefix)?;
-    let suite = suite_of(params, prefix)?;
-    if let Some((suite_id, version)) = &suite {
-        let store = SuiteStore::new(state.pool());
-        store.suite(suite_id).await?;
-        filter.conversation_ids = Some(
-            store
-                .scheduled_conversations(suite_id, *version)
-                .await?
-                .into_iter()
-                .collect(),
-        );
-    }
-    Ok((filter, suite))
 }
 
 #[derive(Debug, Serialize)]
@@ -181,13 +126,11 @@ pub(crate) fn filter_of(params: &HashMap<String, String>, prefix: &str) -> Resul
     Ok(RollupFilter {
         from: instant("from")?,
         to: instant("to")?,
-        project_id: value("projectId"),
         agent_id: value("agentId"),
         provider: value("provider"),
         model: value("model"),
         epoch_id: value("epochId"),
         conversation_id: value("conversationId"),
-        conversation_ids: None,
         purposes: value("purpose")
             .map(|raw| {
                 raw.split(',')
@@ -206,12 +149,11 @@ fn group_key(dimension: &str) -> Result<fn(&RollupRow) -> &str> {
         "agent" => |row| &row.dims.agent_id,
         "epoch" => |row| &row.dims.epoch_id,
         "purpose" => |row| &row.dims.purpose,
-        "project" => |row| &row.dims.project_id,
         "conversation" => |row| &row.dims.conversation_id,
         "day" => |row| &row.dims.day,
         other => {
             return Err(AppError::Validation(format!(
-                "groupBy must be model, provider, agent, epoch, purpose, project, conversation or day, got {other}"
+                "groupBy must be model, provider, agent, epoch, purpose, conversation or day, got {other}"
             )));
         }
     })
@@ -227,7 +169,7 @@ pub async fn compare(
 
     if let Some(dimension) = params.get("groupBy").filter(|value| !value.is_empty()) {
         let key_of = group_key(dimension)?;
-        let (filter, _) = cohort_filter(&state, &params, "").await?;
+        let filter = filter_of(&params, "")?;
         let rows = rollup::rows(pool, &filter).await?;
         let mut groups: BTreeMap<&str, Vec<&RollupRow>> = BTreeMap::new();
         for row in &rows {
@@ -266,10 +208,10 @@ pub async fn compare(
     }
     let mut cohorts = Vec::with_capacity(2);
     for prefix in ["a.", "b."] {
-        let (filter, suite) = cohort_filter(&state, &params, prefix).await?;
+        let filter = filter_of(&params, prefix)?;
         let rows = rollup::rows(pool, &filter).await?;
         cohorts.push(Cohort {
-            filter: CohortFilterDto::of(&filter, suite),
+            filter: CohortFilterDto::of(&filter),
             figures: cohort::figures(&rows),
         });
     }

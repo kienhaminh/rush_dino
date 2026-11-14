@@ -128,7 +128,7 @@
           "48a72668-2219-46db-bd12-2193d3e9f447"
         ],
         "gate": "approval",
-        "gateReason": "Guidance outside one Project reaches every Project",
+        "gateReason": "Guidance reaches Main and the team",
         "id": "bc873f91-95b8-4685-98da-1ebada7b3a33",
         "inputs": [],
         "operation": "add",
@@ -165,7 +165,7 @@
           "48a72668-2219-46db-bd12-2193d3e9f447"
         ],
         "gate": "approval",
-        "gateReason": "Guidance outside one Project reaches every Project",
+        "gateReason": "Guidance reaches Main and the team",
         "id": "3dcc22f1-d8d3-458d-af78-16a442af7fa6",
         "inputs": [],
         "operation": "add",
@@ -227,7 +227,6 @@
   "records": [
     {
       "attribute": "linting in alpha",
-      "claimScope": "project:alpha",
       "conditions": "when committing",
       "createdAt": "2026-10-19T06:05:38.886229+00:00",
       "evidence": [
@@ -249,7 +248,6 @@
     },
     {
       "attribute": "linting",
-      "claimScope": "global",
       "conditions": "when committing",
       "createdAt": "2026-10-19T06:05:38.890740+00:00",
       "evidence": [
@@ -271,7 +269,6 @@
     },
     {
       "attribute": "linting everywhere",
-      "claimScope": "global",
       "conditions": "when committing",
       "createdAt": "2026-10-19T06:05:38.894885+00:00",
       "evidence": [
@@ -293,7 +290,6 @@
     },
     {
       "attribute": "linter source",
-      "claimScope": "project:alpha",
       "conditions": "when committing",
       "createdAt": "2026-10-19T06:05:38.899123+00:00",
       "evidence": [
@@ -315,7 +311,6 @@
     },
     {
       "attribute": "lint habit",
-      "claimScope": "project:alpha",
       "conditions": "",
       "createdAt": "2026-10-19T06:05:38.899628+00:00",
       "evidence": [

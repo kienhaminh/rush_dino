@@ -43,11 +43,6 @@ async fn auto_review_without_trusted_task_cannot_start_a_background_process() {
             None,
             Arc::new(std::sync::atomic::AtomicU8::new(1)),
         ),
-        library: Arc::new(Library::new(
-            sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap(),
-            home.path().into(),
-            None,
-        )),
         broker,
         home: home.path().into(),
         safety: crate::safety::test_safety().await,

@@ -2,7 +2,7 @@
 use chrono::Utc;
 use sqlx::SqliteConnection;
 
-use crate::{AppError, Result};
+use crate::{models::Message, AppError, Result, RichContent};
 
 pub async fn publish_progress(
     connection: &mut SqliteConnection,
@@ -46,11 +46,23 @@ pub async fn link_progress_final(
     connection: &mut SqliteConnection,
     conversation_id: &str,
     run_id: &str,
-    message_id: &str,
-    text: &str,
+    message: &Message,
 ) -> Result<()> {
-    sqlx::query("UPDATE user_notifications SET final_message_id=? WHERE id=(SELECT id FROM user_notifications WHERE conversation_id=? AND run_id=? AND kind='progress' ORDER BY julianday(created_at) DESC,id DESC LIMIT 1) AND text=?")
-        .bind(message_id).bind(conversation_id).bind(run_id).bind(text.trim()).execute(connection).await?;
+    let latest: Option<(String, String)> = sqlx::query_as("SELECT id,text FROM user_notifications WHERE conversation_id=? AND run_id=? AND kind='progress' ORDER BY created_at DESC,rowid DESC LIMIT 1")
+        .bind(conversation_id).bind(run_id).fetch_optional(&mut *connection).await?;
+    if let Some((id, text)) = latest {
+        let matches = match &message.rich_content {
+            Some(content) => *content == RichContent::from_markdown(text),
+            None => text == message.content.trim(),
+        };
+        if matches {
+            sqlx::query("UPDATE user_notifications SET final_message_id=? WHERE id=?")
+                .bind(&message.id)
+                .bind(id)
+                .execute(connection)
+                .await?;
+        }
+    }
     Ok(())
 }
 

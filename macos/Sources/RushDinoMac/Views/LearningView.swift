@@ -1,8 +1,8 @@
 import RushDinoCore
 import SwiftUI
 
-/// The Learning page is the dream journal: changes within one Project apply with Undo, changes
-/// that reach Main, the team or every Project wait for Approve or Reject, behavior changes come
+/// The Learning page is the dream journal: changes that apply on their own come with Undo, changes
+/// that reach Main or the team wait for Approve or Reject, behavior changes come
 /// first and housekeeping is collapsed, beside the user's pinned instructions, which only the
 /// user edits or removes (ADR 0035).
 struct LearningView: View {
@@ -16,13 +16,7 @@ struct LearningView: View {
     @State private var removing: PinnedInstruction?
     @State private var showsHousekeeping = false
 
-    private var projectNames: [String: String] {
-        Dictionary(store.projects.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-    }
-
-    private var groups: [PinnedInstructionGroup] {
-        list?.groups(projectNames: projectNames) ?? []
-    }
+    private var pins: [PinnedInstruction] { list?.pins ?? [] }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,7 +31,7 @@ struct LearningView: View {
                     .hoverHint("Review recent conversations now instead of waiting for the night")
             }
             .padding(EdgeInsets(top: 12, leading: 26, bottom: 0, trailing: 28))
-            if groups.isEmpty && isJournalEmpty {
+            if pins.isEmpty && isJournalEmpty {
                 LabEmptyState(
                     symbol: "sparkles",
                     title: "Nothing learned yet",
@@ -49,7 +43,7 @@ struct LearningView: View {
                         if let journal, !journal.proposals.isEmpty {
                             journalSection(
                                 "Proposed changes",
-                                caption: "These changes reach Main, the team or every Project, so nothing changes until you approve them. Unanswered ones expire as not now.",
+                                caption: "These changes reach Main or the team, so nothing changes until you approve them. Unanswered ones expire as not now.",
                                 entries: journal.proposals,
                                 decidable: true
                             )
@@ -62,20 +56,18 @@ struct LearningView: View {
                                 decidable: false
                             )
                         }
-                        if !groups.isEmpty {
+                        if !pins.isEmpty {
                             LabSectionHeading(title: "Pinned instructions", detail: "\(list?.pins.count ?? 0)")
                             Text("Your instructions, quoted as you said them. RushDino follows them until you change them.")
                                 .font(.system(size: Theme.secondary))
                                 .foregroundStyle(Theme.textSubtle)
                                 .padding(.bottom, 12)
-                            ForEach(groups) { group in
-                                PinGroupSection(
-                                    group: group,
-                                    projectNames: projectNames,
-                                    edit: { editing = $0 },
-                                    remove: { removing = $0 }
-                                )
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(pins) { pin in
+                                    PinRow(pin: pin, edit: { editing = pin }, remove: { removing = pin })
+                                }
                             }
+                            .padding(.bottom, 18)
                         }
                         if let journal, !journal.behavior.isEmpty {
                             journalSection(
@@ -251,41 +243,12 @@ struct LearningView: View {
     }
 }
 
-private struct PinGroupSection: View {
-    let group: PinnedInstructionGroup
-    let projectNames: [String: String]
-    let edit: (PinnedInstruction) -> Void
-    let remove: (PinnedInstruction) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(group.title)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(Theme.textSubtle)
-            ForEach(group.pins) { pin in
-                PinRow(pin: pin, projectNames: projectNames, edit: { edit(pin) }, remove: { remove(pin) })
-            }
-        }
-        .padding(.bottom, 18)
-    }
-}
-
 private struct PinRow: View {
     let pin: PinnedInstruction
-    let projectNames: [String: String]
     let edit: () -> Void
     let remove: () -> Void
 
-    private var overBudgetHint: String {
-        let shorten = "Newer pins use the budget. Shorten or remove some to send this one."
-        return pin.projectId == nil
-            ? shorten + " In a Project, its own pins use the budget first." : shorten
-    }
-
-    private var crowdedOutHint: String {
-        let names = pin.crowdedOutIn.map { projectNames[$0] ?? "Unknown Project" }.sorted()
-        return "Not sent in \(names.joined(separator: ", ")): their own pins use the budget first."
-    }
+    private let overBudgetHint = "Newer pins use the budget. Shorten or remove some to send this one."
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -298,16 +261,9 @@ private struct PinRow: View {
                 HStack(spacing: 8) {
                     Text(pin.attribute)
                     if !pin.delivered {
-                        Label(
-                            pin.projectId == nil ? "Over budget in Main, not sent" : "Over budget, not sent",
-                            systemImage: "exclamationmark.triangle"
-                        )
-                        .foregroundStyle(Theme.attention)
-                        .hoverHint(overBudgetHint)
-                    } else if !pin.crowdedOutIn.isEmpty {
-                        Label("Not sent in some Projects", systemImage: "exclamationmark.triangle")
+                        Label("Over budget, not sent", systemImage: "exclamationmark.triangle")
                             .foregroundStyle(Theme.attention)
-                            .hoverHint(crowdedOutHint)
+                            .hoverHint(overBudgetHint)
                     }
                 }
                 .font(.system(size: Theme.secondary))

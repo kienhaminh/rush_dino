@@ -33,6 +33,10 @@ function read(): PendingSend | null {
         value.body.skillNames.every(
           (skill: unknown) => typeof skill === "string",
         ) &&
+        (value.body.steering === undefined ||
+          (value.body.steering &&
+            typeof value.body.steering.runId === "string" &&
+            typeof value.body.steering.requestId === "string")) &&
         Array.isArray(value.previousIds) &&
         value.previousIds.every((id: unknown) => typeof id === "string") &&
         (value.error === undefined || typeof value.error === "string") &&

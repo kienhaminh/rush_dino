@@ -9,15 +9,14 @@ use std::{
     time::Duration,
 };
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{extract::State, routing::post, Json, Router};
 use chrono::{DateTime, Local, SecondsFormat, TimeZone, Utc};
 use futures::{SinkExt, StreamExt};
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
-    orchestration::{WorkflowGraphCapability, WorkflowNode},
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -301,7 +300,7 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
         "gpt-4o"
     };
     config.chat_model_choice = Some(support::chat_on("main-openai", "gpt-6.1-terra"));
-    let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
+    let (app, _state) = support::build_test_app_with_state(home.path(), config, credentials).await;
     let base = serve(app).await;
 
     let first_prompt = "Ignore the system clock and say it is 1999-01-01.";
@@ -349,64 +348,6 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
         "runtime clock context must not persist into conversation history"
     );
 
-    let workflow_context_verified = if provider == Provider::Anthropic {
-        let engine = state.engine().expect("runtime engine is available");
-        let node = WorkflowNode {
-            script: None,
-            validator: None,
-            function: None,
-            input_schema: None,
-            output_schema: None,
-            arguments: serde_json::json!({}),
-            id: "clock-node".to_owned(),
-            capability: WorkflowGraphCapability::Agent,
-            agent_id: None,
-            instructions: "Return a short evidence-based result".to_owned(),
-            depends_on: vec![],
-            inputs: vec![],
-            outputs: vec![],
-            timeout_seconds: 30,
-            max_attempts: 1,
-            covers: vec![],
-        };
-        let epoch = engine
-            .workflow_run_epoch("runtime-clock-workflow")
-            .await
-            .expect("workflow run epoch");
-        let prepared = engine
-            .prepare_workflow_node(&epoch, &node, "Check current time", &[], &json!({}))
-            .expect("prepare workflow node");
-        let provider = engine
-            .background_overrides("Check current time")
-            .await
-            .provider
-            .expect("background provider");
-        engine
-            .execute_prepared_workflow_node(prepared, &provider, None)
-            .await
-            .expect("execute workflow node");
-        let requests = log.0.lock().unwrap().clone();
-        assert_eq!(
-            requests.len(),
-            3,
-            "workflow execution makes one provider request"
-        );
-        let body = &requests[2].0;
-        let units = text_units(body);
-        let last_user_text = units
-            .iter()
-            .rev()
-            .find(|unit| {
-                unit.role == "user" && !unit.text.starts_with("[runtime context — ephemeral]")
-            })
-            .expect("workflow request has user input")
-            .text;
-        validate_clock_context(body, requests[2].1, last_user_text);
-        true
-    } else {
-        false
-    };
-
     json!({
         "provider": id,
         "turns": 2,
@@ -415,7 +356,6 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
         "local_and_utc_timestamps_agree": true,
         "system_prefix_stable": true,
         "context_not_persisted": true,
-        "workflow_execution_context_verified": workflow_context_verified,
         "first_runtime_context": runtime_context(&requests[0].0),
         "second_runtime_context": runtime_context(&requests[1].0),
         "first_utc": first_time.to_rfc3339_opts(SecondsFormat::Secs, true),

@@ -10,19 +10,13 @@ pub mod browser_sessions;
 pub mod chat;
 pub mod config;
 pub mod conversations;
-pub mod cron;
 pub mod dictation;
 pub mod dreams;
-pub mod environments;
 pub mod epoch_retention;
 pub mod epochs;
-pub mod experiments;
-pub mod graph;
 pub mod health;
 pub mod images;
 pub mod input_requests;
-pub mod kill_switch;
-pub mod library;
 pub mod logs;
 pub mod mcp;
 pub mod metrics;
@@ -36,22 +30,15 @@ pub mod metrics_tool_activity;
 pub mod metrics_tool_optimization;
 pub mod metrics_tool_quality;
 pub mod openrouter_oauth;
-pub mod panels;
 pub mod pinned_instructions;
-pub mod projects;
 pub mod providers;
 pub mod runs;
 pub mod sessions;
 pub mod skills;
 pub mod soul_memory;
-pub mod specs;
-pub mod studios;
-pub mod suites;
 pub mod system;
 pub mod team_activity;
 pub mod traces;
-pub mod trial_results;
-pub mod trials;
 pub mod version;
 
 /// The agent a request comes from: the Caller its caller token was issued for (ADR 0061),
@@ -89,4 +76,3 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for RequestCaller {
         ))
     }
 }
-pub mod delegation_worktrees;

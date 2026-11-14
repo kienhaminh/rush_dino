@@ -1,4 +1,4 @@
-//! Epoch boundaries for conversations and Workflow runs.
+//! Epoch boundaries for conversations.
 use rushdino_common::models::{Message, DESKTOP_CONVERSATION_ID};
 use rushdino_common::Result;
 
@@ -17,11 +17,11 @@ impl crate::engine::AgentEngine {
         let mut snapshot = self
             .epoch_snapshot_with(variant, &self.main_tooling(), self.agent_manager.list())
             .await?;
-        crate::dreaming::records::add_agent_guidance(&self.pool, None, true, &mut snapshot).await?;
+        crate::dreaming::records::add_agent_guidance(&self.pool, true, &mut snapshot).await?;
         Ok(snapshot)
     }
 
-    /// Global agent definitions are reusable from every Project and appear in Main's prompt too.
+    /// Agent definitions appear in Main's prompt too.
     async fn listed_agents(&self, variant: PromptVariant) -> Vec<AgentTemplate> {
         let _ = variant;
         self.agent_manager.list()
@@ -47,26 +47,8 @@ impl crate::engine::AgentEngine {
         Ok(snapshot)
     }
 
-    /// The prompt a Project Main session's next turn would freeze: Project Main's tools, the
-    /// Project's context and its own Guidance only.
-    pub(crate) async fn project_main_snapshot(&self, project: &str) -> Result<EpochSnapshot> {
-        let tools = self.session_ctx.for_project_main();
-        let agents = self.agent_manager.list();
-        crate::project_context::main_snapshot(
-            &self.config,
-            self.memory.as_ref(),
-            self.skill_manager.as_ref(),
-            &tools,
-            agents,
-            &self.pool,
-            project,
-        )
-        .await
-    }
-
-    /// The prompt a conversation's next Epoch would freeze, with its Project's
-    /// approved Specs and, for a general background session, the tools of
-    /// its kind of action.
+    /// The prompt a conversation's next Epoch would freeze, with, for a background session,
+    /// the tools of its kind of action.
     pub(crate) async fn conversation_snapshot(
         &self,
         conversation_id: &str,
@@ -89,18 +71,8 @@ impl crate::engine::AgentEngine {
             }
         }?;
         let conversation = self.conversation.get_conversation(conversation_id).await?;
-        if let Some(project) = conversation.project_id.as_ref() {
-            snapshot.layers.project_context =
-                crate::project_context::snapshot(&self.pool, self.memory.root(), project).await?;
-        }
-        let project = conversation.project_id.as_deref();
-        if let Some(project) = project {
-            snapshot.layers.guidance =
-                crate::dreaming::records::project_guidance_section(&self.pool, project).await?;
-        }
-        crate::dreaming::records::add_agent_guidance(&self.pool, project, true, &mut snapshot)
-            .await?;
-        if let Some(body) = self.pinned_instructions().section(project).await? {
+        crate::dreaming::records::add_agent_guidance(&self.pool, true, &mut snapshot).await?;
+        if let Some(body) = self.pinned_instructions().section().await? {
             snapshot.layers.pinned_instructions = crate::pinned_instructions::titled(&body);
         }
         if conversation.source == "background" {
@@ -112,23 +84,8 @@ impl crate::engine::AgentEngine {
     pub(crate) async fn conversation_epoch(&self, conversation_id: &str) -> Result<Epoch> {
         let variant = PromptVariant::Operator;
         if let Some(binding) = self.epochs.conversation_binding(conversation_id).await? {
-            let old_main_presentation = conversation_id == DESKTOP_CONVERSATION_ID
-                && binding.epoch.snapshot.layers.l1_static.contains(
-                    include_str!(concat!(
-                        env!("CARGO_MANIFEST_DIR"),
-                        "/prompts/inline-ui-prompt.txt"
-                    ))
-                    .trim_end(),
-                );
-            if binding.variant == variant && !old_main_presentation {
+            if binding.variant == variant {
                 return Ok(binding.epoch);
-            }
-            if old_main_presentation {
-                let fresh = self.conversation_snapshot(conversation_id, variant).await?;
-                return self
-                    .epochs
-                    .rebind_conversation(conversation_id, variant, fresh)
-                    .await;
             }
         }
         self.retire_bootstrap();
@@ -210,55 +167,5 @@ impl crate::engine::AgentEngine {
             pending_changes,
             epoch_id: Some(binding.epoch.id),
         })
-    }
-
-    /// The Workflow run's Epoch, kept until the run ends. Runs admitted without
-    /// one bind it here, on first use.
-    pub async fn workflow_run_epoch(&self, workflow_id: &str) -> Result<Epoch> {
-        if let Some(epoch) = self.epochs.workflow_run_epoch(workflow_id).await? {
-            return Ok(epoch);
-        }
-        let project: Option<String> =
-            sqlx::query_scalar("SELECT project_id FROM work_project_context WHERE work_id=?")
-                .bind(workflow_id)
-                .fetch_optional(self.pool.as_ref())
-                .await?;
-        let id = self.capture_project_run_epoch(project.as_deref()).await?;
-        let fresh = self.epochs.epoch(&id).await?;
-        self.epochs
-            .bind_workflow_run_once(workflow_id, &fresh.id)
-            .await
-    }
-
-    /// Captures the current prompts as an Epoch for a Run being admitted.
-    pub async fn capture_run_epoch(&self) -> Result<String> {
-        self.capture_project_run_epoch(None).await
-    }
-
-    /// Captures a Run's Epoch with global Guidance and, for `project`, its context and Guidance.
-    pub async fn capture_project_run_epoch(&self, project: Option<&str>) -> Result<String> {
-        let mut snapshot = self
-            .epoch_snapshot_with(
-                PromptVariant::Operator,
-                &self.main_tooling(),
-                self.agent_manager.list(),
-            )
-            .await?;
-        if let Some(project) = project {
-            snapshot.layers.project_context =
-                crate::project_context::snapshot(&self.pool, self.memory.root(), project).await?;
-            snapshot.layers.guidance =
-                crate::dreaming::records::project_guidance_section(&self.pool, project).await?;
-        } else {
-            snapshot.layers.guidance =
-                crate::dreaming::records::global_guidance_section(&self.pool, "team").await?;
-        }
-        crate::dreaming::records::add_agent_guidance(&self.pool, project, false, &mut snapshot)
-            .await?;
-        Ok(self.epochs.capture(snapshot).await?.id)
-    }
-
-    pub async fn workflow_run_epoch_id(&self, workflow_id: &str) -> Result<Option<String>> {
-        self.epochs.workflow_run_epoch_id(workflow_id).await
     }
 }

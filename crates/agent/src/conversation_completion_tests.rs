@@ -30,11 +30,10 @@ async fn compacted_turn(
             id,
             TurnCompletion {
                 notification_run: None,
+                run_output: None,
                 opening_ids,
                 messages: &messages,
-                transcript: TranscriptPolicy::Preserve {
-                    suppressed_reply: None,
-                },
+                transcript: TranscriptPolicy::Preserve,
             },
             async { Ok(None) },
         )
@@ -127,6 +126,7 @@ async fn completion_links_matching_progress_atomically_without_trace() {
                     messages: std::slice::from_ref(&final_message),
                     transcript: TranscriptPolicy::Append,
                     notification_run: Some(&run),
+                    run_output: None,
                 },
                 async { Ok(None) },
             )
@@ -154,5 +154,62 @@ async fn completion_links_matching_progress_atomically_without_trace() {
                 .await
                 .unwrap();
         }
+    }
+}
+
+#[tokio::test]
+async fn completion_serializes_publication_against_stop_even_after_the_final_model_check() {
+    let manager = manager().await;
+    let pool = manager.pool();
+    let runtime = crate::runtime::AgentRuntime::new(pool.clone());
+    for abort_first in [true, false] {
+        let run = format!("commit-race-{abort_first}");
+        sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES(?,'assistant','running','desktop','test','p','m','now','now')")
+            .bind(&run).execute(&*pool).await.unwrap();
+        let [summary, ack] = crate::compaction::summary_pair("compacted history");
+        let reply = Message::new(
+            format!("reply-{abort_first}"),
+            Role::Assistant,
+            "final fallback",
+        );
+        let messages = [summary, ack, reply];
+        let result = manager
+            .complete_turn(
+                "desktop",
+                TurnCompletion {
+                    notification_run: Some(&run),
+                    run_output: Some("final fallback"),
+                    opening_ids: &[],
+                    messages: &messages,
+                    transcript: TranscriptPolicy::Preserve,
+                },
+                async {
+                    // Prompt refresh is after the model has returned, before the publication transaction.
+                    if abort_first {
+                        runtime.abort_run(&run).await.unwrap();
+                    }
+                    Ok(None)
+                },
+            )
+            .await;
+        assert_eq!(result.is_err(), abort_first);
+        let stopped = runtime.abort_run(&run).await.unwrap().snapshot;
+        assert_eq!(
+            stopped.state,
+            if abort_first {
+                crate::RunState::Aborted
+            } else {
+                crate::RunState::Completed
+            }
+        );
+        let present: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM messages WHERE id=?)")
+            .bind(&messages[2].id)
+            .fetch_one(&*pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            present, !abort_first,
+            "the transaction winner owns publication"
+        );
     }
 }

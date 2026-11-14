@@ -6,5 +6,5 @@ mod danger_jev;
 mod image_backends;
 mod inbox_loop;
 mod jev_calibration;
-mod loop_stall_wrap_up;
+mod loop_stall;
 mod tool_call_metrics;

@@ -72,7 +72,6 @@ pub enum ErrorCode {
     TaskNotFound,
     TaskInactive,
     TaskActive,
-    ProjectMismatch,
     RequestConflict,
     ReceiptNotFound,
     NotFound,
@@ -101,7 +100,7 @@ impl ErrorCode {
             | Self::UnsupportedProtocolVersion
             | Self::UnsupportedContractVersion => 400,
             Self::Unauthenticated => 401,
-            Self::CapabilityDenied | Self::ProjectMismatch => 403,
+            Self::CapabilityDenied => 403,
             Self::UnknownCommand
             | Self::UnknownScope
             | Self::CommandUnavailable
@@ -140,7 +139,7 @@ impl ErrorCode {
             | Self::UnknownScope
             | Self::CommandUnavailable
             | Self::PayloadTooLarge => 2,
-            Self::Unauthenticated | Self::CapabilityDenied | Self::ProjectMismatch => 3,
+            Self::Unauthenticated | Self::CapabilityDenied => 3,
             Self::CursorExpired
             | Self::TaskNotFound
             | Self::TaskInactive
@@ -172,7 +171,7 @@ impl ErrorCode {
             | Self::UnknownCommand
             | Self::UnknownScope
             | Self::PayloadTooLarge => Recovery::CorrectInput,
-            Self::Unauthenticated | Self::CapabilityDenied | Self::ProjectMismatch => {
+            Self::Unauthenticated | Self::CapabilityDenied => {
                 Recovery::RequestPermission
             }
             Self::CursorExpired

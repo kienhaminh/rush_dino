@@ -159,18 +159,13 @@ fn every_cli_api_call_names_a_registered_route() {
         "/api/agent-tools/*",
         "/api/dreams/skill-proposals",
         "/api/dreams/skill-proposals/*/decision",
-        "/api/projects/*/library/documents",
-        "/api/projects/*/library/documents/text",
-        "/api/projects/*/library/marks",
-        "/api/projects/*/library/uploads",
-        "/api/projects/*/library/uploads/*/text",
     ] {
         assert!(
             calls.iter().any(|call| call.path == expected),
             "the scan missed {expected}"
         );
     }
-    assert!(calls.len() >= 60, "only {} calls found", calls.len());
+    assert!(calls.len() >= 35, "only {} calls found", calls.len());
 
     let mut evidence = Vec::new();
     let mut missing = Vec::new();

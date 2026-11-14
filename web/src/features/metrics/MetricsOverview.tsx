@@ -88,8 +88,6 @@ export function MetricsOverview({ data }: { data: MetricsResponse }) {
   ];
   const stateGroups = [
     { title: "Runs by state", items: data.runStates },
-    { title: "Workflows by state", items: data.workflowStates },
-    { title: "Automation runs", items: data.cronStatuses },
     { title: "Server log levels", items: data.logLevels },
   ]
     .map((group) => ({
@@ -130,11 +128,6 @@ export function MetricsOverview({ data }: { data: MetricsResponse }) {
             name: "New conversations",
             value: number(t.conversations),
             detail: `${number(t.messages)} messages`,
-          },
-          {
-            name: "Workflows",
-            value: number(t.workflows),
-            detail: `${number(t.cronRuns)} automation runs`,
           },
           {
             name: "Log errors",

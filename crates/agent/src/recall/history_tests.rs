@@ -23,19 +23,12 @@ async fn test_pool() -> Arc<SqlitePool> {
     Arc::new(rushdino_common::test_db::memory_pool().await.unwrap())
 }
 
-async fn insert_conversation(
-    pool: &SqlitePool,
-    id: &str,
-    kind: &str,
-    source: &str,
-    project_id: Option<&str>,
-) {
-    sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source,project_id) VALUES (?,?,'2026-09-25T00:00:00Z','2026-09-25T00:00:00Z',?,'local',?,?)")
+async fn insert_conversation(pool: &SqlitePool, id: &str, kind: &str, source: &str) {
+    sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) VALUES (?,?,'2026-09-25T00:00:00Z','2026-09-25T00:00:00Z',?,'local',?)")
         .bind(id)
         .bind(id)
         .bind(kind)
         .bind(source)
-        .bind(project_id)
         .execute(pool)
         .await
         .unwrap();
@@ -61,12 +54,11 @@ async fn insert_message(
 #[tokio::test]
 async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_are_scoped() {
     let pool = test_pool().await;
-    sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) VALUES ('telegram-chat','Telegram','2026-09-25T00:00:00Z','2026-09-25T00:00:00Z','user','local','telegram')").execute(pool.as_ref()).await.unwrap();
-    sqlx::query("INSERT INTO telegram_group_bindings (bot_id,chat_id,conversation_id,title,created_at) VALUES (1,2,'telegram-chat','Telegram group','2026-09-25T00:00:00Z')").execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) VALUES ('external-chat','External','2026-09-25T00:00:00Z','2026-09-25T00:00:00Z','user','local','external')").execute(pool.as_ref()).await.unwrap();
     sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source,parent_id) VALUES ('agent-session','Agent Session','2026-09-25T00:00:00Z','2026-09-25T00:00:00Z','agent','local','agent','desktop')").execute(pool.as_ref()).await.unwrap();
     for (id, conversation, content) in [
         ("m1", "desktop", "Research result desktop"),
-        ("m2", "telegram-chat", "Research result Telegram"),
+        ("m2", "external-chat", "Research result external"),
         ("m3", "agent-session", "Research result internal agent"),
     ] {
         sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'assistant',?,'2026-09-25T00:00:00Z')").bind(id).bind(conversation).bind(content).execute(pool.as_ref()).await.unwrap();
@@ -84,7 +76,7 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
         .as_array()
         .unwrap()
         .iter()
-        .any(|v| v["source"] == "telegram" && v["messageId"] == "m2"));
+        .any(|v| v["source"] == "external" && v["messageId"] == "m2"));
     assert!(local["items"]
         .as_array()
         .unwrap()
@@ -116,7 +108,7 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
         assert_eq!(results, local);
     }
     let external = with_tool_execution_context(
-        context("telegram-chat"),
+        context("external-chat"),
         tool.run(json!({"action":"search","query":"Research result"})),
     )
     .await
@@ -124,13 +116,13 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
     let external: Value = serde_json::from_str(&external).unwrap();
     assert_eq!(external["items"].as_array().unwrap().len(), 1);
     assert!(with_tool_execution_context(
-        context("telegram-chat"),
+        context("external-chat"),
         tool.run(json!({"action":"read","conversationId":"desktop"}))
     )
     .await
     .is_err());
     assert!(with_tool_execution_context(
-        context("telegram-chat"),
+        context("external-chat"),
         tool.run(json!({"action":"read","conversationId":"agent-session"}))
     )
     .await
@@ -241,7 +233,6 @@ async fn search_snippet_keeps_late_match_within_a_bounded_excerpt() {
         snippet.chars().count()
     );
     assert_eq!(result["items"][0]["kind"], "user");
-    assert!(result["items"][0].get("projectId").is_some());
 
     let long_term = "y".repeat(512);
     insert_message(
@@ -305,147 +296,6 @@ async fn ranked_pages_exhaust_equal_rank_matches_without_duplicates() {
 }
 
 #[tokio::test]
-async fn scope_decides_what_history_every_member_finds() {
-    let pool = test_pool().await;
-    for project in ["project-a", "project-b"] {
-        sqlx::query(
-            "INSERT INTO projects (id,name,created_at,updated_at) VALUES (?,?,'now','now')",
-        )
-        .bind(project)
-        .bind(project)
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-    }
-    insert_conversation(
-        pool.as_ref(),
-        "project-a-chat",
-        "user",
-        "desktop",
-        Some("project-a"),
-    )
-    .await;
-    insert_conversation(
-        pool.as_ref(),
-        "project-b-chat",
-        "user",
-        "desktop",
-        Some("project-b"),
-    )
-    .await;
-    insert_message(
-        pool.as_ref(),
-        "in-a",
-        "project-a-chat",
-        "scope-token",
-        "2026-09-24T00:00:00Z",
-    )
-    .await;
-    insert_message(
-        pool.as_ref(),
-        "in-b",
-        "project-b-chat",
-        "scope-token",
-        "2026-09-25T00:00:00Z",
-    )
-    .await;
-
-    insert_conversation(pool.as_ref(), "general-chat", "user", "desktop", None).await;
-    insert_message(
-        pool.as_ref(),
-        "in-general",
-        "general-chat",
-        "scope-token",
-        "2026-09-23T00:00:00Z",
-    )
-    .await;
-    let tool = HistoryRecall::new(pool.clone());
-    let search_as = |context: ToolExecutionContext, scope: Option<ProjectScope>| {
-        let tool = &tool;
-        async move {
-            let output = crate::project_scope::within(
-                scope,
-                with_tool_execution_context(
-                    context,
-                    tool.run(json!({"action":"search","query":"scope-token"})),
-                ),
-            )
-            .await
-            .unwrap();
-            let output: Value = serde_json::from_str(&output).unwrap();
-            let mut found: Vec<(String, String)> = output["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|item| {
-                    (
-                        item["messageId"].as_str().unwrap().to_owned(),
-                        item["layer"].as_str().unwrap().to_owned(),
-                    )
-                })
-                .collect();
-            found.sort();
-            found
-        }
-    };
-    let in_a = Some(ProjectScope::Project("project-a".into()));
-    let mut teammate = context("project-a-chat");
-    teammate.actor_id = "bronto".into();
-    teammate.delegation_depth = 1;
-    let expected = vec![
-        ("in-a".to_owned(), "project".to_owned()),
-        ("in-general".to_owned(), "global".to_owned()),
-    ];
-    // Scope, not the interface or who asks, decides what is found (ADR 0049): inside Project A,
-    // Main and a teammate find A's history and general history, never Project B's.
-    assert_eq!(
-        search_as(context("project-a-chat"), in_a.clone()).await,
-        expected
-    );
-    assert_eq!(search_as(teammate.clone(), in_a.clone()).await, expected);
-    // A teammate delegated into Project A from a general conversation reaches the same.
-    let mut delegated = context("general-chat");
-    delegated.actor_id = "bronto".into();
-    assert_eq!(search_as(delegated, in_a.clone()).await, expected);
-    // So does one answering an inbox message that came from a Project A conversation.
-    let mut inbox = context("inbox-bronto@project-a-chat");
-    inbox.actor_id = "bronto".into();
-    assert_eq!(search_as(inbox, in_a.clone()).await, expected);
-    for member in [context("project-a-chat"), teammate] {
-        assert!(crate::project_scope::within(
-            in_a.clone(),
-            with_tool_execution_context(
-                member,
-                tool.run(json!({"action":"read","conversationId":"project-b-chat"})),
-            ),
-        )
-        .await
-        .is_err());
-    }
-
-    // Outside any Project the harness finds everything, each item labelled with its layer.
-    assert_eq!(
-        search_as(context("general-chat"), Some(ProjectScope::Main)).await,
-        vec![
-            ("in-a".to_owned(), "project".to_owned()),
-            ("in-b".to_owned(), "project".to_owned()),
-            ("in-general".to_owned(), "global".to_owned()),
-        ]
-    );
-    let named = crate::project_scope::within(
-        Some(ProjectScope::Main),
-        with_tool_execution_context(
-            context("general-chat"),
-            tool.run(json!({"action":"read","conversationId":"project-b-chat"})),
-        ),
-    )
-    .await
-    .unwrap();
-    let named: Value = serde_json::from_str(&named).unwrap();
-    assert_eq!(named["items"][0]["projectName"], "project-b");
-}
-
-#[tokio::test]
 async fn search_quotes_fts_syntax_and_rejects_punctuation_only_input() {
     let pool = test_pool().await;
     insert_message(
@@ -476,8 +326,8 @@ async fn search_quotes_fts_syntax_and_rejects_punctuation_only_input() {
 #[tokio::test]
 async fn get_reads_entire_long_message_in_unicode_pages_without_widening_authority() {
     let pool = test_pool().await;
-    insert_conversation(&pool, "agent-long", "agent", "agent", None).await;
-    insert_conversation(&pool, "external", "user", "telegram", None).await;
+    insert_conversation(&pool, "agent-long", "agent", "agent").await;
+    insert_conversation(&pool, "external", "user", "external").await;
     let body = format!("{} unique-tail", "Tiếng Việt 🦕 ".repeat(900));
     insert_message(
         &pool,

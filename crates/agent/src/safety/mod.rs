@@ -1,34 +1,18 @@
-//! Kill switch and auto-pause of failing cron jobs and Agents.
+//! Update-maintenance admission and auto-pause of failing Agents.
 mod auto_pause;
-pub mod guarded;
-mod kill_switch;
+mod maintenance;
 
-pub(crate) use auto_pause::health_of;
 pub use auto_pause::{AutoPause, ItemHealth, ItemKind, AUTO_PAUSED_FAILURES};
-pub use kill_switch::{KillSwitch, KillSwitchState};
+pub use maintenance::MaintenanceAdmission;
 
 use rushdino_common::{AppError, HaltReason};
-
-pub const KILL_SWITCH: &str = HaltReason::KillSwitch.as_str();
-pub const AGENT_PAUSED: &str = HaltReason::AgentPaused.as_str();
-
-pub fn halted() -> AppError {
-    AppError::Halted(
-        HaltReason::KillSwitch,
-        "autonomous work is halted".to_owned(),
-    )
-}
 
 pub fn agent_paused(agent: &str) -> AppError {
     AppError::Halted(HaltReason::AgentPaused, format!("agent {agent} is paused"))
 }
 
-pub fn is_halted(error: &AppError) -> bool {
-    matches!(error, AppError::Halted(HaltReason::KillSwitch, _))
-}
-
 pub struct Safety {
-    pub kill_switch: std::sync::Arc<KillSwitch>,
+    pub maintenance: std::sync::Arc<MaintenanceAdmission>,
     pub auto_pause: std::sync::Arc<AutoPause>,
 }
 
@@ -38,7 +22,7 @@ impl Safety {
         failures_before_pause: u32,
     ) -> rushdino_common::Result<Self> {
         Ok(Self {
-            kill_switch: std::sync::Arc::new(KillSwitch::load(pool.clone()).await?),
+            maintenance: std::sync::Arc::new(MaintenanceAdmission::default()),
             auto_pause: std::sync::Arc::new(AutoPause::new(pool, failures_before_pause)),
         })
     }
@@ -58,17 +42,14 @@ impl Safety {
         }
     }
 
-    /// Records a run's outcome; kill-switch aborts are not counted.
+    /// Records a run's outcome.
     pub async fn record_agent_outcome<T>(
         &self,
         agent: &str,
         run_id: &str,
         outcome: &rushdino_common::Result<T>,
     ) {
-        match outcome {
-            Err(error) if is_halted(error) => {}
-            outcome => self.record_agent(agent, run_id, outcome.is_err()).await,
-        }
+        self.record_agent(agent, run_id, outcome.is_err()).await;
     }
 }
 

@@ -5,12 +5,12 @@ extension APIClient {
         "/api/pinned-instructions/\(Self.pathSegment(id))"
     }
 
-    /// Every active pin, global and of each Project, with whether it fits the delivery budget.
+    /// Every active pin, with whether it fits the delivery budget.
     public func pinnedInstructions() async throws -> PinnedInstructionList {
-        try await get("/api/pinned-instructions?scope=all")
+        try await get("/api/pinned-instructions")
     }
 
-    /// Replaces a pin's text; the pin keeps its scope and attribute.
+    /// Replaces a pin's text; the pin keeps its attribute.
     public func editPinnedInstruction(id: String, text: String) async throws {
         try await send("PATCH", pinPath(id), body: .object(["text": .string(text)]))
     }

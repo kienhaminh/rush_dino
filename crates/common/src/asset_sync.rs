@@ -1,44 +1,53 @@
-/// Remote skill synchronization.
-///
-/// Non-core skills are downloaded from GitHub and cached in `~/.rushdino/skills/`.
-/// A manifest file (`~/.rushdino/skills/.bundled_manifest.json`) tracks the
-/// installed binary version and a SHA-256 hash of every bundled skill file.
-///
-/// On each `init` or `upgrade`:
-/// - If the manifest version matches the running binary → nothing to do.
-/// - If the version differs (or manifest is absent):
-///   - Files that are absent or whose on-disk hash matches the stored original
-///     hash (i.e. the user has not modified them) are re-downloaded.
-///   - Files whose hash differs from the stored original are user-modified and
-///     are left untouched; a warning is emitted instead.
-///   - After all downloads complete the manifest is rewritten with the current
-///     version and the fresh hashes.
-///
+//! Installs the skills embedded in the binary into `<home>/skills/`. A manifest
+//! (`.bundled_manifest.json`) records the hash of each shipped file, so a pristine file is
+//! updated and a file the user changed is kept.
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::path::Path;
 
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::digest::sha256_hex;
-use crate::skills::{EMBEDDED_SKILL_FILES, SKILL_PATHS};
-
-/// Base URL for raw file access on GitHub. Points to the `main` branch of the
-/// canonical repository. Override with the `RUSHDINO_ASSETS_BASE` environment
-/// variable for forks or local development.
-const DEFAULT_GITHUB_RAW_BASE: &str =
-    "https://raw.githubusercontent.com/kienhaminh/rush_dino/refs/heads/main/crates/common/src";
+use crate::skills::EMBEDDED_SKILL_FILES;
 
 /// Path of the manifest file relative to `~/.rushdino/skills/`.
 const MANIFEST_FILENAME: &str = ".bundled_manifest.json";
 const RETIRED_SKILL_PATHS: &[&str] = &[
+    "project-glossary/SKILL.md",
+    "setup-project-docs/SKILL.md",
+    "setup-project-docs/domain.md",
     "plan-orchestration/SKILL.md",
+    "workflow-orchestration/SKILL.md",
+    "workflow-orchestration/references/graph.md",
     "avatar/SKILL.md",
     "avatar/evals/suite.json",
     "avatar/references/temperament.md",
     "avatar/references/body-kit.md",
     "avatar/references/motion.md",
     "avatar/scripts/anatomy_check.mjs",
+    "library-research/SKILL.md",
+    "spec-authoring/SKILL.md",
+    "spec-bootstrap/SKILL.md",
+    "spec-grilling/SKILL.md",
+    "spec-verification/SKILL.md",
+    "image-generator/evals/suite.json",
+    "code-review/evals/suite.json",
+    "codebase-design/evals/suite.json",
+    "diagnosing-bugs/evals/suite.json",
+    "handoff/evals/suite.json",
+    "implement/evals/suite.json",
+    "library-research/evals/suite.json",
+    "project-glossary/evals/suite.json",
+    "prototype/evals/suite.json",
+    "resolving-merge-conflicts/evals/suite.json",
+    "retro/evals/suite.json",
+    "setup-project-docs/evals/suite.json",
+    "spec-authoring/evals/suite.json",
+    "spec-bootstrap/evals/suite.json",
+    "spec-grilling/evals/suite.json",
+    "spec-verification/evals/suite.json",
+    "testing/evals/suite.json",
+    "triage/evals/suite.json",
+    "writing/evals/suite.json",
 ];
 /// Hashes of embedded skill files shipped before the manifest tracked them.
 const UNTRACKED_SHIPPED_HASHES: &[(&str, &[&str])] = &[(
@@ -50,10 +59,6 @@ const UNTRACKED_SHIPPED_HASHES: &[(&str, &[&str])] = &[(
         "91482c18ff12161925c0f6bc0fde8f5bc74d58336fe248522620461c4c7e1cd6",
     ],
 )];
-
-fn assets_base() -> String {
-    std::env::var("RUSHDINO_ASSETS_BASE").unwrap_or_else(|_| DEFAULT_GITHUB_RAW_BASE.to_owned())
-}
 
 // ── Manifest ─────────────────────────────────────────────────────────────────
 
@@ -87,18 +92,7 @@ impl BundledManifest {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-/// Version-aware skill sync.  Called from both `rushdino init` and
-/// `rushdino upgrade`.
-///
-pub async fn sync_bundled_assets(home: &Path) -> crate::error::Result<()> {
-    ensure_bundled_core_skills(home)?;
-
-    // Skills: version + hash-aware sync.
-    sync_bundled_skills(home).await?;
-    ensure_bundled_core_skills(home)
-}
-
-/// Install the embedded skills before any network sync. Existing untracked
+/// Installs the embedded skills. Existing untracked
 /// files are treated as user-owned unless they match a version RushDino
 /// shipped; tracked pristine files are updated to the embedded version while
 /// tracked modifications are preserved.
@@ -185,109 +179,6 @@ fn migrate_legacy_skills(
     Ok(changed)
 }
 
-// ── Skill sync (version + hash aware) ────────────────────────────────────────
-
-async fn sync_bundled_skills(home: &Path) -> crate::error::Result<()> {
-    let skills_dir = home.join("skills");
-    let current_version = env!("CARGO_PKG_VERSION");
-    let base = assets_base();
-
-    let manifest = BundledManifest::load(&skills_dir);
-
-    if manifest.version == current_version {
-        info!(
-            "asset_sync: bundled skills are up-to-date (v{})",
-            current_version
-        );
-        return Ok(());
-    }
-
-    info!(
-        "asset_sync: skill version mismatch (installed={:?}, current={}) — syncing",
-        if manifest.version.is_empty() {
-            "none"
-        } else {
-            &manifest.version
-        },
-        current_version
-    );
-
-    // Determine which skill files need (re-)downloading.
-    let mut pending: Vec<(String, PathBuf)> = Vec::new();
-    let mut skipped_modified: Vec<&str> = Vec::new();
-
-    for rel_path in SKILL_PATHS {
-        let dest = skills_dir.join(rel_path);
-
-        if dest.exists() {
-            let on_disk_hash = sha256_file(&dest);
-            let stored_hash = manifest
-                .files
-                .get(*rel_path)
-                .map(String::as_str)
-                .unwrap_or("");
-
-            if !stored_hash.is_empty() && on_disk_hash != stored_hash {
-                // User modified this file — preserve it.
-                skipped_modified.push(rel_path);
-                continue;
-            }
-        }
-
-        // File is absent or pristine — queue for download.
-        pending.push((format!("{base}/skills/{rel_path}"), dest));
-    }
-
-    for path in &skipped_modified {
-        warn!("asset_sync: skipping modified skill file (user changes preserved): {path}");
-    }
-
-    if pending.is_empty() && skipped_modified.len() == SKILL_PATHS.len() {
-        info!("asset_sync: all skill files are user-modified — updating manifest version only");
-        let new_manifest = BundledManifest {
-            version: current_version.to_owned(),
-            files: manifest.files,
-        };
-        new_manifest.save(&skills_dir)?;
-        return Ok(());
-    }
-
-    // Download all pending files concurrently.
-    let client = build_http_client()?;
-    let results = download_all(&client, pending.clone()).await;
-
-    let (ok, failed): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
-    for err in failed {
-        warn!("asset_sync: {}", err.unwrap_err());
-    }
-    info!(
-        "asset_sync: {} skill file(s) updated, {} skipped (user-modified)",
-        ok.len(),
-        skipped_modified.len()
-    );
-
-    // Rebuild manifest: start from the old entries, then update hashes for
-    // every successfully downloaded file.
-    let mut new_files = manifest.files;
-    for (_, dest) in &pending {
-        if dest.exists() {
-            let rel = dest
-                .strip_prefix(&skills_dir)
-                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_default();
-            new_files.insert(rel, sha256_file(dest));
-        }
-    }
-
-    BundledManifest {
-        version: current_version.to_owned(),
-        files: new_files,
-    }
-    .save(&skills_dir)?;
-
-    Ok(())
-}
-
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn was_shipped_untracked(path: &str, hash: &str) -> bool {
@@ -300,86 +191,12 @@ fn sha256_file(path: &Path) -> String {
     sha256_hex(std::fs::read(path).unwrap_or_default())
 }
 
-fn build_http_client() -> crate::error::Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent(concat!("rushdino/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| crate::error::AppError::Agent(format!("asset_sync: http client: {e}")))
-}
-
-/// Spawns one task per `(url, dest)` pair and awaits all of them.
-async fn download_all(
-    client: &reqwest::Client,
-    pending: Vec<(String, PathBuf)>,
-) -> Vec<crate::error::Result<()>> {
-    let mut handles = Vec::with_capacity(pending.len());
-    for (url, dest) in pending {
-        let client = client.clone();
-        handles.push(tokio::spawn(async move {
-            fetch_and_write(client, url, dest).await
-        }));
-    }
-
-    let mut results = Vec::with_capacity(handles.len());
-    for handle in handles {
-        match handle.await {
-            Ok(r) => results.push(r),
-            Err(join_err) => results.push(Err(crate::error::AppError::Agent(format!(
-                "download task panicked: {join_err}"
-            )))),
-        }
-    }
-    results
-}
-
-/// Fetches `url` and writes the body to `dest`, creating parent directories as needed.
-async fn fetch_and_write(
-    client: reqwest::Client,
-    url: String,
-    dest: PathBuf,
-) -> crate::error::Result<()> {
-    if let Some(parent) = dest.parent() {
-        tokio::fs::create_dir_all(parent).await.map_err(|e| {
-            crate::error::AppError::Agent(format!("create dir {}: {e}", parent.display()))
-        })?;
-    }
-
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| crate::error::AppError::Agent(format!("GET {url}: {e}")))?;
-
-    if !response.status().is_success() {
-        return Err(crate::error::AppError::Agent(format!(
-            "GET {url}: HTTP {}",
-            response.status()
-        )));
-    }
-
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|e| crate::error::AppError::Agent(format!("read body {url}: {e}")))?;
-
-    tokio::fs::write(&dest, &bytes)
-        .await
-        .map_err(|e| crate::error::AppError::Agent(format!("write {}: {e}", dest.display())))?;
-
-    info!(
-        "asset_sync: ✔ {}",
-        dest.file_name().unwrap_or_default().to_string_lossy()
-    );
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn core_workflow_skill_is_seeded_offline_and_user_edits_are_preserved() {
+    fn core_skill_is_seeded_offline_and_user_edits_are_preserved() {
         let home = tempfile::tempdir().unwrap();
         let skills_dir = home.path().join("skills");
         std::fs::create_dir_all(&skills_dir).unwrap();
@@ -422,16 +239,13 @@ mod tests {
         );
         assert!(untracked_avatar.exists());
 
-        let skill_path = home
-            .path()
-            .join("skills")
-            .join("workflow-orchestration/SKILL.md");
+        let skill_path = home.path().join("skills").join("agent-cli/SKILL.md");
         assert_eq!(
             std::fs::read_to_string(&skill_path).unwrap(),
-            crate::skills::WORKFLOW_ORCHESTRATION_SKILL
+            include_str!("skills/agent-cli/SKILL.md")
         );
 
-        let customized = "---\nname: workflow-orchestration\ndescription: local\n---\ncustom";
+        let customized = "---\nname: agent-cli\ndescription: local\n---\ncustom";
         std::fs::write(&skill_path, customized).unwrap();
         ensure_bundled_core_skills(home.path()).unwrap();
         assert_eq!(std::fs::read_to_string(skill_path).unwrap(), customized);

@@ -25,27 +25,9 @@ async fn active_work_connection(
 ) -> rushdino_common::Result<Vec<String>> {
     let mut busy = Vec::new();
     for (label, query) in [
-        ("task", "SELECT EXISTS(SELECT 1 FROM tasks WHERE state IN ('planning','running','cancelling'))"),
-        ("task_planner", "SELECT EXISTS(SELECT 1 FROM task_planner_calls WHERE state='planning')"),
         (
             "agent_run",
             "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE state NOT IN ('completed', 'failed', 'aborted'))",
-        ),
-        (
-            "agent_work",
-            "SELECT EXISTS(SELECT 1 FROM works WHERE state IN ('queued', 'executing', 'cancelling', 'unknown'))",
-        ),
-        (
-            "workflow_attempt",
-            "SELECT EXISTS(SELECT 1 FROM workflow_attempts WHERE status IN ('running', 'unknown'))",
-        ),
-        (
-            "process_execution",
-            "SELECT EXISTS(SELECT 1 FROM command_executions WHERE state IN ('queued', 'running', 'cancel_requested', 'unknown'))",
-        ),
-        (
-            "cron_run",
-            "SELECT EXISTS(SELECT 1 FROM cron_job_runs WHERE status = 'running')",
         ),
         (
             "dream_run",
@@ -77,7 +59,7 @@ pub async fn prepare_update(state: &AppState) -> rushdino_common::Result<UpdateR
     }
 
     let _prepare = PREPARE.lock().await;
-    let kill_switch = &state.orchestration.safety.kill_switch;
+    let admission = &state.runtime.safety().maintenance;
     let pool = state.pool();
     // Serialize the idle snapshot with durable admission before closing in-memory starts.
     // Busy work never sees a temporary maintenance refusal for its next tool call.
@@ -91,23 +73,23 @@ pub async fn prepare_update(state: &AppState) -> rushdino_common::Result<UpdateR
             lease_seconds: 0,
         });
     }
-    let generation = kill_switch.begin_maintenance().await;
+    let generation = admission.begin_maintenance().await;
     if let Err(error) = sqlx::query("INSERT INTO update_maintenance (singleton,generation,expires_at) VALUES (1,?,unixepoch()+60) ON CONFLICT(singleton) DO UPDATE SET generation=excluded.generation,expires_at=excluded.expires_at")
         .bind(generation as i64).execute(&mut *tx).await {
-        kill_switch.release_maintenance(generation).await;
+        admission.release_maintenance(generation).await;
         return Err(error.into());
     }
     if let Err(error) = tx.commit().await {
-        kill_switch.release_maintenance(generation).await;
+        admission.release_maintenance(generation).await;
         return Err(error.into());
     }
 
-    let kill_switch = kill_switch.clone();
+    let admission = admission.clone();
     tokio::spawn(async move {
         tokio::time::sleep(MAINTENANCE_LEASE).await;
         let _prepare = PREPARE.lock().await;
         clear_lease(pool.as_ref(), generation).await;
-        kill_switch.release_maintenance(generation).await;
+        admission.release_maintenance(generation).await;
     });
 
     Ok(UpdateReadiness {
@@ -128,9 +110,9 @@ pub async fn cancel_update(state: &AppState) -> rushdino_common::Result<()> {
         .execute(state.pool().as_ref())
         .await?;
     state
-        .orchestration
-        .safety
-        .kill_switch
+        .runtime
+        .safety()
+        .maintenance
         .set_maintenance(false)
         .await;
     Ok(())
@@ -164,7 +146,7 @@ pub async fn request_managed_action(marker: &str) -> rushdino_common::Result<()>
 }
 
 pub fn maintenance(state: &AppState) -> bool {
-    state.orchestration.safety.kill_switch.maintenance()
+    state.runtime.safety().maintenance.maintenance()
 }
 
 pub async fn prepare_handler(

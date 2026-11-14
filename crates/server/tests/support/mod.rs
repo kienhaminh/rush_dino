@@ -5,16 +5,13 @@ use std::{path::Path, sync::Arc};
 pub mod dreaming;
 #[cfg(target_os = "macos")]
 pub mod fake_cli;
-pub mod legacy_pm;
 pub mod mock_provider;
-pub mod project_evidence;
 pub mod responses_mock;
 pub mod server;
 pub mod shell_run;
 pub mod signed;
-pub mod spec_flow;
+pub mod team;
 pub mod tool_llm;
-pub mod two_part_workflow;
 
 /// A caller token for `caller`, issued by the server's registry as it is for that agent's shell
 /// command (ADR 0061); it works until the returned handle drops.
@@ -26,29 +23,6 @@ pub fn caller_token(
         .runtime
         .caller_tokens()
         .issue(caller, std::time::Duration::from_secs(600))
-}
-
-/// The Supervisor helper that runs scripts and processes in these tests: on
-/// macOS the signed production helper built next to the test binary
-/// (`cargo build -p rushdino-supervisor`); on Linux the unconfined test
-/// helper this test build carries (ADR 0062).
-pub fn supervisor_helper() -> std::path::PathBuf {
-    let path = if cfg!(target_os = "linux") {
-        std::path::PathBuf::from(env!("CARGO_BIN_EXE_rushdino-supervisor-test"))
-    } else {
-        std::env::current_exe()
-            .expect("integration test executable")
-            .parent()
-            .and_then(Path::parent)
-            .expect("Cargo test target directory")
-            .join("rushdino-supervisor")
-    };
-    assert!(
-        path.is_file(),
-        "build and sign the rushdino-supervisor helper before this test: {}",
-        path.display()
-    );
-    path
 }
 
 /// An explicit browser session for the web listener on `port`, from a launch link the
@@ -123,8 +97,18 @@ pub async fn create_test_app(
     let mut config =
         AppConfig::load_from_path(&home.join("config.toml")).expect("load default config");
     config.chat_model_choice = profiles.first().map(|profile| chat_on(&profile.id, model));
+    let mut credentials = CredentialsConfig::default();
+    for profile in &profiles {
+        credentials.profiles.insert(
+            profile.id.clone(),
+            rushdino_common::config::ProfileSecrets {
+                api_key: Some("fixture-key".to_owned()),
+                ..Default::default()
+            },
+        );
+    }
     config.profiles = profiles;
-    build_test_app(home, config, CredentialsConfig::default()).await
+    build_test_app(home, config, credentials).await
 }
 
 /// Picks `model` on `profile_id` for Main chat through the API; the first pick starts the engine.
@@ -174,12 +158,11 @@ pub async fn build_configured_test_app(
     credentials: CredentialsConfig,
 ) -> (axum::Router, rushdino_server::AppState) {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
-    rushdino_common::starter_team::ensure_shared_pm(home).expect("shared PM upgrade");
     config.data_dir = home.to_path_buf();
     std::fs::write(
         home.join("agents").join("software-engineer.md"),
         "---\nname: software-engineer\ndescription: Offline smoke agent\n---\n\nYou are the offline smoke-test agent.\n",
-    ).expect("seed default workflow agent");
+    ).expect("seed default agent");
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
     config.save_to_path(&config_path).expect("save config");
@@ -199,6 +182,10 @@ pub async fn build_configured_test_app(
     )
     .await
     .expect("build app");
+    state
+        .start_background_workers()
+        .await
+        .expect("activate background workers");
     // Sign-ins started by tests listen on a port of their own, never the provider's.
     state.set_oauth_callback_port_for_tests(free_port());
     // A test that brings its own API secret signs its own requests; any other test (one that

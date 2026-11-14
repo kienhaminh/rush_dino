@@ -1,14 +1,13 @@
 //! Which model an agent's turn runs on: a pinned name, else its capability tier resolved on the
 //! active provider profile, else the profile's default. Resolution reads the provider it is given
 //! each time, so a profile change is picked up by the next turn.
-use rushdino_providers::{types::ThinkingLevel, ModelTier, Provider};
+use rushdino_providers::{ModelTier, Provider};
 use serde::Serialize;
 
 use crate::agent_manager::AgentTemplate;
 
 tokio::task_local! {
     static TURN_PROVIDER: std::sync::Arc<Provider>;
-    static TURN_THINKING_LEVEL: ThinkingLevel;
 }
 
 pub(crate) fn with_provider<F: std::future::Future>(
@@ -23,17 +22,6 @@ pub(crate) fn with_provider<F: std::future::Future>(
 
 pub(crate) fn current_provider() -> Option<std::sync::Arc<Provider>> {
     TURN_PROVIDER.try_with(Clone::clone).ok()
-}
-
-pub(crate) fn with_thinking_level<F: std::future::Future>(
-    level: ThinkingLevel,
-    future: F,
-) -> impl std::future::Future<Output = F::Output> {
-    TURN_THINKING_LEVEL.scope(level, future)
-}
-
-pub(crate) fn current_thinking_level() -> Option<ThinkingLevel> {
-    TURN_THINKING_LEVEL.try_with(Clone::clone).ok()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

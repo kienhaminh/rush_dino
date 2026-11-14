@@ -5,8 +5,6 @@
 //!   `cache_prefix_changed`;
 //! - a prefix forced to change under the same Epoch id records
 //!   `cache_prefix_changed` with the previous digest;
-//! - a kill-switch engage and release each produce a `control` Span with its
-//!   reason;
 //! - `/api/metrics` returns the cache hit rate per Agent and per model from the
 //!   mock usage: the main conversation at 80%.
 //!
@@ -20,20 +18,19 @@
 //! - the no-tools wrap-up or a tool-call iteration raises a false warning;
 //! - the digest is derived from the Epoch, so a real prefix change under the
 //!   same Epoch goes unnoticed;
-//! - a kill-switch change records no Span, or records one when unchanged;
 //! - the hit rate mixes agents, counts prompt tokens twice, or divides by calls.
 use crate::support;
 
 use std::{path::Path, time::Duration};
 
-use axum::{Json, Router, routing::post};
+use axum::{routing::post, Json, Router};
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, LimitsConfig, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use support::{
-    signed::{Signed, serve},
+    signed::{serve, Signed},
     text_of,
 };
 
@@ -52,9 +49,12 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
         .unwrap_or_default();
 
     let (content, tool) = if last["role"] == "tool" {
-        ("Workflows listed.".to_owned(), None)
-    } else if last_user.contains("list workflows") {
-        (String::new(), Some(json!({"action": "list"})))
+        ("File checked.".to_owned(), None)
+    } else if last_user.contains("check the file") {
+        (
+            String::new(),
+            Some(json!({"path": "/nonexistent/trace-cache-control.txt"})),
+        )
     } else {
         ("Noted.".to_owned(), None)
     };
@@ -67,7 +67,7 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
             "id": "x", "object": "chat.completion.chunk",
             "choices": [{"index": 0, "delta": {"tool_calls": [{
                 "index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()), "type": "function",
-                "function": {"name": "workflow", "arguments": arguments.to_string()},
+                "function": {"name": "read", "arguments": arguments.to_string()},
             }]}, "finish_reason": "tool_calls"}],
         }),
     };
@@ -162,10 +162,6 @@ fn desktop_calls(span: &Value) -> bool {
     span["kind"] == "llm_call" && span["conversationId"] == "desktop"
 }
 
-fn control(span: &Value, name: &str) -> bool {
-    span["kind"] == "control" && span["name"] == name
-}
-
 async fn force_prefix_change(home: &Path, epoch: &str) {
     let db = rushdino_common::db::init_pool(&home.join("data.db"))
         .await
@@ -187,7 +183,7 @@ async fn force_prefix_change(home: &Path, epoch: &str) {
 async fn run(home: &Path) -> Value {
     let api = start(home).await;
 
-    api.turn("desktop", "list workflows").await;
+    api.turn("desktop", "check the file").await;
     api.turn("desktop", "hello").await;
     let epoch = api.get("/api/conversations/desktop").await["epochId"]
         .as_str()
@@ -202,16 +198,14 @@ async fn run(home: &Path) -> Value {
         selected["spanId"].as_str().unwrap()
     );
     let context = api.get(&context_path).await;
-    assert!(
-        context["sections"]
-            .as_array()
-            .is_some_and(
-                |sections| sections.iter().any(|section| section["label"] == "Messages"
-                    && section["content"]
-                        .as_str()
-                        .is_some_and(|text| text.contains("list workflows")))
-            )
-    );
+    assert!(context["sections"]
+        .as_array()
+        .is_some_and(
+            |sections| sections.iter().any(|section| section["label"] == "Messages"
+                && section["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("check the file")))
+        ));
     let digest = stable[0]["attributes"]["prefixDigest"]
         .as_str()
         .expect("prefix digest")
@@ -280,31 +274,11 @@ async fn run(home: &Path) -> Value {
         "{cache}"
     );
 
-    let set = |engaged: bool| {
-        api.send(
-            reqwest::Method::POST,
-            "/api/system/kill-switch",
-            json!({"engaged": engaged, "source": "desktop"}),
-        )
-    };
-    set(true).await;
-    set(true).await;
-    set(false).await;
-    let engaged = wait_for(&api, 1, |s| control(s, "kill_switch_engaged")).await;
-    let released = wait_for(&api, 1, |s| control(s, "kill_switch_released")).await;
-    assert_eq!(engaged.len(), 1, "an unchanged engage recorded again");
-    for (span, state) in [(&engaged[0], true), (&released[0], false)] {
-        assert_eq!(span["attributes"]["reason"], "kill_switch", "{span}");
-        assert_eq!(span["attributes"]["engaged"], state, "{span}");
-        assert_eq!(span["attributes"]["actor"], "operator:desktop", "{span}");
-    }
-
     json!({
         "epochId": epoch,
         "stablePrefix": {"digest": digest, "calls": stable.len()},
         "forcedChange": forced["attributes"],
         "cacheMetrics": cache,
-        "killSwitch": {"engaged": engaged[0], "released": released[0]},
     })
 }
 

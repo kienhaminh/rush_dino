@@ -30,26 +30,14 @@ use support::{
 
 const SECRET: &str = "canary-operator-secret-5f1c9b";
 const VOLATILE: [&str; 3] = ["requestId", "invocationId", "trace"];
-const ADR_SCOPES: [&str; 22] = [
-    "task",
+const ADR_SCOPES: [&str; 10] = [
     "run",
     "catalog",
-    "files",
-    "workspace",
-    "exec",
-    "execution",
-    "artifact",
-    "project",
-    "workflow",
-    "playbook",
-    "agent",
-    "environment",
     "conversation",
     "memory",
     "web",
     "browser",
     "media",
-    "cron",
     "skill",
     "system",
     "machine",
@@ -142,16 +130,6 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
     );
     assert_eq!(status, 200);
     assert_eq!(stable_(&cli_health.envelope()), stable_(&http_health));
-    let backends = http_health["data"]["backends"]
-        .as_array()
-        .expect("backends");
-    let supervisor = backends
-        .iter()
-        .find(|b| b["name"] == "process_supervisor")
-        .expect("process supervisor backend");
-    assert_eq!(supervisor["available"], false, "{supervisor}");
-    assert_eq!(supervisor["reason"], "sandbox_unavailable", "{supervisor}");
-
     let args = ["system", "status"];
     let cli_status = cli(home, &args).await;
     evidence.cli("A01.status", &args, &cli_status);
@@ -239,80 +217,8 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
     let (_, default_scopes) = http.get("/api/commands/v1/catalog").await;
     assert_eq!(
         ids(&default_scopes["data"]["items"]),
-        [
-            "task",
-            "run",
-            "catalog",
-            "files",
-            "workspace",
-            "exec",
-            "execution",
-            "artifact",
-            "project",
-            "agent",
-            "environment",
-            "system",
-            "machine"
-        ]
+        ["run", "catalog", "system", "machine"]
     );
-    let (_, exec_default) = http.get("/api/commands/v1/catalog?scope=exec").await;
-    assert_eq!(
-        ids(&exec_default["data"]["items"]),
-        ["exec.task"],
-        "{exec_default}"
-    );
-    let (_, exec_all) = http
-        .get("/api/commands/v1/catalog?scope=exec&availableOnly=false")
-        .await;
-    evidence.record("A02.exec", "http", exec_all.clone());
-    for command in exec_all["data"]["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|command| command["id"] != "exec.task")
-    {
-        assert_eq!(command["availability"], "backend_unavailable", "{command}");
-        assert_eq!(
-            command["unavailableReason"], "sandbox_unavailable",
-            "{command}"
-        );
-    }
-    let (_, exec_described) = http.get("/api/commands/v1/catalog/exec.process").await;
-    assert_eq!(
-        exec_described["data"]["availability"],
-        "backend_unavailable"
-    );
-    assert_eq!(exec_described["data"]["candidate"], Value::Null);
-    let (status, exec_invoked) = http
-        .invoke(
-            "exec.process",
-            1,
-            json!({"workspaceId": "w", "argv": ["true"], "mode": "oneshot"}),
-        )
-        .await;
-    evidence.record(
-        "A02.exec",
-        "http",
-        json!({"status": status, "body": exec_invoked}),
-    );
-    assert_eq!(status, 503);
-    assert_error(&exec_invoked, "sandbox_unavailable");
-    let exec_file = home.join("exec-args.json");
-    std::fs::write(
-        &exec_file,
-        r#"{"workspaceId":"w","argv":["true"],"mode":"oneshot"}"#,
-    )
-    .unwrap();
-    let args = [
-        "exec",
-        "process",
-        "--args-file",
-        exec_file.to_str().unwrap(),
-    ];
-    let exec_cli = cli(home, &args).await;
-    evidence.cli("A02.exec", &args, &exec_cli);
-    assert_eq!(exec_cli.code, 7, "{}", exec_cli.stdout);
-    assert_error(&exec_cli.envelope(), "sandbox_unavailable");
     let (status, reserved) = http.invoke("system.configure", 1, json!({})).await;
     evidence.record(
         "A02.reserved",
@@ -408,12 +314,6 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
     let (status, unknown) = http.invoke("files.teleport", 1, json!({})).await;
     assert_eq!(status, 404);
     assert_error(&unknown, "unknown_command");
-    let args = ["catalog", "list", "--task-id", "task-unknown"];
-    let task = cli(home, &args).await;
-    evidence.cli("A01.task", &args, &task);
-    assert_eq!(task.code, 4, "{}", task.stdout);
-    assert_error(&task.envelope(), "task_not_found");
-
     // CLI: --args-file content equals typed flags; conflicts rejected locally.
     let args_file = home.join("list-args.json");
     std::fs::write(&args_file, r#"{"scope":"system","availableOnly":false}"#).unwrap();
@@ -620,7 +520,6 @@ fn write_evidence(evidence: &Evidence, catalog: &Value) {
         "commit": head_commit(),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
-        "backends": {"process_supervisor": "sandbox_unavailable", "script_worker": "sandbox_unavailable"},
         "model": "recorded OpenAI-compatible stream (no live inference)",
         "catalogVersion": catalog["catalogVersion"],
         "catalogHash": catalog["catalogHash"],

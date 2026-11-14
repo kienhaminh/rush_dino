@@ -23,9 +23,6 @@ func dinoPanelRoundTrip(_ store: AppStore) async throws {
     guard store.skills.contains(where: \.isBuiltIn), store.skillsError == nil else {
         throw APIError(message: "dino panel: no built-in skills listed (\(store.skillsError ?? "no error"))")
     }
-    guard store.skills.contains(where: { $0.isBuiltIn && ($0.evals?.inputs ?? 0) > 0 }) else {
-        throw APIError(message: "skills: no built-in skill reported its eval suite")
-    }
     let mine = SkillRecord(
         name: "smoke-skill", description: "A skill the smoke wrote.", instructions: "# Smoke\n\nSay hello.", path: "", tools: ["read"]
     )

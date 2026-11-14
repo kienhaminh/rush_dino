@@ -28,7 +28,6 @@ async fn delegated_approval_survives_restart_without_repeating_child_effects() {
         profile_id: "recorded".into(),
         model: "gpt-6.1-terra".into(),
     });
-    config.knowledge_graph.enabled = false;
     config
         .save_to_path(&home.path().join("config.toml"))
         .unwrap();

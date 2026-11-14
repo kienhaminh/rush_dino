@@ -8,7 +8,7 @@
 //! - the sandbox hides the cause: a refused write looks like a generic failure and the model retries blindly;
 //! - everyday tools break: `mktemp`, `git`, `python3`, a local HTTP request, or reading outside the workspace;
 //! - a delegate's workspace is not its own, so it writes into Main's or reaches nothing;
-//! - a Project's agent cannot build in the folders registered to its Project, or can write in a folder of another Project or in the user's home;
+//! - an agent can write in a folder outside its workspace or in the user's home;
 //! - no `cwd` resolves against the server's process directory instead of the workspace;
 //! - the command runs unsandboxed when `sandbox-exec` or Landlock is present;
 //! - under Landlock, Main (whose workspace is the runtime home) is not told why a new file directly
@@ -102,7 +102,7 @@ fn results_of(h: &ToolHarness, marker: &str) -> Vec<String> {
         .collect()
 }
 
-/// A temp directory in the user's home outside any hidden directory, where a Project folder can be
+/// A temp directory in the user's home outside any hidden directory, where a folder can be
 /// writable but the fence's temp roots do not already cover it; removed when dropped.
 fn visible_dir(prefix: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -299,26 +299,13 @@ async fn bash_writes_only_in_its_workspace() {
     let linked_path = linked.path().canonicalize().unwrap();
     let other = visible_dir("rushdino-sandbox-other-");
     let other_path = other.path().canonicalize().unwrap();
-    let (project, pm) = h.create_project("sandbox-demo").await;
-    h.api
-        .post(
-            &format!("/api/projects/{project}/folders"),
-            json!({"path": linked_path.display().to_string()}),
-        )
-        .await;
-    h.api
-        .post(
-            &format!("/api/projects/{project}/folders"),
-            json!({"path": real_home().display().to_string()}),
-        )
-        .await;
     h.api
         .post(
             "/api/agents",
             json!({
                 "name": "prober",
                 "description": "Runs shell commands",
-                "systemPrompt": "You are Prober, a Project specialist.",
+                "systemPrompt": "You are Prober, a specialist.",
                 "tools": "read, bash, agent_inbox",
                 "create": true,
             }),
@@ -340,26 +327,27 @@ async fn bash_writes_only_in_its_workspace() {
         step(format!("touch {}", probe.display()), None),
     ]})
     .to_string();
-    h.tool(&pm, "delegate", json!({"agent_name": prober, "task": task}))
-        .await;
+    h.tool(
+        "desktop",
+        "delegate",
+        json!({"agent_name": prober, "task": task}),
+    )
+    .await;
     let leaked = probe.exists();
     let _ = std::fs::remove_file(&probe);
     let results = results_of(&h, "You are Prober");
     assert!(
-        linked_path.join("target/out.txt").exists(),
-        "a Project specialist cannot build in its Project's folder: {results:?}"
+        !linked_path.join("target/out.txt").exists(),
+        "a delegate wrote in a folder outside its workspace: {results:?}"
     );
     assert!(!other_path.join("nope.txt").exists(), "{results:?}");
-    assert!(
-        !leaked,
-        "a Project folder registered as the home directory made it writable"
-    );
+    assert!(!leaked, "a delegate wrote in the home directory");
     assert_eq!(
         results
             .iter()
             .filter(|result| result.contains(refused))
             .count(),
-        2,
+        3,
         "{results:?}"
     );
     let main_here = bash(
@@ -368,7 +356,7 @@ async fn bash_writes_only_in_its_workspace() {
     )
     .await;
     assert!(main_here.contains(refused), "{main_here}");
-    outcomes.push(json!({"case": "project folders", "registered": "writable", "other project": "closed", "home": "closed", "main": "closed"}));
+    outcomes.push(json!({"case": "folders outside the workspace", "folder": "closed", "other": "closed", "home": "closed", "main": "closed"}));
 
     write_artifact("bash_sandbox.json", &json!({"outcomes": outcomes}));
     h.stop().await;

@@ -50,12 +50,8 @@ export async function request<T>(
     data = text;
   }
   if (!response.ok)
-    throw new ApiError(errorMessage(data, response.status), response.status);
+    throw new ApiError(rawErrorMessage(data, response.status), response.status);
   return data as T;
-}
-
-function errorMessage(data: unknown, status: number): string {
-  return readableError(rawErrorMessage(data, status));
 }
 
 function rawErrorMessage(data: unknown, status: number): string {
@@ -80,10 +76,3 @@ export const messageOf = (error: unknown) =>
   error instanceof Error
     ? error.message
     : "Something went wrong. Please try again.";
-
-/** Turns a stored attempt error code into words a person can act on. */
-export function readableError(message: string): string {
-  if (message === "child_recovery_required")
-    return "A Workflow in this Task has an unfinished or uncertain run. Open the Workflow and settle it, then resume the Task.";
-  return message;
-}

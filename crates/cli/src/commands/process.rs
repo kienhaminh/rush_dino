@@ -272,7 +272,7 @@ fn label(process: &Value) -> String {
     }
 }
 
-/// "dev (proc_…) is running", "… exited with code 3", "… was stopped (kill_switch)".
+/// "dev (proc_…) is running", "… exited with code 3", "… was stopped (lifetime)".
 fn state_text(process: &Value) -> String {
     let label = label(process);
     match process["state"].as_str() {

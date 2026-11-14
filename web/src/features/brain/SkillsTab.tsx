@@ -19,13 +19,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { brainKeys, skillsApi, type SkillRecord } from "./api";
-import {
-  evalLabel,
-  evalStatus,
-  formatUpdated,
-  groupSkills,
-  validSkillName,
-} from "./brain-model";
+import { groupSkills, validSkillName } from "./brain-model";
 import {
   BrainConfirm,
   BrainCrumb,
@@ -56,27 +50,16 @@ export function SkillsTab() {
   const ordered = [...yours, ...builtIn];
   const selected =
     ordered.find((skill) => skill.name === picked) ?? ordered[0] ?? null;
-  const row = (skill: SkillRecord) => {
-    const status = evalStatus(skill.evals);
-    return (
-      <BrainRow
-        key={skill.name}
-        selected={skill.name === selected?.name}
-        onSelect={() => setPicked(skill.name)}
-        icon={<Sparkles className="size-4" />}
-        trailing={
-          <i
-            className="brain-eval-dot"
-            data-status={status}
-            role="img"
-            aria-label={evalLabel[status]}
-          />
-        }
-      >
-        <span className="brain-mono">{skill.name}</span>
-      </BrainRow>
-    );
-  };
+  const row = (skill: SkillRecord) => (
+    <BrainRow
+      key={skill.name}
+      selected={skill.name === selected?.name}
+      onSelect={() => setPicked(skill.name)}
+      icon={<Sparkles className="size-4" />}
+    >
+      <span className="brain-mono">{skill.name}</span>
+    </BrainRow>
+  );
   const visibleYours = yours.filter((skill) => matches(skill, query));
   const visibleBuiltIn = builtIn.filter((skill) => matches(skill, query));
 
@@ -150,31 +133,6 @@ export function SkillsTab() {
   );
 }
 
-function EvalSummary({ skill }: { skill: SkillRecord }) {
-  const status = evalStatus(skill.evals);
-  const evals = skill.evals;
-  if (!evals) return <span className="brain-muted">None</span>;
-  const inputs = `${evals.inputs} ${evals.inputs === 1 ? "input" : "inputs"}`;
-  return (
-    <>
-      <i className="brain-eval-dot" data-status={status} aria-hidden="true" />
-      <span>
-        {status === "passed"
-          ? "Passed"
-          : status === "failed"
-            ? "Failing"
-            : status === "running"
-              ? "Running"
-              : "Not run yet"}
-      </span>
-      <span className="brain-muted">
-        · {inputs}
-        {evals.lastRun?.at ? ` · ran ${formatUpdated(evals.lastRun.at)}` : ""}
-      </span>
-    </>
-  );
-}
-
 function SkillEditor({
   skill,
   onDeleted,
@@ -198,7 +156,7 @@ function SkillEditor({
         instructions,
         tools: skill.tools,
       }),
-    // The response omits who uses the skill and its evals; refetch the list.
+    // The response omits who uses the skill; refetch the list.
     onSuccess: () => client.invalidateQueries({ queryKey: brainKeys.skills }),
   });
   const remove = useMutation({
@@ -270,10 +228,6 @@ function SkillEditor({
             ) : (
               <span className="brain-muted">Any</span>
             )}
-          </span>
-          <span className="brain-prop-key">Evals</span>
-          <span className="brain-prop-value">
-            <EvalSummary skill={skill} />
           </span>
         </div>
       </div>

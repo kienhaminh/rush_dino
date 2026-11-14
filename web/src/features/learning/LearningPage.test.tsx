@@ -25,7 +25,6 @@ afterAll(() => GlobalRegistrator.unregister());
 const proposal = {
   id: "c-1",
   dreamId: "d-1",
-  scope: "global",
   operation: "add",
   recordId: "r-1",
   inputs: [],
@@ -42,7 +41,7 @@ const proposal = {
   createdAt: "2026-10-31T00:00:00Z",
   decidedAt: null,
   gate: "approval",
-  gateReason: "Guidance for Main reaches beyond one Project",
+  gateReason: "Guidance for Main reaches beyond one conversation",
   undoneAt: null,
 };
 
@@ -51,7 +50,6 @@ type Sent = { method: string; path: string; body: unknown };
 const skillProposal = {
   id: "skill-1",
   dreamId: "dream-1",
-  scope: "global",
   skill: "handoff",
   baseHash: "123456789abcdeffedcba",
   candidate: "new content",
@@ -72,10 +70,7 @@ const skillProposal = {
   decidedAt: null,
 };
 
-function serve(
-  sent: Sent[],
-  options: { stale?: boolean; projectProposal?: boolean } = {},
-) {
+function serve(sent: Sent[], options: { stale?: boolean } = {}) {
   let status = "proposed";
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -87,17 +82,10 @@ function serve(
     });
     if (path === "/api/dreams/pending-skill-reviews")
       return Response.json({ proposals: [] });
-    if (path.startsWith("/api/dreams/skill-proposals?")) {
-      const project = path.includes("scope=project-1");
+    if (path === "/api/dreams/skill-proposals") {
       return Response.json({
-        proposals: project
-          ? options.projectProposal
-            ? [{ ...skillProposal, scope: "project-1", status }]
-            : []
-          : [{ ...skillProposal, status }],
-        skippedObservations: project
-          ? []
-          : [{ id: "skipped", content: "too long" }],
+        proposals: [{ ...skillProposal, status }],
+        skippedObservations: [{ id: "skipped", content: "too long" }],
       });
     }
     if (path === "/api/dreams/skill-proposals/skill-1/decision") {
@@ -110,14 +98,13 @@ function serve(
       status = decision;
       return Response.json({ ...skillProposal, status });
     }
-    if (path.startsWith("/api/dreams/journal?"))
+    if (path === "/api/dreams/journal")
       return Response.json({ changes: [proposal], effects: {} });
-    if (path.startsWith("/api/dreams/records?"))
+    if (path === "/api/dreams/records")
       return Response.json({
         records: [
           {
             id: "r-1",
-            scope: "global",
             kind: "guidance",
             text: proposal.text,
             status: "proposed",
@@ -130,45 +117,17 @@ function serve(
         pins: [
           {
             id: "p-1",
-            projectId: null,
             text: "Trả lời tôi bằng tiếng Việt.",
             subject: "user",
             attribute: "response language",
             createdAt: "2026-10-31T00:00:00Z",
             updatedAt: "2026-10-31T00:00:00Z",
             delivered: true,
-            crowdedOutIn: [],
-          },
-          {
-            id: "p-2",
-            projectId: "project-1",
-            text: "Project one instruction",
-            subject: "user",
-            attribute: "style",
-            createdAt: "2026-10-31T00:00:00Z",
-            updatedAt: "2026-10-31T00:00:00Z",
-            delivered: true,
-            crowdedOutIn: [],
-          },
-          {
-            id: "p-3",
-            projectId: "project-2",
-            text: "Other project instruction",
-            subject: "user",
-            attribute: "style",
-            createdAt: "2026-10-31T00:00:00Z",
-            updatedAt: "2026-10-31T00:00:00Z",
-            delivered: true,
-            crowdedOutIn: [],
           },
         ],
         budgetChars: 2000,
       });
-    if (path === "/api/projects")
-      return Response.json({
-        items: [{ id: "project-1", name: "Project One" }],
-      });
-    if (path.startsWith("/api/dreams?")) return Response.json({ runs: [] });
+    if (path === "/api/dreams?limit=1") return Response.json({ runs: [] });
     if (method === "POST" && path === "/api/dreams")
       return Response.json(
         { run: { id: "d-2", status: "running" } },
@@ -221,13 +180,11 @@ test("shows the global proposals and pins, and approves against the proposed ver
   expect(text).toContain("Proposed changes1");
   expect(text).toContain("New guidance");
   expect(text).toContain("When writing summaries, write them in English.");
-  expect(text).toContain("Guidance for Main reaches beyond one Project");
+  expect(text).toContain("Guidance for Main reaches beyond one conversation");
   expect(text).toContain("Applies to: Summarize the standup");
   expect(text).toContain("Trả lời tôi bằng tiếng Việt.");
-  expect(text).toContain("Everywhere · response language");
-  expect(
-    sent.some((item) => item.path === "/api/dreams/journal?scope=global"),
-  ).toBe(true);
+  expect(text).toContain("response language");
+  expect(sent.some((item) => item.path === "/api/dreams/journal")).toBe(true);
 
   await act(async () => button("Approve")!.click());
   await flush();
@@ -240,7 +197,7 @@ test("shows the global proposals and pins, and approves against the proposed ver
   });
 });
 
-test("Dream now starts a global dream", async () => {
+test("Dream now starts an install-wide dream", async () => {
   const sent: Sent[] = [];
   serve(sent);
   await render();
@@ -249,7 +206,7 @@ test("Dream now starts a global dream", async () => {
   expect(
     sent.find((item) => item.method === "POST" && item.path === "/api/dreams")
       ?.body,
-  ).toEqual({ scope: "global" });
+  ).toBeUndefined();
 });
 
 async function waitFor(check: () => boolean) {
@@ -260,7 +217,7 @@ async function waitFor(check: () => boolean) {
   throw new Error("Timed out waiting for the expected UI state");
 }
 
-test("reviews evidence and diff, records acknowledgement, and changes scope", async () => {
+test("reviews evidence and diff, and records acknowledgement", async () => {
   const sent: Sent[] = [];
   serve(sent);
   await render();
@@ -288,28 +245,7 @@ test("reviews evidence and diff, records acknowledgement, and changes scope", as
     path: "/api/dreams/skill-proposals/skill-1/decision",
     body: { decision: "acknowledged" },
   });
-  const scope = document.querySelector<HTMLSelectElement>(
-    'select[aria-label="Learning scope"]',
-  )!;
-  await act(async () => {
-    scope.value = "project-1";
-    scope.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  await waitFor(
-    () =>
-      document.body.textContent?.includes(
-        "No skill proposals for this scope",
-      ) ?? false,
-  );
-  expect(
-    sent.some(
-      (item) => item.path === "/api/dreams/skill-proposals?scope=project-1",
-    ),
-  ).toBe(true);
-  expect(document.body.textContent).not.toContain("Blockers were missing");
   expect(document.body.textContent).toContain("Trả lời tôi bằng tiếng Việt.");
-  expect(document.body.textContent).toContain("Project one instruction");
-  expect(document.body.textContent).not.toContain("Other project instruction");
 });
 
 test("a stale skill proposal cannot be acknowledged but can be dismissed", async () => {
@@ -337,21 +273,11 @@ test("a stale skill proposal cannot be acknowledged but can be dismissed", async
   ).toEqual([{ decision: "acknowledged" }, { decision: "dismissed" }]);
 });
 
-test("a scoped review link opens the requested proposal and closes cleanly", async () => {
+test("a review link opens the requested proposal and closes cleanly", async () => {
   const sent: Sent[] = [];
-  serve(sent, { projectProposal: true });
-  await render("/learning?scope=project-1&proposal=skill-1");
+  serve(sent);
+  await render("/learning?proposal=skill-1");
   await waitFor(() => !!button("Acknowledge"));
-  expect(
-    document.querySelector<HTMLSelectElement>(
-      'select[aria-label="Learning scope"]',
-    )?.value,
-  ).toBe("project-1");
-  expect(
-    sent.some(
-      (item) => item.path === "/api/dreams/skill-proposals?scope=project-1",
-    ),
-  ).toBe(true);
   expect(document.body.textContent).toContain("Review handoff proposal");
   expect(document.body.textContent).toContain("The handoff missed blockers");
   const close = button("Close");
@@ -361,26 +287,18 @@ test("a scoped review link opens the requested proposal and closes cleanly", asy
   expect(
     document.querySelector('[data-testid="location"]')?.textContent,
   ).not.toContain("proposal=");
-  expect(
-    document.querySelector('[data-testid="location"]')?.textContent,
-  ).toContain("scope=project-1");
 });
 
 test("a review link to a missing proposal explains that it is unavailable", async () => {
   const sent: Sent[] = [];
-  serve(sent, { projectProposal: true });
-  await render("/learning?scope=project-1&proposal=deleted");
+  serve(sent);
+  await render("/learning?proposal=deleted");
   await waitFor(
     () =>
       document.body.textContent?.includes(
-        "This skill proposal is no longer available in this scope.",
+        "This skill proposal is no longer available.",
       ) ?? false,
   );
-  expect(
-    document.querySelector<HTMLSelectElement>(
-      'select[aria-label="Learning scope"]',
-    )?.value,
-  ).toBe("project-1");
   expect(button("Review")).toBeDefined();
   expect(button("Acknowledge")).toBeUndefined();
   expect(sent.filter((item) => item.method === "POST")).toHaveLength(0);

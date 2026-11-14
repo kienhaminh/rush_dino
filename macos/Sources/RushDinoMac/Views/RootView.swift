@@ -103,17 +103,6 @@ struct RootView: View {
         }
         .tint(Theme.accent)
         .foregroundStyle(Theme.text)
-        .environment(\.openURL, OpenURLAction { url in
-            if let link = WorkflowLink(url: url) {
-                store.openWorkflow(link.workflowId)
-                return .handled
-            }
-            if url.scheme == "rushdino", url.host == "projects", !url.lastPathComponent.isEmpty {
-                store.openProject(url.lastPathComponent)
-                return .handled
-            }
-            return .systemAction
-        })
         .animation(controlMotion(reduceMotion, 0.2), value: store.sidebarVisible)
         .animation(controlMotion(reduceMotion, 0.2), value: store.dinoPanelVisible)
         .animation(controlMotion(reduceMotion, 0.2), value: store.searchVisible)
@@ -121,22 +110,11 @@ struct RootView: View {
             DispatchQueue.main.async { inputFocus = store.searchVisible ? .search : .composer }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.32), value: store.launching)
-        .sheet(isPresented: $store.showingNewProjectSheet) {
-            NewProjectSheet(store: store, isPresented: $store.showingNewProjectSheet)
-                .hintHost()
-        }
         .sheet(item: $store.traceTarget) { target in
             if let api = store.api {
                 TracePanel(api: api, target: target) { store.traceTarget = nil }
                     .hintHost()
                     .frame(minWidth: 1080, idealWidth: 1240, minHeight: 620, idealHeight: 760)
-            }
-        }
-        .sheet(item: $store.taskActivityTarget) { target in
-            if let api = store.api {
-                TaskActivityPanel(store: store, api: api, target: target)
-                    .hintHost()
-                    .frame(minWidth: 980, idealWidth: 1160, minHeight: 600, idealHeight: 740)
             }
         }
         .sheet(item: $store.sourceConversation) { target in
@@ -195,35 +173,16 @@ struct RootView: View {
             page("slider.horizontal.3", "Settings", subtitle: store.settingsSection.title, isName: true, showsStatus: false) {
                 SettingsView(store: store)
             }
-        case .telegramChannel:
-            page("paperplane", "Channels", showsTelegramLogo: true, subtitle: "Telegram", isName: true) { TelegramChannelView(store: store) }
-        case .telegramConversation(let id):
-            page("paperplane", "Telegram", showsTelegramLogo: true, subtitle: store.conversations.first { $0.id == id }?.displayTitle, isName: true) {
-                TelegramConversationView(store: store, conversationID: id)
-                    .id(id)
-            }
         case .conversation:
             chat
-        case .project(let id):
-            page("folder", "Projects", subtitle: store.projects.first { $0.id == id }?.name, isName: true) {
-                ProjectWorkspaceView(store: store, projectID: id)
-            }
-        case .workspace(.workflows):
-            WorkflowsView(store: store)
         case .workspace(.agents):
             AgentsView(store: store)
         case .workspace(.skills):
             SkillsView(store: store)
         case .workspace(.learning):
             page(Destination.learning.symbol, Destination.learning.title) { LearningView(store: store) }
-        case .workspace(.experiments):
-            ExperimentsView(store: store)
         case .workspace(.brain):
             BrainView(store: store)
-        case .workspace(.automations):
-            AutomationsView(store: store)
-        case .workspace(.studios):
-            StudiosView(store: store)
         case .workspace(.machine):
             MachineView(store: store)
         case .workspace(let destination) where destination.apiPath != nil:
@@ -244,10 +203,10 @@ struct RootView: View {
     }
 
     private func page<Content: View>(
-        _ symbol: String, _ title: String, showsTelegramLogo: Bool = false, subtitle: String? = nil, isName: Bool = false, showsStatus: Bool = true,
+        _ symbol: String, _ title: String, subtitle: String? = nil, isName: Bool = false, showsStatus: Bool = true,
         showsBreadcrumb: Bool = true, @ViewBuilder content: () -> Content
     ) -> some View {
-        PageScaffold(store: store, symbol: symbol, title: title, showsTelegramLogo: showsTelegramLogo, subtitle: subtitle, subtitleIsName: isName, showsStatus: showsStatus, showsBreadcrumb: showsBreadcrumb, content: content)
+        PageScaffold(store: store, symbol: symbol, title: title, subtitle: subtitle, subtitleIsName: isName, showsStatus: showsStatus, showsBreadcrumb: showsBreadcrumb, content: content)
     }
 }
 

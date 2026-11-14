@@ -4,17 +4,17 @@ use std::{
 };
 
 use axum::{
-    Json, Router,
     extract::State,
     response::{IntoResponse, Response},
     routing::post,
+    Json, Router,
 };
 use futures::{SinkExt, StreamExt};
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::support::{self, signed::serve};
@@ -276,15 +276,23 @@ async fn chat_model_choice_is_durable_shared_and_always_names_a_model() {
     let config = AppConfig {
         profiles: vec![profile(
             "local",
-            Provider::Ollama,
+            Provider::OpenAI,
             "http://127.0.0.1:9/v1".into(),
         )],
         ..AppConfig::default()
     };
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "local".into(),
+        ProfileSecrets {
+            api_key: Some("fixture-key".into()),
+            ..Default::default()
+        },
+    );
     let app = Box::pin(support::build_test_app(
         home.path(),
         config,
-        CredentialsConfig::default(),
+        credentials.clone(),
     ))
     .await;
     let mut server = OwnedServer::start(app).await;
@@ -326,12 +334,7 @@ async fn chat_model_choice_is_durable_shared_and_always_names_a_model() {
     }
     server.stop().await;
     let restored = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
-    let app = Box::pin(support::build_test_app(
-        home.path(),
-        restored,
-        CredentialsConfig::default(),
-    ))
-    .await;
+    let app = Box::pin(support::build_test_app(home.path(), restored, credentials)).await;
     let mut reopened = OwnedServer::start(app).await;
     let fresh_client = reqwest::Client::new();
     let shared: Value = fresh_client
@@ -350,13 +353,11 @@ async fn chat_model_choice_is_durable_shared_and_always_names_a_model() {
         .await
         .unwrap();
     assert_eq!(unpicked.status(), reqwest::StatusCode::BAD_REQUEST);
-    assert!(
-        unpicked
-            .text()
-            .await
-            .unwrap()
-            .contains("Choose a chat model")
-    );
+    assert!(unpicked
+        .text()
+        .await
+        .unwrap()
+        .contains("Choose a chat model"));
     let on_disk: Value =
         serde_json::to_value(AppConfig::load_from_path(&home.path().join("config.toml")).unwrap())
             .unwrap();
@@ -529,7 +530,7 @@ async fn a_run_on_a_profile_with_no_chat_model_asks_to_choose_one() {
     let body = refused.text().await.unwrap();
     assert!(!status.is_success(), "{status}: {body}");
     assert!(
-        body.contains("Choose a model for unpicked in chat first"),
+        body.contains("Set a model for unpicked with `rushdino configure --model` first"),
         "{body}"
     );
     assert!(

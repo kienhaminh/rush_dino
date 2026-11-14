@@ -7,9 +7,9 @@ import { goToSlide, useActiveSlide } from "./story-store";
 
 const TRAITS = [
   { name: "Native", note: "A real Mac app", icon: "M3 4.5h10v7H3zM3 6.5h10M6 13.5h4" },
-  { name: "Fast", note: "Never a browser tab", icon: "M9 1.8 4 9h4l-1 5.2L12 7H8z" },
+  { name: "Fast", note: "Runs on your own machine", icon: "M9 1.8 4 9h4l-1 5.2L12 7H8z" },
   { name: "Personal", note: "Remembers your work", icon: "M8 13.5s-5-3-5-6.8A2.7 2.7 0 0 1 8 5a2.7 2.7 0 0 1 5 1.7c0 3.8-5 6.8-5 6.8Z" },
-  { name: "Multi-provider", note: "OpenAI, Anthropic, Ollama", icon: "M5 2.5v3M11 2.5v3M3.5 5.5h9v2a4.5 4.5 0 0 1-9 0zM8 12v2.5" },
+  { name: "Your account", note: "ChatGPT sign-in or API key", icon: "M5 2.5v3M11 2.5v3M3.5 5.5h9v2a4.5 4.5 0 0 1-9 0zM8 12v2.5" },
 ];
 
 export function Hero() {
@@ -20,7 +20,7 @@ export function Hero() {
         <div>
           <h1 className="display text-fg">Hand it off to RushDino.</h1>
           <p className="mt-5 max-w-[32rem] text-[17px] leading-relaxed text-fg-muted sm:text-lg short:mt-4">
-            Tell it what needs doing. It splits the job up, puts its agents to work and asks you when a choice is
+            Tell it what needs doing. It splits the job up, hands it to your team and asks you when a choice is
             yours.
           </p>
           <div className="mt-6 flex flex-wrap items-center gap-3 short:mt-4">

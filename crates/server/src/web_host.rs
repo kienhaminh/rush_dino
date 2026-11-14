@@ -17,15 +17,13 @@ use axum::{
     http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
     middleware::{self as axum_middleware, Next},
     response::{IntoResponse, Response},
-    routing::get,
     Router,
 };
 use ipnet::IpNet;
-use tower::ServiceExt;
 
 use rushdino_common::{config::WebConfig, AppError, Result};
 
-use crate::request_auth::{self, BrowserSessionRequest, BrowserSessions};
+use crate::request_auth::{self, BrowserSessions};
 
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 
@@ -33,10 +31,6 @@ const FUNNEL_HEADER: &str = "tailscale-funnel-request";
 const TAILNET_V4: &str = "100.64.0.0/10";
 const TAILNET_V6: &str = "fd7a:115c:a1e0::/48";
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
-const PANEL_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src blob:; img-src 'self' data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
-/// For a Studio response that carries no policy of its own, such as an error.
-const STUDIO_FALLBACK_POLICY: &str = "sandbox; default-src 'none'; frame-ancestors 'self'";
-const STUDIO_FRAME_PREFIX: &str = "/studio-frame/";
 
 #[derive(Clone)]
 struct WebHost {
@@ -112,12 +106,7 @@ pub fn router(app: Router, config: &WebConfig, sessions: Arc<BrowserSessions>) -
         sessions,
     };
     let fallback_state = state.clone();
-    let studio_app = app.clone();
     Ok(app
-        .route(
-            "/studio-frame/*path",
-            get(move |request: Request| studio_frame(studio_app.clone(), request)),
-        )
         .fallback(move |request: Request| {
             let state = fallback_state.clone();
             async move { serve_asset(&state.assets, request).await }
@@ -127,12 +116,6 @@ pub fn router(app: Router, config: &WebConfig, sessions: Arc<BrowserSessions>) -
 
 async fn admit(State(state): State<WebHost>, mut request: Request, next: Next) -> Response {
     let refusal = check(&state, &mut request);
-    let read_only = matches!(*request.method(), Method::GET | Method::HEAD);
-    let document = match request.uri().path() {
-        "/openui/panel.html" if refusal.is_none() && read_only => Document::Panel,
-        path if path.starts_with(STUDIO_FRAME_PREFIX) => Document::Studio,
-        _ => Document::App,
-    };
     let mut response = match refusal {
         None => match request_auth::launch(&state.sessions, &request) {
             Some(launched) => launched,
@@ -140,77 +123,8 @@ async fn admit(State(state): State<WebHost>, mut request: Request, next: Next) -
         },
         Some(refusal) => refusal,
     };
-    secure(response.headers_mut(), document);
+    secure(response.headers_mut());
     response
-}
-
-/// Serves `/studio-frame/<id>/<revision>/<key>/<path>` through the operator's
-/// Studio file route; the response carries the revision's policy.
-async fn studio_frame(app: Router, request: Request) -> Response {
-    let Some((target, key)) = studio_file_route(request.uri().path()) else {
-        return text(StatusCode::NOT_FOUND, "Not Found");
-    };
-    let Ok(key) = HeaderValue::from_str(&key) else {
-        return text(StatusCode::NOT_FOUND, "Not Found");
-    };
-    let Ok(uri) = target.parse() else {
-        return text(StatusCode::NOT_FOUND, "Not Found");
-    };
-    // A fresh request: the outer route's path parameters must not reach the
-    // file route.
-    let mut forwarded = Request::new(Body::empty());
-    *forwarded.method_mut() = request.method().clone();
-    *forwarded.uri_mut() = uri;
-    *forwarded.headers_mut() = request.headers().clone();
-    let headers = forwarded.headers_mut();
-    headers.remove(header::AUTHORIZATION);
-    headers.remove(crate::commands::http::TASK_TOKEN_HEADER);
-    headers.remove(header::COOKIE);
-    headers.remove(request_auth::BROWSER_SESSION_HEADER);
-    headers.remove(header::SEC_WEBSOCKET_PROTOCOL);
-    headers.insert(crate::routes::studios::STUDIO_FRAME_KEY_HEADER, key);
-    // The frame key in the path is the capability; the file route reads only that revision.
-    forwarded.extensions_mut().insert(BrowserSessionRequest);
-    let request = forwarded;
-    match app.oneshot(request).await {
-        Ok(response) => response,
-        Err(never) => match never {},
-    }
-}
-
-/// Maps `/studio-frame/<id>/<revision>/<key>/<path>` to the file route and the
-/// frame key it must present.
-fn studio_file_route(path: &str) -> Option<(String, String)> {
-    let rest = path.strip_prefix(STUDIO_FRAME_PREFIX)?;
-    let (id, rest) = rest.split_once('/')?;
-    let (revision, rest) = rest.split_once('/')?;
-    let (key, file) = rest.split_once('/')?;
-    let id_ok = id
-        .bytes()
-        .next()
-        .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    let key_ok = !key.is_empty()
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
-    let file_ok = !file.is_empty()
-        && file
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'));
-    (id_ok
-        && !revision.is_empty()
-        && revision.bytes().all(|b| b.is_ascii_digit())
-        && key_ok
-        && file_ok)
-        .then(|| {
-            (
-                format!("/api/studios/{id}/revisions/{revision}/files/{file}"),
-                key.to_owned(),
-            )
-        })
 }
 
 /// Returns the refusal, or `None` when the request is admitted.
@@ -231,28 +145,6 @@ fn check(state: &WebHost, request: &mut Request) -> Option<Response> {
     let same_origin =
         origin.is_some_and(|o| o == format!("http://{host}") || o == format!("https://{host}"));
     let read_only = matches!(*request.method(), Method::GET | Method::HEAD);
-    // A Studio runs only inside the shell's frame, never as a top-level page.
-    if is_studio_file(request.uri().path())
-        && headers
-            .get("sec-fetch-dest")
-            .is_some_and(|dest| dest == "document")
-    {
-        return Some(text(StatusCode::FORBIDDEN, "Forbidden"));
-    }
-    if read_only
-        && is_panel_asset(request.uri().path())
-        && (origin.is_none() || origin == Some("null"))
-    {
-        return None;
-    }
-    // Opaque-origin Studio frames load their own files cross-site; the frame
-    // key in the path keeps other sites out.
-    if read_only
-        && request.uri().path().starts_with(STUDIO_FRAME_PREFIX)
-        && (origin.is_none() || origin == Some("null") || same_origin)
-    {
-        return None;
-    }
     if origin.is_some() && !same_origin {
         return Some(text(StatusCode::FORBIDDEN, "Forbidden"));
     }
@@ -276,42 +168,6 @@ fn check(state: &WebHost, request: &mut Request) -> Option<Response> {
         return Some(text(StatusCode::FORBIDDEN, "Forbidden"));
     }
     request_auth::admit_browser_api(&state.sessions, request)
-}
-
-/// A Studio file through the frame route or the operator's file route.
-fn is_studio_file(path: &str) -> bool {
-    path.starts_with(STUDIO_FRAME_PREFIX)
-        || path.strip_prefix("/api/studios/").is_some_and(|rest| {
-            let mut segments = rest.splitn(5, '/');
-            matches!(
-                (
-                    segments.next(),
-                    segments.next(),
-                    segments.next(),
-                    segments.next(),
-                    segments.next(),
-                ),
-                (Some(id), Some("revisions"), Some(n), Some("files"), Some(_))
-                    if !id.is_empty() && !n.is_empty()
-            )
-        })
-}
-
-fn is_panel_asset(path: &str) -> bool {
-    if path == "/openui/panel.html" {
-        return true;
-    }
-    let Some(asset) = path.strip_prefix("/openui/assets/") else {
-        return false;
-    };
-    let Some((name, extension)) = asset.rsplit_once('.') else {
-        return false;
-    };
-    !name.is_empty()
-        && matches!(extension, "js" | "css")
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
 }
 
 async fn serve_asset(assets: &Assets, request: Request) -> Response {
@@ -360,15 +216,7 @@ async fn asset_bytes(assets: &Assets, path: &str) -> Option<Vec<u8>> {
 fn is_workspace_route(path: &str) -> bool {
     const ROUTES: &[&str] = &[
         "chat",
-        "projects",
-        "inbox",
-        "tasks",
-        "processes",
-        "workflows",
-        "executions",
         "agents",
-        "studios",
-        "experiments",
         "learning",
         "automations",
         "brain",
@@ -432,14 +280,7 @@ fn text(status: StatusCode, message: &'static str) -> Response {
     (status, message).into_response()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Document {
-    App,
-    Panel,
-    Studio,
-}
-
-fn secure(headers: &mut HeaderMap, document: Document) {
+fn secure(headers: &mut HeaderMap) {
     let cors: Vec<HeaderName> = headers
         .keys()
         .filter(|name| name.as_str().starts_with("access-control-"))
@@ -449,27 +290,10 @@ fn secure(headers: &mut HeaderMap, document: Document) {
         headers.remove(name);
     }
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    // Any Studio file, framed or opened directly, keeps its revision's policy.
-    let studio_policy = headers.remove(crate::routes::studios::STUDIO_CSP_HEADER);
-    let document = if studio_policy.is_some() {
-        Document::Studio
-    } else {
-        document
-    };
-    let policy = match (document, studio_policy) {
-        (Document::Studio, Some(policy)) => policy,
-        (Document::Studio, None) => HeaderValue::from_static(STUDIO_FALLBACK_POLICY),
-        (Document::Panel, _) => HeaderValue::from_static(PANEL_CONTENT_SECURITY_POLICY),
-        (Document::App, _) => HeaderValue::from_static(CONTENT_SECURITY_POLICY),
-    };
-    headers.insert(header::CONTENT_SECURITY_POLICY, policy);
-    if document == Document::Studio {
-        // Studio frame responses are readable from any origin.
-        headers.insert(
-            header::ACCESS_CONTROL_ALLOW_ORIGIN,
-            HeaderValue::from_static("*"),
-        );
-    }
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+    );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -478,12 +302,5 @@ fn secure(headers: &mut HeaderMap, document: Document) {
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
-    headers.insert(
-        header::X_FRAME_OPTIONS,
-        HeaderValue::from_static(if document == Document::App {
-            "DENY"
-        } else {
-            "SAMEORIGIN"
-        }),
-    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
 }

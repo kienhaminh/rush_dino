@@ -191,7 +191,7 @@ async fn session_commands_reach_real_routes_with_their_tiers() {
     );
     assert!(out.stderr.contains("operator_only"), "{}", out.stderr);
 
-    // A teammate outside a Project neither lists nor opens the operator's general sessions; Main
+    // A teammate neither lists nor opens the operator's general sessions; Main
     // does.
     let list = ["session", "list", "--json"];
     let out = cli_env(home, &as_teammate, &list).await;

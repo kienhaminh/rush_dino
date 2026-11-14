@@ -29,7 +29,7 @@ impl crate::engine::AgentEngine {
             bool,
         )>,
     > {
-        let Some(message) = self.message_store.get_exchange(message_id).await? else {
+        let Some(message) = self.message_store.get(message_id).await? else {
             return Ok(None);
         };
         let (replies, replies_truncated) = self.message_store.replies(message_id).await?;
@@ -79,7 +79,6 @@ impl crate::engine::AgentEngine {
             &self.skill_manager,
             tools,
             skills,
-            false,
         )?;
         crate::team_ops::persist_teammate(&self.agent_manager, input)
     }
@@ -132,27 +131,6 @@ impl crate::engine::AgentEngine {
     }
 
     pub async fn delete_agent_template(&self, name: &str) -> Result<()> {
-        let assigned: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_pm WHERE agent_id=?)")
-                .bind(name)
-                .fetch_one(self.pool.as_ref())
-                .await?;
-        if assigned {
-            return Err(rushdino_common::AppError::Conflict(
-                "Reassign the Project before deleting its PM".into(),
-            ));
-        }
-        let project_member: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM project_team_members WHERE agent_id=?)",
-        )
-        .bind(name)
-        .fetch_one(self.pool.as_ref())
-        .await?;
-        if project_member {
-            return Err(rushdino_common::AppError::Conflict(
-                "remove the global agent from every Project before deleting its definition".into(),
-            ));
-        }
         self.agent_manager.delete(name)
     }
 

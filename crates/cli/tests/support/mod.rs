@@ -3,10 +3,6 @@
 
 #[path = "../../../server/tests/support/fake_cli.rs"]
 pub mod fake_cli;
-pub mod process;
-
-#[path = "../../../server/tests/support/responses_mock.rs"]
-pub mod responses_mock;
 
 use std::{
     path::{Path, PathBuf},
@@ -17,16 +13,14 @@ use std::{
 
 use axum::Router;
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, Provider, ProviderProfile},
-    init, test_db,
+    init, test_db, AppConfig, CredentialsConfig,
 };
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 pub const PROVIDER_KEY: &str = "sk-canary-provider-key-8d2e";
-pub const TASK_HEADER: &str = "x-rushdino-task-token";
 
 pub struct Cli {
     pub code: i32,
@@ -211,6 +205,10 @@ async fn build_server(
     )
     .await
     .expect("build server");
+    state
+        .start_background_workers()
+        .await
+        .expect("start background workers");
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
         .expect("bind server port");
@@ -276,7 +274,6 @@ pub async fn serve(app: Router) -> String {
 pub struct Http {
     base: String,
     secret: Option<String>,
-    task_token: Option<String>,
     client: reqwest::Client,
 }
 
@@ -285,16 +282,7 @@ impl Http {
         Self {
             base: format!("http://127.0.0.1:{port}"),
             secret: secret.map(str::to_owned),
-            task_token: None,
             client: reqwest::Client::new(),
-        }
-    }
-
-    /// Presents a task credential instead of the operator signature.
-    pub fn task(port: u16, token: &str) -> Self {
-        Self {
-            task_token: Some(token.to_owned()),
-            ..Self::new(port, None)
         }
     }
 
@@ -324,9 +312,6 @@ impl Http {
                 "authorization",
                 format!("HMAC-SHA256 {now}.{nonce}.{signature}"),
             );
-        }
-        if let Some(token) = &self.task_token {
-            request = request.header(TASK_HEADER, token);
         }
         if let Some(body) = body {
             request = request
@@ -364,29 +349,6 @@ impl Http {
         )
         .await
     }
-}
-
-/// A restart revokes every task credential; the operator renews a live
-/// task's binding through its admission receipt, found by request ID.
-pub async fn renew(operator: &Http, home: &Path, task_id: &str) -> String {
-    let db = sqlx::SqlitePool::connect(&format!("sqlite://{}", home.join("data.db").display()))
-        .await
-        .expect("open db");
-    let request: String =
-        sqlx::query_scalar("SELECT request_id FROM command_task_admissions WHERE task_id = ?")
-            .bind(task_id)
-            .fetch_one(&db)
-            .await
-            .expect("admission request");
-    db.close().await;
-    let (status, receipt) = operator
-        .get(&format!("/api/commands/v1/receipts/{request}"))
-        .await;
-    assert_eq!(status, 202, "{receipt}");
-    receipt["data"]["credential"]["token"]
-        .as_str()
-        .unwrap_or_else(|| panic!("no renewed credential: {receipt}"))
-        .to_owned()
 }
 
 pub fn stable(envelope: &Value, volatile: &[&str]) -> Value {

@@ -6,7 +6,6 @@ function change(overrides: Partial<DreamChange>): DreamChange {
   return {
     id: "c1",
     dreamId: "d1",
-    scope: "global",
     operation: "add",
     recordId: "r1",
     inputs: [],
@@ -28,7 +27,6 @@ function change(overrides: Partial<DreamChange>): DreamChange {
 function record(overrides: Partial<DerivedRecord>): DerivedRecord {
   return {
     id: "r1",
-    scope: "global",
     kind: "guidance",
     text: "When writing commit messages, never use emoji.",
     status: "active",
@@ -60,7 +58,7 @@ test("a new Guidance proposal shows why it waits and its test examples", () => {
   const view = changeView(
     change({
       text: "When writing summaries, write them in English.",
-      gateReason: "Guidance for Main reaches beyond one Project",
+      gateReason: "Guidance for Main reaches beyond one conversation",
       detail: {
         comprehension: [
           { episode: "Summarize the standup", expected: true, applies: true },
@@ -77,7 +75,7 @@ test("a new Guidance proposal shows why it waits and its test examples", () => {
   );
   expect(view.kind).toBe("New guidance");
   expect(view.text).toBe("When writing summaries, write them in English.");
-  expect(view.note).toBe("Guidance for Main reaches beyond one Project");
+  expect(view.note).toBe("Guidance for Main reaches beyond one conversation");
   expect(view.appliesTo).toEqual(["Summarize the standup"]);
   expect(view.notFor).toEqual(["Translate the note into French"]);
   expect(view.was).toBeNull();
@@ -176,51 +174,23 @@ test("a decided change shows its outcome, decision reason and effect", () => {
   expect(expired.note).toBe("Reason: Not now");
 });
 
-test("a library change without a record shows its document path", () => {
-  const view = changeView(
-    change({
-      operation: "mark_outdated",
-      recordId: null,
-      detail: { root: "library", path: "notes/setup.md" },
-    }),
-    records(),
-    {},
-  );
-  expect(view.kind).toBe("Mark outdated");
-  expect(view.text).toBe("notes/setup.md");
-});
-
 function pin(overrides: Partial<PinnedInstruction>): PinnedInstruction {
   return {
     id: "p1",
-    projectId: null,
     text: "Keep commit messages under 72 characters.",
     subject: "user",
     attribute: "commit message style",
     createdAt: "2026-10-31T00:00:00Z",
     updatedAt: "2026-10-31T00:00:00Z",
     delivered: true,
-    crowdedOutIn: [],
     ...overrides,
   };
 }
 
-test("a pin line names its scope, attribute and delivery", () => {
-  const names = new Map([["proj-1", "RushDino"]]);
-  expect(pinLine(pin({}), names)).toBe("Everywhere · commit message style");
-  expect(pinLine(pin({ delivered: false }), names)).toBe(
-    "Everywhere · commit message style · Over budget in Main, not sent",
+test("a pin line names its attribute and delivery", () => {
+  expect(pinLine(pin({}))).toBe("commit message style");
+  expect(pinLine(pin({ delivered: false }))).toBe(
+    "commit message style · Over budget, not sent",
   );
-  expect(pinLine(pin({ crowdedOutIn: ["proj-1"] }), names)).toBe(
-    "Everywhere · commit message style · Not sent in RushDino",
-  );
-  expect(
-    pinLine(pin({ projectId: "proj-1", attribute: "commit checks" }), names),
-  ).toBe("RushDino · commit checks");
-  expect(pinLine(pin({ projectId: "proj-1", delivered: false }), names)).toBe(
-    "RushDino · commit message style · Over budget in its Project, not sent",
-  );
-  expect(pinLine(pin({ projectId: "gone", attribute: "" }), names)).toBe(
-    "A Project",
-  );
+  expect(pinLine(pin({ attribute: "" }))).toBe("");
 });

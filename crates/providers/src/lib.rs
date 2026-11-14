@@ -42,7 +42,6 @@ pub type Provider = ProviderService;
 
 #[derive(Clone)]
 pub enum ProviderService {
-    Ollama(CompletionsProvider),
     OpenAI(OpenAIHybridProvider),
     OpenRouter(CompletionsProvider),
     Anthropic(AnthropicProvider),
@@ -53,16 +52,6 @@ pub enum ProviderService {
 impl ProviderService {
     pub fn from_config(config: &ProviderConfig) -> Result<Self> {
         match config {
-            ProviderConfig::Ollama {
-                base_url,
-                model,
-                api_key,
-            } => Ok(Self::Ollama(CompletionsProvider::new(
-                base_url.clone(),
-                model.clone(),
-                api_key.clone(),
-                Some("ollama".to_owned()),
-            ))),
             ProviderConfig::OpenAI {
                 auth,
                 model,
@@ -152,7 +141,6 @@ impl ProviderService {
         );
 
         let response = match self {
-            Self::Ollama(p) => p.chat(request).await,
             Self::OpenAI(p) => p.chat(request).await,
             Self::OpenRouter(p) | Self::Vercel(p) => p.chat(request).await,
             Self::Anthropic(p) => p.chat(request).await,
@@ -171,13 +159,6 @@ impl ProviderService {
 
     pub async fn stream_chat(&self, request: ChatRequest) -> Result<mpsc::Receiver<ChatChunk>> {
         match self {
-            Self::Ollama(p) => {
-                p.stream_chat(
-                    request,
-                    openai::completions::CompletionsStreamOptions::default(),
-                )
-                .await
-            }
             Self::OpenAI(p) => p.stream_chat(request).await,
             Self::OpenRouter(p) | Self::Vercel(p) => {
                 let reasoning_effort = request
@@ -202,7 +183,6 @@ impl ProviderService {
     /// Stable provider name recorded with traces, usage and run snapshots.
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Ollama(_) => "ollama",
             Self::OpenAI(_) => "openai",
             Self::OpenRouter(_) => "openrouter",
             Self::Vercel(_) => "vercel",
@@ -214,7 +194,6 @@ impl ProviderService {
     /// Subscription/OAuth auth: calls cost nothing per call.
     pub fn subscription_auth(&self) -> bool {
         match self {
-            Self::Ollama(_) => false,
             Self::OpenAI(p) => p.is_codex(),
             Self::OpenRouter(_) | Self::Vercel(_) => false,
             Self::Anthropic(p) => p.is_oauth(),
@@ -231,7 +210,6 @@ impl ProviderService {
     ) {
         use rushdino_common::config::{AuthMethod, Provider as Kind};
         match self {
-            Self::Ollama(_) => (Kind::Ollama, AuthMethod::None),
             Self::OpenAI(p) => (
                 Kind::OpenAI,
                 if p.is_codex() {
@@ -309,7 +287,6 @@ impl ProviderService {
 
     pub fn model(&self) -> &str {
         match self {
-            Self::Ollama(p) => &p.model,
             Self::OpenAI(p) => p.model(),
             Self::OpenRouter(p) | Self::Vercel(p) => &p.model,
             Self::Anthropic(p) => &p.model,

@@ -7,7 +7,6 @@ public struct DerivedRecord: Codable, Identifiable, Hashable, Sendable {
     public let kind: String
     public let subject: String
     public let attribute: String
-    public let claimScope: String
     public let polarity: String
     public let conditions: String
     public let target: String?

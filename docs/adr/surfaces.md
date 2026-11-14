@@ -1,12 +1,8 @@
 # Operator surfaces and generated UI
 
-The operator reaches RushDino through one browser workspace that the server
+The operator reaches RushDino through one web app that the server
 itself hosts, reachable remotely only over Tailscale. Inside a conversation,
-agents present replies with inline components written in the reply itself;
-historical snapshots of live Projects, Tasks and Workflows stay in
-server-owned OpenUI panels. Neither may run model-written code. Work that needs
-real code gets a Studio: a sandboxed app that agents build and the operator
-permits, behind its own origin, CSP and bridge.
+Main speaks to the operator through `send_user` (ADR 0090). No reply may run model-written code.
 
 ## Routine feedback stays inline (ADR 0089)
 
@@ -20,29 +16,12 @@ boxed appearance; inline feedback is an explicit supported variant.
 Why: nested notification frames looked like additional inputs and competed with
 the content being edited. The web design system records the same rule.
 
-## Main chat returns one final answer (ADR 0082)
+## Learning review (ADR 0070)
 
-Main chat offers no `message` presentation tool. It shows the final answer once,
-while tool activity remains available in the trace. Intermediate model prose and
-generated acknowledgements are not shown. Existing rich messages remain readable;
-new Main-chat replies cannot create OpenUI panels through the old tool. Other
-conversation surfaces retain their own tool and delivery policies.
-
-Why: the operator wants one final response instead of multiple progress messages.
-
-## GPT model choices (ADR 0080; superseded by ADR 0081)
-
-Chat and Settings no longer offer model selection. Provider connections remain
-available in Settings. Historical model metadata and pinned execution records
-remain intact; Experiments retain their explicit model comparisons.
-
-## Learning review and comparison (ADR 0070)
-
-- Learning shows Dreamer changes and skill proposals by global or Project scope, plus a workspace-wide list and navigation count of pending skill reviews. A review link opens the proposal in its scope; a missing proposal is explained.
+- Learning shows Dreamer changes and skill proposals plus an install-wide list and navigation count of pending skill reviews. A review link opens the proposal; a missing proposal is explained.
 - Skill review shows the diff, evidence and unevaluated status. Acknowledging or dismissing records review only and does not apply the skill; a changed base is reported as a conflict.
-- Experiment results distinguish mixed Epochs and expose each cohort separately. Trial completion describes execution, not output quality.
 
-Why: operators need to inspect proposed changes in context without mistaking review for application or pooled trials for comparable results.
+Why: operators need to inspect proposed changes in context without mistaking review for application.
 
 ## Browser dictation (ADR 0072)
 
@@ -53,25 +32,10 @@ Why: operators need to inspect proposed changes in context without mistaking rev
 
 Why: an operator can dictate into the same draft they review and send, without exposing backend credentials to browser code.
 
-## Workflow commands (ADR 0073)
-
-- `rushdino workflow create|update` manages Workflow definitions, and `workflow list` lists them. Operator approval remains required before a Task can use a version. The former `workflow reusable` and `workflow catalog` aliases are removed.
-- `workflow get` reads a definition; `workflow run` inspects and controls execution records by run ID. Earlier run-control commands remain compatible.
-
-Why: creating and listing a Workflow must address the definition a Task can use; a run is the history of carrying out work, not another kind of Workflow.
-
-## One Workflow workspace (ADR 0074)
-
-- The web Workflow page shows saved, fixed definitions (ADR 0084) as a card grid: name, purpose, step count, completion-check count, version, a badge when a definition is a draft or disabled, and an Edit button that opens the editor directly. Opening a card shows the definition at `/workflows/library/:id`: a canvas of its saved steps, each step's instructions, data and checks, the Workflow's Done-when checks and the Tasks that use it (pinned to it, or whose latest phase runs it after the Coordinator chose it), before any run. A Task phase that runs a saved Workflow links its name to this page; Task-local adaptive phases have no definition to open. An enabled, approved Workflow can be selected directly for a new Task. Recent Tasks live in Inbox; execution records stay discoverable from a Project's Executions and the run inspector, their existing links work, and the former definitions page redirects to this workspace.
-- The web Task page follows the macOS Task pane: a header with the Project, the running phase or settled state, elapsed time, request, coordinator line and Done when, then one rail of Preparation and each phase. A phase shows its Workflow, Fixed or Adaptive, state and time, and folds open to its steps; a step folds open to its instructions, output, error, checks and script executions, and a failed step opens itself. The Inbox List view shows the Task list (title, age, one mark per phase and the phase or state) beside the selected Task, kept in `?task=`; search, the Project filter and New task sit at the top of the list column, as in the macOS pane; on phones a row opens the Task page instead.
-- A definition's approval and a run's execution history keep their separate identities and lifecycles; bringing them together does not approve a version or alter existing runs.
-
-Why: operators need one place to find Workflows and their execution history without losing approval or recovery guarantees.
-
-## The server hosts the browser workspace (ADR 0031)
+## The server hosts the web app (ADR 0031)
 
 - One binary. The server embeds the built web app and serves it on its own
-  listener when the web workspace is enabled. It is off by default; init asks,
+  listener when the web app is enabled. It is off by default; init asks,
   or a flag decides.
 - That listener is the gateway and applies the same checks: an allowed `Host`,
   a matching `Origin`, same-origin fetch metadata, and a same-origin `Origin`
@@ -90,7 +54,7 @@ Why: operators need one place to find Workflows and their execution history with
 - Local development reuses `~/.rushdino` by default, including config, provider
   credentials and database, so starting dev preserves the operator's setup.
   An explicit `RUSHDINO_HOME` selects a different home; tests use isolated homes.
-- Workspace navigation uses browser history paths such as `/chat` and
+- Navigation uses browser history paths such as `/chat` and
   `/settings?section=providers`. Legacy hash links are upgraded before the router
   starts. Both web hosts serve the app shell for workspace paths on direct entry
   and refresh, while missing assets and API routes retain their own responses. Each browser must open its own one-time launch link for a session.
@@ -118,42 +82,8 @@ Why: operators need one place to find Workflows and their execution history with
   padding, margin and gaps on the 4-pt grid; raw values live only in
   `tokens.css`. The root is 16 px, so Tailwind's spacing unit is 4 px.
 
-- Home has a collapsible left sidebar with Main chat and saved Telegram
-  conversations. Once chats exist, the sidebar lists each one directly, without
-  a second generic Conversations row. Private chats use the paired account name
-  when available and never display a raw chat ID as their title. Opening Telegram
-  selects its most recently active conversation;
-  a paired account without messages waits for its first conversation and opens it
-  when polling discovers it. Bot connectivity and account pairing are separate:
-  a connected bot alone does not authorize a Telegram account or create history.
-  Telegram histories remain separate read-only views; messages and answers stay
-  in Telegram. The transcript shares Main’s user bubbles, answer layout, timestamps
-  and copy controls, with date markers and the same scroll owner. Telegram remains
-  read-only on web; interactive reply widgets are not rendered there. Tool-call
-  preambles stay in the diagnostic trace instead of appearing as extra Telegram
-  replies. A collapsible right panel shows that Telegram conversation's Context window and recent assistant-run traces, including a live trace while working. On narrow screens it opens as a sheet with a fixed close action. The panel never reads Main's run list. Legacy messages
-  may be in Main, according to the version that
-  recorded them; connection setup does not import Telegram's remote history.
-- Settings → Channels owns channel configuration, bot credentials, account pairing
-  and channel metrics. System-wide auto compaction controls belong in Settings → General: enabled state, inactivity in minutes and context threshold as a percentage, with validated values and an explicit Save action. The Telegram activity view reads the existing metrics API
-  with a selectable 24-hour, seven-day or 30-day local-time window. Credentials
-  stay in secret storage; saved tokens can be reused without replacing them.
-  Pending pairing remains visible after refresh and offers a fresh link when the
-  page no longer holds its short-lived link. Completed pairing is read from saved
-  account state, independently of a page's previous mutation. Home links to these
-  settings when pairing is incomplete; it never presents a connection form.
-  Telegram metrics preserve the API's connection details, recorded timelines,
-  delivery and attention states, response stages, model usage and per-conversation
-  breakdowns. A conversation filter scopes activity; connection history remains
-  channel-wide. First/last successful connection dates and the latest 100 saved
-  transitions are available independently of the selected activity window.
-  Old Main messages are not relabelled from their wording or timing alone:
-  a Telegram chat and turn provenance are required before moving transcripts or
-  attributing usage. A historical connection is not evidence of a chat exchange.
-- Telegram uses the typing indicator while an ordinary request runs, without
-  adding a reaction to each message. A thumbs-up is reserved for an accepted
-  answer to a pending input request; failures and completion still use their
-  existing messages. Feedback remains best effort and never blocks delivery.
+- Home has a collapsible left sidebar with Main chat.
+- System-wide auto compaction controls belong in Settings → General: enabled state, inactivity in minutes and context threshold as a percentage, with validated values and an explicit Save action.
 - Settings keeps one centered, scrollable column and the existing navigation.
   Grouped rows use the shared Card surface with a flush variant; each group
   owns one inset so nested forms do not accumulate padding. Identity descriptions
@@ -263,192 +193,15 @@ servers reached over SSH or Tailscale without a UI. An SSH tunnel was rejected
 as the supported path because each operator would have to get forwarding and
 ports right.
 
-## Inline components are the default way to present a reply (ADR 0038)
+## Main sends deliberate progress through `send_user` (ADR 0090)
 
-- A final reply stays Markdown. A line starting with a known component tag opens
-  an interface block; prose and components alternate freely. Code fences,
-  unknown tags and lowercase HTML stay text.
-- The server compiles the reply once, when it is recorded, into UI blocks. The
-  compiler is pure (no database, network or tool context) and repairs rather
-  than rejects; repairs go to tracing, never to the UI. A reply without
-  component tags compiles exactly as before.
-- The catalog is fixed and versioned: layout, content, charts, inputs, a send
-  button and state declarations. Spacing and tone are design tokens, never raw
-  CSS. There is no escape hatch for arbitrary markup or code.
-- Props take strings, flags or expressions. Expressions are data plus
-  arithmetic over declared names and a short list of pure functions: no loops,
-  assignment, lambdas, network, HTML or JavaScript.
-- The compiler's bounds on size, depth, node count and literals are the security
-  boundary. The compiled block is data the client interprets with the app's own
-  components, in the page and without an iframe; nothing the model wrote
-  executes.
-- State lives in the message, is shared by every block of the reply, and
-  recomputes locally without a model call. Input values are not saved:
-  reopening starts from the declared initial state.
-- Inputs never call the agent. Only a send button, on an operator click, posts
-  its message as an ordinary user message in the same conversation. The
-  input-request broker is not used, because nothing awaits an answer once the
-  reply is recorded.
-- Inline data is model-authored presentation, not a record: it never creates
-  actions, identifiers or Open buttons.
-- Every UI block carries a text fallback at its initial state, storage stays
-  readable by older binaries, and clients without a renderer show the fallback.
-- The web and server evaluators must give the same answers, held to shared
-  parity cases, because the client computes what the server used for the
-  fallback.
-- Readers never see raw component tags. Compilation happens once, when the
-  reply lands; a client that streams reply text must hide component lines until
-  then. Streaming compilation is later work.
+- Main communicates with the operator proactively through `send_user` for status updates, milestones, blockers, and answers. Plain model text produced alongside tool calls stays internal. The ReAct loop ends when the model returns no tool calls, even with empty text; no `final_answer`, `finish` or extra model call is required. Plain text is a fallback only when no presentation tool succeeded in the turn. Questions still use `request_user_input`; a sent message does not suspend the run or capture the next incoming message.
+- In the web chat, each sent message is its own bubble, visible while the run continues. Completion changes the working indicator, not the delivered bubbles' identities, timestamps or count. The conversation domain owns this display projection separately from the model's assistant/tool-result sequence; an internal completion copy of an already sent message is not another bubble. Trace details open on demand rather than framing each turn with a completion banner.
+- A safety stop (persistent tool repetition or the iteration limit) fails the run without asking the model for a forced summary. Already delivered messages remain visible; a safety stop is not a successful answer.
+- The tool accepts text only. Its active run determines the destination; a model cannot name another conversation. Delegates and background agents do not receive this capability.
+- Progress events are stored in `user_notifications` separately from model messages so they cannot split assistant/tool-result groups. The transcript projects these events and hides an identical final duplication; identical progress/final presentation uses a message link committed with the final answer, never lossy trace links. Reset clears the conversation's progress events.
 
-Why: the compiled block is data, not code, so it renders in the page with the
-app's own components instead of an iframe, and nothing the model wrote runs.
-
-## OpenUI panels show live entities with server-owned data and controls (ADR 0034; Main creation superseded by ADR 0082)
-
-- Panels are no longer the default reply presentation (ADR 0038) but remain the
-  only way to show authoritative Project, Task and Workflow snapshots with
-  admitted actions.
-- Historically only Local Main attached a panel, at most one per completed message, through the message tool, giving layout source and named entity references. The server resolves
-  bounded snapshots inside the conversation's Project scope; the model cannot
-  supply authoritative rows, identifiers, hashes or actions. What is recorded is
-  the tool's admitted result, not its arguments.
-- Web and macOS render the same offline bundle in an isolated frame (sandboxed
-  iframe, WKWebView), inline below the agent's explanation. On web a panel has
-  no chrome (no border, header or footer) and its frame grows to its content, so
-  it reads as part of the reply.
-- A panel mounts only near the viewport and unmounts when scrolled away, keeping
-  its height; until mounted it shows the server text snapshot. A long
-  transcript therefore holds a bounded number of renderers.
-- Before rendering, only a bounded static component-call tree is admitted. The
-  registry has no network, HTML, JavaScript or mutation capability; no arbitrary
-  expressions, Query/Mutation or generated code is admitted.
-- Agents choose a fixed template first, supplying only a title and a binding,
-  so layouts stay consistent across models; the Worker checks that each entity
-  template is bound to its own entity kind. Free composition is the fallback.
-- The message stores an immutable source and snapshot with a complete
-  server-generated text snapshot. Storage stays readable by older binaries.
-  Snapshots hold at most 200 rows, counts describe those rows, and reopening
-  does not refresh data.
-- Interaction state is separate, versioned and persistent across restarts,
-  shared between web and native with optimistic concurrency; conflicts reload and
-  are disclosed. It is not Task or Workflow business state. Live sync between
-  clients is not part of the contract.
-- Actions go through authenticated host APIs and require the stored panel, a
-  matching source hash, an admitted action and a current in-scope entity. The
-  catalog only opens existing entities: no Runs, commands, or bypass of the
-  input-request broker. Existing forms keep their lifecycle.
-- This is final-message presentation, not streaming. Telegram and internal agent
-  sessions keep their text behavior.
-
-Why: panels show records and offer actions, so both come from the server,
-never from the model.
-
-## Studios are sandboxed agent-built apps (ADR 0035, Studios)
-
-- A Studio is a local app inside RushDino: a manifest of permissions plus an
-  HTML, JavaScript and CSS bundle. Agents write and change it; the operator
-  approves what it may reach. The sandbox, not code review, is the security
-  boundary. The no-code rule for panels does not apply to Studios.
-- Isolated runtime with an opaque origin: on web an iframe sandboxed without
-  `allow-same-origin`, on macOS a WKWebView with its own URL scheme and no
-  shared website data; each document has its own CSP. The opaque origin fails
-  the API's Host and Origin checks, so a Studio can never call the API or reach
-  operator credentials. Its read-only frame file loads are protected by a frame
-  key instead.
-- One bridge: a Studio reaches RushDino only through the versioned Studio
-  bridge, validated against approved permissions. It offers the Studio's own
-  storage, the bound Project's files, messages to the session's agents, and
-  publication of app state and Studio actions.
-- Permissions, not code, need approval. Each change is an immutable Studio
-  revision. A revision keeping the approved permissions takes effect at once
-  and the open Studio reloads; one that widens them waits for operator
-  approval. Earlier revisions stay available for rollback.
-- No network by default. Approved manifest domains become the only allowed
-  sources for connections, media and assets. Nothing else leaves the machine.
-- Host capability stays with agents. A Studio cannot run commands or call host
-  tools; such work goes through a Run in the Studio session. Planned (not
-  built): the approved revision may widen that Run's tool scope under the same
-  approval. Disabled tools, agent
-  allowlists, the kill switch and the dangerous-command check (ADR 0017) still
-  apply.
-- Pairing through Studio actions: an open Studio publishes a bounded state
-  summary and named, schema-typed actions for its session's agents. Actions
-  exist only while the Studio is open and never reach other conversations.
-  Agents cannot read the state or call an action yet: the `studio` and
-  `studio_action` tools were removed (ADR 0045), and Studios get their own
-  agent mechanism later. Operator input in the app may submit messages that admit
-  ordinary Runs. In a Project-bound session that is a Project request
-  (ADR 0026): the Project's Main coordinates it and selects teammates, with the
-  Studio session as root chat, so the answer returns there.
-- A Studio is installed once per workspace. Opening it may bind the session to
-  one Project, scoped exactly like a Project session. Each Studio and Project
-  pair has its own conversation.
-- Local sharing only. Planned (not built): export carries manifest and bundle without data; an import
-  starts with no approved permissions. A marketplace waits until packages can be
-  signed and reviewed.
-
-Why: no fixed component set covers every kind of work, so a Studio must be
-code, and only a real sandbox makes code safe to share the surface with.
-Rejected: a manifest over the panel registry (every new kind of work would wait
-for new components), reviewing every code change (stalls pairing and is a weaker
-boundary), host tools callable from the app (bypasses the Run, trace and
-recovery model), and Studio as a Plugin (it contributes nothing to the runtime).
-
-## Private Telegram supports deliberate progress and linked outcomes (ADR 0090)
-
-- Main communicates with the operator proactively through `send_user` (and `send_message` in a paired private Telegram conversation) for status updates, milestones, blockers, and the final answer; plain model text produced alongside tool calls stays internal reasoning, and the ReAct loop stops automatically when the model returns no tool calls (falling back to final plain text only if `send_user` was not called or non-presentation tools ran after an earlier `send_user`). Questions still use `request_user_input`; a progress message does not suspend the run or capture the next incoming message.
-- The tool accepts text only. Its active run determines the destination; a model cannot name an account or another chat. Groups, delegates and background agents do not receive this capability. The broker verifies the private update, current run and current owner; delivery rechecks the connection and authorization.
-- Updates are bounded to 2,000 characters, three distinct updates per run, at least 15 seconds apart. Replaying the same text in the same run keeps one intent. Routine preambles and heartbeats stay silent. A final answer identical to the latest deliverable update is not sent again; a different final answer is delivered normally.
-- Canonical Project/Task result synthesis and Workflow outcome publication commit a notification intent with their message. Outcomes originating in a private Telegram chat return there after the original turn ends, including failure or attention states already reported in that transcript. Main-origin work is not broadcast to whichever Telegram chat happened to be used last. Tasks retain their validated origin at admission; Task-owned Workflow batches keep that origin but do not send separate outcome notifications. Existing historical outcomes are not backfilled.
-- Project relays derive an omitted origin from authenticated Main's root chat, falling back to its current chat. An explicit conflicting origin is refused; private Telegram admission verifies the originating live run and private binding.
-- Progress delivery events are stored separately from model messages so they cannot split assistant/tool-result groups. The channel's transcript projects these events and hides an identical final duplication. Outcome messages remain the ordinary canonical transcript messages. Channel metrics include these proactive deliveries.
-- Reset clears the conversation's progress events and retracts pending intents. Identical progress/final presentation uses a message link committed with the final answer, never lossy trace links. A bot change pauses the originating run's final delivery until its own connection returns; it never changes the destination.
-- The durable outbox retries confirmed non-delivery and resumes eligible pending work after restart; deterministic intent/chunk identifiers prevent replayed publication from enqueuing a second notification. Unconfirmed Bot API sends are not replayed (ADR 0091); MTProto retries retain the original random ID (ADR 0092). Revocation cancels pending delivery; disabling the channel pauses it.
-
-Why: a phone conversation needs useful updates and the results of work the user already requested, without turning every internal step into another message or leaking work across conversations.
-
-## Bot API delivery does not automatically repeat an unconfirmed send (ADR 0091)
-
-- Each outgoing chunk is atomically claimed as unconfirmed before HTTP begins. A valid successful Telegram Message acknowledgement marks it sent; a verified negative API envelope or a connection-establishment failure permits retry. Request timeouts, truncated or malformed acknowledgements, ambiguous responses and interrupted workers keep the unconfirmed state across restart. The HTTP client has no independent automatic retry policy.
-- Claiming rechecks the retry deadline and observed attempt count, so concurrent or stale workers cannot resend a chunk or bypass Telegram's retry delay. A potentially delivered chunk is never relabelled as pending merely because its process stopped.
-- An unconfirmed chunk holds the remaining chunks of its own logical message. Independent later messages remain deliverable; ordinary pending replies retain their conversation order. An identical final answer also recognizes potentially delivered progress and does not create a second send.
-- Settings → Channels reports unconfirmed logical replies separately from sent, pending and retrying replies. Their uncertainty and canonical conversation text remain visible; they are not presented as successful delivery.
-- This chooses avoiding automatic duplicates over guaranteed delivery when the remote outcome is unknowable. A crash after the local claim but before the HTTP request can leave an unsent reply unconfirmed. The canonical reply remains readable in RushDino; this is not a claim of exactly-once remote delivery. A manual new send must be an explicit operator action, never an automatic recovery step.
-
-Why: Telegram's [sendMessage API](https://core.telegram.org/bots/api#sendmessage) returns the remote Message on success and offers no caller-supplied idempotency key. Replaying an unacknowledged external side effect cannot establish whether the first call already succeeded.
-
-## Optional MTProto delivery with durable random IDs (ADR 0092)
-
-Telegram's operator-selected send transport may be Bot API (the compatible default)
-or MTProto. Receiving updates, pairing and access control continue through Bot API.
-MTProto is outbound-only: every RPC, including the vendored sender's initialization
-and reconnect query, uses `invokeWithoutUpdates`; it never starts an update receiver.
-The minimal pinned `grammers-mtsender` patch is documented in `vendor/grammers-mtsender/RUSHDINO.md`.
-
-Before an MTProto RPC, the outbox atomically binds the transport and a nonzero
-`random_id` to the original bot, destination, topic, reply and text. The identity
-cannot change after claiming. Unacknowledged attempts retry the same ID; startup
-recovers interrupted MTProto sends without manufacturing a new message identity.
-Only a matching server acknowledgement completes delivery; a duplicate-ID-in-flight
-error remains pending. Flood waits retain the requested delay. No error falls back
-to Bot API, and switching transports pauses previously bound work rather than
-replaying it through a different protocol. Legacy Bot API rows remain pinned to
-Bot API, including uncertain sends governed by ADR 0091.
-
-API ID, API Hash and protocol-managed authentication keys live in owner-only
-`credentials.toml`. Settings masks the hash/session, forbids session injection and
-clears the session on credential rotation. Session writes merge under the shared
-configuration lock and refuse to overwrite rotated credentials. The outgoing login
-must match the bot identity bound to the outbox. Connection testing uses saved
-credentials, sends no messages and returns sanitized errors.
-
-Why: MTProto's [messages.sendMessage](https://core.telegram.org/method/messages.sendMessage)
-accepts the caller's random ID, allowing safe replay after a missing acknowledgement;
-Bot API has no equivalent. [invokeWithoutUpdates](https://core.telegram.org/method/invokeWithoutUpdates)
-keeps the sending connection from subscribing to the existing bot's update stream.
-Live coexistence and peer reachability still require a controlled Telegram check
-with operator-provided API credentials; local protocol/storage tests do not establish
-remote service behavior.
+Why: a conversation needs useful updates without turning every internal step into another message.
 
 ## Agent avatars use initials (ADR 0097)
 
@@ -465,6 +218,9 @@ hash still matches their installed manifest; customized and untracked files stay
 Why: generated teammate animation is deferred pending a replacement mechanism.
 Its geometry checker dominated integration-test CPU and no longer protects a
 supported product feature. The checker and its tests are removed rather than
-skipped; starter-team identity, temperament, creation/removal and restart contracts
-remain tested. Optimizing the retired checker or keeping a hidden generation path
+skipped. Optimizing the retired checker or keeping a hidden generation path
 would retain the cost and an unsupported contract.
+
+## Retired decisions (ADR 0102)
+
+Retired and removed with no replacement in the core: Inline components (ADR 0038; a reply is Markdown and a stored reply that carried components loads as its text), OpenUI panels (ADR 0034), Studios (ADR 0035), the Workflow CLI and the One Workflow page (ADR 0073, 0074) and Telegram delivery (ADR 0091, 0092). An interface made for one kind of work would belong to a Space.

@@ -205,7 +205,7 @@ function Sidebar({
           <SheetHeader className="sr-only">
             <SheetTitle>Workspace navigation</SheetTitle>
             <SheetDescription>
-              Navigate your workspace, projects and settings.
+              Navigate your workspace and settings.
             </SheetDescription>
           </SheetHeader>
           <div className="flex h-full w-full flex-col">{children}</div>

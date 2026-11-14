@@ -4,7 +4,7 @@ import Foundation
 
 /// Provider kinds as serialized by the server (`rename_all = "lowercase"`).
 public enum ProviderKind: String, CaseIterable, Identifiable, Sendable {
-    case anthropic, openai, openrouter, opencode, ollama
+    case anthropic, openai, openrouter, opencode
 
     public var id: String { rawValue }
 
@@ -14,22 +14,6 @@ public enum ProviderKind: String, CaseIterable, Identifiable, Sendable {
         case .openai: "OpenAI"
         case .openrouter: "OpenRouter"
         case .opencode: "OpenCode"
-        case .ollama: "Ollama"
-        }
-    }
-
-    /// Hosted providers reject profiles without an API key; Ollama runs locally.
-    public var requiresAPIKey: Bool { self != .ollama }
-}
-
-public enum ModelSelection: String, CaseIterable, Identifiable, Sendable {
-    case manual, auto
-
-    public var id: String { rawValue }
-    public var title: String {
-        switch self {
-        case .manual: "Manual"
-        case .auto: "Auto"
         }
     }
 }
@@ -41,7 +25,6 @@ public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
     case braveAPIKey = "brave_api_key"
     case geminiAPIKey = "gemini_api_key"
     case typesafeAPIKey = "typesafe_api_key"
-    case telegramBotToken = "telegram_bot_token"
 
     public var id: String { rawValue }
 
@@ -55,16 +38,13 @@ public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
         case .braveAPIKey: "Brave Search API key"
         case .geminiAPIKey: "Gemini API key (images)"
         case .typesafeAPIKey: "TypeSafe API key"
-        case .telegramBotToken: "Telegram bot token"
         }
     }
 
     public var settingsContext: String {
         switch self {
         case .typesafeAPIKey:
-            "Jev sends conversation text, tool descriptions and redacted tool-call excerpts, and Memory and Knowledge Graph candidates to TypeSafe to select what to keep and use. The key is stored in credentials.toml."
-        case .telegramBotToken:
-            "Messages and agent replies pass through your Telegram bot while the local RushDino server is running. The token is stored in credentials.toml and never shown again."
+            "Jev sends conversation text, tool descriptions and redacted tool-call excerpts, and Memory candidates to TypeSafe to select what to keep and use. The key is stored in credentials.toml."
         default:
             "Stored in credentials.toml, never shown again."
         }
@@ -105,14 +85,8 @@ public struct ProfileDraft: Sendable, Equatable {
         storedAuthMethod = profile["auth_method"]?.stringValue
     }
 
-    /// Keeps a saved profile's method; a key added to a keyless profile switches it to `apikey`.
-    fileprivate var authMethod: String {
-        let hasNewKey = !(apiKey ?? "").isEmpty
-        if let storedAuthMethod, !(storedAuthMethod == "none" && hasNewKey) {
-            return storedAuthMethod
-        }
-        return providerKind.requiresAPIKey || hasNewKey ? "apikey" : "none"
-    }
+    /// Keeps a saved profile's method; a new profile authenticates with an API key.
+    fileprivate var authMethod: String { storedAuthMethod ?? "apikey" }
 
     fileprivate var baseURLValue: JSONValue {
         let trimmed = baseURL.trimmingCharacters(in: .whitespaces)
@@ -146,19 +120,6 @@ public struct ProviderProfileSummary: Decodable, Identifiable, Hashable, Sendabl
 
     public var providerTitle: String {
         ProviderKind(rawValue: providerKind)?.title ?? providerKind.capitalized
-    }
-
-    public func modelOptions(catalog: [AvailableModel]?) -> [AvailableModel] {
-        var options = catalog ?? []
-        if !defaultModel.isEmpty, !options.contains(where: { $0.id == defaultModel }) {
-            options.insert(AvailableModel(id: defaultModel, name: nil), at: 0)
-        }
-        let promoted = options.filter(\.isNewFree).sorted {
-            if $0.isStealth != $1.isStealth { return $0.isStealth }
-            return ($0.openRouter?.freeDetectedAt ?? 0) > ($1.openRouter?.freeDetectedAt ?? 0)
-        }
-        let promotedIDs = Set(promoted.map(\.id))
-        return promoted + options.filter { !promotedIDs.contains($0.id) }
     }
 }
 
@@ -231,16 +192,6 @@ public struct ProviderCatalogSync: Decodable, Sendable {
     }
 }
 
-public struct ProviderModelChoice: Hashable, Sendable {
-    public let profileID: String
-    public let model: String
-
-    public init(profileID: String, model: String) {
-        self.profileID = profileID
-        self.model = model
-    }
-}
-
 // MARK: - Requests
 
 extension APIClient {
@@ -301,35 +252,6 @@ extension APIClient {
     public func setToolEvaluation(_ enabled: Bool) async throws {
         try await send("PATCH", "/api/config", body: .object([
             "agent": .object(["tool_evaluation": .bool(enabled)])
-        ]))
-    }
-
-    public func setModelSelection(_ selection: ModelSelection) async throws {
-        try await send("PATCH", "/api/config", body: .object([
-            "agent": .object(["model_selection": .string(selection.rawValue)])
-        ]))
-    }
-
-    public func setChatModelChoice(profileID: String, model: String) async throws {
-        let saved = try await send("PATCH", "/api/config", body: .object([
-            "chat_model_choice": .object([
-                "profile_id": .string(profileID),
-                "model": .string(model)
-            ]),
-            "agent": .object(["model_selection": .string("manual")])
-        ]))
-        guard saved["chat_model_choice"]?["profile_id"]?.stringValue == profileID,
-              saved["chat_model_choice"]?["model"]?.stringValue == model.trimmingCharacters(in: .whitespacesAndNewlines) else {
-            throw APIError(message: "The server did not save the chat model choice. Restart the updated runtime and try again.")
-        }
-    }
-
-    public func setThinkingLevel(_ level: String) async throws {
-        try await send("PATCH", "/api/config", body: .object([
-            "agent": .object(["thinking_level": .string(level)])
-        ]))
-        _ = try? await send("PATCH", "/api/system/thinking-level", body: .object([
-            "level": .string(level)
         ]))
     }
 

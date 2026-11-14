@@ -13,12 +13,12 @@
 //! Writes `jev_shell.json` to `$CARGO_TARGET_TMPDIR`.
 use std::sync::{Arc, Mutex};
 
-use axum::{Json, Router, extract::State, http::HeaderMap, routing::post};
+use axum::{extract::State, http::HeaderMap, routing::post, Json, Router};
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::support::{
     server::{start_server_with_env, write_artifact},
@@ -99,7 +99,6 @@ async fn the_server_asks_when_jev_rates_a_command_risky() {
         profile_id: "recorded".to_owned(),
         model: "recorded".to_owned(),
     });
-    config.knowledge_graph.enabled = false;
     config.agent.jev = true;
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .expect("free port")

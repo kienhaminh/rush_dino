@@ -94,8 +94,7 @@ impl ImageGenerator {
         self
     }
 
-    /// Generates one image for `caller` (none for the operator); the broker refuses a Codex or
-    /// Antigravity image inside a command task and while the kill switch is engaged.
+    /// Generates one image for `caller` (none for the operator).
     pub async fn generate(
         &self,
         request: ImageRequest,

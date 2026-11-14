@@ -17,10 +17,10 @@ async fn shells_with_implicit_temp_access_serialize_but_workspace_only_shells_do
         .any(|temp| workspace.starts_with(temp)));
     let home = tempfile::tempdir().unwrap();
     let shared = tempfile::tempdir().unwrap();
-    let fence = super::Fence::for_workspace(&workspace, home.path(), &[]);
+    let fence = super::Fence::for_workspace(&workspace, home.path());
     let other_workspace = workspace.join("other");
     std::fs::create_dir(&other_workspace).unwrap();
-    let other_fence = super::Fence::for_workspace(&other_workspace, home.path(), &[]);
+    let other_fence = super::Fence::for_workspace(&other_workspace, home.path());
     let script = format!(
         "if ! mkdir '{0}/busy' 2>/dev/null; then echo overlap; exit 19; fi; sleep 0.3; rmdir '{0}/busy'",
         shared.path().display()
@@ -252,7 +252,7 @@ fn package_manager_caches_stay_writable_under_the_fence() {
         return;
     };
     let workspace = tempfile::tempdir().unwrap();
-    let fence = super::Fence::for_workspace(workspace.path(), workspace.path(), &[]);
+    let fence = super::Fence::for_workspace(workspace.path(), workspace.path());
     for cache in [".bun/install/cache", ".npm", "Library/pnpm", ".yarn/berry"] {
         assert!(
             fence.writable.contains(&home.join(cache)),
@@ -271,7 +271,7 @@ async fn shell_cannot_change_runtime_config_or_its_temporary_file() {
     let config = home.path().join("config.toml");
     std::fs::write(&config, "auto_review = false\n").unwrap();
     std::os::unix::fs::symlink(&config, home.path().join("alias")).unwrap();
-    let fence = super::Fence::for_workspace(home.path(), home.path(), &[]);
+    let fence = super::Fence::for_workspace(home.path(), home.path());
     for script in [
         "echo x > config.toml",
         "echo x > alias",
@@ -301,7 +301,7 @@ async fn shell_cannot_move_an_ancestor_of_runtime_home() {
     let home = parent.join("home");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join("config.toml"), "safe").unwrap();
-    let fence = super::Fence::for_workspace(&home, &home, &[]);
+    let fence = super::Fence::for_workspace(&home, &home);
     let normal = super::run_fenced(
         "printf ok > normal",
         &home,
@@ -336,7 +336,7 @@ async fn shell_launch_refuses_hard_linked_runtime_config() {
     let config = home.join("config.toml");
     std::fs::write(&config, "safe").unwrap();
     std::fs::hard_link(&config, root.path().join("alias")).unwrap();
-    let fence = super::Fence::for_workspace(&home, &home, &[]);
+    let fence = super::Fence::for_workspace(&home, &home);
     let result = super::run_fenced("true", &home, &fence, &[], Duration::from_secs(5)).await;
     assert!(
         result.is_err(),

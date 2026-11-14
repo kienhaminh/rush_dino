@@ -8,8 +8,6 @@ public enum ChatSocketEvent: Sendable, Equatable {
     /// The live assistant reply restarted; drop the partial text.
     case reset
     case tool(ToolStep, runId: String?)
-    /// A command task has persisted events after `cursor`; fetch them.
-    case commandEvent(taskId: String, cursor: Int)
     case inputRequest(InputRequest)
     /// Metadata-only notice that another conversation changed. It never
     /// carries transcript content.
@@ -61,44 +59,9 @@ public final class ChatSocket: @unchecked Sendable {
         }
     }
 
-    public func sendChat(
-        _ message: String,
-        thinkingMode: String = "medium",
-        projectID: String? = nil,
-        profileID: String? = nil,
-        model: String? = nil
-    ) async throws {
-        try await send(Self.chatFrame(
-            message,
-            thinkingMode: thinkingMode,
-            projectID: projectID,
-            profileID: profileID,
-            model: model
-        ))
-    }
-
-    /// Project context runs this Main chat request with scoped Project context.
-    static func chatFrame(
-        _ message: String,
-        thinkingMode: String,
-        projectID: String?,
-        profileID: String? = nil,
-        model: String? = nil
-    ) -> [String: JSONValue] {
-        var frame: [String: JSONValue] = [
-            "message": .string(message),
-            "thinking_mode": .string(thinkingMode),
-        ]
-        if let projectID {
-            frame["project_id"] = .string(projectID)
-        }
-        if let profileID {
-            frame["profile_id"] = .string(profileID)
-        }
-        if let model {
-            frame["model"] = .string(model)
-        }
-        return frame
+    /// The server picks the model and reasoning effort; a frame carries only the message.
+    public func sendChat(_ message: String) async throws {
+        try await send(["message": .string(message)])
     }
 
     private func send(_ payload: [String: JSONValue]) async throws {
@@ -177,10 +140,6 @@ public final class ChatSocket: @unchecked Sendable {
                 state: failed ? .failed : .done
             )
             return .tool(step, runId: runId)
-        case "command_event":
-            guard let taskId = payload["task_id"]?.stringValue,
-                  let cursor = payload["cursor"]?.intValue else { return nil }
-            return .commandEvent(taskId: taskId, cursor: cursor)
         case "input_request":
             return (try? JSONDecoder().decode(InputRequest.self, from: data)).map(ChatSocketEvent.inputRequest)
         case "error":

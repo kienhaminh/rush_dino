@@ -6,21 +6,18 @@ use rushdino_common::{AppError, Result};
 #[serde(rename_all = "snake_case")]
 pub enum RunKind {
     Assistant,
-    Workflow,
 }
 
 impl RunKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Assistant => "assistant",
-            Self::Workflow => "workflow",
         }
     }
 
     pub fn parse(value: &str) -> Result<Self> {
         match value {
             "assistant" => Ok(Self::Assistant),
-            "workflow" => Ok(Self::Workflow),
             other => Err(AppError::Validation(format!("invalid run kind: {other}"))),
         }
     }
@@ -138,18 +135,6 @@ pub struct RunSnapshot {
     pub summary: Option<String>,
     #[serde(default)]
     pub selected_skills: Vec<SelectedSkillProvenance>,
-}
-
-/// The run source of Main's synthesis of a Project result.
-pub const PROJECT_SYNTHESIS_SOURCE: &str = "project_synthesis";
-
-/// The run source of a command task, which runs in its own lane.
-pub const COMMAND_TASK_SOURCE: &str = "command_task";
-
-impl RunSnapshot {
-    pub fn is_project_synthesis(&self) -> bool {
-        self.source.as_deref() == Some(PROJECT_SYNTHESIS_SOURCE)
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

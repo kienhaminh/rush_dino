@@ -29,30 +29,12 @@ fn a_session_that_loads_skills_gets_pointers_not_the_guidance() {
     let mut params = make_params();
     params.tool_defs = ["skill_search", "bash", "delegate"].map(tool).to_vec();
     let prompt = build_system_prompt(params);
-    assert!(!prompt.contains(rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL));
-    assert!(prompt.contains("load the workflow-orchestration skill"));
     assert!(prompt.contains("load the team-coordination skill"));
     assert!(prompt.contains(RUSHDINO_CLI));
     assert!(
         !prompt.contains("Use tool_search"),
         "Main receives every schema"
     );
-}
-
-#[test]
-fn message_tool_teaches_every_inline_component() {
-    let mut params = make_params();
-    assert!(!build_system_prompt(params.clone()).contains("## Interactive replies"));
-    params.tool_defs = vec![ToolDefinition {
-        name: "message".into(),
-        description: "Attach formatted blocks".into(),
-        parameters: serde_json::Value::Null,
-    }];
-    let prompt = build_system_prompt(params);
-    assert!(prompt.contains("## Interactive replies"));
-    for name in rushdino_common::inline_ui::component_names() {
-        assert!(prompt.contains(&format!("<{name}")), "{name} is not taught");
-    }
 }
 
 #[test]

@@ -16,7 +16,6 @@ use rushdino_common::Result;
 use crate::runtime::{
     store::{FieldUpdate, RunPatch, RunStore},
     RunDetail, RunKind, RunListFilter, RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,
-    COMMAND_TASK_SOURCE, PROJECT_SYNTHESIS_SOURCE,
 };
 use crate::system_broker::InputRequestStatus;
 
@@ -77,17 +76,9 @@ pub struct AgentRuntime {
     context_lanes: std::sync::Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
     waiters: Mutex<HashMap<String, Arc<Notify>>>,
     inbox_notify: Arc<Notify>,
-    /// Background Trial runs by Experiment.
-    trial_tasks: std::sync::Mutex<HashMap<String, Vec<TrialBatch>>>,
     /// The caller tokens of agents' running shell commands and background processes (ADR 0061).
     caller_tokens: Arc<crate::caller_tokens::CallerTokens>,
     permission_policy: Arc<AtomicU8>,
-}
-
-/// One background run of an input's Trials and the signal that stops it.
-pub(crate) struct TrialBatch {
-    pub task: tokio::task::JoinHandle<()>,
-    pub stop: tokio::sync::watch::Sender<Option<&'static str>>,
 }
 
 impl AgentRuntime {
@@ -133,21 +124,6 @@ impl AgentRuntime {
             .await
     }
 
-    pub(crate) fn track_trials(&self, experiment_id: &str, batch: TrialBatch) {
-        let mut tasks = self.trial_tasks.lock().unwrap_or_else(|e| e.into_inner());
-        let running = tasks.entry(experiment_id.to_owned()).or_default();
-        running.retain(|batch| !batch.task.is_finished());
-        running.push(batch);
-    }
-
-    pub(crate) fn take_trials(&self, experiment_id: &str) -> Vec<TrialBatch> {
-        self.trial_tasks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(experiment_id)
-            .unwrap_or_default()
-    }
-
     pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self {
             store: RunStore::new(pool),
@@ -155,7 +131,6 @@ impl AgentRuntime {
             context_lanes: Default::default(),
             waiters: Mutex::new(HashMap::new()),
             inbox_notify: Arc::new(Notify::new()),
-            trial_tasks: Default::default(),
             caller_tokens: crate::caller_tokens::CallerTokens::new(),
             permission_policy: Arc::new(AtomicU8::new(0)),
         }
@@ -238,10 +213,8 @@ impl AgentRuntime {
     ) -> Result<(RunSnapshot, bool)> {
         let run_id = Uuid::new_v4().to_string();
         let conversation_id = p.conversation_id.to_owned();
-        let source = p.origin.source.clone();
         self.insert_assistant_run(&run_id, p).await?;
-        self.start_admitted_run(&run_id, &conversation_id, source.as_deref())
-            .await
+        self.start_admitted_run(&run_id, &conversation_id).await
     }
 
     /// Writes a queued assistant run; it enters the conversation lane only
@@ -267,47 +240,33 @@ impl AgentRuntime {
         RunStore::insert_run_in(conn, &assistant_record(run_id, p)).await
     }
 
-    /// Enters `run_id` in its lane. `source` is the one its caller inserted
-    /// the run with; it decides the run's fate only when the row cannot be
-    /// read.
+    /// Enters `run_id` in the lane selected by its persisted source.
     pub async fn start_admitted_run(
         &self,
         run_id: &str,
         conversation_id: &str,
-        source: Option<&str>,
     ) -> Result<(RunSnapshot, bool)> {
         // The run's lane comes from its row; the row is read again under the lane's lock, so
         // a session reset of that conversation never lands between them.
         let first = self.store.get_run(run_id).await;
-        let source_lane = match &first {
-            Ok(run) => lane_id(run.source.as_deref(), conversation_id, run_id),
-            Err(_) => conversation_id.to_owned(),
-        };
-        let lane = self.lane(&source_lane);
+        let lane = self.lane(conversation_id);
         let mut guard = lane.lock().await;
         let read = match first {
             Ok(_) => self.store.get_run(run_id).await,
             Err(error) => Err(error),
         };
-        let run = match read {
-            Ok(run) => run,
-            Err(error) => {
-                // Outside a lane, a run is failed, except a Project synthesis:
-                // it stays queued for the next dispatch pass. The failure
-                // write does not read the row, which may still be unreadable.
-                if source != Some(PROJECT_SYNTHESIS_SOURCE) {
-                    match self.store.fail_queued_run(run_id, UNADMITTED_ERROR).await {
-                        Ok(true) => self.notify_run(run_id).await,
-                        Ok(false) => {}
-                        Err(error) => {
-                            tracing::warn!(run_id = %run_id, %error, "failed to fail an unread run");
-                        }
-                    }
+        if let Err(error) = read {
+            // The failure write does not read the row, which may still be unreadable.
+            match self.store.fail_queued_run(run_id, UNADMITTED_ERROR).await {
+                Ok(true) => self.notify_run(run_id).await,
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::warn!(run_id = %run_id, %error, "failed to fail an unread run");
                 }
-                self.retire_if_idle(&source_lane, &lane, &guard);
-                return Err(error);
             }
-        };
+            self.retire_if_idle(conversation_id, &lane, &guard);
+            return Err(error);
+        }
         let (start_now, queue_position) = enqueue_run(&mut guard, run_id);
         let next = if start_now {
             self.mark_running(run_id, "Run entered active execution.")
@@ -338,10 +297,8 @@ impl AgentRuntime {
                 } else {
                     guard.queue.retain(|id| id != run_id);
                 }
-                self.retire_if_idle(&source_lane, &lane, &guard);
-                if !run.is_project_synthesis() {
-                    self.fail_unadmitted(run_id).await;
-                }
+                self.retire_if_idle(conversation_id, &lane, &guard);
+                self.fail_unadmitted(run_id).await;
                 return Err(error);
             }
         };
@@ -362,11 +319,6 @@ impl AgentRuntime {
         let lane = Arc::new(Mutex::new(()));
         lanes.insert(id.to_owned(), Arc::downgrade(&lane));
         lane
-    }
-
-    /// Shared by reusable context owners, including owners outside the assistant queue.
-    pub(crate) async fn context_guard(&self, id: &str) -> tokio::sync::OwnedMutexGuard<()> {
-        self.context_lane(id).lock_owned().await
     }
 
     /// Runs a conversation operation while its assistant lane is idle and held.
@@ -677,7 +629,7 @@ impl AgentRuntime {
             return Ok(None);
         };
 
-        let lane_id = lane_id(current.source.as_deref(), conversation_id, run_id);
+        let lane_id = conversation_id.to_owned();
         let next_run = self.advance_lane(&lane_id, run_id).await?;
         self.notify_run(run_id).await;
         Ok(next_run)
@@ -694,7 +646,7 @@ impl AgentRuntime {
 
         if snapshot.state == RunState::Queued {
             let removed = if let Some(conversation_id) = snapshot.conversation_id.as_deref() {
-                let lane_id = lane_id(snapshot.source.as_deref(), conversation_id, run_id);
+                let lane_id = conversation_id.to_owned();
                 self.remove_queued_run(&lane_id, run_id).await?
             } else {
                 false
@@ -765,7 +717,7 @@ impl AgentRuntime {
         })
     }
 
-    /// Hides a run outside the caller's session reach, including its Project binding.
+    /// Hides a run outside the caller's session reach.
     pub async fn ensure_sees_run(
         &self,
         run_id: &str,
@@ -775,20 +727,8 @@ impl AgentRuntime {
         if reach.all {
             return Ok(());
         }
-        let run = self.get_run(run_id).await?;
-        let conversations = crate::conversation::ConversationManager::new(self.database_pool());
-        let mut project = None;
-        for session in [run.conversation_id, run.session_id].into_iter().flatten() {
-            if let Ok(record) = conversations.get_conversation_record(&session).await {
-                project = record.conversation.project_id;
-                break;
-            }
-        }
-        if reach.admits(project.as_deref()) {
-            Ok(())
-        } else {
-            Err(rushdino_common::AppError::NotFound("run not found".into()))
-        }
+        self.get_run(run_id).await?;
+        Err(rushdino_common::AppError::NotFound("run not found".into()))
     }
 
     pub async fn wait_for_run(
@@ -925,6 +865,7 @@ impl AgentRuntime {
         })
     }
 
+    #[cfg(test)]
     pub(crate) async fn is_admitted(&self, conversation_id: &str, run_id: &str) -> bool {
         let Some(lane) = self.existing_lane(conversation_id) else {
             return false;
@@ -1085,15 +1026,6 @@ fn enqueue_run(lane: &mut ConversationLane, run_id: &str) -> (bool, usize) {
 }
 
 const UNADMITTED_ERROR: &str = "The run could not enter its conversation lane.";
-
-/// The lane a run enters: its own for a command task, else its conversation's.
-fn lane_id(source: Option<&str>, conversation_id: &str, run_id: &str) -> String {
-    if source == Some(COMMAND_TASK_SOURCE) {
-        format!("command-task:{run_id}")
-    } else {
-        conversation_id.to_owned()
-    }
-}
 
 fn row_missing(error: &rushdino_common::AppError) -> bool {
     matches!(error, rushdino_common::AppError::Db(error) if matches!(**error, sqlx::Error::RowNotFound))

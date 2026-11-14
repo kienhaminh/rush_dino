@@ -33,10 +33,7 @@ function span(
     agentId: null,
     failureClass: null,
     conversationId: null,
-    workflowId: null,
     nodeAttemptId: null,
-    cronJobId: null,
-    projectId: null,
     epochId: null,
     authMethod: null,
     retentionPin: false,
@@ -84,7 +81,7 @@ test("turns each tool into a step, and leaves the reply's panels to the answer",
     }),
     span("s7", "tool_call", "message", "ok", {
       title: "Latency, 14 days",
-      blocks: [{ type: "openui" }],
+      blocks: [{ type: "image" }],
     }),
     span("s8", "tool_call", "github__create_pull_request", "running", {
       title: "Document the journal lock",
@@ -284,8 +281,8 @@ test("shows a teammate from its delegation span, which the server records beside
   await act(async () => view.unmount());
 });
 
-test("distinguishes schedule actions, unknown input, and failed calls", async () => {
-  const root = span("root", "request", "Schedules", "running");
+test("distinguishes team actions, unknown input, and failed calls", async () => {
+  const root = span("root", "request", "Teams", "running");
   const actions = [
     "create",
     "update",
@@ -299,19 +296,17 @@ test("distinguishes schedule actions, unknown input, and failed calls", async ()
   const spans = [
     root,
     ...actions.map((action, index) =>
-      span(`s${index + 1}`, "tool_call", "cron_manage", "ok", { action }),
+      span(`s${index + 1}`, "tool_call", "agent_team", "ok", { action }),
     ),
-    span("s9", "tool_call", "cron_manage", "error", { action: "delete" }),
+    span("s9", "tool_call", "agent_team", "error", { action: "delete" }),
     {
-      ...span("s10", "tool_call", "cron_manage", "ok"),
+      ...span("s10", "tool_call", "agent_team", "ok"),
       inputExcerpt: "{truncated",
     },
     span("s11", "tool_call", "skill_search", "ok", { query: "slides" }),
     span("s12", "tool_call", "read", "error", { path: "missing.md" }),
     span("s13", "tool_call", "read", "ok", { path: "README.md" }),
-    span("s14", "tool_call", "workflow", "ok", { action: "create" }),
-    span("s15", "tool_call", "workflow", "ok", { action: "list" }),
-    span("s16", "tool_call", "project", "ok", { action: "remove" }),
+    span("s16", "tool_call", "agent_team", "ok", { action: "remove" }),
     span("s17", "tool_call", "unknown_tool", "error"),
   ];
   const host = document.body.appendChild(document.createElement("div"));
@@ -332,21 +327,19 @@ test("distinguishes schedule actions, unknown input, and failed calls", async ()
   expect(
     steps.map((step) => step.querySelector(".thinking-label")?.textContent),
   ).toEqual([
-    "Created a schedule",
-    "Updated a schedule",
-    "Deleted a schedule",
-    "Checked a schedule",
-    "Paused a schedule",
-    "Resumed a schedule",
-    "Triggered a schedule",
-    "Used schedule tool",
-    "Failed: Deleting a schedule",
-    "Used schedule tool",
+    "Created a team",
+    "Updated a team",
+    "Deleted a team",
+    "Checked a team",
+    "Paused a team",
+    "Resumed a team",
+    "Triggered a team",
+    "Used team tool",
+    "Failed: Deleting a team",
+    "Used team tool",
     "Searched skills",
     "Failed: Reading",
-    "Created a workflow",
-    "Listed workflows",
-    "Deleted a project",
+    "Deleted a team",
     "Failed: Using unknown_tool",
   ]);
   expect(

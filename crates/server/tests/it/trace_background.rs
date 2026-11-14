@@ -84,14 +84,7 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
             json!({"sessionId": "side-session", "message": "relay ping"}),
         );
     }
-    if let Some(job_id) = last_user
-        .split("run cron ")
-        .nth(1)
-        .and_then(|rest| rest.split_whitespace().next())
-    {
-        return tool_call("cron_manage", json!({"action": "run_now", "jobId": job_id}));
-    }
-    text("cron done")
+    text("done")
 }
 
 async fn start_app(home: &std::path::Path) -> String {

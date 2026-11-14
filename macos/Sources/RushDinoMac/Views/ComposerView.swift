@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// becomes Stop (⌘.).
 ///
 /// The text area grows from one line to 150 pt; the row under it holds + on the left, the
-/// context gauge, and the model, dictation and send controls on the right.
+/// context gauge, and the dictation and send controls on the right.
 struct ComposerView: View {
     @Bindable var store: AppStore
     var focused: FocusState<WorkspaceInput?>.Binding
@@ -110,7 +110,7 @@ struct ComposerView: View {
                     ContextUsageView(metrics: metrics)
                 }
                 Spacer(minLength: 8)
-                ModelPickerMenu(store: store)
+                if store.needsProviderConnection { ConnectProviderButton(store: store) }
                 dictationButton
                 sendButton
             }
@@ -226,6 +226,42 @@ struct ComposerView: View {
 
     private func quoted(_ path: String) -> String {
         path.contains(" ") ? "\"\(path)\"" : path
+    }
+}
+
+/// Sending is off until a provider is connected; this is the way there from the composer or dock.
+struct ConnectProviderButton: View {
+    @Bindable var store: AppStore
+    var iconOnly = false
+    var diameter: CGFloat = 30
+
+    var body: some View {
+        Button {
+            store.openSettings(.providers)
+        } label: {
+            if iconOnly {
+                Image(systemName: "exclamationmark.triangle").font(.system(size: 14))
+            } else {
+                Text("Connect a provider to start").font(.system(size: 12))
+            }
+        }
+        .modifier(ConnectProviderButtonStyle(iconOnly: iconOnly, diameter: diameter))
+        .disabled(store.profilesLoading || !store.booted)
+        .help("Connect a provider to start")
+        .accessibilityLabel("Connect a provider to start")
+    }
+}
+
+private struct ConnectProviderButtonStyle: ViewModifier {
+    let iconOnly: Bool
+    let diameter: CGFloat
+
+    func body(content: Content) -> some View {
+        if iconOnly {
+            content.buttonStyle(.circleGhost(diameter: diameter))
+        } else {
+            content.buttonStyle(.textLink)
+        }
     }
 }
 

@@ -14,9 +14,9 @@ func questionRoundTrip(_ store: AppStore, api: APIClient) async throws {
         baseURL: "http://127.0.0.1:\(port)/v1", apiKey: "sk-smoke"
     ))
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "question: missing profile") }
+    try await api.setChatModelChoice(profileID: profileID, model: "gpt-6.1-terra")
     await store.loadProfiles()
-    store.switchChatModel(profileID: profileID, model: "gpt-6.1-terra")
-    try await waitForHandoff(store) { !store.chatPreferencePending }
+    try await waitForHandoff(store) { store.canSendChat }
     store.selection = .workspace(.chat)
     store.agentChatVisible = false
     store.selectConversation(id: ConversationSelection.desktopDefaultID, navigate: false)
@@ -91,8 +91,7 @@ private func questionReply(_ request: JSONValue) -> String {
             ]),
         ]))
     } else {
-        let text = !hasTools ? #"{"triples": []}"#
-            : last?["role"]?.stringValue == "tool" ? "Noted: \(last?["content"]?.stringValue ?? "")" : "Request received."
+        let text = last?["role"]?.stringValue == "tool" ? "Noted: \(last?["content"]?.stringValue ?? "")" : "Request received."
         delta = .object(["choices": .array([.object([
             "index": .number(0), "delta": .object(["content": .string(text)]), "finish_reason": .string("stop"),
         ])])])

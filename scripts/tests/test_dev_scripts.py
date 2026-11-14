@@ -1,7 +1,7 @@
 """Behaviour of the development build, test measurement and database inspection scripts.
 
 Run with `python3 -m unittest discover -s scripts/tests`. dev-build.sh runs
-against stub `git`, `cargo`, `sccache`, `uname` and `codesign`; inspect.sh runs
+against stub `git`, `cargo`, `sccache` and `uname`; inspect.sh runs
 against a disposable database built from the real migrations.
 """
 
@@ -58,7 +58,6 @@ class DevBuildCase(unittest.TestCase):
         self.stub("git", f'echo "{self.dir}"\n')
         self.stub("cargo", CARGO)
         self.stub("uname", 'echo "${UNAME:-Darwin}"\n')
-        self.stub("codesign", 'echo "codesign $*" >> "$LOG"\n')
 
     def stub(self, name, body):
         path = self.bin / name
@@ -93,11 +92,10 @@ class DevBuild(DevBuildCase):
             [
                 "build wrapper=unset",
                 "build wrapper=",
-                "codesign --force --sign - target/debug/rushdino-supervisor",
             ],
         )
 
-    def test_a_compile_error_fails_without_a_rebuild_or_signing(self):
+    def test_a_compile_error_fails_without_a_rebuild(self):
         result, log = self.run_build(CARGO_FAILS="error[E0308]: mismatched types")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(log, ["build wrapper=unset"])
@@ -105,10 +103,9 @@ class DevBuild(DevBuildCase):
     def test_builds_without_a_wrapper_when_sccache_is_missing(self):
         result, log = self.run_build(sccache=False, CARGO_FAILS="sccache: error: x")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(log[0], "build wrapper=")
-        self.assertEqual(len(log), 2)
+        self.assertEqual(log, ["build wrapper="])
 
-    def test_keeps_a_wrapper_the_user_chose_and_signs_only_on_macos(self):
+    def test_keeps_a_wrapper_the_user_chose(self):
         result, log = self.run_build(RUSTC_WRAPPER="my-wrapper", UNAME="Linux")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(log, ["build wrapper=my-wrapper"])
@@ -817,7 +814,7 @@ class Inspect(unittest.TestCase):
             )
             sqlite.chmod(0o755)
             before = self.digest()
-            commands = (["messages"], ["runs"], ["works"], ["folders"], ["spans", "3"])
+            commands = (["messages"], ["runs"], ["spans", "3"])
             for args in commands:
                 with self.subTest(args=args):
                     result = self.inspect(*args, path=shim)

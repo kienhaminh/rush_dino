@@ -85,13 +85,17 @@ function MessageScrollerContent({
 function MessageScrollerItem({
   className,
   scrollAnchor = false,
+  consecutive = false,
   ...props
-}: React.ComponentProps<typeof MessageScrollerPrimitive.Item>) {
+}: React.ComponentProps<typeof MessageScrollerPrimitive.Item> & {
+  consecutive?: boolean;
+}) {
   return (
     <MessageScrollerPrimitive.Item
       data-slot="message-scroller-item"
+      data-consecutive={consecutive || undefined}
       scrollAnchor={scrollAnchor}
-      className={cn("min-w-0 shrink-0", className)}
+      className={cn("min-w-0 shrink-0", consecutive && "-mt-2", className)}
       {...props}
     />
   );

@@ -28,7 +28,6 @@ async fn cli_process_approval_resumes_shell_after_restart() {
         profile_id: "recorded".into(),
         model: "gpt-6.1-terra".into(),
     });
-    config.knowledge_graph.enabled = false;
     config.db_path = home.path().join("custom-state.sqlite");
     config.host = "127.0.0.1".into();
     config.port = std::net::TcpListener::bind("127.0.0.1:0")

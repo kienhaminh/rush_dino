@@ -20,11 +20,6 @@ fn release(
             "https://github.com/fixture",
             None,
         ));
-        assets.push(asset(
-            &supervisor_asset_name(),
-            "https://github.com/fixture-helper",
-            None,
-        ));
     }
     ReleaseMetadata {
         tag_name: format!("v{version}"),
@@ -45,19 +40,6 @@ fn selects_only_the_exact_platform_executable_asset() {
         asset(&format!("{wanted}.tar.gz"), "https://github.com/e", None),
     ];
     assert_eq!(select_binary(&assets).unwrap().name, wanted);
-}
-
-#[test]
-fn supervisor_name_tracks_the_platform_target_exactly() {
-    let name = supervisor_asset_name();
-    assert_eq!(name, format!("rushdino-supervisor-{}", platform_target()));
-    assert!(select_supervisor(&[asset(&name, "https://github.com/a", None)]).is_ok());
-    assert!(select_supervisor(&[asset(
-        &format!("{name}.tar.gz"),
-        "https://github.com/a",
-        None
-    )])
-    .is_err());
 }
 
 #[test]
@@ -116,31 +98,9 @@ fn verify_staged_detects_changed_bytes() {
         version: "1.2.3".into(),
         path: path.clone(),
         sha256: hex::encode(Sha256::digest(b"trusted bytes")),
-        supervisor: None,
     };
     verify_staged(&staged).unwrap();
     std::fs::write(&path, b"changed bytes").unwrap();
-    assert!(verify_staged(&staged).is_err());
-}
-
-#[test]
-fn verify_staged_checks_supervisor_bytes_too() {
-    let dir = tempfile::tempdir().unwrap();
-    let main_path = dir.path().join("binary");
-    let helper_path = dir.path().join("supervisor");
-    std::fs::write(&main_path, b"main").unwrap();
-    std::fs::write(&helper_path, b"helper").unwrap();
-    let staged = StagedUpdate {
-        version: "1.2.3".into(),
-        path: main_path,
-        sha256: hex::encode(Sha256::digest(b"main")),
-        supervisor: Some(StagedArtifact {
-            path: helper_path.clone(),
-            sha256: hex::encode(Sha256::digest(b"helper")),
-        }),
-    };
-    verify_staged(&staged).unwrap();
-    std::fs::write(helper_path, b"tampered helper").unwrap();
     assert!(verify_staged(&staged).is_err());
 }
 

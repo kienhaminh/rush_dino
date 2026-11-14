@@ -13,33 +13,25 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
-    orchestration::{AuthenticatedOperator, PilotApiError},
+    operator::{AuthenticatedOperator, PilotApiError},
     state::AppState,
 };
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct StartRequest {
-    scope: String,
-}
-
-#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListQuery {
-    scope: Option<String>,
     limit: Option<i64>,
 }
 
 pub async fn start(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    Json(request): Json<StartRequest>,
 ) -> std::result::Result<(StatusCode, Json<Value>), PilotApiError> {
-    state.orchestration.owner(principal)?;
-    let scope = DreamScope::parse(&request.scope)?;
+    state.operator.owner(principal)?;
+    let scope = DreamScope::Global;
     let run = state
         .engine()?
-        .dreamer(&scope)
+        .dreamer()
         .await?
         .start(
             scope,
@@ -56,8 +48,8 @@ pub async fn list(
     principal: Option<Extension<AuthenticatedOperator>>,
     Query(query): Query<ListQuery>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
+    state.operator.owner(principal)?;
+    let scope = DreamScope::Global;
     let limit = query.limit.unwrap_or(20).clamp(1, 200);
     let runs = dreaming::runs::list(state.pool().as_ref(), &scope, limit).await?;
     Ok(Json(json!({"runs": runs})))
@@ -68,7 +60,7 @@ pub async fn get(
     principal: Option<Extension<AuthenticatedOperator>>,
     Path(id): Path<String>,
 ) -> std::result::Result<Json<DreamRun>, PilotApiError> {
-    state.orchestration.owner(principal)?;
+    state.operator.owner(principal)?;
     Ok(Json(dreaming::runs::get(state.pool().as_ref(), &id).await?))
 }
 
@@ -78,7 +70,7 @@ pub async fn observations(
     principal: Option<Extension<AuthenticatedOperator>>,
     Path(id): Path<String>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
+    state.operator.owner(principal)?;
     dreaming::runs::get(state.pool().as_ref(), &id).await?;
     let observations = ObservationStore::new(state.pool().clone())
         .by_dream(&id)
@@ -109,7 +101,7 @@ pub async fn pending_skill_reviews(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
+    state.operator.owner(principal)?;
     let proposals = dreaming::runs::pending_skill_reviews(state.pool().as_ref()).await?;
     Ok(Json(json!({"proposals": proposals})))
 }
@@ -117,10 +109,9 @@ pub async fn pending_skill_reviews(
 pub async fn skill_proposals(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    Query(query): Query<ListQuery>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
+    state.operator.owner(principal)?;
+    let scope = DreamScope::Global;
     let proposals = dreaming::skill_proposals::list(state.pool().as_ref(), &scope).await?;
     Ok(Json(json!(proposals)))
 }
@@ -131,7 +122,7 @@ pub async fn decide_skill_proposal(
     Path(id): Path<String>,
     Json(request): Json<SkillProposalDecision>,
 ) -> std::result::Result<Json<dreaming::skill_proposals::SkillProposal>, PilotApiError> {
-    state.orchestration.owner(principal)?;
+    state.operator.owner(principal)?;
     Ok(Json(
         dreaming::skill_proposals::decide(
             state.pool().as_ref(),
@@ -149,8 +140,8 @@ pub async fn journal(
     principal: Option<Extension<AuthenticatedOperator>>,
     Query(query): Query<ListQuery>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
+    state.operator.owner(principal)?;
+    let scope = DreamScope::Global;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let changes = dreaming::records::journal(state.pool().as_ref(), &scope, limit).await?;
     let effects =
@@ -162,10 +153,9 @@ pub async fn journal(
 pub async fn records(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    Query(query): Query<ListQuery>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
+    state.operator.owner(principal)?;
+    let scope = DreamScope::Global;
     let records = dreaming::records::list(state.pool().as_ref(), &scope).await?;
     let effects =
         dreaming::measure::effects(state.pool().as_ref(), &scope, &state.config().dreaming).await?;
@@ -188,7 +178,7 @@ pub async fn cases(
     principal: Option<Extension<AuthenticatedOperator>>,
     Path(id): Path<String>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
+    state.operator.owner(principal)?;
     let cases = dreaming::records::cases(state.pool().as_ref(), &id).await?;
     Ok(Json(json!({"cases": cases})))
 }
@@ -199,14 +189,9 @@ pub async fn approve(
     Path(id): Path<String>,
     Json(request): Json<ApproveRequest>,
 ) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    let change = dreaming::records::approve(
-        state.pool().as_ref(),
-        &state.config().data_dir,
-        &id,
-        request.expected_version,
-    )
-    .await?;
+    state.operator.owner(principal)?;
+    let change =
+        dreaming::records::approve(state.pool().as_ref(), &id, request.expected_version).await?;
     if let Some(engine) = state.engine_opt() {
         engine.invalidate_pending_epoch_cache();
     }
@@ -219,7 +204,7 @@ pub async fn reject(
     Path(id): Path<String>,
     Json(request): Json<RejectRequest>,
 ) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
-    state.orchestration.owner(principal)?;
+    state.operator.owner(principal)?;
     Ok(Json(
         dreaming::records::reject(state.pool().as_ref(), &id, &request.reason).await?,
     ))
@@ -232,7 +217,7 @@ pub async fn undo(
     Path(id): Path<String>,
     Json(request): Json<RejectRequest>,
 ) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
-    state.orchestration.owner(principal)?;
+    state.operator.owner(principal)?;
     let change = dreaming::records::undo(state.pool().as_ref(), &id, &request.reason).await?;
     if let Some(engine) = state.engine_opt() {
         engine.invalidate_pending_epoch_cache();
@@ -246,7 +231,7 @@ pub async fn measurements(
     principal: Option<Extension<AuthenticatedOperator>>,
     Path(id): Path<String>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
+    state.operator.owner(principal)?;
     let measurements = dreaming::measure::list(state.pool().as_ref(), &id).await?;
     Ok(Json(json!({"measurements": measurements})))
 }
@@ -265,7 +250,7 @@ pub async fn label(
     Path(id): Path<String>,
     Json(request): Json<LabelRequest>,
 ) -> std::result::Result<Json<dreaming::measure::Measurement>, PilotApiError> {
-    state.orchestration.owner(principal)?;
+    state.operator.owner(principal)?;
     Ok(Json(
         dreaming::measure::label(
             state.pool().as_ref(),
@@ -281,10 +266,9 @@ pub async fn label(
 pub async fn calibration(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    Query(query): Query<ListQuery>,
 ) -> std::result::Result<Json<dreaming::measure::Calibration>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
+    state.operator.owner(principal)?;
+    let scope = DreamScope::Global;
     Ok(Json(
         dreaming::measure::calibration(state.pool().as_ref(), &scope).await?,
     ))

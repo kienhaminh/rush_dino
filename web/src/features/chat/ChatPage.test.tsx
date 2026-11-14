@@ -26,6 +26,269 @@ async function waitFor(check: () => boolean) {
   throw new Error("Timed out waiting for chat state");
 }
 
+test("busy chat steers the same run, preserves retry identity, and keeps Stop separate", async () => {
+  sessionStorage.clear();
+  sessionStorage.setItem(
+    "rushdino-web-draft-v2",
+    JSON.stringify({
+      version: 2,
+      text: "Use the other folder",
+      selectedSkills: ["research"],
+    }),
+  );
+  const run = {
+    id: "live",
+    state: "running",
+    traceId: "trace",
+    title: "Check",
+    model: "model",
+    error: null,
+  };
+  const posts: { path: string; body: Record<string, unknown> }[] = [];
+  const messages: import("./api").Message[] = [];
+  let resolve!: () => void;
+  const barrier = new Promise<void>((done) => {
+    resolve = done;
+  });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (init?.method === "POST") {
+      posts.push({
+        path,
+        body: init.body ? JSON.parse(String(init.body)) : {},
+      });
+      if (path.endsWith("/steer") && posts.length === 1) {
+        await barrier;
+        throw new TypeError("Failed to fetch");
+      }
+      if (path.endsWith("/steer"))
+        messages.push({
+          id: "steered",
+          role: "user",
+          content: "Use the other folder",
+          traceId: "trace",
+          created_at: new Date().toISOString(),
+        });
+      return new Response(JSON.stringify(run));
+    }
+    const body =
+      path === "/api/conversations/desktop"
+        ? { id: "desktop", messages, activeRun: run, pendingInputRequests: [] }
+        : path === "/api/traces/trace"
+          ? { traceId: "trace", root: null, spans: [] }
+          : path === "/api/profiles"
+            ? [{ id: "p", name: "Profile" }]
+            : path === "/api/config"
+              ? { agent: {} }
+              : path === "/api/mcp/status"
+                ? []
+                : { items: [] };
+    return new Response(JSON.stringify(body));
+  }) as typeof fetch;
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const button = (label: string) =>
+    [...host.querySelectorAll("button")].find((b) => b.textContent === label);
+  try {
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <QueryClientProvider client={client}>
+            <ChatPage />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      ),
+    );
+    const send = () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="Steer Main"]');
+    await waitFor(() => !!send() && !send()!.disabled);
+    expect(host.querySelector('[aria-label="Stop run"]')).not.toBeNull();
+    await act(async () => {
+      send()!.click();
+      send()?.click();
+    });
+    await waitFor(() => posts.length === 1);
+    expect(posts[0].path).toBe("/api/runs/live/steer");
+    expect(posts[0].body.message).toBe("Use the other folder");
+    expect(typeof posts[0].body.requestId).toBe("string");
+    expect(Object.keys(posts[0].body).sort()).toEqual(["message", "requestId"]);
+    await act(async () => {
+      resolve();
+      await barrier;
+    });
+    await waitFor(() => !!button("Retry"));
+    await act(async () => root.render(null));
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <QueryClientProvider client={client}>
+            <ChatPage />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      ),
+    );
+    await waitFor(() => !!button("Retry"));
+    expect(posts).toHaveLength(1);
+    await act(async () => button("Retry")!.click());
+    if (button("Send again anyway"))
+      await act(async () => button("Send again anyway")!.click());
+    await waitFor(() => posts.length === 2);
+    expect(posts[1]).toEqual(posts[0]);
+    await waitFor(
+      () => sessionStorage.getItem("rushdino-web-pending-send-v1") === null,
+    );
+    expect(
+      host.querySelectorAll('[aria-label="You: Use the other folder"]'),
+    ).toHaveLength(1);
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="Stop run"]')!.click(),
+    );
+    await waitFor(() => posts.length === 3);
+    expect(posts[2].path).toBe("/api/runs/live/abort");
+    expect(posts.every((post) => post.path !== "/api/runs")).toBe(true);
+  } finally {
+    resolve();
+    await act(async () => root.unmount());
+    client.clear();
+    host.remove();
+    sessionStorage.clear();
+  }
+});
+
+test("same-run bubbles arrive while work continues and completion adds no finish bubble", async () => {
+  sessionStorage.clear();
+  const run = {
+    id: "live",
+    state: "running",
+    traceId: "trace",
+    title: "Check",
+    model: "model",
+    error: null,
+  };
+  const messages: import("./api").Message[] = [];
+  let activeRun: typeof run | null = run;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = String(input);
+    const body =
+      path === "/api/conversations/desktop"
+        ? { id: "desktop", messages, activeRun, pendingInputRequests: [] }
+        : path === "/api/traces/trace"
+          ? { traceId: "trace", root: null, spans: [] }
+          : path === "/api/profiles"
+            ? [{ id: "p", name: "Profile" }]
+            : path === "/api/config"
+              ? { agent: {} }
+              : path === "/api/mcp/status"
+                ? []
+                : { items: [] };
+    return new Response(JSON.stringify(body));
+  }) as typeof fetch;
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const refresh = async () => {
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["conversation", "desktop"] });
+    });
+  };
+  const articles = () => [...host.querySelectorAll('[role="article"]')];
+  const working = () =>
+    host.querySelector('[aria-label="RushDino is working"]');
+  try {
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <QueryClientProvider client={client}>
+            <ChatPage />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      ),
+    );
+    await waitFor(() => !!working());
+    expect(articles()).toHaveLength(0);
+    messages.push({
+      id: "u",
+      role: "user",
+      content: "Check both",
+      created_at: "2026-11-13T10:00:00Z",
+      traceId: "trace",
+    });
+    messages.push({
+      id: "internal",
+      role: "assistant",
+      content: "Internal tool-call prose",
+      created_at: "2026-11-13T10:00:00Z",
+      tool_calls: [{ name: "bash" }],
+    });
+    for (const id of ["first", "second"]) {
+      messages.push({
+        id,
+        role: "assistant",
+        content: "Checking **now**.",
+        created_at: "2026-11-13T10:00:01Z",
+        traceId: "trace",
+      });
+      await refresh();
+      await waitFor(() => articles().length === (id === "first" ? 2 : 3));
+      expect(working()).not.toBeNull();
+      expect(host.querySelector('[aria-label="Stop run"]')).not.toBeNull();
+    }
+    const before = articles();
+    expect(before.map((article) => article.textContent)).toEqual([
+      "Check both",
+      "Checking now.",
+      "Checking now.",
+    ]);
+    expect(
+      before.map((article) =>
+        article.closest('[data-slot="bubble"]')?.getAttribute("data-variant"),
+      ),
+    ).toEqual(["tinted", "default", "default"]);
+    expect(
+      host.querySelector('[data-consecutive="true"] [role="article"]'),
+    ).toBe(before[2]);
+    expect(host.querySelector('[data-compact="true"]')).not.toBeNull();
+    expect(host.querySelector(".thinking-trace")).toBeNull();
+    expect(host.textContent).not.toContain("Internal tool-call prose");
+    activeRun = null;
+    await refresh();
+    await waitFor(() => !working());
+    expect(articles()).toEqual(before);
+    expect(host.querySelector('[aria-label="Stop run"]')).toBeNull();
+    expect(
+      host.querySelectorAll('[aria-label="View message trace"]'),
+    ).toHaveLength(3);
+    expect(host.textContent).not.toContain("Worked for");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="View message trace"]')!
+        .click(),
+    );
+    await waitFor(() => !!document.querySelector('[role="dialog"]'));
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Trace",
+    );
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[aria-label="Close message trace"]')!
+        .click(),
+    );
+    await waitFor(() => !document.querySelector('[role="dialog"]'));
+    expect(articles()).toEqual(before);
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+    host.remove();
+    sessionStorage.clear();
+  }
+});
+
 for (const status of [400, 500, 0]) {
   test(`send outcome ${status} survives remount with skills and newer draft intact`, async () => {
     sessionStorage.clear();

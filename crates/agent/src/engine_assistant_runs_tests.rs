@@ -64,59 +64,22 @@ async fn assistant_usage_metrics_record_the_execution_provider_and_model() {
 }
 
 #[test]
-fn only_unbound_studio_sessions_take_foreground_runs() {
-    assert!(accepts_new_work(
-        "studio", false, "studio-a", "studio-a", false
-    ));
-    // A bound session sends Project requests through Main instead.
-    assert!(!accepts_new_work(
-        "studio", true, "studio-a", "studio-a", false
-    ));
-}
-
-#[test]
-fn studio_sessions_refuse_background_runs() {
-    assert!(!accepts_new_work(
-        "studio", false, "studio-a", "studio-a", true
-    ));
-}
-
-#[test]
-fn other_project_chats_stay_read_only() {
-    assert!(!accepts_new_work("user", true, "chat-a", "chat-a", false));
-}
-
-#[test]
 fn main_and_background_sessions_keep_their_rules() {
     assert!(accepts_new_work(
         "desktop",
-        false,
         DESKTOP_CONVERSATION_ID,
         DESKTOP_CONVERSATION_ID,
         false
     ));
     assert!(!accepts_new_work(
         "desktop",
-        false,
         "old-desktop",
         "old-desktop",
         false
     ));
-    assert!(accepts_new_work("background", false, "bg-1", "bg-1", true));
-    assert!(!accepts_new_work(
-        "background",
-        false,
-        "bg-1",
-        "bg-1",
-        false
-    ));
-    assert!(!accepts_new_work(
-        "background",
-        false,
-        "bg-1",
-        "other",
-        true
-    ));
+    assert!(accepts_new_work("background", "bg-1", "bg-1", true));
+    assert!(!accepts_new_work("background", "bg-1", "bg-1", false));
+    assert!(!accepts_new_work("background", "bg-1", "other", true));
 }
 
 mod recovery {
@@ -124,17 +87,11 @@ mod recovery {
 
     use super::super::PendingAssistantRuns;
     use crate::engine::{AssistantRunJob, AssistantRunOutput};
-    use crate::runtime::{
-        AgentRuntime, AssistantRunParams, RunOriginMetadata, RunState, PROJECT_SYNTHESIS_SOURCE,
-    };
+    use crate::runtime::{AgentRuntime, AssistantRunParams, RunOriginMetadata, RunState};
 
     type Reply = oneshot::Receiver<Result<AssistantRunOutput, String>>;
 
     async fn insert(runtime: &AgentRuntime, run_id: &str) {
-        insert_from(runtime, run_id, None).await;
-    }
-
-    async fn insert_from(runtime: &AgentRuntime, run_id: &str, source: Option<&str>) {
         runtime
             .insert_assistant_run(
                 run_id,
@@ -146,9 +103,7 @@ mod recovery {
                     provider: "openai",
                     model: "gpt-5",
                     fallback_profile_id: None,
-                    origin: RunOriginMetadata {
-                        source: source.map(str::to_owned),
-                    },
+                    origin: RunOriginMetadata::default(),
                     parent_session_id: None,
                     parent_run_id: None,
                     selected_skills: &[],
@@ -159,10 +114,6 @@ mod recovery {
     }
 
     fn job(run_id: &str) -> (AssistantRunJob, Reply) {
-        job_from(run_id, None)
-    }
-
-    fn job_from(run_id: &str, source: Option<&str>) -> (AssistantRunJob, Reply) {
         let (tx, rx) = oneshot::channel();
         let job = AssistantRunJob {
             run_id: run_id.to_owned(),
@@ -177,8 +128,6 @@ mod recovery {
             permission_task: None,
             ws_event_tx: None,
             completion_tx: Some(tx),
-            task_id: None,
-            source: source.map(str::to_owned),
         };
         (job, rx)
     }
@@ -206,13 +155,6 @@ mod recovery {
         .expect("create trigger");
     }
 
-    async fn allow_starts(pool: &sqlx::SqlitePool) {
-        sqlx::query("DROP TRIGGER refuse_start")
-            .execute(pool)
-            .await
-            .expect("drop trigger");
-    }
-
     #[tokio::test]
     async fn a_run_refused_its_lane_is_failed() {
         let (runtime, pool) = AgentRuntime::in_memory().await;
@@ -225,25 +167,6 @@ mod recovery {
         assert!(pending.take("refused").await.is_none());
         let run = runtime.get_run("refused").await.expect("run");
         assert_eq!(run.state, RunState::Failed);
-    }
-
-    #[tokio::test]
-    async fn a_synthesis_refused_its_lane_stays_queued_for_the_next_dispatch() {
-        let (runtime, pool) = AgentRuntime::in_memory().await;
-        let pending = PendingAssistantRuns::default();
-        insert_from(&runtime, "synthesis", Some(PROJECT_SYNTHESIS_SOURCE)).await;
-        refuse_starts(&pool).await;
-
-        let (held, _rx) = job_from("synthesis", Some(PROJECT_SYNTHESIS_SOURCE));
-        assert!(pending.admit(&runtime, held).await.is_err());
-        assert!(pending.take("synthesis").await.is_none());
-        let run = runtime.get_run("synthesis").await.expect("run");
-        assert_eq!(run.state, RunState::Queued);
-
-        allow_starts(&pool).await;
-        let (held, _rx) = job_from("synthesis", Some(PROJECT_SYNTHESIS_SOURCE));
-        let (_, started) = pending.admit(&runtime, held).await.expect("admit again");
-        assert!(started);
     }
 
     #[tokio::test]
@@ -296,24 +219,6 @@ mod recovery {
     }
 
     #[tokio::test]
-    async fn a_synthesis_whose_admission_read_fails_stays_queued_for_the_next_dispatch() {
-        let runtime = AgentRuntime::in_memory().await.0;
-        let pending = PendingAssistantRuns::default();
-        insert_from(&runtime, "synthesis", Some(PROJECT_SYNTHESIS_SOURCE)).await;
-        runtime.fail_next_reads(1);
-
-        let (held, _rx) = job_from("synthesis", Some(PROJECT_SYNTHESIS_SOURCE));
-        assert!(pending.admit(&runtime, held).await.is_err());
-        assert!(pending.take("synthesis").await.is_none());
-        let run = runtime.get_run("synthesis").await.expect("run");
-        assert_eq!(run.state, RunState::Queued);
-
-        let (held, _rx) = job_from("synthesis", Some(PROJECT_SYNTHESIS_SOURCE));
-        let (_, started) = pending.admit(&runtime, held).await.expect("admit again");
-        assert!(started);
-    }
-
-    #[tokio::test]
     async fn a_run_that_is_not_admitted_leaves_no_job_behind() {
         let runtime = AgentRuntime::in_memory().await.0;
         let pending = PendingAssistantRuns::default();
@@ -358,7 +263,7 @@ mod recovery {
         pending.take("active").await.expect("the worker takes it");
         insert(&runtime, "orphan").await;
         runtime
-            .start_admitted_run("orphan", "conv-1", None)
+            .start_admitted_run("orphan", "conv-1")
             .await
             .expect("queue a run with no job");
         admit(&runtime, &pending, "next").await;

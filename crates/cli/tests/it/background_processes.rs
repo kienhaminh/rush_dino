@@ -14,8 +14,6 @@
 //!   when it cannot read the operator's secret (ADR 0061);
 //! - inside the fence, an agent's process reads `credentials.toml`, or its CLI without the token
 //!   fails without saying the operator's credentials are out of reach;
-//! - the kill switch leaves processes running, leaves caller tokens working or still admits new
-//!   agent starts;
 //! - a stop leaves the process running.
 use std::{
     path::Path,
@@ -24,9 +22,9 @@ use std::{
     time::Duration,
 };
 
-use rushdino_common::{CredentialsConfig, db, init};
+use rushdino_common::{db, init, CredentialsConfig};
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 const SECRET: &str = "background-processes-secret";
 
@@ -288,9 +286,7 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
         bin = env!("CARGO_BIN_EXE_rushdino"),
     );
     let agent_started = call!(
-        &[
-            "process", "start", "--name", "probe", "--json", "--", &probe
-        ],
+        &["process", "start", "--name", "probe", "--json", "--", &probe],
         Some(&bronto)
     );
     assert_eq!(agent_started.code, 0, "{}", agent_started.stderr);
@@ -385,41 +381,23 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
         failed.stdout
     );
 
-    // The kill switch stops every process, revokes every caller token and refuses new agent
-    // starts.
-    let engaged = call!(&["kill-switch", "engage"]);
-    assert_eq!(engaged.code, 0, "{}", engaged.stderr);
-    let stopped = call!(&["process", "wait", "probe", "--timeout", "15", "--json"]).json();
-    assert_eq!(stopped["process"]["stopReason"], "kill_switch", "{stopped}");
-    let revoked = call!(&["process", "list", "--json"], Some(&bronto));
-    assert_ne!(revoked.code, 0, "a token outlived the kill switch");
-    assert!(revoked.stderr.contains("401"), "{}", revoked.stderr);
-    let after_token = issue("bronto");
-    let bronto_after = Shell {
-        name: "bronto (new bash)",
-        token: after_token.secret().to_owned(),
-    };
-    let halted = call!(&["process", "start", "--", "echo hi"], Some(&bronto_after));
-    assert_ne!(
-        halted.code, 0,
-        "an agent started a process while the kill switch was engaged"
-    );
-    let released = call!(&["kill-switch", "release"]);
-    assert_eq!(released.code, 0, "{}", released.stderr);
+    // The agent stops its own process without revoking its shell's caller token.
+    let stopped = call!(&["process", "stop", "probe", "--json"], Some(&bronto));
+    assert_eq!(stopped.code, 0, "{}", stopped.stderr);
+    let stopped = stopped.json();
+    assert_eq!(stopped["state"], "killed", "{stopped}");
+    assert_eq!(stopped["stopReason"], "stopped", "{stopped}");
 
-    // The operator's restarted web server stops on request, with its process group.
-    let again = call!(&[
-        "process", "start", "--dir", work, "--name", "web", "--json", "--", "sleep 30"
-    ]);
-    assert_eq!(again.code, 0, "{}", again.stderr);
-    let again_pid = again.json()["pid"].as_i64().unwrap() as i32;
+    // The operator's web server stops on request, with its process group.
     let stop = call!(&["process", "stop", "web", "--json"]);
     assert_eq!(stop.code, 0, "{}", stop.stderr);
     let stop = stop.json();
     assert_eq!(stop["state"], "killed", "{stop}");
     assert_eq!(stop["stopReason"], "stopped");
-    // The first web server went with the kill switch, which stops every process.
-    for pid in [pid, again_pid] {
+    for pid in [
+        pid,
+        agent_started["pid"].as_i64().expect("agent pid") as i32,
+    ] {
         assert!(!alive(pid), "process {pid} still runs");
     }
 
@@ -441,7 +419,7 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
     let sealed_agent = rushdino(
         &sealed,
         &["process", "list", "--json"],
-        Some(after_token.secret()),
+        Some(bronto_token.secret()),
     )
     .await;
     assert_eq!(sealed_agent.code, 0, "{}", sealed_agent.stderr);
@@ -451,7 +429,7 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
         "forgedToken": forged.code,
         "issuedToken": sealed_agent.code,
     }));
-    drop((bronto_token, raptor_token, after_token));
+    drop((bronto_token, raptor_token));
 
     cards.abort();
     state.runtime.background_processes().shutdown().await;

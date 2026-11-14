@@ -41,7 +41,6 @@ async fn delegation_fixture() -> (
                     l1_static: String::new(),
                     l2_slow: String::new(),
                     l3_fast: String::new(),
-                    project_context: String::new(),
                     guidance: String::new(),
                     pinned_instructions: String::new(),
                 },
@@ -58,13 +57,12 @@ async fn delegation_fixture() -> (
     let registry = Arc::new(ToolRegistry::new());
     let session_ctx = Arc::new(SessionToolContext::new(vec![]));
     let tool = DelegateToAgentTool {
-        project_team: Arc::new(crate::project_team::ProjectTeam::new(pool, manager.clone())),
         agent_manager: manager,
-        provider: Arc::new(Provider::Ollama(CompletionsProvider::new(
+        provider: Arc::new(Provider::OpenRouter(CompletionsProvider::new(
             "http://localhost:0".into(),
             "noop-model".into(),
-            None,
-            Some("ollama".into()),
+            Some("fixture-key".into()),
+            Some("openrouter".into()),
         ))),
         config: AgentConfig::default(),
         registry: Arc::downgrade(&registry),
@@ -137,7 +135,7 @@ async fn interrogate_early_checkpoint_drops_teammate_tools() {
 fn old_continuation() -> Value {
     json!({
         "agent": "parasaur", "task": "help", "conversation_id": "parasaur",
-        "child_run_id": "child", "repository": null, "worktree": null,
+        "child_run_id": "child",
         "opening_ids": [], "allowed_tools": [], "model_override": null
     })
 }
@@ -235,11 +233,11 @@ async fn serve_scope(
         }
     )).with_state(sender);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    tool.provider = Arc::new(Provider::Ollama(CompletionsProvider::new(
+    tool.provider = Arc::new(Provider::OpenRouter(CompletionsProvider::new(
         format!("http://{}", listener.local_addr().unwrap()),
         "noop-model".into(),
-        None,
-        Some("ollama".into()),
+        Some("fixture-key".into()),
+        Some("openrouter".into()),
     )));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let context = Arc::new(SessionToolContext::new(

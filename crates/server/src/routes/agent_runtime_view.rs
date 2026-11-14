@@ -35,10 +35,9 @@ pub struct AgentSkillRecord {
     pub enabled: bool,
 }
 
-/// The tools agent `id` runs with in its team role, grouped into sections.
+/// The tools the teammate runs with, grouped into sections.
 pub(super) async fn tool_sections(
     engine: &AgentEngine,
-    id: &str,
     agent: &AgentTemplate,
 ) -> Result<Vec<AgentToolSection>> {
     let allowed_tool_ids = parse_runtime_tool_ids(agent.tools.as_deref());
@@ -46,12 +45,7 @@ pub(super) async fn tool_sections(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let assignments = engine.project_team.owners_of(id).await?;
-    let teammate_context = if assignments.iter().any(|member| member.role == "pm") {
-        engine.session_ctx().for_project_pm(&allowed_tool_refs)
-    } else {
-        engine.session_ctx().for_teammate(&allowed_tool_refs)
-    };
+    let teammate_context = engine.session_ctx().for_teammate(&allowed_tool_refs);
     let teammate_tool_ids = teammate_context
         .pool_tools()
         .iter()

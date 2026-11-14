@@ -122,7 +122,6 @@ impl DreamEnv {
             profile_id: "recorded".to_owned(),
             model: "recorded".to_owned(),
         });
-        config.knowledge_graph.enabled = false;
         // Tests start every dream; a run inside the overnight window must not start its own.
         config.agent.jev = true;
         config.dreaming.scheduled = false;
@@ -184,7 +183,7 @@ impl DreamEnv {
         self.dream_of("global").await
     }
 
-    /// Triggers a dream of `scope` (`global` or a Project id) and returns the finished run.
+    /// Triggers a dream and returns the finished run.
     pub async fn dream_of(&self, scope: &str) -> Value {
         let started = self
             .api()
@@ -195,75 +194,6 @@ impl DreamEnv {
             .unwrap_or_else(|| panic!("dream of {scope}: {started}"))
             .to_owned();
         finished(self.api(), &id).await
-    }
-
-    /// Creates a Project named `name`; returns its id.
-    pub async fn create_project(&self, name: &str) -> String {
-        let project = self
-            .api()
-            .post("/api/projects", json!({"name": name}))
-            .await;
-        project["id"].as_str().expect("project id").to_owned()
-    }
-
-    /// Sends `message` from Main to `project`, whose Main session replies `reply`, and waits
-    /// until Main has the Project's result.
-    pub async fn say_to(&self, project: &str, message: &str, reply: &str) {
-        self.llm
-            .final_replies
-            .lock()
-            .unwrap()
-            .insert(message.to_owned(), reply.to_owned());
-        let (status, run) = self
-            .api()
-            .call(
-                Method::POST,
-                "/api/runs",
-                Some(json!({"message": message, "conversationId": "desktop",
-                    "projectId": project})),
-            )
-            .await;
-        assert!(status.is_success(), "{run}");
-        let id = run["id"].as_str().expect("run id").to_owned();
-        wait_until("the Project run to end", || async {
-            let waited = self
-                .api()
-                .get(&format!(
-                    "/api/runs/{id}/wait?timeoutMs=200&requireTerminal=true"
-                ))
-                .await;
-            matches!(
-                waited["state"].as_str(),
-                Some("completed" | "failed" | "aborted")
-            )
-            .then_some(())
-        })
-        .await;
-        super::project_evidence::wait_for_project_results(self.api(), &[id]).await;
-    }
-
-    /// Main hands `task` to `project` with `rushdino run start --project` from its own shell, as
-    /// it does for work the user asked of Main, and waits for the Project's result.
-    pub async fn hand_off(&self, project: &str, task: &str) {
-        let run = super::shell_run::call_from_main_shell(
-            self.api(),
-            Method::POST,
-            "/api/runs",
-            json!({"message": task, "conversationId": "desktop", "projectId": project}),
-        )
-        .await;
-        let run = run["id"]
-            .as_str()
-            .unwrap_or_else(|| panic!("run id: {run}"))
-            .to_owned();
-        let waited = self
-            .api()
-            .get(&format!(
-                "/api/runs/{run}/wait?timeoutMs=10000&requireTerminal=true"
-            ))
-            .await;
-        assert_eq!(waited["state"], "completed", "{waited}");
-        super::project_evidence::wait_for_project_results(self.api(), &[run]).await;
     }
 
     /// A Main turn whose reply is `reply`; returns the saved reply.
@@ -384,12 +314,6 @@ impl DreamEnv {
             .then_some(())
         })
         .await;
-    }
-
-    pub async fn kill_switch(&self, engaged: bool) {
-        self.api()
-            .post("/api/system/kill-switch", json!({"engaged": engaged}))
-            .await;
     }
 }
 

@@ -8,20 +8,16 @@ enum SmokeTest {
     @MainActor
     static func runAndExit() -> Never {
         let environment = ProcessInfo.processInfo.environment
-        let openUISmoke = CommandLine.arguments.contains("--openui-smoke")
-        if !openUISmoke && environment["RUSHDINO_HERD_ARTIFACT_DIR"] == nil && environment["RUSHDINO_PAGES_ARTIFACT_DIR"] == nil
+        if environment["RUSHDINO_HERD_ARTIFACT_DIR"] == nil && environment["RUSHDINO_PAGES_ARTIFACT_DIR"] == nil
             && environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] == nil
             && environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] == nil
             && environment["RUSHDINO_RETENTION_ARTIFACT_DIR"] == nil
-            && environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] == nil
-            && environment["RUSHDINO_STUDIO_SMOKE_ARTIFACT"] == nil {
+            && environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] == nil {
             Task.detached { exit(await run()) }
             dispatchMain()
         }
         let app = NSApplication.shared
-        let interactive = openUISmoke || environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] != nil || environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil
-            || environment["RUSHDINO_STUDIO_SMOKE_ARTIFACT"] != nil
-        if openUISmoke { app.delegate = nil }
+        let interactive = environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] != nil || environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil
         app.setActivationPolicy(interactive ? .regular : .prohibited)
         if interactive { app.finishLaunching() }
         Task.detached { exit(await run()) }
@@ -38,18 +34,6 @@ enum SmokeTest {
                     throw APIError(message: "pages: RUSHDINO_PAGES_ARTIFACT_DIR is required")
                 }
                 try await renderPages()
-                return 0
-            }
-            if CommandLine.arguments.contains("--openui-smoke") {
-                try await openUIPanelRendererRoundTrip()
-                return 0
-            }
-            if let path = ProcessInfo.processInfo.environment["RUSHDINO_MODEL_CHOICE_ARTIFACT"] {
-                try await renderModelChoiceArtifact(path)
-                return 0
-            }
-            if ProcessInfo.processInfo.environment["RUSHDINO_STUDIO_SMOKE_ARTIFACT"] != nil {
-                try await studioRoundTrip()
                 return 0
             }
             if ProcessInfo.processInfo.environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil {
@@ -107,11 +91,8 @@ enum SmokeTest {
             try await herdRoundTrip(api)
             try await chatControlsRoundTrip(api)
             try await settingsRoundTrip(api)
-            try await telegramRoundTrip(api)
-            try await channelMetricsRoundTrip(api)
             try await autonomyRoundTrip(api)
             try await tokenAnalyticsRoundTrip(api)
-            try await experimentsRoundTrip(api)
             try await machineRoundTrip(api)
             try await launchRoundTrip()
             try await renderPages()
@@ -125,13 +106,14 @@ enum SmokeTest {
 }
 
 /// Drives the chat screen's Stop and New Chat calls against a real run: a
-/// keyless Ollama profile pointed at a closed port gets a run accepted, the
+/// profile pointed at a closed port gets a run accepted, the
 /// run is aborted (twice, a finished run must still accept it) and waited to
 /// a terminal state, then the desktop conversation resets to empty history.
 private func chatControlsRoundTrip(_ api: APIClient) async throws {
     let desktop = ConversationSelection.desktopDefaultID
     let profile = try await api.createProfile(ProfileDraft(
-        name: "Smoke chat", providerKind: .ollama, defaultModel: "smoke", baseURL: "http://127.0.0.1:9"
+        name: "Smoke chat", providerKind: .openai, defaultModel: "smoke", baseURL: "http://127.0.0.1:9/v1",
+        apiKey: "sk-smoke"
     ))
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "chat: profile has no id") }
 
@@ -182,96 +164,7 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
         }
     }
     print("smoke: metrics report ok")
-    try await projectCoordinationRoundTrip(api)
-    try await commandTaskRoundTrip(api)
     try await api.deleteProfile(id: profileID)
-}
-
-/// Command tasks: a task writes a file in its workspace without waiting, and the task's activity
-/// shows the command.
-private func commandTaskRoundTrip(_ api: APIClient) async throws {
-    let folder = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rushdino-smoke-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    let project = try await api.createProject(CreateProjectRequest(name: "Smoke Command Task", path: folder.path))
-    let conversationID = ConversationSelection.desktopDefaultID
-    guard let workspace = try await api.getProject(project.id).folders.first?.id else {
-        throw APIError(message: "command task: project has no folder")
-    }
-    let admitted = try await api.send("POST", "/api/commands/v1/tasks", body: .object([
-        "protocolVersion": .number(1), "commandId": .string("exec.task"), "contractVersion": .number(1),
-        "requestId": .string(UUID().uuidString),
-        "arguments": .object([
-            "projectId": .string(project.id), "conversationId": .string(conversationID),
-            "objective": .string("smoke command task"), "mode": .string("reasoning"),
-        ]),
-    ]))
-    guard let token = admitted["data"]?["credential"]?["token"]?.stringValue,
-          let taskID = admitted["data"]?["taskId"]?.stringValue,
-          let runID = admitted["data"]?["runId"]?.stringValue else {
-        throw APIError(message: "command task: admission returned no credential or run")
-    }
-    let socket = try ChatSocket(api: api, conversationID: conversationID)
-    try await socket.connect(conversationID: conversationID)
-    defer { socket.close() }
-    var request = URLRequest(url: URL(string: api.baseURL + "/api/commands/v1/invoke")!)
-    request.httpMethod = "POST"
-    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.setValue(token, forHTTPHeaderField: "x-rushdino-task-token")
-    request.httpBody = try JSONEncoder().encode(JSONValue.object([
-        "protocolVersion": .number(1), "commandId": .string("files.write"), "contractVersion": .number(1),
-        "requestId": .string(UUID().uuidString),
-        "arguments": .object([
-            "workspaceId": .string(workspace), "path": .string("smoke.txt"),
-            "content": .string("written"), "createOnly": .bool(true),
-        ]),
-    ]))
-    let written = JSONValue.parse(try await URLSession.shared.data(for: request).0)
-    let contents = try? String(contentsOf: folder.appendingPathComponent("smoke.txt"), encoding: .utf8)
-    guard written["status"]?.stringValue == "succeeded", contents == "written" else {
-        throw APIError(message: "command task: the write did not run at once: \(written)")
-    }
-    try await taskActivityRoundTrip(api, socket: socket, taskID: taskID, projectID: project.id)
-    let runPath = "/api/runs/\(APIClient.pathSegment(runID))"
-    _ = try await api.send("POST", "\(runPath)/abort")
-    let finished = try await api.getJSON("\(runPath)/wait?timeoutMs=10000&requireTerminal=true")
-    guard ["aborted", "failed", "completed"].contains(finished["state"]?.stringValue ?? "") else {
-        throw APIError(message: "command task: cleanup left the run active")
-    }
-    try await api.deleteProject(project.id)
-    print("smoke: command task ran its write without waiting")
-}
-
-/// Activity: the task's persisted events load into the inspector from
-/// cursor 0, a socket notice names the task, a second read after the
-/// cursor adds nothing, and the project's Activity row links the task.
-@MainActor
-private func taskActivityRoundTrip(_ api: APIClient, socket: ChatSocket, taskID: String, projectID: String) async throws {
-    let notice = try await firstEvent(socket.events, timeout: .seconds(10)) {
-        if case .commandEvent(let task, _) = $0 { return task == taskID }
-        return false
-    }
-    guard case .commandEvent(_, let cursor) = notice else {
-        throw APIError(message: "activity: no command_event notice for \(taskID)")
-    }
-    let inspector = TaskActivityInspector(api: api, target: TaskActivityTarget(taskID: taskID))
-    await inspector.refresh()
-    let timeline = inspector.timeline
-    let kinds = Set(timeline.events.map(\.kind))
-    guard inspector.error == nil, timeline.cursor >= cursor,
-          kinds.isSuperset(of: [.commandStarted, .commandResult]) else {
-        throw APIError(message: "activity: timeline \(timeline.events.map(\.kind)) error \(inspector.error ?? "-")")
-    }
-    let again = try await api.getTaskEvents(taskID: taskID, after: timeline.cursor)
-    guard again.events.isEmpty, again.nextCursor == timeline.cursor else {
-        throw APIError(message: "activity: a read after cursor \(timeline.cursor) returned \(again.events.count) events")
-    }
-    let row = try await api.getProject(projectID).activity.first { $0.taskId == taskID }
-    guard row?.executions != nil else {
-        throw APIError(message: "activity: the project's Activity does not link \(taskID)")
-    }
-    print("smoke: task activity ok (\(timeline.events.count) events to cursor \(timeline.cursor))")
 }
 
 /// Drives the Settings screen's mutations against the live server and checks

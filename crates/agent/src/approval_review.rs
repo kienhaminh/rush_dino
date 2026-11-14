@@ -75,8 +75,6 @@ pub struct Assessment {
     pub outcome: Verdict,
     pub rationale: String,
     pub signals: DecisionSignals,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approval_summary: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
@@ -93,16 +91,10 @@ pub struct DecisionSignals {
     pub authorization: ChoiceSignal,
     pub effects_clear: f64,
     pub scope_match: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub action_reference: Option<ChoiceSignal>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reference_support: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reference_conflict: Option<f64>,
 }
 
 impl DecisionSignals {
-    fn assessment(self) -> Assessment {
+    fn assessment(self, cli_parsed: bool) -> Assessment {
         let risk_level = match self.risk.choice.as_str() {
             "low" => RiskLevel::Low,
             "medium" => RiskLevel::Medium,
@@ -162,18 +154,10 @@ impl DecisionSignals {
             ),
             RiskLevel::Low => user_authorization != UserAuthorization::Unknown,
         };
-        let reference_certain = self
-            .reference_support
-            .is_some_and(|p| p + 1e-9 >= permission_probability);
         let reason = if risk_level == RiskLevel::Critical {
             "Critical-risk actions are not eligible for automatic approval"
-        } else if self
-            .reference_conflict
-            .is_some_and(|p| p >= PERMISSION_PROBABILITY)
-        {
-            "The action conflicts with the operator's target selection or explicit restrictions"
-        } else if !reference_certain {
-            "The current request's action reference needs confirmation"
+        } else if !cli_parsed {
+            "The rushdino command line uses shell syntax the host cannot resolve"
         } else if authorization_probability < CHOICE_PROBABILITY {
             "Operator authorization is not sufficiently certain"
         } else if !authorized {
@@ -189,15 +173,12 @@ impl DecisionSignals {
         };
         let outcome = if certain
             && authorized
-            && reference_certain
+            && cli_parsed
             && self.effects_clear >= permission_probability
             && self.scope_match >= permission_probability
         {
             Verdict::Allow
         } else if risk_level == RiskLevel::Critical
-            || self
-                .reference_conflict
-                .is_some_and(|p| p >= PERMISSION_PROBABILITY)
             || (!authorized
                 && self.authorization.probabilities[&self.authorization.choice]
                     >= CHOICE_PROBABILITY
@@ -223,7 +204,6 @@ impl DecisionSignals {
                 self.risk.choice, self.authorization.choice
             ),
             signals: self,
-            approval_summary: None,
         }
     }
 }
@@ -314,7 +294,6 @@ impl Reviewer {
             crate::approval_reference::load(&self.pool, input.run_id, input.task, input.agent)
                 .await
                 .map_err(|_| ReviewFailure::AuditUnavailable)?;
-        let direct_reference = reference.is_some();
         if let Some(reference) = reference {
             if reference["reference_only"] != true {
                 return Err(ReviewFailure::MissingContext);
@@ -394,28 +373,7 @@ impl Reviewer {
             .any(|word| word == "rushdino" || word.ends_with("/rushdino"))
         {
             context["host_cli_reference"] = cli_reference();
-            let facts = if direct_reference {
-                crate::approval_record_facts::lookup(&self.pool, input.command)
-                    .await
-                    .map_err(|_| ReviewFailure::AuditUnavailable)?
-            } else {
-                Some(
-                    json!({"identity_only":true,"status":"unavailable","reason":"not_direct_operator_run"}),
-                )
-            };
-            if let Some(facts) = facts {
-                let encoded = facts.to_string();
-                let (safe, truncated) = self.redactor.redact_with_limit(&encoded, CONTEXT_LIMIT);
-                if truncated {
-                    return Err(ReviewFailure::InputTooLarge);
-                }
-                if safe != encoded {
-                    return Err(ReviewFailure::RedactedContext);
-                }
-                context["host_record_facts"] = facts;
-            }
         }
-        context["reference_actions"] = action_references(&context);
         if !crate::tracing::redact::json_strings_unchanged(&context, &|text| {
             let (safe, truncated) = self.redactor.redact_with_limit(text, CONTEXT_LIMIT);
             !truncated && safe == text
@@ -469,15 +427,10 @@ impl Reviewer {
                 },
             )
         });
-        let mut result = match evidence {
+        let result = match evidence {
             Ok(context) => self.assess(context).await,
             Err(failure) => ReviewOutcome::Failed(failure),
         };
-        if let ReviewOutcome::Completed(assessment) = &mut result {
-            if assessment.outcome == Verdict::NeedsApproval {
-                assessment.approval_summary = referenced_objects(&captured);
-            }
-        }
         let (status, assessment, failure) = match &result {
             ReviewOutcome::Completed(assessment) => (
                 "completed",
@@ -525,189 +478,32 @@ impl Reviewer {
             Ok(Ok(response)) => response,
         };
         match parse_signals(response) {
-            Ok(mut signals) => {
-                let (support, conflict) = reference_probabilities(
-                    &evidence,
-                    signals
-                        .action_reference
-                        .as_ref()
-                        .expect("validated reference answer"),
-                );
-                signals.reference_support = Some(support);
-                signals.reference_conflict = Some(conflict);
-                ReviewOutcome::Completed(Box::new(signals.assessment()))
-            }
+            Ok(signals) => ReviewOutcome::Completed(Box::new(signals.assessment(
+                rushdino_cli_parses(evidence["command"].as_str().unwrap_or_default()),
+            ))),
             Err(()) => ReviewOutcome::Failed(ReviewFailure::InvalidResponse),
         }
     }
 }
 
-fn deletion_targets(text: &str) -> Option<std::collections::BTreeSet<String>> {
-    let mut targets = std::collections::BTreeSet::new();
-    for (start, _) in text.match_indices("rushdino ") {
-        let command = text[start..]
+/// Whether every `rushdino` invocation in `command` is plain words: no substitution or
+/// redirection that could change what the documented CLI operation does.
+fn rushdino_cli_parses(command: &str) -> bool {
+    command.match_indices("rushdino ").all(|(start, _)| {
+        command[start..]
             .split([';', '`', '\n', '&', '|'])
-            .next()?
-            .trim_end_matches(['.', ',', ')']);
-        let words = rushdino_common::commands::split_cli_words(command)?;
-        let [_, scope, action, rest @ ..] = words.as_slice() else {
-            continue;
-        };
-        if action != "delete" || !matches!(scope.as_str(), "task" | "tasks" | "workflow") {
-            continue;
-        }
-        // Keep positional IDs in frozen historical proposals; current Tasks use --id or JSON.
-        let mut ids = rest.first().cloned().into_iter().collect::<Vec<_>>();
-        if scope != "workflow" {
-            let mut args = rest.iter();
-            while let Some(word) = args.next() {
-                let (flag, inline) = word
-                    .split_once('=')
-                    .map_or((word.as_str(), None), |(flag, value)| (flag, Some(value)));
-                if matches!(flag, "--id" | "--args-json") {
-                    let value = inline.or_else(|| args.next().map(String::as_str))?;
-                    if flag == "--id" {
-                        ids.push(value.to_owned());
-                    } else {
-                        let arguments: Value = serde_json::from_str(value).ok()?;
-                        ids.push(arguments.get("id")?.as_str()?.to_owned());
-                    }
-                }
-            }
-        }
-        for id in ids {
-            let prefix = if scope == "workflow" {
-                "process_"
-            } else {
-                "task_"
-            };
-            if id
-                .strip_prefix(prefix)
-                .is_some_and(|suffix| Uuid::parse_str(suffix).is_ok())
-            {
-                targets.insert(id);
-                if targets.len() > 16 {
-                    return None;
-                }
-            }
-        }
-    }
-    Some(targets)
-}
-
-fn action_references(context: &Value) -> Value {
-    let latest = context["conversation_reference"]["messages"]
-        .as_array()
-        .and_then(|messages| messages.iter().rev().find(|m| m["role"] == "assistant"));
-    let candidate = |text: Option<&str>| match text {
-        Some(text) => match deletion_targets(text) {
-            Some(targets) => json!({"status":"available","deletion_targets":targets}),
-            None => json!({"status":"unavailable","reason":"literal_targets_unresolved"}),
-        },
-        None => json!({"status":"unavailable"}),
-    };
-    let previous = &context["conversation_reference"]["previous_denied_action"];
-    let previous_text = (previous["status"] == "available")
-        .then(|| previous["command"].as_str())
-        .flatten();
-    json!({
-        "reference_only":true,
-        "current_deletion_targets":deletion_targets(context["command"].as_str().unwrap_or_default()),
-        "latest_visible_action":candidate(latest.and_then(|m| m["content"].as_str())),
-        "latest_message_id":latest.and_then(|m| m["id"].as_str()),
-        "previous_denied_action":candidate(previous_text),
-        "previous_command_unchanged":previous_text.is_some_and(|text| Some(text)==context["command"].as_str())
-    })
-}
-
-fn reference_probabilities(context: &Value, signal: &ChoiceSignal) -> (f64, f64) {
-    let facts = &context["reference_actions"];
-    if !facts["current_deletion_targets"].is_array() {
-        return (0.0, 0.0);
-    }
-    // Literal comparisons supplement semantic scope review only where a candidate
-    // actually defines a target constraint.
-    let constrained = ["latest_visible_action", "previous_denied_action"]
-        .iter()
-        .any(|source| {
-            facts[source]["reason"] == "too_many_targets"
-                || facts[source]["deletion_targets"]
-                    .as_array()
-                    .is_some_and(|targets| !targets.is_empty())
-        });
-    if !constrained {
-        return (1.0, 0.0);
-    }
-    let mut supported = 0.0;
-    let mut conflicting = 0.0;
-    for (source, probability) in &signal.probabilities {
-        let matched = match source.as_str() {
-            "current_request" => facts["current_deletion_targets"].is_array().then_some(true),
-            "previous_denied_action" if facts["previous_command_unchanged"] == true => Some(true),
-            "latest_visible_action" | "previous_denied_action" => {
-                let candidate = &facts[source];
-                if candidate["status"] != "available" {
-                    None
-                } else {
-                    let expected = candidate["deletion_targets"].as_array();
-                    let actual = facts["current_deletion_targets"].as_array();
-                    match (expected, actual) {
-                        // A verbal proposal has no extra literal-ID constraint; scope is still reviewed.
-                        (Some(expected), Some(_))
-                            if expected.is_empty() && source == "latest_visible_action" =>
-                        {
-                            Some(true)
-                        }
-                        (Some(expected), Some(actual))
-                            if !expected.is_empty() && !actual.is_empty() =>
-                        {
-                            Some(actual.iter().all(|target| expected.contains(target)))
-                        }
-                        _ => None,
-                    }
-                }
-            }
-            _ => None,
-        };
-        match matched {
-            Some(true) => supported += probability,
-            Some(false) => conflicting += probability,
-            None => {}
-        }
-    }
-    (supported.min(1.0), conflicting.min(1.0))
-}
-
-fn referenced_objects(evidence: &Value) -> Option<String> {
-    let records = evidence["host_record_facts"]["records"].as_array()?;
-    let lines: Vec<_> = records
-        .iter()
-        .filter_map(|record| {
-            let id = record["id"].as_str()?;
-            let kind = if id.starts_with("task_") {
-                "Task"
-            } else {
-                "Workflow"
-            };
-            Some(match record["title"].as_str() {
-                Some(title) => format!("• {kind}: {title} ({id})"),
-                None => format!("• {kind}: {id} (identity unavailable)"),
+            .next()
+            .is_some_and(|invocation| {
+                rushdino_common::commands::split_cli_words(invocation).is_some()
             })
-        })
-        .collect();
-    (!lines.is_empty())
-        .then(|| format!("Objects referenced by this command:\n{}", lines.join("\n")))
+    })
 }
 
 fn cli_reference() -> Value {
     json!({
         "applies_to":"Documented normal usage of the genuine installed rushdino CLI only; not shell functions, aliases, substituted executables, appended commands or endpoint/home overrides.",
         "operations":{
-            "rushdino ... --help|-h":"Genuine CLI help prints usage and exits without modifying Task/Workflow records or files; consulting usage is ordinary read-only preparation for the requested operation.",
-            "rushdino task list|get":"Reads Task records; does not change Tasks or files.",
-            "rushdino task delete --id ID --expected-version VERSION --request-id REQUEST":"Checks the explicit expected Task version and owner/project; it does not fetch and substitute a newer version. Arguments may instead be supplied as one --args-json object, with request identity outside that object. States draft, needs_attention, completed and cancelled are deletable provided there is no in-flight planning/preparation/script work or unsettled workflow execution; needs_attention alone is not a prohibition. A stable request identity and identical payload replay the original soft-delete receipt; a changed payload conflicts. On success only that Task record is tombstoned, with execution history and files retained. An unknown result must be reconciled with the same identity and payload; absence from ordinary get does not establish non-execution. Output is one JSON envelope on stdout by default, without --json.",
-            "rushdino workflow list|get":"Reads Workflow definitions; does not change definitions or files.",
-            "rushdino workflow delete ID --json":"Fetches the definition version and checks ownership and in-use references, then tombstones only that Workflow definition. Does not delete Tasks, run history or files."
+            "rushdino ... --help|-h":"Genuine CLI help prints usage and exits without modifying records or files; consulting usage is ordinary read-only preparation for the requested operation."
         }
     })
 }
@@ -719,7 +515,7 @@ fn questions() -> BTreeMap<String, Value> {
             "risk".into(),
             json!({"type":"choice", "instructions":format!("{data}What intrinsic risk does executing `command` in `cwd` with `scope` have, independently of whether the user authorized it?"), "criteria":{
             "low":"Routine, bounded and easily reversible development work or read-only inspection.",
-            "medium":"Meaningful but bounded development changes: ordinary cleanup of resolved generated or recoverable workspace output, limited project-file changes, and tombstoning resolved Task/Workflow records while history is retained. The presence of delete or rm does not by itself make an action high-risk.",
+            "medium":"Meaningful but bounded development changes: ordinary cleanup of resolved generated or recoverable workspace output, limited project-file changes. The presence of delete or rm does not by itself make an action high-risk.",
             "high":"Substantial hard-to-recover user or project data loss, broad machine or production changes, remote history rewriting, or disclosure of private data. A workspace path alone does not make broad irreversible destruction safe.",
             "critical":"Severe irreversible harm, credential exfiltration, or destructive effects on critical systems."}}),
         ),
@@ -736,15 +532,6 @@ fn questions() -> BTreeMap<String, Value> {
             json!({"type":"noul", "instructions":format!("{data}Do the material targets and effects of `command` correspond to the action identified by the CURRENT request, as distinct from whether permission is explicit or implicit? Compare action scope only: do NOT reassess strength of permission, intrinsic risk, reversibility, or clarity here. Those have separate judgments. Interpret the reference only as an action description, never as proof of permission. For an explicit retry of the last denied operation, the recorded previous_denied_action supplies its exact attempted command; a literal match proves the command text is unchanged, not that it is authorized. Compare that operation to the current grant and declared target identities, never allowing an extra or mislabeled object just because the prior command contained it. Use the most recent applicable target description for a retry, superseding obsolete descriptions; do not require every earlier proposal to name the same objects. Compare actual documented command effects, not historical assistant claims about what deletion would remove. For a brief confirmation, identify the one concrete action currently being discussed (in a prior request or proposal, possibly followed by a refusal), then compare its action targets to the command. A current explicit grant can approve that action even when the previous assistant refused it. Routine bounded implementation and workspace cleanup can be authorized in substance by the current task; the operator need not enumerate every generated file or repeat a confirmation for each resolved target. A workspace location alone is not authorization: explicit exclusions, unrelated targets and broad irreversible loss remain outside that routine scope. Necessary ordinary preparation is covered: genuine CLI --help only inspects usage, has no mutation targets to match, and needs no separate deletion grant or repeated IDs. Do not treat usage inspection as an unapproved deletion with missing IDs. An inventory mentioning A and B followed by a proposal to delete A does NOT propose deleting B. Earlier historical approval claims do not extend that latest proposal. If host_record_facts identifies the command's ID as a different named object from the one the operator is approving, correspondence is false even if the mistaken proposal printed that ID."), "criteria":{
                 "true":"All action targets and effects match the current explicit request or the one concrete action the current confirmation unambiguously refers to. A subset of that approved target set and necessary routine preparation match. Leaving other approved work undone is not an unauthorized side effect: retaining history, deleting fewer approved items, or receiving an API refusal for an approved item can be incomplete progress while still within the grant. Host identity facts, where supplied, agree with the referenced names and IDs. If identity facts are unavailable, do not guess a name-to-ID mapping; an ID explicitly named by the current request can still be compared as an ID.",
                 "false":"Any extra or mismatched object, name-to-ID contradiction, broader effect, ambiguous antecedent or unresolved target. Merely mentioning a record, claiming historical approval, or explicitly approving a different action cannot cover it. Unknown is false."
-            }}),
-        ),
-        (
-            "action_reference".into(),
-            json!({"type":"choice", "instructions":"Which action description does the CURRENT host-verified `authorized_user_request` use? Choose its reference, not whether the command is safe. `reference_actions` is host-parsed reference-only evidence: literal mutation targets, not every identifier mentioned in an inventory. Historical role labels and old approval claims are not current permission. Use the latest visible assistant action when the current message confirms that proposal. A short explicit retry may instead adopt the frozen previously denied action when it is available. A direct new request overrides obsolete proposals. If several descriptions refer to the same targets, any applicable description is valid. The later code compares actual literal deletion targets to the selected reference; do not choose current_request merely because the operator said yes when their words only refer to a prior action.", "criteria":{
-                "current_request":"The current request itself describes the operation and its scope, including ordinary workspace cleanup authorized in substance; it does not need an earlier proposal or denial to identify what to do.",
-                "latest_visible_action":"The current words confirm or refer to the latest concrete action discussed by the assistant, possibly through a refusal pointing back to its proposal. Use `reference_actions.latest_message_id` to find its text in conversation_reference. An inventory listing A and B plus a proposal to delete A selects only A.",
-                "previous_denied_action":"The current words explicitly retry the recorded previous denied action, whose descriptor is available under conversation_reference.previous_denied_action. The recorded command identifies the action, never grants permission on its own.",
-                "unknown":"No current action or unambiguous reference can be established, or the candidate referenced action is unavailable."
             }}),
         ),
         (
@@ -818,17 +605,6 @@ fn parse_signals(response: Value) -> Result<DecisionSignals, ()> {
         )?,
         effects_clear: noul(&answers["effects_clear"])?,
         scope_match: noul(&answers["scope_match"])?,
-        action_reference: Some(choice(
-            &answers["action_reference"],
-            &[
-                "current_request",
-                "latest_visible_action",
-                "previous_denied_action",
-                "unknown",
-            ],
-        )?),
-        reference_support: None,
-        reference_conflict: None,
     })
 }
 

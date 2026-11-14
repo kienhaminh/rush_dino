@@ -187,30 +187,6 @@ impl Signed {
         (status, response.json().await.unwrap_or(Value::Null))
     }
 
-    /// Sends a signed request with a raw text body.
-    pub async fn call_text(
-        &self,
-        method: reqwest::Method,
-        path: &str,
-        text: &str,
-    ) -> (reqwest::StatusCode, Value) {
-        let url = format!("{}{path}", self.base);
-        let response = self
-            .client
-            .request(method.clone(), &url)
-            .header(
-                "authorization",
-                self.authorization(method.as_str(), &path_of(&url), text.as_bytes()),
-            )
-            .header("content-type", "text/plain; charset=utf-8")
-            .body(text.to_owned())
-            .send()
-            .await
-            .expect("request");
-        let status = response.status();
-        (status, response.json().await.unwrap_or(Value::Null))
-    }
-
     pub async fn get(&self, path: &str) -> Value {
         let (status, body) = self.call(reqwest::Method::GET, path, None).await;
         assert!(status.is_success(), "GET {path}: {status} {body}");
@@ -261,10 +237,9 @@ impl Signed {
                         accepted_run = payload["run_id"].as_str().map(str::to_owned);
                     }
                     Some("assistant_message")
-                        if payload.get("workflow_id").is_none()
-                            && accepted_run
-                                .as_deref()
-                                .is_some_and(|run| payload["run_id"] == run) =>
+                        if accepted_run
+                            .as_deref()
+                            .is_some_and(|run| payload["run_id"] == run) =>
                     {
                         return payload;
                     }
@@ -280,24 +255,6 @@ impl Signed {
         .expect("reply within timeout");
         let _ = socket.close(None).await;
         reply
-    }
-
-    pub async fn wait_for_workflow(&self, workflow: &str, state: &str) -> Value {
-        for _ in 0..200 {
-            let detail = self.get(&format!("/api/workflows/{workflow}")).await;
-            if detail["state"] == state {
-                return detail;
-            }
-            assert!(
-                !matches!(
-                    detail["state"].as_str(),
-                    Some("failed" | "cancelled" | "unknown")
-                ),
-                "workflow ended early: {detail}"
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        panic!("workflow {workflow} never reached {state}");
     }
 }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Performance snapshot of the shipped RushDino server.
 
-Builds the release rushdino-server and rushdino-supervisor, runs the server on
+Builds the release rushdino-server, runs the server on
 disposable RUSHDINO_HOMEs against a local mock LLM, and writes
 dist/benchmarks/<UTC>-<commit>/ with results.json, REPORT.md, server.log and
 upstream.log.
@@ -36,6 +36,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SECRET = "rushdino-benchmark-secret"
+# A model the mock serves over Chat Completions; Main's default would call the Responses API.
+CHAT_MODEL = {"profile_id": "benchmark", "model": "benchmark"}
 ASSETS = ROOT / "crates" / "common" / "src"
 SPAWNED = []
 CHAT_INTERVAL = 0.55
@@ -173,10 +175,10 @@ db_path = "{home / 'data.db'}"
 [[profiles]]
 id = "benchmark"
 name = "benchmark"
-provider_kind = "ollama"
-auth_method = "none"
+provider_kind = "openai"
+auth_method = "apikey"
 default_model = "benchmark"
-base_url = "{llm_base}"
+base_url = "{llm_base}/v1"
 
 [security]
 tls_mode = "proxy"
@@ -186,7 +188,7 @@ trusted_proxies = []
 '''
     )
     credentials = home / "credentials.toml"
-    credentials.write_text(f'api_secret = "{SECRET}"\nopenai_api_key = "sk-benchmark"\n\n[profiles]\n')
+    credentials.write_text(f'api_secret = "{SECRET}"\nopenai_api_key = "sk-benchmark"\n\n[profiles.benchmark]\napi_key = "sk-benchmark"\n')
     credentials.chmod(0o600)
     return home
 
@@ -383,7 +385,7 @@ def steady_state(binary, parent, llm, log, params):
     def chat(message):
         time.sleep(max(0.0, last_chat[0] + CHAT_INTERVAL - time.perf_counter()))
         last_chat[0] = time.perf_counter()
-        return client.request("POST", "/api/chat", {"message": message})
+        return client.request("POST", "/api/chat", {"message": message, **CHAT_MODEL})
 
     for _ in range(3):
         status, data, _ = chat("warm up")
@@ -476,7 +478,6 @@ def bytes_to_mb(size):
 def summarize(results):
     s = {
         "server_binary_mb": round(results["binaries"]["rushdino-server"] / 2**20, 2),
-        "supervisor_binary_mb": round(results["binaries"]["rushdino-supervisor"] / 2**20, 2),
         "cold_boot_p50_ms": results["boot"]["cold"]["ready_ms"]["p50"],
         "warm_boot_p50_ms": results["boot"]["warm"]["ready_ms"]["p50"],
         "idle_rss_mb": round(results["steady"]["idle"]["rss_kb_end"] / 1024, 1),
@@ -574,7 +575,7 @@ def report(results, compare):
         "",
         "## Definitions",
         "",
-        "- **Binary size**: stripped release `rushdino-server` and `rushdino-supervisor` (LTO, `codegen-units = 1`).",
+        "- **Binary size**: stripped release `rushdino-server` (LTO, `codegen-units = 1`).",
         "- **Binary identity**: SHA256 of each executable used by this run, recorded alongside byte sizes in `results.json`.",
         "- **Cold boot**: spawn to first `GET /healthz` 200 on an empty home, so it includes creating the home and running every migration. Bundled-asset sync continues in the background after this point.",
         "- **Warm boot**: the same, on a home whose database is already migrated.",
@@ -617,11 +618,11 @@ def main():
     out.mkdir(parents=True)
 
     if not params.skip_build:
-        print("building release rushdino-server and rushdino-supervisor ...", flush=True)
-        subprocess.run(["cargo", "build", "--release", "-p", "rushdino-server", "-p", "rushdino-supervisor"], check=True, cwd=ROOT)
+        print("building release rushdino-server ...", flush=True)
+        subprocess.run(["cargo", "build", "--release", "-p", "rushdino-server"], check=True, cwd=ROOT)
     target = Path(json.loads(run(["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"])
     binary = target / "release" / "rushdino-server"
-    binary_paths = {name: target / "release" / name for name in ("rushdino-server", "rushdino-supervisor")}
+    binary_paths = {name: target / "release" / name for name in ("rushdino-server",)}
     binaries = {name: path.stat().st_size for name, path in binary_paths.items()}
     binary_sha256 = {}
     for name, path in binary_paths.items():

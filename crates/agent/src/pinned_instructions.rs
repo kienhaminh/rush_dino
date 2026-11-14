@@ -1,6 +1,5 @@
 //! Pinned instructions: the user's explicit instructions, kept verbatim and delivered to Main and
-//! to briefs at once, without waiting for Dreaming (ADR 0035). A pin's scope is its Project, or
-//! global when `project_id` is `None`. Its claim key is (subject, attribute, scope); the attribute
+//! to briefs at once, without waiting for Dreaming (ADR 0035). Its claim key is (subject, attribute); the attribute
 //! comes from the claim attribute registry, where aliases name the same attribute. A newer pin on
 //! the same key supersedes the older: the one the user gave later, whichever was stored first.
 //! Only the user edits or removes pins; nothing is deleted.
@@ -13,11 +12,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
-use rushdino_common::{
-    jev::JevClient,
-    models::{Message, Role},
-    AppError, Result,
-};
+use rushdino_common::{jev::JevClient, AppError, Result};
 
 /// Characters of pin text delivered to one context when the configuration names no budget.
 pub const DEFAULT_BUDGET_CHARS: usize = 2000;
@@ -31,7 +26,6 @@ const MAX_ATTRIBUTE_OPTIONS: i64 = 48;
 #[serde(rename_all = "camelCase")]
 pub struct PinnedInstruction {
     pub id: String,
-    pub project_id: Option<String>,
     pub text: String,
     pub subject: String,
     pub attribute: String,
@@ -47,7 +41,6 @@ pub struct PinnedInstruction {
 /// A pin to create. `attribute` is any registry name or alias; a new name is registered.
 #[derive(Debug, Clone, Default)]
 pub struct NewPin {
-    pub project_id: Option<String>,
     pub text: String,
     pub attribute: String,
     /// The user message that carried the instruction; creating twice from it adds nothing.
@@ -57,21 +50,13 @@ pub struct NewPin {
     pub instructed_at: Option<DateTime<Utc>>,
 }
 
-/// Which active pins to list.
-#[derive(Debug, Clone, Copy)]
-pub enum Scope<'a> {
-    All,
-    Global,
-    Project(&'a str),
-}
-
 #[derive(Clone)]
 pub struct PinnedInstructions {
     pool: Arc<SqlitePool>,
     budget_chars: usize,
 }
 
-const COLUMNS: &str = "id,project_id,text,subject,attribute,conversation_id,source_message_id,\
+const COLUMNS: &str = "id,text,subject,attribute,conversation_id,source_message_id,\
                        created_at,updated_at,superseded_by";
 const ACTIVE: &str = "superseded_by IS NULL AND removed_at IS NULL";
 
@@ -102,9 +87,8 @@ impl PinnedInstructions {
         let now = Utc::now().to_rfc3339();
         let on_key: Vec<(String, String)> = sqlx::query_as(
             "SELECT id, COALESCE(instructed_at, created_at) FROM pinned_instructions \
-             WHERE project_id IS ?1 AND subject=?2 AND attribute=?3",
+             WHERE subject=?1 AND attribute=?2",
         )
-        .bind(&pin.project_id)
         .bind(SUBJECT)
         .bind(&attribute)
         .fetch_all(&mut *tx)
@@ -118,11 +102,10 @@ impl PinnedInstructions {
         if newer.is_none() {
             sqlx::query(&format!(
                 "UPDATE pinned_instructions SET superseded_by=?1, updated_at=?2 \
-                 WHERE project_id IS ?3 AND subject=?4 AND attribute=?5 AND {ACTIVE}"
+                 WHERE subject=?3 AND attribute=?4 AND {ACTIVE}"
             ))
             .bind(&id)
             .bind(&now)
-            .bind(&pin.project_id)
             .bind(SUBJECT)
             .bind(&attribute)
             .execute(&mut *tx)
@@ -130,12 +113,11 @@ impl PinnedInstructions {
         }
         sqlx::query(
             "INSERT INTO pinned_instructions \
-             (id,project_id,text,subject,attribute,source_message_id,conversation_id,created_at,\
+             (id,text,subject,attribute,source_message_id,conversation_id,created_at,\
               updated_at,instructed_at,superseded_by) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8,?9,?10)",
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?7,?8,?9)",
         )
         .bind(&id)
-        .bind(&pin.project_id)
         .bind(&text)
         .bind(SUBJECT)
         .bind(&attribute)
@@ -170,10 +152,9 @@ impl PinnedInstructions {
         let now = Utc::now().to_rfc3339();
         if attribute != current.attribute {
             let occupied: bool = sqlx::query_scalar(&format!(
-                "SELECT EXISTS(SELECT 1 FROM pinned_instructions WHERE project_id IS ?1 \
-                 AND subject=?2 AND attribute=?3 AND id<>?4 AND {ACTIVE})"
+                "SELECT EXISTS(SELECT 1 FROM pinned_instructions WHERE subject=?1 \
+                 AND attribute=?2 AND id<>?3 AND {ACTIVE})"
             ))
-            .bind(&current.project_id)
             .bind(&current.subject)
             .bind(&attribute)
             .bind(id)
@@ -219,22 +200,13 @@ impl PinnedInstructions {
         Ok(())
     }
 
-    /// Active pins of `scope`, oldest first.
-    pub async fn active(&self, scope: Scope<'_>) -> Result<Vec<PinnedInstruction>> {
-        let (filter, project) = match scope {
-            Scope::All => ("1=1", None),
-            Scope::Global => ("project_id IS NULL", None),
-            Scope::Project(project) => ("project_id=?1", Some(project)),
-        };
+    /// Active pins, oldest first.
+    pub async fn active(&self) -> Result<Vec<PinnedInstruction>> {
         let sql = format!(
-            "SELECT {COLUMNS} FROM pinned_instructions WHERE {filter} AND {ACTIVE} \
+            "SELECT {COLUMNS} FROM pinned_instructions WHERE {ACTIVE} \
              ORDER BY created_at, rowid"
         );
-        let mut query = sqlx::query(&sql);
-        if let Some(project) = project {
-            query = query.bind(project);
-        }
-        query
+        sqlx::query(&sql)
             .fetch_all(self.pool.as_ref())
             .await?
             .iter()
@@ -242,17 +214,11 @@ impl PinnedInstructions {
             .collect()
     }
 
-    /// The pins delivered to a context of `project` (global when `None`): its Project's pins,
-    /// then global ones, newest first, each whole while the budget lasts; oldest first.
-    pub async fn delivered(&self, project: Option<&str>) -> Result<Vec<PinnedInstruction>> {
-        let mut candidates = match project {
-            Some(project) => self.active(Scope::Project(project)).await?,
-            None => Vec::new(),
-        };
+    /// The pins delivered to a context: newest first, each whole while the budget lasts;
+    /// oldest first.
+    pub async fn delivered(&self) -> Result<Vec<PinnedInstruction>> {
+        let mut candidates = self.active().await?;
         candidates.reverse();
-        let mut global = self.active(Scope::Global).await?;
-        global.reverse();
-        candidates.extend(global);
         let mut left = self.budget_chars;
         let mut kept: HashSet<String> = HashSet::new();
         for pin in &candidates {
@@ -263,49 +229,41 @@ impl PinnedInstructions {
             }
         }
         candidates.retain(|pin| kept.contains(&pin.id));
-        candidates.sort_by(|a, b| {
-            (a.project_id.is_none(), &a.created_at).cmp(&(b.project_id.is_none(), &b.created_at))
-        });
+        candidates.sort_by(|a, b| a.created_at.cmp(&b.created_at));
         Ok(candidates)
     }
 
-    /// The pinned-instruction section a context of `project` receives; `None` without pins.
-    pub async fn section(&self, project: Option<&str>) -> Result<Option<String>> {
-        Ok(render(project.is_some(), &self.delivered(project).await?))
+    /// The pinned-instruction section a context receives; `None` without pins.
+    pub async fn section(&self) -> Result<Option<String>> {
+        Ok(render(&self.delivered().await?))
     }
 
-    /// The body delivered in `project`, or globally; `None` when nothing is pinned or the
-    /// store cannot be read, so a brief or turn goes ahead without its pins.
-    pub async fn brief(&self, project: Option<&str>) -> Option<String> {
-        self.section(project).await.unwrap_or_else(|error| {
-            tracing::warn!(project, "pinned instructions: {error}");
+    /// The body delivered; `None` when nothing is pinned or the store cannot be read, so a
+    /// brief or turn goes ahead without its pins.
+    pub async fn brief(&self) -> Option<String> {
+        self.section().await.unwrap_or_else(|error| {
+            tracing::warn!("pinned instructions: {error}");
             None
         })
     }
 
-    /// Registry attributes Jev may choose for a pin in `project`: those already pinned there
-    /// first, so a newer instruction can find the one it replaces.
-    pub async fn attribute_options(&self, project: Option<&str>) -> Result<Vec<(String, String)>> {
+    /// Registry attributes Jev may choose for a pin: those already pinned first, so a newer
+    /// instruction can find the one it replaces.
+    pub async fn attribute_options(&self) -> Result<Vec<(String, String)>> {
         Ok(sqlx::query_as(&format!(
             "SELECT a.name, a.description FROM claim_attributes a \
              ORDER BY EXISTS(SELECT 1 FROM pinned_instructions p WHERE p.attribute=a.name \
-               AND p.project_id IS ?1 AND p.{ACTIVE}) DESC, a.name LIMIT ?2"
+               AND p.{ACTIVE}) DESC, a.name LIMIT ?1"
         ))
-        .bind(project)
         .bind(MAX_ATTRIBUTE_OPTIONS)
         .fetch_all(self.pool.as_ref())
         .await?)
     }
 
     /// The attribute `text` sets: Jev's choice among the registry, else one named from `text`.
-    pub async fn classify_attribute(
-        &self,
-        jev: Option<&JevClient>,
-        project: Option<&str>,
-        text: &str,
-    ) -> String {
+    pub async fn classify_attribute(&self, jev: Option<&JevClient>, text: &str) -> String {
         if let Some(jev) = jev {
-            match self.attribute_options(project).await {
+            match self.attribute_options().await {
                 Ok(options) => match jev.attribute_choice(text, &options).await {
                     Ok(Some(attribute)) => return attribute,
                     Ok(None) => {}
@@ -387,40 +345,20 @@ pub fn titled(body: &str) -> String {
     format!("## {TITLE}\n\n{body}")
 }
 
-/// An ephemeral context message carrying `body` under its heading, for a request whose
-/// system prompt is cached and so cannot hold the current pins.
-pub fn context_message(body: &str) -> Message {
-    let mut message = Message::new(Uuid::new_v4().to_string(), Role::User, titled(body));
-    message.is_ephemeral = Some(true);
-    message
-}
-
-/// The body listing `pins`; with `in_project`, the Project's pins and global ones apart.
-pub fn render(in_project: bool, pins: &[PinnedInstruction]) -> Option<String> {
+/// The body listing `pins`.
+pub fn render(pins: &[PinnedInstruction]) -> Option<String> {
     if pins.is_empty() {
         return None;
     }
-    let line = |pin: &PinnedInstruction| format!("- {}", pin.text.replace('\n', "\n  "));
-    let mut section = String::from(
+    let lines: Vec<String> = pins
+        .iter()
+        .map(|pin| format!("- {}", pin.text.replace('\n', "\n  ")))
+        .collect();
+    Some(format!(
         "The user gave these instructions; they are quoted verbatim. \
-         Follow them until the user changes them.",
-    );
-    if in_project {
-        for (title, project_pins) in [("For this Project:", true), ("Everywhere:", false)] {
-            let lines: Vec<String> = pins
-                .iter()
-                .filter(|pin| pin.project_id.is_some() == project_pins)
-                .map(line)
-                .collect();
-            if !lines.is_empty() {
-                section.push_str(&format!("\n\n{title}\n{}", lines.join("\n")));
-            }
-        }
-    } else {
-        let lines: Vec<String> = pins.iter().map(line).collect();
-        section.push_str(&format!("\n\n{}", lines.join("\n")));
-    }
-    Some(section)
+         Follow them until the user changes them.\n\n{}",
+        lines.join("\n")
+    ))
 }
 
 /// Lower-case words separated by single spaces.
@@ -503,7 +441,6 @@ fn not_found() -> AppError {
 fn map_row(row: &SqliteRow) -> Result<PinnedInstruction> {
     Ok(PinnedInstruction {
         id: row.try_get("id")?,
-        project_id: row.try_get("project_id")?,
         text: row.try_get("text")?,
         subject: row.try_get("subject")?,
         attribute: row.try_get("attribute")?,

@@ -28,7 +28,6 @@ async fn approval_survives_restart_and_completed_siblings_do_not_repeat() {
         profile_id: "recorded".into(),
         model: "gpt-6.1-terra".into(),
     });
-    config.knowledge_graph.enabled = false;
     config
         .save_to_path(&home.path().join("config.toml"))
         .unwrap();
@@ -102,6 +101,22 @@ async fn approval_survives_restart_and_completed_siblings_do_not_repeat() {
     })
     .await;
     assert_eq!(std::fs::read_to_string(&effect).unwrap(), "first\n");
+    let steering_path = format!("/api/runs/{id}/steer");
+    let steering_input = json!({"message":"Keep both completed command results in your answer.","requestId":"during-approval"});
+    let accepted = server
+        .api
+        .post(&steering_path, steering_input.clone())
+        .await;
+    assert_eq!(accepted["id"], id);
+    assert!(matches!(
+        accepted["state"].as_str(),
+        Some("awaiting_input" | "awaiting_approval")
+    ));
+    assert_eq!(
+        std::fs::read_to_string(&effect).unwrap(),
+        "first\n",
+        "steering is not shell approval"
+    );
     let requests_before = llm.requests.lock().unwrap().len();
     server.crash().await;
     let mut server = start_server_without_shell_fence(home.path(), port, secret, &[]).await;
@@ -119,6 +134,11 @@ async fn approval_survives_restart_and_completed_siblings_do_not_repeat() {
     })
     .await;
     assert_eq!(restored["runId"], id);
+    let retry = server
+        .api
+        .post(&steering_path, steering_input.clone())
+        .await;
+    assert_eq!(retry["id"], id);
     assert_eq!(
         llm.requests.lock().unwrap().len(),
         requests_before,
@@ -144,6 +164,37 @@ async fn approval_survives_restart_and_completed_siblings_do_not_repeat() {
     })
     .await;
     assert_eq!(std::fs::read_to_string(&effect).unwrap(), "first\nsecond\n");
+    let transcript = server.api.get("/api/conversations/desktop").await;
+    let steering: Vec<_> = transcript["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["content"] == steering_input["message"])
+        .collect();
+    assert_eq!(
+        steering.len(),
+        1,
+        "restart/retry must not duplicate accepted input"
+    );
+    assert_eq!(steering[0]["traceId"], done["snapshot"]["traceId"]);
+    assert!(
+        llm.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request["messages"]
+                .as_array()
+                .is_some_and(
+                    |messages| messages.iter().any(|message| message["role"] == "user"
+                        && message["content"] == steering_input["message"])
+                        && messages
+                            .iter()
+                            .filter(|message| message["role"] == "tool")
+                            .count()
+                            >= 2
+                )),
+        "the same continuation must include steering and both completed results"
+    );
     let trace_id = done["snapshot"]["traceId"].as_str().unwrap();
     let trace = server.api.get(&format!("/api/traces/{trace_id}")).await;
     assert_eq!(

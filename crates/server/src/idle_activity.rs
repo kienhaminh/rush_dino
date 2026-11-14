@@ -3,16 +3,15 @@ use chrono::{DateTime, Duration, Utc};
 use rushdino_common::Result;
 use sqlx::SqlitePool;
 
-/// `None` while a run or receipt is unfinished; otherwise the latest operator-activity instant
-/// (messages, runs, Telegram receipts), floored at `booted`.
+/// `None` while a run is unfinished; otherwise the latest operator-activity instant
+/// (messages, runs), floored at `booted`.
 pub async fn operator_idle_since(
     pool: &SqlitePool,
     booted: DateTime<Utc>,
 ) -> Result<Option<DateTime<Utc>>> {
     let active: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE state NOT IN ('completed','failed','aborted')) \
-         OR EXISTS(SELECT 1 FROM agent_messages WHERE state IN ('pending','processing')) \
-         OR EXISTS(SELECT 1 FROM telegram_updates WHERE state IN ('received','observing','dispatching','running'))",
+         OR EXISTS(SELECT 1 FROM agent_messages WHERE state IN ('pending','processing'))",
     )
     .fetch_one(pool)
     .await?;
@@ -24,7 +23,6 @@ pub async fn operator_idle_since(
            SELECT updated_at AS at FROM runtime_runs \
            UNION ALL SELECT created_at AS at FROM messages \
              WHERE conversation_id IN (SELECT id FROM conversations WHERE owner_id='local') \
-           UNION ALL SELECT updated_at AS at FROM telegram_updates \
          ) ORDER BY julianday(at) DESC LIMIT 1)",
     )
     .fetch_one(pool)

@@ -11,7 +11,7 @@ allowed-tools: read write edit glob grep bash
 
 # Testing
 
-Tests verify behaviour through public interfaces. A good test reads like a Spec criterion ("an idle session expires after 30 minutes") and survives any refactor that keeps the behaviour.
+Tests verify behaviour through public interfaces. A good test reads like a criterion ("an idle session expires after 30 minutes") and survives any refactor that keeps the behaviour.
 
 ## Seams
 
@@ -26,7 +26,7 @@ A **seam** is the public boundary you observe behaviour at. Before writing a tes
 ## Anti-patterns
 
 - **Implementation-coupled**: mocks internal collaborators, tests private functions, or checks a side channel (querying the database instead of the interface). It breaks on refactors that keep behaviour.
-- **Tautological**: the expected value is recomputed the way the code computes it, so the test passes by construction. Expected values come from an independent source: a literal, a worked example, the Spec.
+- **Tautological**: the expected value is recomputed the way the code computes it, so the test passes by construction. Expected values come from an independent source: a literal, a worked example, the brief.
 - **Horizontal slicing**: all tests first, then all code. It tests the imagined shape instead of the behaviour.
 
 Mock only at system boundaries you do not own (network, clock, third-party services), and prefer a recorded fake at that boundary to a mock of your own code.

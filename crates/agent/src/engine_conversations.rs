@@ -31,16 +31,6 @@ impl crate::engine::AgentEngine {
             .await
     }
 
-    pub async fn list_project_conversations(
-        &self,
-        owner_id: &str,
-        project_id: &str,
-    ) -> Result<Vec<rushdino_common::models::Conversation>> {
-        self.conversation
-            .list_project_conversations(owner_id, project_id)
-            .await
-    }
-
     pub async fn list_conversations(&self) -> Result<Vec<rushdino_common::models::Conversation>> {
         self.conversation.list_conversations().await
     }
@@ -96,7 +86,16 @@ impl crate::engine::AgentEngine {
     }
 
     pub async fn get_conversation_messages(&self, id: &str) -> Result<Vec<Message>> {
-        let mut messages = self.conversation.get_messages(id).await?;
+        let messages = self.conversation.get_messages(id).await?;
+        Ok(self.with_message_traces(messages).await)
+    }
+
+    pub async fn display_conversation_messages(&self, id: &str) -> Result<Vec<Message>> {
+        let messages = self.conversation.display_messages(id).await?;
+        Ok(self.with_message_traces(messages).await)
+    }
+
+    async fn with_message_traces(&self, mut messages: Vec<Message>) -> Vec<Message> {
         let ids = messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
         let links = self.tracer.traces_for_messages(&ids).await;
         for message in &mut messages {
@@ -104,7 +103,7 @@ impl crate::engine::AgentEngine {
                 message.trace_id = Some(trace_id.clone());
             }
         }
-        Ok(messages)
+        messages
     }
 
     /// Rebinds the conversation to the current prompt snapshot without clearing history.
@@ -255,7 +254,6 @@ impl crate::engine::AgentEngine {
                 let auth_method = match provider.kind_and_auth().1 {
                     rushdino_common::config::AuthMethod::ApiKey => "apikey",
                     rushdino_common::config::AuthMethod::OAuth => "oauth",
-                    rushdino_common::config::AuthMethod::None => "none",
                 };
                 let trace = crate::tracing::TraceContext::root(
                     self.tracer.clone(),

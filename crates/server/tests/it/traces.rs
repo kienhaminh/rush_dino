@@ -75,9 +75,9 @@ fn profile(mock: &str) -> ProviderProfile {
     ProviderProfile {
         id: "trace-mock".to_owned(),
         name: "trace-mock".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some(mock.to_owned()),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{mock}/v1")),
     }
 }
 
@@ -103,13 +103,15 @@ fn credentials(secret: &str) -> CredentialsConfig {
         openai_api_key: Some(secret.to_owned()),
         ..Default::default()
     };
-    credentials.profiles.insert(
-        "default-openai".to_owned(),
-        ProfileSecrets {
-            api_key: Some(secret.to_owned()),
-            ..Default::default()
-        },
-    );
+    for id in ["trace-mock", "default-openai"] {
+        credentials.profiles.insert(
+            id.to_owned(),
+            ProfileSecrets {
+                api_key: Some(secret.to_owned()),
+                ..Default::default()
+            },
+        );
+    }
     credentials
 }
 
@@ -186,7 +188,7 @@ async fn chat_turn_records_parent_child_tree_with_tokens_and_cost() {
     let home = tempfile::tempdir().expect("temp home");
     let mock = serve(
         Router::new()
-            .route("/v1/chat/completions", post(mock_tool_then_text))
+            .merge(support::responses_mock::routes(post(mock_tool_then_text)))
             .with_state(Arc::new(Mutex::new(0usize))),
     )
     .await;
@@ -297,7 +299,8 @@ async fn chat_turn_records_parent_child_tree_with_tokens_and_cost() {
 async fn credential_values_never_appear_in_excerpts() {
     let secret = "sk-test-trace-secret-ABCDEF1234567890";
     let home = tempfile::tempdir().expect("temp home");
-    let mock = serve(Router::new().route("/v1/chat/completions", post(mock_text_only))).await;
+    let mock =
+        serve(Router::new().merge(support::responses_mock::routes(post(mock_text_only)))).await;
     let app = support::build_test_app(home.path(), config(&mock), credentials(secret)).await;
     let base = serve(app).await;
 
@@ -327,7 +330,7 @@ async fn saturated_span_buffer_never_fails_the_turn() {
     let home = tempfile::tempdir().expect("temp home");
     let mock = serve(
         Router::new()
-            .route("/v1/chat/completions", post(mock_tool_then_text))
+            .merge(support::responses_mock::routes(post(mock_tool_then_text)))
             .with_state(Arc::new(Mutex::new(0usize))),
     )
     .await;

@@ -6,44 +6,25 @@ use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
 
-/// What a dream reads and writes: Main's global conversation, or one Project, named by its id.
+/// What a dream reads and writes: Main's install-wide conversations and Memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DreamScope {
     Global,
-    Project(String),
 }
 
 impl DreamScope {
-    /// `global`, or a Project id.
+    /// `global`, the only scope.
     pub fn parse(value: &str) -> Result<Self> {
         match value.trim() {
             "global" => Ok(Self::Global),
-            id if !id.is_empty()
-                && id
-                    .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-')) =>
-            {
-                Ok(Self::Project(id.to_owned()))
-            }
             other => Err(AppError::Validation(format!(
-                "unknown dream scope {other}; a scope is `global` or a Project id"
+                "unknown dream scope {other}; the only scope is `global`"
             ))),
         }
     }
 
     pub fn as_str(&self) -> &str {
-        match self {
-            Self::Global => "global",
-            Self::Project(id) => id,
-        }
-    }
-
-    /// The Project dreamed, or `None` for the global dream.
-    pub fn project(&self) -> Option<&str> {
-        match self {
-            Self::Global => None,
-            Self::Project(id) => Some(id),
-        }
+        "global"
     }
 }
 
@@ -390,37 +371,6 @@ pub(crate) async fn advance_measured(
     )
     .bind(scope.as_str())
     .bind(rowid)
-    .bind(Utc::now().to_rfc3339())
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}
-
-/// The last Observation the scope's Library stage finished with, by sequence.
-pub(crate) async fn library_sequence(pool: &SqlitePool, scope: &DreamScope) -> Result<i64> {
-    Ok(
-        sqlx::query_scalar("SELECT library_sequence FROM dream_checkpoints WHERE scope=?")
-            .bind(scope.as_str())
-            .fetch_optional(pool)
-            .await?
-            .unwrap_or(0),
-    )
-}
-
-/// Moves the scope's Library checkpoint forward, never back.
-pub(crate) async fn advance_library(
-    tx: &mut Transaction<'_, Sqlite>,
-    scope: &DreamScope,
-    sequence: i64,
-) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO dream_checkpoints (scope,library_sequence,updated_at) VALUES (?1,?2,?3) \
-         ON CONFLICT(scope) DO UPDATE SET \
-         library_sequence=MAX(library_sequence,excluded.library_sequence), \
-         updated_at=excluded.updated_at",
-    )
-    .bind(scope.as_str())
-    .bind(sequence)
     .bind(Utc::now().to_rfc3339())
     .execute(&mut **tx)
     .await?;

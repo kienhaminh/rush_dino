@@ -45,7 +45,6 @@ pub struct InboxDispatcher {
     pub home_dir: PathBuf,
     pub message_notify: Arc<tokio::sync::Notify>,
     pub safety: Arc<crate::safety::Safety>,
-    pub projects: Option<Arc<crate::project_requests::ProjectRequests>>,
     pub background: Option<crate::background_model::BackgroundModels>,
 }
 
@@ -65,7 +64,6 @@ impl InboxDispatcher {
             home_dir,
             message_notify,
             safety,
-            projects: None,
             background: None,
         }
     }
@@ -104,25 +102,9 @@ impl InboxDispatcher {
         (choice.provider, config)
     }
 
-    pub fn with_projects(
-        mut self,
-        projects: Arc<crate::project_requests::ProjectRequests>,
-    ) -> Self {
-        self.projects = Some(projects);
-        self
-    }
-
-    pub(crate) fn start(
-        self: Arc<Self>,
-        engine: std::sync::Weak<crate::engine::AgentEngine>,
-    ) -> InboxTask {
+    pub(crate) fn start(self: Arc<Self>) -> InboxTask {
         let (stop, mut stopped) = tokio::sync::watch::channel(false);
         let task = tokio::spawn(async move {
-            if let Some(projects) = &self.projects {
-                if let Err(error) = projects.recover().await {
-                    tracing::warn!(%error, "Project requests recovery failed");
-                }
-            }
             let mut heartbeat = time::interval(Duration::from_secs(HEARTBEAT_INTERVAL_SECS));
             let limit = Arc::new(tokio::sync::Semaphore::new(4));
             let mut workers = tokio::task::JoinSet::<(String, Result<()>)>::new();
@@ -165,11 +147,6 @@ impl InboxDispatcher {
                         continue;
                     }
                 };
-                if let Some(engine) = engine.upgrade() {
-                    if let Err(error) = engine.dispatch_project_results().await {
-                        tracing::warn!(%error, "Project result synthesis dispatch failed");
-                    }
-                }
                 for queue_key in queue_keys {
                     if !active.insert(queue_key.clone()) {
                         continue;
@@ -210,30 +187,10 @@ impl InboxDispatcher {
 
     async fn fail_message(&self, message: &str, error: &str) -> Result<()> {
         self.store.mark_failed(message, error).await?;
-        if let Some(projects) = &self.projects {
-            if let Some(binding) = projects.for_message(message).await? {
-                projects.runtime.mark_failed(&binding.run_id, error).await?;
-                if projects
-                    .team
-                    .pm(&binding.project_id)
-                    .await?
-                    .is_some_and(|pm| pm.state != "ready")
-                {
-                    projects
-                        .team
-                        .set_pm_state(&binding.project_id, "failed", Some(error))
-                        .await?;
-                }
-                projects.publish_results().await?;
-            }
-        }
         Ok(())
     }
 
     async fn pending_agents(&self) -> Result<Vec<String>> {
-        if let Some(projects) = &self.projects {
-            projects.publish_results().await?;
-        }
         let pending = sqlx::query(
             "SELECT DISTINCT queue_key, to_agent FROM agent_messages WHERE state='pending'",
         )
@@ -256,20 +213,6 @@ impl InboxDispatcher {
                     .then(|| row.get::<String, _>("queue_key"))
             })
             .collect::<Vec<_>>();
-        if self.projects.is_some() {
-            let project_main_queues: Vec<String> = sqlx::query_scalar(
-                "SELECT DISTINCT m.queue_key FROM agent_messages m \
-                 JOIN project_requests q ON q.message_id=m.id \
-                 JOIN runtime_run_projects rp ON rp.run_id=q.run_id \
-                 JOIN runtime_runs r ON r.id=rp.run_id \
-                 WHERE m.state='pending' AND m.to_agent='main' \
-                   AND rp.agent_id='main' AND r.source='project_main' \
-                   AND r.state NOT IN ('completed','failed','aborted')",
-            )
-            .fetch_all(self.turn.conversation.pool().as_ref())
-            .await?;
-            queue_keys.extend(project_main_queues);
-        }
         queue_keys.sort();
         queue_keys.dedup();
         Ok(queue_keys)
@@ -285,9 +228,6 @@ impl InboxDispatcher {
 
     async fn process_agent(&self, queue_key: &str) -> Result<()> {
         loop {
-            if self.safety.kill_switch.engaged() {
-                break;
-            }
             let Some(message) = self.store.claim_next_pending(queue_key).await? else {
                 break;
             };
@@ -302,15 +242,8 @@ impl InboxDispatcher {
                 self.store.requeue(&message.id).await?;
                 break;
             }
-            let processed = self
-                .safety
-                .kill_switch
-                .guard(Box::pin(self.process_message(
-                    &agent_id,
-                    queue_key,
-                    message.clone(),
-                )))
-                .await;
+            let processed =
+                Box::pin(self.process_message(&agent_id, queue_key, message.clone())).await;
             self.safety
                 .record_agent_outcome(&agent_id, &message.id, &processed)
                 .await;
@@ -334,11 +267,6 @@ impl InboxDispatcher {
         queue_key: &str,
         message: AgentMessage,
     ) -> Result<()> {
-        if let Some(projects) = &self.projects {
-            if let Some(binding) = projects.for_message(&message.id).await? {
-                return Box::pin(self.process_project_message(projects, binding, message)).await;
-            }
-        }
         let template = self
             .turn
             .agent_manager
@@ -408,7 +336,6 @@ impl InboxDispatcher {
         let mut fresh = agent_turn_snapshot(&self.turn, &session_ctx.for_main()).await;
         crate::dreaming::records::add_agent_guidance(
             self.turn.conversation.pool().as_ref(),
-            None,
             true,
             &mut fresh,
         )
@@ -428,7 +355,7 @@ impl InboxDispatcher {
             self.turn.conversation.pool().clone(),
             self.turn.config.pinned_instructions_max_chars,
         )
-        .brief(None)
+        .brief()
         .await;
         let mut messages = agent_run_messages(
             epoch.require_agent_prompt(agent_name)?,
@@ -529,11 +456,8 @@ impl InboxDispatcher {
                 )),
             ),
         );
-        let result = crate::tracing::purpose::within(
-            crate::tracing::Purpose::Inbox,
-            crate::safety::guarded::killable(self.safety.kill_switch.clone(), run),
-        )
-        .await;
+        let result =
+            crate::tracing::purpose::within(crate::tracing::Purpose::Inbox, Box::pin(run)).await;
         if let Err(error) = &result {
             trace.finish_error(Some(&error.to_string()));
         }
@@ -545,6 +469,7 @@ impl InboxDispatcher {
                 &conv_id,
                 TurnCompletion {
                     notification_run: None,
+                    run_output: None,
                     opening_ids: &opening,
                     messages: &all_messages,
                     transcript: TranscriptPolicy::Append,
@@ -553,7 +478,6 @@ impl InboxDispatcher {
                     let mut fresh = agent_turn_snapshot(&self.turn, &session_ctx.for_main()).await;
                     crate::dreaming::records::add_agent_guidance(
                         self.turn.conversation.pool().as_ref(),
-                        None,
                         true,
                         &mut fresh,
                     )
@@ -663,11 +587,11 @@ mod tests {
             stream.write_all(response.as_bytes()).await.unwrap();
         });
 
-        Arc::new(Provider::Ollama(CompletionsProvider::new(
+        Arc::new(Provider::OpenRouter(CompletionsProvider::new(
             format!("http://127.0.0.1:{port}"),
             "mock-model".to_owned(),
-            None,
-            Some("ollama".to_owned()),
+            Some("fixture-key".to_owned()),
+            Some("openrouter".to_owned()),
         )))
     }
 
@@ -766,11 +690,11 @@ mod tests {
             turn_ctx(
                 &pool,
                 &temp_dir,
-                Arc::new(Provider::Ollama(CompletionsProvider::new(
+                Arc::new(Provider::OpenRouter(CompletionsProvider::new(
                     "http://127.0.0.1:0".to_owned(),
                     "mock-model".to_owned(),
-                    None,
-                    Some("ollama".to_owned()),
+                    Some("fixture-key".to_owned()),
+                    Some("openrouter".to_owned()),
                 ))),
                 std::sync::Weak::new(),
                 std::sync::Weak::new(),

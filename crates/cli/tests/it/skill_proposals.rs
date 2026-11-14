@@ -17,9 +17,9 @@ async fn skill_proposals_show_evidence_and_decisions_do_not_edit_the_skill() {
         .execute(pool.as_ref()).await.unwrap();
     sqlx::query("INSERT INTO observations (id,source_id,provenance,kind,content,evidence_json,created_at) VALUES ('obs','source','user','feedback','Mention the next owner.', '{\"messageId\":\"msg-1\"}','now')")
         .execute(pool.as_ref()).await.unwrap();
-    for (id, scope) in [("first", "global"), ("second", "project-1")] {
-        sqlx::query("INSERT INTO dream_skill_proposals (id,dream_id,scope,skill,base_hash,candidate,diff,rationale,evidence_json,through_sequence,status,created_at) VALUES (?, 'dream', ?, 'handoff', ?, 'candidate', '-old\n+new', 'Improve handoffs', '[\"obs\"]', 1, 'proposed', 'now')")
-            .bind(id).bind(scope).bind(&hash).execute(pool.as_ref()).await.unwrap();
+    for id in ["first"] {
+        sqlx::query("INSERT INTO dream_skill_proposals (id,dream_id,scope,skill,base_hash,candidate,diff,rationale,evidence_json,through_sequence,status,created_at) VALUES (?, 'dream', 'global', 'handoff', ?, 'candidate', '-old\n+new', 'Improve handoffs', '[\"obs\"]', 1, 'proposed', 'now')")
+            .bind(id).bind(&hash).execute(pool.as_ref()).await.unwrap();
     }
     let list = support::cli(home.path(), &["skill-proposal", "list"]).await;
     assert_eq!(list.code, 0, "{}", list.stderr);
@@ -38,18 +38,11 @@ async fn skill_proposals_show_evidence_and_decisions_do_not_edit_the_skill() {
             list.stdout
         );
     }
-    assert!(!list.stdout.contains("second"));
-    let project = support::cli(
-        home.path(),
-        &["skill-proposal", "list", "--scope", "project-1", "--json"],
-    )
-    .await;
-    assert_eq!(project.code, 0, "{}", project.stderr);
-    let project: Value = serde_json::from_str(&project.stdout).unwrap();
-    assert_eq!(project["proposals"][0]["id"], "second");
     let accepted = support::cli(home.path(), &["skill-proposal", "acknowledge", "first"]).await;
     assert_eq!(accepted.code, 0, "{}", accepted.stderr);
     assert!(accepted.stdout.contains("No skill changes were applied"));
+    sqlx::query("INSERT INTO dream_skill_proposals (id,dream_id,scope,skill,base_hash,candidate,diff,rationale,evidence_json,through_sequence,status,created_at) VALUES ('second', 'dream', 'global', 'handoff', ?, 'candidate', '-old\n+new', 'Improve handoffs', '[\"obs\"]', 1, 'proposed', 'now')")
+        .bind(&hash).execute(pool.as_ref()).await.unwrap();
     let dismissed = support::cli(
         home.path(),
         &["skill-proposal", "dismiss", "second", "--json"],
@@ -63,7 +56,6 @@ async fn skill_proposals_show_evidence_and_decisions_do_not_edit_the_skill() {
     assert_ne!(repeated.code, 0, "a second decision must fail");
     let artifact = serde_json::json!({
         "list": list.stdout,
-        "project": project,
         "acknowledged": accepted.stdout,
         "dismissed": dismissed,
         "repeatError": repeated.stderr,

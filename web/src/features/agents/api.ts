@@ -9,44 +9,15 @@ export type Agent = {
   claimTags?: string | null;
   resolvedModel?: string;
   modelTier?: string;
-  projectName?: string | null;
-  projectAssignments?: {
-    projectId: string;
-    projectName: string;
-    role: string;
-  }[];
   teamRole?: string | null;
   pausedReason?: string | null;
 };
-export function agentProjectLabel(agent: Agent) {
-  const names = [
-    ...new Set(
-      agent.projectAssignments?.map((assignment) => assignment.projectName) ??
-        [],
-    ),
-  ];
-  return names.length ? names.join(", ") : agent.projectName?.trim();
-}
-
-const starterRoleById: Record<string, string> = {
-  rex: "PM",
-  ankylo: "Code",
-  bronto: "Planning",
-  parasaur: "Writing",
-  stego: "Research",
-  triceratops: "Review",
-};
-
 export function agentRoleTags(agent: Agent) {
   const tags = agent.claimTags
     ?.split(",")
     .map((tag) => tag.trim())
     .filter(Boolean);
-  return tags?.length
-    ? tags
-    : starterRoleById[agent.id]
-      ? [starterRoleById[agent.id]]
-      : [];
+  return tags ?? [];
 }
 
 export type AgentFile = {

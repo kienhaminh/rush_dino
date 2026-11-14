@@ -1,7 +1,6 @@
 import { memo } from "react";
-import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
+import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Link } from "react-router-dom";
 import { Table, TableCell } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { repairMarkdown } from "./markdown";
@@ -37,13 +36,6 @@ const components: Components = {
     </TableCell>
   ),
   a: ({ href = "", children }) => {
-    const workspacePath = workspacePathFromHref(href);
-    if (workspacePath)
-      return (
-        <Link to={workspacePath} className="md-link">
-          {children}
-        </Link>
-      );
     const safeHref = safeMarkdownHref(href);
     if (!safeHref) return <>{children}</>;
     return (
@@ -62,10 +54,6 @@ const components: Components = {
   img: ({ alt }) => <span className="md-image-alt">{alt || "Image"}</span>,
 };
 
-/** Keeps `rushdino:` workspace links, which the default transform drops. */
-const urlTransform = (url: string) =>
-  workspacePathFromHref(url) ? url : defaultUrlTransform(url);
-
 const remarkPlugins = [remarkGfm];
 
 /**
@@ -81,37 +69,12 @@ export const MarkdownContent = memo(function MarkdownContent({
 }) {
   return (
     <div className={cn("rich-text", className)}>
-      <Markdown
-        remarkPlugins={remarkPlugins}
-        components={components}
-        urlTransform={urlTransform}
-        skipHtml
-      >
+      <Markdown remarkPlugins={remarkPlugins} components={components} skipHtml>
         {repairMarkdown(content)}
       </Markdown>
     </div>
   );
 });
-
-function workspacePathFromHref(href: string): string | null {
-  try {
-    const url = new URL(href.trim());
-    if (
-      url.protocol !== "rushdino:" ||
-      !["projects", "workflows"].includes(url.hostname) ||
-      url.search ||
-      url.hash
-    ) {
-      return null;
-    }
-    const encodedId = url.pathname.slice(1).replace(/\/$/, "");
-    if (!encodedId || encodedId.includes("/")) return null;
-    const id = decodeURIComponent(encodedId);
-    return id ? `/${url.hostname}/${encodeURIComponent(id)}` : null;
-  } catch {
-    return null;
-  }
-}
 
 function safeMarkdownHref(
   href: string,

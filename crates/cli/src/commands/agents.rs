@@ -108,14 +108,12 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             return super::search::agent_tool(
                 "inbox",
                 json!({"action": "send", "to": to, "content": message}),
-                None,
                 json,
             )
             .await;
         }
         AgentsAction::Inbox { json } => {
-            return super::search::agent_tool("inbox", json!({"action": "check"}), None, json)
-                .await;
+            return super::search::agent_tool("inbox", json!({"action": "check"}), json).await;
         }
         AgentsAction::List { json } => {
             let data = client.get("/api/agents").await?;

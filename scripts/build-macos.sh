@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
-# Build the native SwiftUI client (macos/), bundle rushdino-server and
-# rushdino-supervisor into it, and run.
+# Build the native SwiftUI client (macos/), bundle rushdino-server into it, and run.
 # `release` builds an optimized, ad-hoc signed local app; uploading is explicit
 # through scripts/sign-and-notarize.sh.
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 [build|fast|release|run|smoke|openui-smoke|studio-smoke|--debug|--logs|--verify]" >&2
+  echo "usage: $0 [build|fast|release|run|smoke|--debug|--logs|--verify]" >&2
   exit 2
 }
 [[ $# -le 1 ]] || usage
 MODE="${1-run}"
 case "$MODE" in
-  --build|build|release|--smoke|smoke|openui-smoke|studio-smoke)
+  --build|build|release|--smoke|smoke)
     STOP_APP=0 ;;
   fast|--fast|run|--debug|debug|--logs|logs|--verify|verify)
     STOP_APP=1 ;;
@@ -89,12 +88,6 @@ while targets:
         time.sleep(0.1)
 PY
 
-# Build the one shared offline renderer before packaging it into the app.
-(
-  cd "$ROOT_DIR/web"
-  bun run scripts/build-panel.mjs
-)
-
 # 1. Rust backend.
 cd "$ROOT_DIR"
 RUST_TARGET_DIR="$(
@@ -105,9 +98,9 @@ SERVER_BINARY="$RUST_TARGET_DIR/$BUILD_CONFIGURATION/rushdino-server"
 
 if [[ "${RUSHDINO_SKIP_RUST:-0}" != "1" && "$MODE" != "fast" && "$MODE" != "--fast" ]]; then
   if [[ "$BUILD_CONFIGURATION" == "release" ]]; then
-    cargo build --release -p rushdino-server -p rushdino-supervisor
+    cargo build --release -p rushdino-server
   else
-    cargo build -p rushdino-server -p rushdino-supervisor
+    cargo build -p rushdino-server
   fi
 fi
 
@@ -129,9 +122,6 @@ mkdir -p "$APP_FRAMEWORKS"
 cp -R "$SWIFT_BIN_DIR/Lottie.framework" "$APP_FRAMEWORKS/"
 install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP_BINARY"
 cp "$SERVER_BINARY" "$APP_RESOURCES/rushdino-server"
-cp "$(dirname "$SERVER_BINARY")/rushdino-supervisor" "$APP_RESOURCES/rushdino-supervisor"
-mkdir -p "$APP_RESOURCES/OpenUI"
-cp -R "$ROOT_DIR/web/dist-panel/." "$APP_RESOURCES/OpenUI/"
 cp "$MACOS_DIR/Resources/Info.plist" "$APP_CONTENTS/Info.plist"
 
 APP_ICON_PNG="$MACOS_DIR/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
@@ -151,9 +141,8 @@ cp "$CACHED_ICNS" "$APP_RESOURCES/AppIcon.icns"
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$APP_CONTENTS/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD_NUMBER" "$APP_CONTENTS/Info.plist"
-chmod +x "$APP_BINARY" "$APP_RESOURCES/rushdino-server" "$APP_RESOURCES/rushdino-supervisor"
+chmod +x "$APP_BINARY" "$APP_RESOURCES/rushdino-server"
 codesign --force --sign - "$APP_RESOURCES/rushdino-server" >/dev/null
-codesign --force --sign - "$APP_RESOURCES/rushdino-supervisor" >/dev/null
 codesign --force --sign - "$APP_FRAMEWORKS/Lottie.framework" >/dev/null
 codesign --force --sign - --entitlements "$MACOS_DIR/Resources/RushDino.entitlements" "$APP_BINARY" >/dev/null
 codesign --force --sign - --entitlements "$MACOS_DIR/Resources/RushDino.entitlements" "$APP_BUNDLE" >/dev/null
@@ -172,17 +161,6 @@ case "$MODE" in
     # Headless: boot the bundled server in a throwaway home, sign a request, open the socket.
     RUSHDINO_HOME="$(mktemp -d)" RUSHDINO_SMOKE_ARTIFACT="$DIST_DIR/smoke-autonomy.json" \
       RUSHDINO_LAUNCH_ARTIFACT="$DIST_DIR/smoke-launch.json" "$APP_BINARY" --smoke
-    ;;
-  openui-smoke)
-    # Interactive WebKit check with a mocked, HMAC-verified panel API.
-    RUSHDINO_OPENUI_SMOKE_ARTIFACT="${RUSHDINO_OPENUI_SMOKE_ARTIFACT:-$DIST_DIR/openui-integration/native/results.json}" \
-      "$APP_BINARY" --smoke --openui-smoke
-    ;;
-  studio-smoke)
-    # Interactive WebKit check: a sample Studio served by the bundled server in a throwaway home.
-    RUSHDINO_HOME="$(mktemp -d)" \
-      RUSHDINO_STUDIO_SMOKE_ARTIFACT="${RUSHDINO_STUDIO_SMOKE_ARTIFACT:-$DIST_DIR/studio-smoke/results.json}" \
-      "$APP_BINARY" --smoke
     ;;
   --debug|debug)
     lldb -- "$APP_BINARY"

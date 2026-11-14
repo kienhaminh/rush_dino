@@ -112,11 +112,10 @@ fn guidance_reads_when_condition_then_action() {
 #[test]
 fn claim_scopes_are_structured() {
     assert!(valid_claim_scope("global"));
-    assert!(valid_claim_scope("project:alpha-1"));
     assert!(valid_claim_scope("target:skill:docs"));
     assert!(!valid_claim_scope("this project"));
     assert!(!valid_claim_scope("target:"));
-    assert!(!valid_claim_scope("project:a b"));
+    assert!(!valid_claim_scope("project:alpha-1"));
 }
 
 #[test]
@@ -317,12 +316,10 @@ fn guidance_with_a_command_url_or_permission_waits() {
 }
 
 #[test]
-fn project_guidance_with_an_unrecognized_command_waits_for_approval() {
+fn guidance_with_an_unrecognized_command_waits_for_approval() {
     use super::{waits_for_approval, Reach};
     let reach = Reach {
         kind: "guidance",
-        target: Some("project"),
-        claim_scope: "project:alpha",
         text: "When testing, pytest quickly.",
         stated: true,
     };

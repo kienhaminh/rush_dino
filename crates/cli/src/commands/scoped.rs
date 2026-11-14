@@ -1,27 +1,19 @@
 //! `rushdino <scope> <action>`: documented commands generated from the
 //! compiled contract catalog. Stdout carries exactly one result envelope.
-use std::path::PathBuf;
 
 use rushdino_common::commands::{
     Catalog, CommandContract, CommandError, CommandRequest, CommandResult, ErrorCode,
 };
 use serde_json::Value;
 
-use rushdino_supervisor::channel::CHANNEL_ENV;
-#[cfg(unix)]
-use rushdino_supervisor::channel::{REPLY_MAX, REQUEST_MAX};
-
 use crate::{
     api_client::ApiClient,
     journal::{self, Recorded},
 };
 
-const TASK_STATE_ENV: &str = "RUSHDINO_TASK_STATE_DIR";
-
 /// True when the arguments name a documented command, or a scope no other command owns.
-/// `rushdino project` and `rushdino agent` are shared: their catalog actions (`project list`,
-/// `project get`, `project folder ...`, `agent run`) run here, and the rest go to the CLI's own
-/// `project` and `agent` commands.
+/// `rushdino agent` and `rushdino run` are shared: their catalog actions run here, and the rest go
+/// to the CLI's own commands.
 pub fn handles(args: &[String]) -> bool {
     let Some(word) = args.get(1) else {
         return false;
@@ -50,7 +42,7 @@ pub fn handles(args: &[String]) -> bool {
 }
 
 /// Scopes that also name a domain command of the CLI.
-const SHARED_SCOPES: [&str; 3] = ["project", "agent", "run"];
+const SHARED_SCOPES: [&str; 2] = ["agent", "run"];
 
 pub async fn run(args: Vec<String>) -> i32 {
     let catalog = Catalog::compiled();
@@ -114,35 +106,15 @@ pub async fn run(args: Vec<String>) -> i32 {
             return emit(result);
         }
     };
-    let task_channel = std::env::var(CHANNEL_ENV)
-        .ok()
-        .and_then(|fd| fd.parse::<i32>().ok());
     let parsed: CommandRequest =
         serde_json::from_value(request.clone()).expect("built request parses");
-    let route = if contract.id == "exec.task" && parsed.task_id.is_none() {
-        "/api/commands/v1/tasks"
-    } else {
-        "/api/commands/v1/invoke"
-    };
+    let route = "/api/commands/v1/invoke";
     if contract.domain_owned()
         && contract.effects == [rushdino_common::commands::Effect::Observation]
     {
-        return emit(send(contract, &request, route, task_channel).await);
+        return emit(send(contract, &request, route).await);
     }
-    let journal_root = match &task_channel {
-        Some(_) => match std::env::var(TASK_STATE_ENV) {
-            Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
-            _ => {
-                return emit(local_failure(
-                    Some(contract),
-                    invalid(format!(
-                        "task mode needs {TASK_STATE_ENV} for its private request journal"
-                    )),
-                ));
-            }
-        },
-        None => rushdino_common::init::default_home_dir(),
-    };
+    let journal_root = rushdino_common::init::default_home_dir();
     let request_id = parsed.request_id.clone();
     match journal::record(&journal_root, &parsed, route) {
         Ok(Recorded::New) => eprintln!("rushdino: {} request {request_id}", contract.id),
@@ -159,7 +131,7 @@ pub async fn run(args: Vec<String>) -> i32 {
             ));
         }
     }
-    emit(send(contract, &request, route, task_channel).await)
+    emit(send(contract, &request, route).await)
 }
 
 fn invalid(message: impl Into<String>) -> CommandError {
@@ -187,30 +159,7 @@ fn local_failure(contract: Option<&CommandContract>, error: CommandError) -> Com
     )
 }
 
-/// Task mode: one request over the inherited task channel, which is bound
-/// to the domain's task; no credential or operator secret is read.
-#[cfg(unix)]
-fn send_in_domain(channel: i32, request: &Value) -> std::io::Result<Option<CommandResult>> {
-    let mut stream = rushdino_supervisor::channel::dial(channel)?;
-    rushdino_supervisor::channel::write_frame(&mut stream, request, REQUEST_MAX)?;
-    let reply = rushdino_supervisor::channel::read_frame(&mut stream, REPLY_MAX)?;
-    Ok(reply.and_then(|reply| serde_json::from_value(reply).ok()))
-}
-
-#[cfg(windows)]
-fn send_in_domain(_channel: i32, _request: &Value) -> std::io::Result<Option<CommandResult>> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "task IPC is unavailable on Windows",
-    ))
-}
-
-async fn send(
-    contract: &CommandContract,
-    request: &Value,
-    route: &str,
-    task_channel: Option<i32>,
-) -> CommandResult {
+async fn send(contract: &CommandContract, request: &Value, route: &str) -> CommandResult {
     let request_id = request["requestId"].as_str().map(str::to_owned);
     let failure = |mut error: CommandError| {
         if contract.domain_owned() && error.code == ErrorCode::TransportUnavailable {
@@ -225,17 +174,6 @@ async fn send(
             error,
         )
     };
-    if let Some(channel) = task_channel {
-        let request = request.clone();
-        let sent = tokio::task::spawn_blocking(move || send_in_domain(channel, &request)).await;
-        return match sent {
-            Ok(Ok(Some(result))) => result,
-            _ => failure(CommandError::new(
-                ErrorCode::TransportUnavailable,
-                "outcome unknown: the task channel gave no reply",
-            )),
-        };
-    }
     let client = match ApiClient::try_new() {
         Ok(client) => client,
         Err(error) => {

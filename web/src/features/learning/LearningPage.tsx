@@ -14,7 +14,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
-import { projectKeys, projectsApi } from "../projects/api";
 import {
   learningApi,
   learningKeys,
@@ -150,11 +149,9 @@ function ChangeRow({
 export function LearningPage() {
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const scope = params.get("scope") || "global";
   const proposalId = params.get("proposal");
-  const navigateReview = (nextScope: string, id?: string | null) => {
+  const navigateReview = (id?: string | null) => {
     const next = new URLSearchParams();
-    if (nextScope !== "global") next.set("scope", nextScope);
     if (id) next.set("proposal", id);
     setParams(next);
   };
@@ -163,28 +160,24 @@ export function LearningPage() {
     queryFn: ({ signal }) => learningApi.pendingSkillReviews(signal),
   });
   const journal = useQuery({
-    queryKey: learningKeys.journal(scope),
-    queryFn: ({ signal }) => learningApi.journal(scope, signal),
+    queryKey: learningKeys.journal,
+    queryFn: ({ signal }) => learningApi.journal(signal),
   });
   const records = useQuery({
-    queryKey: learningKeys.records(scope),
-    queryFn: ({ signal }) => learningApi.records(scope, signal),
+    queryKey: learningKeys.records,
+    queryFn: ({ signal }) => learningApi.records(signal),
   });
   const skillProposals = useQuery({
-    queryKey: learningKeys.skillProposals(scope),
-    queryFn: ({ signal }) => learningApi.skillProposals(scope, signal),
+    queryKey: learningKeys.skillProposals,
+    queryFn: ({ signal }) => learningApi.skillProposals(signal),
   });
   const pins = useQuery({
     queryKey: learningKeys.pins,
     queryFn: ({ signal }) => learningApi.pins(signal),
   });
-  const projects = useQuery({
-    queryKey: projectKeys.all,
-    queryFn: ({ signal }) => projectsApi.list(signal),
-  });
   const runs = useQuery({
-    queryKey: learningKeys.runs(scope),
-    queryFn: ({ signal }) => learningApi.runs(scope, signal),
+    queryKey: learningKeys.runs,
+    queryFn: ({ signal }) => learningApi.runs(signal),
     refetchInterval: (query) =>
       query.state.data?.runs[0]?.status === "running" ? 3000 : false,
   });
@@ -199,9 +192,8 @@ export function LearningPage() {
   }, [client, dreaming]);
 
   const dream = useMutation({
-    mutationFn: (dreamScope: string) => learningApi.dream(dreamScope),
-    onSettled: (_data, _error, dreamScope) =>
-      client.invalidateQueries({ queryKey: learningKeys.runs(dreamScope) }),
+    mutationFn: () => learningApi.dream(),
+    onSettled: () => client.invalidateQueries({ queryKey: learningKeys.runs }),
   });
   const decision = useMutation({
     mutationFn: decide,
@@ -212,27 +204,13 @@ export function LearningPage() {
     () => new Map((records.data?.records ?? []).map((item) => [item.id, item])),
     [records.data],
   );
-  const projectNames = useMemo(
-    () =>
-      new Map(
-        (projects.data?.items ?? []).map((project) => [
-          project.id,
-          project.name,
-        ]),
-      ),
-    [projects.data],
-  );
   const effects = journal.data?.effects ?? {};
   const sorted = sortJournal(journal.data?.changes ?? []);
   const view = (change: DreamChange) =>
     changeView(change, recordsById, effects);
   const busy = (change: DreamChange) =>
     decision.isPending && decision.variables?.change.id === change.id;
-  const pinList = (pins.data?.pins ?? []).filter((pin) =>
-    scope === "global"
-      ? pin.projectId === null
-      : pin.projectId === null || pin.projectId === scope,
-  );
+  const pinList = pins.data?.pins ?? [];
 
   return (
     <>
@@ -242,7 +220,7 @@ export function LearningPage() {
           size="sm"
           variant="outline"
           disabled={dreaming || dream.isPending}
-          onClick={() => dream.mutate(scope)}
+          onClick={() => dream.mutate()}
         >
           <QuietIcon name="learning" data-icon="inline-start" />
           {dreaming ? "Dreaming…" : "Dream now"}
@@ -257,28 +235,7 @@ export function LearningPage() {
         }}
       >
         <div className="learning">
-          <label className="learning-scope">
-            <span>Scope</span>
-            <select
-              value={scope}
-              onChange={(event) => navigateReview(event.target.value)}
-              aria-label="Learning scope"
-            >
-              <option value="global">Global</option>
-              {scope !== "global" &&
-              !projects.data?.items.some((project) => project.id === scope) ? (
-                <option value={scope}>Unavailable project</option>
-              ) : null}
-              {(projects.data?.items ?? []).map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <ErrorNotice
-            error={dream.error ?? decision.error ?? projects.error}
-          />
+          <ErrorNotice error={dream.error ?? decision.error} />
           <AsyncContent
             pending={pendingReviews.isPending}
             error={pendingReviews.error}
@@ -297,27 +254,21 @@ export function LearningPage() {
                     {pendingReviews.data?.proposals.length}
                   </span>
                 </h2>
-                <p>Across all scopes, waiting for your review.</p>
+                <p>Waiting for your review.</p>
                 <ul className="learning-rows">
                   {pendingReviews.data?.proposals.map((proposal) => (
                     <li className="learning-row" key={proposal.id}>
                       <div className="learning-row-body">
                         <p className="learning-row-text">{proposal.skill}</p>
                         <p className="learning-row-note">
-                          {proposal.scope === "global"
-                            ? "Global"
-                            : (projectNames.get(proposal.scope) ??
-                              "Unavailable project")}{" "}
-                          · {proposal.rationale}
+                          {proposal.rationale}
                         </p>
                       </div>
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() =>
-                          navigateReview(proposal.scope, proposal.id)
-                        }
+                        onClick={() => navigateReview(proposal.id)}
                       >
                         Review
                       </Button>
@@ -335,9 +286,9 @@ export function LearningPage() {
             errorTitle="Unable to load skill proposals"
           >
             <SkillProposals
-              key={`${scope}:${proposalId ?? ""}`}
+              key={proposalId ?? ""}
               selectedId={proposalId}
-              onSelect={(id) => navigateReview(scope, id)}
+              onSelect={(id) => navigateReview(id)}
               proposals={skillProposals.data?.proposals ?? []}
               skipped={skillProposals.data?.skippedObservations ?? []}
             />
@@ -357,11 +308,7 @@ export function LearningPage() {
               id="learning-proposed"
               title="Proposed changes"
               count={sorted.proposed.length}
-              description={
-                scope === "global"
-                  ? "These changes reach Main, the team or every Project, so nothing changes until you approve them. Unanswered ones expire as not now."
-                  : "Changes proposed for this Project. Unanswered proposals expire as not now."
-              }
+              description="These changes reach Main or the team, so nothing changes until you approve them. Unanswered ones expire as not now."
             >
               {sorted.proposed.length ? (
                 <ul className="learning-rows">
@@ -429,9 +376,7 @@ export function LearningPage() {
                       <Pin className="learning-pin" aria-hidden="true" />
                       <div className="learning-row-body">
                         <p className="learning-row-text">{pin.text}</p>
-                        <p className="learning-row-note">
-                          {pinLine(pin, projectNames)}
-                        </p>
+                        <p className="learning-row-note">{pinLine(pin)}</p>
                       </div>
                     </li>
                   ))}

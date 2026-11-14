@@ -29,7 +29,7 @@ pub async fn get_config(
 
 /// The saved config plus two derived `agent` fields: `typesafe_key_set` (including
 /// `TYPESAFE_API_KEY`) and `effective_model_selection`, the selection runs use, which is
-/// `manual` until that key is set. A PATCH that sends them back is ignored. An agent reads it
+/// `manual` while Jev routing is disabled. A PATCH that sends them back is ignored. An agent reads it
 /// with secrets redacted (ADR 0064).
 fn config_response(
     config: &AppConfig,
@@ -58,11 +58,6 @@ pub async fn patch_config(
 ) -> Result<Json<Value>> {
     if agent.caller().is_some() {
         agent_access::check_agent_patch(&patch)?;
-    }
-    if patch.pointer("/telegram/auto_compaction").is_some() {
-        return Err(AppError::Validation(
-            "Auto compaction is a global setting; use auto_compaction.".into(),
-        ));
     }
     if patch.get("default_profile_id").is_some() {
         return Err(AppError::Validation(
@@ -124,16 +119,12 @@ pub async fn patch_config(
                 .into(),
         ));
     }
-    if chooses_auto {
-        updated.agent.jev = true;
-    }
     updated.auto_compaction.validate()?;
     updated.compaction.validate()?;
-    validate_telegram_configuration(&updated, &credentials)?;
     updated.save_to_path(&state.config_path)?;
     state
-        .orchestration
-        .safety
+        .runtime
+        .safety()
         .auto_pause
         .set_threshold(updated.limits.consecutive_failures_before_pause);
     if changes_permission_policy {
@@ -202,9 +193,6 @@ pub(super) fn mask_credentials_for_response(creds: &CredentialsConfig) -> serde_
         "typesafe_api_key",
         "gemini_api_key",
         "api_secret",
-        "telegram_bot_token",
-        "telegram_api_hash",
-        "telegram_mtproto_session",
     ];
     // Per-profile secret fields inside ProfileSecrets.
     let profile_secret_fields = ["api_key", "access_token", "refresh_token"];
@@ -248,14 +236,6 @@ pub async fn patch_credentials(
     State(state): State<AppState>,
     Json(patch): Json<Value>,
 ) -> Result<Json<Value>> {
-    if patch
-        .get("telegram_mtproto_session")
-        .is_some_and(|session| session != REDACTED)
-    {
-        return Err(AppError::Validation(
-            "Telegram session is managed by RushDino.".into(),
-        ));
-    }
     let config_guard = state.runtime.config_write_lock.lock().await;
     let config_file_guard = state.runtime.lock_config_file().await?;
     let current = CredentialsConfig::load_from_path(&state.credentials_path)?;
@@ -269,16 +249,9 @@ pub async fn patch_credentials(
     }
     json_merge(&mut current_value, patch);
 
-    let mut updated: CredentialsConfig = serde_json::from_value(current_value)
+    let updated: CredentialsConfig = serde_json::from_value(current_value)
         .map_err(|e| AppError::Validation(format!("invalid credentials: {e}")))?;
-    if current.telegram_api_id != updated.telegram_api_id
-        || current.telegram_api_hash != updated.telegram_api_hash
-        || current.telegram_bot_token != updated.telegram_bot_token
-    {
-        updated.telegram_mtproto_session = None;
-    }
     let config = AppConfig::load_from_path(&state.config_path)?;
-    validate_telegram_configuration(&config, &updated)?;
     tracing::info!(
         path = %state.credentials_path.display(),
         "saving credentials to disk"
@@ -343,7 +316,6 @@ fn execution_runtime_reload_required_from_config(current: &AppConfig, updated: &
         || current.agent.model_selection != updated.agent.model_selection
         || current.agent.thinking_level != updated.agent.thinking_level
         || current.agent.acknowledge_tool_work != updated.agent.acknowledge_tool_work
-        || current.knowledge_graph.enabled != updated.knowledge_graph.enabled
 }
 
 fn mcp_reload_required(current: &AppConfig, updated: &AppConfig) -> bool {
@@ -360,34 +332,6 @@ fn execution_runtime_reload_required_from_credentials(
         || current.profiles != updated.profiles
         || current.brave_api_key != updated.brave_api_key
         || current.gemini_api_key != updated.gemini_api_key
-        || current.telegram_bot_token != updated.telegram_bot_token
-}
-
-fn validate_telegram_configuration(
-    config: &AppConfig,
-    credentials: &CredentialsConfig,
-) -> Result<()> {
-    config.telegram.validate()?;
-    match (credentials.telegram_api_id, credentials.telegram_api_hash.as_deref()) {
-        (None, None) if config.telegram.delivery_transport == rushdino_common::config::TelegramDeliveryTransport::BotApi => {}
-        (Some(id), Some(hash)) if id > 0 && hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()) => {}
-        _ => return Err(AppError::Validation("Telegram API ID must be positive and API hash must contain 32 hexadecimal characters; provide both.".into())),
-    }
-    if config.telegram.enabled {
-        let effective_credentials = credentials.clone().with_env_fallbacks();
-        let token = effective_credentials
-            .telegram_bot_token
-            .as_deref()
-            .filter(|token| !token.trim().is_empty())
-            .ok_or_else(|| {
-                AppError::Validation(
-                    "credentials.telegram_bot_token is required when Telegram is enabled"
-                        .to_owned(),
-                )
-            })?;
-        rushdino_common::config::validate_telegram_bot_token(token)?;
-    }
-    Ok(())
 }
 
 pub async fn typesafe_connection(

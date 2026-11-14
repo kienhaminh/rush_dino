@@ -16,8 +16,8 @@ fn a_larger_model_window_is_capped() {
 
 #[test]
 fn an_unknown_model_uses_the_cap() {
-    assert_eq!(context_budget("local-llama", DEFAULT_CONTEXT_CAP), 272_000);
-    assert_eq!(context_budget("local-llama", 12_000), 12_000);
+    assert_eq!(context_budget("unlisted-model", DEFAULT_CONTEXT_CAP), 272_000);
+    assert_eq!(context_budget("unlisted-model", 12_000), 12_000);
 }
 
 #[test]

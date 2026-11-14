@@ -13,7 +13,7 @@
 //! - without the fence, calls a command plain that reads file contents (`cat`, `head`, `grep`,
 //!   `find`, `git`, an interpreter), so it reads the runtime's credentials through a glob, a
 //!   variable or a recursive search with nobody asked; or asks before every `ls` and `pwd`;
-//! - lets the agent reset or uninstall RushDino, release the kill switch, delete a project or a
+//! - lets the agent reset or uninstall RushDino, delete a
 //!   skill, or change a `security` setting; or flags reads and ordinary writes.
 use super::{background_process_control, dangerous, plain, plain_without_contents};
 
@@ -117,30 +117,10 @@ fn flags_dangerous_commands_with_a_reason() {
         ),
         ("rushdino reset", "deletes RushDino data"),
         ("/usr/local/bin/rushdino uninstall", "removes RushDino"),
-        (
-            "rushdino kill-switch release --json",
-            "releases the kill switch",
-        ),
-        ("rushdino projects delete p1 --json", "deletes data"),
         ("rushdino skills remove my-skill", "deletes data"),
-        ("rushdino project delete p1", "deletes data"),
         ("rushdino skill remove my-skill", "deletes data"),
         ("rushdino agent delete researcher", "deletes data"),
-        ("rushdino cron delete job-1 --json", "deletes data"),
         ("rushdino agents delete researcher --json", "deletes data"),
-        (
-            "rushdino task delete --id t1 --expected-version 2 --request-id delete-t1",
-            "deletes data",
-        ),
-        ("rushdino workflow delete w1 --json", "deletes data"),
-        (
-            "rushdino env rm env-1 --json",
-            "removes an Environment's worktree",
-        ),
-        (
-            "rushdino project folder unlink --project-id p1 --path /tmp/site --json",
-            "unlinks a Project folder",
-        ),
         (
             "rushdino config set security.hmac_auth_enabled false",
             "changes security settings",
@@ -167,7 +147,7 @@ fn sees_through_chaining_and_wrappers() {
         "sh -c 'rm -rf build'",
         "bash -lc \"cd x && rm -rf build\"",
         "cd x && sudo make install",
-        "echo ok && rushdino workflow delete w1 --json",
+        "echo ok && rushdino agent delete researcher --json",
     ] {
         assert!(dangerous(command).is_some(), "{command}");
     }
@@ -200,20 +180,11 @@ fn leaves_safe_commands_alone() {
         "find . -name '*.rs' | wc -l",
         "2>&1 cargo build",
         "cargo build 2>&1 | tail -5",
-        "rushdino projects list --json",
-        "rushdino task delete --help",
-        "rushdino task list",
-        "rushdino workflow list --json",
-        "rushdino workflow run list --json",
-        "rushdino workflow run cancel r1 --json",
         "rushdino session search pricing --json",
-        "rushdino projects create --name x",
         "rushdino skills list",
         "rushdino config get security.hmac_auth_enabled",
         "rushdino config set agent.tool_evaluation true",
         "rushdino runs abort r1",
-        "rushdino env stop env-1",
-        "rushdino kill-switch engage",
         "rushdino status",
         "",
     ] {
@@ -226,17 +197,14 @@ fn plain_commands_are_read_only() {
     for command in [
         "ls",
         "ls -la src",
-        "rushdino task list --project-id=p1 --request-id read-tasks | head -20",
-        "rushdino task get --id task_123",
         "rushdino run get --id=run_123 --request-id observe-run",
         "rushdino run wait --id run_123",
         "rushdino run wait --id run_123 --until actionable --timeout-ms 0",
         "rushdino run wait --timeout-ms=60000 --until=terminal --id=run_123",
-        "rushdino catalog list --scope project --available-only true --request-id read1 --json",
+        "rushdino catalog list --scope machine --available-only true --request-id read1 --json",
         "rushdino updates status",
-        "rushdino files read --workspace-id ws1 --path README.md --max-bytes 4000",
-        "rushdino process list; rushdino task list",
-        "rushdino project library upload --help",
+        "rushdino process list; rushdino status",
+        "rushdino skill list --help",
         "pwd && ls",
         "cd src && ls",
         "echo hello",
@@ -262,14 +230,7 @@ fn plain_commands_are_read_only() {
 fn everything_else_is_not_plain() {
     for command in [
         "rm -rf x",
-        "printf -v RUSHDINO_HOST elsewhere; rushdino task list",
-        "rushdino task list --project-id",
-        "rushdino task list --project-id=",
-        "rushdino task list --project-id --delete",
-        "rushdino task list --json",
-        "rushdino task get",
-        "rushdino task get --id t1 --id t2",
-        "rushdino task get --args-json '{\"id\":\"t1\"}'",
+        "printf -v RUSHDINO_HOST elsewhere; rushdino status",
         "rushdino run wait --args-file request.json",
         "rushdino run wait --id r1 --until finished",
         "rushdino run wait --id r1 --timeout-ms 60001",
@@ -280,17 +241,11 @@ fn everything_else_is_not_plain() {
         "rushdino run get r1",
         "rushdino run get --id r1 --until terminal",
         "rushdino run wait --id r1 --unknown value",
-        "rushdino task list extra-argument",
-        "rushdino task list --host evil",
-        "rushdino files read --workspace-id ws1 --path a --as-artifact true",
-        "rushdino workspace diff --workspace-id ws1",
         "rushdino process start -- echo --help",
-        "rushdino task list --json=delete",
-        "rushdino files read --args-file request.json",
-        "rushdino task list; function rushdino() { touch changed; }",
-        "rushdino task list | tee out.json",
-        "env RUSHDINO_HOME=/other rushdino task list",
-        "./rushdino task list",
+        "rushdino status; function rushdino() { touch changed; }",
+        "rushdino status | tee out.json",
+        "env RUSHDINO_HOME=/other rushdino status",
+        "./rushdino status",
         "cargo test",
         "npm install",
         "python3 x.py",
@@ -407,7 +362,7 @@ fn only_a_lone_rushdino_process_call_is_left_to_the_server() {
         "FOO=1 rushdino process list",
         "/tmp/rushdino process list",
         "env rushdino process list",
-        "rushdino task list",
+        "rushdino status",
     ] {
         assert!(!background_process_control(command), "{command}");
     }

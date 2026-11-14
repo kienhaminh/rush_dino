@@ -74,44 +74,7 @@ pub(crate) async fn resolve_runtime_run_overrides(
     overrides.provider = profile_overrides.provider;
     overrides.provider_name = profile_overrides.provider_name;
     overrides.model = profile_overrides.model;
-    // Persist the resolved profile even when it came from BackgroundChoices.
-    // Durable child Project runs must be able to replay the same provider after
-    // this foreground run has ended and its in-memory Provider is gone.
     overrides.profile_id = profile_overrides.profile_id;
-    Ok(overrides)
-}
-
-/// Project requests run later in the inbox, so pin the profile resolved when
-/// the request was admitted. The UI's automatic/manual choice and model must
-/// not be replaced by whichever profile Main selects before execution.
-pub(crate) async fn resolve_project_run_overrides(
-    state: &AppState,
-    profile_id: Option<String>,
-    model: Option<String>,
-    thinking_mode: Option<ThinkingLevel>,
-) -> rushdino_common::Result<AssistantRunOverrides> {
-    resolve_runtime_project_run_overrides(state.runtime.as_ref(), profile_id, model, thinking_mode)
-        .await
-}
-
-pub(crate) async fn resolve_runtime_project_run_overrides(
-    runtime: &RuntimeState,
-    profile_id: Option<String>,
-    model: Option<String>,
-    thinking_mode: Option<ThinkingLevel>,
-) -> rushdino_common::Result<AssistantRunOverrides> {
-    let requested_profile = profile_id
-        .as_deref()
-        .is_some_and(|profile_id| !profile_id.trim().is_empty());
-    let explicit_model = model.is_some();
-    let mut overrides =
-        resolve_runtime_run_overrides(runtime, profile_id, model, thinking_mode).await?;
-    if overrides.profile_id.is_none() {
-        overrides.profile_id = Some(runtime.background_choices().resolve().await?.profile_id);
-    }
-    if explicit_model && !requested_profile {
-        overrides.model_selection = Some(rushdino_common::config::ModelSelection::Manual);
-    }
     Ok(overrides)
 }
 

@@ -198,54 +198,6 @@ impl EpochStore {
             .map(|row| Ok((map_epoch(row)?, row.try_get("bound_at")?)))
             .collect()
     }
-
-    /// The Workflow run's Epoch with its bound time; a run keeps one Epoch.
-    pub async fn workflow_run_history(&self, workflow_id: &str) -> Result<Vec<(Epoch, String)>> {
-        let rows = sqlx::query(&format!(
-            "SELECT {EPOCH_COLUMNS}, p.bound_at FROM workflow_run_epochs p \
-             JOIN prompt_epochs e ON e.id = p.epoch_id WHERE p.workflow_id = ?1"
-        ))
-        .bind(workflow_id)
-        .fetch_all(self.pool.as_ref())
-        .await?;
-        rows.iter()
-            .map(|row| Ok((map_epoch(row)?, row.try_get("bound_at")?)))
-            .collect()
-    }
-
-    /// Binds `epoch_id` to the Workflow run unless it already has one; returns the bound Epoch.
-    pub async fn bind_workflow_run_once(&self, workflow_id: &str, epoch_id: &str) -> Result<Epoch> {
-        sqlx::query(
-            "INSERT OR IGNORE INTO workflow_run_epochs (workflow_id, epoch_id, bound_at) VALUES (?1, ?2, ?3)",
-        )
-        .bind(workflow_id)
-        .bind(epoch_id)
-        .bind(Utc::now().to_rfc3339())
-        .execute(self.pool.as_ref())
-        .await?;
-        self.workflow_run_epoch(workflow_id)
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("workflow run epoch {workflow_id}")))
-    }
-
-    pub async fn workflow_run_epoch(&self, workflow_id: &str) -> Result<Option<Epoch>> {
-        let row = sqlx::query(&format!(
-            "SELECT {EPOCH_COLUMNS} FROM workflow_run_epochs p JOIN prompt_epochs e ON e.id = p.epoch_id WHERE p.workflow_id = ?1"
-        ))
-        .bind(workflow_id)
-        .fetch_optional(self.pool.as_ref())
-        .await?;
-        row.as_ref().map(map_epoch).transpose()
-    }
-
-    pub async fn workflow_run_epoch_id(&self, workflow_id: &str) -> Result<Option<String>> {
-        Ok(
-            sqlx::query_scalar("SELECT epoch_id FROM workflow_run_epochs WHERE workflow_id = ?1")
-                .bind(workflow_id)
-                .fetch_optional(self.pool.as_ref())
-                .await?,
-        )
-    }
 }
 
 fn to_json<T: serde::Serialize>(value: &T) -> Result<String> {

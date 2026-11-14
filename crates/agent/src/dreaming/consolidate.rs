@@ -52,9 +52,8 @@ const PROPOSE_MAX_TOKENS: u32 = 3_000;
 
 const PROPOSE_INSTRUCTIONS: &str = "You maintain the assistant's derived Memory and Guidance \
 from Observations. Propose only these operations, as JSON {\"operations\":[...]}: \
-add {kind: memory|guidance, subject, attribute, scope: global|project:<id>|target:<name>, \
-polarity: positive|negative, conditions, target (Guidance only: main for global claims, \
-project for Project claims), issue (Guidance only: the recurring problem it addresses, \
+add {kind: memory|guidance, subject, attribute, scope: global|target:<name>, \
+polarity: positive|negative, conditions, target (Guidance only: main), issue (Guidance only: the recurring problem it addresses, \
 in a few words), text, qualifiers: [conditions, negations, scopes, dates and \
 entities the text must keep], evidence: [o labels], near_miss (Guidance only: the q label of a recent request where its \
 condition does not hold)}; merge {records: [r labels], text, \
@@ -171,7 +170,7 @@ impl Consolidator<'_> {
         let mut operations = 0;
         let mut spent = 0;
         loop {
-            let batch = store.list_since(self.scope.project(), after, BATCH).await?;
+            let batch = store.list_since(after, BATCH).await?;
             let Some(last) = batch.last().map(|observation| observation.sequence) else {
                 return Ok(Consolidated::Done);
             };
@@ -234,15 +233,7 @@ impl Consolidator<'_> {
             requests: HashMap::new(),
         };
         let mut lines = Vec::new();
-        match self.own_scope() {
-            Some(own) => lines.push(format!(
-                "This dream keeps one Project's Memory and Guidance: every claim's scope is {own}."
-            )),
-            None => lines.push(
-                "This dream writes no Project's claims: a claim's scope is global or target:<name>."
-                    .to_owned(),
-            ),
-        }
+        lines.push("A claim's scope is global or target:<name>.".to_owned());
         lines.push("Observations:".to_owned());
         for (index, observation) in batch.iter().enumerate() {
             let label = format!("o{}", index + 1);
@@ -332,19 +323,9 @@ impl Consolidator<'_> {
         let mut evidence = cited(&proposed.evidence, labels)?;
         evidence.sort_by_key(|observation| observation.sequence);
         let kind = kind_of(proposed)?;
-        let claim = self
-            .registered(claim_of(proposed, None, self.own_scope().as_deref())?)
-            .await?;
+        let claim = self.registered(claim_of(proposed, None)?).await?;
         let text = text_of(proposed, &kind)?;
-        let origin = self.origin(&evidence).await?;
-        if origin.only_isolated() {
-            return Err(Stop::Drop(
-                "it rests only on Observations raised by a Project that is now Isolated".to_owned(),
-            ));
-        }
-        if kind == "guidance" {
-            not_raised(&origin)?;
-        }
+        let origin = promote::Origin::of(&evidence);
         let target = if kind == "guidance" {
             supports_guidance(&evidence)?;
             Some(
@@ -357,8 +338,7 @@ impl Consolidator<'_> {
         } else {
             None
         };
-        if kind == "guidance" && !checks::guidance_target_supported(target.as_deref(), &claim.scope)
-        {
+        if kind == "guidance" && !checks::guidance_target_supported(target.as_deref()) {
             return Err(Stop::Drop(format!(
                 "Guidance target {} is not supported for delivery in this scope",
                 target.as_deref().unwrap_or("<missing>")
@@ -398,9 +378,7 @@ impl Consolidator<'_> {
                     }
                     plan.changes.push(change);
                     plan.operations += 1;
-                    if record.status == "waiting" && record.kind == "memory" {
-                        self.settle_memory(record, plan).await?;
-                    } else if record.status == "proposed" && record.kind == "memory" {
+                    if record.status == "proposed" && record.kind == "memory" {
                         self.regate_memory(record, plan).await?;
                     } else if record.status == "waiting" {
                         self.test_waiting(record, near_miss, plan).await?;
@@ -446,8 +424,6 @@ impl Consolidator<'_> {
                     cases,
                 } => ("proposed", text, detail, cases),
             }
-        } else if origin.waits() {
-            ("waiting", text, json!({}), vec![])
         } else {
             ("proposed", text, json!({}), vec![])
         };
@@ -519,7 +495,6 @@ impl Consolidator<'_> {
         let mut evidence = cited_optional(&proposed.evidence, labels)?;
         if record.kind == "guidance" {
             supports_guidance(&evidence)?;
-            not_raised(&self.origin(&evidence).await?)?;
         }
         let cited_ids: Vec<String> = evidence.iter().map(|o| o.id.clone()).collect();
         self.unblocked(&claim_of_record(&record), &cited_ids)
@@ -750,9 +725,7 @@ impl Consolidator<'_> {
         for part in &proposed.parts {
             let mut text = text_of(part, &input.kind)?;
             self.faithful(&text, &sources).await?;
-            let claim = self
-                .registered(claim_of(part, Some(&input), self.own_scope().as_deref())?)
-                .await?;
+            let claim = self.registered(claim_of(part, Some(&input))?).await?;
             let id = Uuid::new_v4().to_string();
             let qualifiers = checks::qualifiers_at_add(&text, &part.qualifiers);
             if input.kind == "guidance" {
@@ -948,10 +921,9 @@ impl Consolidator<'_> {
         let rows: Vec<String> = sqlx::query_scalar(&format!(
             "SELECT content FROM messages WHERE role='user' \
              AND {} ORDER BY rowid DESC LIMIT ?1",
-            messages_of(2)
+            messages_of()
         ))
         .bind(REQUESTS_SHOWN)
-        .bind(self.scope.project())
         .fetch_all(&**self.pool)
         .await?;
         Ok(rows
@@ -965,8 +937,6 @@ impl Consolidator<'_> {
     pub(super) fn waits(record: &DerivedRecord, text: &str) -> Option<String> {
         checks::waits_for_approval(&checks::Reach {
             kind: &record.kind,
-            target: record.target.as_deref(),
-            claim_scope: &record.claim_scope,
             text,
             stated: false,
         })
@@ -1038,7 +1008,7 @@ impl Consolidator<'_> {
         {
             return refused();
         }
-        let carried = records::newest_epoch_guidance(self.pool, self.scope).await?;
+        let carried = records::newest_epoch_guidance(self.pool).await?;
         for record in records::current(self.pool, self.scope).await? {
             if record.kind != "guidance" || !same(record.issue.as_deref()) {
                 continue;
@@ -1163,13 +1133,6 @@ impl Consolidator<'_> {
         Ok(contents(
             &self.observations(ids).await?.iter().collect::<Vec<_>>(),
         ))
-    }
-
-    /// The claim scope a Project dream writes, `project:<id>`; `None` for the global dream.
-    fn own_scope(&self) -> Option<String> {
-        self.scope
-            .project()
-            .map(|project| format!("project:{project}"))
     }
 
     pub(super) fn change(&self, operation: &str, status: &str) -> DreamChange {
@@ -1375,9 +1338,7 @@ fn cited_optional<'a>(
 }
 
 fn supported_record(record: &DerivedRecord) -> Checked<()> {
-    if record.kind == "guidance"
-        && !checks::guidance_target_supported(record.target.as_deref(), &record.claim_scope)
-    {
+    if record.kind == "guidance" && !checks::guidance_target_supported(record.target.as_deref()) {
         return Err(Stop::Drop(format!(
             "Guidance target {} is not supported for delivery in this scope",
             record.target.as_deref().unwrap_or("<missing>")
@@ -1404,16 +1365,6 @@ fn supports_guidance(evidence: &[&Observation]) -> Checked<()> {
     }
 }
 
-/// Refuses global Guidance whose user evidence a Project raised (ADR 0035).
-fn not_raised(origin: &promote::Origin) -> Checked<()> {
-    if origin.projects.is_empty() && !origin.isolated {
-        return Ok(());
-    }
-    Err(Stop::Drop(
-        "an Observation raised from a Project never supports global Guidance".to_owned(),
-    ))
-}
-
 /// Guidance `evidence` without its newest item, which the comprehension test holds out; all
 /// of it when there is only one.
 fn held_in<T>(evidence: &[T]) -> &[T] {
@@ -1437,14 +1388,8 @@ fn kind_of(proposed: &Proposed) -> Checked<String> {
     }
 }
 
-/// The claim `proposed` states, inheriting what it leaves out from `parent`. A Project dream
-/// passes its own claim scope as `own`: its claims default to it and may name no other. The
-/// global dream (`own` is `None`) writes no Project's claims; only that Project's dream does.
-fn claim_of(
-    proposed: &Proposed,
-    parent: Option<&DerivedRecord>,
-    own: Option<&str>,
-) -> Checked<Claim> {
+/// The claim `proposed` states, inheriting what it leaves out from `parent`.
+fn claim_of(proposed: &Proposed, parent: Option<&DerivedRecord>) -> Checked<Claim> {
     let pick = |value: &Option<String>, inherited: Option<&String>| {
         value
             .clone()
@@ -1459,19 +1404,9 @@ fn claim_of(
         ));
     };
     let scope = pick(&proposed.scope, parent.map(|parent| &parent.claim_scope))
-        .unwrap_or_else(|| own.unwrap_or("global").to_owned());
+        .unwrap_or_else(|| "global".to_owned());
     if !checks::valid_claim_scope(&scope) {
         return Err(Stop::Drop(format!("{scope} is not a claim scope")));
-    }
-    if let Some(own) = own.filter(|own| checks::normalize(own) != checks::normalize(&scope)) {
-        return Err(Stop::Drop(format!(
-            "a Project dream writes only claims scoped {own}, not {scope}"
-        )));
-    }
-    if own.is_none() && scope.starts_with("project:") {
-        return Err(Stop::Drop(format!(
-            "the global dream writes no claim scoped {scope}; only that Project's dream does"
-        )));
     }
     let polarity = pick(&proposed.polarity, parent.map(|parent| &parent.polarity))
         .unwrap_or_else(|| "positive".to_owned());

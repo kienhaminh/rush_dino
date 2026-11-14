@@ -164,14 +164,6 @@
   font-size: clamp(2.1rem, min(4.6vw, 7.4svh), 4rem);
 }
 
-@utility grid-paper {
-  background-image:
-    linear-gradient(var(--line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--line) 1px, transparent 1px);
-  background-size: 24px 24px;
-  background-position: -1px -1px;
-}
-
 @keyframes live-ring {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent); }
   50% { box-shadow: 0 0 0 5px color-mix(in srgb, currentColor 0%, transparent); }

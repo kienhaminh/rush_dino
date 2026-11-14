@@ -3,11 +3,11 @@ import { workspaceUrl } from "./workspaceUrl";
 
 test.each([
   ["/chat#/chat", "/chat"],
-  ["/projects/abc", "/projects/abc"],
+  ["/agents/abc", "/agents/abc"],
   ["/settings?section=providers", "/settings?section=providers"],
   ["/chat#/settings?section=providers", "/settings?section=providers"],
   ["/#/chat", "/chat"],
-  ["/#/projects/abc?tab=library#file", "/projects/abc?tab=library#file"],
+  ["/#/agents/abc?tab=activity#file", "/agents/abc?tab=activity#file"],
   ["/chat#workspace-content", "/chat#workspace-content"],
   ["/#//other.example/path", "/#//other.example/path"],
   ["/", "/"],

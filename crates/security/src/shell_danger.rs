@@ -179,12 +179,7 @@ fn read_only(name: &str, args: &[&str]) -> bool {
 
 fn cli_read_only(args: &[&str]) -> bool {
     // Help before any command arguments cannot launch a trailing shell payload.
-    let help_path = args.len() <= 3
-        || matches!(args, ["workflow", "run", _, _])
-        || matches!(
-            args,
-            ["project" | "projects", "library" | "spec" | "folder", _, _]
-        );
+    let help_path = args.len() <= 3;
     if args
         .last()
         .is_some_and(|arg| matches!(*arg, "--help" | "-h"))
@@ -195,51 +190,21 @@ fn cli_read_only(args: &[&str]) -> bool {
     {
         return true;
     }
-    if let [scope @ ("task" | "run"), action, rest @ ..] = args {
-        if matches!(
-            (*scope, *action),
-            ("task", "list" | "get") | ("run", "get" | "wait")
-        ) {
-            return task_run_read_only(scope, action, rest);
-        }
+    if let ["run", action @ ("get" | "wait"), rest @ ..] = args {
+        return run_read_only(action, rest);
     }
     let (rest, positionals, values, switches): (&[&str], usize, &[&str], &[&str]) = match args {
         ["status" | "health" | "doctor", rest @ ..] | ["updates", "status", rest @ ..] => {
             (rest, 0, &[], &[])
         }
-        ["workflow" | "agent" | "agents" | "skill" | "skills" | "cron" | "env", "get", rest @ ..] => {
-            (rest, 1, &[], &[])
-        }
-        ["workflow" | "agent" | "agents" | "skill" | "skills" | "cron" | "env", "list", rest @ ..]
-        | ["skill" | "skills", "catalog", rest @ ..]
-        | ["workflow", "run", "list", rest @ ..] => (rest, 0, &[], &[]),
-        ["workflow", "run", "get", rest @ ..] => (rest, 1, &[], &[]),
-        ["project" | "projects", "list", rest @ ..] => (rest, 0, &[], &[]),
-        ["project" | "projects", "get", rest @ ..] => (rest, 1, &["--project-id"], &[]),
-        ["project" | "projects", "folder", "list", rest @ ..] => (rest, 0, &["--project-id"], &[]),
-        ["project" | "projects", "workflow" | "conversation", "list", rest @ ..] => {
-            (rest, 1, &[], &[])
-        }
-        ["project" | "projects", "checks", rest @ ..] => (rest, 0, &["--dir"], &[]),
-        ["project" | "projects", "spec", "list", rest @ ..]
-        | ["project" | "projects", "library", "documents" | "marks" | "uploads", rest @ ..] => {
-            (rest, 0, &["--project"], &[])
-        }
-        ["project" | "projects", "spec", "get", rest @ ..]
-        | ["project" | "projects", "library", "upload-text", rest @ ..] => {
-            (rest, 1, &["--project"], &[])
-        }
-        ["project" | "projects", "library", "read", rest @ ..] => {
-            (rest, 1, &["--project", "--root"], &[])
-        }
-        ["session" | "sessions", "list", rest @ ..] => (rest, 0, &["--project"], &["--global"]),
+        ["agent" | "agents" | "skill" | "skills", "get", rest @ ..] => (rest, 1, &[], &[]),
+        ["agent" | "agents" | "skill" | "skills", "list", rest @ ..]
+        | ["skill" | "skills", "catalog", rest @ ..] => (rest, 0, &[], &[]),
+        ["session" | "sessions", "list", rest @ ..] => (rest, 0, &[], &[]),
         ["session" | "sessions", "get", rest @ ..] => (rest, 1, &[], &[]),
-        ["session" | "sessions", "search", rest @ ..] => (rest, 1, &["--project", "--limit"], &[]),
-        ["session" | "sessions", "history", rest @ ..] | ["cron", "runs", rest @ ..] => {
-            (rest, 1, &["--limit"], &[])
-        }
+        ["session" | "sessions", "search", rest @ ..] => (rest, 1, &["--limit"], &[]),
+        ["session" | "sessions", "history", rest @ ..] => (rest, 1, &["--limit"], &[]),
         ["run" | "runs", "list", rest @ ..] => (rest, 0, &["--state", "--limit"], &[]),
-        ["env", "logs", rest @ ..] => (rest, 1, &["--service", "--lines"], &[]),
         ["process" | "processes", "list", rest @ ..] => (rest, 0, &[], &[]),
         ["process" | "processes", "status", rest @ ..] => (rest, 1, &[], &[]),
         ["process" | "processes", "logs", rest @ ..] => (
@@ -251,11 +216,9 @@ fn cli_read_only(args: &[&str]) -> bool {
         ["process" | "processes", "wait", rest @ ..] => {
             (rest, 1, &["--for-output", "--timeout", "--since"], &[])
         }
-        ["worktree", "list", rest @ ..] => (rest, 0, &["--project", "--folder"], &[]),
         ["skill-proposal", "list", rest @ ..] => (rest, 0, &["--scope"], &[]),
         ["config", "get", rest @ ..] => (rest, 1, &[], &[]),
-        ["memory", "search", rest @ ..] => (rest, 1, &["--project", "--layer", "--limit"], &[]),
-        ["knowledge", "search", rest @ ..] => (rest, 1, &["--project", "--limit"], &[]),
+        ["memory", "search", rest @ ..] => (rest, 1, &["--limit"], &[]),
         ["catalog", "list", rest @ ..] => (
             rest,
             0,
@@ -272,55 +235,6 @@ fn cli_read_only(args: &[&str]) -> bool {
             (rest, 0, &[], &[])
         }
         ["machine", "usage", rest @ ..] => (rest, 0, &["--path"], &[]),
-        ["environment", "get", rest @ ..] => (rest, 0, &["--environment-id"], &[]),
-        ["execution", "get" | "wait", rest @ ..] => (
-            rest,
-            0,
-            &[
-                "--execution-id",
-                "--stdout-offset",
-                "--stderr-offset",
-                "--max-bytes",
-                "--cursor",
-                "--timeout-ms",
-            ],
-            &[],
-        ),
-        ["artifact", "get", rest @ ..] => (
-            rest,
-            0,
-            &["--artifact-id", "--offset-bytes", "--max-bytes"],
-            &[],
-        ),
-        ["artifact", "list", rest @ ..] => {
-            (rest, 0, &["--invocation-id", "--cursor", "--limit"], &[])
-        }
-        ["files", "find" | "search", rest @ ..] => (
-            rest,
-            0,
-            &[
-                "--workspace-id",
-                "--pattern",
-                "--query",
-                "--glob",
-                "--cursor",
-                "--limit",
-            ],
-            &[],
-        ),
-        ["files", "read", rest @ ..] => (
-            rest,
-            0,
-            &[
-                "--workspace-id",
-                "--path",
-                "--offset-bytes",
-                "--max-bytes",
-                "--expected-digest",
-            ],
-            &[],
-        ),
-        ["workspace", "status", rest @ ..] => (rest, 0, &["--workspace-id", "--limit"], &[]),
         _ => return false,
     };
     let mut words = rest.iter();
@@ -332,7 +246,7 @@ fn cli_read_only(args: &[&str]) -> bool {
         let (flag, inline) = word
             .split_once('=')
             .map_or((*word, None), |(flag, value)| (flag, Some(value)));
-        if values.contains(&flag) || matches!(flag, "--request-id" | "--task-id") {
+        if values.contains(&flag) || flag == "--request-id" {
             if inline
                 .or_else(|| words.next().copied())
                 .is_none_or(|value| value.is_empty() || value.starts_with('-'))
@@ -348,7 +262,7 @@ fn cli_read_only(args: &[&str]) -> bool {
     positional_count <= positionals
 }
 
-fn task_run_read_only(scope: &str, action: &str, args: &[&str]) -> bool {
+fn run_read_only(action: &str, args: &[&str]) -> bool {
     let mut words = args.iter();
     let mut seen = std::collections::BTreeSet::new();
     while let Some(word) = words.next() {
@@ -358,8 +272,7 @@ fn task_run_read_only(scope: &str, action: &str, args: &[&str]) -> bool {
         let allowed = match flag {
             "--request-id" => true,
             "--id" => action != "list",
-            "--project-id" => scope == "task" && action == "list",
-            "--until" | "--timeout-ms" => scope == "run" && action == "wait",
+            "--until" | "--timeout-ms" => action == "wait",
             _ => false,
         };
         if !allowed || !seen.insert(flag) {
@@ -381,7 +294,7 @@ fn task_run_read_only(scope: &str, action: &str, args: &[&str]) -> bool {
             return false;
         }
     }
-    action == "list" || seen.contains("--id")
+    seen.contains("--id")
 }
 
 fn git_read_only(args: &[&str]) -> bool {
@@ -639,15 +552,9 @@ fn rushdino(args: &[String]) -> Option<&'static str> {
     match words.as_slice() {
         ["reset", ..] => Some("deletes RushDino data"),
         ["uninstall", ..] => Some("removes RushDino"),
-        ["kill-switch", "release", ..] => Some("releases the kill switch"),
-        ["project" | "projects", "delete", ..]
-        | ["skill" | "skills", "remove", ..]
-        | ["agent" | "agents", "delete", ..]
-        | ["task" | "tasks", "delete", ..]
-        | ["workflow", "delete", ..]
-        | ["cron", "delete", ..] => Some("deletes data"),
-        ["env", "rm", ..] => Some("removes an Environment's worktree"),
-        ["project", "folder", "unlink", ..] => Some("unlinks a Project folder"),
+        ["skill" | "skills", "remove", ..] | ["agent" | "agents", "delete", ..] => {
+            Some("deletes data")
+        }
         ["config", "set", key, ..] if key.starts_with("security") => {
             Some("changes security settings")
         }

@@ -17,10 +17,10 @@ enum SeedFixtures {
         try decode("""
         [
           {"id": "u1", "role": "user", "created_at": "2026-09-28T09:10:00Z",
-           "content": "Fix the flaky retry test in the orchestration crate."},
+           "content": "Fix the flaky retry test in the scheduler crate."},
           {"id": "a1", "role": "assistant", "created_at": "2026-09-28T09:10:04Z", "content": "",
            "tool_calls": [{"id": "call-1", "name": "grep",
-                           "arguments": {"pattern": "retry_backoff", "path": "crates/server/src/orchestration"}}]},
+                           "arguments": {"pattern": "retry_backoff", "path": "crates/server/src/scheduler"}}]},
           {"id": "call-1", "role": "tool", "created_at": "2026-09-28T09:10:05Z",
            "content": "retry.rs:42: tokio::time::sleep(retry_backoff(attempt)).await;"},
           {"id": "a2", "role": "assistant", "created_at": "2026-09-28T09:11:40Z",
@@ -37,56 +37,6 @@ enum SeedFixtures {
         try decode("""
         {"id": "u3", "role": "user", "created_at": "2026-09-28T09:20:00Z", "traceId": "trace-failed",
          "content": "Then open the PR against dev."}
-        """)
-    }
-
-    static let runningWorkflowID = "workflow-release-notes"
-
-    static func workflows() throws -> [WorkflowSummary] {
-        try decode("""
-        [
-          {"workflowId": "\(runningWorkflowID)", "objective": "Publish the 0.9 release notes", "state": "running",
-           "workflowVersion": 2, "revisionId": "rev-2", "conversationId": "\(conversationID)",
-           "createdAt": "2026-09-28T08:40:00Z", "updatedAt": "2026-09-28T09:32:00Z"},
-          {"workflowId": "workflow-deps", "objective": "Update the Rust toolchain and dependencies", "state": "completed",
-           "workflowVersion": 1, "revisionId": "rev-1", "conversationId": "\(conversationID)", "createdAt": "2026-09-27T16:02:00Z", "updatedAt": "2026-09-27T17:20:00Z"},
-          {"workflowId": "workflow-bench", "objective": "Benchmark the knowledge graph import", "state": "failed",
-           "reason": "The benchmark host ran out of disk space.", "workflowVersion": 1, "revisionId": "rev-1",
-           "conversationId": "\(conversationID)",
-           "createdAt": "2026-09-27T11:15:00Z", "updatedAt": "2026-09-27T11:48:00Z"}
-        ]
-        """)
-    }
-
-    static func workflowDetail() throws -> WorkflowDetail {
-        try decode("""
-        {"workflowId": "\(runningWorkflowID)", "objective": "Publish the 0.9 release notes", "state": "running",
-         "workflowVersion": 2, "revisionId": "rev-2", "conversationId": "\(conversationID)",
-         "createdAt": "2026-09-28T08:40:00Z", "updatedAt": "2026-09-28T09:32:00Z",
-         "graph": {"schemaVersion": 1, "objective": "Publish the 0.9 release notes",
-           "criteria": ["Every merged PR since 0.8 is listed", "The page builds without warnings"],
-           "maxConcurrency": 2,
-           "nodes": [
-             {"id": "collect", "instructions": "List every PR merged into dev since the 0.8 tag.", "capability": "agent",
-              "dependsOn": [], "inputs": [], "outputs": ["prs"], "timeoutSeconds": 600, "maxAttempts": 2},
-             {"id": "group", "instructions": "Group the PRs into features, fixes and internal changes.", "capability": "agent",
-              "dependsOn": ["collect"], "inputs": ["prs"], "outputs": ["groups"], "timeoutSeconds": 600, "maxAttempts": 2},
-             {"id": "draft", "instructions": "Draft the release notes in the house style.", "capability": "agent",
-              "dependsOn": ["group"], "inputs": ["groups"], "outputs": ["notes"], "timeoutSeconds": 900, "maxAttempts": 2},
-             {"id": "review", "instructions": "Check every entry against its PR and fix wrong claims.", "capability": "agent",
-              "dependsOn": ["draft"], "inputs": ["notes"], "outputs": ["reviewed"], "timeoutSeconds": 900, "maxAttempts": 2},
-             {"id": "publish", "instructions": "Add the page to the landing site and build it.", "capability": "agent",
-              "dependsOn": ["review"], "inputs": ["reviewed"], "outputs": [], "timeoutSeconds": 600, "maxAttempts": 1}
-           ]},
-         "attempts": [
-           {"attemptId": "att-collect", "revisionId": "rev-2", "nodeId": "collect", "ordinal": 1, "status": "completed",
-            "output": "38 PRs merged since v0.8.0.", "startedAt": "2026-09-28T08:41:00Z", "completedAt": "2026-09-28T08:44:10Z"},
-           {"attemptId": "att-group", "revisionId": "rev-2", "nodeId": "group", "ordinal": 1, "status": "completed",
-            "output": "12 features, 19 fixes, 7 internal.", "startedAt": "2026-09-28T08:44:12Z", "completedAt": "2026-09-28T08:49:30Z"},
-           {"attemptId": "att-draft", "revisionId": "rev-2", "nodeId": "draft", "ordinal": 1, "status": "running",
-            "startedAt": "2026-09-28T08:49:32Z"}
-         ],
-         "availableActions": ["pause", "cancel"]}
         """)
     }
 

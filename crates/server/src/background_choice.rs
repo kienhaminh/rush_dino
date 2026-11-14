@@ -26,7 +26,7 @@ impl BackgroundChoices {
         resolve(&self.config.load(), &self.credentials_path, &self.pool).await
     }
 
-    /// The provider of a Workflow pinned to `profile_id` and `model` when it was created.
+    /// The provider pinned to `profile_id` and `model`.
     pub(crate) async fn resolve_pinned(
         &self,
         profile_id: &str,

@@ -17,47 +17,16 @@ use super::{
 #[derive(Debug, Clone, Default)]
 pub struct Attribution {
     pub conversation_id: Option<String>,
-    pub workflow_id: Option<String>,
-    pub node_attempt_id: Option<String>,
-    pub cron_job_id: Option<String>,
-    pub project_id: Option<String>,
     pub agent_id: Option<String>,
     pub epoch_id: Option<String>,
-    pub trial: Option<TrialIds>,
-}
-
-/// Stamped as attributes on every Span of a Trial.
-#[derive(Debug, Clone)]
-pub struct TrialIds {
-    pub experiment_id: String,
-    pub trial_id: String,
-}
-
-impl TrialIds {
-    fn stamp(&self, span: &mut SpanRecord) {
-        let mut attributes = span
-            .attributes_json
-            .as_deref()
-            .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
-            .filter(serde_json::Value::is_object)
-            .unwrap_or_else(|| serde_json::json!({}));
-        attributes["experiment_id"] = self.experiment_id.clone().into();
-        attributes["trial_id"] = self.trial_id.clone().into();
-        span.attributes_json = Some(attributes.to_string());
-    }
 }
 
 impl Attribution {
     fn overlay(&self, other: Attribution) -> Attribution {
         Attribution {
             conversation_id: other.conversation_id.or(self.conversation_id.clone()),
-            workflow_id: other.workflow_id.or(self.workflow_id.clone()),
-            node_attempt_id: other.node_attempt_id.or(self.node_attempt_id.clone()),
-            cron_job_id: other.cron_job_id.or(self.cron_job_id.clone()),
-            project_id: other.project_id.or(self.project_id.clone()),
             agent_id: other.agent_id.or(self.agent_id.clone()),
             epoch_id: other.epoch_id.or(self.epoch_id.clone()),
-            trial: other.trial.or(self.trial.clone()),
         }
     }
 }
@@ -159,7 +128,7 @@ impl TraceContext {
         )
     }
 
-    /// Handle to a span recorded earlier, e.g. a Workflow run that outlives one dispatch.
+    /// Handle to a span recorded earlier.
     pub fn attach(
         store: Arc<TraceStore>,
         trace_id: impl Into<String>,
@@ -242,7 +211,7 @@ impl TraceContext {
         let span_id = start.span_id.unwrap_or_else(|| Uuid::new_v4().to_string());
         let attribution = inherited.overlay(start.attribution);
         let kind = start.kind;
-        let mut record = SpanRecord {
+        let record = SpanRecord {
             span_id: span_id.clone(),
             trace_id: trace_id.clone(),
             parent_span_id: parent.as_ref().map(|p| p.span_id.clone()),
@@ -250,10 +219,6 @@ impl TraceContext {
             name: start.name.to_owned(),
             status: SpanStatus::Running,
             conversation_id: attribution.conversation_id.clone(),
-            workflow_id: attribution.workflow_id.clone(),
-            node_attempt_id: attribution.node_attempt_id.clone(),
-            cron_job_id: attribution.cron_job_id.clone(),
-            project_id: attribution.project_id.clone(),
             agent_id: attribution.agent_id.clone(),
             epoch_id: attribution.epoch_id.clone(),
             failure_class: None,
@@ -273,9 +238,6 @@ impl TraceContext {
             started_at: Utc::now().to_rfc3339(),
             ended_at: None,
         };
-        if let Some(trial) = &attribution.trial {
-            trial.stamp(&mut record);
-        }
         store.record(record);
         Arc::new(Self {
             trace_id,
@@ -305,10 +267,6 @@ impl TraceContext {
             name: name.to_owned(),
             status,
             conversation_id: attribution.conversation_id,
-            workflow_id: attribution.workflow_id,
-            node_attempt_id: attribution.node_attempt_id,
-            cron_job_id: attribution.cron_job_id,
-            project_id: attribution.project_id,
             agent_id: attribution.agent_id,
             epoch_id: attribution.epoch_id,
             failure_class: None,
@@ -330,10 +288,7 @@ impl TraceContext {
         }
     }
 
-    fn emit(&self, mut span: SpanRecord) {
-        if let Some(trial) = &self.attribution.trial {
-            trial.stamp(&mut span);
-        }
+    fn emit(&self, span: SpanRecord) {
         self.store.record(span);
     }
 
@@ -385,9 +340,6 @@ impl TraceContext {
         span.duration_ms = Some(timing.duration_ms);
         span.input_excerpt = Some(call.excerpt.clone());
         span.output_excerpt = Some(response_excerpt.to_owned());
-        if let Some(trial) = &self.attribution.trial {
-            trial.stamp(&mut span);
-        }
         if let Some(context) = &call.context {
             self.store.record_context(span, context.clone());
         } else {
@@ -458,17 +410,6 @@ impl TraceContext {
             attributes["previousPrefixDigest"] = previous.into();
         }
         attributes
-    }
-
-    /// A `control` Span under this one: a pause, cap hit or kill-switch change.
-    pub fn record_control(&self, name: &str, reason: &str, attributes: serde_json::Value) {
-        let mut span = self.leaf(SpanKind::Control, name, SpanStatus::Ok);
-        let mut attributes = attributes;
-        attributes["reason"] = reason.into();
-        span.attributes_json = Some(attributes.to_string());
-        span.duration_ms = Some(0);
-        span.output_excerpt = Some(reason.to_owned());
-        self.emit(span);
     }
 
     pub fn record_tool_call(

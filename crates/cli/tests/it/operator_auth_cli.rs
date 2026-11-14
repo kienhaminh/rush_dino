@@ -156,13 +156,13 @@ async fn an_upgraded_home_with_hmac_off_is_signed_and_the_cli_keeps_working() {
         .await
         .expect("persisted runs");
     assert_eq!(runs, 0, "refused background start had effects");
-    let background_status =
-        cli_env(home, &as_background, &["kill-switch", "status", "--json"]).await;
+    let background_status = cli_env(home, &as_background, &["process", "list", "--json"]).await;
     assert_eq!(
         background_status.code, 0,
         "a background session still reads: {}",
         background_status.stderr
     );
+    assert_eq!(background_status.envelope()["items"], json!([]));
 
     let main_token = state.runtime.caller_tokens().issue(
         Caller {
@@ -224,17 +224,13 @@ async fn an_upgraded_home_with_hmac_off_is_signed_and_the_cli_keeps_working() {
         "{}",
         agent_open.stderr
     );
-    let agent_projects = cli_env(home, &as_agent, &["kill-switch", "status", "--json"]).await;
+    let agent_status = cli_env(home, &as_agent, &["process", "list", "--json"]).await;
     assert_eq!(
-        agent_projects.code, 0,
+        agent_status.code, 0,
         "an agent route still works: {}",
-        agent_projects.stderr
+        agent_status.stderr
     );
-    assert!(
-        agent_projects.stdout.contains("\"via\":\"server\""),
-        "answered by the server: {}",
-        agent_projects.stdout
-    );
+    assert_eq!(agent_status.envelope()["items"], json!([]));
 
     let operator_config = cli_env(home, &[], &["config", "get", "log_level"]).await;
     assert_eq!(
@@ -271,7 +267,8 @@ async fn an_upgraded_home_with_hmac_off_is_signed_and_the_cli_keeps_working() {
             "unsignedAfterUpgrade": unsigned.as_u16(),
             "agentConfigExit": agent_config.code,
             "agentOpenExit": agent_open.code,
-            "agentKillSwitchStatusExit": agent_projects.code,
+            "agentProcessListExit": agent_status.code,
+            "backgroundProcessListExit": background_status.code,
             "backgroundStart": refusal,
             "backgroundDirectStart": denied,
             "runsAfterRefusal": runs,

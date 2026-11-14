@@ -131,7 +131,7 @@ private func analyticsReply(_ request: JSONValue) -> String {
     } else if hasTools {
         delta = #"{"choices":[{"index":0,"delta":{"content":"Done."},"finish_reason":"stop"}]}"#
     } else {
-        delta = #"{"choices":[{"index":0,"delta":{"content":"{\"triples\": []}"},"finish_reason":"stop"}]}"#
+        delta = #"{"choices":[{"index":0,"delta":{"content":"Done."},"finish_reason":"stop"}]}"#
     }
     let (prompt, completion, cached) = model == alphaModel ? (1_200, 30, 400) : (2_000, 50, 0)
     return SmokeMockProvider.events(delta: delta, prompt: prompt, completion: completion, cached: cached)

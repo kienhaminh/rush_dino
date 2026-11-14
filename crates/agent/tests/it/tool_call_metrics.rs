@@ -169,10 +169,10 @@ async fn serve_provider(
         .await
         .unwrap();
     });
-    let provider = ProviderService::from_config(&ProviderConfig::Ollama {
-        base_url: format!("http://{address}/v1"),
+    let provider = ProviderService::from_config(&ProviderConfig::OpenRouter {
         model: "metrics-test-model".to_owned(),
-        api_key: None,
+        api_key: "fixture-key".to_owned(),
+        base_url: Some(format!("http://{address}/v1")),
     })
     .unwrap();
     (Arc::new(provider), task)

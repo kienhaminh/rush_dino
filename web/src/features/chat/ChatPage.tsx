@@ -2,7 +2,6 @@ import "./ChatMotion.css";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   Fragment,
-  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -25,14 +24,8 @@ import { AsyncContent } from "../../components/AsyncContent";
 import { HeaderIconButton } from "../../app/HeaderIconButton";
 import { PageActions } from "@/components/PageActions";
 import { useChat } from "./useChat";
-import { InlineUiSend } from "../inline-ui/send";
 import { EmptyChatState } from "./EmptyChatState";
-import {
-  ActiveTurn,
-  FailureBubble,
-  TracedAgentTurn,
-  UserTurn,
-} from "./TurnView";
+import { ActiveTurn, AgentTurn, FailureBubble, UserTurn } from "./TurnView";
 import { turnLayout } from "./turnLayout";
 import { isOutgoingRecorded, type OutgoingMessage } from "./outgoingMessage";
 import {
@@ -90,7 +83,10 @@ export function ChatPage() {
   const messages = useMemo(
     () =>
       data?.messages.filter(
-        (m) => ["user", "assistant"].includes(m.role) && m.content,
+        (m) =>
+          ["user", "assistant"].includes(m.role) &&
+          m.content &&
+          !m.tool_calls?.length,
       ) ?? [],
     [data?.messages],
   );
@@ -195,7 +191,7 @@ export function ChatPage() {
             <>
               <div className="relative min-h-0 flex-1 overflow-hidden">
                 <div className="chat-header-blur" aria-hidden="true" />
-                {messages.length === 0 && !outgoing ? (
+                {messages.length === 0 && !outgoing && !activeRun ? (
                   <ScrollArea
                     className="size-full"
                     viewportProps={{
@@ -227,32 +223,15 @@ export function ChatPage() {
                           className="mx-auto w-full max-w-[816px]"
                           layout="transcript"
                         >
-                          <InlineUiSend.Provider
-                            value={
-                              busy
-                                ? null
-                                : (message) =>
-                                    composerRef.current?.send(message, [])
-                            }
-                          >
-                            <MessageList
-                              messages={messages}
-                              lastUserIndex={lastUserIndex}
-                              busy={busy}
-                              failed={latest?.state === "failed"}
-                              onCopyToComposer={pickDraft}
-                              onSendAgain={handleSendAgain}
-                              layout={layout}
-                              activeTurn={
-                                activeRun ? (
-                                  <ActiveTurn
-                                    trace={activeTrace}
-                                    notes={layout.activeNotes}
-                                  />
-                                ) : null
-                              }
-                            />
-                          </InlineUiSend.Provider>
+                          <MessageList
+                            messages={messages}
+                            lastUserIndex={lastUserIndex}
+                            busy={busy}
+                            failed={latest?.state === "failed"}
+                            onCopyToComposer={pickDraft}
+                            onSendAgain={handleSendAgain}
+                            layout={layout}
+                          />
                           {outgoing && (
                             <MessageScrollerItem messageId="outgoing">
                               <UserTurn
@@ -270,6 +249,11 @@ export function ChatPage() {
                                   composerRef.current?.send(
                                     outgoing.body.message,
                                     outgoing.body.skillNames,
+                                    outgoing.state === "unconfirmed" ||
+                                      activeRun?.id ===
+                                        outgoing.body.steering?.runId
+                                      ? outgoing.body.steering
+                                      : undefined,
                                   )
                                 }
                                 onDismiss={
@@ -283,12 +267,9 @@ export function ChatPage() {
                               />
                             </MessageScrollerItem>
                           )}
-                          {activeRun && layout.activeHeaderIndex === null && (
+                          {activeRun && (
                             <MessageScrollerItem messageId="working">
-                              <ActiveTurn
-                                trace={activeTrace}
-                                notes={layout.activeNotes}
-                              />
+                              <ActiveTurn traceId={activeRun.traceId} />
                             </MessageScrollerItem>
                           )}
                           {!activeRun &&
@@ -394,7 +375,6 @@ function MessageList({
   onCopyToComposer,
   onSendAgain,
   layout,
-  activeTurn,
 }: {
   messages: Message[];
   lastUserIndex: number;
@@ -403,13 +383,12 @@ function MessageList({
   onCopyToComposer: (content: string) => void;
   onSendAgain: () => void;
   layout: ReturnType<typeof turnLayout>;
-  activeTurn: ReactNode;
 }) {
   const today = new Date();
   let previous: string | null = null;
   return messages.map((message, index) => {
-    if (layout.hidden.has(index)) return null;
-    const traceId = layout.headers.get(index) ?? null;
+    const traceId = layout.traceIds.get(index) ?? null;
+    const compactActions = layout.consecutive.has(index + 1);
     const date = new Date(message.created_at);
     const key = Number.isNaN(date.getTime()) ? null : localDateKey(date);
     const separator =
@@ -426,24 +405,23 @@ function MessageList({
             </Marker>
           </MessageScrollerItem>
         )}
-        {index === layout.activeHeaderIndex && activeTurn && (
-          <MessageScrollerItem messageId="working">
-            {activeTurn}
-          </MessageScrollerItem>
-        )}
-        <MessageScrollerItem messageId={message.id}>
+        <MessageScrollerItem
+          messageId={message.id}
+          consecutive={layout.consecutive.has(index)}
+        >
           {message.role === "user" ? (
             <UserTurn
               message={message}
+              compactActions={compactActions}
               onCopyToComposer={
                 !busy && index === lastUserIndex ? onCopyToComposer : undefined
               }
             />
           ) : (
-            <TracedAgentTurn
+            <AgentTurn
               message={message}
               traceId={traceId}
-              notes={layout.notes.get(index)}
+              compactActions={compactActions}
               onSendAgain={
                 !busy && !failed && index === messages.length - 1
                   ? onSendAgain

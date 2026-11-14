@@ -1,9 +1,9 @@
-//! Sessions as people and agents list them: summaries with status, context use and Project
-//! layer (ADR 0049), filtered by Project and by what the calling agent may see.
+//! Sessions as people and agents list them: summaries with status and context use, filtered by
+//! what the calling agent may see.
 use chrono::{DateTime, Duration, Utc};
 use rushdino_common::{AppError, Result};
 use rushdino_providers::catalog::context_budget;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::{
     caller::{self, Caller},
@@ -40,10 +40,6 @@ pub struct SessionSummary {
     pub queued_run_count: usize,
     pub last_run_id: Option<String>,
     pub context_window: SessionContextWindowSummary,
-    /// `project` for a session of a Project, `global` for a general one (ADR 0049).
-    pub layer: &'static str,
-    pub project_id: Option<String>,
-    pub project_name: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -53,26 +49,6 @@ pub struct SessionDetail {
     pub messages: Vec<rushdino_common::models::Message>,
     #[serde(flatten)]
     pub epoch: EpochStatus,
-}
-
-/// Which sessions a listing wants: one Project's, only general ones, or all.
-#[derive(Debug, Default, Clone, Deserialize)]
-pub struct SessionFilter {
-    pub project: Option<String>,
-    #[serde(default)]
-    pub global: bool,
-}
-
-impl SessionFilter {
-    /// Whether a session of `project` is listed for `caller`.
-    pub fn admits(&self, project: Option<&str>, caller: Option<&Caller>) -> bool {
-        let wanted = match (&self.project, self.global) {
-            (_, true) => project.is_none(),
-            (Some(wanted), false) => project == Some(wanted.as_str()),
-            (None, false) => true,
-        };
-        wanted && caller::sees_session(caller, project)
-    }
 }
 
 /// What a session is doing, from its newest runs.
@@ -117,18 +93,15 @@ fn truncate_preview(content: &str) -> String {
 }
 
 impl crate::engine::AgentEngine {
-    /// The user sessions `filter` wants that `caller` may see.
-    pub async fn list_sessions(
-        &self,
-        filter: &SessionFilter,
-        caller: Option<&Caller>,
-    ) -> Result<Vec<SessionSummary>> {
+    /// The user sessions `caller` may see.
+    pub async fn list_sessions(&self, caller: Option<&Caller>) -> Result<Vec<SessionSummary>> {
+        if !caller::sees_session(caller) {
+            return Ok(Vec::new());
+        }
         let conversations = self.list_conversations().await?;
         let mut items = Vec::with_capacity(conversations.len());
         for conversation in conversations {
-            if filter.admits(conversation.project_id.as_deref(), caller) {
-                items.push(self.session_summary(&conversation.id).await?);
-            }
+            items.push(self.session_summary(&conversation.id).await?);
         }
         Ok(items)
     }
@@ -151,7 +124,7 @@ impl crate::engine::AgentEngine {
         pending_epoch: bool,
     ) -> Result<SessionDetail> {
         let session = self.session_summary(id).await?;
-        if !caller::sees_session(caller, session.project_id.as_deref()) {
+        if !caller::sees_session(caller) {
             return Err(AppError::NotFound("session not found".into()));
         }
         let messages = self.get_conversation_messages(id).await?;
@@ -170,10 +143,7 @@ impl crate::engine::AgentEngine {
         id: &str,
         caller: Option<&Caller>,
     ) -> Result<SessionSummary> {
-        if caller.is_some() {
-            let project = self.get_session_record(id).await?.conversation.project_id;
-            caller::ensure_sees_session(caller, project.as_deref(), "session")?;
-        }
+        caller::ensure_sees_session(caller, "session")?;
         self.reset_session(id).await?;
         self.session_summary(id).await
     }
@@ -185,10 +155,7 @@ impl crate::engine::AgentEngine {
         caller: Option<&Caller>,
         limit: i64,
     ) -> Result<Vec<RunSnapshot>> {
-        if caller.is_some() {
-            let project = self.get_session_record(id).await?.conversation.project_id;
-            caller::ensure_sees_session(caller, project.as_deref(), "session")?;
-        }
+        caller::ensure_sees_session(caller, "session")?;
         self.list_session_runs(id, limit).await
     }
 
@@ -250,24 +217,7 @@ impl crate::engine::AgentEngine {
             conversation.conversation.updated_at,
             Utc::now(),
         );
-        let project_id = conversation.conversation.project_id.clone();
-        let project_name = match &project_id {
-            Some(project_id) => {
-                sqlx::query_scalar("SELECT name FROM projects WHERE id=?")
-                    .bind(project_id)
-                    .fetch_optional(self.pool.as_ref())
-                    .await?
-            }
-            None => None,
-        };
         Ok(SessionSummary {
-            layer: if project_id.is_some() {
-                "project"
-            } else {
-                "global"
-            },
-            project_id,
-            project_name,
             id: conversation.conversation.id,
             title: conversation.conversation.title,
             created_at: conversation.conversation.created_at.to_rfc3339(),

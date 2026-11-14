@@ -113,21 +113,6 @@ struct SkillDetailPane: View {
                     }
                 }
             }
-            fact("Evals") {
-                if let evals = skill.evals {
-                    HStack(spacing: 4) {
-                        Text(evalsSummary(evals))
-                            .foregroundStyle(evals.lastRun?.status == "failed" ? Theme.danger : Theme.text)
-                        if let run = evals.lastRun {
-                            Text("·").foregroundStyle(Theme.textSubtle)
-                            Button("See Experiments") { store.openExperiment(run.experimentId) }
-                                .buttonStyle(.textLink)
-                        }
-                    }
-                } else {
-                    Text("No eval suite").foregroundStyle(Theme.textSubtle)
-                }
-            }
             fact("File") {
                 Text(skill.path)
                     .font(.system(size: 11.5, design: .monospaced))
@@ -139,13 +124,6 @@ struct SkillDetailPane: View {
             }
         }
         .padding(.bottom, 18)
-    }
-
-    private func evalsSummary(_ evals: SkillEvals) -> String {
-        let inputs = "\(evals.inputs) \(evals.inputs == 1 ? "input" : "inputs")"
-        guard let run = evals.lastRun else { return "\(inputs) · never run" }
-        let when = run.date.map(ServerDate.dayMonth)
-        return ["\(inputs)", "last run \(run.status)", when].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func fact<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

@@ -1,8 +1,5 @@
-//! Starts the global dream and one dream per Project when they are due (ADR 0035), on one
-//! schedule: once a day in the configured overnight window, or at the next idle period after a
-//! missed window. Due dreams run one at a time: every Project's in Project order, then the
-//! global dream, each to its end. A Project with nothing new since its checkpoint ends its
-//! dream as skipped.
+//! Starts the dream when it is due (ADR 0035), on one schedule: once a day in the configured
+//! overnight window, or at the next idle period after a missed window.
 use chrono::{DateTime, Local, Utc};
 use tokio::time::{sleep, Duration};
 
@@ -25,21 +22,10 @@ pub(crate) fn spawn_dream_scheduler(state: AppState) {
     });
 }
 
-/// One scheduler pass shared by the overnight loop and the test-support entry point.
-pub(crate) async fn run_due_dreams(state: &AppState, booted: DateTime<Utc>) -> Result<()> {
-    let projects: Vec<String> =
-        sqlx::query_scalar("SELECT id FROM projects ORDER BY created_at, id")
-            .fetch_all(state.pool().as_ref())
-            .await?;
-    // Project dreams finish first, so the global dream reads what they raised tonight.
-    let scopes = projects
-        .into_iter()
-        .map(DreamScope::Project)
-        .chain([DreamScope::Global]);
-    for scope in scopes {
-        if let Err(error) = run_due_dream(state, booted, scope.clone()).await {
-            tracing::warn!(scope = scope.as_str(), %error, "scheduled dream did not run");
-        }
+/// One scheduler pass of the overnight loop.
+async fn run_due_dreams(state: &AppState, booted: DateTime<Utc>) -> Result<()> {
+    if let Err(error) = run_due_dream(state, booted, DreamScope::Global).await {
+        tracing::warn!(%error, "scheduled dream did not run");
     }
     Ok(())
 }
@@ -64,7 +50,7 @@ async fn run_due_dream(state: &AppState, booted: DateTime<Utc>, scope: DreamScop
         return Ok(());
     }
     match engine
-        .dreamer(&scope)
+        .dreamer()
         .await?
         .run(
             scope,

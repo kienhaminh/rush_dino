@@ -133,7 +133,7 @@ async fn connection_checks_persist_per_profile_until_the_profile_changes() {
     assert_eq!(unpicked["ok"], false, "{unpicked}");
     assert_eq!(
         unpicked["message"],
-        "Choose a model for second in chat first, then test again."
+        "Set a model for second with `rushdino configure --model` first, then test again."
     );
     let (_, second) = send(&app, Method::GET, "/api/providers/second/connection", None).await;
     assert!(second.is_null(), "a refused test records nothing: {second}");

@@ -28,8 +28,6 @@ export default defineConfig([
   {
     ignores: [
       "dist/**",
-      "dist-panel/**",
-      "public/openui/**",
       "node_modules/**",
     ],
   },
@@ -117,13 +115,6 @@ export default defineConfig([
     // The mascot is fixed brand artwork, not a themeable interface control.
     files: ["src/features/chat/MascotAvatar.tsx"],
     rules: { "shadcn/no-raw-colors": "off" },
-  },
-  {
-    files: [
-      "src/features/intelligent-ui/library.tsx",
-      "src/features/intelligent-ui/panel.tsx",
-    ],
-    rules: { "react-refresh/only-export-components": "off" },
   },
   { files: ["vite.config.ts"], languageOptions: { globals: globals.node } },
 ]);

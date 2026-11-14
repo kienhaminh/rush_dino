@@ -23,29 +23,18 @@ private extension View {
 /// in the empty space, so they never shift the transcript.
 struct UserTurn: View {
     let message: ChatMessage
-    /// Names the sender when the turn is not the operator's own (a Telegram participant).
-    var speaker: String?
     /// Set on the latest user turn while the composer is free.
     var edit: (() -> Void)?
 
     @State private var hover = TurnHover()
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 3) {
-            if let speaker {
-                Text(speaker)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Theme.textSubtle)
-                    .padding(.trailing, 4)
-            }
-            row
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        row
     }
 
     private var row: some View {
         VStack(alignment: .trailing, spacing: 3) {
-            Text(displayContent)
+            Text(message.content)
                 .font(.system(size: Theme.body))
                 .lineSpacing(4)
                 .foregroundStyle(Theme.text)
@@ -68,16 +57,7 @@ struct UserTurn: View {
         .contentShape(Rectangle())
         .onHover { hover.inside = $0 }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(speaker ?? "You"): \(message.content)")
-    }
-
-    private var displayContent: AttributedString {
-        guard message.content.contains("](rushdino://projects/"),
-              let linked = try? AttributedString(
-                markdown: message.content,
-                options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-              ) else { return AttributedString(message.content) }
-        return linked
+        .accessibilityLabel("You: \(message.content)")
     }
 }
 
@@ -121,23 +101,9 @@ struct AgentTurnView: View {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(turn.segments) { segment in
                     if case .text(let message) = segment {
-                        let inlinePanel = message.panel.flatMap { panel in
-                            panel.supportsNativeRenderer && !message.id.isEmpty && store?.api != nil ? panel : nil
-                        }
-                        let text = inlinePanel.map { $0.explanation(in: message.content) } ?? message.content
-                        VStack(alignment: .leading, spacing: 6) {
-                            if !text.isEmpty {
-                                MarkdownText(source: text, bodySize: Theme.body)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            if let panel = inlinePanel, let store, let conversationID {
-                                OpenUIInlinePanel(
-                                    store: store,
-                                    conversationID: conversationID,
-                                    messageID: message.id,
-                                    panel: panel
-                                )
-                            }
+                        if !message.content.isEmpty {
+                            MarkdownText(source: message.content, bodySize: Theme.body)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 }

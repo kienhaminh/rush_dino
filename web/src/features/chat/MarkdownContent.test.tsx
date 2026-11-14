@@ -98,19 +98,18 @@ test("splits a title the model ran into a pipe-led table's header", async () => 
   await unmount();
 });
 
-test("opens workspace links in the app and keeps unsafe links as text", async () => {
+test("keeps unsafe and app-scheme links as text", async () => {
   const { host, unmount } = await render(
-    "[Site](rushdino://projects/p%201) [Docs](https://bun.sh/docs) " +
+    "[Site](rushdino://app/x) [Docs](https://bun.sh/docs) " +
       "[Bad](javascript:alert(1)) and https://a.dev/x.",
   );
   const links = [...host.querySelectorAll("a.md-link")];
   expect(links.map((link) => link.getAttribute("href"))).toEqual([
-    "/projects/p%201",
     "https://bun.sh/docs",
     "https://a.dev/x",
   ]);
-  expect(links[0]!.getAttribute("target")).toBeNull();
-  expect(links[1]!.getAttribute("target")).toBe("_blank");
+  expect(links[0]!.getAttribute("target")).toBe("_blank");
+  expect(host.textContent).toContain("Site");
   expect(host.textContent).toContain("Bad");
   await unmount();
 });

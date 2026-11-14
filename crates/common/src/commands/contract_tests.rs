@@ -1,51 +1,27 @@
-//! The shipped `project` contracts. Failure modes:
-//! 1. the scope has no folder command, so an agent asked to link a folder
-//!    finds nothing in `catalog.list`;
-//! 2. a folder change shares the read capability, so whoever may read a
-//!    project may also widen its folders;
-//! 3. a folder change is documented as an observation;
-//! 4. the generated CLI line does not take the inputs the contract requires.
+//! The shipped `machine` contracts. Failure modes:
+//! 1. a cleanup shares the read capability, so whoever may read the host's status may also
+//!    empty its caches;
+//! 2. a cleanup is documented as an observation;
+//! 3. an agent can see an operator-only command in `catalog.list`.
 use super::*;
 
-const PROJECT_COMMANDS: [(&str, &str); 5] = [
-    ("project.list", "project.read"),
-    ("project.get", "project.read"),
-    ("project.folder.list", "project.read"),
-    ("project.folder.link", "project.folder.link"),
-    ("project.folder.unlink", "project.folder.unlink"),
-];
-
 #[test]
-fn project_scope_documents_folder_commands_for_tasks() {
+fn machine_cleanup_is_an_operator_only_administration_not_a_read() {
     let catalog = Catalog::compiled();
-    for (id, capability) in PROJECT_COMMANDS {
-        let contract = catalog
-            .command(id)
-            .unwrap_or_else(|| panic!("{id} missing"));
-        assert_eq!(contract.scope, "project", "{id}");
-        assert_eq!(contract.declared, Declared::Delivered, "{id}");
-        assert_eq!(contract.audience, Audience::Task, "{id}");
-        assert_eq!(contract.required_capabilities, [capability], "{id}");
-        let observes = contract.effects == [Effect::Observation];
-        assert_eq!(observes, capability == "project.read", "{id}");
+    let status = catalog.command("machine.status").expect("machine.status");
+    let cleanup = catalog.command("machine.cleanup").expect("machine.cleanup");
+    assert_eq!(status.effects, [Effect::Observation]);
+    assert_eq!(status.audience, Audience::Task);
+    assert_ne!(cleanup.effects, [Effect::Observation]);
+    assert_eq!(cleanup.audience, Audience::Operator);
+    assert_ne!(cleanup.required_capabilities, status.required_capabilities);
+    for contract in [status, cleanup] {
+        assert_eq!(contract.declared, Declared::Delivered, "{}", contract.id);
         assert_eq!(
             contract.input_schema["additionalProperties"],
-            Value::Bool(false)
+            Value::Bool(false),
+            "{}",
+            contract.id
         );
     }
-
-    let link = catalog.command("project.folder.link").unwrap();
-    assert_eq!(
-        link.input_schema["required"],
-        serde_json::json!(["projectId", "path"])
-    );
-    let cli = &link.examples[0].cli;
-    assert!(cli.starts_with("rushdino project folder link "), "{cli}");
-    assert!(
-        cli.contains(" --project-id proj_") && cli.contains(" --path /"),
-        "{cli}"
-    );
-    let unlink = catalog.command("project.folder.unlink").unwrap();
-    let flags: Vec<String> = unlink.typed_flags().into_iter().map(|f| f.0).collect();
-    assert_eq!(flags, ["folderId", "path", "projectId"]);
 }

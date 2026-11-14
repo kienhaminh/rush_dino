@@ -28,7 +28,6 @@ async fn canonical_model_identity_keeps_legacy_summary_cursor_and_owner_epoch() 
                     l1_static: "Owner prompt".to_owned(),
                     l2_slow: String::new(),
                     l3_fast: String::new(),
-                    project_context: String::new(),
                     guidance: String::new(),
                     pinned_instructions: String::new(),
                 },

@@ -3,7 +3,7 @@
 //!
 //! Failure scenarios this E2E guards:
 //! - a teammate's search returns no labelled file hit when the answer lives in MEMORY.md;
-//! - the response omits the precedence contract that explains Project vs global scope.
+//! - the response keeps a layer split now that Memory has one install-wide scope.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/memory_teammate.json`.
 use reqwest::Method;
@@ -16,7 +16,6 @@ use crate::support::{
     server::write_artifact,
 };
 use rushdino_agent::caller::Caller;
-use rushdino_agent::recall::memory::PRECEDENCE_ACROSS;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_teammate_memory_search_returns_labelled_sources() {
@@ -41,38 +40,20 @@ async fn a_teammate_memory_search_returns_labelled_sources() {
             token.secret(),
             Method::POST,
             "/api/agent-tools/memory",
-            json!({"args": {"query": "oolong", "layer": "global"}}),
+            json!({"args": {"query": "oolong"}}),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{parsed}");
-    assert_eq!(
-        parsed["global"]["files"][0]["path"], "MEMORY.md",
-        "{parsed}"
-    );
+    assert_eq!(parsed["files"][0]["path"], "MEMORY.md", "{parsed}");
     assert!(
-        parsed["global"]["files"][0]["snippet"]
+        parsed["files"][0]["snippet"]
             .as_str()
             .is_some_and(|snippet| snippet.contains("The user drinks oolong tea.")),
         "{parsed}"
     );
     assert!(
-        parsed.get("precedence").is_none(),
-        "global-only search: {parsed}"
+        parsed.get("global").is_none() && parsed.get("projects").is_none(),
+        "one install-wide scope, no layers: {parsed}"
     );
-    let (status, all) = api
-        .call_as(
-            token.secret(),
-            Method::POST,
-            "/api/agent-tools/memory",
-            json!({"args": {"query": "oolong", "layer": "all"}}),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{all}");
-    assert_eq!(all["precedence"], PRECEDENCE_ACROSS, "{all}");
-    assert!(all["projects"].is_array(), "labelled Project layers: {all}");
-    assert_eq!(all["global"], parsed["global"], "{all}");
-    write_artifact(
-        "memory_teammate.json",
-        &json!({"globalOnly": parsed, "allLayers": all}),
-    );
+    write_artifact("memory_teammate.json", &json!({"search": parsed}));
 }

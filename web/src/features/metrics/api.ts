@@ -19,8 +19,6 @@ export type MetricsTotals = {
   failedRuns: number;
   toolCalls: number;
   toolErrors: number;
-  workflows: number;
-  cronRuns: number;
   logErrors: number;
 };
 export type MetricsBucket = Pick<
@@ -145,8 +143,6 @@ export type MetricsResponse = {
   subscriptions: Subscription[];
   runStates: LabelCount[];
   runKinds: LabelCount[];
-  workflowStates: LabelCount[];
-  cronStatuses: LabelCount[];
   logLevels: LabelCount[];
   cache: {
     calls: number;

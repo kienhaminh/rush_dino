@@ -119,7 +119,6 @@ struct MetricsView: View {
                     label: "Conversations", value: MetricsFormat.compact(totals.conversations),
                     note: "\(MetricsFormat.compact(totals.messages)) messages"
                 )
-                MinorStat(label: "Workflows", value: MetricsFormat.compact(totals.workflows), note: "\(totals.cronRuns) automation runs")
                 MinorStat(
                     label: "Log errors", value: MetricsFormat.compact(totals.logErrors), note: "server log",
                     tone: totals.logErrors > 0 ? .danger : nil
@@ -138,8 +137,6 @@ struct MetricsView: View {
                 TokensByModelList(models: report.models)
                 StateCountsColumn(blocks: [
                     ("Runs by state", report.runStates),
-                    ("Workflows by state", report.workflowStates),
-                    ("Automation runs", report.cronStatuses),
                     ("Server log levels", report.logLevels),
                 ])
             }
@@ -176,10 +173,6 @@ enum MetricsFormat {
             : Int(ms.rounded()).formatted() + " ms"
     }
 
-    /// A 0–1 rate as a whole percentage, or "—" when unknown.
-    static func rate(_ value: Double?) -> String {
-        value.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "—"
-    }
 
     static func percent(_ part: Int, of whole: Int) -> String {
         guard whole > 0 else { return "0%" }

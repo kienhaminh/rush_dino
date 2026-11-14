@@ -56,8 +56,3 @@ pub(crate) fn insert_time_message(request: &mut ChatRequest, message: Message) {
         .unwrap_or(request.messages.len());
     request.messages.insert(index, message);
 }
-
-pub(crate) fn add_current_time(request: &mut ChatRequest) {
-    let message = current_time_message_for(&request.messages);
-    insert_time_message(request, message);
-}

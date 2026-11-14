@@ -96,15 +96,15 @@ async fn runs_from_different_sessions_on_one_conversation_are_serialized() {
         .submit_assistant_run("ws-desktop", "main", "Desktop", "hi", "openai", "gpt-5")
         .await
         .expect("submit desktop run");
-    let (telegram, telegram_started) = runtime
-        .submit_assistant_run("gw-telegram", "main", "Telegram", "yo", "openai", "gpt-5")
+    let (second, second_started) = runtime
+        .submit_assistant_run("gw-second", "main", "Second", "yo", "openai", "gpt-5")
         .await
-        .expect("submit telegram run");
+        .expect("submit second run");
 
     assert!(desktop_started);
-    assert!(!telegram_started, "second session on main waits its turn");
-    assert_eq!(telegram.state, RunState::Queued);
-    assert_eq!(telegram.queue_position, Some(1));
+    assert!(!second_started, "second session on main waits its turn");
+    assert_eq!(second.state, RunState::Queued);
+    assert_eq!(second.queue_position, Some(1));
 
     runtime
         .mark_completed(&desktop.id, "desktop finished")
@@ -114,33 +114,27 @@ async fn runs_from_different_sessions_on_one_conversation_are_serialized() {
         .finish_assistant_run(&desktop.id)
         .await
         .expect("advance lane");
-    assert_eq!(next.as_deref(), Some(telegram.id.as_str()));
-    let telegram = runtime.get_run(&telegram.id).await.expect("reload");
-    assert_eq!(telegram.state, RunState::Running);
+    assert_eq!(next.as_deref(), Some(second.id.as_str()));
+    let second = runtime.get_run(&second.id).await.expect("reload");
+    assert_eq!(second.state, RunState::Running);
 }
 
 #[tokio::test]
-async fn reset_deletes_a_conversations_runs_but_an_unfinished_synthesis() {
+async fn reset_deletes_a_conversations_running_queued_and_completed_runs() {
     let (runtime, pool) = AgentRuntime::in_memory().await;
     let mut runs = Vec::new();
-    for title in ["running", "queued", "synthesizing", "synthesized"] {
+    for title in ["running", "queued", "completed"] {
         let (run, _) = runtime
             .submit_assistant_run("conv-1", "conv-1", title, title, "openai", "gpt-5")
             .await
             .expect("submit run");
         runs.push(run.id);
     }
-    sqlx::query("UPDATE runtime_runs SET source='project_synthesis' WHERE id IN (?,?)")
-        .bind(&runs[2])
-        .bind(&runs[3])
-        .execute(pool.as_ref())
-        .await
-        .expect("mark synthesis runs");
     sqlx::query("UPDATE runtime_runs SET state='completed' WHERE id=?")
-        .bind(&runs[3])
+        .bind(&runs[2])
         .execute(pool.as_ref())
         .await
-        .expect("finish one synthesis");
+        .expect("finish one run");
 
     runtime
         .delete_session_runs("conv-1")
@@ -151,12 +145,12 @@ async fn reset_deletes_a_conversations_runs_but_an_unfinished_synthesis() {
         .fetch_all(pool.as_ref())
         .await
         .expect("remaining runs");
-    assert_eq!(left, vec![runs[2].clone()]);
+    assert!(left.is_empty(), "reset left runs behind: {left:?}");
 }
 
 #[tokio::test]
 async fn a_run_deleted_by_a_reset_as_it_finishes_still_frees_its_lane() {
-    let (runtime, pool) = AgentRuntime::in_memory().await;
+    let runtime = AgentRuntime::in_memory().await.0;
     let mut runs = Vec::new();
     for title in ["finishing", "waiting"] {
         let (run, _) = runtime
@@ -165,10 +159,6 @@ async fn a_run_deleted_by_a_reset_as_it_finishes_still_frees_its_lane() {
             .expect("submit run");
         runs.push(run.id);
     }
-    sqlx::query("UPDATE runtime_runs SET source='project_synthesis'")
-        .execute(pool.as_ref())
-        .await
-        .expect("mark synthesis runs");
     runtime
         .mark_completed(&runs[0], "answer")
         .await
@@ -179,53 +169,19 @@ async fn a_run_deleted_by_a_reset_as_it_finishes_still_frees_its_lane() {
         .delete_session_runs("conv-1")
         .await
         .expect("reset runs");
+    let (after, started) = runtime
+        .submit_assistant_run("conv-1", "conv-1", "After", "after", "openai", "gpt-5")
+        .await
+        .expect("submit after reset");
+    assert!(!started, "the finishing worker still holds the lane");
 
     let next = runtime
         .finish_assistant_run(&runs[0])
         .await
         .expect("finish the deleted run");
-    assert_eq!(next.as_deref(), Some(runs[1].as_str()));
-    assert!(runtime.is_admitted("conv-1", &runs[1]).await);
-}
-
-#[tokio::test]
-async fn a_reset_drops_the_ordinary_runs_queued_behind_a_synthesis() {
-    let (runtime, pool) = AgentRuntime::in_memory().await;
-    let (synthesis, _) = runtime
-        .submit_assistant_run("desktop", "desktop", "s", "s", "openai", "gpt-5")
-        .await
-        .expect("submit synthesis");
-    sqlx::query("UPDATE runtime_runs SET source='project_synthesis' WHERE id=?")
-        .bind(&synthesis.id)
-        .execute(pool.as_ref())
-        .await
-        .expect("mark synthesis run");
-    let (queued, _) = runtime
-        .submit_assistant_run("desktop", "desktop", "q", "q", "openai", "gpt-5")
-        .await
-        .expect("submit queued run");
-
-    let deleted = runtime
-        .delete_session_runs("desktop")
-        .await
-        .expect("reset runs");
-    assert_eq!(deleted, vec![queued.id.clone()]);
-    assert!(!runtime.is_admitted("desktop", &queued.id).await);
-
-    runtime
-        .mark_completed(&synthesis.id, "answer")
-        .await
-        .expect("complete synthesis");
-    let next = runtime
-        .finish_assistant_run(&synthesis.id)
-        .await
-        .expect("finish synthesis");
-    assert_eq!(next, None);
-    let (after, start_now) = runtime
-        .submit_assistant_run("desktop", "desktop", "a", "a", "openai", "gpt-5")
-        .await
-        .expect("submit after reset");
-    assert!(start_now, "the lane is free for {}", after.id);
+    assert_eq!(next.as_deref(), Some(after.id.as_str()));
+    assert!(runtime.is_admitted("conv-1", &after.id).await);
+    assert!(!runtime.is_admitted("conv-1", &runs[1]).await);
 }
 
 #[tokio::test]
@@ -353,49 +309,12 @@ async fn insert_run_from(runtime: &AgentRuntime, run_id: &str, source: Option<&s
 }
 
 #[tokio::test]
-async fn a_command_task_runs_in_its_own_lane_beside_a_busy_conversation() {
-    let runtime = AgentRuntime::in_memory().await.0;
-    for run_id in ["active", "waiting"] {
-        insert_run(&runtime, run_id).await;
-        runtime
-            .start_admitted_run(run_id, "conv-1", None)
-            .await
-            .expect("admit");
-    }
-    insert_run_from(&runtime, "task", Some(COMMAND_TASK_SOURCE)).await;
-
-    let (_, start_now) = runtime
-        .start_admitted_run("task", "conv-1", Some(COMMAND_TASK_SOURCE))
-        .await
-        .expect("admit task");
-    assert!(start_now);
-    assert!(runtime.is_admitted("command-task:task", "task").await);
-    assert!(!runtime.is_admitted("conv-1", "task").await);
-
-    runtime
-        .mark_completed("task", "done")
-        .await
-        .expect("complete task");
-    let next = runtime
-        .finish_assistant_run("task")
-        .await
-        .expect("release task");
-    assert_eq!(next, None);
-    assert!(!runtime.is_admitted("command-task:task", "task").await);
-    assert!(runtime.is_admitted("conv-1", "active").await);
-    assert_eq!(
-        runtime.get_run("waiting").await.expect("waiting").state,
-        RunState::Queued
-    );
-}
-
-#[tokio::test]
 async fn a_failed_admission_to_an_idle_lane_leaves_it_free() {
     let (runtime, pool) = AgentRuntime::in_memory().await;
     insert_run(&runtime, "refused").await;
     refuse_writes_to(&pool, "refused").await;
     assert!(runtime
-        .start_admitted_run("refused", "conv-1", None)
+        .start_admitted_run("refused", "conv-1")
         .await
         .is_err());
     allow_writes(&pool).await;
@@ -403,7 +322,7 @@ async fn a_failed_admission_to_an_idle_lane_leaves_it_free() {
     assert!(!runtime.is_admitted("conv-1", "refused").await);
     insert_run(&runtime, "next").await;
     let (_, start_now) = runtime
-        .start_admitted_run("next", "conv-1", None)
+        .start_admitted_run("next", "conv-1")
         .await
         .expect("admit next");
     assert!(start_now);
@@ -415,20 +334,20 @@ async fn a_failed_admission_to_a_busy_lane_keeps_the_queue_in_order() {
     for run_id in ["active", "first"] {
         insert_run(&runtime, run_id).await;
         runtime
-            .start_admitted_run(run_id, "conv-1", None)
+            .start_admitted_run(run_id, "conv-1")
             .await
             .expect("admit");
     }
     insert_run(&runtime, "refused").await;
     refuse_writes_to(&pool, "refused").await;
     assert!(runtime
-        .start_admitted_run("refused", "conv-1", None)
+        .start_admitted_run("refused", "conv-1")
         .await
         .is_err());
     allow_writes(&pool).await;
     insert_run(&runtime, "second").await;
     runtime
-        .start_admitted_run("second", "conv-1", None)
+        .start_admitted_run("second", "conv-1")
         .await
         .expect("admit second");
 
@@ -559,7 +478,7 @@ async fn a_new_run_waits_behind_a_manual_conversation_operation() {
             insert_run_for(&runtime, "after-manual", "conv-manual").await;
             run_inserted_tx.send(()).expect("report inserted run");
             runtime
-                .start_admitted_run("after-manual", "conv-manual", None)
+                .start_admitted_run("after-manual", "conv-manual")
                 .await
         })
     };
@@ -611,7 +530,7 @@ async fn insert_run_for(runtime: &AgentRuntime, run_id: &str, conversation_id: &
 #[tokio::test]
 async fn owner_context_execution_excludes_idle_maintenance_without_blocking_other_sessions() {
     let runtime = AgentRuntime::in_memory().await.0;
-    let owner = runtime.context_guard("owner-session").await;
+    let owner = runtime.context_lane("owner-session").lock_owned().await;
     assert!(runtime
         .with_idle_conversation_lane("owner-session", async { Ok(()) })
         .await

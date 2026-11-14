@@ -18,21 +18,26 @@ export async function smokeQuestions({
   await input('textarea[aria-label="Message RushDino"]', "web-smoke-question");
   await click("Send message");
   await wait(
-    `document.querySelectorAll('.chat-question [role="combobox"]').length === 2`,
+    `document.querySelectorAll('[data-slot="card"] [role="combobox"]').length === 2`,
     "question choices",
   );
   assert.equal(
     await evaluate(
-      `document.querySelector('.chat-question form').checkValidity()`,
+      `document.querySelector('[data-slot="card"] form').checkValidity()`,
     ),
     false,
   );
   await click("Submit");
-  assert.ok(await evaluate(`!!document.querySelector('.chat-question form')`));
-  await input('.chat-question form input[name="note"]', "browser smoke answer");
+  assert.ok(
+    await evaluate(`!!document.querySelector('[data-slot="card"] form')`),
+  );
+  await input(
+    '[data-slot="card"] form input[name="note"]',
+    "browser smoke answer",
+  );
   const open = async (label) => {
     await evaluate(
-      `document.getElementById([...document.querySelectorAll('.chat-question label')].find(n => n.textContent.replaceAll("*", "").trim() === ${JSON.stringify(label)}).htmlFor).click()`,
+      `document.getElementById([...document.querySelectorAll('[data-slot="card"] label')].find(n => n.textContent.replaceAll("*", "").trim() === ${JSON.stringify(label)}).htmlFor).click()`,
     );
     await wait(`!!document.querySelector('[role="option"]')`, "choice popup");
     await wait(
@@ -54,16 +59,14 @@ export async function smokeQuestions({
   );
   await open("Answer");
   await screenshot("question-select-desktop");
-  await choose(
-    "Create documentation in the project workspace and report its location",
-  );
+  await choose("Create documentation in the workspace and report its location");
   await wait(
     `!!document.querySelector('input[name="module"]')`,
     "conditional required field",
   );
   assert.equal(
     await evaluate(
-      `document.querySelector('.chat-question form').checkValidity()`,
+      `document.querySelector('[data-slot="card"] form').checkValidity()`,
     ),
     false,
   );
@@ -90,7 +93,7 @@ export async function smokeQuestions({
     code: "Escape",
   });
   const values = await evaluate(
-    `Object.fromEntries([['answer', new FormData(document.querySelector('.chat-question form')).get('answer')], ['topics', new FormData(document.querySelector('.chat-question form')).getAll('topics')]])`,
+    `Object.fromEntries([['answer', new FormData(document.querySelector('[data-slot="card"] form')).get('answer')], ['topics', new FormData(document.querySelector('[data-slot="card"] form')).getAll('topics')]])`,
   );
   assert.equal(values.answer, "workspace");
   assert.deepEqual(values.topics.sort(), ["adr", "glossary"]);
@@ -123,7 +126,7 @@ export async function smokeQuestions({
   );
   await click("Submit");
   await wait(
-    `document.querySelector('.chat-question').textContent.includes('Temporary form submission failure')`,
+    `document.querySelector('[data-slot="card"] form').textContent.includes('Temporary form submission failure')`,
     "submission failure",
   );
   assert.equal(
@@ -136,7 +139,7 @@ export async function smokeQuestions({
     "choice popup closed",
   );
   await evaluate(
-    `document.querySelector('.chat-question button[type="submit"]').scrollIntoView({block: 'center'})`,
+    `document.querySelector('[data-slot="card"] button[type="submit"]').scrollIntoView({block: 'center'})`,
   );
   const submitted = await evaluate("window.formSubmittedValues");
   assert.equal(
@@ -184,10 +187,13 @@ export async function smokeQuestions({
     "web-smoke-question-cancel",
   );
   await click("Send message");
-  await wait(`!!document.querySelector('.chat-question form')`, "second form");
+  await wait(
+    `!!document.querySelector('[data-slot="card"] form')`,
+    "second form",
+  );
   await click("Cancel");
   await wait(
-    `!document.querySelector('.chat-question form') && document.querySelector('[aria-label="Main conversation"]').textContent.includes('cancelled')`,
+    `!document.querySelector('[data-slot="card"] form') && document.querySelector('[aria-label="Main conversation"]').textContent.includes('cancelled')`,
     "cancelled form resumes run",
   );
   pass(

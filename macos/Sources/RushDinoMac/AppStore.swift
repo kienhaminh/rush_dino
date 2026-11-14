@@ -6,9 +6,6 @@ import RushDinoCore
 enum Selection: Hashable {
     case workspace(Destination)
     case conversation(String)
-    case telegramChannel
-    case telegramConversation(String)
-    case project(String)
     case settings
 }
 
@@ -39,15 +36,6 @@ final class AppStore {
     var selection: Selection? = .workspace(.chat) {
         didSet {
             if oldValue != selection { dictationController.cancel() }
-            if case .project(let id) = selection {
-                if selectedProjectID != id {
-                    selectedProjectID = id
-                    projectDetail = nil
-                    projectWorkflows = []
-                }
-            } else if oldValue != selection {
-                selectedProjectID = nil
-            }
         }
     }
     /// Where the Settings sidebar's Back button returns to.
@@ -67,23 +55,11 @@ final class AppStore {
 
     var composerText = "" {
         didSet {
-            if oldValue != composerText {
-                if composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    editedComposerProjectID = nil
-                }
-                if pendingComposerProjectPrompt != composerText {
-                    pendingComposerProjectID = nil
-                    pendingComposerProjectPrompt = nil
-                }
-            }
             if oldValue != composerText, !applyingDictationDraft, dictationController.isActive {
                 dictationController.cancel()
             }
         }
     }
-    @ObservationIgnored var pendingComposerProjectID: String?
-    @ObservationIgnored var pendingComposerProjectPrompt: String?
-    @ObservationIgnored var editedComposerProjectID: String?
     @ObservationIgnored private var applyingDictationDraft = false
     var isSending = false
     var streamingMessageId: String?
@@ -130,42 +106,21 @@ final class AppStore {
     var epochRetentionMessage: String?
     @ObservationIgnored var epochRetentionRefreshQueued = false
 
-    /// Model profiles for the chat picker, loaded at boot and after every
-    /// settings mutation (credentials decide which profiles exist).
+    /// Provider connections, loaded at boot and after every settings mutation
+    /// (credentials decide which profiles exist).
     var profiles: [ProviderProfileSummary] = []
-    var chatModelChoice: ProviderModelChoice?
-    @ObservationIgnored var chatModelChoiceWasPicked = false
-    /// Available models per profile id, for the chat picker menu.
+    /// OpenRouter model catalogs per profile id, for Settings > Providers.
     var availableModels: [String: [AvailableModel]] = [:]
     var profilesLoading = false
-    /// A chat-wide preference update is being saved to the server.
-    var chatPreferencePending = false
-    var modelSelection: String = "manual"
-    var chatModelModeOverride: String?
-    var isAutoModel: Bool { (chatModelModeOverride ?? modelSelection) == "auto" }
     var chatReady: Bool?
     var needsProviderConnection: Bool {
         chatReady == false || (!profilesLoading && profiles.isEmpty)
     }
     var canSendChat: Bool {
-        booted && !profilesLoading && !chatPreferencePending && !needsProviderConnection
-            && chatReady != false && chatModelChoice != nil
+        booted && !profilesLoading && !needsProviderConnection && chatReady != false
     }
     /// Whether shell commands run in the Seatbelt sandbox; nil until the server has answered.
     var shellSandbox: Bool?
-    /// Whether a TypeSafe key is set; nil until the credentials have loaded.
-    var hasTypeSafeKey: Bool?
-    /// Auto routes through Jev, which needs the key; without it the default model runs.
-    var autoModelUnavailable: Bool { isAutoModel && hasTypeSafeKey == false }
-    var currentThinkingLevel: String = "medium"
-
-    var workflows: [WorkflowSummary] = []
-    var selectedWorkflowID: String?
-    var workflowDetail: WorkflowDetail?
-    var workflowListLoading = false
-    var workflowDetailLoading = false
-    var workflowCommandPending = false
-    var workflowError: String?
 
     var agents: [AgentSummary] = []
     var selectedAgentID: String?
@@ -185,7 +140,6 @@ final class AppStore {
 
     /// Open trace panel; `nil` when closed.
     var traceTarget: TraceTarget?
-    var taskActivityTarget: TaskActivityTarget?
     var sourceConversation: SourceConversationTarget?
     var backgroundRuns: [BackgroundRun] = []
     var backgroundRunsLoading = false
@@ -204,11 +158,6 @@ final class AppStore {
     }
     var selectedBackgroundRunID: String?
     var stoppingBackgroundRunIDs: Set<String> = []
-    /// Latest event cursor a socket notice reported per command task.
-    var commandEventCursors: [String: Int] = [:]
-    /// Bumped on each chat socket connect so open views re-read what they
-    /// may have missed while disconnected.
-    var socketGeneration = 0
 
     var metricsReport: MetricsResponse?
     var metricsRange: MetricsRange = .week
@@ -227,39 +176,20 @@ final class AppStore {
     @ObservationIgnored var diskScanPollingTask: Task<Void, Never>?
     @ObservationIgnored var needsDiskRescan = false
     let tokenAnalytics = TokenAnalytics()
-    let experiments = Experiments()
-    let studios = Studios()
-
-    var projects: [ProjectSummary] = []
-    var selectedProjectID: String?
-    var projectDetail: ProjectDetail?
-    var projectWorkflows: [WorkflowSummary] = []
-    var projectSpecs: [String: [SpecSummary]] = [:]
-    var projectUploads: [String: [LibraryUpload]] = [:]
-    var projectLoading = false
-    var projectDetailLoading = false
-    var projectCommandPending = false
-    var projectError: String?
-    var showingNewProjectSheet = false
 
     var killSwitch: KillSwitchState?
     var killSwitchPending = false
     var conversationEpochId: String?
     var pendingPromptChanges: Bool?
-    var cronJobs: [CronJob] = []
-    /// Cron job or Agent id with a resume in flight.
+    /// Agent id with a resume in flight.
     var resumingItemID: String?
     @ObservationIgnored var autonomySnapshot: AutonomySnapshot?
     @ObservationIgnored var autonomyPollingTask: Task<Void, Never>?
     @ObservationIgnored let notifier = AutonomyNotifier()
 
-    @ObservationIgnored var workflowListRequestID = UUID()
-    @ObservationIgnored var workflowDetailRequestID = UUID()
     @ObservationIgnored var agentListRequestID = UUID()
     @ObservationIgnored var agentDetailRequestID = UUID()
     @ObservationIgnored var metricsRequestID = UUID()
-    @ObservationIgnored var projectListRequestID = UUID()
-    @ObservationIgnored var projectDetailRequestID = UUID()
     @ObservationIgnored var profilesRequestID = UUID()
 
     @ObservationIgnored private var backend: BackendProcess?
@@ -271,10 +201,6 @@ final class AppStore {
     @ObservationIgnored var backgroundRunsPollingTask: Task<Void, Never>?
     @ObservationIgnored var backgroundRunsPollingGeneration = UUID()
     @ObservationIgnored var backgroundRunsPollingEnabled = false
-
-    var selectedConversation: ConversationSummary? {
-        conversations.first { $0.id == selectedConversationID }
-    }
 
     // MARK: Lifecycle
 
@@ -295,8 +221,6 @@ final class AppStore {
             booted = true
             bootStep = .conversations
             await reloadConversations()
-            bootStep = .projects
-            await loadProjects()
             await refreshBackgroundRuns()
             bootStep = .profiles
             await loadProfiles()
@@ -340,13 +264,9 @@ final class AppStore {
         questionPollingTask?.cancel()
         autonomyPollingTask?.cancel()
         conversationSocketRequestID = UUID()
-        workflowListRequestID = UUID()
-        workflowDetailRequestID = UUID()
         agentListRequestID = UUID()
         agentDetailRequestID = UUID()
         metricsRequestID = UUID()
-        projectListRequestID = UUID()
-        projectDetailRequestID = UUID()
         socket?.close()
         backend?.stop()
     }
@@ -354,7 +274,7 @@ final class AppStore {
     // MARK: UI actions
 
     /// Sends the composer text, or `text` when given (the composer is left alone).
-    func sendMessage(_ override: String? = nil, projectID explicitProjectID: String? = nil) {
+    func sendMessage(_ override: String? = nil) {
         guard !dictationController.isActive else {
             dictationController.cancel()
             return
@@ -363,25 +283,12 @@ final class AppStore {
         guard !text.isEmpty, !isSending, !chatBusy, booted, let socket else { return }
         guard canSendChat else { return }
         let conversationID = selectedConversationID
-        let draftProjectID = override == nil
-            ? editedComposerProjectID
-                ?? (pendingComposerProjectPrompt == text ? pendingComposerProjectID : nil)
-            : nil
-        let projectID = explicitProjectID
-            ?? draftProjectID
-            ?? selectedConversation?.projectID
-        if override == nil {
-            composerText = ""
-            pendingComposerProjectID = nil
-            pendingComposerProjectPrompt = nil
-            editedComposerProjectID = nil
-        }
+        if override == nil { composerText = "" }
         error = nil
         messages.append(ChatMessage(
             role: .user,
             content: text,
-            createdAt: Date().ISO8601Format(),
-            projectId: projectID
+            createdAt: Date().ISO8601Format()
         ))
         let streaming = ChatMessage(role: .assistant, content: "")
         streamingMessageId = streaming.id
@@ -389,18 +296,10 @@ final class AppStore {
         streamingStartedAt = Date()
         isSending = true
         localRunId = nil
-        let modelChoice = chatModelChoice
-        let model = isAutoModel ? nil : modelChoice?.model
 
         Task {
             do {
-                try await socket.sendChat(
-                    text,
-                    thinkingMode: currentThinkingLevel,
-                    projectID: projectID,
-                    profileID: modelChoice?.profileID,
-                    model: model
-                )
+                try await socket.sendChat(text)
             } catch {
                 guard selectedConversationID == conversationID else { return }
                 handle(.failure(error.localizedDescription))
@@ -414,21 +313,12 @@ final class AppStore {
             return
         }
         selection = .workspace(destination)
-        if destination == .workflows {
-            Task { await loadWorkflows() }
-            return
-        }
         if destination == .agents {
             Task { await loadAgents() }
             return
         }
         if destination == .machine {
             Task { await loadMachineStatus() }
-            return
-        }
-        if destination == .automations { return }
-        if destination == .studios {
-            studios.close()
             return
         }
         if destination == .chat {
@@ -450,10 +340,6 @@ final class AppStore {
     /// so the side panel carries the conversation.
     func selectConversation(id: String, navigate: Bool = true) {
         guard !id.isEmpty else { return }
-        if conversations.contains(where: { $0.id == id && $0.source == "telegram" }) {
-            selectTelegramConversation(id: id)
-            return
-        }
         conversationActivityCount[id] = nil
         let changed = id != selectedConversationID
         if changed { dictationController.cancel() }
@@ -471,9 +357,6 @@ final class AppStore {
         streamingStartedAt = nil
         historyStale = false
         composerText = ""
-        pendingComposerProjectID = nil
-        pendingComposerProjectPrompt = nil
-        editedComposerProjectID = nil
         error = nil
         pendingInputRequests = []
         stoppedMessageIDs = []
@@ -487,12 +370,6 @@ final class AppStore {
             guard selectedConversationID == id, conversationSocketRequestID == requestID else { return }
             await connectChatSocket(conversationID: id, requestID: requestID)
         }
-    }
-
-    func selectTelegramConversation(id: String) {
-        guard conversations.contains(where: { $0.id == id && $0.source == "telegram" }) else { return }
-        conversationActivityCount[id] = nil
-        selection = .telegramConversation(id)
     }
 
     func applyDictationDraft(_ draft: String) {
@@ -563,7 +440,6 @@ final class AppStore {
                 return
             }
             self.socket = socket
-            socketGeneration += 1
             Task { [weak self] in
                 for await event in socket.events {
                     guard let self,
@@ -640,18 +516,15 @@ final class AppStore {
         case .completed(let assistantMessage, let runId):
             if isRemote(runId) || !isSending {
                 remoteHistoryChanged()
-                refreshSelectedProjectAfterChatResult()
                 return
             }
             if let assistantMessage, let index = streamingIndex {
                 if !assistantMessage.content.isEmpty { messages[index].content = assistantMessage.content }
-                messages[index].panel = assistantMessage.panel
                 if !assistantMessage.id.isEmpty { messages[index].id = assistantMessage.id }
                 messages[index].createdAt = assistantMessage.createdAt ?? messages[index].createdAt
                 messages[index].traceId = assistantMessage.traceId
             }
             finishStreaming()
-            refreshSelectedProjectAfterChatResult()
             if historyStale {
                 historyStale = false
                 Task { await reloadHistory() }
@@ -678,8 +551,6 @@ final class AppStore {
                 let message = ChatMessage(role: .tool, content: "", liveStep: step)
                 messages.insert(message, at: streamingIndex ?? messages.endIndex)
             }
-        case .commandEvent(let taskId, let cursor):
-            commandEventCursors[taskId] = max(cursor, commandEventCursors[taskId] ?? 0)
         case .inputRequest(let request):
             if !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
                 pendingInputRequests.append(request)
@@ -694,9 +565,6 @@ final class AppStore {
                 if !conversations.contains(where: { $0.id == conversationID }) {
                     Task { await reloadConversations() }
                 }
-            }
-            if case .project(let projectID) = selection {
-                Task { await loadProjectDetail(projectID) }
             }
         case .failure(let message):
             error = message

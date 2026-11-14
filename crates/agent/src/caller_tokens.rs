@@ -10,7 +10,6 @@ use std::{
 };
 
 use sha2::{Digest, Sha256};
-use tokio::sync::watch;
 
 use crate::caller::Caller;
 
@@ -32,7 +31,6 @@ type Digest32 = [u8; 32];
 
 struct Entry {
     caller: Caller,
-    issued_at: Instant,
     expires_at: Instant,
 }
 
@@ -76,7 +74,6 @@ impl CallerTokens {
             digest,
             Entry {
                 caller,
-                issued_at: Instant::now(),
                 expires_at: Instant::now() + Duration::from_secs(365 * 24 * 3600),
             },
         );
@@ -103,14 +100,7 @@ impl CallerTokens {
         let expires_at = Instant::now() + limit.saturating_add(GRACE);
         let mut entries = self.entries();
         entries.retain(|_, entry| entry.expires_at > Instant::now());
-        entries.insert(
-            digest,
-            Entry {
-                caller,
-                issued_at: Instant::now(),
-                expires_at,
-            },
-        );
+        entries.insert(digest, Entry { caller, expires_at });
         CallerToken {
             registry: Arc::downgrade(self),
             digest,
@@ -168,34 +158,6 @@ impl CallerTokens {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
-    }
-
-    /// Revokes every token each time `engaged` turns true (the kill switch).
-    pub fn watch_kill_switch(self: &Arc<Self>, mut engaged: watch::Receiver<Option<Instant>>) {
-        let registry = Arc::downgrade(self);
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        handle.spawn(async move {
-            loop {
-                let cutoff = *engaged.borrow_and_update();
-                if let Some(cutoff) = cutoff {
-                    let Some(registry) = registry.upgrade() else {
-                        return;
-                    };
-                    let mut entries = registry.entries();
-                    let before = entries.len();
-                    entries.retain(|_, entry| entry.issued_at > cutoff);
-                    let revoked = before - entries.len();
-                    if revoked > 0 {
-                        tracing::info!(revoked, "kill switch revoked caller tokens");
-                    }
-                }
-                if engaged.changed().await.is_err() {
-                    return;
-                }
-            }
-        });
     }
 }
 

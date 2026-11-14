@@ -79,21 +79,6 @@ pub enum ConversationKind {
     Agent,
 }
 
-impl Conversation {
-    /// Rejects Activity that claims a project other than the persisted binding.
-    pub fn admit_project(&self, claimed: Option<&str>) -> crate::Result<()> {
-        match claimed {
-            Some(project) if self.project_id.as_deref() != Some(project) => {
-                Err(crate::AppError::Conflict(format!(
-                    "conversation {} is not bound to project {project}",
-                    self.id
-                )))
-            }
-            _ => Ok(()),
-        }
-    }
-}
-
 impl ConversationKind {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -113,8 +98,6 @@ pub struct Conversation {
     pub owner_id: String,
     pub source: String,
     pub kind: ConversationKind,
-    #[serde(default)]
-    pub project_id: Option<String>,
     #[serde(default)]
     pub parent_id: Option<String>,
 }

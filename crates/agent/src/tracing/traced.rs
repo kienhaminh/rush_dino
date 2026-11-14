@@ -34,7 +34,7 @@ pub async fn chat(
         (None, None) => (None, false),
     };
     let call = LlmCall::start(&request, purpose).with_context(&request, parent.as_ref());
-    let result = crate::safety::guarded::chat(provider, request).await;
+    let result = provider.chat(request).await;
     note_llm_call(parent.as_ref(), &call, &result);
     if let (Some(root), true) = (parent, owned) {
         match &result {

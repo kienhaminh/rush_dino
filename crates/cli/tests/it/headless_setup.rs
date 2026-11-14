@@ -17,8 +17,8 @@ use std::{
 };
 
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{ModelSelection, Provider},
+    AppConfig, CredentialsConfig,
 };
 use serde_json::json;
 
@@ -114,19 +114,26 @@ fn cli_sets_up_a_headless_server() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("--provider"));
 
     let output = step(
-        &["configure", "--provider", "ollama", "--model", "qwen3:8b"],
-        None,
+        &[
+            "configure",
+            "--provider",
+            "openrouter",
+            "--model",
+            "openrouter/auto",
+            "--api-key-stdin",
+        ],
+        Some("sk-or-headless-e2e\n"),
     );
     assert!(output.status.success(), "{output:?}");
     let saved = config(home);
-    let ollama = &saved.profiles[0];
-    assert_eq!(ollama.provider_kind, Provider::Ollama);
+    let first = &saved.profiles[0];
+    assert_eq!(first.provider_kind, Provider::OpenRouter);
     assert_eq!(
         saved
             .chat_model_choice
             .as_ref()
             .map(|c| (c.profile_id.as_str(), c.model.as_str())),
-        Some((ollama.id.as_str(), "qwen3:8b"))
+        Some((first.id.as_str(), "openrouter/auto"))
     );
 
     let output = step(&["configure", "--provider", "openai"], None);
@@ -146,7 +153,7 @@ fn cli_sets_up_a_headless_server() {
     assert!(output.status.success(), "{output:?}");
     assert!(
         String::from_utf8_lossy(&output.stdout)
-            .contains("manual, Main chat model: Ollama / qwen3:8b"),
+            .contains("manual, Main chat model: OpenRouter / openrouter/auto"),
         "{output:?}"
     );
 
@@ -161,7 +168,7 @@ fn cli_sets_up_a_headless_server() {
         None,
     );
     assert!(output.status.success(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stdout).contains("auto (Jev)"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("manual (auto is disabled)"));
     assert_eq!(config(home).agent.model_selection, ModelSelection::Auto);
 
     let saved = config(home);
@@ -175,7 +182,7 @@ fn cli_sets_up_a_headless_server() {
             .chat_model_choice
             .as_ref()
             .map(|c| c.profile_id.as_str()),
-        Some(ollama.id.as_str()),
+        Some(first.id.as_str()),
         "a later profile replaced the chat choice"
     );
     let credentials =
@@ -190,6 +197,7 @@ fn cli_sets_up_a_headless_server() {
     );
     let config_text = std::fs::read_to_string(home.join("config.toml")).expect("config text");
     assert!(!config_text.contains("sk-headless-e2e"));
+    assert!(!config_text.contains("sk-or-headless-e2e"));
     assert!(!config_text.contains("active_provider"));
 
     let output = step(&["init", "--no-web"], None);

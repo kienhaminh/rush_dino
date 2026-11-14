@@ -24,10 +24,9 @@ async function render(overrides: Partial<Props> = {}) {
     onPeek: (show) => calls.push(show ? "peek" : "unpeek"),
     onSearch: () => calls.push("search"),
     homeActive: false,
-    projectsActive: false,
     items: [
-      { to: "/inbox", label: "Tasks", icon: "list", active: true },
-      { to: "/agents", label: "Agents", icon: "agents", active: false },
+      { to: "/agents", label: "Agents", icon: "agents", active: true },
+      { to: "/learning", label: "Learning", icon: "learning", active: false },
     ],
     settingsActive: false,
     connection: "connected",
@@ -57,8 +56,8 @@ test("every destination is an icon link named for screen readers", async () => {
   expect(byLabel("Settings")?.tagName).toBe("A");
   expect(byLabel("Settings")?.getAttribute("role")).toBeNull();
   expect(byLabel("Home")?.getAttribute("href")).toBe("/chat");
-  expect(byLabel("Tasks")?.getAttribute("aria-current")).toBe("page");
-  expect(byLabel("Agents")?.getAttribute("aria-current")).toBeNull();
+  expect(byLabel("Agents")?.getAttribute("aria-current")).toBe("page");
+  expect(byLabel("Learning")?.getAttribute("aria-current")).toBeNull();
   expect(byLabel("Settings")?.getAttribute("href")).toBe("/settings");
   expect(byLabel("RushDino home")?.getAttribute("href")).toBe("/chat");
   expect(byLabel("RushDino home")?.querySelector("img")).not.toBeNull();
@@ -66,32 +65,18 @@ test("every destination is an icon link named for screen readers", async () => {
   expect(byLabel("Hide sidebar")).toBeNull();
 });
 
-test("Projects sits right under Home", async () => {
-  const { host, byLabel } = await render({ projectsActive: true });
-  expect(host.querySelector('[data-slot="separator"]')).not.toBeNull();
-  const links = [...host.querySelectorAll("nav > a, nav > button")].map((e) =>
-    e.getAttribute("aria-label"),
-  );
-  expect(links.slice(0, 3)).toEqual(["RushDino home", "Home", "Projects"]);
-  expect(byLabel("Projects")?.getAttribute("href")).toBe("/projects");
-  expect(byLabel("Projects")?.getAttribute("aria-current")).toBe("page");
-});
-
-test("hovering Projects peeks at the sidebar while it is closed", async () => {
+test("hovering Home peeks at the sidebar while it is closed", async () => {
   const { byLabel, calls } = await render();
-  const projects = byLabel("Projects")!;
+  const home = byLabel("Home")!;
   await act(async () => {
-    byLabel("Home")!.dispatchEvent(
-      new MouseEvent("mouseover", { bubbles: true }),
-    );
-    projects.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-    projects.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    home.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    home.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
   });
   expect(calls).toEqual(["peek", "unpeek"]);
   {
     const { byLabel, calls } = await render({ open: true });
     await act(async () => {
-      byLabel("Projects")!.dispatchEvent(
+      byLabel("Home")!.dispatchEvent(
         new MouseEvent("mouseover", { bubbles: true }),
       );
     });

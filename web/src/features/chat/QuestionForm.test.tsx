@@ -20,7 +20,7 @@ test("approval displays the complete action and handles decisions and retry", as
     requestId: "approval",
     payload: {
       spec: { title: "Mira needs your approval", fields: [] },
-      approval: { command, cwd: "/work/project", summary },
+      approval: { command, cwd: "/work/app", summary },
     },
   };
   const answers: Record<string, unknown>[] = [];
@@ -45,7 +45,7 @@ test("approval displays the complete action and handles decisions and retry", as
     await act(async () => render(false));
     expect(host.textContent).toContain(command);
     expect(host.textContent).toContain("Mira needs your approval");
-    expect(host.textContent).toContain("/work/project");
+    expect(host.textContent).toContain("/work/app");
     expect(host.textContent).toContain(summary);
     expect(host.querySelector("img")).toBeNull();
     await act(async () => button("Allow").click());

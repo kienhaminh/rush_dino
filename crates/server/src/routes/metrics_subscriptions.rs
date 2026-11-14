@@ -53,7 +53,7 @@ pub async fn collect(state: &AppState) -> Result<Vec<SubscriptionMetrics>> {
     let mut pending = Vec::new();
     let mut output = Vec::new();
     for profile in &config.profiles {
-        if profile.auth_method != AuthMethod::OAuth || profile.provider_kind == Provider::Ollama {
+        if profile.auth_method != AuthMethod::OAuth {
             continue;
         }
         let mut entry = SubscriptionMetrics {

@@ -18,7 +18,6 @@ describe("dinoStatus", () => {
     expect(label("web_fetch")).toBe("Reading a web page");
     expect(label("bash")).toBe("Running a command");
     expect(label("delegate")).toBe("Handing off to a teammate");
-    expect(label("workflow")).toBe("Setting up a workflow");
     expect(label("memory_write")).toBe("Saving to memory");
     expect(label("write")).toBe("Writing a file");
   });

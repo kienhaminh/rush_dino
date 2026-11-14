@@ -69,12 +69,6 @@ struct AgentDetailView: View {
                         .font(.system(size: Theme.secondary))
                         .foregroundStyle(Theme.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let projects = agent?.projectAssignmentSummary {
-                        Label(projects, systemImage: "folder")
-                            .font(.system(size: Theme.micro))
-                            .foregroundStyle(Theme.textSubtle)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                 }
                 if isNew {
                     idLine
@@ -244,14 +238,8 @@ struct AgentDetailView: View {
     private var teamwork: some View {
         let tags = commaList(agent?.claimTags)
         let inbox = agent?.inboxEnabled ?? false
-        let projects = agent?.projectAssignments ?? []
         return AgentSection(title: "Herd connections") {
             AgentRowCard {
-                if !projects.isEmpty {
-                    teamworkRow("Assigned Projects") {
-                        AgentChips(names: projects.map(\.projectName))
-                    }
-                }
                 teamworkRow("Messages from other agents") {
                     if editing {
                         Toggle("Accept", isOn: $draft.inboxEnabled)

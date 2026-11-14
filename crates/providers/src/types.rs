@@ -317,11 +317,6 @@ pub enum AnthropicAuth {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProviderConfig {
-    Ollama {
-        base_url: String,
-        model: String,
-        api_key: Option<String>,
-    },
     OpenAI {
         auth: OpenAIAuth,
         model: String,

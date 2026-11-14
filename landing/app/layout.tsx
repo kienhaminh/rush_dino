@@ -10,11 +10,11 @@ const bricolage = Bricolage_Grotesque({ subsets: ["latin", "vietnamese"], axes: 
 export const metadata: Metadata = {
   title: "RushDino · Hand it off to your AI assistant",
   description:
-    "Tell RushDino what needs doing. It splits the job into steps, puts a team of AI agents to work, remembers what matters to you and asks you when a choice is yours.",
-  keywords: ["AI assistant", "AI agents", "workflows", "memory", "OpenAI", "Anthropic", "Ollama", "Claude Code", "macOS"],
+    "Tell RushDino what needs doing. It splits the job up, hands it to your team of AI agents, remembers what matters to you and asks you when a choice is yours.",
+  keywords: ["AI assistant", "AI agents", "memory", "OpenAI", "ChatGPT", "macOS"],
   openGraph: {
     title: "RushDino · Hand it off to your AI assistant",
-    description: "Tell it what needs doing. It splits the job up, puts its agents to work and asks you when a choice is yours.",
+    description: "Tell it what needs doing. It splits the job up, hands it to your team and asks you when a choice is yours.",
     type: "website",
   },
 };

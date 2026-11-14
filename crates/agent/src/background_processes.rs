@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, Weak},
-    time::{Duration, Instant as StdInstant},
+    time::Duration,
 };
 
 use chrono::{DateTime, Utc};
@@ -54,7 +54,6 @@ pub const MARKER_ENV: &str = "RUSHDINO_BACKGROUND_PROCESS";
 /// Why a process was stopped.
 pub mod reason {
     pub const STOPPED: &str = "stopped";
-    pub const KILL_SWITCH: &str = "kill_switch";
     pub const LIFETIME: &str = "lifetime";
     pub const RESET: &str = "conversation_reset";
     pub const SHUTDOWN: &str = "server_shutdown";
@@ -85,8 +84,6 @@ pub struct Owner {
     pub run: Option<String>,
     #[serde(skip)]
     caller_run: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project: Option<String>,
 }
 
 impl Owner {
@@ -97,7 +94,6 @@ impl Owner {
             root_conversation: caller.root_conversation.clone(),
             run: caller.root_run.clone().or_else(|| caller.run.clone()),
             caller_run: caller.run.clone(),
-            project: caller.project.clone(),
         }
     }
 }
@@ -204,7 +200,6 @@ struct Entry {
     fenced: bool,
     owner: Option<Owner>,
     started_at: DateTime<Utc>,
-    started_instant: StdInstant,
     expires_at: DateTime<Utc>,
     pid: Option<u32>,
     output: Mutex<Output>,
@@ -287,43 +282,6 @@ impl BackgroundProcesses {
         })
     }
 
-    /// Stops every process each time `engaged` turns true (the kill switch).
-    pub fn watch_kill_switch(self: &Arc<Self>, mut engaged: watch::Receiver<Option<StdInstant>>) {
-        let registry = Arc::downgrade(self);
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        handle.spawn(async move {
-            loop {
-                let cutoff = *engaged.borrow_and_update();
-                if let Some(cutoff) = cutoff {
-                    let Some(registry) = registry.upgrade() else {
-                        return;
-                    };
-                    let targets: Vec<_> = registry
-                        .entries()
-                        .iter()
-                        .filter(|entry| entry.running() && entry.started_instant <= cutoff)
-                        .cloned()
-                        .collect();
-                    let stopped = targets.len();
-                    futures::future::join_all(
-                        targets
-                            .iter()
-                            .map(|entry| stop_entry(entry, reason::KILL_SWITCH)),
-                    )
-                    .await;
-                    if stopped > 0 {
-                        tracing::info!(stopped, "kill switch stopped background processes");
-                    }
-                }
-                if engaged.changed().await.is_err() {
-                    return;
-                }
-            }
-        });
-    }
-
     fn entries(&self) -> std::sync::MutexGuard<'_, Vec<Arc<Entry>>> {
         self.entries.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -397,7 +355,6 @@ impl BackgroundProcesses {
             fenced: launch.fence.is_some(),
             owner,
             started_at,
-            started_instant: StdInstant::now(),
             expires_at: started_at
                 + chrono::Duration::from_std(lifetime).unwrap_or(chrono::Duration::MAX),
             pid: child.id(),
@@ -662,7 +619,7 @@ impl BackgroundProcesses {
     }
 }
 
-/// Asks the supervisor to stop `entry` and waits until it has.
+/// Asks the owning task to stop `entry` and waits until it has.
 async fn stop_entry(entry: &Entry, why: &'static str) {
     let mut changes = entry.changed.subscribe();
     let _ = entry.stop.try_send(why);
@@ -828,8 +785,7 @@ fn prune_ended(entries: &mut Vec<Arc<Entry>>) {
     });
 }
 
-/// An agent sees the processes it started and those of the Project it works in (an agent in a
-/// Project only that Project's); the operator sees all.
+/// An agent sees the processes it started; the operator sees all.
 fn visible(caller: Option<&Caller>, owner: Option<&Owner>) -> bool {
     let Some(caller) = caller else {
         return true;
@@ -837,10 +793,7 @@ fn visible(caller: Option<&Caller>, owner: Option<&Owner>) -> bool {
     let Some(owner) = owner else {
         return false;
     };
-    let own =
-        owner.actor == caller.actor && crate::caller::sees(Some(caller), owner.project.as_deref());
-    let project = caller.project.is_some() && owner.project == caller.project;
-    own || project
+    owner.actor == caller.actor
 }
 
 fn validate_name(name: &str) -> Result<()> {

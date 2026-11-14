@@ -1,5 +1,5 @@
 //! Failure modes: a reprocessed source adds a second record; a stored record can be edited or
-//! deleted; one scope's records leak into another's list or search; search returns records
+//! deleted; search returns records
 //! that share no query term, loses an older full match behind many newer partial ones, keeps
 //! older equal matches over newer ones, finds nothing for a query of only short words, or
 //! misses content SQLite cannot fold or match (a Kelvin sign, a NUL character).
@@ -16,10 +16,9 @@ async fn store() -> ObservationStore {
     ObservationStore::new(Arc::new(pool))
 }
 
-fn note(source: &str, project: Option<&str>, content: &str) -> NewObservation {
+fn note(source: &str, content: &str) -> NewObservation {
     NewObservation {
         source_id: source.to_owned(),
-        project_id: project.map(str::to_owned),
         provenance: Provenance::Agent,
         kind: ObservationKind::AgentNote,
         signal: None,
@@ -31,17 +30,17 @@ fn note(source: &str, project: Option<&str>, content: &str) -> NewObservation {
 #[tokio::test]
 async fn reprocessing_a_source_keeps_one_record() {
     let store = store().await;
-    let first = store.append(note("s1", None, "tabs")).await.unwrap();
-    let again = store.append(note("s1", None, "spaces")).await.unwrap();
+    let first = store.append(note("s1", "tabs")).await.unwrap();
+    let again = store.append(note("s1", "spaces")).await.unwrap();
     assert_eq!(first.id, again.id);
     assert_eq!(again.content, "tabs");
-    assert_eq!(store.list_since(None, 0, 10).await.unwrap().len(), 1);
+    assert_eq!(store.list_since(0, 10).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn records_cannot_be_edited_or_deleted() {
     let store = store().await;
-    store.append(note("s1", None, "tabs")).await.unwrap();
+    store.append(note("s1", "tabs")).await.unwrap();
     let pool = store.pool.clone();
     assert!(sqlx::query("UPDATE observations SET content='x'")
         .execute(pool.as_ref())
@@ -51,33 +50,6 @@ async fn records_cannot_be_edited_or_deleted() {
         .execute(pool.as_ref())
         .await
         .is_err());
-}
-
-#[tokio::test]
-async fn scopes_stay_separate() {
-    let store = store().await;
-    let global = store
-        .append(note("g", None, "release notes style"))
-        .await
-        .unwrap();
-    store
-        .append(note("p", Some("alpha"), "release checklist"))
-        .await
-        .unwrap();
-    let listed = store.list_since(None, 0, 10).await.unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].id, global.id);
-    assert!(store
-        .list_since(None, global.sequence, 10)
-        .await
-        .unwrap()
-        .is_empty());
-    let found = store
-        .search_unconsolidated(Some("alpha"), "release", 10)
-        .await
-        .unwrap();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].project_id.as_deref(), Some("alpha"));
 }
 
 #[tokio::test]
@@ -94,7 +66,7 @@ async fn search_matches_literal_terms_unicode_and_whole_short_words() {
         ("both", "CI and CD run on every push"),
         ("ci", "CI is slow today"),
     ] {
-        store.append(note(source, None, content)).await.unwrap();
+        store.append(note(source, content)).await.unwrap();
     }
     let cases: &[(&str, &[&str])] = &[
         ("Which TABS?", &["nul", "tabs"]),
@@ -107,7 +79,7 @@ async fn search_matches_literal_terms_unicode_and_whole_short_words() {
         ("CI CD", &["both", "ci"]),
     ];
     for (query, expected) in cases {
-        let found = store.search_unconsolidated(None, query, 10).await.unwrap();
+        let found = store.search_unconsolidated(query, 10).await.unwrap();
         assert_eq!(
             found
                 .iter()
@@ -123,21 +95,17 @@ async fn search_matches_literal_terms_unicode_and_whole_short_words() {
 async fn an_older_record_matching_every_term_outranks_many_newer_partial_matches() {
     let store = store().await;
     let full = store
-        .append(note(
-            "full",
-            None,
-            "Staging deploys need the release checklist",
-        ))
+        .append(note("full", "Staging deploys need the release checklist"))
         .await
         .unwrap();
     for index in 0..250 {
         store
-            .append(note(&format!("n{index}"), None, "staging is warm"))
+            .append(note(&format!("n{index}"), "staging is warm"))
             .await
             .unwrap();
     }
     let found = store
-        .search_unconsolidated(None, "staging release checklist", 5)
+        .search_unconsolidated("staging release checklist", 5)
         .await
         .unwrap();
     assert_eq!(
@@ -151,19 +119,16 @@ async fn an_older_record_matching_every_term_outranks_many_newer_partial_matches
 async fn a_full_match_in_non_ascii_capitals_outranks_newer_partial_matches() {
     let store = store().await;
     let full = store
-        .append(note("full", None, "Cache rules for the ÉCOLE site"))
+        .append(note("full", "Cache rules for the ÉCOLE site"))
         .await
         .unwrap();
     for index in 0..10 {
         store
-            .append(note(&format!("n{index}"), None, "cache is warm"))
+            .append(note(&format!("n{index}"), "cache is warm"))
             .await
             .unwrap();
     }
-    let found = store
-        .search_unconsolidated(None, "école cache", 5)
-        .await
-        .unwrap();
+    let found = store.search_unconsolidated("école cache", 5).await.unwrap();
     assert_eq!(
         found.first().map(|hit| hit.id.as_str()),
         Some(full.id.as_str())
@@ -175,14 +140,11 @@ async fn among_equal_matches_the_newest_records_are_kept() {
     let store = store().await;
     for source in ["old", "mid", "new"] {
         store
-            .append(note(source, None, "Deploy on Fridays"))
+            .append(note(source, "Deploy on Fridays"))
             .await
             .unwrap();
     }
-    let found = store
-        .search_unconsolidated(None, "deploy", 2)
-        .await
-        .unwrap();
+    let found = store.search_unconsolidated("deploy", 2).await.unwrap();
     assert_eq!(
         found
             .iter()

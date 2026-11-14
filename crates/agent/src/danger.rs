@@ -300,7 +300,6 @@ impl Guard {
         let Some(reason) = reason else {
             return Ok(());
         };
-        let mut approval_summary = None;
         let mut automatic_uncertain = false;
         if matches!(policy, GuardPolicy::AutoReview { .. }) {
             let task = task.unwrap_or("");
@@ -336,7 +335,6 @@ impl Guard {
                     Verdict::Allow => return Ok(()),
                     Verdict::NeedsApproval => {
                         automatic_uncertain = true;
-                        approval_summary = assessment.approval_summary;
                     },
                     Verdict::Deny => return Err(AppError::Refused {
                         kind: RefusalKind::Invalid,
@@ -391,7 +389,7 @@ impl Guard {
                     approval: Some(ShellApprovalDetails {
                         command: command.to_owned(),
                         cwd: approval_cwd.to_owned(),
-                        summary: approval_summary,
+                        summary: None,
                     }),
                     spec: InputRequestSpec {
                         version: 1,

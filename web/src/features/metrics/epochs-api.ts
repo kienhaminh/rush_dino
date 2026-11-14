@@ -8,7 +8,6 @@ export type ConversationSummary = {
   ownerId: string;
   source: string;
   kind: "user" | "agent";
-  projectId: string | null;
   parentId: string | null;
 };
 

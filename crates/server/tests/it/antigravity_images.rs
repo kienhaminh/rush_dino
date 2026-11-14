@@ -266,18 +266,24 @@ async fn live_image_generation_uses_antigravity_google_sign_in() {
     config.profiles = vec![ProviderProfile {
         id: "offline".into(),
         name: "Offline".into(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some("http://127.0.0.1:1".into()),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some("http://127.0.0.1:1/v1".into()),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "offline".into(),
         model: "fixture".into(),
     });
     config.local_clis.bin_dirs = vec![operator.join(".local/bin")];
-    let (_, state) =
-        crate::support::build_test_app_with_state(&home, config, CredentialsConfig::default())
-            .await;
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "offline".into(),
+        rushdino_common::config::ProfileSecrets {
+            api_key: Some("fixture-key".into()),
+            ..Default::default()
+        },
+    );
+    let (_, state) = crate::support::build_test_app_with_state(&home, config, credentials).await;
     let start = std::time::Instant::now();
     let result = state.engine().unwrap().generate_image(request(json!({"provider":"antigravity","prompt":"A friendly orange dinosaur beside a blue gear, clean flat illustration, white background","name":"antigravity_dinosaur","resolution":"1K","aspectRatio":"1:1"})), None).await.unwrap();
     let png = std::fs::read(saved(&result)).unwrap();

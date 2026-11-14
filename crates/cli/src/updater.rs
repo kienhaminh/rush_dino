@@ -141,7 +141,7 @@ impl UpdateMode {
     }
 }
 
-/// Supervisor entry point used only by an installed native service.
+/// Entry point of the installed native service; it keeps the server running and applies updates.
 pub async fn run_managed() -> Result<()> {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
@@ -484,7 +484,6 @@ async fn probe_candidate(staged: &StagedUpdate, database: &Path) -> Result<bool>
 struct InstallBackup {
     executable: PathBuf,
     binary_backup: PathBuf,
-    supervisor: Option<(PathBuf, PathBuf)>,
     database: PathBuf,
     database_backup: PathBuf,
     phase: String,
@@ -514,12 +513,6 @@ async fn install_and_restart_at(
         snapshot_database_at(&home.join("updates/rollback.db"), &config.db_path).await?;
     let backup = InstallBackup {
         binary_backup: home.join("updates/rushdino-previous"),
-        supervisor: staged.supervisor.as_ref().map(|_| {
-            (
-                executable.with_file_name("rushdino-supervisor"),
-                home.join("updates/supervisor-previous"),
-            )
-        }),
         executable: executable.to_path_buf(),
         database: config.db_path.clone(),
         database_backup,
@@ -533,9 +526,6 @@ async fn install_and_restart_at(
     }
     let validation = async {
         replace_from(&staged.path, &backup.executable)?;
-        if let (Some(artifact), Some((target, _))) = (&staged.supervisor, &backup.supervisor) {
-            replace_from(&artifact.path, target)?;
-        }
         *child = spawn_validation_at(executable, home)?;
         if !wait_for_health(staged, Duration::from_secs(45), true, config, child).await {
             return Err(AppError::Agent(
@@ -589,14 +579,6 @@ async fn install_and_restart_at(
 fn prepare_install(home: &Path, staged: &StagedUpdate, backup: &InstallBackup) -> Result<()> {
     updates::verify_staged(staged)?;
     std::fs::copy(&backup.executable, &backup.binary_backup)?;
-    if let Some((target, prior)) = &backup.supervisor {
-        if !target.is_file() {
-            return Err(AppError::Validation(
-                "installed supervisor is missing; repair installation before updating".into(),
-            ));
-        }
-        std::fs::copy(target, prior)?;
-    }
     write_json_atomic(&home.join("updates/installing.json"), backup)
 }
 
@@ -629,9 +611,6 @@ fn restore_install(backup: &InstallBackup) -> Result<()> {
         ));
     }
     replace_from(&backup.binary_backup, &backup.executable)?;
-    if let Some((target, prior)) = &backup.supervisor {
-        replace_from(prior, target)?;
-    }
     for suffix in ["-wal", "-shm"] {
         let mut path = backup.database.as_os_str().to_os_string();
         path.push(suffix);

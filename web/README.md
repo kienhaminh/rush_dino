@@ -1,4 +1,4 @@
-# Local web workspace
+# Local web app
 
 The primary operator surface. From the repository root, `./scripts/build-and-run.sh`
 starts the Rust backend and Vite (`http://127.0.0.1:5173`) using `~/.rushdino` by default; see
@@ -63,6 +63,10 @@ Configure those contracts in `eslint.config.js` and `stylelint.config.mjs`; layo
 `web/scripts/smoke.py` is the E2E proof: a real Rust server, its database, the
 gateway and headless Chrome, with only the LLM transport mocked, in temporary
 homes. Build first with `cargo build -p rushdino-server`, then run it bare or
-with a scenario flag (`--dev`, `--tasks`, `--skills`, `--metrics`, `--studios`,
-`--script-workflows`, ...; the flags are read in `smoke.py`). It prints the evidence folder holding
+with a scenario flag (`--dev`, `--skills`, `--metrics`, `--steering`,
+...; the flags are read in `smoke.py`). It prints the evidence folder holding
 assertions, desktop and mobile screenshots and logs.
+
+`python3 -B web/scripts/smoke.py --dev --steering` (from the repository root)
+checks Main's same-run steering and Stop on desktop and mobile, including repeated
+messages, reload, closed-run refusal and suppression of late replies after Stop.

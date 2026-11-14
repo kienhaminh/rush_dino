@@ -162,3 +162,21 @@ final class SmokeMockProvider: @unchecked Sendable {
         return events.map { "data: \(String(decoding: try! JSONEncoder().encode($0), as: UTF8.self))\n\n" }.joined()
     }
 }
+
+extension APIClient {
+    /// Saves the profile Main runs on: a custom-endpoint OpenAI profile such as the loopback
+    /// mock serves chat only while it is the saved choice.
+    func setChatModelChoice(profileID: String, model: String) async throws {
+        let saved = try await send("PATCH", "/api/config", body: .object([
+            "chat_model_choice": .object([
+                "profile_id": .string(profileID),
+                "model": .string(model)
+            ]),
+            "agent": .object(["model_selection": .string("manual")])
+        ]))
+        guard saved["chat_model_choice"]?["profile_id"]?.stringValue == profileID,
+              saved["chat_model_choice"]?["model"]?.stringValue == model.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            throw APIError(message: "The server did not save the chat model choice.")
+        }
+    }
+}

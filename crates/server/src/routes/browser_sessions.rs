@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
-    orchestration::{AuthenticatedOperator, PilotApiError},
+    operator::{AuthenticatedOperator, PilotApiError},
     state::AppState,
 };
 
@@ -13,7 +13,7 @@ pub async fn issue(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
 ) -> Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
+    state.operator.owner(principal)?;
     Ok(Json(json!({
         "token": state.browser_sessions.issue_launch_token(),
         "expiresInSecs": rushdino_security::browser_session::LAUNCH_TOKEN_TTL.as_secs(),
@@ -33,7 +33,7 @@ pub async fn redeem(
     principal: Option<Extension<AuthenticatedOperator>>,
     Json(request): Json<RedeemRequest>,
 ) -> Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
+    state.operator.owner(principal)?;
     if !state.browser_sessions.redeem_launch_token(&request.token) {
         return Err(PilotApiError::new(
             StatusCode::UNAUTHORIZED,

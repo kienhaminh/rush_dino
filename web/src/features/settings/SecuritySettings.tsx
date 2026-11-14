@@ -37,7 +37,7 @@ const policies: {
     label: "Full Access",
     icon: "securityFull",
     description:
-      "Removes the agent shell sandbox and approvals. Commands can access your account; workspace-only and command-task limits still apply.",
+      "Removes the agent shell sandbox and approvals. Commands can access your account; workspace-only limits still apply.",
   },
 ];
 

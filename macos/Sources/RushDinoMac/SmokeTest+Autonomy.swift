@@ -23,30 +23,12 @@ func autonomyRoundTrip(_ api: APIClient) async throws {
     ])
     print("smoke: kill switch engage/release ok (\(engaged.changedBy ?? "?"))")
 
-    let profile = try await api.createProfile(ProfileDraft(
-        name: "Smoke autonomy", providerKind: .ollama, defaultModel: "smoke", baseURL: "http://127.0.0.1:9"
-    ))
-    guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "autonomy: profile has no id") }
-    let job = try await api.postJSON("/api/cron", body: .object([
-        "name": .string("Smoke job"),
-        "schedule": .object(["kind": .string("every"), "interval_seconds": .number(3600)]),
-        "target": .object(["kind": .string("agent_turn"), "message": .string("smoke")]),
-        "enabled": .bool(false),
-    ]))
-    guard let jobID = job["id"]?.stringValue else { throw APIError(message: "autonomy: cron create returned no id") }
-    let listed = try await api.getCronJobs().items.first { $0.id == jobID }
-    try check(listed?.health == .healthy, "new cron job has health \(String(describing: listed?.health))")
-    let resumed = try await api.resumeCronJob(jobID)
-    try check(resumed.enabled && resumed.health.consecutiveFailures == 0, "cron resume returned \(resumed.state)")
-    try await api.send("DELETE", "/api/cron/\(APIClient.pathSegment(jobID))")
     do {
         _ = try await api.resumeAgent("smoke-missing-agent")
         throw APIError(message: "autonomy: resuming an unknown agent succeeded")
     } catch let error as APIError where error.statusCode == 404 {}
     _ = try await api.getAgents()
-    print("smoke: cron resume and agent resume ok")
-
-    try await api.deleteProfile(id: profileID)
+    print("smoke: agent resume ok")
 
     if let path = ProcessInfo.processInfo.environment["RUSHDINO_SMOKE_ARTIFACT"] {
         let encoder = JSONEncoder()

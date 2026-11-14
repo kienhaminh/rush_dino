@@ -26,7 +26,6 @@ struct RushDinoApp: App {
         }
         .commands {
             CommandGroup(before: .sidebar) {
-                Button("Telegram Channel…") { appDelegate.store.openTelegramChannel() }
                 Button("Search…") { appDelegate.store.loadDestination(.search) }
                     .keyboardShortcut("k")
                 Button("Toggle Sidebar") { appDelegate.store.sidebarVisible.toggle() }

@@ -18,8 +18,8 @@
 //! `$CARGO_TARGET_TMPDIR`.
 use rushdino_agent::seatbelt;
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
 };
 use serde_json::json;
 
@@ -55,7 +55,6 @@ async fn an_unsandboxed_server_asks_before_each_command_that_can_write() {
         profile_id: "recorded".to_owned(),
         model: "recorded".to_owned(),
     });
-    config.knowledge_graph.enabled = false;
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .expect("free port")
         .local_addr()

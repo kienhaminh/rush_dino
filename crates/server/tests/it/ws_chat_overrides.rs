@@ -12,18 +12,18 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 async fn create_test_app(home: &Path) -> Router {
     let default_profile = ProviderProfile {
-        id: "offline-ollama-default".to_owned(),
-        name: "Offline Ollama Default".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some("http://127.0.0.1:11434".to_owned()),
+        id: "offline-default".to_owned(),
+        name: "Offline Default".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some("http://127.0.0.1:9/v1".to_owned()),
     };
     let override_profile = ProviderProfile {
-        id: "offline-ollama-override".to_owned(),
-        name: "Offline Ollama Override".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some("http://127.0.0.1:11435".to_owned()),
+        id: "offline-override".to_owned(),
+        name: "Offline Override".to_owned(),
+        provider_kind: Provider::Anthropic,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some("http://127.0.0.1:9".to_owned()),
     };
     rushdino_common::init::ensure_rushdino_dir_at(home).unwrap();
     let mut config = rushdino_common::AppConfig::load_from_path(&home.join("config.toml")).unwrap();
@@ -40,15 +40,18 @@ async fn create_test_app(home: &Path) -> Router {
         },
     ];
     let credentials = rushdino_common::CredentialsConfig {
-        profiles: [(
-            "offline-openai".to_owned(),
-            rushdino_common::config::ProfileSecrets {
-                api_key: Some("fixture-key".to_owned()),
-                ..Default::default()
-            },
-        )]
-        .into_iter()
-        .collect(),
+        profiles: ["offline-default", "offline-override", "offline-openai"]
+            .into_iter()
+            .map(|id| {
+                (
+                    id.to_owned(),
+                    rushdino_common::config::ProfileSecrets {
+                        api_key: Some("fixture-key".to_owned()),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect(),
         ..Default::default()
     };
     support::build_test_app(home, config, credentials).await
@@ -104,8 +107,8 @@ async fn websocket_chat_persists_override_metadata_in_run_snapshot() {
             json!({
                 "conversation_id": requested_conversation_id,
                 "message": "Use the override profile",
-                "profile_id": "offline-ollama-override",
-                "model": "codellama",
+                "profile_id": "offline-override",
+                "model": "override-model",
                 "thinking_mode": "high",
             })
             .to_string(),
@@ -115,9 +118,9 @@ async fn websocket_chat_persists_override_metadata_in_run_snapshot() {
 
     let run = wait_for_run(&base_url, requested_conversation_id).await;
     assert_eq!(run["conversationId"], requested_conversation_id);
-    assert_eq!(run["provider"], "ollama");
-    assert_eq!(run["model"], "codellama");
-    assert_eq!(run["fallbackProfileId"], "offline-ollama-override");
+    assert_eq!(run["provider"], "anthropic");
+    assert_eq!(run["model"], "override-model");
+    assert_eq!(run["fallbackProfileId"], "offline-override");
 
     if let Some(Ok(message)) = socket.next().await {
         assert!(
@@ -284,7 +287,6 @@ fn configure_child_server(home: &Path) -> (u16, &'static str) {
     config.host = "127.0.0.1".into();
     config.port = port;
     config.web.enabled = false;
-    config.environments.proxy_enabled = false;
     config.save_to_path(&home.join("config.toml")).unwrap();
     let secret = "production-rate-regression-secret";
     rushdino_common::CredentialsConfig {

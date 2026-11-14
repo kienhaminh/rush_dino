@@ -144,7 +144,7 @@ sandbox:
     enabled: true
     route_via: "inference.local"
     strip_agent_credentials: true
-    inject_provider: "local-ollama"
+    inject_provider: "local-inference"
 providers:
   - name: "openai"
     inject:
@@ -187,7 +187,7 @@ providers:
         assert!(inf.enabled);
         assert_eq!(inf.route_via, "inference.local");
         assert!(inf.strip_agent_credentials);
-        assert_eq!(inf.inject_provider, "local-ollama");
+        assert_eq!(inf.inject_provider, "local-inference");
 
         // Providers
         assert_eq!(policy.providers.len(), 1);

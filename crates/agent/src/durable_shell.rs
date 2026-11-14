@@ -17,8 +17,6 @@ struct Spec {
     cwd: PathBuf,
     fence: Option<seatbelt::Fence>,
     timeout: u64,
-    #[serde(default)]
-    generation: i64,
 }
 
 pub struct DurableShellStore;
@@ -75,11 +73,6 @@ impl DurableShellStore {
             cwd: launch.cwd.clone(),
             fence: launch.fence.clone(),
             timeout: request.timeout_secs,
-            generation: sqlx::query_scalar(
-                "SELECT COALESCE((SELECT generation FROM kill_switch WHERE singleton=1),0)",
-            )
-            .fetch_one(&*pool)
-            .await?,
         };
         sqlx::query("INSERT INTO durable_shells(id,run_id,caller_json,token_digest,spec_json,checkpoint_json,state,heartbeat) VALUES(?,?,?,?,?,?,'starting',?)")
             .bind(&id).bind(root).bind(serde_json::to_string(caller).map_err(invalid)?).bind(Sha256::digest(token.secret().as_bytes()).to_vec()).bind(serde_json::to_string(&spec).map_err(invalid)?).bind(checkpoint.to_string()).bind(chrono::Utc::now().timestamp_millis()).execute(&*pool).await?;
@@ -138,7 +131,7 @@ impl DurableShellStore {
         pool: Arc<SqlitePool>,
         tokens: &Arc<crate::caller_tokens::CallerTokens>,
     ) -> Result<()> {
-        let rows=sqlx::query("SELECT d.id,d.caller_json,d.token_digest FROM durable_shells d JOIN runtime_runs r ON r.id=d.run_id WHERE d.state='running' AND r.abort_requested=0 AND r.state NOT IN ('completed','failed','aborted') AND d.heartbeat > (CAST(strftime('%s','now') AS INTEGER)*1000-30000) AND NOT EXISTS(SELECT 1 FROM kill_switch WHERE engaged=1) AND COALESCE(json_extract(d.spec_json,'$.generation'),0)=COALESCE((SELECT generation FROM kill_switch WHERE singleton=1),0)").fetch_all(&*pool).await?;
+        let rows=sqlx::query("SELECT d.id,d.caller_json,d.token_digest FROM durable_shells d JOIN runtime_runs r ON r.id=d.run_id WHERE d.state='running' AND r.abort_requested=0 AND r.state NOT IN ('completed','failed','aborted') AND d.heartbeat > (CAST(strftime('%s','now') AS INTEGER)*1000-30000)").fetch_all(&*pool).await?;
         for row in rows {
             let caller: Caller = serde_json::from_str(row.get("caller_json")).map_err(invalid)?;
             let digest: Vec<u8> = row.get("token_digest");
@@ -148,7 +141,7 @@ impl DurableShellStore {
             let registry = Arc::downgrade(tokens);
             tokio::spawn(async move {
                 while let Some(tokens) = registry.upgrade() {
-                    let valid = sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM durable_shells d JOIN runtime_runs r ON r.id=d.run_id WHERE d.id=? AND d.state='running' AND r.abort_requested=0 AND r.state NOT IN ('completed','failed','aborted') AND d.heartbeat > (CAST(strftime('%s','now') AS INTEGER)*1000-30000) AND COALESCE(json_extract(d.spec_json,'$.generation'),0)=COALESCE((SELECT generation FROM kill_switch WHERE singleton=1),0) AND NOT EXISTS(SELECT 1 FROM kill_switch WHERE engaged=1))")
+                    let valid = sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM durable_shells d JOIN runtime_runs r ON r.id=d.run_id WHERE d.id=? AND d.state='running' AND r.abort_requested=0 AND r.state NOT IN ('completed','failed','aborted') AND d.heartbeat > (CAST(strftime('%s','now') AS INTEGER)*1000-30000))")
                         .bind(&id).fetch_one(&*pool).await.unwrap_or(false);
                     if !valid {
                         tokens.revoke_digest(&digest);
@@ -202,7 +195,6 @@ pub async fn run_worker(id: &str, database: PathBuf) -> Result<()> {
         Duration::from_secs(365 * 24 * 3600),
     );
     tokio::pin!(execution);
-    let generation = spec.generation;
     let mut active = Duration::ZERO;
     let mut last = tokio::time::Instant::now();
     let result = loop {
@@ -210,8 +202,8 @@ pub async fn run_worker(id: &str, database: PathBuf) -> Result<()> {
             result=&mut execution => break result.map(|o|json!({"status":o.status,"stdout":crate::caller_tokens::redact(&o.stdout),"stderr":crate::caller_tokens::redact(&o.stderr)})),
             _=tokio::time::sleep(Duration::from_millis(250)) => {
                 sqlx::query("UPDATE durable_shells SET heartbeat=? WHERE id=?").bind(chrono::Utc::now().timestamp_millis()).bind(id).execute(&pool).await?;
-                let stopped:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM runtime_runs WHERE id=? AND abort_requested=0 AND state NOT IN ('failed','aborted','completed')) OR EXISTS(SELECT 1 FROM kill_switch WHERE engaged=1 OR generation<>?)").bind(&run).bind(generation).fetch_one(&pool).await?;
-                if stopped { break Err(AppError::Agent("shell stopped by run cancellation or kill switch".into())); }
+                let stopped:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM runtime_runs WHERE id=? AND abort_requested=0 AND state NOT IN ('failed','aborted','completed'))").bind(&run).fetch_one(&pool).await?;
+                if stopped { break Err(AppError::Agent("shell stopped by run cancellation".into())); }
                 let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM approval_requests WHERE run_id=? AND state IN ('pending','answered')) OR EXISTS(SELECT 1 FROM approval_checkpoints WHERE run_id=? AND state IN ('pending','answered'))").bind(&run).bind(&run).fetch_one(&pool).await?;
                 let now=tokio::time::Instant::now(); if !waiting { active+=now-last; } last=now;
                 if active>Duration::from_secs(spec.timeout) { break Err(AppError::Agent("shell_exec timed out".into())); }

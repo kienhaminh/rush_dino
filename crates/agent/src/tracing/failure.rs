@@ -3,7 +3,7 @@ use super::types::FailureClass;
 pub fn classify(message: &str, fallback: Option<FailureClass>) -> Option<FailureClass> {
     let text = message.to_ascii_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|needle| text.contains(needle));
-    if has(&["kill_switch", "kill switch", "killed"]) {
+    if has(&["killed"]) {
         Some(FailureClass::Killed)
     } else if has(&["cancel"]) {
         Some(FailureClass::Cancelled)

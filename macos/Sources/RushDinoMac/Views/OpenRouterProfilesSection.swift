@@ -16,7 +16,7 @@ struct OpenRouterProfilesSection: View {
     var body: some View {
         SettingsGroup(
             title: "OpenRouter",
-            footer: "Profile keys are stored in credentials.toml. OpenRouter’s model catalog loads automatically and is available in the chat model picker."
+            footer: "Profile keys are stored in credentials.toml. OpenRouter’s model catalog loads automatically."
         ) {
             if profiles.isEmpty {
                 SettingsRow(
@@ -74,8 +74,6 @@ struct OpenRouterProfilesSection: View {
 
     private func profileRow(_ profile: ProviderProfileSummary) -> some View {
         let catalog = store.availableModels[profile.id]
-        let models = profile.modelOptions(catalog: catalog)
-        let selected = store.chatModelChoice?.profileID == profile.id
         let syncResult = syncResults[profile.id]
         let sourceStatus: String
         if let syncResult {
@@ -89,36 +87,12 @@ struct OpenRouterProfilesSection: View {
         }
         return SettingsRow(
             label: profile.name,
-            detail: syncResult?.message
-                ?? (selected ? "Chat is using \(store.chatModelChoice?.model ?? profile.defaultModel)." : "Default model \(profile.defaultModel)"),
+            detail: syncResult?.message,
             status: StatusLine(
                 dot: catalog?.isEmpty == false ? .ok : .attention,
                 text: "\(sourceStatus) · \(syncResult?.modelCount ?? catalog?.count ?? 0) models"
             )
         ) {
-            Menu {
-                ForEach(models) { model in
-                    Button {
-                        store.switchChatModel(profileID: profile.id, model: model.id)
-                    } label: {
-                        HStack {
-                            Text(model.displayName)
-                            ModelMetadataBadges(model: model)
-                            if store.chatModelChoice == ProviderModelChoice(profileID: profile.id, model: model.id) {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-            } label: {
-                Text(selected ? "\(store.chatModelChoice?.model ?? "Selected")" : "Choose model…")
-                    .lineLimit(1)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.settings(.soft))
-            .disabled(store.settingsBusy || store.profilesLoading)
-            .help("Choose a model from this profile for chat.")
-
             Button {
                 Task {
                     syncingProfiles.insert(profile.id)
@@ -166,14 +140,7 @@ struct OpenRouterProfilesSection: View {
                         dot: .live,
                         text: model.isStealth ? "New · Free · Stealth" : "New · Free"
                     )
-                ) {
-                    Button("Use model") {
-                        store.switchChatModel(profileID: profile.id, model: model.id)
-                    }
-                    .buttonStyle(.settings(.soft))
-                    .disabled(store.settingsBusy || store.profilesLoading)
-                    .help("Use this model for chat.")
-                }
+                ) { EmptyView() }
             }
         }
     }

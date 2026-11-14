@@ -37,11 +37,9 @@ extension AppStore {
         defer { settingsBusy = false }
 
         do {
-            let profileID = try await api.completeOpenRouterOAuth(session, redirectURL: redirectURL)
+            try await api.completeOpenRouterOAuth(session, redirectURL: redirectURL)
             await reloadSettings()
-            guard !Task.isCancelled else { return false }
-            switchChatModel(profileID: profileID, model: "openrouter/auto")
-            return true
+            return !Task.isCancelled
         } catch {
             guard !Task.isCancelled else { return false }
             settingsError = Self.openRouterOAuthMessage(for: error)

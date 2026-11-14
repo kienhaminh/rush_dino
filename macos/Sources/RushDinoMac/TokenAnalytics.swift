@@ -121,7 +121,6 @@ extension CohortFilter {
             case .epoch: epochId
             case .purpose: purposes.first
             case .provider: provider
-            case .project: projectId
             case .conversation: conversationId
             case .day: nil
             }
@@ -133,7 +132,6 @@ extension CohortFilter {
             case .epoch: epochId = newValue
             case .purpose: purposes = newValue.map { [$0] } ?? []
             case .provider: provider = newValue
-            case .project: projectId = newValue
             case .conversation: conversationId = newValue
             case .day: break
             }

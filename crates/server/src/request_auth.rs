@@ -21,7 +21,6 @@ use rushdino_security::{
 
 use crate::{
     api_routes::{self, Access},
-    commands::http::TASK_TOKEN_HEADER,
     middleware::BODY_MAX_BYTES,
     state::AppState,
 };
@@ -122,7 +121,6 @@ pub async fn auth_middleware(
     // not resolve is refused, never treated as the operator.
     if let Some(token) = request.headers().get(CALLER_TOKEN_HEADER) {
         if request.headers().contains_key(header::AUTHORIZATION)
-            || request.headers().contains_key(TASK_TOKEN_HEADER)
             || request
                 .extensions()
                 .get::<BrowserSessionRequest>()
@@ -150,9 +148,7 @@ pub async fn auth_middleware(
             .insert(crate::routes::AuthenticatedCaller(caller));
         // The token stands in for the operator's signature on the agent and Main routes, which
         // narrow the call to the agent.
-        request
-            .extensions_mut()
-            .insert(state.orchestration.principal());
+        request.extensions_mut().insert(state.operator.principal());
         return next.run(request).await;
     }
 
@@ -162,24 +158,7 @@ pub async fn auth_middleware(
         .is_some()
     {
         let mut request = request;
-        request
-            .extensions_mut()
-            .insert(state.orchestration.principal());
-        return next.run(request).await;
-    }
-
-    // Task credentials are validated by the command routes and nowhere else.
-    if request.headers().contains_key(TASK_TOKEN_HEADER) {
-        if !path.starts_with("/api/commands/v1/") {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({"error": "task_credential_not_accepted"})),
-            )
-                .into_response();
-        }
-        if request.headers().contains_key(header::AUTHORIZATION) {
-            return (StatusCode::UNAUTHORIZED, "ambiguous credentials").into_response();
-        }
+        request.extensions_mut().insert(state.operator.principal());
         return next.run(request).await;
     }
 
@@ -209,7 +188,7 @@ pub async fn auth_middleware(
     );
     match result {
         Ok(()) => {
-            parts.extensions.insert(state.orchestration.principal());
+            parts.extensions.insert(state.operator.principal());
             next.run(Request::from_parts(
                 parts,
                 axum::body::Body::from(body_bytes),
@@ -287,7 +266,6 @@ pub(crate) fn admit_browser_api(
         );
     }
     headers.remove(header::AUTHORIZATION);
-    headers.remove(TASK_TOKEN_HEADER);
     let session = take_browser_session(request);
     request.headers_mut().remove(header::COOKIE);
     if request.uri().path() != "/healthz"
@@ -311,7 +289,6 @@ pub(crate) fn admit_browser_api(
 pub(crate) fn launch(sessions: &BrowserSessions, request: &Request) -> Option<Response> {
     if !matches!(*request.method(), Method::GET | Method::HEAD)
         || request.uri().path().starts_with("/api/")
-        || request.uri().path().starts_with("/studio-frame/")
     {
         return None;
     }

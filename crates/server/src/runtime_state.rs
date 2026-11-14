@@ -8,7 +8,6 @@ use sqlx::SqlitePool;
 
 use rushdino_agent::{AgentEngine, AgentRuntime, SharedSystemBroker};
 use rushdino_common::{config::Provider, AppConfig, AppError, Result};
-use rushdino_knowledge_graph::KnowledgeGraphService;
 use rushdino_providers::types::ThinkingLevel;
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeStatus {
@@ -25,14 +24,14 @@ pub struct RuntimeConfigPaths {
 
 pub struct RuntimeState {
     pub(crate) refresh_lock: tokio::sync::Mutex<()>,
+    /// Activation survives unavailable providers and engine swaps. Changed under refresh_lock.
+    pub(crate) engine_background_enabled: std::sync::atomic::AtomicBool,
     pub(crate) config_write_lock: tokio::sync::Mutex<()>,
     #[cfg(feature = "test-support")]
     pub(crate) test_jev: ArcSwapOption<rushdino_common::jev::JevClient>,
-    // Held by every background owner, so dispatch ownership outlives the HTTP router.
-    orchestration: Arc<crate::orchestration::OrchestrationService>,
+    safety: Arc<rushdino_agent::safety::Safety>,
     engine: Arc<ArcSwapOption<AgentEngine>>,
     config: Arc<ArcSwap<AppConfig>>,
-    knowledge_graph: Arc<ArcSwapOption<KnowledgeGraphService>>,
     status: Arc<ArcSwap<RuntimeStatus>>,
     pool: Arc<SqlitePool>,
     runtime: Arc<AgentRuntime>,
@@ -49,8 +48,8 @@ pub struct RuntimeState {
 }
 
 impl RuntimeState {
-    pub(crate) fn orchestration(&self) -> &Arc<crate::orchestration::OrchestrationService> {
-        &self.orchestration
+    pub(crate) fn safety(&self) -> &Arc<rushdino_agent::safety::Safety> {
+        &self.safety
     }
 
     pub fn new(
@@ -60,33 +59,23 @@ impl RuntimeState {
         system_broker: SharedSystemBroker,
         paths: RuntimeConfigPaths,
         broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
-        orchestration: Arc<crate::orchestration::OrchestrationService>,
+        safety: Arc<rushdino_agent::safety::Safety>,
     ) -> Self {
         runtime.set_permission_policy(initial_config.security.permission_policy);
         let config = Arc::new(ArcSwap::new(initial_config.clone()));
-        orchestration.set_background(Arc::new(crate::background_choice::BackgroundChoices {
-            config: config.clone(),
-            credentials_path: paths.credentials.clone(),
-            pool: pool.clone(),
-        }));
         let background_processes = rushdino_agent::background_processes::BackgroundProcesses::new(
             initial_config.data_dir.join("background-processes"),
         );
-        background_processes
-            .watch_kill_switch(orchestration.safety.kill_switch.subscribe_engagements());
-        runtime
-            .caller_tokens()
-            .watch_kill_switch(orchestration.safety.kill_switch.subscribe_engagements());
         Self {
             background_processes,
             refresh_lock: tokio::sync::Mutex::new(()),
+            engine_background_enabled: std::sync::atomic::AtomicBool::new(false),
             config_write_lock: tokio::sync::Mutex::new(()),
             #[cfg(feature = "test-support")]
             test_jev: ArcSwapOption::new(None),
-            orchestration,
+            safety,
             engine: Arc::new(ArcSwapOption::new(None)),
             config,
-            knowledge_graph: Arc::new(ArcSwapOption::new(None)),
             status: Arc::new(ArcSwap::new(Arc::new(RuntimeStatus::default()))),
             pool,
             runtime,
@@ -135,10 +124,6 @@ impl RuntimeState {
         }
     }
 
-    pub fn knowledge_graph(&self) -> Option<Arc<KnowledgeGraphService>> {
-        self.knowledge_graph.load_full()
-    }
-
     pub fn status(&self) -> RuntimeStatus {
         (*self.status.load_full()).clone()
     }
@@ -182,14 +167,12 @@ impl RuntimeState {
         &self,
         config: Arc<AppConfig>,
         engine: Arc<AgentEngine>,
-        knowledge_graph: Option<Arc<KnowledgeGraphService>>,
         status: RuntimeStatus,
     ) {
         self.runtime
             .set_permission_policy(config.security.permission_policy);
         self.config.store(config);
         self.engine.store(Some(engine));
-        self.knowledge_graph.store(knowledge_graph);
         self.status.store(Arc::new(status));
     }
 
@@ -215,7 +198,6 @@ impl RuntimeState {
             .set_permission_policy(config.security.permission_policy);
         self.config.store(config);
         self.engine.store(None);
-        self.knowledge_graph.store(None);
         self.status.store(Arc::new(status));
     }
 }

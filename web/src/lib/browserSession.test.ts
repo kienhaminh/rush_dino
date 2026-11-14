@@ -20,13 +20,13 @@ test("captures the launch fragment before canonicalization and persists across p
   history.replaceState(
     null,
     "",
-    "/tasks?view=all#rushdino-session=fixture-session",
+    "/agents?view=all#rushdino-session=fixture-session",
   );
   captureBrowserSession();
   expect(location.hash).toBe("");
-  expect(location.pathname + location.search).toBe("/tasks?view=all");
+  expect(location.pathname + location.search).toBe("/agents?view=all");
   captureBrowserSession();
-  expect(sessionHeaders("/api/tasks")).toEqual({
+  expect(sessionHeaders("/api/agents")).toEqual({
     "x-rushdino-session": "fixture-session",
   });
   expect(dictationProtocols()).toEqual(["rushdino-session.fixture-session"]);
@@ -35,23 +35,22 @@ test("captures the launch fragment before canonicalization and persists across p
 test("never attaches the session to another origin or a non-API target", () => {
   localStorage.setItem("rushdino.browser-session", "fixture-session");
   for (const path of [
-    "http://localhost:9999/api/tasks",
-    "https://evil.test/api/tasks",
-    "//evil.test/api/tasks",
+    "http://localhost:9999/api/agents",
+    "https://evil.test/api/agents",
+    "//evil.test/api/agents",
     "/assets/app.js",
-    "/studio-frame/a/1/key/index.html",
   ])
     expect(sessionHeaders(path)).toEqual({});
-  expect(sessionHeaders(new URL("/api/tasks", location.href).href)).toEqual({
+  expect(sessionHeaders(new URL("/api/agents", location.href).href)).toEqual({
     "x-rushdino-session": "fixture-session",
   });
 });
 
 test("leaves ordinary fragments alone and sends no credentials without a session", () => {
-  history.replaceState(null, "", "/tasks#details");
+  history.replaceState(null, "", "/agents#details");
   captureBrowserSession();
   expect(location.hash).toBe("#details");
-  expect(sessionHeaders("/api/tasks")).toEqual({});
+  expect(sessionHeaders("/api/agents")).toEqual({});
   expect(dictationProtocols()).toEqual([]);
 });
 
@@ -62,8 +61,8 @@ test("central HTTP adds auth only for this origin and refuses redirect forwardin
     sent.push(init);
     return Response.json({});
   }) as typeof fetch;
-  await request("/api/tasks", { method: "POST", body: { title: "test" } });
-  await request("http://localhost:9999/api/tasks");
+  await request("/api/agents", { method: "POST", body: { title: "test" } });
+  await request("http://localhost:9999/api/agents");
   await request("/assets/app.js");
   expect(new Headers(sent[0].headers).get("x-rushdino-session")).toBe(
     "fixture-session",

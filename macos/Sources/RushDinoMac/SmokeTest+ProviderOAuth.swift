@@ -76,7 +76,6 @@ func oauthProviderRoundTrip(_ store: AppStore, api: APIClient) async throws -> J
             let configBefore = try await api.getJSON("/api/config")
             let profileRowsBefore = try await api.getJSON("/api/profiles").arrayValue ?? []
             let oauthBefore = oauthProfiles(profileRowsBefore, kind: kind)
-            let selectedBefore = store.chatModelChoice?.profileID
 
             guard let first = await store.beginProviderOAuth(kind) else {
                 throw APIError(message: "provider OAuth: could not begin provider sign-in")
@@ -112,10 +111,7 @@ func oauthProviderRoundTrip(_ store: AppStore, api: APIClient) async throws -> J
             }
 
             await store.reloadSettings()
-            guard store.chatModelChoice?.profileID == selectedBefore,
-                  store.chatModelChoice?.profileID != first.profileID,
-                  store.chatModelChoice?.profileID != second.profileID,
-                  nonProfileConfig(try await api.getJSON("/api/config")) == nonProfileConfig(configBefore) else {
+            guard nonProfileConfig(try await api.getJSON("/api/config")) == nonProfileConfig(configBefore) else {
                 throw APIError(message: "provider OAuth: begin changed config or selected an unconnected profile")
             }
 
@@ -175,12 +171,10 @@ func oauthProviderRoundTrip(_ store: AppStore, api: APIClient) async throws -> J
                   retryURL.state != secondURL.state,
                   retryURL.challenge != secondURL.challenge,
                   oauthProfiles(profilesAfterRetry, kind: kind).count == oauthAfterSecond.count,
-                  store.chatModelChoice?.profileID == selectedBefore,
-                  store.chatModelChoice?.profileID != retry.profileID,
                   nonProfileConfig(try await api.getJSON("/api/config")) == nonProfileConfig(configBefore),
                   try await api.credentials() == credentialsBefore,
                   !store.settingsBusy else {
-                throw APIError(message: "provider OAuth: retry did not preserve profile, config, credentials, and chat selection")
+                throw APIError(message: "provider OAuth: retry did not preserve profile, config, and credentials")
             }
 
             providerEvidence[kind.rawValue] = .object([
@@ -191,7 +185,6 @@ func oauthProviderRoundTrip(_ store: AppStore, api: APIClient) async throws -> J
                 "rejectedSessionConsumed": .bool(true),
                 "retryFresh": .bool(true),
                 "configPreserved": .bool(true),
-                "chatSelectionPreserved": .bool(true),
                 "credentialsUnchanged": .bool(true),
             ])
         }

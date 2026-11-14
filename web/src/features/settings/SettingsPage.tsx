@@ -1,5 +1,4 @@
 import { AutoCompactionSettings } from "./AutoCompactionSettings";
-import { ChannelsSettings } from "../channels/ChannelsSettings";
 import { TypeSafeCredential } from "./TypeSafeCredential";
 import { useState } from "react";
 import type { ReactNode } from "react";
@@ -49,12 +48,11 @@ export function SettingsPage() {
   const [params] = useSearchParams();
   const providersView = params.get("section") === "providers";
   const securityView = params.get("section") === "security";
-  const channelsView = params.get("section") === "channels";
   const metricsView = params.get("section") === "metrics";
   const config = useQuery({
     queryKey: settingsKeys.config,
     queryFn: ({ signal }) => settingsApi.config(signal),
-    enabled: !metricsView && !channelsView,
+    enabled: !metricsView,
   });
   const profiles = useQuery({
     queryKey: settingsKeys.profiles,
@@ -81,7 +79,7 @@ export function SettingsPage() {
     enabled: false,
   });
   const [editing, setEditing] = useState<ProviderProfile | "new" | null>(null);
-  const [addingKind, setAddingKind] = useState("ollama");
+  const [addingKind, setAddingKind] = useState("openai");
   const connection = health.isSuccess
     ? "Connected"
     : health.isPending
@@ -112,7 +110,6 @@ export function SettingsPage() {
     return <Navigate to="/settings?section=providers" replace />;
   }
   if (metricsView) return <MetricsPage />;
-  if (channelsView) return <ChannelsSettings />;
 
   return (
     <ScrollArea
@@ -142,7 +139,7 @@ export function SettingsPage() {
               size="lg"
               type="button"
               onClick={() => {
-                setAddingKind("ollama");
+                setAddingKind("openai");
                 setEditing("new");
               }}
             >

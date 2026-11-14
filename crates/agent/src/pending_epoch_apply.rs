@@ -12,7 +12,7 @@ impl crate::engine::AgentEngine {
     ) -> Result<Vec<String>> {
         let ids: Vec<String> = sqlx::query_scalar(
             "SELECT id FROM conversations WHERE owner_id='local' AND kind='user' \
-             AND archived_at IS NULL AND source!='workflow_session'",
+             AND archived_at IS NULL",
         )
         .fetch_all(self.pool.as_ref())
         .await?;
@@ -55,22 +55,12 @@ impl crate::engine::AgentEngine {
                 }
                 let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
                 let eligible: bool = sqlx::query_scalar(
-                    "WITH receipts AS ( \
-                       SELECT u.* FROM telegram_updates u WHERE u.conversation_id=?1 OR EXISTS ( \
-                         SELECT 1 FROM telegram_chat_bindings b WHERE b.conversation_id=?1 AND b.bot_id=u.bot_id AND b.chat_id=u.chat_id \
-                       ) OR EXISTS ( \
-                         SELECT 1 FROM telegram_group_bindings b WHERE b.conversation_id=?1 AND b.bot_id=u.bot_id AND b.chat_id=u.chat_id AND b.thread_id=COALESCE(u.message_thread_id,0) \
-                       ) \
-                     ) SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1 AND owner_id='local' AND kind='user' AND archived_at IS NULL AND source!='workflow_session') \
-                     AND NOT EXISTS(SELECT 1 FROM tasks WHERE origin_conversation_id=?1 AND state NOT IN ('draft','completed','cancelled')) \
-                     AND NOT EXISTS(SELECT 1 FROM task_planner_calls c JOIN tasks t ON t.task_id=c.task_id AND t.owner_id=c.owner_id WHERE t.origin_conversation_id=?1 AND c.state='planning') \
-                     AND NOT EXISTS(SELECT 1 FROM runtime_runs WHERE (conversation_id=?1 OR session_id=?1 OR id IN (SELECT run_id FROM runtime_run_projects WHERE origin_conversation_id=?1)) AND state NOT IN ('completed','failed','aborted')) \
+                    "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1 AND owner_id='local' AND kind='user' AND archived_at IS NULL) \
+                     AND NOT EXISTS(SELECT 1 FROM runtime_runs WHERE (conversation_id=?1 OR session_id=?1) AND state NOT IN ('completed','failed','aborted')) \
                      AND NOT EXISTS(SELECT 1 FROM agent_messages WHERE queue_key=?1 AND state IN ('pending','processing')) \
-                     AND NOT EXISTS(SELECT 1 FROM receipts WHERE state IN ('received','observing','dispatching','running')) \
                      AND (?2 IS NULL OR NOT EXISTS( \
                        SELECT 1 FROM messages WHERE conversation_id=?1 AND julianday(created_at)>julianday(?2) \
-                       UNION ALL SELECT 1 FROM runtime_runs WHERE (conversation_id=?1 OR session_id=?1 OR id IN (SELECT run_id FROM runtime_run_projects WHERE origin_conversation_id=?1)) AND julianday(updated_at)>julianday(?2) \
-                       UNION ALL SELECT 1 FROM receipts WHERE julianday(updated_at)>julianday(?2)))",
+                       UNION ALL SELECT 1 FROM runtime_runs WHERE (conversation_id=?1 OR session_id=?1) AND julianday(updated_at)>julianday(?2)))",
                 )
                 .bind(conversation_id)
                 .bind(inactive_before.map(|at| at.to_rfc3339()))

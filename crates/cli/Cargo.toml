@@ -33,7 +33,6 @@ rushdino-agent = { path = "../agent" }
 rushdino-common = { path = "../common" }
 rushdino-server = { path = "../server" }
 rushdino-security = { path = "../security" }
-rushdino-supervisor = { path = "../supervisor" }
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 
@@ -43,7 +42,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 [dev-dependencies]
 futures.workspace = true
 rushdino-common = { path = "../common", features = ["test-support"] }
-rushdino-supervisor = { path = "../supervisor" }
 sha2.workspace = true
 sqlx.workspace = true
 tempfile = "3"

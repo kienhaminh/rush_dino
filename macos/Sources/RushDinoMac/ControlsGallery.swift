@@ -31,7 +31,7 @@ struct ControlsGallery: View {
                 }
                 row("Menu and square buttons") {
                     HStack(spacing: 12) {
-                        MenuPicker("Source", selection: .constant("all"), options: ["all", "cron"]) {
+                        MenuPicker("Source", selection: .constant("all"), options: ["all", "chat"]) {
                             $0 == "all" ? "All sources" : $0.capitalized
                         }
                         .fixedSize()

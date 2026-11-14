@@ -11,9 +11,8 @@ import { smokeRuntimeLayout } from "./smoke-runtime-layout.mjs";
 import { smokeQuestions } from "./smoke-questions.mjs";
 import { smokeMetrics } from "./smoke-metrics.mjs";
 import { smokeSkills } from "./smoke-skills.mjs";
-import { smokeStudios } from "./smoke-studios.mjs";
+import { smokeSteering } from "./smoke-steering.mjs";
 import { createSelectHelpers } from "./select-helpers.mjs";
-import { smokeProjectFiles } from "./smoke-project-files.mjs";
 import { browserExpression } from "./browser-expression.mjs";
 
 const base = process.argv[2];
@@ -51,8 +50,6 @@ const pause = (milliseconds) =>
 const results = [];
 const exceptions = [];
 const consoleIssues = [];
-let failWorkflowListRequest = false;
-let interceptedWorkflowListRequests = 0;
 let fetchInterceptionError;
 let forceFailedChatRun = false;
 let interceptedChatRunRequests = 0;
@@ -92,38 +89,31 @@ try {
     if (frame.method === "Fetch.requestPaused") {
       const { requestId, request } = frame.params;
       const requestUrl = new URL(request.url);
-      const failedWorkflowCatalog =
-        failWorkflowListRequest &&
-        request.method === "GET" &&
-        requestUrl.pathname === "/api/workflows";
       const failedChatRun =
         forceFailedChatRun &&
         request.method === "GET" &&
         requestUrl.pathname === "/api/runs" &&
         requestUrl.searchParams.get("conversationId") === "desktop" &&
         requestUrl.searchParams.get("kind") === "assistant";
-      const method =
-        failedWorkflowCatalog || failedChatRun
-          ? "Fetch.fulfillRequest"
-          : "Fetch.continueRequest";
-      const responseBody = failedChatRun
-        ? {
-            items: [
-              {
-                id: "smoke-forced-failure",
-                state: "failed",
-                title: "Smoke failure fixture",
-                error: "Smoke failure fixture",
-                model: "benchmark",
-              },
-            ],
-          }
-        : { error: "Workflow service unavailable" };
+      const method = failedChatRun
+        ? "Fetch.fulfillRequest"
+        : "Fetch.continueRequest";
+      const responseBody = {
+        items: [
+          {
+            id: "smoke-forced-failure",
+            state: "failed",
+            title: "Smoke failure fixture",
+            error: "Smoke failure fixture",
+            model: "benchmark",
+          },
+        ],
+      };
       const params =
         method === "Fetch.fulfillRequest"
           ? {
               requestId,
-              responseCode: failedChatRun ? 200 : 503,
+              responseCode: 200,
               responseHeaders: [
                 { name: "Content-Type", value: "application/json" },
               ],
@@ -132,7 +122,6 @@ try {
               ),
             }
           : { requestId };
-      if (failedWorkflowCatalog) interceptedWorkflowListRequests += 1;
       if (failedChatRun) interceptedChatRunRequests += 1;
       void send(method, params).catch((error) => {
         fetchInterceptionError = error.message;
@@ -237,18 +226,6 @@ try {
       "Context preserves exact usage and unknown limits; Escape restores chat width",
     );
   };
-  const clickLibraryFilter = async (label) => {
-    const clicked = await evaluate(
-      `(()=>{const toolbar=document.querySelector('[aria-label="Filter Library"]');const tab=[...toolbar?.querySelectorAll('[role="tab"]')??[]].find(node=>node.textContent.trim().startsWith(${JSON.stringify(label)})&&node.checkVisibility()&&!node.disabled);tab?.click();return !!tab})()`,
-    );
-    assert.ok(clicked, `Visible enabled Library filter: ${label}`);
-  };
-  const clickLibraryFolder = async (label) => {
-    const clicked = await evaluate(
-      `(()=>{const summary=document.querySelector('.project-library-outline summary[aria-label="${label}"]');if(!summary||!summary.checkVisibility())return false;summary.click();return true})()`,
-    );
-    assert.ok(clicked, `Visible Library folder disclosure: ${label}`);
-  };
   const input = async (selector, value) => {
     assert.ok(
       await evaluate(
@@ -263,137 +240,6 @@ try {
       `history.pushState(null, "", ${JSON.stringify(path)}); window.dispatchEvent(new PopStateEvent("popstate"))`,
     );
     await wait(`!!document.querySelector(${JSON.stringify(selector)})`, path);
-  };
-  const waitForInlineReader = async (selector, label) => {
-    await wait(`!!document.querySelector(${JSON.stringify(selector)})`, label);
-    assert.equal(
-      await evaluate(`!!document.querySelector('[role="dialog"]')`),
-      false,
-      `${label} is shown inline without opening a modal`,
-    );
-  };
-  const backToDocuments = async (label) => {
-    await click("Back to documents");
-    await wait(
-      `!document.querySelector('[aria-label="Spec reader"], .project-upload-reader') && !!document.querySelector('[aria-label="Filter Library"]')`,
-      label,
-    );
-  };
-  const assertProjectOverviewLayout = async (projectId) => {
-    const detail = await evaluate(
-      `(async()=>{const r=await fetch('/api/projects/${encodeURIComponent(projectId)}');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
-    );
-    const expectedCounts = {
-      Executions: detail.workflows.length,
-      Running: detail.workflows.filter((workflow) =>
-        ["queued", "executing", "waiting_for_input", "cancelling"].includes(
-          workflow.state,
-        ),
-      ).length,
-      Completed: detail.workflows.filter(
-        (workflow) => workflow.state === "completed",
-      ).length,
-      Failed: detail.workflows.filter((workflow) => workflow.state === "failed")
-        .length,
-    };
-    const displayedCounts = await evaluate(`(()=>{
-      const group=[...document.querySelectorAll('[aria-label="Execution counts"]')]
-        .find(node=>node.checkVisibility());
-      if(!group)return null;
-      return [...group.children].map(node=>{
-        const parts=[...node.children].map(child=>child.innerText.trim()).filter(Boolean);
-        return {label:parts[0],value:Number(parts.at(-1))};
-      });
-    })()`);
-    assert.ok(displayedCounts, "Visible workflow counts on Project Overview");
-    assert.deepEqual(
-      Object.fromEntries(
-        displayedCounts.map(({ label, value }) => [label, value]),
-      ),
-      expectedCounts,
-      "Project Overview workflow counts match linked workflow data",
-    );
-
-    const geometry = await evaluate(`(()=>{
-      const visibleHeading=(label)=>[...document.querySelectorAll('h2')]
-        .find(node=>node.textContent.trim()===label&&node.checkVisibility());
-      const workflow=visibleHeading('Executions')?.closest('section');
-      const folders=visibleHeading('Folders')?.closest('section');
-      const primary=workflow?.parentElement;
-      const rail=folders?.parentElement;
-      if(!workflow||!folders||!primary||!rail)return null;
-      const rect=(node)=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
-      const counts=[...document.querySelectorAll('[aria-label="Execution counts"]')]
-        .find(node=>node.checkVisibility());
-      if(!counts)return null;
-      return {
-        primary:rect(primary),rail:rect(rail),folders:rect(folders),
-        counts:rect(counts),workflow:rect(workflow),
-        viewportWidth:innerWidth,
-        specsVisible:[...primary.querySelectorAll('h2')].some(node=>node.textContent.trim().startsWith('Specs')&&node.checkVisibility()),
-      };
-    })()`);
-    assert.ok(
-      geometry,
-      "Project Overview workflow and rail sections are visible",
-    );
-    assert.ok(
-      geometry.viewportWidth > 1000
-        ? geometry.primary.right <= geometry.rail.left + 1 &&
-            Math.abs(geometry.primary.top - geometry.rail.top) <= 8
-        : geometry.primary.bottom <= geometry.rail.top + 1 &&
-            Math.abs(geometry.primary.left - geometry.rail.left) <= 8,
-      `Project Overview uses its responsive columns at ${geometry.viewportWidth}px: ${JSON.stringify(geometry)}`,
-    );
-    assert.ok(
-      geometry.folders.left >= geometry.rail.left,
-      `Folders are inside the right rail: ${JSON.stringify(geometry)}`,
-    );
-    assert.ok(
-      geometry.counts.left >= geometry.primary.left - 1 &&
-        geometry.counts.right <= geometry.primary.right + 1 &&
-        geometry.counts.top < geometry.workflow.top,
-      `Workflow counts are above the workflow summary in the primary column: ${JSON.stringify(geometry)}`,
-    );
-    assert.ok(geometry.specsVisible, "Compact Specs summary is visible");
-    return geometry;
-  };
-  const assertProjectWindowToolbar = async () => {
-    const geometry = await evaluate(`(()=>{
-      const toolbar=[...document.querySelectorAll('header.quiet-header')]
-        .find(node=>node.checkVisibility()&&node.textContent.includes('Projects'));
-      if(!toolbar)return null;
-      const rect=(node)=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
-      return {
-        header:rect(toolbar),viewport:{width:innerWidth,height:innerHeight},
-        controls:[...toolbar.querySelectorAll('button')]
-          .filter(node=>node.checkVisibility())
-          .map(node=>({label:node.getAttribute('aria-label'),...rect(node)})),
-      };
-    })()`);
-    assert.ok(geometry, "Visible Project window toolbar");
-    assert.ok(
-      geometry.header.left >= 0 &&
-        geometry.header.right <= geometry.viewport.width &&
-        geometry.header.top >= 0 &&
-        geometry.header.bottom <= geometry.viewport.height,
-      `Project toolbar fits inside the viewport: ${JSON.stringify(geometry)}`,
-    );
-    assert.ok(
-      geometry.controls.length >= 2 &&
-        geometry.controls.every(
-          (control) =>
-            control.label &&
-            control.width > 0 &&
-            control.height > 0 &&
-            control.left >= geometry.header.left &&
-            control.right <= geometry.header.right &&
-            control.top >= geometry.header.top &&
-            control.bottom <= geometry.header.bottom,
-        ),
-      `Project toolbar actions are labeled and fully reachable: ${JSON.stringify(geometry)}`,
-    );
-    return geometry;
   };
   const screenshot = async (name) => {
     let result;
@@ -436,7 +282,25 @@ try {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  if (process.argv.includes("--tool-activity")) {
+  if (process.env.RUSHDINO_WEB_LAUNCH_URL) {
+    await wait(
+      `location.origin === ${JSON.stringify(new URL(base).origin)} && !!localStorage.getItem('rushdino.browser-session') && !location.hash.includes('rushdino-session=')`,
+      "launch session captured before navigation",
+    );
+  }
+  if (process.argv.includes("--steering")) {
+    await smokeSteering({
+      base,
+      send,
+      evaluate,
+      wait,
+      click,
+      input,
+      screenshot,
+      pass,
+      output,
+    });
+  } else if (process.argv.includes("--tool-activity")) {
     await smokeToolActivity({
       base,
       send,
@@ -502,890 +366,6 @@ try {
       screenshot,
       pass,
     });
-  } else if (process.argv.includes("--studios")) {
-    await smokeStudios({
-      base,
-      output,
-      send,
-      evaluate,
-      wait,
-      click,
-      input,
-      screenshot,
-      pass,
-    });
-  } else if (process.argv.includes("--project-files")) {
-    await smokeProjectFiles({
-      base,
-      temporary,
-      send,
-      evaluate,
-      wait,
-      click,
-      input,
-      screenshot,
-      pass,
-    });
-  } else if (process.argv.includes("--project-documents")) {
-    await send("Page.navigate", { url: base });
-    await wait(
-      `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
-      "Main composer",
-    );
-    await route("/chat", 'textarea[aria-label="Message RushDino"]');
-    await click("New project");
-    await input('[role="dialog"] input[name="name"]', "Web smoke documents");
-    await input(
-      '[role="dialog"] textarea[name="description"]',
-      "Disposable Project Specs and Library browser fixture.",
-    );
-    await click("Create project");
-    await wait(
-      `document.querySelector('h1')?.textContent === 'Web smoke documents'`,
-      "Project detail",
-    );
-    const projectId = await evaluate(
-      `decodeURIComponent((location.pathname + location.search).match(/^\\/projects\\/([^/?]+)/)?.[1] ?? '')`,
-    );
-    assert.match(projectId, /^proj_[a-zA-Z0-9_-]+$/, "Project id in route");
-    await assertProjectWindowToolbar();
-    const mainMarkMask = await evaluate(
-      `(()=>{const mark=document.querySelector('.project-main-mark');if(!mark)return null;const style=getComputedStyle(mark);return style.maskImage||style.webkitMaskImage})()`,
-    );
-    assert.ok(
-      mainMarkMask && mainMarkMask !== "none",
-      `Main header mark has a loaded branded mask: ${mainMarkMask}`,
-    );
-    const projectChatHref = await evaluate(
-      `(()=>[...document.querySelectorAll('.project-toolbar a')].find(node=>node.textContent.includes('Talk to Dino')&&node.checkVisibility())?.getAttribute('href')??null)()`,
-    );
-    assert.ok(
-      projectChatHref?.endsWith("/chat"),
-      `Talk to Dino points to Main chat: ${projectChatHref}`,
-    );
-    await evaluate(
-      `(()=>{const link=[...document.querySelectorAll('.project-toolbar a')].find(node=>node.textContent.includes('Talk to Dino')&&node.checkVisibility());if(!link)throw new Error('Talk to Dino link is not visible');link.click()})()`,
-    );
-    await wait(
-      `(location.pathname + location.search).endsWith('/chat') && !!document.querySelector('textarea[aria-label="Message RushDino"]')`,
-      "Talk to Dino opens Main chat",
-    );
-    await route(`/projects/${projectId}`, ".project-header h1");
-    await screenshot("project-header-toolbar");
-    pass(
-      "Project header Talk to Dino opens Main chat and renders the branded controls",
-    );
-    const availableWorkflows = await evaluate(
-      `(async()=>{const r=await fetch('/api/workflows');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
-    );
-    assert.ok(
-      Array.isArray(availableWorkflows.items),
-      "Workflow catalog response",
-    );
-    if (availableWorkflows.items.length === 0) {
-      await click("Link execution");
-      await wait(
-        `document.querySelector('[role="dialog"] h2')?.textContent === 'Link execution' && document.querySelector('[role="dialog"]')?.textContent.includes('No executions available')`,
-        "empty Link execution state",
-      );
-      assert.equal(
-        await evaluate(
-          `[...document.querySelectorAll('[role="dialog"] button')].find(node=>node.textContent.trim()==='Link execution')?.disabled`,
-        ),
-        true,
-        "Link action is disabled when there are no workflows",
-      );
-      await click("Cancel");
-      await wait(
-        "!document.querySelector('[role=\"dialog\"]')",
-        "cancel empty workflow link",
-      );
-      const emptyProjectWorkflows = await evaluate(
-        `(async()=>{const r=await fetch('/api/projects/${projectId}/workflows');return r.json()})()`,
-      );
-      assert.deepEqual(
-        emptyProjectWorkflows.items,
-        [],
-        "Cancel leaves links empty",
-      );
-
-      await send("Page.reload");
-      await wait(
-        `document.querySelector('.project-header h1')?.textContent === 'Web smoke documents'`,
-        "Project reload before workflow error state",
-      );
-      failWorkflowListRequest = true;
-      await send("Fetch.enable", {
-        patterns: [
-          { urlPattern: "*://*/api/workflows", requestStage: "Request" },
-        ],
-      });
-      await click("Link execution");
-      await wait(
-        `document.querySelector('[role="dialog"]')?.textContent.includes('Unable to load execution choices')`,
-        "workflow catalog error state",
-        30000,
-      );
-      assert.ok(
-        interceptedWorkflowListRequests > 0,
-        "Workflow request failure was injected",
-      );
-      assert.equal(
-        fetchInterceptionError,
-        undefined,
-        "Workflow failure response delivered",
-      );
-      await click("Cancel");
-      await wait(
-        "!document.querySelector('[role=\"dialog\"]')",
-        "cancel failed workflow link",
-      );
-      failWorkflowListRequest = false;
-      await send("Fetch.disable");
-      const afterErrorProjectWorkflows = await evaluate(
-        `(async()=>{const r=await fetch('/api/projects/${projectId}/workflows');return r.json()})()`,
-      );
-      assert.deepEqual(
-        afterErrorProjectWorkflows.items,
-        [],
-        "Error and cancel leave links empty",
-      );
-      pass(
-        "Link execution empty and error states cancel without changing the Project",
-      );
-    }
-    const projectRun = async (message, label) => {
-      const run = await evaluate(
-        `(async()=>{const r=await fetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({projectId:${JSON.stringify(projectId)},conversationId:'desktop',message:${JSON.stringify(message)}})});const body=await r.json();if(!r.ok)throw new Error(JSON.stringify(body));return body})()`,
-      );
-      assert.ok(run.id, `${label} created: ${JSON.stringify(run)}`);
-      await wait(
-        `(async()=>{const r=await fetch('/api/runs/${run.id}');if(!r.ok)return false;const body=await r.json();return ['completed','failed','aborted'].includes(body.snapshot.state)})()`,
-        `${label} completes`,
-        30000,
-      );
-      const result = await evaluate(
-        `(async()=>{const r=await fetch('/api/runs/${run.id}');return r.json()})()`,
-      );
-      assert.equal(
-        result.snapshot.state,
-        "completed",
-        `${label} through real project-scoped tools: ${JSON.stringify(result.snapshot)}`,
-      );
-      return result;
-    };
-    await wait(
-      `!![...document.querySelectorAll('[role="tab"]')].find(node => node.textContent.trim() === 'Overview')`,
-      "Project overview tabs",
-    );
-    await click("Open in Library");
-    await wait(
-      `(location.pathname + location.search).includes('tab=library') && !!document.querySelector('[aria-label="Filter Library"]')`,
-      "Project documents empty state",
-    );
-    await wait(
-      `document.body.textContent.includes('No documents yet')`,
-      "empty Documents state",
-    );
-    assert.ok(
-      await evaluate(
-        `(()=>{const layout=document.querySelector('.project-library-reader-layout').getBoundingClientRect();const empty=document.querySelector('.project-library-empty-pane').getBoundingClientRect();return Math.abs(empty.x+empty.width/2-layout.x-layout.width/2)<1})()`,
-      ),
-      "Empty Library is centered across the full content area",
-    );
-    await screenshot("project-documents-empty");
-    pass("Project overview and Documents distinguish empty Specs and uploads");
-
-    const slug = "browser-access";
-    const specTitle = "Browser access review";
-    const specMarker = "web-smoke-spec-content-731";
-    await evaluate(
-      `history.pushState(null, "", ${JSON.stringify(`/projects/${projectId}?tab=library&spec=${slug}`)}); window.dispatchEvent(new PopStateEvent("popstate"))`,
-    );
-    await waitForInlineReader(
-      '[aria-label="Spec reader"]',
-      "missing Spec reader",
-    );
-    await wait(
-      `document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Spec could not be loaded')`,
-      "missing Spec error state",
-    );
-    assert.ok(
-      await evaluate(
-        `[...document.querySelectorAll('[aria-label="Spec reader"] button')].some(node => node.textContent.trim() === 'Try again' && !node.disabled)`,
-      ),
-      "deep-linked missing Spec exposes retry in the inline reader",
-    );
-    await projectRun("web-smoke-project-documents-draft", "Project draft run");
-    const draftData = await evaluate(
-      `(async()=>{const r=await fetch('/api/projects/${projectId}/specs/${slug}');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
-    );
-    assert.equal(draftData.revisions[0].state, "draft");
-    assert.ok(draftData.revisions[0].content.includes(specMarker));
-    await click("Try again");
-    await wait(
-      `!!(document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specTitle}') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specMarker}'))`,
-      "retried draft content and status",
-    );
-    await wait(
-      `document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Draft')`,
-      "draft status",
-    );
-    assert.equal(
-      await evaluate(
-        `[...document.querySelectorAll('[aria-label="Spec reader"] *')].filter(node => node.checkVisibility() && node.children.length === 0 && node.textContent.trim() === 'Draft').length`,
-      ),
-      1,
-      "A single-revision Spec shows its Draft state once",
-    );
-    const renderedHeadings = await evaluate(
-      `[...document.querySelectorAll('[aria-label="Spec reader"] h1, [aria-label="Spec reader"] h2, [aria-label="Spec reader"] h3')].map(node => node.textContent.trim())`,
-    );
-    assert.ok(
-      renderedHeadings.includes("Goal") &&
-        renderedHeadings.includes("Scope") &&
-        renderedHeadings.includes("Acceptance criteria"),
-      `Spec Markdown headings render as headings: ${JSON.stringify(renderedHeadings)}`,
-    );
-    await wait(
-      `[...document.querySelectorAll('.project-library-outline button')].some(node => node.getAttribute('aria-label') === 'Open Spec ${specTitle}' && node.checkVisibility())`,
-      "newly created Spec appears in the document outline",
-    );
-    const desktopSpecLayout = await evaluate(`(()=>{
-      const outline=document.querySelector('.project-library-outline[aria-label="Library documents"]');
-      const reader=document.querySelector('[aria-label="Spec reader"]');
-      if(!outline||!reader)return null;
-      const rect=node=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width}};
-      return {outline:rect(outline),reader:rect(reader)};
-    })()`);
-    assert.ok(
-      desktopSpecLayout &&
-        desktopSpecLayout.outline.width >= 248 &&
-        desktopSpecLayout.outline.width <= 272 &&
-        Math.min(
-          desktopSpecLayout.outline.bottom,
-          desktopSpecLayout.reader.bottom,
-        ) >
-          Math.max(
-            desktopSpecLayout.outline.top,
-            desktopSpecLayout.reader.top,
-          ) &&
-        (desktopSpecLayout.outline.right <= desktopSpecLayout.reader.left + 1 ||
-          desktopSpecLayout.reader.right <= desktopSpecLayout.outline.left + 1),
-      `Desktop document outline sits beside the Spec reader at 248–272px: ${JSON.stringify(desktopSpecLayout)}`,
-    );
-    await screenshot("project-documents-spec-draft");
-    pass(
-      "Deep-linked Spec reader retries a missing Spec and renders its real draft",
-    );
-    await backToDocuments("return from the draft to documents");
-    const librarySearchCount = await evaluate(
-      `[...document.querySelectorAll('input[aria-label="Search the Library"]')].filter(node => node.checkVisibility()).length`,
-    );
-    assert.equal(
-      librarySearchCount,
-      1,
-      "Documents use one shared Library search",
-    );
-    await clickLibraryFilter("Specs");
-    await wait(
-      `(()=>{const filters=document.querySelector('[aria-label="Filter Library"]');const selected=[...filters.querySelectorAll('[role="tab"]')].find(node=>node.textContent.trim().startsWith('Specs'));return selected?.getAttribute('aria-selected')==='true'&&[...document.querySelectorAll('button')].some(node=>node.checkVisibility()&&node.textContent.includes('${specTitle}'))})()`,
-      "Specs filter shows the persisted draft",
-    );
-    await send("Page.reload");
-    await wait(
-      `!!document.querySelector('[role="tab"]') && [...document.querySelectorAll('[role="tab"]')].some(node => node.textContent.trim() === 'Overview')`,
-      "persisted Project sections",
-    );
-    await click("Overview");
-    await wait(
-      `[...document.querySelectorAll('button')].some(node => node.getAttribute('aria-label') === 'Open Spec ${specTitle}' && node.checkVisibility())`,
-      "draft discovered in the Project overview",
-    );
-    assert.ok(
-      await evaluate(
-        `document.body.textContent.includes('${specTitle}') && document.body.textContent.includes('Draft')`,
-      ),
-      "Project overview shows the draft title and state",
-    );
-    await assertProjectOverviewLayout(projectId);
-    await screenshot("project-documents-overview-draft");
-    await click("Project settings");
-    await wait(
-      `!!document.querySelector('[role="dialog"] input[name="name"]')`,
-      "Project settings editor",
-    );
-    assert.equal(
-      await evaluate(
-        `document.querySelector('[role="dialog"] input[name="name"]')?.value`,
-      ),
-      "Web smoke documents",
-      "Project settings opens the existing project in the editor",
-    );
-    await click("Cancel");
-    await wait(
-      "!document.querySelector('[role=\"dialog\"]')",
-      "close Project settings",
-    );
-    pass("Project settings opens the existing project editor");
-    await click(`Open Spec ${specTitle}`);
-    await waitForInlineReader(
-      '[aria-label="Spec reader"]',
-      "overview Spec reader",
-    );
-    await wait(
-      `(location.pathname + location.search).includes('tab=library') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specMarker}') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Draft')`,
-      "overview opens the persisted draft in Documents",
-    );
-    pass("Overview discovery opens the same persisted Spec in Documents");
-    await backToDocuments("close overview Spec reader before mobile Overview");
-    await click("Overview");
-    await send("Emulation.setDeviceMetricsOverride", {
-      width: 390,
-      height: 844,
-      deviceScaleFactor: 1,
-      mobile: true,
-    });
-    await click("Overview");
-    await wait(
-      `(()=>{const tabs=[...document.querySelectorAll('[role="tab"]')];const overview=tabs.find(node=>node.textContent.trim()==='Overview');const library=tabs.find(node=>node.textContent.trim()==='Library');return (location.pathname + location.search).includes('tab=overview')&&overview?.getAttribute('aria-selected')==='true'&&overview?.hasAttribute('data-active')&&!library?.hasAttribute('data-active')&&library?.getAttribute('aria-selected')==='false'&&document.body.textContent.includes('${specTitle}')&&[...document.querySelectorAll('h2')].some(node=>node.textContent.trim().startsWith('Specs')&&node.checkVisibility())})()`,
-      "mobile Overview selection and seeded draft",
-    );
-    assert.ok(
-      await evaluate(
-        "document.documentElement.scrollWidth <= window.innerWidth",
-      ),
-      "Project Overview fits the mobile viewport without horizontal overflow",
-    );
-    const overviewViewport = await evaluate(`(()=>{
-      const panel=[...document.querySelectorAll('[role="tabpanel"]')]
-        .find(node=>node.checkVisibility());
-      if(!panel)return null;
-      return {clientWidth:panel.clientWidth,scrollWidth:panel.scrollWidth};
-    })()`);
-    assert.ok(
-      overviewViewport &&
-        overviewViewport.scrollWidth <= overviewViewport.clientWidth + 1,
-      `Project Overview content does not scroll horizontally on mobile: ${JSON.stringify(overviewViewport)}`,
-    );
-    await assertProjectOverviewLayout(projectId);
-    await screenshot("project-documents-mobile-overview-draft");
-    pass(
-      "Mobile Overview shows the persisted draft without horizontal overflow",
-    );
-    await click(`Open Spec ${specTitle}`);
-    await waitForInlineReader(
-      '[aria-label="Spec reader"]',
-      "mobile Spec reader",
-    );
-    const mobileSpecLayout = await evaluate(`(()=>{
-      const outline=document.querySelector('.project-library-outline[aria-label="Library documents"]');
-      const reader=document.querySelector('[aria-label="Spec reader"]');
-      if(!outline||!reader)return null;
-      const rect=node=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width}};
-      return {outline:rect(outline),reader:rect(reader),viewportWidth:innerWidth,documentWidth:document.documentElement.scrollWidth};
-    })()`);
-    assert.ok(
-      mobileSpecLayout &&
-        mobileSpecLayout.outline.left >= 0 &&
-        mobileSpecLayout.reader.left >= 0 &&
-        mobileSpecLayout.outline.right <= 390 &&
-        mobileSpecLayout.reader.right <= 390 &&
-        mobileSpecLayout.documentWidth <= mobileSpecLayout.viewportWidth &&
-        Math.min(
-          mobileSpecLayout.outline.right,
-          mobileSpecLayout.reader.right,
-        ) -
-          Math.max(
-            mobileSpecLayout.outline.left,
-            mobileSpecLayout.reader.left,
-          ) >=
-          Math.min(
-            mobileSpecLayout.outline.width,
-            mobileSpecLayout.reader.width,
-          ) *
-            0.8 &&
-        (mobileSpecLayout.outline.bottom <= mobileSpecLayout.reader.top ||
-          mobileSpecLayout.reader.bottom <= mobileSpecLayout.outline.top),
-      `Mobile document outline stacks with the reader without horizontal overflow: ${JSON.stringify(mobileSpecLayout)}`,
-    );
-    await screenshot("project-documents-mobile-spec-reader");
-    await backToDocuments("close mobile Spec reader");
-    await click("Overview");
-    await click("Project settings");
-    await wait(
-      `!!document.querySelector('[role="dialog"] input[name="name"]')`,
-      "mobile Project settings editor",
-    );
-    const settingsDialog = await evaluate(`(()=>{
-      const dialog=document.querySelector('[role="dialog"][data-slot="dialog-content"]');
-      if(!dialog)return null;
-      const rect=dialog.getBoundingClientRect();
-      return {left:rect.left,right:rect.right,clientWidth:dialog.clientWidth,scrollWidth:dialog.scrollWidth};
-    })()`);
-    assert.ok(
-      settingsDialog &&
-        settingsDialog.left >= 0 &&
-        settingsDialog.right <= 390 &&
-        settingsDialog.scrollWidth <= settingsDialog.clientWidth + 1,
-      `Mobile Project settings fits without horizontal scrolling: ${JSON.stringify(settingsDialog)}`,
-    );
-    await click("Cancel");
-    await wait(
-      "!document.querySelector('[role=\"dialog\"]')",
-      "close mobile Project settings editor",
-    );
-    await send("Emulation.setDeviceMetricsOverride", {
-      width: 768,
-      height: 844,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    assert.ok(
-      await evaluate(
-        "document.documentElement.scrollWidth <= window.innerWidth",
-      ),
-      "Project Overview fits a narrow desktop viewport without horizontal overflow",
-    );
-    const narrowOverview = await evaluate(`(()=>{
-      const panel=[...document.querySelectorAll('[role="tabpanel"]')]
-        .find(node=>node.checkVisibility());
-      if(!panel)return null;
-      return {clientWidth:panel.clientWidth,scrollWidth:panel.scrollWidth};
-    })()`);
-    assert.ok(
-      narrowOverview &&
-        narrowOverview.scrollWidth <= narrowOverview.clientWidth + 1,
-      `Project Overview content does not scroll horizontally at 768px: ${JSON.stringify(narrowOverview)}`,
-    );
-    await assertProjectOverviewLayout(projectId);
-    await send("Emulation.setDeviceMetricsOverride", {
-      width: 1440,
-      height: 900,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await click(`Open Spec ${specTitle}`);
-    await waitForInlineReader(
-      '[aria-label="Spec reader"]',
-      "reopen draft reader",
-    );
-    await wait(
-      `!!(document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specMarker}') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Draft'))`,
-      "reopen the draft after mobile Overview",
-    );
-
-    await projectRun(
-      "web-smoke-project-documents-submit",
-      "Project submit run",
-    );
-    const submittedData = await evaluate(
-      `(async()=>{const r=await fetch('/api/projects/${projectId}/specs/${slug}');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
-    );
-    const submittedRevision = submittedData.revisions.find(
-      (revision) => revision.state === "submitted",
-    );
-    assert.ok(submittedRevision, "submitted revision from real spec tool");
-    await send("Page.reload");
-    await wait(
-      `!!(document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Awaiting approval') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specMarker}'))`,
-      "submitted revision content and status after reload",
-    );
-    await wait(
-      `!!document.querySelector('[aria-label="Spec reader"] [aria-label="Operator decision"] textarea')`,
-      "operator decision note field",
-    );
-    assert.equal(
-      await evaluate(
-        `[...document.querySelectorAll('[aria-label="Spec reader"] button')].find(node => node.textContent.trim() === 'Request Changes')?.disabled`,
-      ),
-      true,
-      "requesting changes requires a note",
-    );
-    assert.equal(
-      await evaluate(
-        `[...document.querySelectorAll('[aria-label="Spec reader"] button')].find(node => node.textContent.trim() === 'Reject')?.disabled`,
-      ),
-      true,
-      "rejecting requires a note",
-    );
-    const decisionNote = "Clarify the supported browser boundary.";
-    await input(
-      '[aria-label="Spec reader"] textarea[id^="spec-note-"]',
-      decisionNote,
-    );
-    await click("Request Changes");
-    await wait(
-      `!!(document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Last note: ${decisionNote}') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Draft'))`,
-      "request-changes note persists and the revision returns to draft",
-    );
-    pass(
-      "Operator change requests require a note and return the submitted revision to draft",
-    );
-
-    await projectRun(
-      "web-smoke-project-documents-submit",
-      "Project resubmit run",
-    );
-    await send("Page.reload");
-    await wait(
-      `document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Awaiting approval')`,
-      "resubmitted revision after reload",
-    );
-    const competitor = await evaluate(
-      `(async()=>{const r=await fetch('/api/projects/${projectId}/specs/${slug}/revisions/${submittedRevision.id}/decision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision:'approve'})});const body=await r.json();return {status:r.status,body}})()`,
-    );
-    assert.equal(competitor.status, 200, JSON.stringify(competitor.body));
-    assert.equal(competitor.body.revision.state, "approved");
-    await click("Approve");
-    await wait(
-      `document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Action could not be completed')`,
-      "stale operator decision conflict",
-    );
-    await wait(
-      `document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Current r1') && !document.querySelector('[aria-label="Spec reader"] [aria-label="Operator decision"]')`,
-      "conflict refetches the approved revision and removes stale decisions",
-    );
-    await screenshot("project-documents-spec-conflict-refetched");
-    pass(
-      "A stale approval reports the conflict and refreshes persisted Spec state",
-    );
-
-    await backToDocuments("close conflict reader");
-    await projectRun(
-      "web-smoke-project-documents-revision-two",
-      "Second Spec draft run",
-    );
-    await projectRun(
-      "web-smoke-project-documents-submit",
-      "Second Spec submit run",
-    );
-    const history = await evaluate(
-      `(async()=>{const r=await fetch('/api/projects/${projectId}/specs/${slug}');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
-    );
-    assert.ok(
-      history.revisions.some(
-        (revision) => revision.state === "approved" && revision.number === 1,
-      ),
-    );
-    assert.ok(
-      history.revisions.some((revision) => revision.state === "submitted"),
-    );
-    await clickLibraryFilter("Needs review");
-    await wait(
-      `(()=>{const filters=document.querySelector('[aria-label="Filter Library"]');const selected=[...filters.querySelectorAll('[role="tab"]')].find(node=>node.textContent.trim().startsWith('Needs review'));return selected?.getAttribute('aria-selected')==='true'&&[...document.querySelectorAll('button')].some(node=>node.checkVisibility()&&node.textContent.includes('${specTitle}')&&node.textContent.includes('Needs review'))})()`,
-      "Needs review filter shows the submitted Spec",
-    );
-    await clickLibraryFilter("Specs");
-    await wait(
-      `(()=>{const filters=document.querySelector('[aria-label="Filter Library"]');const selected=[...filters.querySelectorAll('[role="tab"]')].find(node=>node.textContent.trim().startsWith('Specs'));return selected?.getAttribute('aria-selected')==='true'&&[...document.querySelectorAll('button')].some(node=>node.checkVisibility()&&node.textContent.includes('${specTitle}'))})()`,
-      "Specs filter includes the submitted Spec",
-    );
-    pass(
-      "Library filters distinguish all Specs from submitted Specs needing review",
-    );
-    await evaluate(
-      `history.pushState(null, "", ${JSON.stringify(`/projects/${projectId}?tab=library&spec=${slug}`)}); window.dispatchEvent(new PopStateEvent("popstate"))`,
-    );
-    await send("Page.reload");
-    await waitForInlineReader(
-      '[aria-label="Spec reader"]',
-      "submitted proposal reader",
-    );
-    await wait(
-      `!!(document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Changes from r1') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('AC-2: A reviewer can compare proposals with the approved revision.'))`,
-      "submitted proposal compares with current approved revision",
-    );
-    assert.ok(
-      await evaluate(
-        `[...document.querySelectorAll('[aria-label="Spec reader"] [aria-label="Spec revision history"] [role="tab"]')].some(node => node.getAttribute('aria-label') === 'Show Submitted revision') && [...document.querySelectorAll('[aria-label="Spec reader"] [aria-label="Spec revision history"] [role="tab"]')].some(node => node.getAttribute('aria-label') === 'Show r1 revision')`,
-      ),
-      "revision history exposes submitted and approved revisions",
-    );
-    await click("Show r1 revision");
-    await wait(
-      `document.querySelector('[aria-label="Spec reader"] [role="tab"][aria-label="Show r1 revision"]')?.getAttribute('aria-selected') === 'true' && !document.querySelector('[aria-label="Spec reader"] [aria-label="Operator decision"]')`,
-      "historical approved revision has no decision controls",
-    );
-    const historicalContent = await evaluate(
-      `(()=>{const tab=document.querySelector('[aria-label="Spec reader"] [role="tab"][aria-label="Show r1 revision"]');const panel=tab?.getAttribute('aria-controls');return panel?document.getElementById(panel)?.innerText??'':''})()`,
-    );
-    assert.ok(
-      historicalContent.includes(specMarker),
-      "historical revision shows its original content",
-    );
-    assert.equal(
-      historicalContent.includes(
-        "AC-2: A reviewer can compare proposals with the approved revision.",
-      ),
-      false,
-      "historical revision shows its own content",
-    );
-    await click("Show Submitted revision");
-    await wait(
-      `!!document.querySelector('[aria-label="Spec reader"] [aria-label="Operator decision"]')`,
-      "decision controls follow the submitted revision",
-    );
-    await click("Approve");
-    await wait(
-      `document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Current r2') && [...document.querySelectorAll('[aria-label="Spec reader"] button')].some(node => node.textContent.trim() === 'Retire')`,
-      "approval refreshes the current revision and enables retirement",
-    );
-    await click("Retire");
-    await wait(
-      `!!(document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Retired') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Last approved r2') && [...document.querySelectorAll('[aria-label="Spec reader"] button')].some(node => node.textContent.trim() === 'Reinstate'))`,
-      "retirement refreshes status and exposes reinstatement",
-    );
-    await wait(
-      `(()=>{const outline=document.querySelector('.project-library-outline[aria-label="Library documents"]');const folder=outline?.querySelector('summary[aria-label="Library folder retired/"]');const row=[...outline?.querySelectorAll('button')??[]].find(node=>node.getAttribute('aria-label')===${JSON.stringify(`Open Spec ${specTitle}`)});return folder?.checkVisibility()&&row?.checkVisibility()})()`,
-      "retired Spec appears in the Library tree",
-    );
-    const retiredTree = await evaluate(`(()=>{
-      const outline=document.querySelector('.project-library-outline[aria-label="Library documents"]');
-      if(!outline)return null;
-      const specs=outline.querySelector('summary[aria-label="Library folder specs/"]')?.closest('details');
-      const retired=outline.querySelector('summary[aria-label="Library folder retired/"]')?.closest('details');
-      const row=[...outline.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')===${JSON.stringify(`Open Spec ${specTitle}`)});
-      return {noSyntheticRoot:!outline.querySelector('summary[aria-label="Library folder library/"]'),nested:!!specs&&!!retired&&specs.contains(retired),leafNested:!!retired&&!!row&&retired.contains(row),leafVisible:!!row&&row.checkVisibility(),leafText:row?.innerText??''};
-    })()`);
-    assert.ok(
-      retiredTree?.noSyntheticRoot &&
-        retiredTree.nested &&
-        retiredTree.leafNested &&
-        retiredTree.leafVisible &&
-        retiredTree.leafText.includes(specTitle) &&
-        retiredTree.leafText.includes(`${slug}.md`),
-      `Retired Spec is filed under specs/retired/ with its filename and title: ${JSON.stringify(retiredTree)}`,
-    );
-    await click("Reinstate");
-    await wait(
-      `document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Current r2') && !document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Retired') && [...document.querySelectorAll('[aria-label="Spec reader"] button')].some(node => node.textContent.trim() === 'Retire')`,
-      "reinstatement refreshes the active approved state",
-    );
-    pass(
-      "Revision history compares proposals, scopes decisions, and refreshes lifecycle actions",
-    );
-    await backToDocuments("close Spec reader before upload");
-
-    const uploadName = "web-smoke-notes.txt";
-    const uploadMarker = "web-smoke-extracted-upload-text-294";
-    const source = join(temporary, uploadName);
-    await writeFile(source, "Disposable browser upload fixture.");
-    const uploadResponse = await evaluate(
-      `(async()=>{const r=await fetch('/api/projects/${projectId}/library/uploads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:${JSON.stringify(source)},text:${JSON.stringify(`Upload verification marker: ${uploadMarker}`)}})});const body=await r.json();return {status:r.status,body}})()`,
-    );
-    assert.equal(
-      uploadResponse.status,
-      200,
-      JSON.stringify(uploadResponse.body),
-    );
-    await send("Page.reload");
-    await wait(
-      `!!document.querySelector('[aria-label="Filter Library"]') && document.body.textContent.includes('${uploadName}')`,
-      "uploaded Project document appears in Documents",
-    );
-    assert.equal(
-      await evaluate(
-        `[...document.querySelectorAll('input[aria-label="Search the Library"]')].filter(node => node.checkVisibility()).length`,
-      ),
-      1,
-      "one shared search is visible across document types",
-    );
-    await clickLibraryFilter("All");
-    await wait(
-      `(()=>{const outline=document.querySelector('.project-library-outline[aria-label="Library documents"]');const list=outline?.querySelector('.project-library-tree-list');const labels=[...outline?.querySelectorAll('summary')??[]].map(node=>node.getAttribute('aria-label'));const specs=outline?.querySelector('summary[aria-label="Library folder specs/"]')?.closest('details');const uploads=outline?.querySelector('summary[aria-label="Library folder uploads/"]')?.closest('details');return !labels.includes('Library folder library/')&&specs?.closest('li')?.parentElement===list&&uploads?.closest('li')?.parentElement===list})()`,
-      "All filter places populated Specs and uploads at the top level without a library/ wrapper",
-    );
-    const visibleLibraryFolders = await evaluate(`(()=>{
-      const outline=document.querySelector('.project-library-outline[aria-label="Library documents"]');
-      if(!outline)return [];
-      return [...outline.querySelectorAll('summary')]
-        .filter(node=>node.checkVisibility())
-        .map(node=>node.getAttribute('aria-label'));
-    })()`);
-    assert.equal(
-      visibleLibraryFolders.includes("Library folder library/"),
-      false,
-      `Library omits the synthetic library/ folder: ${JSON.stringify(visibleLibraryFolders)}`,
-    );
-    for (const folder of ["specs/", "uploads/"]) {
-      assert.ok(
-        visibleLibraryFolders.includes(`Library folder ${folder}`),
-        `Library presents ${folder} as a visible folder disclosure: ${JSON.stringify(visibleLibraryFolders)}`,
-      );
-    }
-    const treeLeaves = await evaluate(`(()=>{
-      const outline=document.querySelector('.project-library-outline[aria-label="Library documents"]');
-      if(!outline)return null;
-      const spec=[...outline.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')===${JSON.stringify(`Open Spec ${specTitle}`)});
-      const upload=[...outline.querySelectorAll('button')].find(node=>node.getAttribute('aria-label')===${JSON.stringify(`Open upload ${uploadName}`)});
-      const specs=outline.querySelector('summary[aria-label="Library folder specs/"]')?.closest('details');
-      const uploads=outline.querySelector('summary[aria-label="Library folder uploads/"]')?.closest('details');
-      const list=outline.querySelector('.project-library-tree-list');
-      return {
-        specVisible:!!spec&&spec.checkVisibility(),
-        specText:spec?.innerText??'',
-        uploadVisible:!!upload&&upload.checkVisibility(),
-        uploadText:upload?.innerText??'',
-        noSyntheticRoot:!outline.querySelector('summary[aria-label="Library folder library/"]'),
-        specsTopLevel:!!list&&!!specs&&specs.closest('li')?.parentElement===list,
-        uploadsTopLevel:!!list&&!!uploads&&uploads.closest('li')?.parentElement===list,
-        noRetiredBranch:!outline.querySelector('summary[aria-label="Library folder retired/"]'),
-        specsOpen:specs?.open??false,
-      };
-    })()`);
-    assert.ok(
-      treeLeaves?.noSyntheticRoot &&
-        treeLeaves.specsTopLevel &&
-        treeLeaves.uploadsTopLevel &&
-        treeLeaves.noRetiredBranch,
-      `Specs and uploads are top-level without an empty retired/ branch: ${JSON.stringify(treeLeaves)}`,
-    );
-    assert.ok(
-      treeLeaves.specVisible &&
-        treeLeaves.specText.includes(specTitle) &&
-        treeLeaves.specText.includes(`${slug}.md`),
-      `Spec leaf shows its filename and title: ${JSON.stringify(treeLeaves)}`,
-    );
-    assert.ok(
-      treeLeaves.uploadVisible && treeLeaves.uploadText.includes(uploadName),
-      `Upload leaf shows its filename: ${JSON.stringify(treeLeaves)}`,
-    );
-    await wait(
-      `(()=>{const filters=document.querySelector('[aria-label="Filter Library"]');const selected=[...filters.querySelectorAll('[role="tab"]')].find(node=>node.textContent.trim().startsWith('All'));const rows=[...document.querySelectorAll('.project-library-outline button')].filter(node=>node.checkVisibility());return selected?.getAttribute('aria-selected')==='true'&&rows.some(node=>node.textContent.includes('${specTitle}'))&&rows.some(node=>node.textContent.includes('${uploadName}'))})()`,
-      "All filter shows the Spec and uploaded document leaves",
-    );
-    await clickLibraryFolder("Library folder specs/");
-    await wait(
-      `!document.querySelector('.project-library-outline summary[aria-label="Library folder specs/"]')?.closest('details')?.open`,
-      "collapse populated Specs folder",
-    );
-    assert.equal(
-      await evaluate(
-        `[...document.querySelectorAll('.project-library-outline button')].find(node=>node.getAttribute('aria-label')===${JSON.stringify(`Open Spec ${specTitle}`)})?.checkVisibility()??false`,
-      ),
-      false,
-      "Collapsing Specs hides its document leaves",
-    );
-    await input('input[aria-label="Search the Library"]', specTitle);
-    await wait(
-      `(()=>{const folder=document.querySelector('.project-library-outline summary[aria-label="Library folder specs/"]')?.closest('details');const row=[...document.querySelectorAll('.project-library-outline button')].find(node=>node.getAttribute('aria-label')===${JSON.stringify(`Open Spec ${specTitle}`)});return folder?.open&&row?.checkVisibility()})()`,
-      "search reveals a matching leaf inside the collapsed Specs folder",
-    );
-    assert.equal(
-      await evaluate(
-        `[...document.querySelectorAll('.project-library-outline button')].some(node=>node.getAttribute('aria-label')===${JSON.stringify(`Open upload ${uploadName}`)}&&node.checkVisibility())`,
-      ),
-      false,
-      "Searching a Spec hides the nonmatching upload leaf",
-    );
-    await input('input[aria-label="Search the Library"]', "");
-    await wait(
-      `!document.querySelector('.project-library-outline summary[aria-label="Library folder specs/"]')?.closest('details')?.open`,
-      "clear search restores the Specs folder's collapsed state",
-    );
-    await clickLibraryFolder("Library folder specs/");
-    await wait(
-      `(()=>{const spec=[...document.querySelectorAll('.project-library-outline button')].find(node=>node.getAttribute('aria-label')===${JSON.stringify(`Open Spec ${specTitle}`)});const upload=[...document.querySelectorAll('.project-library-outline button')].find(node=>node.getAttribute('aria-label')===${JSON.stringify(`Open upload ${uploadName}`)});return spec?.checkVisibility()&&upload?.checkVisibility()})()`,
-      "reopen Specs folder and show its leaves",
-    );
-    await input('input[aria-label="Search the Library"]', specTitle);
-    await wait(
-      `(()=>{const rows=[...document.querySelectorAll('button')].filter(node=>node.checkVisibility());return rows.some(node=>node.textContent.includes('${specTitle}'))&&!rows.some(node=>node.textContent.includes('${uploadName}'))})()`,
-      "shared search finds the Spec across document groups",
-    );
-    await input('input[aria-label="Search the Library"]', uploadName);
-    await wait(
-      `(()=>{const rows=[...document.querySelectorAll('button')].filter(node=>node.checkVisibility());return !rows.some(node=>node.textContent.includes('${specTitle}'))&&rows.some(node=>node.textContent.includes('${uploadName}'))})()`,
-      "the same search finds the uploaded document",
-    );
-    await input('input[aria-label="Search the Library"]', "");
-    await clickLibraryFilter("Specs");
-    await wait(
-      `(()=>{const filters=document.querySelector('[aria-label="Filter Library"]');const selected=[...filters.querySelectorAll('[role="tab"]')].find(node=>node.textContent.trim().startsWith('Specs'));const rows=[...document.querySelectorAll('button')].filter(node=>node.checkVisibility());return selected?.getAttribute('aria-selected')==='true'&&rows.some(node=>node.textContent.includes('${specTitle}'))&&!rows.some(node=>node.textContent.includes('${uploadName}'))})()`,
-      "Specs filter excludes uploaded documents",
-    );
-    await input('input[aria-label="Search the Library"]', uploadName);
-    await wait(
-      `(()=>{const rows=[...document.querySelectorAll('button')].filter(node=>node.checkVisibility());return !rows.some(node=>node.textContent.includes('${specTitle}'))&&!rows.some(node=>node.textContent.includes('${uploadName}'))})()`,
-      "shared search filters the Specs list",
-    );
-    await clickLibraryFilter("Uploads");
-    await wait(
-      `(()=>{const filters=document.querySelector('[aria-label="Filter Library"]');const selected=[...filters.querySelectorAll('[role="tab"]')].find(node=>node.textContent.trim().startsWith('Uploads'));return selected?.getAttribute('aria-selected')==='true'&&[...document.querySelectorAll('button')].some(node=>node.checkVisibility()&&node.textContent.includes('${uploadName}'))})()`,
-      "Uploads filter keeps the shared search and finds the matching upload",
-    );
-    await input(
-      'input[aria-label="Search the Library"]',
-      "missing-upload-name",
-    );
-    await wait(
-      `[...document.querySelectorAll('[role="status"]')].some(node=>node.checkVisibility()&&node.textContent.includes('No results for')&&node.textContent.includes('missing-upload-name'))`,
-      "upload search empty state",
-    );
-    await input('input[aria-label="Search the Library"]', uploadName);
-    await wait(
-      `[...document.querySelectorAll('button')].some(node=>node.checkVisibility()&&node.textContent.includes('${uploadName}'))`,
-      "shared search finds the uploaded document",
-    );
-    await evaluate(
-      `(()=>{const button=[...document.querySelectorAll('button')].find(node=>node.checkVisibility()&&node.textContent.includes('${uploadName}'));if(!button)throw new Error('Upload row not found');button.click()})()`,
-    );
-    await waitForInlineReader(".project-upload-reader", "upload text reader");
-    await wait(
-      `!!(document.querySelector('.project-upload-reader')?.textContent.includes('Read-only extracted text') && document.querySelector('.project-upload-reader')?.textContent.includes('${uploadMarker}'))`,
-      "real extracted upload text opens read-only",
-    );
-    await screenshot("project-documents-upload-text");
-    pass(
-      "Shared Library search and filters find persisted Spec and upload content",
-    );
-
-    await send("Emulation.setDeviceMetricsOverride", {
-      width: 390,
-      height: 844,
-      deviceScaleFactor: 1,
-      mobile: true,
-    });
-    assert.ok(
-      await evaluate(
-        "document.documentElement.scrollWidth <= window.innerWidth",
-      ),
-      "Documents fit the mobile viewport without horizontal overflow",
-    );
-    const mobileUploadReader = await evaluate(`(()=>{
-      const reader=document.querySelector('.project-upload-reader');
-      if(!reader)return null;
-      const rect=reader.getBoundingClientRect();
-      return {left:rect.left,right:rect.right,width:reader.clientWidth,scrollWidth:reader.scrollWidth,viewportWidth:innerWidth,documentWidth:document.documentElement.scrollWidth};
-    })()`);
-    assert.ok(
-      mobileUploadReader &&
-        mobileUploadReader.left >= 0 &&
-        mobileUploadReader.right <= mobileUploadReader.viewportWidth &&
-        mobileUploadReader.scrollWidth <= mobileUploadReader.width + 1 &&
-        mobileUploadReader.documentWidth <= mobileUploadReader.viewportWidth,
-      `Inline upload reader fits the mobile viewport: ${JSON.stringify(mobileUploadReader)}`,
-    );
-    await screenshot("project-documents-mobile");
-    await backToDocuments("return from upload reader to documents");
-    pass("Inline upload reader fits mobile and returns to Documents");
-
-    await writeFile(
-      join(output, "project-documents.json"),
-      JSON.stringify(
-        {
-          projectId,
-          slug,
-          draftRevisionId: draftData.revisions[0].id,
-          submittedRevisionId: submittedRevision.id,
-          uploadName,
-          checks: results,
-        },
-        null,
-        2,
-      ),
-    );
   } else if (process.argv.includes("--scroll")) {
     await send("Page.navigate", { url: base + "/chat" });
     await wait(
@@ -1415,7 +395,7 @@ try {
     );
     assert.ok(
       await evaluate(
-        `(()=>{const viewport=document.querySelector('#cscroll'),bar=viewport.closest('[data-slot="scroll-area"]').querySelector('[data-slot="scroll-area-scrollbar"]'),panel=document.querySelector('.chat-main');return Math.abs(bar.getBoundingClientRect().right-panel.getBoundingClientRect().right)<2})()`,
+        `(()=>{const viewport=document.querySelector('#cscroll'),bar=viewport.closest('[data-slot="scroll-area"]').querySelector('[data-slot="scroll-area-scrollbar"]'),panel=document.querySelector('.chat-workspace > div');return Math.abs(bar.getBoundingClientRect().right-panel.getBoundingClientRect().right)<2})()`,
       ),
       "Conversation scrollbar reaches the right edge of its chat column",
     );
@@ -1429,7 +409,7 @@ try {
       "send enabled",
     );
     await evaluate(
-      `window.scrollSamples=[];window.scrollSampling=true;const sample=()=>{const e=document.querySelector('#cscroll');if(e)window.scrollSamples.push({top:e.scrollTop,height:e.scrollHeight,viewport:e.clientHeight,time:performance.now()});if(window.scrollSampling)requestAnimationFrame(sample)};sample()`,
+      `(()=>{window.scrollSamples=[];window.scrollSampling=true;const sample=()=>{const e=document.querySelector('#cscroll');if(e)window.scrollSamples.push({top:e.scrollTop,height:e.scrollHeight,viewport:e.clientHeight,time:performance.now()});if(window.scrollSampling)requestAnimationFrame(sample)};sample()})()`,
     );
     await click("Send message");
     await wait(
@@ -1438,7 +418,7 @@ try {
     );
     await pause(3500);
     const samples = await evaluate(
-      "window.scrollSampling=false;window.scrollSamples",
+      "(()=>{window.scrollSampling=false;return window.scrollSamples})()",
     );
     await writeFile(
       join(output, "scroll-samples.json"),
@@ -1493,7 +473,7 @@ try {
       `Incoming exchange moved reader: ${readingTop} -> ${afterReply}`,
     );
     pass("incoming exchange preserves a reader's scroll position");
-    await click("Scroll to latest");
+    await click("Scroll to end");
     await wait(
       "(()=>{const e=document.querySelector('#cscroll');return e.scrollHeight-e.clientHeight-e.scrollTop<2})()",
       "explicit latest button reaches bottom",
@@ -1565,7 +545,7 @@ try {
     );
     await send("Page.reload");
     await wait(
-      `!!document.querySelector('[aria-label="Main conversation"]')?.textContent.includes('web-smoke-chat') && !!document.querySelector('[aria-label="Main conversation"]')?.textContent.includes('Local web smoke reply.')`,
+      `performance.getEntriesByType('navigation')[0]?.type === 'reload' && document.readyState === 'complete' && !!document.querySelector('textarea[aria-label="Message RushDino"]') && !!document.querySelector('[aria-label="Main conversation"]')?.textContent.includes('web-smoke-chat') && !!document.querySelector('[aria-label="Main conversation"]')?.textContent.includes('Local web smoke reply.')`,
       "automatic model transcript survives reload",
     );
     assert.equal(
@@ -1600,24 +580,24 @@ try {
       await evaluate("!!document.querySelector('vite-error-overlay')"),
       false,
     );
-    await route("/projects", 'button[aria-label="Hide sidebar"]');
+    await route("/chat", 'button[aria-label="Hide sidebar"]');
     const expandedSidebarWidth = await evaluate(
       `document.querySelector('[data-slot="sidebar-gap"]').getBoundingClientRect().width`,
     );
-    assert.ok(expandedSidebarWidth > 0, "Projects sidebar occupies space");
+    assert.ok(expandedSidebarWidth > 0, "Chat sidebar occupies space");
     await click("Hide sidebar");
     await wait(
       `document.querySelector('button[aria-label="Show sidebar"]')?.getAttribute('aria-expanded') === 'false' && document.querySelector('[data-slot="sidebar-gap"]')?.getBoundingClientRect().width < 1`,
-      "projects sidebar collapsed",
+      "chat sidebar collapsed",
     );
     await click("Show sidebar");
     await wait(
       `document.querySelector('button[aria-label="Hide sidebar"]')?.getAttribute('aria-expanded') === 'true' && document.querySelector('[data-slot="sidebar-gap"]')?.getBoundingClientRect().width >= ${expandedSidebarWidth - 1}`,
-      "projects sidebar restored",
+      "chat sidebar restored",
     );
     await route("/chat", 'textarea[aria-label="Message RushDino"]');
     await click("Search workspace");
-    await input('input[aria-label="Search pages and projects"]', "Providers");
+    await input('input[aria-label="Search pages"]', "Providers");
     await evaluate(
       `(()=>{const option=[...document.querySelectorAll('[data-slot="command-item"]')].find(node=>node.textContent.includes('Providers')&&node.textContent.includes('Settings'));if(!option)throw new Error('Providers search option not found');option.click()})()`,
     );
@@ -1626,24 +606,17 @@ try {
       "search navigates to providers",
     );
     await route("/chat", 'textarea[aria-label="Message RushDino"]');
-    await wait(
-      `document.querySelector('button[aria-label="Master switch"]')?.disabled === false`,
-      "master switch ready",
-    );
-    await click("Master switch");
-    await wait(
-      `document.body.textContent.includes('Autonomous work is off.')`,
-      "autonomy paused",
-    );
+    const beforeReload = await evaluate("performance.timeOrigin");
     await send("Page.reload");
     await wait(
-      `performance.getEntriesByType('navigation')[0]?.type === 'reload' && [...document.querySelectorAll('button')].some(button=>button.textContent.trim() === 'Turn on' && button.checkVisibility() && !button.disabled)`,
-      "autonomy state persisted",
+      `performance.timeOrigin!==${beforeReload} && !!document.querySelector('textarea[aria-label="Message RushDino"]')`,
+      "chat restored after reload",
     );
-    await click("Turn on");
-    await wait(
-      `!document.body.textContent.includes('Autonomous work is off.')`,
-      "autonomy resumed",
+    assert.ok(
+      await evaluate(
+        `!document.querySelector('[aria-label="Master switch"]') && !document.body.textContent.includes('Autonomous work is off.')`,
+      ),
+      "Retired master switch and autonomy banner stay absent after reload",
     );
     assert.equal(
       await evaluate(
@@ -1761,7 +734,7 @@ try {
       "Runtime stack tracks real background admission, details and settlement",
     );
     pass(
-      "Sidebar, page search and live autonomy controls work across navigation and reload",
+      "Sidebar and page search work across navigation and reload without retired autonomy controls",
     );
     await route("/settings", ".settings-page");
     await wait(
@@ -2016,51 +989,6 @@ try {
     assert.equal(aborted, "aborted");
     pass("Stop run aborts the persisted runtime run");
     await screenshot("chat-transcript");
-
-    await route("/chat", 'textarea[aria-label="Message RushDino"]');
-    await click("New project");
-    await input('[role="dialog"] input[name="name"]', "Web smoke project");
-    await input(
-      '[role="dialog"] textarea[name="description"]',
-      "Created from React",
-    );
-    await click("Create project");
-    await wait(
-      `document.querySelector('h1')?.textContent === 'Web smoke project' && !!document.querySelector('[aria-label="Execution counts"]') && [...document.querySelectorAll('h2')].some(node => node.textContent.trim() === 'Folders' && node.checkVisibility())`,
-      "new project Overview",
-    );
-    await click("Project settings");
-    await input('[role="dialog"] input[name="name"]', "Web smoke updated");
-    await click("Save changes");
-    await wait(
-      `!document.querySelector('[role="dialog"]') && document.querySelector('h1')?.textContent === 'Web smoke updated'`,
-      "project edited",
-    );
-    await send("Page.reload");
-    await wait(
-      `document.querySelector('h1')?.textContent === 'Web smoke updated' && document.body.textContent.includes('Created from React')`,
-      "project persisted",
-    );
-    await screenshot("project-detail");
-    pass("Project create/edit persists through browser reload");
-    await click("Project settings");
-    await wait(
-      `!![...document.querySelectorAll('[role="dialog"] button')].find(node => node.textContent.trim() === 'Delete project…' && node.checkVisibility())`,
-      "delete action in Project settings",
-    );
-    await click("Delete project…");
-    await click("Delete project");
-    await wait(
-      `(location.pathname + location.search).endsWith('/chat') && !!document.querySelector('textarea[aria-label="Message RushDino"]') && !document.querySelector('[role="dialog"]')`,
-      "project deleted",
-    );
-    assert.equal(
-      await evaluate(`document.body.textContent.includes('Web smoke updated')`),
-      false,
-    );
-    pass(
-      "Project delete confirmation removes the project from content and sidebar",
-    );
 
     await route("/agents", "#agent-search");
     await click("New agent");
@@ -2592,32 +1520,43 @@ try {
         results,
         exceptions,
         consoleIssues,
-        viewport: process.argv.includes("--runtime-layout")
-          ? {
-              desktop: [
-                [1259, 954],
-                [1024, 954],
-              ],
-              mobile: [390, 480],
-            }
-          : process.argv.includes("--context") ||
-              process.argv.includes("--settings-layout") ||
-              process.argv.includes("--tool-activity")
-            ? { desktop: [1440, 900], mobile: [390, 480] }
-            : process.argv.includes("--model-choice") ||
-                process.argv.includes("--scroll")
-              ? { desktop: [1440, 900] }
-              : { desktop: [1440, 900], mobile: [390, 844] },
+        viewport: process.argv.includes("--steering")
+          ? { desktop: [1440, 900], mobile: [390, 640] }
+          : process.argv.includes("--runtime-layout")
+            ? {
+                desktop: [
+                  [1259, 954],
+                  [1024, 954],
+                ],
+                mobile: [390, 480],
+              }
+            : process.argv.includes("--context") ||
+                process.argv.includes("--settings-layout") ||
+                process.argv.includes("--tool-activity")
+              ? { desktop: [1440, 900], mobile: [390, 480] }
+              : process.argv.includes("--model-choice") ||
+                  process.argv.includes("--scroll")
+                ? { desktop: [1440, 900] }
+                : { desktop: [1440, 900], mobile: [390, 844] },
       },
       null,
       2,
     ),
   );
 } catch (error) {
-  await failureEvidence?.();
+  let captureError;
+  try {
+    await failureEvidence?.();
+  } catch (capture) {
+    captureError = capture.message;
+  }
   await writeFile(
     join(output, "failure.json"),
-    JSON.stringify({ error: error.message, results, exceptions }, null, 2),
+    JSON.stringify(
+      { error: error.message, captureError, results, exceptions },
+      null,
+      2,
+    ),
   );
   throw error;
 } finally {

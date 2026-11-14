@@ -32,7 +32,7 @@ def snapshot():
         'Cargo.toml', 'Cargo.lock', '.cargo/config.toml',
         'rust-toolchain.toml', 'rust-toolchain',
     )]
-    for name in ('crates', 'scripts/headless-js-worker'):
+    for name in ('crates',):
         for directory, subdirs, names in os.walk(ROOT / name):
             subdirs[:] = [name for name in subdirs if name not in ('target', 'node_modules', '__pycache__')]
             paths.extend(Path(directory) / name for name in names)

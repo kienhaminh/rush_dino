@@ -24,7 +24,7 @@ struct Bucket {
     durations: Vec<i64>,
 }
 
-type BucketKey = (String, String, String, String, String);
+type BucketKey = (String, String, String, String);
 
 /// Rolls completed days past the last rollup into `trace_daily_aggregates`, then
 /// deletes unpinned spans older than `retention_days` whose day is rolled up.
@@ -43,7 +43,7 @@ pub async fn run(
             .fetch_one(&mut *tx)
             .await?;
     let rows = sqlx::query(
-        "SELECT substr(started_at, 1, 10) AS day, COALESCE(project_id, '') AS project_id, \
+        "SELECT substr(started_at, 1, 10) AS day, \
          COALESCE(agent_id, '') AS agent_id, COALESCE(model, '') AS model, kind, status, \
          failure_class, prompt_tokens, completion_tokens, cache_read_tokens, cache_write_tokens, \
          cost_micro_usd, duration_ms \
@@ -59,7 +59,6 @@ pub async fn run(
     for row in rows {
         let key = (
             row.get("day"),
-            row.get("project_id"),
             row.get("agent_id"),
             row.get("model"),
             row.get("kind"),
@@ -88,16 +87,15 @@ pub async fn run(
     let created_at = now.to_rfc3339();
     super::rollup::roll_up(&mut tx, &today, watermark.as_deref(), &created_at).await?;
     let mut days_rolled_up: Vec<String> = Vec::new();
-    for ((day, project, agent, model, kind), mut bucket) in buckets {
+    for ((day, agent, model, kind), mut bucket) in buckets {
         bucket.durations.sort_unstable();
         sqlx::query(
-            "INSERT INTO trace_daily_aggregates (day, project_id, agent_id, model, kind, span_count, \
+            "INSERT INTO trace_daily_aggregates (day, agent_id, model, kind, span_count, \
              failure_count, failures_by_class_json, prompt_tokens, completion_tokens, cache_read_tokens, \
              cache_write_tokens, cost_micro_usd, latency_p50_ms, latency_p95_ms, latency_p99_ms, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         )
         .bind(&day)
-        .bind(project)
         .bind(agent)
         .bind(model)
         .bind(kind)

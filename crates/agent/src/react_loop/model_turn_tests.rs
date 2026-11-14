@@ -30,10 +30,10 @@ async fn run_stream(
         .await
         .unwrap();
     });
-    let provider = ProviderService::from_config(&ProviderConfig::Ollama {
-        base_url: format!("http://{address}/v1"),
+    let provider = ProviderService::from_config(&ProviderConfig::OpenRouter {
         model: "test".into(),
-        api_key: None,
+        api_key: "fixture-key".to_owned(),
+        base_url: Some(format!("http://{address}/v1")),
     })
     .unwrap();
     let context = ToolExecutionContext {
@@ -75,7 +75,7 @@ async fn run_stream(
 }
 
 #[tokio::test]
-async fn desktop_main_only_emits_text_for_final_model_responses() {
+async fn main_defers_plain_text_publication_until_the_run_commits() {
     let (tool_response, events) = run_stream("desktop", Turn::Main, true).await;
     assert_eq!(tool_response.content, "Let me check.");
     assert_eq!(tool_response.tool_calls.len(), 1);
@@ -94,13 +94,20 @@ async fn desktop_main_only_emits_text_for_final_model_responses() {
             _ => None,
         })
         .collect();
-    assert_eq!(text, "Final answer.");
+    assert!(
+        text.is_empty(),
+        "the run owner publishes only after the abort/steering check"
+    );
 
-    for (conversation, turn) in [("telegram", Turn::Main), ("desktop", Turn::Agent)] {
-        let (_, events) = run_stream(conversation, turn, true).await;
-        assert!(events.iter().any(|event| matches!(event, StreamingEvent::ChatChunk(chunk) if chunk.delta == "Let me check.")));
-        assert!(events
-            .iter()
-            .any(|event| matches!(event, StreamingEvent::AssistantReset)));
-    }
+    let (response, events) = run_stream("mobile", Turn::Main, false).await;
+    assert_eq!(response.content, "Final answer.");
+    assert!(events.is_empty());
+
+    let (_, events) = run_stream("desktop", Turn::Agent, true).await;
+    assert!(events.iter().any(
+        |event| matches!(event, StreamingEvent::ChatChunk(chunk) if chunk.delta == "Let me check.")
+    ));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, StreamingEvent::AssistantReset)));
 }

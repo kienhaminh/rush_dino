@@ -22,7 +22,6 @@ import { settingsApi, settingsKeys } from "./api";
 import type { ProviderProfile } from "./api";
 
 const providerKinds = [
-  { value: "ollama", label: "Ollama" },
   { value: "openai", label: "OpenAI" },
   { value: "openrouter", label: "OpenRouter" },
   { value: "anthropic", label: "Anthropic" },
@@ -32,7 +31,7 @@ const providerKinds = [
 
 export function ProviderEditor({
   profile,
-  initialKind = "ollama",
+  initialKind = "openai",
   onClose,
 }: {
   profile?: ProviderProfile;
@@ -49,11 +48,7 @@ export function ProviderEditor({
       const input = {
         name: String(form.get("name")).trim(),
         auth_method:
-          profile?.auth_method === "oauth"
-            ? "oauth"
-            : kind === "ollama"
-              ? "none"
-              : "apikey",
+          profile?.auth_method === "oauth" ? "oauth" : "apikey",
         ...(baseUrl ? { base_url: baseUrl } : {}),
         ...(apiKey ? { api_key: apiKey } : {}),
       };
@@ -167,15 +162,13 @@ export function ProviderEditor({
               type="url"
               defaultValue={profile?.base_url ?? ""}
               placeholder={
-                kind === "ollama"
-                  ? "http://localhost:11434"
-                  : kind === "opencode"
-                    ? "https://opencode.ai/inference"
-                    : kind === "openrouter"
-                      ? "https://openrouter.ai/api/v1"
-                      : kind === "vercel"
-                        ? "https://ai-gateway.vercel.sh/v1"
-                        : "Provider default"
+                kind === "opencode"
+                  ? "https://opencode.ai/inference"
+                  : kind === "openrouter"
+                    ? "https://openrouter.ai/api/v1"
+                    : kind === "vercel"
+                      ? "https://ai-gateway.vercel.sh/v1"
+                      : "Provider default"
               }
             />
             {kind === "opencode" ? (
@@ -185,7 +178,7 @@ export function ProviderEditor({
               </FieldDescription>
             ) : null}
           </Field>
-          {kind !== "ollama" && profile?.auth_method !== "oauth" ? (
+          {profile?.auth_method !== "oauth" ? (
             <Field>
               <FieldLabel htmlFor="provider-api-key">API key</FieldLabel>
               <Input

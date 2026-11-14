@@ -22,7 +22,6 @@ pub struct CreateRunRequest {
     pub skill_names: Vec<String>,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
-    pub project_id: Option<String>,
     #[serde(alias = "profile_id")]
     pub profile_id: Option<String>,
     pub model: Option<String>,
@@ -48,6 +47,26 @@ pub struct WaitQuery {
     pub require_terminal: Option<bool>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SteerRunRequest {
+    pub message: String,
+    pub request_id: String,
+}
+
+pub async fn steer_run(
+    Path(run_id): Path<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<SteerRunRequest>,
+) -> Result<Json<RunSnapshot>> {
+    Ok(Json(
+        state
+            .engine()?
+            .steer_run(&run_id, &payload.request_id, &payload.message)
+            .await?,
+    ))
+}
+
 pub async fn create_run(
     State(state): State<AppState>,
     agent: crate::routes::RequestCaller,
@@ -61,13 +80,7 @@ pub async fn create_run(
         .into_iter()
         .filter(|name| seen_skills.insert(name.clone()))
         .collect();
-    let project_id = match payload.project_id.as_deref() {
-        Some(project) => {
-            Some(crate::project_store::resolve_project(state.pool().as_ref(), project).await?)
-        }
-        None => None,
-    };
-    let owner = state.orchestration.principal().id;
+    let owner = state.operator.principal().id;
     let identity = caller.as_ref().map(|caller| {
         serde_json::json!({
             "actor":caller.actor, "turn":caller.turn, "session":caller.session,
@@ -86,7 +99,6 @@ pub async fn create_run(
         &request_id,
         crate::run_operations::StartRunInput {
             message: payload.message,
-            project_id,
             conversation_id: payload.conversation_id,
             session_id: payload.session_id,
             profile_id: payload.profile_id,
@@ -181,7 +193,6 @@ pub async fn abort_run(
         .ensure_sees_run(&run_id, agent.caller().as_ref())
         .await?;
     let snapshot = engine.abort_run(&run_id).await?;
-    state.commands.abort_run(&run_id).await?;
 
     if let Some(request) = state.input_gate.find_pending_for_run(&run_id).await {
         let _ = state

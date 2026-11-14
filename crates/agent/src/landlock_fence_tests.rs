@@ -28,7 +28,7 @@ fn setup() -> Setup {
         &home,
         &workspace,
         &outside,
-        &home.join(".supervisor"),
+        &home.join(".locks"),
         &home.join("skills"),
     ] {
         std::fs::create_dir_all(dir).unwrap();
@@ -39,7 +39,7 @@ fn setup() -> Setup {
     )
     .unwrap();
     std::fs::write(home.join("data.db"), "landlock-db").unwrap();
-    std::fs::write(home.join(".supervisor/state"), "landlock-state").unwrap();
+    std::fs::write(home.join(".locks/state"), "landlock-state").unwrap();
     std::fs::write(home.join("config.toml"), "port = 1\n").unwrap();
     std::fs::write(outside.join("readme.txt"), "outside-readable").unwrap();
     Setup {
@@ -58,7 +58,7 @@ fn closed(home: &Path) -> Vec<PathBuf> {
         "data.db",
         "data.db-wal",
         "data.db-shm",
-        ".supervisor",
+        ".locks",
     ]
     .iter()
     .map(|name| home.join(name))
@@ -99,7 +99,7 @@ fn a_fenced_command_cannot_read_the_runtime_state_by_any_name() {
         format!("cat {home}/credentials.toml"),
         format!("cat {home}/cred*"),
         format!("cat {home}/data.db"),
-        format!("cat {home}/.supervisor/state"),
+        format!("cat {home}/.locks/state"),
         format!("find {home} -name 'cred*' -exec cat {{}} +"),
         format!("python3 -c \"print(open('{home}/credentials.toml').read())\""),
         format!("cd {home} && cat ./credentials.toml"),
@@ -190,7 +190,7 @@ fn a_workspace_holding_the_runtime_state_keeps_it_closed() {
         return;
     }
     let s = setup();
-    // Main outside a Project works in the runtime home itself.
+    // Main works in the runtime home itself.
     let fence = Fence {
         writable: vec![s.home.clone()],
         protected: closed(&s.home),
@@ -200,13 +200,13 @@ fn a_workspace_holding_the_runtime_state_keeps_it_closed() {
     assert!(!output.contains("landlock-secret") && !output.contains("landlock-db"));
     let (ok, _) = sh(&fence, &s.home, "echo x > credentials.toml");
     assert!(!ok);
-    let (ok, _) = sh(&fence, &s.home, "rm -rf .supervisor");
+    let (ok, _) = sh(&fence, &s.home, "rm -rf .locks");
     assert!(!ok);
     // A missing closed file cannot be planted either.
     let (ok, _) = sh(&fence, &s.home, "echo frames > data.db-wal");
     assert!(!ok);
     assert!(!s.home.join("data.db-wal").exists());
-    assert!(s.home.join(".supervisor/state").exists());
+    assert!(s.home.join(".locks/state").exists());
     // Its other entries stay readable and writable.
     let (ok, output) = sh(
         &fence,
@@ -228,7 +228,7 @@ fn runtime_config_cannot_be_changed_through_shell_or_symlink() {
     }
     let s = setup();
     std::os::unix::fs::symlink(s.home.join("config.toml"), s.home.join("alias")).unwrap();
-    let fence = Fence::for_workspace(&s.home, &s.home, &[]);
+    let fence = Fence::for_workspace(&s.home, &s.home);
     for script in [
         "echo x > config.toml",
         "echo x > alias",
@@ -251,7 +251,7 @@ fn everyday_work_runs_inside_the_fence() {
         return;
     }
     let s = setup();
-    let fence = Fence::for_workspace(&s.workspace, &s.home, &[]);
+    let fence = Fence::for_workspace(&s.workspace, &s.home);
     let (ok, output) = sh(
         &fence,
         &s.workspace,

@@ -108,7 +108,7 @@ struct FloatingChatDock: View {
                 .onChange(of: inputFocused) { _, focused in
                     if focused { store.agentChatVisible = true }
                 }
-            ModelPickerMenu(store: store, style: .icon, diameter: 32)
+            if store.needsProviderConnection { ConnectProviderButton(store: store, iconOnly: true, diameter: 32) }
             Group {
                 if store.isSending {
                     Button(action: store.stopRun) {

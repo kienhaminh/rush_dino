@@ -46,23 +46,15 @@ pub(crate) fn agent_run_messages(
 /// How a team agent on the basic harness reaches RushDino (ADR 0045).
 const TEAM_CLI: &str = "\nRushDino itself is driven with the `rushdino` CLI in bash, run as you: \
     `rushdino agent message <teammate> --message ...` messages a teammate, `rushdino agent inbox` \
-    reads your unread messages, `rushdino memory search \"<terms>\"` answers from Memory yourself \
-    in two layers (`project`: this Project only, it wins for this Project's work; `global`: the \
-    user across all work; never carry one Project's Memory into another), and \
-    `rushdino session search` (results marked with the same layers) and \
-    `rushdino knowledge search` (documents, the source of truth, and derived facts, in the same \
-    layers) recall past \
-    work and documents. `rushdino image generate --prompt \"...\" --name <snake_case>` makes an \
+    reads your unread messages, `rushdino memory search \"<terms>\"` answers from Memory yourself, and \
+    `rushdino session search` recalls past work. `rushdino image generate --prompt \"...\" --name <snake_case>` makes an \
     image; it takes minutes, so set the bash call's timeoutSeconds. Discover commands with \
     `rushdino catalog list --json`, `rushdino catalog describe --command-id <scope.operation> --json` \
-    and command `--help`. Task and Run catalog commands return one JSON envelope on stdout \
+    and command `--help`. Run catalog commands return one JSON envelope on stdout \
     without `--json`; older commands use their documented output flags. Load agent-cli for \
-    Task/Run strategy and recovery. In a code folder, `rushdino repo \
-    map|symbol|status` outline the code, find definitions and uses, and show the git state. \
+    Run strategy and recovery. \
     Start servers and watchers with `rushdino process start --name <name> -- <command>` (never \
-    `&` in bash) and stop them when done. After changing code, run its checks \
-    (`rushdino project checks` lists them) and report the work done only when they pass or you \
-    explain the failure. Report completion only when the command's completion signals hold: \
+    `&` in bash) and stop them when done. Report completion only when the command's completion signals hold: \
     command succeeded is not Run success, accepted is pending, and unknown requires \
     reconciliation rather than starting new work.";
 

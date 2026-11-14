@@ -7,7 +7,6 @@ use serde_json::Value;
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
     Observation,
-    ProjectModification,
     ProcessExecution,
     ExternalAction,
     OrchestrationMutation,
@@ -18,7 +17,6 @@ impl Effect {
     pub fn label(self) -> &'static str {
         match self {
             Self::Observation => "observation",
-            Self::ProjectModification => "project_modification",
             Self::ProcessExecution => "process_execution",
             Self::ExternalAction => "external_action",
             Self::OrchestrationMutation => "orchestration_mutation",
@@ -314,7 +312,7 @@ impl CommandContract {
     /// These operations keep admission and replay at their product domain,
     /// independently of command-task execution receipts.
     pub fn domain_owned(&self) -> bool {
-        matches!(self.scope.as_str(), "task" | "run")
+        self.scope == "run"
     }
 
     pub fn canonical_arguments(&self, mut arguments: Value) -> Value {

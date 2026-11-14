@@ -105,7 +105,7 @@ extension JSONValue {
     /// Pull the collection of items out of an arbitrary payload.
     public var collectionItems: [JSONValue] {
         if let array = arrayValue { return array }
-        for key in ["items", "pending", "recent", "facts", "profiles"] {
+        for key in ["items", "pending", "recent", "profiles"] {
             if let array = self[key]?.arrayValue { return array }
         }
         if let columns = self["columns"]?.objectValue {

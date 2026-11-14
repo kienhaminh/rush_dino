@@ -4,8 +4,8 @@
 #   scripts/worktree/remove.sh <name|branch> --confirm-disposable [--force] [--delete-branch] [--into <ref>]
 #
 # Confirmation asserts task ownership, stopped processes and disposable contents.
-# Refuses uncommitted or untracked changes unless --force, and a server
-# environment always (use `rushdino env rm`). --delete-branch deletes the branch only when it is
+# Refuses uncommitted or untracked changes unless --force, and a worktree these scripts did
+# not create. --delete-branch deletes the branch only when it is
 # merged into --into (default: the main checkout's HEAD), and refuses before removing anything.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -25,7 +25,7 @@ done
 root="$(repo_root)"
 path="$(find_worktree "$root" "$key")"
 [[ -n "$path" ]] || die "no worktree $key in $root/$WORKTREES_DIR"
-is_ours "$path" || die "$path is a RushDino environment; remove it with rushdino env rm"
+is_ours "$path" || die "$path was not created by these scripts"
 if ((!force)) && is_dirty "$path"; then
   die "$path has uncommitted or untracked changes; preserve them or explicitly discard with --force"
 fi

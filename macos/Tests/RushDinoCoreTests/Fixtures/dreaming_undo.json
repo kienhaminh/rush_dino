@@ -1,7 +1,6 @@
 {
   "afterUndo": {
     "attribute": "editor",
-    "claimScope": "project:alpha",
     "conditions": "",
     "createdAt": "2026-10-19T06:05:37.759196+00:00",
     "evidence": [
@@ -24,7 +23,6 @@
   },
   "before": {
     "attribute": "editor",
-    "claimScope": "project:alpha",
     "conditions": "",
     "createdAt": "2026-10-19T06:05:37.759196+00:00",
     "evidence": [
@@ -57,7 +55,6 @@
             "restore": [
               {
                 "attribute": "editor",
-                "claimScope": "project:alpha",
                 "conditions": "",
                 "createdAt": "2026-10-19T06:05:37.759196+00:00",
                 "evidence": [
@@ -134,7 +131,6 @@
             "restore": [
               {
                 "attribute": "editor",
-                "claimScope": "project:alpha",
                 "conditions": "",
                 "createdAt": "2026-10-19T06:05:37.759196+00:00",
                 "evidence": [
@@ -213,7 +209,6 @@
   "records": [
     {
       "attribute": "editor",
-      "claimScope": "project:alpha",
       "conditions": "",
       "createdAt": "2026-10-19T06:05:37.759196+00:00",
       "evidence": [

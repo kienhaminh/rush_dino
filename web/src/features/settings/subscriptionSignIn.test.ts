@@ -22,7 +22,7 @@ describe("signInUrl", () => {
     ).toBeNull();
     expect(signInUrl("openai", "not a url")).toBeNull();
     expect(
-      signInUrl("ollama", "https://auth.openai.com/oauth/authorize"),
+      signInUrl("openrouter", "https://auth.openai.com/oauth/authorize"),
     ).toBeNull();
   });
 });

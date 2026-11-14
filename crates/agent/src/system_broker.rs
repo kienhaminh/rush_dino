@@ -13,9 +13,6 @@ pub struct ShellExecRequest {
     pub workspace: PathBuf,
     /// The runtime home, whose credentials and database the command cannot touch.
     pub runtime_home: PathBuf,
-    /// Further directories the command may write in: the folders linked to the Project the
-    /// agent works for. The server drops any that is not a project directory.
-    pub writable: Vec<PathBuf>,
     /// Confine writes strictly to the assigned workspace, regardless of permission policy.
     pub workspace_only: bool,
     /// Operator policy captured once for this launch, independent of the caller token.
@@ -229,27 +226,15 @@ pub struct ImageGenerationRequest {
     pub run_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UserMessageRequest {
-    pub conversation_id: String,
-    pub run_id: String,
-    pub text: String,
-}
-
 #[async_trait]
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
-    /// Trusted CLI operations that do not start a host shell: command-task catalog calls and
-    /// runtime waits. Returning None leaves ordinary shell admission unchanged.
+    /// Trusted CLI operations that do not start a host shell: catalog calls and runtime
+    /// waits. Returning None leaves ordinary shell admission unchanged.
     async fn execute_cli(&self, _request: &ShellExecRequest) -> Result<Option<ShellExecResult>> {
         Ok(None)
     }
 
-    async fn send_user_message(&self, _request: UserMessageRequest) -> Result<String> {
-        Err(rushdino_common::AppError::Agent(
-            "sending a user message is unavailable through this broker".into(),
-        ))
-    }
     /// Resolves where and how `request`'s command would start, with the same refusals, directory
     /// and fence as `execute_shell`, without running it.
     async fn prepare_shell(&self, _request: &ShellExecRequest) -> Result<ShellLaunch> {
@@ -294,46 +279,6 @@ pub trait SystemBroker: Send + Sync {
     /// longer pending.
     async fn withdraw_user_input(&self, _request_id: &str) -> Result<()> {
         Ok(())
-    }
-    /// Read a durable Workflow record through the orchestration authority.
-    ///
-    /// Cron jobs use this to inspect their referenced Workflow without depending
-    /// on the retired workflow runner.
-    async fn inspect_workflow(&self, _workflow_id: &str) -> Result<Value> {
-        Err(rushdino_common::AppError::Agent(
-            "work inspection is unavailable through this broker".to_owned(),
-        ))
-    }
-    /// Start a scheduled Workflow run through the orchestration authority.
-    async fn start_scheduled_workflow(
-        &self,
-        _workflow_id: &str,
-        _cron_run_id: &str,
-        _input: Option<&str>,
-    ) -> Result<Value> {
-        Err(rushdino_common::AppError::Agent(
-            "scheduled work is unavailable through this broker".to_owned(),
-        ))
-    }
-    async fn validate_scheduled_task(&self, _target: &Value) -> Result<()> {
-        Err(rushdino_common::AppError::Agent(
-            "scheduled Tasks are unavailable through this broker".into(),
-        ))
-    }
-    async fn start_scheduled_task(&self, _target: &Value, _cron_run_id: &str) -> Result<Value> {
-        Err(rushdino_common::AppError::Agent(
-            "scheduled Tasks are unavailable through this broker".into(),
-        ))
-    }
-    async fn inspect_scheduled_task(&self, _task_id: &str) -> Result<Value> {
-        Err(rushdino_common::AppError::Agent(
-            "scheduled Tasks are unavailable through this broker".into(),
-        ))
-    }
-    /// Whether `run_id` executes under a command task, whose file access
-    /// goes through the `files` commands only.
-    async fn runs_command_task(&self, _run_id: &str) -> Result<bool> {
-        Ok(false)
     }
     async fn codex_image_available(&self) -> Result<bool> {
         Ok(false)

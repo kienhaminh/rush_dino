@@ -33,7 +33,7 @@ fn parse_chat_payload_accepts_plain_text() {
 fn websocket_sends_full_content_only_for_selected_owned_conversation() {
     let allowed = HashMap::from([
         ("desktop".to_owned(), "desktop".to_owned()),
-        ("telegram-1".to_owned(), "telegram".to_owned()),
+        ("mobile-1".to_owned(), "mobile".to_owned()),
     ]);
     let current = serde_json::json!({
         "type":"assistant_message",
@@ -47,15 +47,15 @@ fn websocket_sends_full_content_only_for_selected_owned_conversation() {
 
     let other = serde_json::json!({
         "type":"assistant_message",
-        "conversation_id":"telegram-1",
+        "conversation_id":"mobile-1",
         "content":"private channel response",
     });
     assert!(filter_direct_event(other.clone(), "desktop", &allowed).is_none());
     let activity = filter_broadcast_event(other, "desktop", &allowed)
         .expect("owned non-selected conversations report activity");
     assert_eq!(activity["type"], "conversation_activity");
-    assert_eq!(activity["conversation_id"], "telegram-1");
-    assert_eq!(activity["source"], "telegram");
+    assert_eq!(activity["conversation_id"], "mobile-1");
+    assert_eq!(activity["source"], "mobile");
     assert!(activity.get("content").is_none());
 
     let unowned = serde_json::json!({

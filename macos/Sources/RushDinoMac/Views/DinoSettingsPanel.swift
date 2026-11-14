@@ -2,7 +2,7 @@ import RushDinoCore
 import SwiftUI
 
 /// Right-hand panel of the chat pages: the main agent's own settings. What the sidebar already
-/// lists (agents, projects, channels) is not repeated here.
+/// lists (agents) is not repeated here.
 struct DinoSettingsPanel: View {
     @Bindable var store: AppStore
 
@@ -50,30 +50,28 @@ struct DinoSettingsPanel: View {
             .padding(.top, 1)
     }
 
+    /// The model that answered the last message; the harness picks it, so there is nothing to choose.
     private var model: some View {
         group("Model") {
             HStack(spacing: 8) {
-                if let profile = store.currentProfile {
-                    Text(store.isAutoModel ? "Auto" : store.currentChatModel ?? profile.defaultModel)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .lineLimit(1)
-                } else {
-                    Text("Connect a provider").font(.system(size: 13.5, weight: .semibold))
-                }
+                Text(modelTitle)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .lineLimit(1)
                 Spacer(minLength: 8)
-                Button(store.currentProfile == nil ? "Connect" : "Change") { store.openSettings(.providers) }
+                Button(store.needsProviderConnection ? "Connect" : "Providers") { store.openSettings(.providers) }
                     .buttonStyle(.textLink)
                     .font(.system(size: 12.5))
             }
             .padding(.top, 6)
-            if store.autoModelUnavailable {
-                line("Auto needs a TypeSafe key; the default model runs instead")
-            } else if store.isAutoModel {
-                line("Jev picks a model for each message")
-            } else if let profile = store.currentProfile {
-                line("\(profile.providerTitle) · \(profile.name)")
+            if !store.needsProviderConnection, store.latestMetrics != nil {
+                line("Answered your last message")
             }
         }
+    }
+
+    private var modelTitle: String {
+        if store.needsProviderConnection { return "Connect a provider" }
+        return store.latestMetrics?.model ?? "Default model"
     }
 
     @ViewBuilder private var identity: some View {

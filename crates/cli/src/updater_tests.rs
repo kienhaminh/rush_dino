@@ -53,7 +53,6 @@ fn staged_metadata_is_read_from_its_record_and_ignores_missing_bytes() {
         version: "9.9.9".into(),
         path: tmp.path().join("updates/candidate"),
         sha256: "00".repeat(32),
-        supervisor: None,
     };
     std::fs::write(
         tmp.path().join("updates/staged.json"),
@@ -78,38 +77,26 @@ fn post_install_failure_is_preserved_and_blocks_automatic_retry() {
 }
 
 #[test]
-fn interrupted_validation_restores_database_and_both_executables() {
+fn interrupted_validation_restores_database_and_executable() {
     use sha2::{Digest, Sha256};
     let root = tempfile::tempdir().unwrap();
     let home = root.path();
     std::fs::create_dir_all(home.join("updates")).unwrap();
     let executable = home.join("rushdino");
-    let supervisor = home.join("rushdino-supervisor");
     let database = home.join("state.db");
-    for (path, bytes) in [
-        (&executable, b"old bin".as_slice()),
-        (&supervisor, b"old helper"),
-        (&database, b"old db"),
-    ] {
+    for (path, bytes) in [(&executable, b"old bin".as_slice()), (&database, b"old db")] {
         std::fs::write(path, bytes).unwrap();
     }
     let candidate = home.join("candidate");
     std::fs::write(&candidate, b"new bin").unwrap();
-    let helper = home.join("candidate-helper");
-    std::fs::write(&helper, b"new helper").unwrap();
     let staged = StagedUpdate {
         version: "9.0.0".into(),
         path: candidate,
         sha256: hex::encode(Sha256::digest(b"new bin")),
-        supervisor: Some(updates::StagedArtifact {
-            path: helper,
-            sha256: hex::encode(Sha256::digest(b"new helper")),
-        }),
     };
     let backup = InstallBackup {
         executable: executable.clone(),
         binary_backup: home.join("updates/old-bin"),
-        supervisor: Some((supervisor.clone(), home.join("updates/old-helper"))),
         database: database.clone(),
         database_backup: home.join("updates/old-db"),
         phase: "validating".into(),
@@ -118,12 +105,10 @@ fn interrupted_validation_restores_database_and_both_executables() {
     std::fs::copy(&database, &backup.database_backup).unwrap();
     prepare_install(home, &staged, &backup).unwrap();
     replace_from(&staged.path, &executable).unwrap();
-    replace_from(&staged.supervisor.as_ref().unwrap().path, &supervisor).unwrap();
     std::fs::write(&database, b"candidate migration").unwrap();
     std::fs::write(home.join("state.db-wal"), b"candidate wal").unwrap();
     restore_install(&backup).unwrap();
     assert_eq!(std::fs::read(executable).unwrap(), b"old bin");
-    assert_eq!(std::fs::read(supervisor).unwrap(), b"old helper");
     assert_eq!(std::fs::read(database).unwrap(), b"old db");
     assert!(!home.join("state.db-wal").exists());
 }
@@ -134,7 +119,6 @@ fn activated_install_cannot_restore_old_database() {
     let backup = InstallBackup {
         executable: root.path().join("binary"),
         binary_backup: root.path().join("old"),
-        supervisor: None,
         database: root.path().join("db"),
         database_backup: root.path().join("db.old"),
         phase: "activating".into(),
@@ -236,7 +220,6 @@ Server(('127.0.0.1',{port}),Handler).serve_forever()
         version: "9.0.0".into(),
         path: candidate,
         sha256: hex::encode(Sha256::digest(script.as_bytes())),
-        supervisor: None,
     };
     let mut child = Command::new("/bin/sh")
         .args(["-c", "exit 0"])

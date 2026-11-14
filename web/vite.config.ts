@@ -18,10 +18,6 @@ export default defineConfig({
         changeOrigin: true,
         ws: true,
       },
-      "/studio-frame": {
-        target: `http://127.0.0.1:${process.env.RUSHDINO_WEB_PORT ?? 3000}`,
-        changeOrigin: true,
-      },
       "/healthz": {
         target: `http://127.0.0.1:${process.env.RUSHDINO_WEB_PORT ?? 3000}`,
         changeOrigin: true,

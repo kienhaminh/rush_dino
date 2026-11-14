@@ -5,7 +5,7 @@
 //! - an attribute alias ("tabs or spaces") is not resolved to its registry attribute, so two
 //!   wordings of one claim get two keys and both stay active;
 //! - a newer pin on the same key leaves the older active, or supersedes a pin of another
-//!   scope (a Project pin replacing a global one, or one Project's pin another's);
+//!   claim;
 //! - a pin on a new attribute is refused instead of registering the attribute;
 //! - without Jev, two different instructions that share their first words get one
 //!   attribute named from those words, so the second supersedes the first;
@@ -14,7 +14,7 @@
 //!   replaces that pin instead of being refused;
 //! - a text-only and an attribute-only edit sent together lose one of the two changes;
 //! - an unsigned request lists, creates, edits or removes pins;
-//! - blank text, text over the budget or an unknown Project is accepted.
+//! - blank text or text over the budget is accepted.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/pinned_instructions.json`.
 use reqwest::{Method, StatusCode};
@@ -27,7 +27,7 @@ use crate::support::{
 
 const PINS: &str = "/api/pinned-instructions";
 
-fn active(list: &Value) -> Vec<(String, Option<String>, String)> {
+fn active(list: &Value) -> Vec<(String, String)> {
     let mut pins: Vec<_> = list["pins"]
         .as_array()
         .expect("pins")
@@ -35,7 +35,6 @@ fn active(list: &Value) -> Vec<(String, Option<String>, String)> {
         .map(|pin| {
             (
                 pin["text"].as_str().unwrap().to_owned(),
-                pin["projectId"].as_str().map(str::to_owned),
                 pin["attribute"].as_str().unwrap().to_owned(),
             )
         })
@@ -48,15 +47,6 @@ fn active(list: &Value) -> Vec<(String, Option<String>, String)> {
 async fn the_user_manages_pins_and_newer_pins_supersede() {
     let home = tempfile::tempdir().expect("home");
     let (api, _pool) = setup(home.path(), Mock::new("ok".to_owned())).await;
-    let atlas = api.post("/api/projects", json!({"name": "Atlas"})).await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let borealis = api.post("/api/projects", json!({"name": "Borealis"})).await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-
     let tabs = api
         .post(
             PINS,
@@ -64,29 +54,10 @@ async fn the_user_manages_pins_and_newer_pins_supersede() {
         )
         .await;
     assert_eq!(tabs["attribute"], "code indentation", "{tabs}");
-    assert_eq!(tabs["projectId"], Value::Null, "{tabs}");
-    let atlas_tabs = api
-        .post(
-            PINS,
-            json!({"text": "Atlas uses tabs.", "attribute": "indentation", "projectId": atlas}),
-        )
-        .await;
-    let borealis_tabs = api
-        .post(
-            PINS,
-            json!({"text": "Borealis uses tabs.", "attribute": "indent style", "projectId": borealis}),
-        )
-        .await;
     let spaces = api
         .post(
             PINS,
             json!({"text": "Use spaces.", "attribute": "tabs or spaces"}),
-        )
-        .await;
-    let atlas_spaces = api
-        .post(
-            PINS,
-            json!({"text": "Atlas uses spaces.", "attribute": "code indentation", "projectId": atlas}),
         )
         .await;
     let fresh = api
@@ -96,46 +67,23 @@ async fn the_user_manages_pins_and_newer_pins_supersede() {
         )
         .await;
     assert_eq!(fresh["attribute"], "email signature", "{fresh}");
+    let temp = api
+        .post(PINS, json!({"text": "Be brief.", "attribute": "tone"}))
+        .await;
 
     let listed = api.get(PINS).await;
     assert_eq!(
         active(&listed),
         [
-            (
-                "Atlas uses spaces.".to_owned(),
-                Some(atlas.clone()),
-                "code indentation".to_owned()
-            ),
-            (
-                "Borealis uses tabs.".to_owned(),
-                Some(borealis.clone()),
-                "code indentation".to_owned()
-            ),
+            ("Be brief.".to_owned(), "response tone".to_owned()),
             (
                 "Sign every email Kien.".to_owned(),
-                None,
                 "email signature".to_owned()
             ),
-            (
-                "Use spaces.".to_owned(),
-                None,
-                "code indentation".to_owned()
-            ),
+            ("Use spaces.".to_owned(), "code indentation".to_owned()),
         ],
         "{listed}"
     );
-    let atlas_only = api.get(&format!("{PINS}?projectId={atlas}")).await;
-    assert_eq!(
-        active(&atlas_only),
-        [(
-            "Atlas uses spaces.".to_owned(),
-            Some(atlas.clone()),
-            "code indentation".to_owned()
-        )],
-        "{atlas_only}"
-    );
-    let global_only = api.get(&format!("{PINS}?scope=global")).await;
-    assert_eq!(active(&global_only).len(), 2, "{global_only}");
 
     // Edit and remove.
     let id = |pin: &Value| pin["id"].as_str().unwrap().to_owned();
@@ -148,27 +96,19 @@ async fn the_user_manages_pins_and_newer_pins_supersede() {
         .await;
     assert_eq!(edited["text"], "Use four spaces.", "{edited}");
     let (status, _) = api
-        .call(
-            Method::DELETE,
-            &format!("{PINS}/{}", id(&borealis_tabs)),
-            None,
-        )
+        .call(Method::DELETE, &format!("{PINS}/{}", id(&temp)), None)
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let after = api.get(PINS).await;
     let texts: Vec<String> = active(&after).into_iter().map(|pin| pin.0).collect();
     assert_eq!(
         texts,
-        [
-            "Atlas uses spaces.",
-            "Sign every email Kien.",
-            "Use four spaces."
-        ],
+        ["Sign every email Kien.", "Use four spaces."],
         "{after}"
     );
 
     // Superseded and removed pins are history: they cannot be edited or removed again.
-    for gone in [&tabs, &atlas_tabs, &borealis_tabs] {
+    for gone in [&tabs, &temp] {
         let (status, body) = api
             .call(
                 Method::PATCH,
@@ -179,11 +119,7 @@ async fn the_user_manages_pins_and_newer_pins_supersede() {
         assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     }
     let (status, _) = api
-        .call(
-            Method::DELETE,
-            &format!("{PINS}/{}", id(&borealis_tabs)),
-            None,
-        )
+        .call(Method::DELETE, &format!("{PINS}/{}", id(&temp)), None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
@@ -191,7 +127,6 @@ async fn the_user_manages_pins_and_newer_pins_supersede() {
     let refusals = [
         json!({"text": "   "}),
         json!({"text": "x".repeat(2001), "attribute": "response length"}),
-        json!({"text": "Use tabs.", "projectId": "no-such-project"}),
     ];
     let mut refused = Vec::new();
     for body in refusals {
@@ -202,7 +137,7 @@ async fn the_user_manages_pins_and_newer_pins_supersede() {
     let (status, _) = api
         .call(
             Method::PATCH,
-            &format!("{PINS}/{}", id(&atlas_spaces)),
+            &format!("{PINS}/{}", id(&spaces)),
             Some(json!({"text": ""})),
         )
         .await;
@@ -225,7 +160,7 @@ async fn the_user_manages_pins_and_newer_pins_supersede() {
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
     let unsigned_after = api.get(PINS).await;
-    assert_eq!(active(&unsigned_after).len(), 3, "{unsigned_after}");
+    assert_eq!(active(&unsigned_after).len(), 2, "{unsigned_after}");
 
     // Moving a pin onto a key where another pin is active, named by an alias, is refused and
     // changes nothing.
@@ -295,7 +230,7 @@ async fn the_user_manages_pins_and_newer_pins_supersede() {
             .into_iter()
             .find(|pin| pin.0.starts_with(&format!("Race {round}")))
             .expect("the raced pin");
-        assert_eq!((pin.0, pin.2), (text, attribute), "round {round}");
+        assert_eq!((pin.0, pin.1), (text, attribute), "round {round}");
         raced.push(round);
     }
 

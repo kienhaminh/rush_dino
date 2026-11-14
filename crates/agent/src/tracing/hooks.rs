@@ -19,7 +19,7 @@ pub struct LlmCall {
     pub(crate) context: Option<super::request_context::RequestContext>,
     pub(crate) excerpt: String,
     pub(crate) prefix_digest: String,
-    /// False for requests that change the prefix by design, e.g. the no-tools wrap-up.
+    /// False for side calls whose prompt does not share the conversation prefix.
     pub(crate) compare_prefix: bool,
     pub(crate) started: Instant,
     purpose: Purpose,
@@ -50,10 +50,6 @@ impl LlmCall {
             })
         });
         self
-    }
-
-    pub fn wrap_up(request: &ChatRequest) -> Self {
-        Self::start(request, Purpose::WrapUp)
     }
 
     fn elapsed_ms(&self) -> i64 {
@@ -134,22 +130,6 @@ pub fn note_llm_ok(
         },
         SpanStatus::Ok,
         reported,
-    );
-}
-
-pub fn note_llm_err(trace: Option<&std::sync::Arc<TraceContext>>, call: &LlmCall, err: &str) {
-    let Some(trace) = trace else { return };
-    let excerpt = format!("llm error: {err}");
-    trace.record_llm_call(
-        call,
-        &excerpt,
-        &Default::default(),
-        LlmTiming {
-            duration_ms: call.elapsed_ms(),
-            ttft_ms: None,
-        },
-        SpanStatus::Error,
-        None,
     );
 }
 

@@ -93,7 +93,7 @@ struct SettingsView: View {
 
     private var behavior: some View {
         SettingsGroup {
-            SettingsRow(label: "Notifications", detail: "Show a macOS alert when an automation or an agent needs your decision, also while RushDino is open.") {
+            SettingsRow(label: "Notifications", detail: "Show a macOS alert when an agent needs your decision, also while RushDino is open.") {
                 Toggle("Notifications", isOn: $notifications)
                     .labelsHidden()
             }
@@ -113,7 +113,7 @@ struct SettingsView: View {
     private var loginDetail: String {
         if let loginError { return loginError }
         if LoginItem.needsApproval { return "Allow RushDino in System Settings → General → Login Items." }
-        return "Start RushDino when you sign in, so the local server and the Telegram bot keep running."
+        return "Start RushDino when you sign in, so the local server keeps running."
     }
 
     private var loginDetailColor: Color {
@@ -135,10 +135,6 @@ struct SettingsView: View {
         SettingsGroup(title: "API keys", loading: settings == nil, footer: "Keys are stored in credentials.toml and never shown again. Pick a provider and model in the chat composer for each turn.") {
             providerRow("OpenAI", key: .openaiAPIKey, kind: "openai", settings, context: "Enter your OpenAI API key (sk-...). Saved in credentials.toml.")
             providerRow("Anthropic", key: .anthropicAPIKey, kind: "anthropic", settings, context: "Enter your Anthropic API key (sk-ant-...). Saved in credentials.toml.")
-            SettingsRow(
-                label: "Ollama (Local)",
-                status: StatusLine(dot: .idle, text: "No key required", detail: modelDetail(kind: "ollama") ?? "Runs at http://localhost:11434")
-            ) {}
         }
         OpenRouterProfilesSection(store: store)
     }
@@ -183,7 +179,7 @@ struct SettingsView: View {
                 SettingsRow(
                     label: key.title,
                     detail: key == .typesafeAPIKey
-                        ? "Jev sends conversation text and Memory and Knowledge Graph candidates to TypeSafe to select what to keep and use."
+                        ? "Jev sends conversation text and Memory candidates to TypeSafe to select what to keep and use."
                         : nil,
                     status: StatusLine(dot: isSet ? .ok : .idle, text: isSet ? "Set" : "Not set")
                 ) {
@@ -196,19 +192,12 @@ struct SettingsView: View {
                 label: "Shell sandbox",
                 detail: store.shellSandbox == false
                     ? "macOS cannot run sandbox-exec here, so shell commands run without a sandbox and each one that can write asks you first."
-                    : "Shell commands write only in the agent's workspace, its Project's folders, temp directories and package caches.",
+                    : "Shell commands write only in the agent's workspace, temp directories and package caches.",
                 status: StatusLine(
                     dot: store.shellSandbox == false ? .attention : store.shellSandbox == nil ? .idle : .ok,
                     text: store.shellSandbox == false ? "Off" : store.shellSandbox == nil ? "Checking" : "On"
                 )
             ) {}
-            SettingsRow(label: "Model and effort selection", detail: "Auto lets Jev select the best model tier and reasoning effort for each request and needs a TypeSafe key. If routing fails, the Main chat model runs. Manual uses the model and effort chosen in the chat picker.") {
-                SegmentedControl("Model selection", selection: Binding(
-                    get: { ModelSelection(rawValue: settings?.config?["agent"]?["effective_model_selection"]?.stringValue ?? "manual") ?? .manual },
-                    set: { selection in store.setModelSelection(selection.rawValue) }
-                ), title: \.title)
-                .fixedSize()
-            }
             SettingsRow(label: "Assess tool purpose with Jev", detail: "Background estimates of relevance, arguments and results. Uses the TypeSafe key; technical outcomes are always recorded.") {
                 Toggle("Assess tool purpose", isOn: Binding(
                     get: { settings?.config?["agent"]?["tool_evaluation"]?.boolValue ?? true },

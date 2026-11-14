@@ -1,4 +1,4 @@
-//! Epochs: prompt snapshots a conversation or Workflow run keeps until a boundary.
+//! Epochs: prompt snapshots a conversation keeps until a boundary.
 pub mod diff;
 pub mod retention;
 mod store;
@@ -78,7 +78,7 @@ pub struct EpochAgent {
     /// Frozen tool allowlist. For an unrestricted global agent this is the
     /// complete tool set available when the Epoch was captured. `None` marks
     /// an older snapshot that did not record capabilities and is unsafe for
-    /// Workflow sessions.
+    /// delegated sessions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<String>>,
 }
@@ -169,19 +169,6 @@ impl Epoch {
     pub fn require_agent_prompt(&self, name: &str) -> Result<&str> {
         self.agent_prompt(name)
             .ok_or_else(|| AppError::Validation(format!("agent_not_in_epoch: {name}")))
-    }
-
-    /// Return the frozen agent tool allowlist. Legacy Epochs did not store
-    /// capabilities, so callers that execute tools must fail closed there.
-    pub fn require_agent_tools(&self, name: &str) -> Result<&[String]> {
-        self.snapshot
-            .agents
-            .iter()
-            .find(|agent| agent.name == name)
-            .ok_or_else(|| AppError::Validation(format!("agent_not_in_epoch: {name}")))?
-            .tools
-            .as_deref()
-            .ok_or_else(|| AppError::Validation(format!("agent_tools_not_in_epoch: {name}")))
     }
 }
 

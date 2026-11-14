@@ -1,8 +1,5 @@
 import { request, segment } from "../../lib/http";
 
-/** `global`, or a Project id. */
-export type DreamScope = string;
-
 export type DreamChangeStatus =
   | "waiting"
   | "proposed"
@@ -31,7 +28,6 @@ export type Effect = {
 export type DreamChange = {
   id: string;
   dreamId: string;
-  scope: string;
   operation: string;
   recordId: string | null;
   inputs: string[];
@@ -50,7 +46,6 @@ export type DreamChange = {
 
 export type DerivedRecord = {
   id: string;
-  scope: string;
   kind: "memory" | "guidance" | string;
   text: string;
   status: string;
@@ -60,7 +55,6 @@ export type DerivedRecord = {
 
 export type DreamRun = {
   id: string;
-  scope: string;
   trigger: string;
   status: string;
   detail: string | null;
@@ -71,16 +65,13 @@ export type DreamRun = {
 
 export type PinnedInstruction = {
   id: string;
-  projectId: string | null;
   text: string;
   subject: string;
   attribute: string;
   createdAt: string;
   updatedAt: string;
-  /** Whether it fits the budget of its own scope. */
+  /** Whether it fits the pinned-instruction budget. */
   delivered: boolean;
-  /** For a global pin, the Projects whose briefs leave it out. */
-  crowdedOutIn: string[];
 };
 
 export type SkillObservation = {
@@ -105,7 +96,6 @@ export type SkillObservation = {
 
 export type SkillProposal = {
   id: string;
-  scope: string;
   skill: string;
   baseHash: string;
   diff: string;
@@ -118,7 +108,7 @@ export type SkillProposal = {
 
 export type PendingSkillReview = Pick<
   SkillProposal,
-  "id" | "scope" | "skill" | "rationale" | "createdAt"
+  "id" | "skill" | "rationale" | "createdAt"
 >;
 
 export type SkillProposalDecision = "acknowledged" | "dismissed";
@@ -128,13 +118,12 @@ export type DecisionReason = "wrong" | "unclear" | "not_now";
 
 export const learningKeys = {
   all: ["learning"] as const,
-  journal: (scope: DreamScope) => ["learning", "journal", scope] as const,
-  records: (scope: DreamScope) => ["learning", "records", scope] as const,
-  runs: (scope: DreamScope) => ["learning", "runs", scope] as const,
+  journal: ["learning", "journal"] as const,
+  records: ["learning", "records"] as const,
+  runs: ["learning", "runs"] as const,
   pins: ["learning", "pins"] as const,
   pendingSkillReviews: ["learning", "pending-skill-reviews"] as const,
-  skillProposals: (scope: DreamScope) =>
-    ["learning", "skill-proposals", scope] as const,
+  skillProposals: ["learning", "skill-proposals"] as const,
 };
 
 export const learningApi = {
@@ -143,13 +132,11 @@ export const learningApi = {
       "/api/dreams/pending-skill-reviews",
       { signal },
     ),
-  skillProposals: (scope: DreamScope, signal?: AbortSignal) =>
+  skillProposals: (signal?: AbortSignal) =>
     request<{
       proposals: SkillProposal[];
       skippedObservations: SkillObservation[];
-    }>(`/api/dreams/skill-proposals?${new URLSearchParams({ scope })}`, {
-      signal,
-    }),
+    }>("/api/dreams/skill-proposals", { signal }),
   decideSkillProposal: (id: string, decision: SkillProposalDecision) =>
     request<SkillProposal>(
       `/api/dreams/skill-proposals/${segment(id)}/decision`,
@@ -158,26 +145,16 @@ export const learningApi = {
         body: { decision },
       },
     ),
-  journal: (scope: DreamScope, signal?: AbortSignal) =>
+  journal: (signal?: AbortSignal) =>
     request<{ changes: DreamChange[]; effects: Record<string, Effect> }>(
-      `/api/dreams/journal?${new URLSearchParams({ scope })}`,
+      "/api/dreams/journal",
       { signal },
     ),
-  records: (scope: DreamScope, signal?: AbortSignal) =>
-    request<{ records: DerivedRecord[] }>(
-      `/api/dreams/records?${new URLSearchParams({ scope })}`,
-      { signal },
-    ),
-  runs: (scope: DreamScope, signal?: AbortSignal) =>
-    request<{ runs: DreamRun[] }>(
-      `/api/dreams?${new URLSearchParams({ scope, limit: "1" })}`,
-      { signal },
-    ),
-  dream: (scope: DreamScope) =>
-    request<{ run: DreamRun }>("/api/dreams", {
-      method: "POST",
-      body: { scope },
-    }),
+  records: (signal?: AbortSignal) =>
+    request<{ records: DerivedRecord[] }>("/api/dreams/records", { signal }),
+  runs: (signal?: AbortSignal) =>
+    request<{ runs: DreamRun[] }>("/api/dreams?limit=1", { signal }),
+  dream: () => request<{ run: DreamRun }>("/api/dreams", { method: "POST" }),
   approve: (change: Pick<DreamChange, "id" | "baseVersion">) =>
     request<DreamChange>(`/api/dreams/journal/${segment(change.id)}/approve`, {
       method: "POST",

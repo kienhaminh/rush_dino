@@ -84,7 +84,6 @@ class NativeBuildTests(unittest.TestCase):
                 source = source.replace(str(self.tools / tool), f'"{self.tools / tool}"')
             self.write(self.root / "scripts" / name, source, executable=True)
         self.write(self.root / "Cargo.toml", '[package]\nversion = "1.2.3"\n')
-        self.write(self.root / "web/dist-panel/index.html", "panel")
         self.write(self.root / "macos/Resources/RushDino.entitlements", "entitlements")
         self.plist(self.root / "macos/Resources/Info.plist")
         self.swift = self.root / "swift-bin"
@@ -92,7 +91,7 @@ class NativeBuildTests(unittest.TestCase):
         self.write(self.swift / "Lottie.framework/Lottie", "framework")
         self.target = self.root / "target"
         for configuration in ("debug", "release"):
-            for binary in ("rushdino-server", "rushdino-supervisor"):
+            for binary in ("rushdino-server",):
                 self.write(self.target / configuration / binary, "stub binary")
         self.write(self.dist / ".AppIcon.icns", "cached icon")
         self.env = {
@@ -154,7 +153,7 @@ class NativeBuildTests(unittest.TestCase):
 
     def test_non_launch_modes_refuse_running_target_without_replacement_or_signals(self):
         before = self.running_apps()
-        for mode in ("build", "--build", "release", "smoke", "--smoke", "openui-smoke", "studio-smoke"):
+        for mode in ("build", "--build", "release", "smoke", "--smoke"):
             with self.subTest(mode=mode):
                 self.log.unlink(missing_ok=True)
                 result = self.run_script(mode)
@@ -166,7 +165,7 @@ class NativeBuildTests(unittest.TestCase):
 
     def test_non_launch_modes_preserve_other_checkout_and_stay_local_with_credentials(self):
         before = self.running_apps(target=False)
-        for mode in ("build", "--build", "release", "smoke", "--smoke", "openui-smoke", "studio-smoke"):
+        for mode in ("build", "--build", "release", "smoke", "--smoke"):
             with self.subTest(mode=mode):
                 self.log.unlink(missing_ok=True)
                 args = [mode] if mode == "release" else ["--macos", mode]
@@ -181,10 +180,7 @@ class NativeBuildTests(unittest.TestCase):
                 self.assertTrue(signatures)
                 self.assertTrue(all(call[call.index("--sign") + 1] == "-" for call in signatures))
                 if "smoke" in mode:
-                    expected = ["RushDino", "--smoke"]
-                    if mode == "openui-smoke":
-                        expected.append("--openui-smoke")
-                    self.assertIn(expected, calls)
+                    self.assertIn(["RushDino", "--smoke"], calls)
 
     def test_launch_modes_stop_only_exact_bundle_and_its_known_child(self):
         for mode in (None, "run", "fast", "--fast", "debug", "--debug", "logs", "--logs", "verify", "--verify"):

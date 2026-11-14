@@ -1,22 +1,21 @@
-use std::{path::Path, sync::Arc};
-
-use rushdino_agent::{
-    engine_deps::EngineBuildInput, AgentConfig, AgentEngine, KnowledgeGraphAccess,
+use std::{
+    path::Path,
+    sync::{atomic::Ordering, Arc},
 };
+
+use rushdino_agent::{engine_deps::EngineBuildInput, AgentConfig, AgentEngine};
 use rushdino_common::jev::JevClient;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     service_usage::ServiceUsageStore,
     AppConfig, AppError, CredentialsConfig, Result,
 };
-use rushdino_knowledge_graph::KnowledgeGraphService;
 use rushdino_providers::{
     types::{AnthropicAuth, OpenAIAuth, ProviderConfig},
     ProviderService,
 };
 
 use crate::{
-    knowledge_graph_bridge::KnowledgeGraphBridge,
     mcp_manager::McpManager,
     runtime_state::{RuntimeState, RuntimeStatus},
 };
@@ -37,9 +36,6 @@ pub fn collect_trace_secrets(credentials: &CredentialsConfig) -> Vec<String> {
         credentials.typesafe_api_key.as_ref(),
         credentials.gemini_api_key.as_ref(),
         credentials.api_secret.as_ref(),
-        credentials.telegram_bot_token.as_ref(),
-        credentials.telegram_api_hash.as_ref(),
-        credentials.telegram_mtproto_session.as_ref(),
     ] {
         if let Some(value) = key.map(|s| s.trim()).filter(|v| !v.is_empty()) {
             secrets.push(value.to_owned());
@@ -104,41 +100,6 @@ pub async fn refresh_runtime_from_disk(
             } else {
                 None
             };
-            let background_spans: Arc<std::sync::OnceLock<rushdino_agent::tracing::SpanOpener>> =
-                Arc::default();
-            let knowledge_graph_service = config.knowledge_graph.enabled.then(|| {
-                let kill = runtime.orchestration().safety.kill_switch.clone();
-                let spans = background_spans.clone();
-                let service = KnowledgeGraphService::new(
-                    (*pool).clone(),
-                    provider.clone(),
-                    config.knowledge_graph.clone(),
-                )
-                .with_chat_hook(Arc::new(move |provider, request| {
-                    let kill = kill.clone();
-                    let spans = spans.clone();
-                    Box::pin(async move {
-                        rushdino_agent::safety::guarded::killable(
-                            kill,
-                            rushdino_agent::tracing::traced::chat(
-                                &provider,
-                                request,
-                                rushdino_agent::tracing::Purpose::KgExtraction,
-                                spans.get(),
-                            ),
-                        )
-                        .await
-                    })
-                }));
-                Arc::new(if let Some(jev) = &jev {
-                    service.with_jev(jev.clone())
-                } else {
-                    service
-                })
-            });
-            let knowledge_graph_bridge = knowledge_graph_service.as_ref().map(|gw| {
-                Arc::new(KnowledgeGraphBridge::new(gw.clone())) as Arc<dyn KnowledgeGraphAccess>
-            });
 
             let auth_method = match &resolved.provider_config {
                 ProviderConfig::OpenRouter { .. }
@@ -148,13 +109,6 @@ pub async fn refresh_runtime_from_disk(
                     OpenAIAuth::ApiKey { .. } => AuthMethod::ApiKey,
                     OpenAIAuth::Codex { .. } => AuthMethod::OAuth,
                 },
-                ProviderConfig::Ollama { api_key, .. } => {
-                    if api_key.as_deref().unwrap_or_default().trim().is_empty() {
-                        AuthMethod::None
-                    } else {
-                        AuthMethod::ApiKey
-                    }
-                }
                 ProviderConfig::Anthropic { auth, .. } => match auth {
                     AnthropicAuth::ApiKey { .. } => AuthMethod::ApiKey,
                     AnthropicAuth::OAuth { .. } => AuthMethod::OAuth,
@@ -208,13 +162,12 @@ pub async fn refresh_runtime_from_disk(
                     config: agent_config,
                     runtime: runtime.agent_runtime(),
                     system_broker: runtime.system_broker(),
-                    knowledge_graph: knowledge_graph_bridge,
                     jev,
                     review_jev,
                     broadcast_tx: runtime.broadcast_tx(),
                     tracing_config: config.tracing.clone(),
                     trace_secrets: collect_trace_secrets(&credentials),
-                    safety: runtime.orchestration().safety.clone(),
+                    safety: runtime.safety().clone(),
                     capabilities: config.capabilities.clone(),
                     background: Some(Arc::new(runtime.background_choices())),
                     background_processes: runtime.background_processes().clone(),
@@ -231,17 +184,15 @@ pub async fn refresh_runtime_from_disk(
             if let Some(previous) = runtime.engine_opt() {
                 previous.stop_background_work().await;
             }
-            engine.start_background_work();
-            let _ = background_spans.set(rushdino_agent::tracing::SpanOpener::new(
-                engine.trace_store().clone(),
-                engine.trace_identity(),
-            ));
+            if runtime.engine_background_enabled.load(Ordering::Acquire) {
+                engine.start_background_work();
+            }
 
             status.effective_profile_id = Some(resolved.profile_id);
             status.effective_provider_kind = Some(resolved.provider_kind);
             status.unavailable_error = None;
             status.chat_ready = true;
-            runtime.update_available(config, engine, knowledge_graph_service, status);
+            runtime.update_available(config, engine, status);
         }
         Err(err) => {
             if let Some(previous) = runtime.engine_opt() {
@@ -387,10 +338,9 @@ pub async fn resolve_selected_provider(
     resolve_profile_model(config, credentials, credentials_path, profile_id, model).await
 }
 
-/// Whether `profile` runs models no catalog lists: a local Ollama, or a custom endpoint.
+/// Whether `profile` runs models no catalog lists: a custom endpoint.
 pub(crate) fn accepts_unlisted_models(profile: &ProviderProfile) -> bool {
     match profile.provider_kind {
-        Provider::Ollama => true,
         Provider::OpenAI | Provider::Anthropic => profile.base_url.is_some(),
         Provider::OpenRouter | Provider::OpenCode | Provider::Vercel => false,
     }
@@ -435,8 +385,6 @@ async fn resolve_profile(
         try_resolve_openai(config, credentials, credentials_path).await?
     } else if profile_id.eq_ignore_ascii_case("anthropic") {
         try_resolve_anthropic(config, credentials, credentials_path).await?
-    } else if profile_id.eq_ignore_ascii_case("ollama") {
-        Some(resolve_ollama(config))
     } else {
         None
     };
@@ -468,7 +416,10 @@ pub(crate) fn profile_model<'a>(
     profile: &ProviderProfile,
 ) -> Result<&'a str> {
     config.chat_model_for(&profile.id).ok_or_else(|| {
-        AppError::Provider(format!("Choose a model for {} in chat first", profile.name))
+        AppError::Provider(format!(
+            "Set a model for {} with `rushdino configure --model` first",
+            profile.name
+        ))
     })
 }
 
@@ -478,9 +429,6 @@ fn set_model(provider_config: &mut ProviderConfig, model: &str) {
             model: selected, ..
         }
         | ProviderConfig::Anthropic {
-            model: selected, ..
-        }
-        | ProviderConfig::Ollama {
             model: selected, ..
         }
         | ProviderConfig::OpenRouter {
@@ -617,24 +565,6 @@ async fn try_resolve_anthropic(
     Ok(None)
 }
 
-fn resolve_ollama(config: &AppConfig) -> ResolvedRuntimeProvider {
-    let base_url = normalize_ollama_base_url(Some(config.ollama.base_url.as_str()));
-    let model = if config.ollama.model.trim().is_empty() {
-        "llama3.2:latest".to_owned()
-    } else {
-        config.ollama.model.clone()
-    };
-    ResolvedRuntimeProvider {
-        profile_id: "ollama".to_owned(),
-        provider_kind: Provider::Ollama,
-        provider_config: ProviderConfig::Ollama {
-            base_url,
-            model,
-            api_key: None,
-        },
-    }
-}
-
 pub(crate) async fn provider_config_from_profile(
     config: &AppConfig,
     credentials: &mut CredentialsConfig,
@@ -645,7 +575,7 @@ pub(crate) async fn provider_config_from_profile(
     let model = model.trim();
     if model.is_empty() {
         return Err(AppError::Provider(format!(
-            "Choose a model for {} in chat first",
+            "Set a model for {} with `rushdino configure --model` first",
             profile.name
         )));
     }
@@ -689,11 +619,6 @@ pub(crate) async fn provider_config_from_profile(
                 base_url: Some(crate::vercel_catalog::base_url(profile)?),
             })
         }
-        Provider::Ollama => Ok(ProviderConfig::Ollama {
-            base_url: normalize_ollama_base_url(profile.base_url.as_deref()),
-            model: model.clone(),
-            api_key: None,
-        }),
         Provider::OpenAI => {
             if profile.auth_method == AuthMethod::OAuth {
                 let access_token =
@@ -746,21 +671,8 @@ fn require_api_key(secrets: Option<&ProfileSecrets>, profile_id: &str) -> Result
     Ok(api_key.to_owned())
 }
 
-fn normalize_ollama_base_url(base_url: Option<&str>) -> String {
-    let raw = base_url
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or("http://localhost:11434/v1");
-    if raw.ends_with("/v1") || raw.ends_with("/v1/") {
-        raw.trim_end_matches('/').to_owned()
-    } else {
-        format!("{}/v1", raw.trim_end_matches('/'))
-    }
-}
-
 pub fn provider_kind_label(kind: &Provider) -> &'static str {
     match kind {
-        Provider::Ollama => "ollama",
         Provider::OpenAI => "openai",
         Provider::Anthropic => "anthropic",
         Provider::OpenRouter => "openrouter",

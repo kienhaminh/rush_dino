@@ -81,7 +81,11 @@ export type ChatComposerHandle = {
   /** Puts text in the composer and focuses it. */
   pickDraft: (text: string) => void;
   /** Sends text with these skills, leaving the draft as it is. */
-  send: (text: string, skillNames: string[]) => void;
+  send: (
+    text: string,
+    skillNames: string[],
+    steering?: OutgoingMessage["body"]["steering"],
+  ) => void;
 };
 
 /**
@@ -218,7 +222,16 @@ export function ChatComposer({
   useEffect(() => {
     saveComposerDraft(draft, selectedSkills);
   }, [draft, selectedSkills]);
-  const busy = submit.isPending || awaitingMessage || !!activeRun;
+  const sending = useRef(false);
+  const busy =
+    submit.isPending ||
+    awaitingMessage ||
+    abort.isPending ||
+    !!activeRun?.abortRequested ||
+    (!!activeRun &&
+      !["running", "awaiting_input", "awaiting_approval"].includes(
+        activeRun.state,
+      ));
   const canSend =
     !!draft.trim() &&
     !dictating &&
@@ -233,7 +246,11 @@ export function ChatComposer({
   const stopRun = () => {
     if (activeRun && !abort.isPending) abort.mutate(activeRun.id);
   };
-  function send(text?: string, skillNames?: string[]) {
+  function send(
+    text?: string,
+    skillNames?: string[],
+    steering?: OutgoingMessage["body"]["steering"],
+  ) {
     const message = (text ?? draft).trim();
     if (
       !message ||
@@ -242,6 +259,7 @@ export function ChatComposer({
       profiles.isPending ||
       dictating ||
       busy ||
+      sending.current ||
       (text === undefined && unresolvedSend) ||
       config.isPending ||
       config.isError ||
@@ -252,6 +270,12 @@ export function ChatComposer({
     const body = {
       message,
       skillNames: skills,
+      ...((steering || activeRun) && {
+        steering: steering ?? {
+          runId: activeRun!.id,
+          requestId: crypto.randomUUID(),
+        },
+      }),
     };
     // Persist the recovery copy before clearing the editable draft.
     const settled = onSend(body);
@@ -260,10 +284,16 @@ export function ChatComposer({
       setDraft("");
       setSelectedSkills([]);
     }
-    void submit.mutateAsync(body).then(
-      (run) => settled?.({ run }),
-      (error: unknown) => settled?.({ error }),
-    );
+    sending.current = true;
+    void submit
+      .mutateAsync(body)
+      .then(
+        (run) => settled?.({ run }),
+        (error: unknown) => settled?.({ error }),
+      )
+      .finally(() => {
+        sending.current = false;
+      });
   }
   const addSkill = (skill: ChatSkill) => {
     if (!skill.enabled) return;
@@ -284,7 +314,7 @@ export function ChatComposer({
   };
   useImperativeHandle(ref, () => ({
     pickDraft,
-    send: (text, skillNames) => send(text, skillNames),
+    send: (text, skillNames, steering) => send(text, skillNames, steering),
   }));
   const composerError = abort.error ?? runError;
   return (
@@ -356,7 +386,7 @@ export function ChatComposer({
             setDraft(value);
             const match = /(?:^|\s)\/([^\s/]*)$/.exec(value.slice(0, cursor));
             const query = match?.[1];
-            if (query !== undefined && !submit.isPending) {
+            if (query !== undefined && !submit.isPending && !activeRun) {
               skillCommandRange.current = {
                 start: cursor - query.length - 1,
                 end: cursor,
@@ -386,6 +416,7 @@ export function ChatComposer({
               !e.altKey &&
               !e.nativeEvent.isComposing &&
               !submit.isPending &&
+              !activeRun &&
               atCommandBoundary
             ) {
               e.preventDefault();
@@ -444,7 +475,7 @@ export function ChatComposer({
             query={skillSearch}
             textareaRef={textareaRef}
             composerRef={composerRef}
-            disabled={submit.isPending || dictating}
+            disabled={submit.isPending || dictating || !!activeRun}
           />
           {dictating &&
             (dictation.phase === "listening" ? (
@@ -494,7 +525,7 @@ export function ChatComposer({
               name={dictation.phase === "listening" ? "stop" : "mic"}
             />
           </InputGroupButton>
-          {activeRun ? (
+          {activeRun && (
             <InputGroupButton
               variant="destructive"
               size="icon-sm"
@@ -509,22 +540,30 @@ export function ChatComposer({
                 {abort.isPending ? <Spinner /> : <QuietIcon name="stop" />}
               </span>
             </InputGroupButton>
-          ) : (
-            <InputGroupButton
-              variant="default"
-              size="icon-sm"
-              disabled={!canSend}
-              onClick={() => send()}
-              aria-label={submit.isPending ? "Sending message" : "Send message"}
-            >
-              <span
-                className="chat-state-icon"
-                key={submit.isPending ? "sending" : "send"}
-              >
-                {submit.isPending ? <Spinner /> : <QuietIcon name="up" />}
-              </span>
-            </InputGroupButton>
           )}
+          <InputGroupButton
+            variant="default"
+            size="icon-sm"
+            disabled={!canSend}
+            onClick={() => send()}
+            aria-label={
+              submit.isPending
+                ? "Sending message"
+                : activeRun
+                  ? "Steer Main"
+                  : "Send message"
+            }
+            title={
+              activeRun ? "Steer Main at the next safe step" : "Send message"
+            }
+          >
+            <span
+              className="chat-state-icon"
+              key={submit.isPending ? "sending" : "send"}
+            >
+              {submit.isPending ? <Spinner /> : <QuietIcon name="up" />}
+            </span>
+          </InputGroupButton>
         </InputGroupAddon>
       </InputGroup>
     </div>

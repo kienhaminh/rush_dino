@@ -55,8 +55,6 @@ pub(crate) struct DispatchOutcome {
     pub messages: Vec<Message>,
     /// The last successful `message` or `send_user` payload in this batch.
     pub presented: Option<RichContent>,
-    /// True when a non-presentation tool ran after the last presentation tool in this batch.
-    pub non_presentation_ran_after: bool,
     pub timing: Vec<ToolTimingRecord>,
 }
 
@@ -116,6 +114,9 @@ pub(crate) async fn dispatch_tool_calls(
                 if let Ok((output, is_error, duration, presented, kind)) = serde_json::from_value::<(String, bool, i64, Option<RichContent>, Option<String>)>(cached) {
                     return (call, output, is_error, duration, kind, None, presented);
                 }
+            }
+            if let Err(error) = crate::runtime::check_active_execution().await {
+                return (call, error.to_string(), true, 0, Some("aborted".to_owned()), None, None);
             }
             if crate::approval_checkpoint::current().is_some()
                 && !crate::approval_checkpoint::resume_tool(&call.name, &key).await
@@ -376,7 +377,6 @@ pub(crate) async fn dispatch_tool_calls(
     });
 
     let mut presented_content = None;
-    let mut non_presentation_ran_after = false;
     let mut timing_records: Vec<ToolTimingRecord> = Vec::new();
 
     // Append refused tool results first.
@@ -440,10 +440,7 @@ pub(crate) async fn dispatch_tool_calls(
         if !is_error && matches!(call.name.as_str(), "message" | "send_user") {
             if let Some(rich_content) = presented {
                 presented_content = Some(rich_content);
-                non_presentation_ran_after = false;
             }
-        } else if presented_content.is_some() {
-            non_presentation_ran_after = true;
         }
         let span_id = crate::tracing::hooks::note_tool_call(
             trace,
@@ -484,7 +481,6 @@ pub(crate) async fn dispatch_tool_calls(
     DispatchOutcome {
         messages,
         presented: presented_content,
-        non_presentation_ran_after,
         timing: timing_records,
     }
 }

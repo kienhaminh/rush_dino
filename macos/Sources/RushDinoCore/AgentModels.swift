@@ -4,19 +4,6 @@ public struct AgentListResponse: Decodable, Sendable {
     public let items: [AgentSummary]
 }
 
-public struct AgentProjectAssignment: Decodable, Hashable, Sendable {
-    public let projectID: String
-    public let projectName: String
-    public let role: String
-    public let managerAgentID: String?
-    public let sessionID: String
-
-    enum CodingKeys: String, CodingKey {
-        case projectID = "projectId", projectName, role
-        case managerAgentID = "managerAgentId", sessionID = "sessionId"
-    }
-}
-
 public struct AgentSummary: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String
@@ -27,26 +14,13 @@ public struct AgentSummary: Decodable, Identifiable, Hashable, Sendable {
     public let inboxEnabled: Bool
     public let dataCapable: Bool
     public let claimTags: String?
-    public let projectID: String?
-    public let projectName: String?
     public let teamRole: String?
     public let managerAgentID: String?
-    public let projectAssignments: [AgentProjectAssignment]
     public let health: ItemHealth
-
-    /// Projects where this shared agent definition has a project-scoped session.
-    public var projectAssignmentSummary: String? {
-        guard !projectAssignments.isEmpty else { return nil }
-        let count = projectAssignments.count
-        let label = count == 1 ? "Project" : "Projects"
-        let names = projectAssignments.map(\.projectName).filter { !$0.isEmpty }
-        let suffix = names.isEmpty ? "" : " · \(names.joined(separator: ", "))"
-        return "Assigned to \(count) \(label)\(suffix)"
-    }
 
     enum CodingKeys: String, CodingKey {
         case id, name, emoji, workspace, description, tools, inboxEnabled, dataCapable, claimTags
-        case projectID = "projectId", projectName, teamRole, managerAgentID = "managerAgentId", projectAssignments
+        case teamRole, managerAgentID = "managerAgentId"
     }
 
     public init(from decoder: Decoder) throws {
@@ -60,11 +34,8 @@ public struct AgentSummary: Decodable, Identifiable, Hashable, Sendable {
         inboxEnabled = try container.decode(Bool.self, forKey: .inboxEnabled)
         dataCapable = try container.decode(Bool.self, forKey: .dataCapable)
         claimTags = try container.decodeIfPresent(String.self, forKey: .claimTags)
-        projectID = try container.decodeIfPresent(String.self, forKey: .projectID)
-        projectName = try container.decodeIfPresent(String.self, forKey: .projectName)
         teamRole = try container.decodeIfPresent(String.self, forKey: .teamRole)
         managerAgentID = try container.decodeIfPresent(String.self, forKey: .managerAgentID)
-        projectAssignments = try container.decodeIfPresent([AgentProjectAssignment].self, forKey: .projectAssignments) ?? []
         health = try ItemHealth(from: decoder)
     }
 }
@@ -165,7 +136,6 @@ public struct RegisteredToolItem: Decodable, Hashable, Identifiable, Sendable {
         RegisteredToolItem(name: "web_fetch", description: "Fetch web content"),
         RegisteredToolItem(name: "agent_inbox", description: "Receive messages from other agents"),
         RegisteredToolItem(name: "image", description: "Generate or inspect images"),
-        RegisteredToolItem(name: "workflow", description: "Create or inspect background workflows"),
         RegisteredToolItem(name: "spawn_agent", description: "Spawn a sub-agent to perform tasks"),
         RegisteredToolItem(name: "delegate", description: "Delegate tasks to another agent"),
         RegisteredToolItem(name: "memory_search", description: "Search agent memories"),

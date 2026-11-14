@@ -236,12 +236,6 @@ async fn provider_model_routes_report_catalog_metadata_without_provider_or_crede
 
     let profiles = vec![
         profile(
-            "offline-ollama",
-            Provider::Ollama,
-            AuthMethod::None,
-            Some("http://127.0.0.1:11434".to_owned()),
-        ),
-        profile(
             "openai-key-missing",
             Provider::OpenAI,
             AuthMethod::ApiKey,
@@ -727,39 +721,6 @@ async fn test_connection_uses_saved_anthropic_oauth_credentials() {
         truncated["message"],
         "The provider response was incomplete. Try again."
     );
-    fake_task.abort();
-}
-
-#[tokio::test]
-async fn test_connection_resolves_unsaved_built_in_profile() {
-    let home = tempfile::tempdir().expect("create fixture home");
-    let fake = FakeProvider {
-        requests: Arc::default(),
-        reply: Arc::new(Mutex::new(FakeProviderReply::Success)),
-    };
-    let fake_listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind fake provider transport");
-    let fake_url = format!("http://{}/v1", fake_listener.local_addr().unwrap());
-    let fake_app = Router::new()
-        .route("/v1/chat/completions", post(fake_chat_completion))
-        .with_state(fake.clone());
-    let fake_task = tokio::spawn(async move {
-        axum::serve(fake_listener, fake_app)
-            .await
-            .expect("fake provider server");
-    });
-    let mut config = AppConfig::default();
-    config.ollama.base_url = fake_url;
-    config.ollama.model = "fixture-local-model".to_owned();
-    let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;
-
-    let (status, result) = post_empty_json(&app, "/api/providers/ollama/test-connection").await;
-    assert_eq!(status, StatusCode::OK, "{result}");
-    assert_eq!(result["ok"], true);
-    assert_eq!(result["model"], "fixture-local-model");
-    let (_, request) = fake.requests.lock().unwrap()[0].clone();
-    assert_eq!(request["model"], "fixture-local-model");
     fake_task.abort();
 }
 

@@ -24,8 +24,6 @@ const emptyMetrics: MetricsResponse = {
     failedRuns: 0,
     toolCalls: 0,
     toolErrors: 0,
-    workflows: 0,
-    cronRuns: 0,
     logErrors: 0,
   },
   timeline: [],
@@ -50,8 +48,6 @@ const emptyMetrics: MetricsResponse = {
   subscriptions: [],
   runStates: [],
   runKinds: [],
-  workflowStates: [],
-  cronStatuses: [],
   logLevels: [],
   cache: { calls: 0, promptTokens: 0, cacheReadTokens: 0, hitRate: 0 },
 };
@@ -63,7 +59,6 @@ test("omits empty charts, KPI sparklines, and status groups when there are no me
   const markup = render({
     ...emptyMetrics,
     runStates: [{ label: "completed", count: 0 }],
-    workflowStates: [{ label: "completed", count: 0 }],
   });
 
   expect(
@@ -93,12 +88,10 @@ test("keeps independently measured latency and status data when token data is em
         costUsd: 0,
       },
     ],
-    workflowStates: [{ label: "completed", count: 2 }],
   });
 
   expect(markup).toContain("Full response and first token latency");
   expect(markup).not.toContain("Token usage by time");
-  expect(markup).toContain("Workflows by state");
   expect(markup).not.toContain("Runs by state");
   expect(markup).not.toContain("None in this range.");
 });

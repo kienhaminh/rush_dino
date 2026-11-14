@@ -130,7 +130,7 @@ export function SkillProposals({
           ))}
         </ul>
       ) : (
-        <p className="learning-empty">No skill proposals for this scope.</p>
+        <p className="learning-empty">No skill proposals yet.</p>
       )}
       {skipped.length ? (
         <p className="learning-row-note">
@@ -139,9 +139,7 @@ export function SkillProposals({
         </p>
       ) : null}
       {selectedId && !current ? (
-        <p role="alert">
-          This skill proposal is no longer available in this scope.
-        </p>
+        <p role="alert">This skill proposal is no longer available.</p>
       ) : null}
       <Sheet
         open={Boolean(current)}

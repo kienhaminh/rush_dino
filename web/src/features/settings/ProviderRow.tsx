@@ -299,9 +299,7 @@ export function ProviderRow({
           <p className="text-sm text-muted-foreground">
             {profile.auth_method === "oauth"
               ? "This removes the provider profile and its saved sign-in."
-              : profile.auth_method === "none"
-                ? "This removes the provider profile."
-                : "This removes the provider profile and its saved API key."}
+              : "This removes the provider profile and its saved API key."}
           </p>
           <ErrorNotice error={remove.error} />
         </Modal>

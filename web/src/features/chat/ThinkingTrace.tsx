@@ -118,11 +118,6 @@ const stepKinds: Record<string, StepKind> = {
     live: () => "Finding tools",
     done: () => "Searched available tools",
   },
-  cron_list: {
-    icon: "schedule",
-    live: () => "Checking schedules",
-    done: () => "Checked schedules",
-  },
   read: {
     icon: "file",
     chip: fileName,
@@ -164,18 +159,6 @@ const stepKinds: Record<string, StepKind> = {
     live: () => "Recalling",
     done: () => "Checked memory",
   },
-  library_search: {
-    icon: "book",
-    detail: (span) => inputField(span, "query"),
-    live: () => "Searching the Library",
-    done: () => "Searched the Library",
-  },
-  knowledge_graph: {
-    icon: "graph",
-    detail: (span) => inputField(span, "query"),
-    live: () => "Looking up facts",
-    done: () => "Looked up facts",
-  },
   edit: {
     icon: "pen",
     chip: editChip,
@@ -201,13 +184,6 @@ const stepKinds: Record<string, StepKind> = {
     code: true,
     live: () => "Running",
     done: (_, span) => (span.status === "error" ? "Command failed" : "Ran"),
-  },
-  studio: {
-    icon: "studio",
-    detail: (span) => inputField(span, "path"),
-    code: true,
-    live: () => "Building a Studio",
-    done: () => "Built a Studio",
   },
   image: {
     icon: "image",

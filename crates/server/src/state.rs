@@ -214,6 +214,7 @@ impl PendingOAuthStore {
 
 #[derive(Clone)]
 pub struct AppState {
+    pub(crate) background_workers: Arc<tokio::sync::OnceCell<()>>,
     pub(crate) host_metrics: Arc<crate::host_metrics::HostMetricsCollector>,
     pub(crate) openrouter_catalog: Arc<crate::openrouter_catalog::OpenRouterCatalog>,
     pub(crate) opencode_catalog: Arc<crate::opencode_catalog::OpenCodeCatalog>,
@@ -231,7 +232,7 @@ pub struct AppState {
     pub hmac_auth: Arc<HmacAuthState>,
     /// Launch tokens and signed browser sessions of the web listener.
     pub browser_sessions: Arc<BrowserSessions>,
-    pub orchestration: Arc<crate::orchestration::OrchestrationService>,
+    pub operator: Arc<crate::operator::OperatorIdentity>,
     pub commands: Arc<crate::commands::CommandService>,
     /// Per-endpoint rate limiters — `None` when rate limiting is disabled.
     pub rate_limiters: Option<Arc<EndpointLimiters>>,
@@ -246,13 +247,12 @@ pub struct AppState {
     openrouter_oauth_endpoint: Arc<RwLock<String>>,
     /// MCP server manager — manages connections and discovered tools.
     pub mcp_manager: Arc<McpManager>,
-    /// Runnable environments and the routes of their proxy.
-    pub environments: Arc<crate::environments::EnvironmentService>,
 }
 
-/// All services needed to construct an `AppState`; paths and orchestration come from `runtime`.
+/// The application composes the chat runtime with its owners.
 pub struct AppStateConfig {
     pub runtime: Arc<RuntimeState>,
+    pub operator: Arc<crate::operator::OperatorIdentity>,
     pub input_gate: Arc<InputRequestGate>,
     pub hmac_auth: Arc<HmacAuthState>,
     pub commands: Arc<crate::commands::CommandService>,
@@ -261,12 +261,12 @@ pub struct AppStateConfig {
     pub chat_broadcast: Arc<ChatBroadcastHub>,
     pub pending_oauth: Arc<PendingOAuthStore>,
     pub mcp_manager: Arc<McpManager>,
-    pub environments: Arc<crate::environments::EnvironmentService>,
 }
 
 impl AppState {
     pub fn new(cfg: AppStateConfig) -> Self {
         Self {
+            background_workers: Arc::new(tokio::sync::OnceCell::new()),
             host_metrics: Arc::new(crate::host_metrics::HostMetricsCollector::default()),
             openrouter_catalog: Arc::new(crate::openrouter_catalog::OpenRouterCatalog::new(
                 cfg.runtime.config().data_dir.clone(),
@@ -278,10 +278,9 @@ impl AppState {
                 cfg.runtime.config().data_dir.clone(),
                 cfg.runtime.config().opencode_metadata_url.clone(),
             )),
-            environments: cfg.environments,
             config_path: cfg.runtime.config_path().to_path_buf(),
             credentials_path: cfg.runtime.credentials_path().to_path_buf(),
-            orchestration: cfg.runtime.orchestration().clone(),
+            operator: cfg.operator,
             runtime: cfg.runtime,
             start_time: Instant::now(),
             dictation_slots: Arc::new(tokio::sync::Semaphore::new(2)),
@@ -344,10 +343,6 @@ impl AppState {
 
     pub fn engine_opt(&self) -> Option<Arc<AgentEngine>> {
         self.runtime.engine_opt()
-    }
-
-    pub fn knowledge_graph(&self) -> Option<Arc<rushdino_knowledge_graph::KnowledgeGraphService>> {
-        self.runtime.knowledge_graph()
     }
 
     pub fn runtime_status(&self) -> RuntimeStatus {

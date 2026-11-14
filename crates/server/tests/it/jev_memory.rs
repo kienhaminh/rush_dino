@@ -4,21 +4,19 @@ use std::{
 };
 
 use axum::{
-    Json, Router,
-    body::{Body, to_bytes},
+    body::{to_bytes, Body},
     extract::State,
     http::{Method, Request, StatusCode},
     routing::post,
+    Json, Router,
 };
 use rushdino_agent::memory::MemoryManager;
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
-    config::{AuthMethod, KnowledgeGraphConfig, ProfileSecrets, Provider, ProviderProfile},
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     jev::JevClient,
+    AppConfig, CredentialsConfig,
 };
-use rushdino_knowledge_graph::KnowledgeGraphService;
-use rushdino_providers::{ProviderService, types::ProviderConfig};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tower::util::ServiceExt;
 
@@ -89,7 +87,7 @@ async fn judge(
 const CHOSEN_MARKER: &str = "Neovim";
 
 #[tokio::test]
-async fn memory_and_fact_candidates_reach_jev_and_its_chosen_ones_are_returned() {
+async fn memory_candidates_reach_jev_and_its_chosen_ones_are_returned() {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind Jev stub");
@@ -157,77 +155,6 @@ async fn memory_and_fact_candidates_reach_jev_and_its_chosen_ones_are_returned()
     );
     assert_eq!(old_note[0].path, "memory/daily/2020-01-01.md");
 
-    let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
-        .await
-        .expect("graph database");
-    rushdino_common::db::run_migrations(&pool)
-        .await
-        .expect("graph schema");
-    sqlx::query("INSERT INTO kg_entities (id, canonical_name, normalized_name, first_seen_at, last_seen_at) VALUES ('user', 'User', 'user', '2024-02-29', '2024-02-29'), ('editor', 'Neovim', 'neovim', '2024-02-29', '2024-02-29'), ('drink', 'Green tea', 'green tea', '2024-02-29', '2024-02-29')")
-        .execute(&pool)
-        .await
-        .expect("graph entities");
-    sqlx::query("INSERT INTO kg_relations (id, subject_entity_id, predicate, object_entity_id, confidence, support_count, first_seen_at, last_seen_at) VALUES ('editor-fact', 'user', 'prefers_editor', 'editor', 0.8, 1, '2024-02-29', '2024-02-29'), ('drink-fact', 'user', 'prefers_drink', 'drink', 0.9, 1, '2024-02-29', '2024-02-29')")
-        .execute(&pool)
-        .await
-        .expect("graph facts");
-    for index in 0..65 {
-        let entity_id = format!("distractor-entity-{index}");
-        let relation_id = format!("distractor-fact-{index}");
-        sqlx::query("INSERT INTO kg_entities (id, canonical_name, normalized_name, first_seen_at, last_seen_at) VALUES (?1, ?2, ?3, '2026-09-26', '2026-09-26')")
-            .bind(&entity_id)
-            .bind(format!("Drink {index}"))
-            .bind(format!("drink {index}"))
-            .execute(&pool)
-            .await
-            .expect("distractor entity");
-        sqlx::query("INSERT INTO kg_relations (id, subject_entity_id, predicate, object_entity_id, confidence, support_count, first_seen_at, last_seen_at) VALUES (?1, 'user', 'likes_drink', ?2, 0.99, 100, '2026-09-26', '2026-09-26')")
-            .bind(relation_id)
-            .bind(entity_id)
-            .execute(&pool)
-            .await
-            .expect("distractor fact");
-    }
-    let provider = ProviderService::from_config(&ProviderConfig::Ollama {
-        base_url: "http://127.0.0.1:1".to_owned(),
-        model: "unused".to_owned(),
-        api_key: None,
-    })
-    .expect("provider fixture");
-    let graph = KnowledgeGraphService::new(
-        pool,
-        Arc::new(provider),
-        KnowledgeGraphConfig {
-            enabled: true,
-            ..KnowledgeGraphConfig::default()
-        },
-    )
-    .with_jev(Arc::new(jev));
-    let facts = graph
-        .facts_for_prompt(
-            "Which editor does the user prefer?",
-            &rushdino_knowledge_graph::FactScope::All,
-            4,
-        )
-        .await
-        .expect("selected facts");
-    assert_eq!(
-        facts.len(),
-        1,
-        "65 high-confidence distractor facts must not crowd the chosen fact out of the candidates"
-    );
-    assert!(facts[0].contains(CHOSEN_MARKER));
-    let skipped = graph
-        .ingest_text(
-            "conversation_message",
-            "greeting-1",
-            "Hello, how are you?",
-            None,
-        )
-        .await
-        .expect("greeting admission");
-    assert_eq!(skipped.skipped, 1);
-    assert_eq!(skipped.ingested, 0);
     server.abort();
 }
 
@@ -235,13 +162,13 @@ async fn memory_and_fact_candidates_reach_jev_and_its_chosen_ones_are_returned()
 async fn typesafe_credential_is_persisted_and_redacted() {
     let home = tempfile::tempdir().expect("temp home");
     let profile = ProviderProfile {
-        id: "offline-ollama".to_owned(),
-        name: "Offline Ollama".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some("http://127.0.0.1:11434".to_owned()),
+        id: "offline-openai".to_owned(),
+        name: "Offline OpenAI".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some("http://127.0.0.1:9/v1".to_owned()),
     };
-    let app = support::create_test_app(home.path(), vec![profile], "llama3.2").await;
+    let app = support::create_test_app(home.path(), vec![profile], "fixture-model").await;
 
     let response = app
         .clone()

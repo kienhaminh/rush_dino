@@ -101,7 +101,6 @@ pub async fn persist_agent(
     let mut item = agent_to_list_item(template, workspace);
     item.resolved_model = Some(choice.model);
     item.model_source = Some(choice.source);
-    crate::routes::agent_view::project_owner(&mut item, state.pool().as_ref()).await?;
     Ok(Json(item))
 }
 

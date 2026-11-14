@@ -4,7 +4,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use rushdino_agent::{experiments::SkillEvals, Skill};
+use rushdino_agent::Skill;
 use rushdino_common::{AppError, Result};
 
 use crate::{
@@ -25,8 +25,6 @@ pub struct SkillRecord {
     pub enabled: bool,
     /// Teammates that list the skill. Main can use any installed skill.
     pub used_by: Vec<SkillUser>,
-    /// The skill's eval suite; none for a skill the operator wrote.
-    pub evals: Option<SkillEvals>,
 }
 
 #[derive(Debug, Serialize)]
@@ -54,7 +52,7 @@ pub struct SkillCatalogResponse {
     pub items: Vec<SelectableSkill>,
 }
 
-/// Picker metadata excludes bodies and evaluation suites until a skill is selected.
+/// Picker metadata excludes bodies until a skill is selected.
 pub async fn skill_catalog(State(state): State<AppState>) -> Result<Json<SkillCatalogResponse>> {
     let engine = state.engine()?;
     let config = state.config();
@@ -92,14 +90,12 @@ pub async fn list_skills(State(state): State<AppState>) -> Result<Json<SkillsLis
             });
         }
     }
-    let mut evals = engine.suites().skill_evals().await?;
     let mut items = engine
         .list_skills()?
         .into_iter()
         .map(|skill| {
             let used_by = users.remove(&skill.name).unwrap_or_default();
-            let evals = evals.remove(&skill.name);
-            map_skill(config.as_ref(), skill, used_by, evals)
+            map_skill(config.as_ref(), skill, used_by)
         })
         .collect::<Vec<_>>();
     items.sort_by(|a, b| a.name.cmp(&b.name));
@@ -129,7 +125,7 @@ pub async fn upsert_skill(
     };
     engine.save_skill(&skill)?;
 
-    Ok(Json(map_skill(config.as_ref(), skill, Vec::new(), None)))
+    Ok(Json(map_skill(config.as_ref(), skill, Vec::new())))
 }
 
 pub async fn delete_skill(
@@ -160,7 +156,6 @@ fn map_skill(
     config: &rushdino_common::AppConfig,
     skill: Skill,
     used_by: Vec<SkillUser>,
-    evals: Option<SkillEvals>,
 ) -> SkillRecord {
     let is_built_in = is_built_in_skill_name(&skill.name);
     SkillRecord {
@@ -178,6 +173,5 @@ fn map_skill(
         tools: skill.tools.unwrap_or_default(),
         is_built_in,
         used_by,
-        evals,
     }
 }

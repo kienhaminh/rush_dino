@@ -52,27 +52,17 @@ impl PurposeTotals {
 pub struct RollupFilter {
     pub from: Option<String>,
     pub to: Option<String>,
-    pub project_id: Option<String>,
     pub agent_id: Option<String>,
     pub provider: Option<String>,
     pub model: Option<String>,
     pub epoch_id: Option<String>,
     pub conversation_id: Option<String>,
     pub purposes: Vec<String>,
-    /// Narrows to these conversations when set.
-    pub conversation_ids: Option<BTreeSet<String>>,
 }
 
 impl RollupFilter {
     fn keeps(&self, dims: &Dims) -> bool {
-        let purpose = dims.kind != "llm_call"
-            || self.purposes.is_empty()
-            || self.purposes.contains(&dims.purpose);
-        purpose
-            && self
-                .conversation_ids
-                .as_ref()
-                .is_none_or(|ids| ids.contains(&dims.conversation_id))
+        dims.kind != "llm_call" || self.purposes.is_empty() || self.purposes.contains(&dims.purpose)
     }
 }
 
@@ -81,7 +71,6 @@ impl RollupFilter {
 #[serde(rename_all = "camelCase")]
 pub struct Dims {
     pub day: String,
-    pub project_id: String,
     pub agent_id: String,
     pub provider: String,
     pub model: String,
@@ -124,8 +113,7 @@ struct Bucket {
     ttft_count: i64,
 }
 
-const SPAN_COLUMNS: &str =
-    "substr(started_at, 1, 10) AS day, COALESCE(project_id, '') AS project_id, \
+const SPAN_COLUMNS: &str = "substr(started_at, 1, 10) AS day, \
      COALESCE(agent_id, '') AS agent_id, COALESCE(provider, '') AS provider, \
      COALESCE(model, '') AS model, COALESCE(epoch_id, '') AS epoch_id, \
      COALESCE(conversation_id, '') AS conversation_id, kind, name, trace_id, status, \
@@ -228,7 +216,6 @@ fn dims_of(row: &SqliteRow) -> Dims {
     };
     Dims {
         day: row.get("day"),
-        project_id: row.get("project_id"),
         agent_id: row.get("agent_id"),
         provider: row.get("provider"),
         model: row.get("model"),
@@ -280,16 +267,15 @@ pub(super) async fn roll_up(
     } in bucket_rows(&rows, None)
     {
         sqlx::query(
-            "INSERT INTO trace_purpose_rollups (day, project_id, agent_id, provider, model, epoch_id, \
+            "INSERT INTO trace_purpose_rollups (day, agent_id, provider, model, epoch_id, \
              conversation_id, kind, purpose, call_count, turn_count, failure_count, \
              failures_by_class_json, prompt_tokens, completion_tokens, cache_read_tokens, \
              cache_write_tokens, cost_micro_usd, latency_p50_ms, latency_p95_ms, latency_p99_ms, \
              prompt_breakdown_json, result_bytes, ttft_sum_ms, ttft_count, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
-             ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
+             ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
         )
         .bind(dims.day)
-        .bind(dims.project_id)
         .bind(dims.agent_id)
         .bind(dims.provider)
         .bind(dims.model)
@@ -333,9 +319,9 @@ pub async fn watermark(pool: &SqlitePool) -> Result<Option<String>> {
     )
 }
 
-const FILTERS: &str = "AND (?4 IS NULL OR project_id = ?4) AND (?5 IS NULL OR agent_id = ?5) \
-     AND (?6 IS NULL OR provider = ?6) AND (?7 IS NULL OR model = ?7) \
-     AND (?8 IS NULL OR epoch_id = ?8) AND (?9 IS NULL OR conversation_id = ?9)";
+const FILTERS: &str = "AND (?4 IS NULL OR agent_id = ?4) \
+     AND (?5 IS NULL OR provider = ?5) AND (?6 IS NULL OR model = ?6) \
+     AND (?7 IS NULL OR epoch_id = ?7) AND (?8 IS NULL OR conversation_id = ?8)";
 
 fn bind_filter<'q>(
     query: sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments<'q>>,
@@ -346,7 +332,6 @@ fn bind_filter<'q>(
         .bind(watermark.clone())
         .bind(filter.from.clone())
         .bind(filter.to.clone())
-        .bind(filter.project_id.clone())
         .bind(filter.agent_id.clone())
         .bind(filter.provider.clone())
         .bind(filter.model.clone())
@@ -387,14 +372,14 @@ pub async fn rows(pool: &SqlitePool, filter: &RollupFilter) -> Result<Vec<Rollup
     let from_day = partial_day(pool, &watermark, &filter.from).await?;
     let to_day = partial_day(pool, &watermark, &filter.to).await?;
     let rolled_sql = format!(
-        "SELECT day, project_id, agent_id, provider, model, epoch_id, conversation_id, kind, \
+        "SELECT day, agent_id, provider, model, epoch_id, conversation_id, kind, \
          purpose, call_count, turn_count, failure_count, failures_by_class_json, prompt_tokens, \
          completion_tokens, cache_read_tokens, cache_write_tokens, cost_micro_usd, latency_p50_ms, \
          latency_p95_ms, latency_p99_ms, prompt_breakdown_json, result_bytes, ttft_sum_ms, ttft_count \
          FROM trace_purpose_rollups WHERE ?1 IS NOT NULL AND day <= ?1 \
          AND (?2 IS NULL OR day >= substr(?2, 1, 10)) \
          AND (?3 IS NULL OR day < ?3 OR (length(?3) > 10 AND day = substr(?3, 1, 10))) {FILTERS} \
-         AND (?10 IS NULL OR day <> ?10) AND (?11 IS NULL OR day <> ?11)"
+         AND (?9 IS NULL OR day <> ?9) AND (?10 IS NULL OR day <> ?10)"
     );
     let rolled = bind_filter(sqlx::query(&rolled_sql), &watermark, filter)
         .bind(from_day.clone())
@@ -405,7 +390,6 @@ pub async fn rows(pool: &SqlitePool, filter: &RollupFilter) -> Result<Vec<Rollup
     for row in rolled {
         let dims = Dims {
             day: row.get("day"),
-            project_id: row.get("project_id"),
             agent_id: row.get("agent_id"),
             provider: row.get("provider"),
             model: row.get("model"),
@@ -450,7 +434,7 @@ pub async fn rows(pool: &SqlitePool, filter: &RollupFilter) -> Result<Vec<Rollup
     let detailed_sql = format!(
         "SELECT {SPAN_COLUMNS} FROM trace_spans WHERE kind IN ('llm_call', 'tool_call') \
          AND (?1 IS NULL OR substr(started_at, 1, 10) > ?1 \
-              OR substr(started_at, 1, 10) IN (?10, ?11)) \
+              OR substr(started_at, 1, 10) IN (?9, ?10)) \
          AND (?2 IS NULL OR started_at >= ?2) AND (?3 IS NULL OR started_at < ?3) {FILTERS}"
     );
     let detailed = bind_filter(sqlx::query(&detailed_sql), &watermark, filter)

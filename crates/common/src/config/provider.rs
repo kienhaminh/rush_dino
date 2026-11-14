@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Provider {
-    Ollama,
     OpenAI,
     OpenRouter,
     Anthropic,
@@ -17,7 +16,6 @@ pub enum Provider {
 pub enum AuthMethod {
     ApiKey,
     OAuth,
-    None,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -39,12 +37,6 @@ pub struct ProfileSecrets {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderModelConfig {
-    pub model: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OllamaConfig {
-    pub base_url: String,
     pub model: String,
 }
 
@@ -87,13 +79,6 @@ impl NewProfile {
                     ));
                 }
             }
-            Provider::Ollama => {
-                if self.auth_method == AuthMethod::OAuth {
-                    return Err(AppError::Validation(
-                        "ollama profiles do not support OAuth".to_owned(),
-                    ));
-                }
-            }
             Provider::OpenAI | Provider::Anthropic => match self.auth_method {
                 AuthMethod::ApiKey if !has_key => {
                     return Err(AppError::Validation(
@@ -101,11 +86,6 @@ impl NewProfile {
                     ));
                 }
                 AuthMethod::ApiKey | AuthMethod::OAuth => {}
-                AuthMethod::None => {
-                    return Err(AppError::Validation(
-                        "provider profiles must use API key or OAuth authentication".to_owned(),
-                    ));
-                }
             },
         }
         Ok(())

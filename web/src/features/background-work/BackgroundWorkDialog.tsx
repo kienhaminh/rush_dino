@@ -116,8 +116,8 @@ export function BackgroundWorkDialog({ onClose }: { onClose: () => void }) {
       }}
     >
       <DialogContent size="wide" layout="panel" showCloseButton={false}>
-        <div className="flex flex-none items-start justify-between gap-4 px-6 pt-6 pb-5 max-sm:px-4 max-sm:pt-5 max-sm:pb-4">
-          <DialogHeader>
+        <div className="flex flex-none items-start justify-between gap-4 px-6 pt-6 pb-5 max-sm:flex-wrap max-sm:px-4 max-sm:pt-5 max-sm:pb-4">
+          <DialogHeader className="min-w-0 max-sm:w-full">
             <div className="flex min-w-0 flex-col gap-1">
               <div className="flex min-w-0 items-start gap-3">
                 <Activity
@@ -129,13 +129,13 @@ export function BackgroundWorkDialog({ onClose }: { onClose: () => void }) {
                     <span className="truncate">Background work</span>
                   </DialogTitle>
                   <DialogDescription>
-                    Project actions and delegated work
+                    Background sessions and delegated work
                   </DialogDescription>
                 </div>
               </div>
             </div>
           </DialogHeader>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1 max-sm:ml-auto">
             <Button
               aria-label="Refresh background work"
               disabled={query.isFetching}
@@ -237,7 +237,7 @@ export function BackgroundWorkDialog({ onClose }: { onClose: () => void }) {
                     </EmptyMedia>
                     <EmptyTitle>No background work yet</EmptyTitle>
                     <EmptyDescription>
-                      Project actions and delegated work will appear here.
+                      Background sessions and delegated work will appear here.
                     </EmptyDescription>
                   </EmptyHeader>
                 </Empty>
@@ -628,8 +628,6 @@ function getChildRuns(run: RunSnapshot, allRuns: RunSnapshot[]) {
 }
 
 function sourceLabel(source: string | null): string {
-  if (source === "project_pm" || source === "project_main")
-    return "Project action";
   if (source === "ui_action") return "Workspace action";
   if (source?.startsWith("tool:")) return "Delegated work";
   return "Background action";

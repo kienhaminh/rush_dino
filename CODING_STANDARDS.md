@@ -33,7 +33,7 @@
 - Keep dialog/sheet close controls and action footers outside their scrolling body, and verify them on short mobile viewports. Present readable labels, summaries and form controls in ordinary user flows; reserve raw JSON, internal identifiers and diagnostic payloads for tracing or logs.
 
 - Local development defaults to `~/.rushdino` to reuse the operator's config, providers and data; respect an explicit `RUSHDINO_HOME`. Use a disposable `RUSHDINO_HOME=<tmpdir>` for tests and isolated sanity runs. Store secrets in `credentials.toml`, never `config.toml`; keep secrets out of logs, traces, errors, and evidence artifacts.
-- The web and macOS apps manage Telegram connections; the web and macOS apps answer agent questions in chat; a Telegram run asks and is answered in its chat. The CLI handles bootstrap, service control, and hard repair.
+- The web and macOS apps answer agent questions in chat. The CLI handles bootstrap, service control, and hard repair.
 - If you are Claude Code, every UI change updates the [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) canvas on Claude Design in the same task, including affected screens, interactions, and states; shared parts live in the [Design System](https://claude.ai/artifact/Sy3N6Ah5z8psCYRYcECtdC).
 - Follow [DESIGN.md](DESIGN.md) for colour, type, components, voice and shared-token synchronization. If a required external design artifact cannot be accessed, report that remaining step rather than claiming synchronization is complete.
 

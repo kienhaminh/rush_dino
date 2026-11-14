@@ -37,7 +37,7 @@ pub async fn scope<T>(
         .chain_for_run(run_id)
         .await?;
     if saved.is_some() {
-        // Project inbox recovery can race approval recovery during engine startup.
+        // Inbox recovery can race approval recovery during engine startup.
         // Never let that race convert an evidence-only marker into a fresh tool loop.
         return Err(AppError::Agent(
             "managed command owner has saved evidence but no authorized continuation".into(),
@@ -421,7 +421,7 @@ pub fn pending_projection() -> Result<Vec<PendingCommand>> {
         .map(|intent| PendingCommand {
             command_id: intent.request.command_id,
             request_id: intent.request.request_id,
-            target: ["id", "conversationId", "sessionId", "projectId"]
+            target: ["id", "conversationId", "sessionId"]
                 .into_iter()
                 .find_map(|key| intent.request.arguments.get(key).and_then(Value::as_str))
                 .map(str::to_owned),

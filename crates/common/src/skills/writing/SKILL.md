@@ -1,6 +1,6 @@
 ---
 name: writing
-description: Write documents agents consume, such as skills, Specs, briefs, agent prompts and AGENTS.md files, so every run takes the same path. Use when creating or editing any of them.
+description: Write documents agents consume, such as skills, briefs, agent prompts and AGENTS.md files, so every run takes the same path. Use when creating or editing any of them.
 license: MIT; adapted from Matt Pocock's skills, see NOTICE.md
 metadata:
   author: RushDino
@@ -21,7 +21,7 @@ A document mixes **steps** (what to do, in order) and **reference** (rules and f
 
 ## Completion criteria
 
-End every step on a condition the agent can check: "every criterion has a covering node" rather than "the plan looks complete". Demanding, checkable criteria drive the legwork; vague ones invite stopping early.
+End every step on a condition the agent can check: "every criterion has a passing check" rather than "the plan looks complete". Demanding, checkable criteria drive the legwork; vague ones invite stopping early.
 
 ## Leading words
 

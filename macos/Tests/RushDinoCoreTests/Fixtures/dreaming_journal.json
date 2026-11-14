@@ -165,7 +165,6 @@
   "records": [
     {
       "attribute": "summary language",
-      "claimScope": "global",
       "conditions": "when writing summaries",
       "createdAt": "2026-10-19T02:12:37.521317+00:00",
       "evidence": [
@@ -189,7 +188,6 @@
     },
     {
       "attribute": "summary language",
-      "claimScope": "global",
       "conditions": "when writing summaries",
       "createdAt": "2026-10-19T02:12:41.101590+00:00",
       "evidence": [

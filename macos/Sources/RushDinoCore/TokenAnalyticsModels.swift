@@ -7,7 +7,6 @@ public struct CohortFilter: Hashable, Sendable {
     public var agentId: String?
     public var epochId: String?
     public var purposes: [String]
-    public var projectId: String?
     public var conversationId: String?
     public var from: Date?
     public var to: Date?
@@ -18,7 +17,6 @@ public struct CohortFilter: Hashable, Sendable {
         agentId: String? = nil,
         epochId: String? = nil,
         purposes: [String] = [],
-        projectId: String? = nil,
         conversationId: String? = nil,
         from: Date? = nil,
         to: Date? = nil
@@ -28,7 +26,6 @@ public struct CohortFilter: Hashable, Sendable {
         self.agentId = agentId
         self.epochId = epochId
         self.purposes = purposes
-        self.projectId = projectId
         self.conversationId = conversationId
         self.from = from
         self.to = to
@@ -42,7 +39,6 @@ public struct CohortFilter: Hashable, Sendable {
             ("agentId", agentId),
             ("epochId", epochId),
             ("purpose", purposes.isEmpty ? nil : purposes.joined(separator: ",")),
-            ("projectId", projectId),
             ("conversationId", conversationId),
             ("from", from?.ISO8601Format()),
             ("to", to?.ISO8601Format()),
@@ -67,7 +63,7 @@ extension MetricsRange {
 
 /// A dimension `groupBy` splits cohorts on.
 public enum CohortDimension: String, CaseIterable, Identifiable, Sendable {
-    case model, provider, agent, epoch, purpose, project, conversation, day
+    case model, provider, agent, epoch, purpose, conversation, day
     public var id: String { rawValue }
 }
 

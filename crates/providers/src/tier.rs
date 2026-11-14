@@ -4,7 +4,7 @@
 //! Ways this can go wrong, written before the code:
 //! - an unknown tier is accepted, or a tier resolves to a model the profile's catalog lacks;
 //! - a tier ordered by capability is not ordered by cost (fast dearer than deep);
-//! - a local Ollama profile, whose models are not in the catalog, crashes or ignores the tier;
+//! - a profile whose models are not in a bundled catalog crashes or ignores the tier;
 //! - a pinned model name that no catalog lists is accepted for a provider that has a catalog;
 //! - the resolution is cached and stale after the profile changes;
 //! - a cost claim invents dollars for a sign-in profile that is metered by quota;
@@ -68,7 +68,6 @@ fn row(kind: &ProviderKind, auth: &AuthMethod) -> Option<[&'static str; 3]> {
             "claude-sonnet-5",
             "claude-fable-5-1",
         ]),
-        (ProviderKind::Ollama, _) => None,
         (ProviderKind::OpenRouter, _) => None,
         (ProviderKind::OpenCode, _) => None,
         (ProviderKind::Vercel, _) => None,
@@ -131,10 +130,7 @@ pub fn check_pinned_model(
     model: &str,
 ) -> Result<(), String> {
     check_model_name(model)?;
-    if matches!(
-        kind,
-        ProviderKind::Ollama | ProviderKind::OpenRouter | ProviderKind::Vercel
-    ) {
+    if matches!(kind, ProviderKind::OpenRouter | ProviderKind::Vercel) {
         return Ok(());
     }
     let models = get_static_models_for_auth(kind.clone(), auth);

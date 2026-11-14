@@ -1,5 +1,4 @@
-//! Main uses its fixed model without asking Jev to route, including Project requests that
-//! persist an automatic profile choice for later execution. Explicit choices remain honored.
+//! Main uses its fixed model without asking Jev to route. Explicit choices remain honored.
 //!
 //! Writes `model_routing.json` to `$CARGO_TARGET_TMPDIR`.
 use std::{
@@ -115,7 +114,6 @@ async fn start(auto: bool, with_key: bool) -> Instance {
         model: DEFAULT_MODEL.to_owned(),
     });
     config.agent.jev = true;
-    config.knowledge_graph.enabled = false;
     config.agent.model_selection = if auto {
         rushdino_common::config::ModelSelection::Auto
     } else {
@@ -269,78 +267,6 @@ async fn main_uses_its_model_without_jev_routing() {
     keyless.server.kill().await;
     outcomes.push(json!({"message": "no TypeSafe key", "model": model}));
     write_artifact("model_routing.json", &json!({"outcomes": outcomes}));
-}
-
-#[tokio::test]
-async fn queued_project_main_keeps_its_auto_profile_model_without_jev_routing() {
-    let instance = start(true, true).await;
-    let (status, project) = instance
-        .server
-        .api
-        .call(
-            Method::POST,
-            "/api/projects",
-            Some(json!({"name": "Routing project"})),
-        )
-        .await;
-    assert!(status.is_success(), "{project}");
-    let project_id = project["id"].as_str().expect("project id");
-    let message = "fast-please project routing regression";
-    let (status, run) = instance
-        .server
-        .api
-        .call(
-            Method::POST,
-            "/api/runs",
-            Some(json!({
-                "message": message, "conversationId": "desktop", "projectId": project_id,
-                "profileId": "recorded"
-            })),
-        )
-        .await;
-    assert!(status.is_success(), "{run}");
-    let id = run["id"].as_str().expect("run id");
-    let pool = sqlx::SqlitePool::connect(&format!(
-        "sqlite://{}",
-        instance._home.path().join("data.db").display()
-    ))
-    .await
-    .expect("open database");
-    let (model, selection): (String, String) = sqlx::query_as(
-        "SELECT r.model,q.model_selection FROM runtime_runs r JOIN project_requests q ON q.run_id=r.id WHERE r.id=?"
-    ).bind(id).fetch_one(&pool).await.expect("queued Project model choice");
-    assert_eq!(selection, "auto");
-    assert_eq!(model, DEFAULT_MODEL);
-    let completed = instance
-        .server
-        .api
-        .get(&format!(
-            "/api/runs/{id}/wait?timeoutMs=30000&requireTerminal=true"
-        ))
-        .await;
-    assert_eq!(completed["state"], "completed", "{completed}");
-    {
-        let requests = instance.llm.requests.lock().unwrap();
-        let request = requests
-            .iter()
-            .find(|request| {
-                request["messages"].as_array().is_some_and(|messages| {
-                    messages.iter().any(|item| {
-                        item["content"]
-                            .as_str()
-                            .is_some_and(|content| content.contains(message))
-                    })
-                })
-            })
-            .expect("Project Main provider request");
-        assert_eq!(request["model"], model);
-    }
-    assert!(
-        instance.routed.lock().unwrap().is_empty(),
-        "Project Main asked Jev to route"
-    );
-    pool.close().await;
-    instance.server.kill().await;
 }
 
 #[tokio::test]

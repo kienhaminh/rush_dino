@@ -3,16 +3,11 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use rushdino_common::{
-    db,
-    models::{Role, ToolCall},
-    rich_content::RichContentBlock,
-};
+use rushdino_common::models::{Role, ToolCall};
 use rushdino_security::taint::TaintLevel;
 
 use super::{dispatch_tool_calls, DispatchContext};
 use crate::{
-    project_scope::{self, ProjectScope},
     react_loop_guard::TurnGuard,
     tool_registry::ToolRegistry,
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
@@ -72,39 +67,19 @@ async fn last_present_message_call_wins() {
         .expect("present_message should capture the last rich payload");
 
     assert_eq!(rich_content.fallback_text, "Second");
-    assert!(!outcome.non_presentation_ran_after);
     assert_eq!(messages.len(), 2);
     assert!(messages.iter().all(|message| message.role == Role::Tool));
 }
 
 #[tokio::test]
-async fn non_presentation_tool_after_send_user_is_flagged() {
-    struct NoopBroker;
-    #[async_trait::async_trait]
-    impl crate::system_broker::SystemBroker for NoopBroker {
-        async fn execute_shell(
-            &self,
-            _: crate::system_broker::ShellExecRequest,
-        ) -> rushdino_common::Result<crate::system_broker::ShellExecResult> {
-            unreachable!()
-        }
-        async fn request_user_input(
-            &self,
-            _: crate::system_broker::InputRequest,
-        ) -> rushdino_common::Result<crate::system_broker::InputRequestResult> {
-            unreachable!()
-        }
-        async fn send_user_message(
-            &self,
-            _: crate::system_broker::UserMessageRequest,
-        ) -> rushdino_common::Result<String> {
-            Ok("msg-1".to_owned())
-        }
-    }
-
+async fn other_tools_do_not_discard_a_sent_message() {
+    let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run-1','assistant','running','desktop','test','p','m','now','now')")
+        .execute(&pool).await.unwrap();
     let registry = ToolRegistry::new();
     registry.register(crate::tools::send_message::SendUserTool::new(Arc::new(
-        NoopBroker,
+        pool,
     )));
     registry.register(Scripted {
         name: "patient",
@@ -146,78 +121,6 @@ async fn non_presentation_tool_after_send_user_is_flagged() {
         .presented
         .expect("send_user should capture rich content");
     assert_eq!(rich.fallback_text, "Checking files...");
-    assert!(outcome.non_presentation_ran_after);
-}
-
-#[tokio::test]
-async fn admitted_panel_dispatch_round_trips_through_message_storage() {
-    let home = tempfile::tempdir().unwrap();
-    let pool = Arc::new(
-        db::open_and_migrate(&home.path().join("data.db"))
-            .await
-            .unwrap(),
-    );
-    sqlx::query("INSERT INTO operator(singleton,operator_id) VALUES(1,'operator-1')")
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-
-    let registry = ToolRegistry::new();
-    registry.register(PresentMessageTool::with_pool(pool));
-    let mut guard = TurnGuard::new(0);
-    let outcome = project_scope::within(Some(ProjectScope::Main), async {
-        with_tool_execution_context(desktop_context(), async {
-            dispatch_tool_calls(
-                vec![ToolCall {
-                    id: "panel-call".to_owned(),
-                    name: "message".to_owned(),
-                    arguments: json!({
-                        "fallbackText": "Project summary",
-                        "blocks": [{
-                            "type": "openui",
-                            "source": "root = Panel([Text(\"Project overview\")])",
-                            "bindings": []
-                        }]
-                    }),
-                }],
-                DispatchContext {
-                    registry: Arc::new(registry),
-                    base_taint: TaintLevel::Clean,
-                    events: None,
-                    guard: &mut guard,
-                    trace: None,
-                    observer: None,
-                    provider: None,
-                },
-            )
-            .await
-        })
-        .await
-    })
-    .await;
-
-    let rich = outcome
-        .presented
-        .expect("dispatch should use the admitted tool result");
-    let RichContentBlock::Openui { panel } = &rich.blocks[0] else {
-        panic!("expected the admitted OpenUI panel");
-    };
-    assert_eq!(
-        panel.source_hash,
-        rushdino_common::panel::source_hash(&panel.source)
-    );
-    assert!(panel.panel_id.len() > 1);
-
-    let (payload, encoding) =
-        crate::conversation_storage::encode_rich_content(&rich.fallback_text, Some(&rich)).unwrap();
-    let restored = crate::conversation_storage::decode_rich_content(
-        &rich.fallback_text,
-        payload.as_deref(),
-        encoding,
-    )
-    .unwrap()
-    .expect("stored rich content should be restored");
-    assert_eq!(restored, rich);
 }
 
 fn desktop_context() -> ToolExecutionContext {

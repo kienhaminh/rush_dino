@@ -3,20 +3,16 @@ import Lottie
 import RushDinoCore
 import SwiftUI
 
-/// The agents a new workspace starts with, in the order the server lists them; Rex advises Main on coordination.
-private let starterTeam = ["ankylo", "bronto", "parasaur", "rex", "stego", "triceratops"]
-
 func herdRoundTrip(_ api: APIClient) async throws {
     let profile = try await api.createProfile(ProfileDraft(
-        name: "Smoke herd", providerKind: .ollama, defaultModel: "smoke", baseURL: "http://127.0.0.1:9"
+        name: "Smoke herd", providerKind: .openai, defaultModel: "smoke", baseURL: "http://127.0.0.1:9/v1",
+        apiKey: "sk-smoke"
     ))
     guard let profileID = profile["id"]?.stringValue else {
         throw APIError(message: "herd: profile has no id")
     }
     let initial = try await api.getAgents()
-    guard initial.items.map(\.id).sorted() == starterTeam else {
-        throw APIError(message: "herd: a fresh runtime lists \(initial.items.map(\.id)), not the six starter agents")
-    }
+    let baseline = initial.items.map(\.id).sorted()
     guard (try? LottieAnimation.from(data: Data(MascotLottie.json.utf8))) != nil else {
         throw APIError(message: "herd: the bundled Pocket Rex mascot is not playable Lottie")
     }
@@ -59,8 +55,8 @@ func herdRoundTrip(_ api: APIClient) async throws {
     }
     for id in memberIDs { try await api.deleteAgent(id) }
     let remaining = try await api.getAgents()
-    guard remaining.items.map(\.id).sorted() == starterTeam else {
-        throw APIError(message: "herd: deleting the new members changed the starter team to \(remaining.items.map(\.id))")
+    guard remaining.items.map(\.id).sorted() == baseline else {
+        throw APIError(message: "herd: deleting the new members changed the team to \(remaining.items.map(\.id))")
     }
     try await api.deleteProfile(id: profileID)
     print("smoke: herd create, detail, list, delete ok")

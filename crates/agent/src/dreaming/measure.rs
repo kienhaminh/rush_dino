@@ -257,11 +257,10 @@ impl Measurer<'_> {
             "SELECT rowid, id, conversation_id, content, tool_calls, created_at FROM messages \
              WHERE role='assistant' AND rowid > ?1 AND rowid <= ?2 \
              AND {} ORDER BY rowid",
-            messages_of(3)
+            messages_of()
         ))
         .bind(from)
         .bind(through)
-        .bind(self.scope.project())
         .fetch_all(self.pool)
         .await?;
         // The oldest reply still waiting for the user; the checkpoint stays before it.

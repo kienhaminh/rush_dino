@@ -2,7 +2,7 @@
 //! that alters what reaches prompts is a proposal the operator approves or rejects; attaching
 //! evidence to a record, which leaves its text alone, applies at once. Approval writes against
 //! the version the change was proposed on, so a record that changed since is never overwritten.
-use std::{collections::HashSet, path::Path};
+use std::collections::HashSet;
 
 use chrono::Utc;
 use serde::Serialize;
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
 
-use super::{conversations_of, DreamScope};
+use super::{DreamScope, CONVERSATIONS};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -166,9 +166,7 @@ pub(crate) fn edit_key(
     Some((operation.to_owned(), records))
 }
 
-/// The scope's approved Guidance, by target then age. For the global dream it is the Guidance
-/// outside any one Project, which Main's next Epoch carries; for a Project dream, that
-/// Project's. Project Guidance never reaches Main.
+/// The scope's approved Guidance, by target then age: what Main's next Epoch carries.
 pub(crate) async fn active_guidance(
     pool: &SqlitePool,
     scope: &DreamScope,
@@ -176,11 +174,9 @@ pub(crate) async fn active_guidance(
     sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records \
          WHERE scope=?1 AND kind='guidance' AND status='active' \
-         AND ((?2 IS NULL AND claim_scope NOT LIKE 'project:%') OR claim_scope='project:' || ?2) \
          ORDER BY target, created_at, id"
     ))
     .bind(scope.as_str())
-    .bind(scope.project())
     .fetch_all(pool)
     .await?
     .iter()
@@ -188,38 +184,7 @@ pub(crate) async fn active_guidance(
     .collect()
 }
 
-/// Project `project`'s approved Guidance, whichever dream wrote it, by target then age: what
-/// its conversations' next Epoch carries, and no other Project's.
-pub(crate) async fn project_guidance(
-    pool: &SqlitePool,
-    project: &str,
-) -> Result<Vec<DerivedRecord>> {
-    sqlx::query(&format!(
-        "SELECT {RECORD_COLUMNS} FROM derived_records \
-         WHERE kind='guidance' AND status='active' AND claim_scope='project:' || ?1 \
-         ORDER BY target, created_at, id"
-    ))
-    .bind(project)
-    .fetch_all(pool)
-    .await?
-    .iter()
-    .map(map_record)
-    .collect()
-}
-
-/// The prompt section of Project `project`'s approved Guidance, for the Project's Main session
-/// and its PM; empty when there is none.
-pub(crate) async fn project_guidance_section(pool: &SqlitePool, project: &str) -> Result<String> {
-    let items = project_guidance(pool, project).await?;
-    Ok(guidance_section(
-        items
-            .iter()
-            .filter(|item| item.target.as_deref() == Some("project"))
-            .map(|item| item.text.as_str()),
-    ))
-}
-
-/// Global Guidance for a shared prompt recipient. Named targets are delivered only where
+/// Guidance for a shared prompt recipient. Named targets are delivered only where
 /// that recipient is known, never through a shared prompt.
 pub(crate) async fn global_guidance_section(pool: &SqlitePool, target: &str) -> Result<String> {
     let items = active_guidance(pool, &DreamScope::Global).await?;
@@ -234,14 +199,10 @@ pub(crate) async fn global_guidance_section(pool: &SqlitePool, target: &str) -> 
 /// Freezes named-agent Guidance into only the matching agent's prompt.
 pub(crate) async fn add_agent_guidance(
     pool: &SqlitePool,
-    project: Option<&str>,
     include_team: bool,
     snapshot: &mut crate::epoch::EpochSnapshot,
 ) -> Result<()> {
-    let items = match project {
-        Some(project) => project_guidance(pool, project).await,
-        None => active_guidance(pool, &DreamScope::Global).await,
-    }?;
+    let items = active_guidance(pool, &DreamScope::Global).await?;
     for agent in &mut snapshot.agents {
         let target = format!("agent:{}", agent.name);
         let section = guidance_section(
@@ -249,9 +210,7 @@ pub(crate) async fn add_agent_guidance(
                 .iter()
                 .filter(|item| {
                     item.target.as_deref() == Some(target.as_str())
-                        || (include_team
-                            && project.is_none()
-                            && item.target.as_deref() == Some("team"))
+                        || (include_team && item.target.as_deref() == Some("team"))
                 })
                 .map(|item| item.text.as_str()),
         );
@@ -327,16 +286,14 @@ pub(crate) async fn returning_of_issue(
         .any(|other| super::checks::normalize(&other) == issue))
 }
 
-/// The Guidance section of the Epoch most recently bound to one of the scope's conversations.
-pub(crate) async fn newest_epoch_guidance(pool: &SqlitePool, scope: &DreamScope) -> Result<String> {
+/// The Guidance section of the Epoch most recently bound to one of Main's conversations.
+pub(crate) async fn newest_epoch_guidance(pool: &SqlitePool) -> Result<String> {
     let guidance: Option<Option<String>> = sqlx::query_scalar(&format!(
         "SELECT json_extract(e.layers_json,'$.guidance') FROM conversation_epoch_history h \
          JOIN prompt_epochs e ON e.id=h.epoch_id \
-         WHERE h.conversation_id IN ({}) \
-         ORDER BY h.bound_at DESC, h.rowid DESC LIMIT 1",
-        conversations_of(1)
+         WHERE h.conversation_id IN ({CONVERSATIONS}) \
+         ORDER BY h.bound_at DESC, h.rowid DESC LIMIT 1"
     ))
-    .bind(scope.project())
     .fetch_optional(pool)
     .await?;
     Ok(guidance.flatten().unwrap_or_default())
@@ -355,21 +312,10 @@ pub(crate) fn guidance_section<'t>(items: impl IntoIterator<Item = &'t str>) -> 
     )
 }
 
-/// Active Memory records of one dream scope (`global` or a Project id) that share a word with
-/// `query`: most shared words first, then newest; at most `limit`.
+/// Active Memory records that share a word with `query`: most shared words first, then
+/// newest; at most `limit`.
 pub(crate) async fn search_memory(
     pool: &SqlitePool,
-    scope: &str,
-    query: &str,
-    limit: usize,
-) -> Result<Vec<DerivedRecord>> {
-    search_memory_in(pool, Some(&[scope]), query, limit).await
-}
-
-/// Like [`search_memory`] over several scopes, or every scope when `scopes` is `None`.
-pub(crate) async fn search_memory_in(
-    pool: &SqlitePool,
-    scopes: Option<&[&str]>,
     query: &str,
     limit: usize,
 ) -> Result<Vec<DerivedRecord>> {
@@ -384,10 +330,8 @@ pub(crate) async fn search_memory_in(
     }
     let records = sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records WHERE kind='memory' AND status='active' \
-         AND (?1 IS NULL OR scope IN (SELECT value FROM json_each(?1))) \
          ORDER BY updated_at DESC, id"
     ))
-    .bind(scopes.map(|scopes| serde_json::to_string(scopes).unwrap_or_else(|_| "[]".to_owned())))
     .fetch_all(pool)
     .await?
     .iter()
@@ -448,7 +392,7 @@ pub async fn journal(
         let mut change = map_change(row)?;
         let target: Option<String> = row.try_get("record_target")?;
         let claim_scope: Option<String> = row.try_get("guidance_scope")?;
-        if let Some(detail) = change.detail.as_object_mut().filter(|_| claim_scope.as_deref().is_some_and(|scope| !super::checks::guidance_target_supported(target.as_deref(), scope))) {
+        if let Some(detail) = change.detail.as_object_mut().filter(|_| claim_scope.is_some() && !super::checks::guidance_target_supported(target.as_deref())) {
             detail.insert("deliveryWarning".to_owned(), json!(format!(
                 "Guidance target {} cannot be newly applied until its delivery and evaluation are supported", target.as_deref().unwrap_or("<missing>")
             )));
@@ -700,17 +644,14 @@ impl DreamChange {
 }
 
 /// Applies proposal `id`, refusing when `expected_version` or the version it was proposed on
-/// is no longer the record's, an edit of a record that is not yet active, and an outdated mark
-/// of a document whose content changed since; `home` holds the Projects' Libraries.
+/// is no longer the record's, and an edit of a record that is not yet active.
 pub async fn approve(
     pool: &SqlitePool,
-    home: &Path,
     id: &str,
     expected_version: Option<i64>,
 ) -> Result<DreamChange> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let change = pending(&mut tx, id).await?;
-    super::library::check_current(pool, home, &change).await?;
     apply_in(&mut tx, &change, expected_version).await?;
     decide(&mut tx, id, "approved", None, "operator").await?;
     let approved = change_in(&mut tx, id).await?;
@@ -759,39 +700,12 @@ pub(crate) async fn drop_change(
     Ok(())
 }
 
-/// Drops proposal `id` for `reason`, unless the operator decided it meanwhile.
-pub(crate) async fn drop_proposed(
-    tx: &mut Transaction<'_, Sqlite>,
-    id: &str,
-    reason: &str,
-) -> Result<()> {
-    sqlx::query(
-        "UPDATE dream_changes SET status='dropped', reason=?2 WHERE id=?1 AND status='proposed'",
-    )
-    .bind(id)
-    .bind(reason)
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}
-
 /// Writes `change` to its records and keeps what undo needs to restore them.
 async fn apply_in(
     tx: &mut Transaction<'_, Sqlite>,
     change: &DreamChange,
     expected_version: Option<i64>,
 ) -> Result<()> {
-    if super::library::OPERATIONS.contains(&change.operation.as_str()) {
-        let undo = super::library::apply(tx, change).await?;
-        let mut detail = change.detail.clone();
-        detail["undo"] = undo;
-        sqlx::query("UPDATE dream_changes SET detail_json=?2 WHERE id=?1")
-            .bind(&change.id)
-            .bind(detail.to_string())
-            .execute(&mut **tx)
-            .await?;
-        return Ok(());
-    }
     let record_id = change
         .record_id
         .clone()
@@ -918,7 +832,7 @@ async fn apply_in(
 
 fn ensure_deliverable(record: &DerivedRecord) -> Result<()> {
     if record.kind == "guidance"
-        && !super::checks::guidance_target_supported(record.target.as_deref(), &record.claim_scope)
+        && !super::checks::guidance_target_supported(record.target.as_deref())
     {
         return Err(AppError::Conflict(format!(
             "Guidance target {} is not supported for delivery in this scope",
@@ -967,9 +881,7 @@ async fn undo_in(tx: &mut Transaction<'_, Sqlite>, id: &str, reason: &str) -> Re
             change.status
         )));
     }
-    if super::library::OPERATIONS.contains(&change.operation.as_str()) {
-        super::library::undo(tx, &change).await?;
-    } else if change.operation == "attach" {
+    if change.operation == "attach" {
         detach(
             tx,
             change.record_id.as_deref().unwrap_or_default(),

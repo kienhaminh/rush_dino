@@ -4,15 +4,14 @@
   <img src="./assets/mascot/full-body.png" alt="Pocket Rex, the RushDino mascot" width="280" />
 </p>
 
-RushDino is a local AI workspace. A persistent agent team with one outward identity carries out your work across projects on your own machine, backed by full tracing, quality control and self-improvement from measured results.
+RushDino is a local place to chat with a team of AI agents. You talk to Main, the team carries out your work on your own machine, and every step is traced; Memory and Dreaming learn from what you say in conversation.
 
 ## How it runs
 
 - **Web app** (`web/`): the primary development interface, served by the local Rust backend.
-- **macOS app** (`macos/`): the optional native SwiftUI client. It launches its own local Rust server and manages Telegram connections.
+- **macOS app** (`macos/`): the optional native SwiftUI client. It launches its own local Rust server.
 - **Local server** (`rushdino-server`): serves the API and chat WebSocket. The app starts it on a free loopback port with a secret made for that launch; `rushdino start` runs it headless on port `28847`.
-- **Telegram**: an optional chat with your main assistant, in a private chat or in allowed groups. Connect it under Settings → Channels in the web app.
-- **CLI** (`rushdino`): bootstrap, service control and recovery, with Workflow, agent and cron commands for when the app is unavailable.
+- **CLI** (`rushdino`): bootstrap, service control and recovery, with agent commands for when the app is unavailable.
 
 Runtime data lives in `~/.rushdino` (`config.toml`, `credentials.toml` and the SQLite database). `credentials.toml` holds the operator's API secret, which every request to the server is signed with; `rushdino init` or the first server start writes it. Set `RUSHDINO_HOME` to use another directory.
 
@@ -49,15 +48,15 @@ Native modes remain available through `--macos`, for example
 
 ## Windows
 
-Native Windows x64 builds use `rushdino.exe` with an embedded web workspace.
+Native Windows x64 builds use `rushdino.exe` with an embedded web app.
 See the [Windows guide](docs/windows/README.md) for installation, source builds,
-Task Scheduler startup, and current feature limits. `scripts/install.ps1` installs
+Scheduled Task startup, and current feature limits. `scripts/install.ps1` installs
 the native release; `scripts/windows.ps1 -Action build` builds it from source.
 WSL2 remains optional through `scripts/windows-wsl.ps1`.
 
 ## Run the server headless
 
-Pre-built CLI: Linux x86_64 with glibc 2.39+ (for example, Ubuntu 24.04+). Linux ARM64, including Raspberry Pi, is not yet validated. Native supervised process/script execution currently requires the macOS confinement backend; Linux does not have full execution parity.
+Pre-built CLI: Linux x86_64 with glibc 2.39+ (for example, Ubuntu 24.04+). Linux ARM64, including Raspberry Pi, is not yet validated. The shell fence uses macOS Seatbelt or Linux Landlock (kernel 6.2+); where neither applies, shell commands ask before running.
 
 Install:
 
@@ -70,12 +69,11 @@ From a source checkout, `./scripts/install.sh` builds and installs the CLI inste
 ```bash
 rushdino init --web               # needs Tailscale; or --no-web; on a terminal, init asks
 rushdino configure --provider anthropic --api-key-stdin < key.txt
-rushdino configure --typesafe-key <key> --model-selection auto   # optional: Jev picks each message's model
 rushdino start              # add --foreground to stay attached
-rushdino open               # open the web workspace with a one-time launch link
+rushdino open               # open the web app with a one-time launch link
 ```
 
-`rushdino configure` with no arguments asks for a provider and the model selection on a terminal; `--provider ollama --model <name>` needs no key. Runs that name no model use the model picked in Main chat; `auto` lets Jev pick instead and needs a TypeSafe key ([ADR 0032](docs/adr/models.md)). `--web` serves the browser workspace on `127.0.0.1:28848` and publishes it to your tailnet as `https://<machine>.<tailnet>.ts.net/` through `tailscale serve`. It requires [Tailscale](https://tailscale.com/download) installed and connected (`tailscale up`), with MagicDNS and HTTPS certificates enabled for the tailnet; without Tailscale, init refuses to turn the web UI on. A browser gets in only through a one-time launch link: `rushdino open` opens one on this machine, and `rushdino open --tailnet --print` prints one to open on another device. The session lasts 30 days. Restrict who reaches the machine with Tailscale ACLs; Funnel requests are refused ([ADR 0031](docs/adr/surfaces.md), [ADR 0063](docs/adr/runtime-and-safety.md)). On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
+`rushdino configure` with no arguments asks for a provider on a terminal (its model-selection question remains but `auto` is disabled). There is no model picker: the harness chooses the model, and Main picks a tier for delegated work ([ADR 0081](docs/adr/models.md)). `--web` serves the web app on `127.0.0.1:28848` and publishes it to your tailnet as `https://<machine>.<tailnet>.ts.net/` through `tailscale serve`. It requires [Tailscale](https://tailscale.com/download) installed and connected (`tailscale up`), with MagicDNS and HTTPS certificates enabled for the tailnet; without Tailscale, init refuses to turn the web UI on. A browser gets in only through a one-time launch link: `rushdino open` opens one on this machine, and `rushdino open --tailnet --print` prints one to open on another device. The session lasts 30 days. Restrict who reaches the machine with Tailscale ACLs; Funnel requests are refused ([ADR 0031](docs/adr/surfaces.md), [ADR 0063](docs/adr/runtime-and-safety.md)). On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
 
 ## Automatic updates on macOS and Linux
 
@@ -83,7 +81,7 @@ Installed CLI services started with `rushdino start` use a managed launcher and
 check stable GitHub releases after startup, then roughly every six hours. They
 stage the matching executable, verify its SHA-256, and apply it when no work is
 active. Releases cover Intel/Apple Silicon macOS and x86_64/ARM64 Linux. macOS
-updates the sibling `rushdino-supervisor` helper with the server.
+replaces the launcher's macOS helper with the server.
 
 ```sh
 rushdino restart                 # refresh an existing service definition once
@@ -112,56 +110,9 @@ inspect `rushdino updates status` and the `updates/` backups before restarting.
 Downloads trust the project's GitHub release and TLS plus SHA-256 integrity;
 publisher signing and notarization are not configured by this mechanism.
 
-## Telegram delivery
-
-The default Bot API transport stops automatic retries when delivery cannot be
-confirmed. To recover new outgoing sends automatically without creating a new
-Telegram message identity, open **Settings → Channels → Send transport**, select
-**MTProto**, and enter your own API ID/API Hash from
-[Telegram API development tools](https://my.telegram.org/apps). Save, then use
-**Test MTProto connection**. The existing bot token and account pairing still apply.
-Secrets and the managed login session stay in `credentials.toml`.
-
-Already bound Bot API messages stay on that transport; changing to MTProto does
-not replay old uncertain sends. If you change transports while work is queued,
-bound messages pause until their original transport is selected again.
-
-## Telegram groups
-
-Connect each Dino to its own bot token using the existing Telegram settings, add
-the bots to one group, and add that group's negative chat ID to **Allowed group
-IDs** on each Dino. Each machine must keep its RushDino server running.
-
-For bot-to-bot messages, enable **Bot-to-Bot Communication Mode** for the bots in
-BotFather. Address another bot with `/ask@OtherBot` or reply to its message.
-RushDino handles addressed bot text through the existing group conversation; it
-does not require an `/ask` command registration. For ordinary group discussion,
-disable Group Privacy Mode (re-add the bot after changing it), or grant the bot
-admin rights. See [Telegram's bot-to-bot settings](https://core.telegram.org/bots/features#bot-to-bot-communication).
-
-Human messages follow the chosen group response mode. Bot messages only trigger
-replies when addressed, with at most eight bot-triggered responses per group/topic
-until a new accepted human message arrives. Group conversations have no local
-tools and cannot read the owner's private Memory or files.
-
 ## CLI
 
-Run `rushdino --help` for commands. Service control (`init`, `start`, `stop`, `status`, `open`, `health`, `doctor`, `upgrade`) sits beside one command per object: `session`, `project`, `workflow`, `task`, `agent`, `memory`, `knowledge`, `skill`, `run`, `cron`, `env`, `config` and `kill-switch`, each with actions such as `list`, `get`, `create` and `search`.
-
-Project management includes `project create`, `project update`, `project delete`, `project spec`, `project library`, `project workflow`, and `project conversation`. For example:
-
-```sh
-rushdino project list --json
-rushdino project folder list --project-id <project-id> --json
-rushdino project update <project-id> --isolated true
-rushdino project library documents --project <project-id> --json
-rushdino project library read --project <project-id> --root <root-id> README.md
-rushdino project workflow list <project-id> --json
-rushdino project conversation list <project-id> --json
-rushdino project spec --help
-```
-
-The catalog commands `project list`, `project get --project-id ...` and `project folder ...` return catalog envelopes; `projects get <id> --json` returns the HTTP project detail. Spec revision decisions and retirement are operator-only. Use each command's `--help` for its arguments.
+Run `rushdino --help` for commands. Service control (`init`, `start`, `stop`, `restart`, `status`, `open`, `health`, `doctor`, `configure`, `updates`, `upgrade`, `downgrade`, `reset`, `uninstall`) sits beside one command per object: `session`, `agent`, `memory`, `image`, `skill`, `skill-proposal`, `run`, `process` and `config`, each with actions such as `list`, `get`, `create` and `search`. Use each command's `--help` for its arguments.
 
 ## Development
 

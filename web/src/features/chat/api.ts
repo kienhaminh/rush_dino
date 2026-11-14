@@ -1,10 +1,4 @@
 import { request, segment } from "../../lib/http";
-import type {
-  PanelDocument,
-  PanelState,
-  PanelStateResponse,
-} from "../intelligent-ui/types";
-import type { UiBlock } from "../inline-ui/types";
 export type ReasoningEffort =
   "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type Run = {
@@ -13,6 +7,7 @@ export type Run = {
   title: string;
   error: string | null;
   model: string;
+  abortRequested?: boolean;
   summary?: string | null;
   /** The run's trace, written span by span while it works. */
   traceId?: string | null;
@@ -45,8 +40,6 @@ export type Message = {
           items: { label: string; url: string }[];
         }
       | { type: "image"; url: string; alt?: string | null }
-      | { type: "openui"; panel: PanelDocument }
-      | { type: "ui"; ui: UiBlock }
     )[];
   } | null;
 };
@@ -147,11 +140,17 @@ export const chatApi = {
     profileId?: string;
     model?: string;
     thinkingMode?: ReasoningEffort;
+    steering?: { runId: string; requestId: string };
   }) =>
-    request<Run>("/api/runs", {
-      method: "POST",
-      body: { ...body, conversationId: "desktop" },
-    }),
+    body.steering
+      ? request<Run>(`/api/runs/${segment(body.steering.runId)}/steer`, {
+          method: "POST",
+          body: { message: body.message, requestId: body.steering.requestId },
+        })
+      : request<Run>("/api/runs", {
+          method: "POST",
+          body: { ...body, conversationId: "desktop" },
+        }),
   abort: (id: string) =>
     request<Run>(`/api/runs/${segment(id)}/abort`, { method: "POST" }),
   answer: (
@@ -169,38 +168,4 @@ export const chatApi = {
           }
         : { status: "cancelled" },
     }),
-  panelState: (
-    conversationId: string,
-    messageId: string,
-    panelId: string,
-    signal?: AbortSignal,
-  ) =>
-    request<PanelStateResponse>(
-      `/api/conversations/${segment(conversationId)}/messages/${segment(messageId)}/panels/${segment(panelId)}/state`,
-      { signal },
-    ),
-  savePanelState: (
-    conversationId: string,
-    messageId: string,
-    panelId: string,
-    body: {
-      sourceHash: string;
-      expectedVersion: number;
-      values: PanelState;
-    },
-  ) =>
-    request<PanelStateResponse>(
-      `/api/conversations/${segment(conversationId)}/messages/${segment(messageId)}/panels/${segment(panelId)}/state`,
-      { method: "PUT", body },
-    ),
-  panelAction: (
-    conversationId: string,
-    messageId: string,
-    panelId: string,
-    body: { sourceHash: string; actionId: string },
-  ) =>
-    request<unknown>(
-      `/api/conversations/${segment(conversationId)}/messages/${segment(messageId)}/panels/${segment(panelId)}/actions`,
-      { method: "POST", body },
-    ),
 };

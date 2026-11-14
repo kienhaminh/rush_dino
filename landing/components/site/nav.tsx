@@ -9,7 +9,6 @@ import { ThemeToggle } from "./theme";
 
 const LINKS = [
   { id: "agents", label: "Agents" },
-  { id: "workflows", label: "Workflows" },
   { id: "memory", label: "Memory" },
   { id: "models", label: "Models" },
   { id: "safety", label: "Safety" },

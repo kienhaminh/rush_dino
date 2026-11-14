@@ -2,7 +2,7 @@
 //! rate, wall time, tokens and cost per level, capability and scenario.
 //!
 //! Each scenario is scored on what the agent did (files on disk, rows in the
-//! database, Workflow and Task states, what it streamed), never on its
+//! database, what it streamed), never on its
 //! wording. The docs scenarios also check every path, command and quote in
 //! the document against its sources, then a Claude judge scores it on a
 //! rubric. The suite needs a provider configuration, so it is ignored by default:
@@ -42,7 +42,6 @@
 mod support;
 
 mod claims;
-mod fixtures;
 mod harness;
 mod judge;
 mod oauth;
@@ -199,7 +198,6 @@ struct Record {
     id: &'static str,
     category: &'static str,
     level: Level,
-    workflow: bool,
     trial: usize,
     attempts: usize,
     wall: Duration,
@@ -213,7 +211,6 @@ impl Record {
         value["scenario"] = json!(self.id);
         value["category"] = json!(self.category);
         value["level"] = json!(self.level.name());
-        value["workflow"] = json!(self.workflow);
         value["trial"] = json!(self.trial);
         value["attempts"] = json!(self.attempts);
         value["wall_ms"] = json!(self.wall.as_millis() as u64);
@@ -299,7 +296,6 @@ async fn run_shard(
             id: scenario.id,
             category: scenario.category,
             level: scenario.level,
-            workflow: scenario.workflow,
             trial,
             attempts,
             wall,
@@ -317,7 +313,6 @@ struct Summary {
     id: &'static str,
     category: &'static str,
     level: Level,
-    workflow: bool,
     passed: usize,
     trials: usize,
     wall: Duration,
@@ -335,7 +330,6 @@ fn summaries(records: &[Record]) -> Vec<Summary> {
                     id: record.id,
                     category: record.category,
                     level: record.level,
-                    workflow: record.workflow,
                     passed: 0,
                     trials: 0,
                     wall: Duration::ZERO,
@@ -420,13 +414,6 @@ fn scorecard(
     group_table(&mut out, "By level", "Level", &summaries, |s| {
         s.level.name().to_string()
     });
-    group_table(
-        &mut out,
-        "Workflow scenarios",
-        "Workflow",
-        &summaries,
-        |s| if s.workflow { "[WF]" } else { "other" }.to_string(),
-    );
     group_table(&mut out, "By category", "Category", &summaries, |s| {
         s.category.to_string()
     });
@@ -453,9 +440,8 @@ fn scorecard(
             .unwrap_or_default();
         let _ = writeln!(
             out,
-            "| {}{} | {} | {} | {}/{} | {:.0}s | {} | ${:.4} | {failure} |",
+            "| {} | {} | {} | {}/{} | {:.0}s | {} | ${:.4} | {failure} |",
             summary.id,
-            if summary.workflow { " [WF]" } else { "" },
             summary.level.name(),
             summary.category,
             summary.passed,

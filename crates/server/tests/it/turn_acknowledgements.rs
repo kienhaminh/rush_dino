@@ -17,7 +17,7 @@ async fn acknowledged_steps(h: &ToolHarness) -> Vec<(String, Option<String>)> {
 }
 
 #[tokio::test]
-async fn main_waits_for_its_final_answer_and_does_not_offer_the_message_tool() {
+async fn main_keeps_tool_preambles_internal_and_uses_plain_text_as_fallback() {
     let home = tempfile::tempdir().expect("home");
     let h = ToolHarness::start(home.path(), |config| {
         config.agent.acknowledge_tool_work = true;
@@ -42,6 +42,19 @@ async fn main_waits_for_its_final_answer_and_does_not_offer_the_message_tool() {
         "no acknowledgement while the turn is running"
     );
     assert!(acknowledged_steps(&h).await.is_empty());
+    let detail = h.api.get("/api/conversations/desktop").await;
+    assert!(
+        detail["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| {
+                message["role"] == "assistant"
+                    && message["tool_calls"].is_null()
+                    && message["content"] == "done"
+            }),
+        "plain text still works without send_user: {detail}"
+    );
     {
         let requests = h.requests.lock().unwrap();
         let tools = requests
@@ -55,5 +68,263 @@ async fn main_waits_for_its_final_answer_and_does_not_offer_the_message_tool() {
             .iter()
             .any(|tool| tool["function"]["name"] == "send_user"));
     }
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn sent_bubbles_keep_their_identity_when_the_run_completes() {
+    let home = tempfile::tempdir().expect("home");
+    let notes = home.path().join("notes.txt");
+    let effect = home.path().join("chat-effect.txt");
+    std::fs::write(&notes, "Local reference: 37 blue widgets, 12 red widgets.").unwrap();
+    let h = ToolHarness::start(home.path(), |config| {
+        config.security.permission_policy = rushdino_common::config::PermissionPolicy::FullAccess;
+    })
+    .await;
+    *h.llm.call_id.lock().unwrap() = Some("call_bubble_probe".to_owned());
+    let barrier = h.llm.pause_every_request_containing("call_bubble_probe");
+    let turn = h.steps(
+        "desktop",
+        vec![
+            vec![("send_user", json!({"text": "**Reading** the local notes."}))],
+            vec![
+                ("send_user", json!({"text": "**Reading** the local notes."})),
+                ("read", json!({"path": notes})),
+            ],
+            vec![(
+                "bash",
+                json!({"command": format!("printf 'chat-controlled-49' > '{}'", effect.display())}),
+            )],
+        ],
+    );
+    let watch = async {
+        barrier.wait_for_request().await;
+        barrier.release();
+        barrier.wait_for_matching(2).await;
+        let shown = h.api.get("/api/conversations/desktop").await;
+        barrier.release();
+        barrier.wait_for_matching(3).await;
+        barrier.release();
+        shown
+    };
+    let (results, running) = tokio::join!(turn, watch);
+    assert!(
+        results.iter().any(|result| result["content"]
+            .as_str()
+            .is_some_and(|text| text.contains("37 blue widgets, 12 red widgets"))),
+        "{results:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&effect).unwrap(),
+        "chat-controlled-49"
+    );
+    assert!(running["activeRun"].is_object(), "{running}");
+    let bubbles = |detail: &serde_json::Value| -> Vec<serde_json::Value> {
+        detail["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| message["role"] == "assistant" && message["tool_calls"].is_null())
+            .cloned()
+            .collect()
+    };
+    let before = bubbles(&running);
+    assert_eq!(before.len(), 2, "{running}");
+    assert_eq!(before[0]["content"], "**Reading** the local notes.");
+    assert_eq!(before[1]["content"], "**Reading** the local notes.");
+    assert_ne!(
+        before[0]["id"], before[1]["id"],
+        "equal text is not one message"
+    );
+    let settled = h.api.get("/api/conversations/desktop").await;
+    let after = bubbles(&settled);
+    assert_eq!(
+        before.iter().map(|m| &m["id"]).collect::<Vec<_>>(),
+        after.iter().map(|m| &m["id"]).collect::<Vec<_>>(),
+        "completion must not replace the last sent bubble: {settled}"
+    );
+    assert!(
+        before.iter().all(|m| m["traceId"].is_string()),
+        "{before:?}"
+    );
+    assert_eq!(after[0]["created_at"], before[0]["created_at"]);
+    assert_eq!(after[1]["created_at"], before[1]["created_at"]);
+    assert!(settled["activeRun"].is_null(), "{settled}");
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn steering_is_durable_ordered_and_idempotent_in_the_active_run() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |config| {
+        config.agent.max_iterations = Some(1);
+    })
+    .await;
+    let barrier = h.llm.pause_every_request_containing("steering-original");
+    *h.llm.responder.lock().unwrap() = Some(std::sync::Arc::new(|body| {
+        let users: Vec<_> = body["messages"]
+            .as_array()?
+            .iter()
+            .filter(|message| message["role"] == "user")
+            .filter_map(|message| message["content"].as_str())
+            .filter(|text| text.starts_with("steering-"))
+            .collect();
+        Some(users.join(" / "))
+    }));
+    let run = h
+        .api
+        .post("/api/runs", json!({"message":"steering-original"}))
+        .await;
+    let id = run["id"].as_str().unwrap();
+    barrier.wait_for_request().await;
+    let path = format!("/api/runs/{id}/steer");
+    for (request_id, message) in [
+        ("first", "steering-repeat"),
+        ("middle", "steering-distinct"),
+        ("second", "steering-repeat"),
+        ("first", "steering-repeat"),
+    ] {
+        let steered = h
+            .api
+            .post(&path, json!({"message":message,"requestId":request_id}))
+            .await;
+        assert_eq!(steered["id"], id);
+    }
+    let (status, _) = h
+        .api
+        .call(
+            reqwest::Method::POST,
+            &path,
+            Some(json!({"message":"different","requestId":"first"})),
+        )
+        .await;
+    assert_eq!(status, reqwest::StatusCode::CONFLICT);
+    let during = h.api.get("/api/conversations/desktop").await;
+    let steering: Vec<_> = during["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["content"] == "steering-repeat")
+        .collect();
+    assert_eq!(steering.len(), 2, "{during}");
+    assert_ne!(steering[0]["id"], steering[1]["id"]);
+    assert_eq!(steering[0]["traceId"], run["traceId"]);
+    barrier.release();
+    barrier.wait_for_matching(2).await;
+    barrier.release();
+    let done = h
+        .api
+        .get(&format!("/api/runs/{id}/wait?requireTerminal=true"))
+        .await;
+    assert_eq!(done["state"], "completed", "{done}");
+    assert_eq!(
+        done["outputText"],
+        "steering-original / steering-repeat / steering-distinct / steering-repeat"
+    );
+    let retried = h
+        .api
+        .post(
+            &path,
+            json!({"message":"steering-repeat","requestId":"first"}),
+        )
+        .await;
+    assert_eq!(retried["id"], id);
+    assert_eq!(retried["state"], "completed");
+    let after = h.api.get("/api/conversations/desktop").await;
+    assert!(
+        !after["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| message["role"] == "assistant"
+                && message["content"] == "steering-original")
+    );
+    let (status, _) = h
+        .api
+        .call(
+            reqwest::Method::POST,
+            &path,
+            Some(json!({"message":"late","requestId":"late"})),
+        )
+        .await;
+    assert_eq!(status, reqwest::StatusCode::CONFLICT);
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn stop_discards_a_plain_reply_returning_after_the_active_step() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let barrier = h.llm.pause_request_containing("stop-late-probe");
+    *h.llm.responder.lock().unwrap() = Some(std::sync::Arc::new(|_| {
+        Some("late fallback must not appear".into())
+    }));
+    let run = h
+        .api
+        .post("/api/runs", json!({"message":"stop-late-probe"}))
+        .await;
+    let id = run["id"].as_str().unwrap();
+    barrier.wait_for_request().await;
+    h.api
+        .post(&format!("/api/runs/{id}/abort"), json!({}))
+        .await;
+    barrier.release();
+    let done = h
+        .api
+        .get(&format!("/api/runs/{id}/wait?requireTerminal=true"))
+        .await;
+    assert_eq!(done["state"], "aborted", "{done}");
+    let after = h.api.get("/api/conversations/desktop").await;
+    assert!(
+        !after["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| message["role"] == "assistant"
+                && message["content"] == "late fallback must not appear"),
+        "{after}"
+    );
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn stop_during_provider_call_does_not_dispatch_its_late_tools() {
+    let home = tempfile::tempdir().unwrap();
+    let effect = home.path().join("late-effect");
+    let h = ToolHarness::start(home.path(), |config| {
+        config.security.permission_policy = rushdino_common::config::PermissionPolicy::FullAccess;
+    })
+    .await;
+    let barrier = h.llm.pause_request_containing("stop-late-tools");
+    let message = json!({"calls":[
+        {"tool":"send_user","args":{"text":"stop-late-tools"}},
+        {"tool":"bash","args":{"command":format!("echo late > '{}'", effect.display())}}
+    ]})
+    .to_string();
+    let run = h.api.post("/api/runs", json!({"message":message})).await;
+    let id = run["id"].as_str().unwrap();
+    barrier.wait_for_request().await;
+    h.api
+        .post(&format!("/api/runs/{id}/abort"), json!({}))
+        .await;
+    barrier.release();
+    let done = h
+        .api
+        .get(&format!("/api/runs/{id}/wait?requireTerminal=true"))
+        .await;
+    assert_eq!(done["state"], "aborted", "{done}");
+    let after = h.api.get("/api/conversations/desktop").await;
+    assert!(
+        !after["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| message["role"] == "assistant"),
+        "late tools published a message: {after}"
+    );
+    assert!(
+        !effect.exists(),
+        "a tool returned by the stopped model executed"
+    );
     h.stop().await;
 }

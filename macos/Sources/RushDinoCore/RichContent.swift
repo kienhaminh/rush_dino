@@ -14,11 +14,10 @@ public struct RichContent: Decodable, Sendable {
         case links([Link])
         case image(url: String, alt: String?)
         case buttons([Link])
-        case openUI(PanelDocument)
         case unknown
 
         enum CodingKeys: String, CodingKey {
-            case type, text, code, language, items, url, alt, panel
+            case type, text, code, language, items, url, alt
         }
 
         public init(from decoder: Decoder) throws {
@@ -33,7 +32,6 @@ public struct RichContent: Decodable, Sendable {
                 self = .image(url: try c.decode(String.self, forKey: .url),
                               alt: try c.decodeIfPresent(String.self, forKey: .alt))
             case "link_buttons": self = .buttons(try c.decode([Link].self, forKey: .items))
-            case "openui": self = .openUI(try c.decode(PanelDocument.self, forKey: .panel))
             default: self = .unknown
             }
         }
@@ -45,19 +43,13 @@ public struct RichContent: Decodable, Sendable {
             case .links(let items): items.map { "- [\($0.label)](\($0.url))" }.joined(separator: "\n")
             case .image(let url, let alt): "![\(alt ?? "")](\(url))"
             case .buttons(let items): items.map { "[\($0.label)](\($0.url))" }.joined(separator: "\n")
-            case .openUI(let panel): panel.fallbackText
             case .unknown: nil
             }
-        }
-
-        var panel: PanelDocument? {
-            if case .openUI(let panel) = self { panel } else { nil }
         }
     }
 
     public let fallbackText: String
     public let blocks: [Block]
-    public var panel: PanelDocument? { blocks.compactMap(\.panel).first }
 
     enum CodingKeys: String, CodingKey {
         case fallbackText, blocks

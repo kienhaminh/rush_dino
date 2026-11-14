@@ -7,8 +7,7 @@
 //! - an approved item changes the current Epoch's system prompt mid-Epoch;
 //! - an approved item never reaches a later Epoch;
 //! - a rejected or retired item keeps reaching Main;
-//! - a rephrase of active Guidance rests on someone else's words, or on an Observation a
-//!   Project raised.
+//! - a rephrase of active Guidance rests on someone else's words.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_guidance.json`, `dreaming_guidance_rephrase.json`
 //! and `dreaming_guidance_raised_rephrase.json`.
@@ -55,7 +54,7 @@ fn request_with(env: &DreamEnv, message: &str) -> Value {
 }
 
 /// Jev selects follow-ups starting with "Actually" and passes every meaning check. The model
-/// extracts the user's last line and each quoted line, raises a Project's Spanish request, adds
+/// extracts the user's last line and each quoted line, adds
 /// the summary rule, retires it when asked, and rephrases it to Spanish when an Observation
 /// says so.
 fn model(env: &DreamEnv) {
@@ -266,31 +265,6 @@ async fn a_rephrase_of_guidance_never_rests_on_third_party_words() {
     assert_eq!(records[0]["text"], RULE, "{records:#?}");
     write_artifact(
         "dreaming_guidance_rephrase.json",
-        &json!({"journal": journal, "records": records, "rephrase": rephrase}),
-    );
-}
-
-#[tokio::test]
-async fn a_rephrase_of_global_guidance_never_rests_on_a_projects_raise() {
-    let home = tempfile::tempdir().expect("temp home");
-    let env = DreamEnv::start(home.path(), |_| {}).await;
-    model(&env);
-    approved_rule(&env).await;
-
-    let atlas = env.create_project("Atlas").await;
-    env.say_to(&atlas, "Summarize the Atlas report", "A summary.")
-        .await;
-    env.say_to(&atlas, "Actually, write summaries in Spanish.", "Sure.")
-        .await;
-    env.dream_of(&atlas).await;
-    let dreamed = env.dream().await;
-    assert_eq!(dreamed["status"], "completed", "{dreamed}");
-    let journal = env.journal().await;
-    let rephrase = dropped_rephrase(&journal, "raised from a Project");
-    let records = env.records().await;
-    assert_eq!(records[0]["text"], RULE, "{records:#?}");
-    write_artifact(
-        "dreaming_guidance_raised_rephrase.json",
         &json!({"journal": journal, "records": records, "rephrase": rephrase}),
     );
 }

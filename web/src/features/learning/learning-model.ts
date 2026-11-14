@@ -131,11 +131,7 @@ export function changeView(
 ): ChangeView {
   const record = change.recordId ? records.get(change.recordId) : undefined;
   const pending = change.status === "proposed" || change.status === "waiting";
-  const path = change.detail?.path;
-  const text =
-    change.text ??
-    record?.text ??
-    (typeof path === "string" ? path : humanize(change.operation));
+  const text = change.text ?? record?.text ?? humanize(change.operation);
   const was =
     pending && change.operation === "rephrase" && record?.text !== text
       ? (record?.text ?? null)
@@ -165,25 +161,10 @@ export function changeView(
   };
 }
 
-/** A pin's scope, claim attribute and whether it reaches its context. */
-export function pinLine(pin: PinnedInstruction, projects: Map<string, string>) {
-  const parts = [
-    pin.projectId ? (projects.get(pin.projectId) ?? "A Project") : "Everywhere",
-  ];
+/** A pin's claim attribute and whether it reaches its context. */
+export function pinLine(pin: PinnedInstruction) {
+  const parts: string[] = [];
   if (pin.attribute) parts.push(pin.attribute);
-  if (!pin.delivered)
-    parts.push(
-      pin.projectId
-        ? "Over budget in its Project, not sent"
-        : "Over budget in Main, not sent",
-    );
-  else if (pin.crowdedOutIn.length) {
-    const names = pin.crowdedOutIn.map((id) => projects.get(id));
-    parts.push(
-      names.length <= 2 && names.every(Boolean)
-        ? `Not sent in ${names.join(", ")}`
-        : "Not sent in some Projects",
-    );
-  }
+  if (!pin.delivered) parts.push("Over budget, not sent");
   return parts.join(" · ");
 }

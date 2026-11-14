@@ -14,9 +14,7 @@ use crate::state::AppState;
 pub struct TraceListParams {
     pub status: Option<String>,
     pub conversation_id: Option<String>,
-    pub workflow_id: Option<String>,
     pub agent_id: Option<String>,
-    pub cron_job_id: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
     pub limit: Option<i64>,
@@ -38,7 +36,6 @@ pub struct TraceDetailResponse {
     pub trace_id: String,
     pub root: Option<TreeNode>,
     pub spans: Vec<rushdino_agent::tracing::SpanDto>,
-    pub linked_traces: Vec<rushdino_agent::tracing::query::LinkedTraceDto>,
 }
 
 pub async fn list_traces(
@@ -52,9 +49,7 @@ pub async fn list_traces(
         &TraceListFilter {
             status: params.status,
             conversation_id: params.conversation_id,
-            workflow_id: params.workflow_id,
             agent_id: params.agent_id,
-            cron_job_id: params.cron_job_id,
             from: params.from,
             to: params.to,
             limit,
@@ -78,14 +73,11 @@ pub async fn get_trace(
     if spans.is_empty() {
         return Err(AppError::NotFound(format!("trace {trace_id} not found")));
     }
-    let linked_traces =
-        rushdino_agent::tracing::query::linked_traces(state.pool().as_ref(), &trace_id).await?;
     let root = build_tree(spans.clone());
     Ok(Json(TraceDetailResponse {
         trace_id,
         root,
         spans,
-        linked_traces,
     }))
 }
 

@@ -197,7 +197,7 @@ pub const MAIN_TOOLS: [&str; 14] = [
     "message",
 ];
 
-/// The built-in tools a teammate, Project coordinator or specialist may hold; everything else
+/// The built-in tools a teammate or specialist may hold; everything else
 /// goes through the `rushdino` CLI from `bash`.
 pub const TEAM_TOOLS: [&str; 10] = [
     "bash",
@@ -251,7 +251,7 @@ impl SessionToolContext {
         }
     }
 
-    /// Main chat uses its final answer for presentation instead of the message tool.
+    /// Main chat speaks through `send_user` and holds no `message` tool (ADR 0090).
     pub fn for_main_chat(&self) -> Self {
         let main = self.for_main();
         let external = main
@@ -355,43 +355,13 @@ impl SessionToolContext {
     }
 
     pub fn for_teammate(&self, allowed: &[&str]) -> Self {
-        self.for_agent(allowed, false, false)
-    }
-
-    pub fn for_project_pm(&self, allowed: &[&str]) -> Self {
-        self.for_agent(allowed, true, true)
-    }
-
-    /// Main's Project coordinator uses the team tools plus delegation.
-    pub fn for_project_main(&self) -> Self {
-        self.for_agent(&[], true, true)
-    }
-
-    pub fn for_project_specialist(&self, allowed: &[&str]) -> Self {
-        let mut allowed = allowed
-            .iter()
-            .copied()
-            .filter(|name| *name != "delegate")
-            .collect::<Vec<_>>();
-        if allowed.is_empty() {
-            // An empty allowlist means unrestricted for ordinary teammates.
-            allowed.push("__project_specialist_no_tools__");
-        }
-        self.for_agent(&allowed, false, true)
-    }
-
-    /// A team agent's harness: the [`TEAM_TOOLS`] it was given, always with `bash` for the CLI,
-    /// `read` and the skill tools. A coordinator, or a teammate outside a Project that was given
-    /// it, also delegates. An operator's MCP tool stays only when named. Every schema is sent
-    /// each request. A placeholder-only allowlist still means no tools.
-    fn for_agent(&self, allowed: &[&str], pm: bool, project: bool) -> Self {
         let no_tools = !allowed.is_empty() && allowed.iter().all(|name| name.starts_with("__"));
         let unrestricted = allowed.is_empty();
         let keep = |name: &str| {
             !no_tools
                 && (matches!(name, "bash" | "read" | "skill_search" | "skill_load")
                     || (TEAM_TOOLS.contains(&name) && (unrestricted || allowed.contains(&name)))
-                    || (name == "delegate" && (pm || (!project && allowed.contains(&name)))))
+                    || (name == "delegate" && allowed.contains(&name)))
         };
         let mut tools: Vec<Arc<dyn Tool>> = self
             .tools
@@ -493,7 +463,7 @@ mod session_ctx_tests {
 
     #[test]
     fn main_gets_only_the_basic_tools() {
-        let pool: Vec<Arc<dyn Tool>> = ["bash", "read", "task", "workflow", "project", "delegate"]
+        let pool: Vec<Arc<dyn Tool>> = ["bash", "read", "task", "delegate"]
             .into_iter()
             .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
             .collect();
@@ -509,7 +479,7 @@ mod session_ctx_tests {
     fn make_pool() -> Vec<Arc<dyn Tool>> {
         vec![
             Arc::new(FakeTool { n: "read" }),
-            Arc::new(FakeTool { n: "cron_create" }),
+            Arc::new(FakeTool { n: "agent_list" }),
             Arc::new(FakeTool { n: "web_search" }),
         ]
     }

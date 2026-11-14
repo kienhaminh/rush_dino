@@ -19,9 +19,7 @@ pub mod traced;
 pub mod types;
 pub mod usage;
 
-pub use context::{
-    excerpt_of_messages, Attribution, ModelIdentity, SpanStart, TraceContext, TrialIds,
-};
+pub use context::{excerpt_of_messages, Attribution, ModelIdentity, SpanStart, TraceContext};
 pub use cost::estimate_cost_micro_usd;
 pub use hooks::LlmCall;
 pub use opener::SpanOpener;

@@ -10,7 +10,7 @@ fn request() -> CommandRequest {
     serde_json::from_value(json!({
         "protocolVersion": 1, "commandId": "task.create", "contractVersion": 1,
         "requestId": "stable-request", "arguments": {
-            "projectId": "project-a", "title": "private title",
+            "title": "private title",
             "request": "private request with credentials", "criteria": ["private criterion"],
             "expectedVersion": 0
         }
@@ -121,7 +121,6 @@ async fn replay_binds_payload_call_and_authenticated_provenance_but_not_trace() 
                     "actor",
                     "conversation",
                     "rootRun",
-                    "project",
                     "workspace",
                     "permissionTask",
                 ] {

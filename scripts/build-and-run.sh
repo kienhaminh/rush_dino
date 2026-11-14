@@ -9,7 +9,7 @@ fi
 MODE="${1:-run}"
 case "$MODE" in
   run|build|--build) ;;
-  fast|--fast|release|smoke|--smoke|openui-smoke|studio-smoke|debug|--debug|logs|--logs|verify|--verify)
+  fast|--fast|release|smoke|--smoke|debug|--debug|logs|--logs|verify|--verify)
     exec "$ROOT_DIR/scripts/build-macos.sh" "$@" ;;
   -h|--help)
     echo "usage: $0 [run|build] | --macos [native mode]"

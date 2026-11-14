@@ -12,33 +12,20 @@ use crate::{
     agent_message_store::AgentMessageStore,
     agent_task_memory::AgentTaskMemory,
     conversation::ConversationManager,
-    cron_manager::CronManager,
     danger::Guard,
     engine::AgentConfig,
-    knowledge_graph::KnowledgeGraphAccess,
     memory::MemoryManager,
     runtime::AgentRuntime,
     skill_manager::SkillManager,
     system_broker::SharedSystemBroker,
     tool_registry::{SessionToolContext, ToolRegistry},
     tools::{
-        agent_turn::AgentTurnCtx,
-        bash::ShellExecTool,
-        command_task_gate::CommandTaskGate,
-        delegate_to_agent::DelegateToAgentTool,
-        file_edit::FileEditTool,
-        file_read::FileReadTool,
-        file_write::FileWriteTool,
-        glob_search::GlobSearchTool,
-        grep_search::GrepSearchTool,
-        library_guard::LibraryGuard,
-        present_message::PresentMessageTool,
-        request_user_input::RequestUserInputTool,
-        send_message::{SendMessageTool, SendUserTool},
-        skill_load::SkillLoadTool,
-        skill_search::SkillSearchTool,
-        web_fetch::WebFetchTool,
-        web_search::WebSearchTool,
+        agent_turn::AgentTurnCtx, bash::ShellExecTool, delegate_to_agent::DelegateToAgentTool,
+        file_edit::FileEditTool, file_read::FileReadTool, file_write::FileWriteTool,
+        glob_search::GlobSearchTool, grep_search::GrepSearchTool,
+        present_message::PresentMessageTool, request_user_input::RequestUserInputTool,
+        send_message::SendUserTool, skill_load::SkillLoadTool, skill_search::SkillSearchTool,
+        web_fetch::WebFetchTool, web_search::WebSearchTool,
     },
     tracing::{ModelIdentity, SpanOpener, TraceStore},
 };
@@ -56,7 +43,6 @@ pub struct EngineBuildInput {
     pub config: AgentConfig,
     pub runtime: Arc<AgentRuntime>,
     pub system_broker: SharedSystemBroker,
-    pub knowledge_graph: Option<Arc<dyn KnowledgeGraphAccess>>,
     pub jev: Option<Arc<JevClient>>,
     pub review_jev: Option<Arc<JevClient>>,
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
@@ -76,8 +62,6 @@ pub struct EngineDeps {
     pub memory: Arc<MemoryManager>,
     pub skill_manager: Arc<SkillManager>,
     pub agent_manager: Arc<AgentManager>,
-    pub cron_manager: Arc<CronManager>,
-    pub workflow_broker: SharedSystemBroker,
     pub task_memory: Arc<AgentTaskMemory>,
     pub message_store: Arc<AgentMessageStore>,
     pub session_ctx: Arc<SessionToolContext>,
@@ -88,9 +72,6 @@ pub struct EngineDeps {
     pub tracer: Arc<TraceStore>,
     pub spans: SpanOpener,
     pub turn_ctx: AgentTurnCtx,
-    pub project_team: Arc<crate::project_team::ProjectTeam>,
-    pub project_requests: Arc<crate::project_requests::ProjectRequests>,
-    pub studio_actions: Arc<crate::studios::actions::StudioActionGate>,
     pub images: Arc<crate::images::ImageGenerator>,
     pub(crate) process_launcher: Arc<crate::engine_background_processes::ProcessLauncher>,
 }
@@ -110,7 +91,6 @@ pub fn build_engine_deps(
         config,
         runtime,
         system_broker,
-        knowledge_graph: _,
         jev,
         review_jev,
         broadcast_tx,
@@ -153,8 +133,6 @@ pub fn build_engine_deps(
     let skills = Arc::new(
         SkillManager::new(home_dir.join("skills")).with_disabled(capabilities.disabled_skills),
     );
-    let cron_manager = Arc::new(CronManager::new(pool.clone()));
-    let studio_actions = Arc::new(crate::studios::actions::StudioActionGate::default());
     let task_memory = Arc::new(AgentTaskMemory::new(home_dir.clone()));
     let message_notify = runtime.inbox_notify();
     let message_store = Arc::new(AgentMessageStore::with_notify(
@@ -167,25 +145,6 @@ pub fn build_engine_deps(
     // ConversationManager is constructed before the cyclic closure because
     // DelegateToAgentTool needs it to create isolated sub-conversations.
     let conversation = Arc::new(ConversationManager::new(pool.clone()));
-    let project_team = Arc::new(crate::project_team::ProjectTeam::new(
-        pool.clone(),
-        agent_manager.clone(),
-    ));
-    let project_requests = Arc::new(crate::project_requests::ProjectRequests {
-        pool: pool.clone(),
-        pinned_instructions_max_chars: config.pinned_instructions_max_chars,
-        team: project_team.clone(),
-        runtime,
-        conversation: conversation.clone(),
-        notify: message_notify.clone(),
-        broadcast: broadcast_tx.clone(),
-        provider: provider.label().to_owned(),
-        model: provider.model().to_owned(),
-        model_selection: config.model_selection,
-        agents: agent_manager.clone(),
-        safety: safety.clone(),
-        jev: jev.clone(),
-    });
 
     // Clone all variables needed inside Arc::new_cyclic closures before they
     // capture them. The closures are SYNC so all construction inside must be sync.
@@ -194,11 +153,6 @@ pub fn build_engine_deps(
     let system_broker_c = system_broker.clone();
     let usage_c = usage_store.clone();
     let pool_c = pool.clone();
-    let library = Arc::new(crate::library::Library::new(
-        (*pool).clone(),
-        home_dir.clone(),
-        jev.clone(),
-    ));
     let tool_timeout = config.tool_timeout_secs;
     let images = Arc::new(
         crate::images::ImageGenerator::new(gemini_api_key, home_dir.join("documents/images"))
@@ -216,9 +170,7 @@ pub fn build_engine_deps(
             tool_timeout,
             system_broker_c.clone(),
             home_c.clone(),
-            library.clone(),
             guard.clone(),
-            safety.clone(),
         );
 
         let r = ToolRegistry::new();
@@ -227,55 +179,15 @@ pub fn build_engine_deps(
             .with_allowed_hosts(allowed_external_hosts.clone())
             .with_usage_store(usage_c.clone());
         r.register(web_search);
-        let broker = &system_broker_c;
-        r.register(CommandTaskGate::wrap(
-            LibraryGuard::wrap(
-                FileReadTool::new(home_c.clone(), file_states.clone()),
-                library.clone(),
-                home_c.clone(),
-            ),
-            broker.clone(),
-        ));
-        r.register(CommandTaskGate::wrap(
-            LibraryGuard::wrap(
-                FileWriteTool::new(home_c.clone(), file_states.clone()),
-                library.clone(),
-                home_c.clone(),
-            ),
-            broker.clone(),
-        ));
-        r.register(CommandTaskGate::wrap(
-            LibraryGuard::wrap(
-                FileEditTool::new(home_c.clone(), file_states.clone()),
-                library.clone(),
-                home_c.clone(),
-            ),
-            broker.clone(),
-        ));
-        r.register(CommandTaskGate::wrap(
-            LibraryGuard::wrap(
-                GlobSearchTool::new(home_c.clone()),
-                library.clone(),
-                home_c.clone(),
-            ),
-            broker.clone(),
-        ));
-        r.register(CommandTaskGate::wrap(
-            LibraryGuard::wrap(
-                GrepSearchTool::new(home_c.clone()),
-                library.clone(),
-                home_c.clone(),
-            ),
-            broker.clone(),
-        ));
+        r.register(FileReadTool::new(home_c.clone(), file_states.clone()));
+        r.register(FileWriteTool::new(home_c.clone(), file_states.clone()));
+        r.register(FileEditTool::new(home_c.clone(), file_states.clone()));
+        r.register(GlobSearchTool::new(home_c.clone()));
+        r.register(GrepSearchTool::new(home_c.clone()));
         r.register(shell_exec);
-        r.register(PresentMessageTool::with_pool(pool_c.clone()));
+        r.register(PresentMessageTool::new());
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
-        r.register(SendMessageTool::new(system_broker_c.clone()));
-        r.register(SendUserTool::with_pool(
-            system_broker_c.clone(),
-            pool_c.clone(),
-        ));
+        r.register(SendUserTool::new(pool_c.clone()));
         r.register(SkillSearchTool::new(skills.clone()));
         r.register(SkillLoadTool::new(skills.clone()));
         r
@@ -311,7 +223,6 @@ pub fn build_engine_deps(
         // live back-reference rather than the permanently-dead Weak::new() sentinel that
         // was previously used when the tool was registered in the registry closure.
         registry.register(DelegateToAgentTool {
-            project_team: project_team.clone(),
             agent_manager: agent_manager.clone(),
             provider: provider.clone(),
             config: config.clone(),
@@ -334,7 +245,6 @@ pub fn build_engine_deps(
     let process_launcher = Arc::new(crate::engine_background_processes::ProcessLauncher {
         processes: background_processes,
         guard,
-        library,
         broker: system_broker.clone(),
         home: home_dir.clone(),
         safety,
@@ -347,8 +257,6 @@ pub fn build_engine_deps(
         skill_manager: skills,
         agent_manager,
         message_store,
-        cron_manager,
-        workflow_broker: system_broker,
         task_memory,
         session_ctx,
         home_dir,
@@ -358,9 +266,6 @@ pub fn build_engine_deps(
         tracer,
         spans,
         turn_ctx: turn_out.expect("session context built"),
-        project_team,
-        project_requests,
-        studio_actions,
         images,
         process_launcher,
     })

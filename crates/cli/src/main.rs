@@ -70,23 +70,14 @@ enum Command {
     /// Chat sessions: list, get, history and search past conversations
     #[command(alias = "sessions")]
     Session(commands::sessions::SessionsArgs),
-    /// Manage Projects, folders, Library documents, Workflows, conversations and Specs
-    #[command(alias = "projects")]
-    Project(commands::projects::ProjectsArgs),
-    /// Manage Workflow definitions and inspect Workflow runs
-    Workflow(commands::workflow::WorkflowArgs),
     /// Teammates: list, create and assign work
     #[command(alias = "agents")]
     Agent(commands::agents::AgentsArgs),
     /// Generate images
     #[command(alias = "images")]
     Image(commands::images::ImageArgs),
-    /// Repository context for any folder, without the server: map, symbol, status, diff
-    Repo(commands::repo::RepoArgs),
     /// Search memory files and Observations
     Memory(commands::search::MemoryArgs),
-    /// Search a project's library
-    Knowledge(commands::search::KnowledgeArgs),
     /// Skills: list, install and remove
     #[command(alias = "skills")]
     Skill(commands::skills::SkillsArgs),
@@ -95,30 +86,16 @@ enum Command {
     /// Runs: list, start, wait for and abort
     #[command(alias = "runs")]
     Run(commands::runs::RunsArgs),
-    /// Schedule recurring work
-    Cron(commands::cron::CronArgs),
-    /// Run a project branch in its own worktree and reach it at a *.localhost URL
-    Env(commands::env::EnvArgs),
-    /// List and remove retained delegation worktrees
-    Worktree(commands::worktrees::WorktreeArgs),
     /// Background processes: start, list, status, logs, wait for output and stop
     #[command(alias = "processes")]
     Process(commands::process::ProcessArgs),
     /// Read or change one config.toml value on the running server
     Config(commands::config::ConfigArgs),
-    /// Halt or resume all autonomous work; works while the server is down
-    KillSwitch(commands::kill_switch::KillSwitchArgs),
 }
 
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if let Some(dir) = std::env::var_os(rushdino_agent::experiments::cli_fixtures::TRIAL_CLI_ENV) {
-        std::process::exit(commands::trial_cli::run(
-            std::path::Path::new(&dir),
-            args.get(1..).unwrap_or_default(),
-        ));
-    }
     if commands::scoped::handles(&args) {
         std::process::exit(commands::scoped::run(args).await);
     }
@@ -159,21 +136,13 @@ async fn run() -> Result<()> {
         Command::Reset => commands::reset::run().await,
         Command::Uninstall => commands::uninstall::run().await,
         Command::Session(args) => commands::sessions::run(args).await,
-        Command::Project(args) => commands::projects::run(args).await,
-        Command::Workflow(args) => commands::workflow::run(args).await,
         Command::Agent(args) => commands::agents::run(args).await,
         Command::Image(args) => commands::images::run(args).await,
-        Command::Repo(args) => commands::repo::run(args),
         Command::Memory(args) => commands::search::memory(args).await,
-        Command::Knowledge(args) => commands::search::knowledge(args).await,
         Command::Skill(args) => commands::skills::run(args).await,
         Command::SkillProposal(args) => commands::skill_proposals::run(args).await,
         Command::Run(args) => commands::runs::run(args).await,
-        Command::Cron(args) => commands::cron::run(args).await,
-        Command::Env(args) => commands::env::run(args).await,
-        Command::Worktree(args) => commands::worktrees::run(args).await,
         Command::Process(args) => commands::process::run(args).await,
         Command::Config(args) => commands::config::run(args).await,
-        Command::KillSwitch(args) => commands::kill_switch::run(args).await,
     }
 }

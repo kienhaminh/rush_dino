@@ -97,17 +97,39 @@ pub(crate) async fn load(
         } else {
             None
         };
-    let value: Option<String> = sqlx::query_scalar("SELECT r.review_reference_json FROM runtime_runs r JOIN conversations c ON c.id = r.conversation_id WHERE r.id = ? AND r.kind = 'assistant' AND r.input_text = ? AND r.parent_run_id IS NULL AND r.source IS NULL AND c.parent_id IS NULL AND c.project_id IS NULL AND c.owner_id = 'local' AND c.kind = 'user' AND c.source IN ('desktop', 'mobile') AND (? IS NULL OR r.conversation_id = ?)")
+    let value: Option<String> = sqlx::query_scalar("SELECT r.review_reference_json FROM runtime_runs r JOIN conversations c ON c.id = r.conversation_id WHERE r.id = ? AND r.kind = 'assistant' AND r.input_text = ? AND r.parent_run_id IS NULL AND r.source IS NULL AND c.parent_id IS NULL AND c.owner_id = 'local' AND c.kind = 'user' AND c.source IN ('desktop', 'mobile') AND (? IS NULL OR r.conversation_id = ?)")
         .bind(run_id).bind(task).bind(&execution_conversation).bind(&execution_conversation).fetch_optional(pool).await?.flatten();
-    value
-        .map(|value| {
-            serde_json::from_str(&value).map_err(|error| {
-                rushdino_common::AppError::Agent(format!(
-                    "invalid stored review reference: {error}"
-                ))
-            })
-        })
-        .transpose()
+    let Some(value) = value else { return Ok(None) };
+    let mut reference: Value = serde_json::from_str(&value).map_err(|error| {
+        rushdino_common::AppError::Agent(format!("invalid stored review reference: {error}"))
+    })?;
+    let rows = sqlx::query("SELECT m.id,CASE WHEN length(CAST(m.content AS BLOB))<=? THEN m.content END AS content,m.created_at FROM run_steering s JOIN messages m ON m.id=s.message_id WHERE s.run_id=? ORDER BY s.sequence LIMIT ?")
+        .bind(MAX_BYTES as i64).bind(run_id).bind((MAX_MESSAGES + 1) as i64).fetch_all(pool).await?;
+    if !rows.is_empty() && reference.is_object() {
+        // New text is assessment context, not a replacement for the frozen grant or an Allow.
+        let unavailable = || json!({"status":"unavailable", "reference_only":true, "reason":"steering_reference_too_large"});
+        let original_count = reference["messages"].as_array().map_or(0, Vec::len);
+        if original_count + rows.len() > MAX_MESSAGES {
+            return Ok(Some(unavailable()));
+        }
+        reference["steering"] = json!([]);
+        for row in rows {
+            let Some(content) = row.get::<Option<String>, _>("content") else {
+                return Ok(Some(unavailable()));
+            };
+            reference["steering"]
+                .as_array_mut()
+                .expect("steering array")
+                .push(json!({
+                    "id":row.get::<String,_>("id"), "content":content,
+                    "created_at":row.get::<String,_>("created_at"), "reference_only":true,
+                }));
+            if reference.to_string().len() > MAX_BYTES {
+                return Ok(Some(unavailable()));
+            }
+        }
+    }
+    Ok(Some(reference))
 }
 
 #[cfg(test)]

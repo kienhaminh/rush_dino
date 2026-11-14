@@ -198,7 +198,7 @@ async fn legacy_question_episodes_survive_upgrade_without_guessing_from_excerpts
         sqlx::query("INSERT INTO main_questions (id,agent_id,question,question_key,status,created_at) VALUES (?,'researcher','Not an Observation',?,?,'2026-11-10T00:00:00Z')")
             .bind(status).bind(status).bind(status).execute(&pool).await.unwrap();
     }
-    sqlx::query("INSERT OR REPLACE INTO dream_checkpoints (scope,message_rowid,tool_rowid,observation_sequence,question_sequence,updated_at) VALUES ('global',0,0,0,99,'before'),('project',11,23,37,105,'before')")
+    sqlx::query("INSERT OR REPLACE INTO dream_checkpoints (scope,message_rowid,tool_rowid,observation_sequence,question_sequence,updated_at) VALUES ('global',0,0,0,99,'before')")
         .execute(&pool).await.unwrap();
     pool.close().await;
 
@@ -234,10 +234,7 @@ async fn legacy_question_episodes_survive_upgrade_without_guessing_from_excerpts
     ).fetch_all(&pool).await.unwrap();
     assert_eq!(
         checkpoints,
-        vec![
-            ("global".into(), 0, 0, 0, "before".into()),
-            ("project".into(), 11, 23, 37, "before".into()),
-        ]
+        vec![("global".into(), 0, 0, 0, "before".into()),]
     );
     for mutation in [
         "UPDATE observations SET content='changed'",

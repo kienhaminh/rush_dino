@@ -559,7 +559,6 @@
   "records": [
     {
       "attribute": "spelling",
-      "claimScope": "global",
       "conditions": "when replying",
       "createdAt": "2026-10-19T02:14:55.095979+00:00",
       "evidence": [
@@ -583,7 +582,6 @@
     },
     {
       "attribute": "dialect",
-      "claimScope": "global",
       "conditions": "when replying",
       "createdAt": "2026-10-19T02:14:55.104434+00:00",
       "evidence": [
@@ -607,7 +605,6 @@
     },
     {
       "attribute": "spelling",
-      "claimScope": "global",
       "conditions": "when replying",
       "createdAt": "2026-10-19T02:14:55.110758+00:00",
       "evidence": [
@@ -632,7 +629,6 @@
     },
     {
       "attribute": "tools",
-      "claimScope": "global",
       "conditions": "",
       "createdAt": "2026-10-19T02:14:55.111316+00:00",
       "evidence": [
@@ -653,7 +649,6 @@
     },
     {
       "attribute": "laptop",
-      "claimScope": "global",
       "conditions": "",
       "createdAt": "2026-10-19T02:14:55.111856+00:00",
       "evidence": [
@@ -674,7 +669,6 @@
     },
     {
       "attribute": "location",
-      "claimScope": "global",
       "conditions": "when replying",
       "createdAt": "2026-10-19T02:14:55.112443+00:00",
       "evidence": [
@@ -695,7 +689,6 @@
     },
     {
       "attribute": "pet",
-      "claimScope": "global",
       "conditions": "",
       "createdAt": "2026-10-19T02:14:55.112906+00:00",
       "evidence": [
@@ -716,7 +709,6 @@
     },
     {
       "attribute": "pet name",
-      "claimScope": "global",
       "conditions": "",
       "createdAt": "2026-10-19T02:14:55.113775+00:00",
       "evidence": [
@@ -737,7 +729,6 @@
     },
     {
       "attribute": "spelling",
-      "claimScope": "global",
       "conditions": "when replying",
       "createdAt": "2026-10-19T02:14:56.336532+00:00",
       "evidence": [
@@ -761,7 +752,6 @@
     },
     {
       "attribute": "pet",
-      "claimScope": "global",
       "conditions": "",
       "createdAt": "2026-10-19T02:14:56.337876+00:00",
       "evidence": [
@@ -783,7 +773,6 @@
     },
     {
       "attribute": "shell",
-      "claimScope": "global",
       "conditions": "",
       "createdAt": "2026-10-19T02:14:56.337954+00:00",
       "evidence": [
@@ -806,7 +795,6 @@
     },
     {
       "attribute": "editor",
-      "claimScope": "global",
       "conditions": "",
       "createdAt": "2026-10-19T02:14:56.337954+00:00",
       "evidence": [

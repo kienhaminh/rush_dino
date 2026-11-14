@@ -1,6 +1,6 @@
 # RushDino design system
 
-RushDino is a local AI workspace: an agent team with one outward identity, working on the operator's machine. The design is **quiet grey with one blue signal**: modern, minimal and professional, **comfortable over long sessions**, and unmistakable when approvals or failures need a human.
+RushDino is a local platform for working with a team of AI agents on the operator's machine. The design is **quiet grey with one blue signal**: modern, minimal and professional, **comfortable over long sessions**, and unmistakable when approvals or failures need a human.
 
 - **Design references:** the [Design System](https://claude.ai/artifact/Sy3N6Ah5z8psCYRYcECtdC) artifact holds tokens, component cards (anatomy, variants, states), mascot and menu-bar assets; the [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) canvas holds light/dark artboards for every screen. This file states the rules; the artifacts show them.
 - **Implementations** carry the token values:
@@ -84,7 +84,7 @@ Tick-box rings (`borderStrong`) are 1.7:1, so an unchecked box always carries it
 
 | Asset | Used by |
 | --- | --- |
-| `assets/logo-silhouette.svg` | Single-colour head silhouette; the web Project page mark |
+| `assets/logo-silhouette.svg` | Single-colour head silhouette; the web page mark |
 | `assets/mascot/full-body.png` | Full-body Ready to Rush render; the repository README |
 | `assets/mascot/head.svg` | Flat vector head at rest |
 | `assets/mascot/head.lottie.json` | 5-second head loop played by the web and macOS apps |
@@ -140,7 +140,7 @@ Component source owns appearance and supported variants; screens compose those v
 - **Navigation:** pill tabs with `textSubtle` counts for page views, a pill segmented control for in-place switches, menus for picking, ⌘K command palette for everything.
 - **Overlays:** dialogs, sheets, popovers, tooltips and menus are `surfaceRaised` with `shadowFloat` over a `chrome` scrim where modal.
 - **Status:** dots and badges are neutral unless the colour means something; chips name branches, PRs and counts. Approval gates sit on `attentionSurface`, name the agent and the exact command, "Allow" first.
-- **Chat:** bubbles on both sides: the user's `accentSurface` bubble at the end, RushDino's `surface` bubble with a hairline at the start; consecutive bubbles from one sender sit 4 px apart. Agent work (AgentSteps, traces) lives on the Task timeline, not in Chat.
+- **Chat:** bubbles on both sides: the user's `accentSurface` bubble at the end, RushDino's `surface` bubble with a hairline at the start; consecutive bubbles from one sender sit 4 px apart. Agent work traces live in Traces.
 - **Scrollbars:** a 10 px clear track and a 6 px `border` pill thumb, shown while the pointer or focus is inside the scroller; long content uses the shared ScrollArea.
 - **Icons:** Lucide on the web (1.75 stroke), 16 px in buttons and rows, 14 px in small controls; 20/24/32 only for standalone or empty-state art. No Unicode glyphs as icons.
 
@@ -181,5 +181,5 @@ The product voice follows the agent's `SOUL.md`: helpful, not performative.
 | Approval | "Run `cargo test --workspace` in RushDino?" | "RushDino would love to run some tests for you! 🦖" |
 | Error | "Provider returned 429. Retrying in 8s." | "Oops! Something went wrong." |
 | Empty state | "Nothing needs your decision." | "All clear, captain! Time for a coffee ☕" |
-| Success | "Workflow finished · 5 steps · 2m 14s" | "Woohoo! Mission accomplished!" |
+| Success | "Run finished · 5 steps · 2m 14s" | "Woohoo! Mission accomplished!" |
 | Button labels | Verb first: "Allow", "Open trace" | "OK", "Yes", "Submit" |

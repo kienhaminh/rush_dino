@@ -27,14 +27,6 @@ extension AppStore {
         )
     }
 
-    func openTrace(for attempt: WorkflowAttempt, workflowID: String) {
-        traceTarget = TraceTarget(
-            traceID: attempt.traceId,
-            focusSpanID: attempt.attemptId,
-            scope: TraceQuery(workflowId: workflowID)
-        )
-    }
-
     /// Copies the server's last turn trace id onto the local messages after the last user message.
     func adoptLatestTraceID(from serverMessages: [ChatMessage]) {
         guard case .agent(let turn)? = ChatTranscript.turns(serverMessages).last,
@@ -124,11 +116,10 @@ final class TraceBrowser {
     }
 
     var hasScope: Bool {
-        baseScope.conversationId != nil || baseScope.workflowId != nil || baseScope.agentId != nil
+        baseScope.conversationId != nil || baseScope.agentId != nil
     }
 
     var scopeLabel: String {
-        if let workflowId = baseScope.workflowId { return "This workflow (\(workflowId))" }
         if let conversationId = baseScope.conversationId { return "This conversation (\(conversationId))" }
         if let agentId = baseScope.agentId { return "This agent (\(agentId))" }
         return "All"

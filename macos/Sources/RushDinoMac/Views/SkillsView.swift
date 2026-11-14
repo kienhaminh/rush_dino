@@ -186,9 +186,6 @@ private struct SkillRow: View {
                         .truncationMode(.tail)
                 }
                 Spacer(minLength: 8)
-                if skill.evals?.lastRun?.status == "failed" {
-                    Circle().fill(Theme.danger).frame(width: 6, height: 6).accessibilityLabel("Last eval run failed")
-                }
                 HerdTag(text: toolsLabel(skill))
             }
             .padding(.horizontal, 14)
@@ -209,26 +206,12 @@ private struct SkillCard: View {
     let open: () -> Void
     @State private var hovering = false
 
-    @ViewBuilder private var evalsLine: some View {
-        if let evals = skill.evals {
-            let failed = skill.evals?.lastRun?.status == "failed"
-            Text("\(evals.inputs) evals · \(evals.lastRun.map { $0.status == "failed" ? "last run failed" : $0.status } ?? "never run")")
-                .font(.system(size: 11.5))
-                .foregroundStyle(failed ? Theme.danger : Theme.textSubtle)
-        } else {
-            Text("No evals").font(.system(size: 11.5)).foregroundStyle(Theme.textSubtle)
-        }
-    }
-
     var body: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(skill.name)
-                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                        .lineLimit(1)
-                    evalsLine
-                }
+                Text(skill.name)
+                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                    .lineLimit(1)
                 Text(skill.description)
                     .font(.system(size: Theme.secondary))
                     .lineSpacing(3)

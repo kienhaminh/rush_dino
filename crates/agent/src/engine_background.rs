@@ -13,28 +13,12 @@ impl AgentEngine {
         self: &Arc<Self>,
         message: &str,
         title: Option<&str>,
-        project_id: Option<&str>,
         kind: Option<&str>,
     ) -> Result<RunSnapshot> {
         if message.trim().is_empty() {
             return Err(AppError::Validation(
                 "Background action requires a nonempty message".into(),
             ));
-        }
-        if let Some(project) = project_id {
-            if kind.is_some() {
-                return Err(AppError::Validation(
-                    "A Project action takes no kind".into(),
-                ));
-            }
-            let overrides = self
-                .background
-                .project_overrides(self.config.model_selection)
-                .await?;
-            return self
-                .project_requests
-                .enqueue_background(project, message, title, overrides)
-                .await;
         }
         let kind = BackgroundKind::parse(kind.ok_or_else(|| {
             AppError::Validation("A general background action requires a kind".into())
@@ -72,23 +56,20 @@ impl AgentEngine {
     }
 
     /// The kind of a general background session; `None` for any other
-    /// conversation, including a Project's session. A general session with
+    /// conversation. A background session with
     /// no valid kind is an error, never a wider tool scope.
     pub(crate) async fn background_kind(
         &self,
         conversation_id: &str,
     ) -> Result<Option<BackgroundKind>> {
-        let Some(row) =
-            sqlx::query("SELECT source, project_id, background_kind FROM conversations WHERE id=?")
-                .bind(conversation_id)
-                .fetch_optional(self.pool.as_ref())
-                .await?
+        let Some(row) = sqlx::query("SELECT source, background_kind FROM conversations WHERE id=?")
+            .bind(conversation_id)
+            .fetch_optional(self.pool.as_ref())
+            .await?
         else {
             return Ok(None);
         };
-        if row.try_get::<String, _>("source")? != "background"
-            || row.try_get::<Option<String>, _>("project_id")?.is_some()
-        {
+        if row.try_get::<String, _>("source")? != "background" {
             return Ok(None);
         }
         let kind: Option<String> = row.try_get("background_kind")?;

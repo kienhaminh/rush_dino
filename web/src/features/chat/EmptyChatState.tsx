@@ -10,8 +10,6 @@ import {
 import { useState } from "react";
 import {
   ArrowUpLeft,
-  Calendar,
-  GitBranch,
   List,
   MessageSquare,
   RotateCw,
@@ -25,8 +23,7 @@ const STARTER_POOL: Array<{
   icon: typeof Sparkles;
 }> = [
   { prompt: "What can you do on this machine?", icon: Sparkles },
-  { prompt: "Draft a multi-step Workflow for me", icon: GitBranch },
-  { prompt: "Schedule a daily standup summary at 9am", icon: Calendar },
+  { prompt: "Draft a plan for my week", icon: List },
   { prompt: "Summarize what my agents did today", icon: List },
   { prompt: "Search the web and brief me on a topic", icon: Search },
   { prompt: "Help me draft a message to my team", icon: MessageSquare },

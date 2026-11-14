@@ -83,16 +83,6 @@ impl ApiClient {
         })
     }
 
-    /// True when a server answers on the configured address, whatever the status.
-    pub async fn reachable(&self) -> bool {
-        self.client
-            .get(format!("{}/healthz", self.base_url))
-            .timeout(std::time::Duration::from_secs(2))
-            .send()
-            .await
-            .is_ok()
-    }
-
     pub async fn get(&self, path: &str) -> Result<Value> {
         self.request(Method::GET, path, None).await
     }
@@ -144,20 +134,12 @@ impl ApiClient {
         }
     }
 
-    pub async fn put(&self, path: &str, body: Value) -> Result<Value> {
-        self.request(Method::PUT, path, Some(body)).await
-    }
-
     pub async fn patch(&self, path: &str, body: Value) -> Result<Value> {
         self.request(Method::PATCH, path, Some(body)).await
     }
 
     pub async fn delete(&self, path: &str) -> Result<Value> {
         self.request(Method::DELETE, path, None).await
-    }
-
-    pub async fn delete_with_body(&self, path: &str, body: Value) -> Result<Value> {
-        self.request(Method::DELETE, path, Some(body)).await
     }
 
     async fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {

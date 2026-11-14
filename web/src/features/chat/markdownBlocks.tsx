@@ -1,4 +1,4 @@
-// Markdown pieces shared by chat answers and Project documents.
+// Markdown pieces shared by chat answers.
 
 import type { Components } from "react-markdown";
 import { CodeBlock } from "./CodeBlock";

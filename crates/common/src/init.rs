@@ -25,53 +25,38 @@ pub fn default_home_dir() -> PathBuf {
 /// Prepares the home directory the app and the CLI use.
 pub fn ensure_rushdino_dir() -> Result<PathBuf> {
     let home = canonical_home_dir();
-    ensure_app_home(&home)?;
+    ensure_rushdino_dir_at(&home)?;
     Ok(home)
 }
 
-/// Prepares `home` as [`ensure_rushdino_dir_at`] does, and gives a home with no teammates the
-/// starter team. Existing homes receive the shared PM once; later individual
-/// removals stay removed while the home has other teammates.
-pub fn ensure_app_home(home: &Path) -> Result<()> {
-    ensure_rushdino_dir_at(home)?;
-    if !has_teammates(&home.join("agents"))? {
-        crate::starter_team::seed(home)?;
-    }
-    crate::starter_team::ensure_shared_pm(home)?;
-    Ok(())
-}
-
-fn has_teammates(agents: &Path) -> Result<bool> {
-    for entry in fs::read_dir(agents)? {
-        let path = entry?.path();
-        if path.is_file()
-            && matches!(
-                path.extension().and_then(|e| e.to_str()),
-                Some("md" | "toml")
-            )
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
+/// Prepares a home without installing teammates; Main is built in (ADR 0102).
 pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
     fs::create_dir_all(home)?;
     #[cfg(windows)]
     crate::windows_permissions::secure_directory(home)?;
     for dir in [
         "documents",
-        "plugins",
         "logs",
-        "workspaces",
         "skills",
         "memory",
         "memory/daily",
         "agents",
-        "studios",
     ] {
         fs::create_dir_all(home.join(dir))?;
+    }
+    // Folders of removed features (ADR 0102); nothing reads them any more.
+    for retired in [
+        "trials",
+        "studios",
+        "projects",
+        "plugins",
+        "workspaces",
+        ".supervisor",
+    ] {
+        match fs::remove_dir_all(home.join(retired)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
     }
 
     // Core guidance must be available on the first turn, including offline

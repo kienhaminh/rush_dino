@@ -1,9 +1,6 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Copy, RotateCw } from "lucide-react";
-import { MessageTraceButton, type Trace } from "./MessageTrace";
-import { ThinkingTrace } from "./ThinkingTrace";
-import type { TurnNote } from "./turnLayout";
-import { useTurnTrace } from "./useTurnTrace";
+import { MessageTraceButton } from "./MessageTrace";
 import { shortRunError } from "./runError";
 import { CodeBlock } from "./CodeBlock";
 import { MarkdownContent } from "./MarkdownContent";
@@ -17,9 +14,6 @@ import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
-import { PanelHost } from "../intelligent-ui/PanelHost";
-import { panelExplanation } from "../intelligent-ui/types";
-import { InlineUi, InlineUiMessage } from "../inline-ui/InlineUi";
 
 function formatTime(isoString?: string): string {
   if (!isoString) return "";
@@ -41,6 +35,7 @@ export function UserTurn({
   onRetry,
   onDismiss,
   unconfirmed = false,
+  compactActions = false,
 }: {
   message: ChatMessage;
   authorLabel?: string;
@@ -52,13 +47,14 @@ export function UserTurn({
   onRetry?: () => void;
   onDismiss?: () => void;
   unconfirmed?: boolean;
+  compactActions?: boolean;
 }) {
   const time = formatTime(message.created_at);
   const failed = error !== undefined;
   const [confirmRetry, setConfirmRetry] = useState(false);
 
   return (
-    <Message align="end">
+    <Message align="end" tabIndex={compactActions ? 0 : undefined}>
       <MessageContent>
         <Bubble variant="tinted" align="end">
           <BubbleContent
@@ -70,7 +66,10 @@ export function UserTurn({
           </BubbleContent>
         </Bubble>
         {/* A message still sending, or not sent, keeps its footer in view. */}
-        <MessageFooter data-pinned={sending || failed || undefined}>
+        <MessageFooter
+          compact={compactActions}
+          data-pinned={sending || failed || undefined}
+        >
           {sending && <span role="status">Sending…</span>}
           {failed && (
             <span
@@ -145,87 +144,30 @@ export function UserTurn({
   );
 }
 
-function readableWorkflowNotice(message: ChatMessage): string | null {
-  if (!message.id.startsWith("plan-result-")) return null;
-  const match = message.content.match(
-    /^\[Workflow: ([\s\S]*?)\]\(rushdino:\/\/workflows\/([a-zA-Z0-9_-]+)\)\nStatus: ([a-z_]+) — [^\n]*(?:\n\n([\s\S]*))?$/,
-  );
-  if (!match) return null;
-  const [, title, id, state, summary] = match;
-  if (!title || !id || !state) return null;
-  const labels: Record<string, string> = {
-    completed: "The Workflow completed.",
-    failed:
-      "The Workflow did not complete. Open it to review the report and what needs attention.",
-    cancelled:
-      "The Workflow was cancelled. Results from earlier steps remain available.",
-    unknown:
-      "The result could not be confirmed. Check the recorded attempts before running it again.",
-    waiting_for_input:
-      "The Workflow is paused. Open it to see what is needed to continue.",
-  };
-  if (!labels[state]) return null;
-  const cleanTitle = title
-    .replace(/[[\]\\`*_<>]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  const characters = Array.from(cleanTitle);
-  const shortTitle =
-    characters.length > 60
-      ? `${characters
-          .slice(0, 57)
-          .join("")
-          .replace(/\s+\S*$/, "")}…`
-      : cleanTitle;
-  return `[${shortTitle || "View workflow"}](rushdino://workflows/${id})\n\n${labels[state]}${summary ? `\n\n${summary}` : ""}`;
-}
-
 export function AgentTurn({
   message,
   onSendAgain,
-  trace,
-  notes,
+  traceId = message.traceId,
+  compactActions = false,
 }: {
   message: ChatMessage;
   onSendAgain?: () => void;
-  /** The turn's trace; its steps fold into a "Worked for" header above the answer. */
-  trace?: Trace;
-  /** What Dino said before its tool calls; it reads among the steps. */
-  notes?: TurnNote[];
+  traceId?: string | null;
+  compactActions?: boolean;
 }) {
   const time = formatTime(message.created_at);
-  const workflowNotice = readableWorkflowNotice(message);
-  const uiBlocks = useMemo(
-    () =>
-      (message.rich_content?.blocks ?? []).flatMap((block) =>
-        block.type === "ui" ? [block.ui] : [],
-      ),
-    [message.rich_content],
-  );
 
   return (
-    <Message>
+    <Message tabIndex={compactActions ? 0 : undefined}>
       <MessageContent>
-        {trace?.root && (
-          <ThinkingTrace
-            trace={trace}
-            className="open"
-            thoughts={false}
-            notes={notes}
-          />
-        )}
-        <div
-          data-agent-answer
-          role="article"
-          aria-label={`RushDino: ${workflowNotice ?? message.content}`}
-        >
-          {workflowNotice ? (
-            <MarkdownContent content={workflowNotice} />
-          ) : message.rich_content?.blocks?.length ? (
-            <InlineUiMessage blocks={uiBlocks}>
-              {message.rich_content.blocks.map((block, index) => {
-                if (block.type === "ui")
-                  return <InlineUi key={index} block={block.ui} />;
+        <Bubble>
+          <BubbleContent
+            data-agent-answer
+            role="article"
+            aria-label={`RushDino: ${message.content}`}
+          >
+            {message.rich_content?.blocks?.length ? (
+              message.rich_content.blocks.map((block, index) => {
                 if (block.type === "formatted_text")
                   return block.format === "markdown" ? (
                     <MarkdownContent key={index} content={block.text} />
@@ -260,35 +202,16 @@ export function AgentTurn({
                       {block.alt ?? "Image"}: {block.url}
                     </p>
                   );
-                if (block.type === "openui") {
-                  const blocks = message.rich_content?.blocks ?? [];
-                  const explanation = blocks.some(
-                    (candidate) => candidate.type === "formatted_text",
-                  )
-                    ? ""
-                    : panelExplanation(
-                        message.rich_content?.fallbackText || message.content,
-                        block.panel,
-                      );
-                  return (
-                    <Fragment key={index}>
-                      {explanation && (
-                        <p className="whitespace-pre-wrap">{explanation}</p>
-                      )}
-                      <PanelHost panel={block.panel} messageId={message.id} />
-                    </Fragment>
-                  );
-                }
                 return null;
-              })}
-            </InlineUiMessage>
-          ) : (
-            <MarkdownContent content={message.content} />
-          )}
-        </div>
-        <MessageFooter>
-          <CopyButton content={workflowNotice ?? message.content} />
-          <MessageTraceButton traceId={message.traceId} />
+              })
+            ) : (
+              <MarkdownContent content={message.content} />
+            )}
+          </BubbleContent>
+        </Bubble>
+        <MessageFooter compact={compactActions}>
+          <CopyButton content={message.content} />
+          <MessageTraceButton traceId={traceId} />
           {onSendAgain && !message.id.startsWith("plan-result-") && (
             <Button
               variant="ghost"
@@ -392,80 +315,8 @@ function useClipboardCopy(content: string): [CopyState, () => Promise<void>] {
 
 type CopyState = "idle" | "pending" | "copied" | "failed";
 
-/** True once the element has scrolled into view, so older turns load lazily. */
-function useSeen<T extends Element>() {
-  const [node, setNode] = useState<T | null>(null);
-  const [seen, setSeen] = useState(typeof IntersectionObserver === "undefined");
-  useEffect(() => {
-    if (seen || !node) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
-      },
-      // The chat scrolls inside its own viewport, which clips turns the page margin would miss.
-      {
-        root: node.closest('[data-slot="scroll-area-viewport"]'),
-        rootMargin: "400px 0px",
-      },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [node, seen]);
-  return [setNode, seen] as const;
-}
-
-/** An answer in the chat with its trace, loaded once the turn is near view. */
-export function TracedAgentTurn({
-  message,
-  traceId,
-  notes,
-  onSendAgain,
-}: {
-  message: ChatMessage;
-  /** The trace whose steps head this answer; null when another answer shows them. */
-  traceId: string | null;
-  notes?: TurnNote[];
-  onSendAgain?: () => void;
-}) {
-  const [ref, seen] = useSeen<HTMLDivElement>();
-  const trace = useTurnTrace(traceId, { enabled: seen });
-  return (
-    <div ref={ref}>
-      <AgentTurn
-        message={message}
-        onSendAgain={onSendAgain}
-        trace={trace}
-        notes={notes}
-      />
-    </div>
-  );
-}
-
-/** The run in flight: its live steps, or typing dots until the trace starts. */
-export function ActiveTurn({
-  trace,
-  notes,
-}: {
-  trace: Trace | undefined;
-  notes?: TurnNote[];
-}) {
-  if (!trace?.root) return <WorkingBubble />;
-  return (
-    <Message>
-      <MessageContent>
-        <ThinkingTrace
-          trace={trace}
-          className="open"
-          thoughts={false}
-          notes={notes}
-        />
-      </MessageContent>
-    </Message>
-  );
-}
-
-/** Three pulsing dots, like a contact typing, while RushDino works. */
-export function WorkingBubble() {
+/** Run status is independent of the messages it has already delivered. */
+export function ActiveTurn({ traceId }: { traceId?: string | null }) {
   return (
     <Message>
       <MessageContent>
@@ -478,6 +329,11 @@ export function WorkingBubble() {
             </span>
           </BubbleContent>
         </Bubble>
+        {traceId && (
+          <MessageFooter>
+            <MessageTraceButton traceId={traceId} />
+          </MessageFooter>
+        )}
       </MessageContent>
     </Message>
   );

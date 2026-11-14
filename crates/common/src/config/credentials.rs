@@ -22,14 +22,6 @@ pub struct CredentialsConfig {
     /// The operator's HMAC-SHA256 API secret (hex-encoded 256-bit key). `rushdino init` or the
     /// server's first start writes it when it is missing (ADR 0063).
     pub api_secret: Option<String>,
-    #[serde(default)]
-    pub telegram_bot_token: Option<String>,
-    #[serde(default)]
-    pub telegram_api_id: Option<i32>,
-    #[serde(default)]
-    pub telegram_api_hash: Option<String>,
-    #[serde(default)]
-    pub telegram_mtproto_session: Option<String>,
 }
 
 impl CredentialsConfig {
@@ -54,7 +46,6 @@ impl CredentialsConfig {
                     non_empty(match method {
                         AuthMethod::ApiKey => secrets.api_key.as_ref(),
                         AuthMethod::OAuth => secrets.access_token.as_ref(),
-                        AuthMethod::None => None,
                     })
                 })
         })
@@ -95,9 +86,8 @@ impl CredentialsConfig {
 
     /// Fill in missing credential values from well-known environment variables.
     /// Call this after `load` / `load_from_path` to support `BRAVE_API_KEY`,
-    /// `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, and
-    /// `TELEGRAM_BOT_TOKEN` env vars as
-    /// fallbacks when `credentials.toml` doesn't contain them.
+    /// `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and
+    /// `GEMINI_API_KEY` env vars as fallbacks when `credentials.toml` doesn't contain them.
     pub fn with_env_fallbacks(mut self) -> Self {
         let env_fallback = |field: &mut Option<String>, var: &str| {
             if field.as_deref().unwrap_or_default().is_empty() {
@@ -113,7 +103,6 @@ impl CredentialsConfig {
         env_fallback(&mut self.openai_api_key, "OPENAI_API_KEY");
         env_fallback(&mut self.anthropic_api_key, "ANTHROPIC_API_KEY");
         env_fallback(&mut self.gemini_api_key, "GEMINI_API_KEY");
-        env_fallback(&mut self.telegram_bot_token, "TELEGRAM_BOT_TOKEN");
         if let Ok(secret) = std::env::var(API_SECRET_ENV) {
             if !secret.is_empty() {
                 self.api_secret = Some(secret);

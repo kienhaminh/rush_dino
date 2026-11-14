@@ -1,7 +1,7 @@
 //! What an agent's caller token may read and change of `config.toml` (ADR 0064). Only Main's
 //! token reaches the config routes; it reads the config with secrets redacted and changes only
 //! the keys below. Everything that bounds an agent stays the operator's: `security.*`, the shell
-//! fence and Jev's risk rating, Telegram's allowed users, providers and endpoints secrets are sent
+//! fence and Jev's risk rating, providers and endpoints secrets are sent
 //! to, MCP servers, listeners, paths, limits, tracing and disabled capabilities.
 use serde_json::Value;
 
@@ -15,14 +15,11 @@ const MAIN_SETTABLE: &[&str] = &[
     "agent.max_context_tokens",
     "agent.max_iterations",
     "agent.acknowledge_tool_work",
-    "ollama.model",
     "openai.model",
     "anthropic.model",
-    "knowledge_graph",
     "bootstrap",
     "prompt",
     "dreaming",
-    "experiments",
     "compaction",
 ];
 

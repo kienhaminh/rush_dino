@@ -1,6 +1,52 @@
 use super::*;
 
 #[tokio::test]
+async fn completion_links_the_last_sent_message_even_within_one_millisecond() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = crate::db::open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    sqlx::query("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES('completion','desktop','assistant','Latest','2026-11-13T05:00:01+00:00')")
+        .execute(&mut *tx).await.unwrap();
+    for (id, at, text) in [
+        ("z-first", "2026-11-13T05:00:00.123100+00:00", "First"),
+        ("b-second", "2026-11-13T05:00:00.123200+00:00", "Second"),
+        ("a-last", "2026-11-13T05:00:00.123200+00:00", "**Latest**"),
+    ] {
+        sqlx::query("INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) VALUES(?,'desktop','run','progress',?,?)")
+            .bind(id).bind(text).bind(at).execute(&mut *tx).await.unwrap();
+    }
+    let mut completion = Message {
+        rich_content: Some(RichContent::from_markdown("_Latest_")),
+        ..Message::new("completion", crate::models::Role::Assistant, "Latest")
+    };
+    link_progress_final(&mut tx, "desktop", "run", &completion)
+        .await
+        .unwrap();
+    let linked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM user_notifications WHERE final_message_id IS NOT NULL",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        linked, 0,
+        "equal fallback text is not the same rich message"
+    );
+    completion.rich_content = Some(RichContent::from_markdown("**Latest**"));
+    link_progress_final(&mut tx, "desktop", "run", &completion)
+        .await
+        .unwrap();
+    let linked: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM user_notifications WHERE final_message_id='completion'")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(linked, ["a-last"]);
+}
+
+#[tokio::test]
 async fn progress_is_idempotent_bounded_and_rate_limited() {
     let home = tempfile::tempdir().unwrap();
     let pool = crate::db::open_and_migrate(&home.path().join("data.db"))

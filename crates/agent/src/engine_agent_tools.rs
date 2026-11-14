@@ -1,4 +1,4 @@
-//! What the `rushdino` CLI runs on an agent's behalf: recall, Knowledge search, the inbox and
+//! What the `rushdino` CLI runs on an agent's behalf: recall, the inbox and
 //! images.
 use rushdino_common::{error::RefusalKind, models::DESKTOP_CONVERSATION_ID, AppError, Result};
 use serde_json::Value;
@@ -8,27 +8,24 @@ use crate::{
     engine::AgentEngine,
     images::{GeneratedImage, ImageRequest},
     observations::ObservationStore,
-    project_scope::{self, ProjectScope},
-    recall::{history::HistoryRecall, knowledge::KnowledgeRecall, memory::MemoryRecall},
+    recall::{history::HistoryRecall, memory::MemoryRecall},
     team_inbox::TeamInbox,
     tools::bash::with_tool_execution_context,
 };
 
 impl AgentEngine {
     /// Runs one CLI kind as `caller`, the agent whose shell ran the command, or as trusted Main
-    /// in the desktop conversation when an operator ran it. A caller's own Project binds the
-    /// scope; `project` applies only to a caller outside one. Each kind runs its plain recall,
+    /// in the desktop conversation when an operator ran it. Each kind runs its plain recall,
     /// search or inbox function, no tool, and its output is returned as produced.
     pub async fn run_agent_tool(
         &self,
         kind: &str,
         args: Value,
-        project: Option<String>,
         caller: Option<Caller>,
     ) -> Result<String> {
-        if !matches!(kind, "history" | "memory" | "knowledge" | "inbox") {
+        if !matches!(kind, "history" | "memory" | "inbox") {
             return Err(AppError::Validation(format!(
-                "kind must be history, memory, knowledge or inbox, not {kind}"
+                "kind must be history, memory or inbox, not {kind}"
             )));
         }
         // A background session only reads; the inbox sends and takes messages.
@@ -45,16 +42,6 @@ impl AgentEngine {
             turn: crate::caller::Turn::Main,
             ..Caller::default()
         });
-        let scope = match (&caller.project, project) {
-            // An agent cannot read another Project's layer by naming it.
-            (Some(own), Some(other)) if *own != other => {
-                return Err(AppError::Validation(format!(
-                    "this agent works in Project {own}; it cannot read Project {other}"
-                )))
-            }
-            (Some(_), _) => caller.scope(),
-            (None, project) => project.map_or(ProjectScope::Main, ProjectScope::Project),
-        };
         let run = async {
             match kind {
                 "history" => HistoryRecall::new(self.pool.clone()).run(args).await,
@@ -67,24 +54,14 @@ impl AgentEngine {
                     .run(args)
                     .await
                 }
-                "inbox" => {
+                _ => {
                     TeamInbox::new(self.message_store.clone(), self.agent_manager.clone())
                         .run(args)
                         .await
                 }
-                _ => {
-                    KnowledgeRecall {
-                        pool: self.pool.clone(),
-                        memory_root: self.memory.root().clone(),
-                        jev: self.jev.clone(),
-                        graph: self.knowledge_graph.clone(),
-                    }
-                    .run(&args)
-                    .await
-                }
             }
         };
-        with_tool_execution_context(caller.context(), project_scope::within(Some(scope), run)).await
+        with_tool_execution_context(caller.context(), run).await
     }
 
     /// Generates one image as `caller`.

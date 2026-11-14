@@ -262,7 +262,6 @@ async fn queued_assignment_uses_the_originating_main_profile() {
         },
     );
     config.chat_model_choice = None;
-    config.knowledge_graph.enabled = false;
     config.dreaming.scheduled = false;
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.into()),

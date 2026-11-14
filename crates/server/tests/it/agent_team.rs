@@ -1,16 +1,15 @@
 use std::{path::Path, sync::Arc};
 
 use axum::{
-    body::{Body, to_bytes},
+    body::{to_bytes, Body},
     http::{Method, Request, StatusCode},
 };
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
-    db, init,
+    db, init, AppConfig, CredentialsConfig,
 };
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tower::util::ServiceExt;
 
 async fn create_test_app(home: &Path) -> axum::Router {
@@ -43,19 +42,19 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
         )),
     ).await;
     let profile = ProviderProfile {
-        id: "offline-ollama".to_owned(),
+        id: "offline-openai".to_owned(),
         name: "OpenAI test mock".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
         base_url: Some(format!("{mock}/v1")),
     };
     config.profiles = vec![profile];
-    config.chat_model_choice = Some(crate::support::chat_on("offline-ollama", "gpt-6.1-terra"));
+    config.chat_model_choice = Some(crate::support::chat_on("offline-openai", "gpt-6.1-terra"));
     config.save_to_path(&config_path).expect("save config");
 
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
-        "offline-ollama".to_owned(),
+        "offline-openai".to_owned(),
         ProfileSecrets {
             api_key: Some("test-key".to_owned()),
             ..Default::default()
@@ -259,11 +258,9 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
     assert_eq!(status, StatusCode::OK);
     assert_eq!(created["modelTier"], "deep");
     assert_eq!(created["modelSource"], "tier");
-    assert!(
-        created["resolvedModel"]
-            .as_str()
-            .is_some_and(|m| !m.is_empty())
-    );
+    assert!(created["resolvedModel"]
+        .as_str()
+        .is_some_and(|m| !m.is_empty()));
 
     let (_, kept) = post(json!({"name": "thinker", "description": "Reasons harder"})).await;
     assert_eq!(
@@ -622,11 +619,9 @@ async fn assign_records_chosen_agent_identity() {
     assert_eq!(assigned["to"], "data-analyst");
     assert_eq!(assigned["from"], "operator");
     assert_eq!(assigned["message"], "Count rows in ./sales.csv");
-    assert!(
-        assigned["assignmentId"]
-            .as_str()
-            .is_some_and(|id| !id.is_empty())
-    );
+    assert!(assigned["assignmentId"]
+        .as_str()
+        .is_some_and(|id| !id.is_empty()));
     assert_eq!(assigned["conversationId"], "data-analyst");
 
     let items = inbox(&home, "data-analyst").await;
@@ -668,28 +663,15 @@ async fn handoff_persists_sender_and_receiver() {
 }
 
 #[tokio::test]
-async fn team_activity_excludes_internal_project_coordination_but_keeps_teammate_handoffs() {
+async fn team_activity_keeps_teammate_handoffs_and_their_durable_messages() {
     let home = std::env::temp_dir().join(format!(
         "rushdino-internal-activity-{}",
         uuid::Uuid::new_v4()
     ));
     let app = create_test_app(&home).await;
     let pool = db::init_pool(&home.join("data.db")).await.unwrap();
-    for (id, recipient, source) in [
-        ("internal", "main", "project_main"),
-        ("handoff", "rex", "project_pm"),
-    ] {
-        sqlx::query("INSERT INTO runtime_runs (id,kind,state,title,provider,model,source,created_at,updated_at) VALUES (?,'assistant','completed','test','test','test',?,'2026-01-01','2026-01-01')")
-            .bind(id).bind(source).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,state,created_at,queue_key) VALUES (?,'main',?,'task','processed','2026-01-01',?)")
-            .bind(id).bind(recipient).bind(recipient).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO project_requests (message_id,run_id) VALUES (?,?)")
-            .bind(id)
-            .bind(id)
-            .execute(&pool)
-            .await
-            .unwrap();
-    }
+    sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,state,created_at,queue_key) VALUES ('handoff','main','rex','task','processed','2026-01-01','rex')")
+        .execute(&pool).await.unwrap();
     for uri in [
         "/api/team-activity?limit=1",
         "/api/team-activity?agent=main&state=processed",
@@ -700,19 +682,20 @@ async fn team_activity_excludes_internal_project_coordination_but_keeps_teammate
         assert_eq!(page["items"][0]["id"], "handoff");
         assert!(page["nextCursor"].is_null());
     }
-    let (status, _) = send_json(&app, Method::GET, "/api/team-activity/internal", json!({})).await;
+    let (status, _) = send_json(&app, Method::GET, "/api/team-activity/missing", json!({})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, detail) =
         send_json(&app, Method::GET, "/api/team-activity/handoff", json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["message"]["to_agent"], "rex");
-    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM project_requests")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM agent_messages WHERE id='handoff'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(
-        remaining, 2,
-        "viewing activity must retain durable queue jobs"
+        remaining, 1,
+        "viewing activity must retain durable messages"
     );
     pool.close().await;
     let _ = std::fs::remove_dir_all(home);
@@ -846,31 +829,6 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     assert_eq!(status, StatusCode::OK, "{recalled}");
     assert!(recalled.contains("oolong"), "{recalled}");
 
-    // An agent working in one Project cannot read another Project's layer by naming it (ADR 0048).
-    let in_project = crate::support::caller_token(
-        &state,
-        rushdino_agent::caller::Caller {
-            project: Some("project-a".into()),
-            ..caller.clone()
-        },
-    );
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/api/agent-tools/memory")
-                .header("content-type", "application/json")
-                .header(TOKEN, in_project.secret())
-                .body(Body::from(
-                    json!({"args": {"query": "oolong"}, "projectId": "project-b"}).to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert!(response.status().is_client_error(), "{}", response.status());
-    assert_ne!(response.status(), StatusCode::UNAUTHORIZED);
     drop(token);
 
     let pool = db::init_pool(&home.join("data.db")).await.unwrap();
@@ -906,143 +864,5 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
         )
     );
     pool.close().await;
-    let _ = std::fs::remove_dir_all(home);
-}
-
-/// Sessions say which Project they belong to (ADR 0049): each carries its layer and Project name,
-/// `?project=` and `?global=true` filter, and an agent calling from inside a Project sees only that
-/// Project's sessions and general ones, even when it asks for another by id.
-#[tokio::test]
-async fn sessions_are_marked_and_scoped_by_project() {
-    let home = std::env::temp_dir().join(format!("rushdino-sessions-{}", uuid::Uuid::new_v4()));
-    let (app, state) = create_test_app_with_state(&home).await;
-    let pool = db::init_pool(&home.join("data.db")).await.unwrap();
-    for (id, name) in [("p-a", "Billing"), ("p-b", "Shop")] {
-        sqlx::query(
-            "INSERT INTO projects (id,name,created_at,updated_at) VALUES (?,?,'now','now')",
-        )
-        .bind(id)
-        .bind(name)
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
-    for (id, project) in [
-        ("general-chat", None),
-        ("a-chat", Some("p-a")),
-        ("b-chat", Some("p-b")),
-    ] {
-        sqlx::query(
-            "INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source,project_id) \
-             VALUES (?,?,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','user','local','desktop',?)",
-        )
-        .bind(id)
-        .bind(id)
-        .bind(project)
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
-    pool.close().await;
-    let get = |uri: String, caller: Option<String>| {
-        let app = app.clone();
-        async move {
-            let mut request = Request::builder().method(Method::GET).uri(uri);
-            if let Some(caller) = caller {
-                request = request.header(TOKEN, caller);
-            }
-            let response = app
-                .oneshot(request.body(Body::empty()).unwrap())
-                .await
-                .unwrap();
-            let status = response.status();
-            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-            (
-                status,
-                serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null),
-            )
-        }
-    };
-    let ours = |list: &Value| -> Vec<(String, String, Option<String>)> {
-        let mut found: Vec<_> = list["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|item| item["id"].as_str().is_some_and(|id| id.ends_with("-chat")))
-            .map(|item| {
-                (
-                    item["id"].as_str().unwrap().to_owned(),
-                    item["layer"].as_str().unwrap().to_owned(),
-                    item["projectName"].as_str().map(str::to_owned),
-                )
-            })
-            .collect();
-        found.sort();
-        found
-    };
-    let row = |id: &str, layer: &str, name: Option<&str>| {
-        (id.to_owned(), layer.to_owned(), name.map(str::to_owned))
-    };
-
-    let (status, all) = get("/api/sessions".into(), None).await;
-    assert_eq!(status, StatusCode::OK, "{all}");
-    assert_eq!(
-        ours(&all),
-        vec![
-            row("a-chat", "project", Some("Billing")),
-            row("b-chat", "project", Some("Shop")),
-            row("general-chat", "global", None),
-        ]
-    );
-    let (_, billing) = get("/api/sessions?project=p-a".into(), None).await;
-    assert_eq!(
-        ours(&billing),
-        vec![row("a-chat", "project", Some("Billing"))]
-    );
-    let (_, general) = get("/api/sessions?global=true".into(), None).await;
-    assert_eq!(ours(&general), vec![row("general-chat", "global", None)]);
-
-    let in_billing_token = crate::support::caller_token(
-        &state,
-        rushdino_agent::caller::Caller {
-            actor: "bronto".into(),
-            project: Some("p-a".into()),
-            ..Default::default()
-        },
-    );
-    let in_billing = in_billing_token.secret().to_owned();
-    // A Project agent sees only its Project's sessions, not the operator's general ones
-    // (ADR 0064).
-    let (_, seen) = get("/api/sessions".into(), Some(in_billing.clone())).await;
-    assert_eq!(ours(&seen), vec![row("a-chat", "project", Some("Billing"))]);
-    for hidden in ["b-chat", "general-chat"] {
-        let (status, _) = get(format!("/api/sessions/{hidden}"), Some(in_billing.clone())).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
-    }
-    // Main in that Project also sees general sessions (ADR 0049).
-    let main_in_billing_token = crate::support::caller_token(
-        &state,
-        rushdino_agent::caller::Caller {
-            actor: "main".into(),
-            project: Some("p-a".into()),
-            turn: rushdino_agent::caller::Turn::Main,
-            ..Default::default()
-        },
-    );
-    let (_, seen) = get(
-        "/api/sessions".into(),
-        Some(main_in_billing_token.secret().to_owned()),
-    )
-    .await;
-    assert_eq!(
-        ours(&seen),
-        vec![
-            row("a-chat", "project", Some("Billing")),
-            row("general-chat", "global", None),
-        ]
-    );
-    let (status, own) = get("/api/sessions/a-chat".into(), Some(in_billing)).await;
-    assert_eq!(status, StatusCode::OK, "{own}");
-    assert_eq!(own["session"]["projectName"], "Billing");
     let _ = std::fs::remove_dir_all(home);
 }

@@ -1,28 +1,6 @@
 use super::*;
 
 #[test]
-fn legacy_disabled_workflow_capabilities_keep_their_settings() {
-    let home = tempfile::tempdir().expect("home");
-    let path = home.path().join("config.toml");
-    fs::write(
-        &path,
-        "[capabilities]\ndisabled_tools = [\"plan\", \"shell\", \"planning\"]\ndisabled_skills = [\"plan-orchestration\", \"planning-notes\"]\n",
-    )
-    .expect("write config");
-
-    let config = AppConfig::load_from_path(&path).expect("load config");
-
-    assert_eq!(
-        config.capabilities.disabled_tools,
-        ["workflow", "shell", "planning"]
-    );
-    assert_eq!(
-        config.capabilities.disabled_skills,
-        ["workflow-orchestration", "planning-notes"]
-    );
-}
-
-#[test]
 fn retired_agent_tool_keys_still_load() {
     let config =
         load("[agent]\ntool_scope = \"full\"\ntool_selection = \"jev\"\nmax_iterations = 7\n");
@@ -134,5 +112,30 @@ fn a_saved_config_has_no_profile_default_model() {
     assert_eq!(
         choice(&AppConfig::load_from_path(&path).expect("reload")),
         Some(("router", "openrouter/auto"))
+    );
+}
+
+#[test]
+fn a_saved_profile_of_a_removed_provider_is_named_and_left_in_place() {
+    let home = tempfile::tempdir().expect("home");
+    let path = home.path().join("config.toml");
+    fs::write(
+        &path,
+        format!("{PROFILE}\n[[profiles]]\nid = \"local-7\"\nname = \"Local\"\nprovider_kind = \"retired-kind\"\nauth_method = \"none\"\n"),
+    )
+    .expect("write config");
+    let error = AppConfig::load_from_path(&path)
+        .expect_err("a removed provider kind must not load")
+        .to_string();
+    assert!(
+        error.contains("\"local-7\"")
+            && error.contains("\"retired-kind\"")
+            && error.contains("no longer supported"),
+        "{error}"
+    );
+    assert!(error.contains(&path.display().to_string()), "{error}");
+    assert!(
+        fs::read_to_string(&path).unwrap().contains("local-7"),
+        "the config was rewritten"
     );
 }

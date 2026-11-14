@@ -76,16 +76,13 @@ class ReleaseInstallTests(unittest.TestCase):
             env["FAKE_CHECKSUM_MODE"] = checksum_mode
         return subprocess.run(["/bin/bash", str(INSTALLER)], env=env, text=True, capture_output=True)
 
-    def test_macos_binary_install_fetches_and_installs_cli_and_supervisor(self):
+    def test_macos_binary_install_fetches_and_installs_cli(self):
         result = self.run_installer()
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertEqual((self.install_dir / "rushdino").read_text(), "payload:rushdino-macos-aarch64")
-        self.assertEqual((self.install_dir / "rushdino-supervisor").read_text(), "payload:rushdino-supervisor-macos-aarch64")
         fetched = self.download_log.read_text().splitlines()
         self.assertIn("rushdino-macos-aarch64", fetched)
         self.assertIn("rushdino-macos-aarch64.sha256", fetched)
-        self.assertIn("rushdino-supervisor-macos-aarch64", fetched)
-        self.assertIn("rushdino-supervisor-macos-aarch64.sha256", fetched)
         self.assertFalse(list(self.install_dir.glob("*.tmp.*")))
 
     def test_refuses_to_install_without_sha256_tool(self):

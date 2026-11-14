@@ -13,11 +13,8 @@ pub struct SkillProposalArgs {
 
 #[derive(Subcommand, Debug)]
 enum Action {
-    /// List proposals and their evidence for a scope
+    /// List proposals and their evidence
     List {
-        /// Global or a Project ID
-        #[arg(long, default_value = "global")]
-        scope: String,
         #[arg(long)]
         json: bool,
     },
@@ -38,14 +35,8 @@ enum Action {
 pub async fn run(args: SkillProposalArgs) -> Result<()> {
     let client = client()?;
     match args.action {
-        Action::List { scope, json } => {
-            let mut url = reqwest::Url::parse("http://localhost/").expect("valid URL");
-            url.query_pairs_mut().append_pair("scope", &scope);
-            let path = format!(
-                "/api/dreams/skill-proposals?{}",
-                url.query().unwrap_or_default()
-            );
-            let data = client.get(&path).await?;
+        Action::List { json } => {
+            let data = client.get("/api/dreams/skill-proposals").await?;
             if json {
                 return print_json(&data);
             }
@@ -56,7 +47,7 @@ pub async fn run(args: SkillProposalArgs) -> Result<()> {
                 AppError::Agent("server response is missing skill proposals".into())
             })?;
             if proposals.is_empty() {
-                println!("No skill proposals for {scope}.");
+                println!("No skill proposals.");
             }
             for proposal in proposals {
                 print_proposal(proposal);

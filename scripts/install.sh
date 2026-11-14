@@ -379,9 +379,6 @@ if [[ "$build_from_source" == "true" ]]; then
   # shellcheck disable=SC2046
   extra_flags="$(cargo_build_flags)"
   build_packages=(-p rushdino-cli)
-  if [[ "$os_name" == "macos" ]]; then
-    build_packages+=(-p rushdino-supervisor)
-  fi
   info "  Running cargo build --release ${build_packages[*]} ${extra_flags}..."
   # Word-split extra_flags intentionally so each --config flag is a separate arg
   # shellcheck disable=SC2086
@@ -392,13 +389,6 @@ if [[ "$build_from_source" == "true" ]]; then
   [[ -f "$binary_src" ]] \
     || error "Expected binary not found at ${binary_src}. The build may have failed."
   cp "$binary_src" "$workdir/rushdino"
-  if [[ "$os_name" == "macos" ]]; then
-    supervisor_src="${REPO_ROOT}/target/release/rushdino-supervisor"
-    [[ -f "$supervisor_src" ]] || error "Expected supervisor not found at ${supervisor_src}. The build may have failed."
-    cp "$supervisor_src" "$workdir/rushdino-supervisor"
-    codesign --force --sign - --timestamp=none "$workdir/rushdino-supervisor" \
-      || error "Could not ad-hoc sign the macOS supervisor helper."
-  fi
 
 else
   # --- 4: Download pre-built binary ---
@@ -417,13 +407,6 @@ else
   verify_checksum "$workdir/${artifact}" "$workdir/${artifact}.sha256" "$artifact"
 
   cp "$workdir/${artifact}" "$workdir/rushdino"
-  if [[ "$os_name" == "macos" ]]; then
-    supervisor_artifact="rushdino-supervisor-${os_name}-${arch_name}"
-    download "${BASE_URL}/${supervisor_artifact}" "$workdir/${supervisor_artifact}"
-    download "${BASE_URL}/${supervisor_artifact}.sha256" "$workdir/${supervisor_artifact}.sha256" "true"
-    verify_checksum "$workdir/${supervisor_artifact}" "$workdir/${supervisor_artifact}.sha256" "$supervisor_artifact"
-    cp "$workdir/${supervisor_artifact}" "$workdir/rushdino-supervisor"
-  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -468,9 +451,6 @@ install_file_atomic() {
 }
 
 install_file_atomic "$workdir/rushdino" "$install_dir/rushdino"
-if [[ -f "$workdir/rushdino-supervisor" ]]; then
-  install_file_atomic "$workdir/rushdino-supervisor" "$install_dir/rushdino-supervisor"
-fi
 
 # ---------------------------------------------------------------------------
 # Step 6: PATH check

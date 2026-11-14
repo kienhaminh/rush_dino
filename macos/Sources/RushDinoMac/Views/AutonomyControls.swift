@@ -43,8 +43,8 @@ struct MasterSwitchButton: View {
         .accessibilityLabel("Master switch")
         .accessibilityValue(store.killSwitchEngaged ? "Off" : "On")
         .help(store.killSwitchEngaged
-            ? "Turn autonomous work back on. Workflows the switch paused resume."
-            : "Turn off all autonomous work: Workflows, automations, delegations, and background calls. Chat keeps working.")
+            ? "Turn autonomous work back on. Work the switch paused resumes."
+            : "Turn off all autonomous work: delegations, and background calls. Chat keeps working.")
     }
 }
 

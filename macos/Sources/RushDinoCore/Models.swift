@@ -9,37 +9,29 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     public var role: ChatRole
     public var content: String
     public var createdAt: String?
-    public var projectId: String?
     /// Calls an assistant message asked for; their results follow as tool messages.
     public var toolCalls: [ToolCallInfo]?
     /// Set on tool messages streamed live over the socket.
     public var liveStep: ToolStep?
     public var traceId: String?
-    /// Typed interactive document delivered with this assistant reply.
-    public var panel: PanelDocument?
 
     public init(
         role: ChatRole,
         content: String,
         id: String = UUID().uuidString,
         createdAt: String? = nil,
-        projectId: String? = nil,
-        liveStep: ToolStep? = nil,
-        panel: PanelDocument? = nil
+        liveStep: ToolStep? = nil
     ) {
         self.id = id
         self.role = role
         self.content = content
         self.createdAt = createdAt
-        self.projectId = projectId
         self.liveStep = liveStep
-        self.panel = panel
     }
 
     enum CodingKeys: String, CodingKey {
         case id, role, content
         case createdAt = "created_at"
-        case projectId
         case toolCalls = "tool_calls"
         case traceId
     }
@@ -65,9 +57,7 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         } else {
             content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
         }
-        panel = decodedRich?.panel
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
-        projectId = try container.decodeIfPresent(String.self, forKey: .projectId)
         toolCalls = try? container.decodeIfPresent([ToolCallInfo].self, forKey: .toolCalls)
         traceId = try container.decodeIfPresent(String.self, forKey: .traceId)
     }
@@ -137,8 +127,6 @@ public struct ConversationSummary: Decodable, Identifiable, Hashable, Sendable {
     public let kind: String
     public let createdAt: String?
     public let updatedAt: String?
-    /// The project this conversation is bound to; nil for unbound history.
-    public let projectID: String?
 
     public var displayTitle: String {
         if let title, !title.isEmpty { return title }
@@ -148,7 +136,6 @@ public struct ConversationSummary: Decodable, Identifiable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, title, source, kind, createdAt, updatedAt
         case ownerID = "ownerId"
-        case projectID = "projectId"
         // Accept the first snake_case development responses as well as the
         // canonical camelCase API contract.
         case ownerIDSnake = "owner_id"
@@ -168,7 +155,6 @@ public struct ConversationSummary: Decodable, Identifiable, Hashable, Sendable {
             ?? container.decodeIfPresent(String.self, forKey: .createdAtSnake)
         updatedAt = try container.decodeIfPresent(String.self, forKey: .updatedAt)
             ?? container.decodeIfPresent(String.self, forKey: .updatedAtSnake)
-        projectID = try container.decodeIfPresent(String.self, forKey: .projectID)
     }
 }
 
@@ -330,29 +316,25 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
 
 /// Sidebar navigation destinations (workspace sections).
 public enum Destination: String, CaseIterable, Hashable, Sendable {
-    case chat, search, automations, agents, skills, studios, sessions, workflows, brain, learning, experiments, machine
+    case chat, search, agents, skills, sessions, brain, learning, machine
 
     /// Sections listed under the chat row, in sidebar order.
-    public static let sections: [Destination] = [.workflows] + workspaceSections
+    public static let sections: [Destination] = workspaceSections
 
     /// Sections under the sidebar's Workspace heading.
     public static let workspaceSections: [Destination] = [
-        .automations, .agents, .studios, .skills, .brain, .learning, .experiments, .machine,
+        .agents, .skills, .brain, .learning, .machine,
     ]
 
     public var title: String {
         switch self {
         case .chat: "Chat"
         case .search: "Search"
-        case .automations: "Automations"
         case .agents: "Agents"
         case .skills: "Skills"
-        case .studios: "Studios"
         case .sessions: "Agent Sessions"
-        case .workflows: "Workflows"
         case .brain: "Brain"
         case .learning: "Learning"
-        case .experiments: "Experiments"
         case .machine: "Machine"
         }
     }
@@ -362,15 +344,11 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .chat: "bubble.left"
         case .search: "magnifyingglass"
-        case .automations: "clock"
         case .agents: "person.2"
         case .skills: "curlybraces"
-        case .studios: "macwindow"
         case .sessions: "tray"
-        case .workflows: "arrow.triangle.branch"
         case .brain: "brain"
         case .learning: "sparkles"
-        case .experiments: "flask"
         case .machine: "desktopcomputer"
         }
     }
@@ -380,9 +358,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .agents: "/api/agents"
         case .sessions: "/api/agent-sessions"
-        case .workflows: "/api/workflows"
-        case .skills, .studios, .brain, .learning, .experiments, .machine: nil
-        case .automations: "/api/cron"
+        case .skills, .brain, .learning, .machine: nil
         case .chat, .search: nil
         }
     }

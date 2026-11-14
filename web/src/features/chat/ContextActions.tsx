@@ -3,7 +3,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { messageOf } from "@/lib/http";
-import { channelKeys } from "../channels/api";
 import { chatApi, chatKeys, type Conversation } from "./api";
 
 export function ContextActions({
@@ -19,12 +18,7 @@ export function ContextActions({
   const compact = useMutation({
     mutationFn: () => chatApi.compact(conversation.id),
     onSuccess: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: chatKeys.conversation }),
-        client.invalidateQueries({
-          queryKey: channelKeys.conversation(conversation.id),
-        }),
-      ]);
+      await client.invalidateQueries({ queryKey: chatKeys.conversation });
     },
   });
   const compacted = compact.isSuccess && compact.data.status === "compacted";

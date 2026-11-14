@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Shared helpers for scripts/worktree/*.sh; sourced, not run.
 #
-# Worktrees live in <repo>/.rushdino/worktrees/<name>, beside the server's environments. Each one
+# Worktrees live in <repo>/.rushdino/worktrees/<name>, Each one
 # these scripts create is marked in its Git admin directory, so remove.sh and gc.sh never touch
-# a worktree the RushDino server owns. The marker also records the commit the worktree started
+# a worktree they did not create. The marker also records the commit the worktree started
 # at, and a second marker records a finished setup.
 
 WORKTREES_DIR=".rushdino/worktrees"

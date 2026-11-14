@@ -36,9 +36,9 @@ fn profile(id: &str, base_url: &str) -> ProviderProfile {
     ProviderProfile {
         id: id.to_owned(),
         name: id.to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some(base_url.to_owned()),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some(format!("{base_url}/v1")),
     }
 }
 
@@ -108,13 +108,15 @@ async fn run(home: &Path) -> Value {
     ];
     config.chat_model_choice = Some(support::chat_on("main-openai", "gpt-6.1-terra"));
     let mut credentials = CredentialsConfig::default();
-    credentials.profiles.insert(
-        "main-openai".into(),
-        ProfileSecrets {
-            api_key: Some("main-openai-test-key".into()),
-            ..Default::default()
-        },
-    );
+    for id in ["main-openai", "model-a", "model-b"] {
+        credentials.profiles.insert(
+            id.into(),
+            ProfileSecrets {
+                api_key: Some("main-openai-test-key".into()),
+                ..Default::default()
+            },
+        );
+    }
     let app = support::build_test_app(home, config, credentials).await;
     let base = serve(app).await;
     let client = reqwest::Client::new();

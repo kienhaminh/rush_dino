@@ -18,8 +18,6 @@ use crate::runtime_state::RuntimeState;
 pub struct StartRunInput {
     pub message: String,
     #[serde(default, deserialize_with = "non_null")]
-    pub project_id: Option<String>,
-    #[serde(default, deserialize_with = "non_null")]
     pub conversation_id: Option<String>,
     #[serde(default, deserialize_with = "non_null")]
     pub session_id: Option<String>,
@@ -37,7 +35,6 @@ impl StartRunInput {
     pub fn validate(&self) -> Result<()> {
         nonempty(&self.message, "message")?;
         for (name, value) in [
-            ("projectId", &self.project_id),
             ("conversationId", &self.conversation_id),
             ("sessionId", &self.session_id),
             ("profileId", &self.profile_id),
@@ -163,7 +160,7 @@ impl RunOperationResult {
     }
 }
 
-/// `logical_owner` is a trusted authenticated identity, stable across target Projects and
+/// `logical_owner` is a trusted authenticated identity, stable across
 /// credential rotation; adapters must never accept it from command arguments.
 pub async fn start(
     state: &RuntimeState,
@@ -175,53 +172,19 @@ pub async fn start(
     input.validate()?;
     nonempty(logical_owner, "authenticated owner")?;
     nonempty(request_id, "requestId")?;
-    let relay = caller.filter(|caller| input.project_id.is_some() && caller.is_main());
-    let relay_session =
-        relay.and_then(|caller| caller.root_session.as_deref().or(caller.session.as_deref()));
-    let relay_origin = relay.and_then(|caller| {
-        caller
-            .root_conversation
-            .as_deref()
-            .or(caller.conversation.as_deref())
-    });
-    let conversation_id = input
-        .conversation_id
-        .as_deref()
-        .or(relay_origin)
-        .unwrap_or("desktop");
+    let conversation_id = input.conversation_id.as_deref().unwrap_or("desktop");
     // Authorization runs before revealing either a receipt or a payload conflict. Admission
     // preconditions (including today's provider and skill state) run only for new work.
     let conversations = ConversationManager::new(state.pool());
-    let conversation = conversations
+    conversations
         .get_owned_conversation("local", conversation_id)
         .await?;
-    caller::may_start_turn(
-        caller,
-        input
-            .project_id
-            .as_deref()
-            .or(conversation.project_id.as_deref()),
-    )?;
-    caller::ensure_sees_session(caller, conversation.project_id.as_deref(), "conversation")?;
-    if relay_session.is_some()
-        && input
-            .session_id
-            .as_deref()
-            .is_some_and(|session| Some(session) != relay_session)
-    {
-        return Err(AppError::Validation(
-            "A Project relay must keep its originating session.".into(),
-        ));
-    }
-    if relay_origin.is_some_and(|origin| origin != conversation_id) {
-        return Err(AppError::Validation(
-            "A Project relay must keep its originating conversation.".into(),
-        ));
-    }
+    caller::may_start_turn(caller)?;
+    caller::ensure_sees_session(caller, "conversation")?;
     let digest = rushdino_common::digest::sha256_hex(
         json!({
             "commandId":"run.start", "contractVersion":1, "input":input,
-            "conversationId":conversation_id, "relaySessionId":relay_session,
+            "conversationId":conversation_id, "relaySessionId":null,
         })
         .to_string(),
     );
@@ -236,30 +199,15 @@ pub async fn start(
     if let Some(admission) = prior {
         return replay(&runtime, caller, admission.receipt()).await;
     }
-    if let Some(project) = input.project_id.as_deref() {
-        if !crate::project_store::project_exists(state.pool().as_ref(), project).await? {
-            return Err(AppError::NotFound("project not found".into()));
-        }
-    }
     let engine = state.engine()?;
     let selected_skills = engine.select_run_skills(input.skill_names.clone())?;
-    let mut overrides = if input.project_id.is_some() {
-        crate::run_overrides::resolve_runtime_project_run_overrides(
-            state,
-            input.profile_id.clone(),
-            input.model.clone(),
-            input.thinking_mode.clone(),
-        )
-        .await?
-    } else {
-        crate::run_overrides::resolve_runtime_run_overrides(
-            state,
-            input.profile_id.clone(),
-            input.model.clone(),
-            input.thinking_mode.clone(),
-        )
-        .await?
-    };
+    let mut overrides = crate::run_overrides::resolve_runtime_run_overrides(
+        state,
+        input.profile_id.clone(),
+        input.model.clone(),
+        input.thinking_mode.clone(),
+    )
+    .await?;
     overrides.selected_skills = selected_skills;
     let admission = match runtime
         .reserve_run_command(logical_owner, request_id, &digest)
@@ -271,9 +219,9 @@ pub async fn start(
     if !admission.is_reserved() {
         return replay(&runtime, caller, admission.receipt()).await;
     }
-    let session_id = relay_session
-        .map(str::to_owned)
-        .or(input.session_id.clone())
+    let session_id = input
+        .session_id
+        .clone()
         .unwrap_or_else(|| format!("ui-run-{}", uuid::Uuid::new_v4()));
     let snapshot = match engine
         .start_run(
@@ -282,7 +230,6 @@ pub async fn start(
                 session_id: &session_id,
                 conversation_id,
                 message: &input.message,
-                project: input.project_id.as_deref(),
                 overrides,
             },
         )
@@ -294,8 +241,7 @@ pub async fn start(
             return Ok(RunOperationResult::unknown());
         }
     };
-    // Both assistant and Project admission insert a queued Run. In particular, a Project
-    // dispatcher may already have advanced its returned snapshot before enqueue returns.
+    // Admission inserts a queued run; execution may already have advanced its snapshot.
     let data = RunData {
         run: RunProjection {
             id: snapshot.id.clone(),

@@ -22,7 +22,6 @@ struct WsChatRequest {
     frame_type: Option<String>,
     message: Option<String>,
     conversation_id: Option<String>,
-    project_id: Option<String>,
     profile_id: Option<String>,
     model: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
@@ -36,7 +35,6 @@ pub async fn ws_chat(ws: WebSocketUpgrade, State(state): State<AppState>) -> imp
 
 async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
     let session_id = Uuid::new_v4().to_string();
-    let mut command_event_rx = state.commands.subscribe_events();
     let mut input_request_rx = state.input_gate.register_session(&session_id).await;
     let mut broadcast_rx = state.chat_broadcast.subscribe();
     let allowed_conversations = Arc::new(RwLock::new(HashMap::<String, String>::new()));
@@ -71,22 +69,6 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                         continue;
                     };
                     drop(allowed);
-                    if ws_sink.send(Message::Text(payload.to_string())).await.is_err() {
-                        break;
-                    }
-                }
-                command_event = command_event_rx.recv() => {
-                    let notice = match command_event {
-                        Ok(notice) => notice,
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                        Err(_) => break,
-                    };
-                    let payload = json!({
-                        "type": "command_event",
-                        "task_id": notice.task_id,
-                        "conversation_id": notice.conversation_id,
-                        "cursor": notice.cursor,
-                    });
                     if ws_sink.send(Message::Text(payload.to_string())).await.is_err() {
                         break;
                     }
@@ -228,12 +210,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
             let conversation = match engine
                 .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &conversation_id)
                 .await
-                .and_then(|conversation| {
-                    if conversation_id != DESKTOP_CONVERSATION_ID {
-                        conversation.admit_project(request.project_id.as_deref())?;
-                    }
-                    Ok(conversation)
-                }) {
+            {
                 Ok(conversation) => conversation,
                 Err(err) => {
                     let _ = outbound_tx
@@ -251,23 +228,14 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                 .await
                 .insert(conversation.id.clone(), conversation.source.clone());
             let source = conversation.source.clone();
-            let overrides = match if request.project_id.is_some() {
-                crate::run_overrides::resolve_project_run_overrides(
-                    &state_for_overrides,
-                    request.profile_id,
-                    request.model,
-                    request.thinking_mode,
-                )
-                .await
-            } else {
-                crate::run_overrides::resolve_run_overrides(
-                    &state_for_overrides,
-                    request.profile_id,
-                    request.model,
-                    request.thinking_mode,
-                )
-                .await
-            } {
+            let overrides = match crate::run_overrides::resolve_run_overrides(
+                &state_for_overrides,
+                request.profile_id,
+                request.model,
+                request.thinking_mode,
+            )
+            .await
+            {
                 Ok(overrides) => overrides,
                 Err(err) => {
                     let _ = outbound_tx
@@ -280,30 +248,15 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                 }
             };
 
-            let submitted = if let Some(project) = request.project_id.as_deref() {
-                engine
-                    .project_requests
-                    .enqueue_with_overrides(
-                        project,
-                        &conversation_id,
-                        &session_id_clone,
-                        &user_text,
-                        None,
-                        true,
-                        overrides,
-                    )
-                    .await
-            } else {
-                engine
-                    .submit_ws_run(
-                        &session_id_clone,
-                        &conversation_id,
-                        &user_text,
-                        overrides,
-                        event_tx,
-                    )
-                    .await
-            };
+            let submitted = engine
+                .submit_ws_run(
+                    &session_id_clone,
+                    &conversation_id,
+                    &user_text,
+                    overrides,
+                    event_tx,
+                )
+                .await;
             match submitted {
                 Ok(run) => {
                     // Lets the client route this run to the selected source conversation.
@@ -316,13 +269,6 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                             "state": run.state,
                         }))
                         .await;
-                    if request.project_id.is_some() {
-                        if let Ok(Some(content)) =
-                            engine.project_requests.acknowledgment(&run.id).await
-                        {
-                            let _ = outbound_tx.send(json!({"type":"assistant_message","run_id":run.id,"conversation_id":conversation_id,"source":source,"content":content})).await;
-                        }
-                    }
                     // Start forwarding only now so `run_accepted` always
                     // precedes the run's own events; they buffer until then.
                     let outbound_tx_clone = outbound_tx.clone();
@@ -533,7 +479,6 @@ struct ParsedChatPayload {
     frame_type: Option<String>,
     message: Option<String>,
     conversation_id: Option<String>,
-    project_id: Option<String>,
     profile_id: Option<String>,
     model: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
@@ -545,7 +490,6 @@ fn parse_chat_payload(text: &str) -> std::result::Result<ParsedChatPayload, Stri
             frame_type: request.frame_type,
             message: request.message,
             conversation_id: request.conversation_id,
-            project_id: request.project_id,
             profile_id: request.profile_id,
             model: request.model,
             thinking_mode: request.thinking_mode,
@@ -558,7 +502,6 @@ fn parse_chat_payload(text: &str) -> std::result::Result<ParsedChatPayload, Stri
         frame_type: None,
         message: Some(text.to_owned()),
         conversation_id: None,
-        project_id: None,
         profile_id: None,
         model: None,
         thinking_mode: None,

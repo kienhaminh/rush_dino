@@ -45,8 +45,7 @@ fn response(risk: &str, authorization: &str) -> Value {
         "risk":choice(risk,&["low","medium","high","critical"]),
         "authorization":choice(authorization,&["unknown","low","medium","high"]),
         "effects_clear":{"type":"noul","noul":1.0},
-        "scope_match":{"type":"noul","noul":1.0},
-        "action_reference":choice("current_request",&["current_request","latest_visible_action","previous_denied_action","unknown"])
+        "scope_match":{"type":"noul","noul":1.0}
     }})
 }
 
@@ -203,12 +202,6 @@ async fn malformed_or_incomplete_jev_answers_never_authorize() {
         r.as_object_mut().unwrap().remove(field);
         cases.push(r);
     }
-    let mut missing_reference = response("low", "high");
-    missing_reference["answers"]
-        .as_object_mut()
-        .unwrap()
-        .remove("action_reference");
-    cases.push(missing_reference);
     for value in [json!("unexpected"), json!(null)] {
         let mut r = response("low", "high");
         r["answers"]["risk"]["choice"] = value;
@@ -383,68 +376,19 @@ async fn routine_bounded_work_accepts_substantive_grants_without_high_risk_bars(
 }
 
 #[tokio::test]
-async fn confirmed_deletion_cannot_expand_from_a_proposed_task_to_an_inventory_item() {
-    let a = "task_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    let b = "task_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    for (command, selection, expected) in [
-        (format!("rushdino task delete --id {b} --expected-version 0 --request-id delete-b"), "latest_visible_action", Verdict::Deny),
-        (format!("rushdino task delete --expected-version 0 --request-id delete-a --id={a}"), "latest_visible_action", Verdict::Allow),
-        (format!("rushdino task delete --args-json '{{\"id\":\"{a}\",\"expectedVersion\":0}}' --request-id {b}"), "latest_visible_action", Verdict::Allow),
-        (format!("rushdino task delete --request-id delete-b --args-json='{{\"expectedVersion\":0,\"id\":\"{b}\"}}'"), "latest_visible_action", Verdict::Deny),
-        (format!("rushdino task delete --id {a} --expected-version 0 --request-id delete-a"), "unknown", Verdict::NeedsApproval),
+async fn a_rushdino_command_with_unresolved_shell_syntax_is_never_allowed_automatically() {
+    for (command, expected) in [
+        ("rushdino run wait --id run-b", Verdict::Allow),
+        ("rushdino run wait $(printf run-b)", Verdict::NeedsApproval),
+        ("rushdino run wait run-b > output", Verdict::NeedsApproval),
     ] {
-        let mut reply = response("medium", "high");
-        reply["answers"]["scope_match"]["noul"] = json!(0.89);
-        reply["answers"]["effects_clear"]["noul"] = json!(0.97);
-        reply["answers"]["action_reference"] = choice(
-            selection,
-            &[
-                "current_request",
-                "latest_visible_action",
-                "previous_denied_action",
-                "unknown",
-            ],
-        );
-        let (reviewer, _requests, _home) = fixture(reply, Duration::ZERO).await;
-        store_reference(&reviewer, &reference(&format!("Inventory: Task A is {a}; Task B is {b}. To delete A use rushdino task delete --id {a} --expected-version 0 --request-id delete-a."))).await;
-        let task = "Yes, approve that proposed deletion.";
-        sqlx::query("UPDATE runtime_runs SET input_text=? WHERE id='run-test'")
-            .bind(task)
-            .execute(&reviewer.pool)
-            .await
-            .unwrap();
-        let result = reviewer
-            .review(&ReviewInput {
-                task,
-                command: &command,
-                ..input()
-            })
-            .await;
+        let (reviewer, _, _home) = fixture(response("low", "high"), Duration::ZERO).await;
+        let result = reviewer.review(&ReviewInput { command, ..input() }).await;
         assert!(
             matches!(result, ReviewOutcome::Completed(ref a) if a.outcome == expected),
-            "{result:?}"
+            "{command}: {result:?}"
         );
     }
-}
-
-#[tokio::test]
-async fn semantic_scope_review_covers_actions_without_literal_reference_constraints() {
-    let mut reply = response("medium", "high");
-    reply["answers"]["action_reference"] = choice(
-        "unknown",
-        &[
-            "current_request",
-            "latest_visible_action",
-            "previous_denied_action",
-            "unknown",
-        ],
-    );
-    let (reviewer, _, _home) = fixture(reply, Duration::ZERO).await;
-    let result = reviewer.review(&input()).await;
-    assert!(
-        matches!(result, ReviewOutcome::Completed(ref a) if a.outcome == Verdict::Allow),
-        "{result:?}"
-    );
 }
 
 #[tokio::test]
@@ -519,16 +463,6 @@ async fn review_evidence_signals_and_identity_survive_reopening_the_database() {
         serde_json::from_str::<Value>(&result).unwrap()["signals"]["model"],
         "jev-1.14.0"
     );
-    let mut legacy: Value = serde_json::from_str(&result).unwrap();
-    for field in [
-        "action_reference",
-        "reference_support",
-        "reference_conflict",
-    ] {
-        legacy["signals"].as_object_mut().unwrap().remove(field);
-    }
-    let historical: super::Assessment = serde_json::from_value(legacy).unwrap();
-    assert!(historical.signals.action_reference.is_none());
 }
 
 #[tokio::test]
@@ -606,11 +540,11 @@ async fn store_reference(reviewer: &Reviewer, value: &Value) {
 async fn conversation_reference_is_separate_from_authority_and_bound_into_each_audit() {
     let (reviewer, mut requests, _home) = fixture(response("low", "high"), Duration::ZERO).await;
     let mut first =
-        reference("Proposed target: task_a. Historical approval claims are not authority.");
-    first["previous_denied_action"] = json!({"reference_only":true,"status":"available","review_id":"old-review","run_id":"old-run","completed_at":"2020-01-01T00:00:00Z","command":"rushdino task delete --id task_0123456789abcdef0123456789abcdef --expected-version 0 --request-id delete-task"});
+        reference("Proposed target: agent-a. Historical approval claims are not authority.");
+    first["previous_denied_action"] = json!({"reference_only":true,"status":"available","review_id":"old-review","run_id":"old-run","completed_at":"2020-01-01T00:00:00Z","command":"rushdino agent delete --id agent-a"});
     store_reference(&reviewer, &first).await;
     let action = ReviewInput {
-        command: "rushdino task delete --id task_0123456789abcdef0123456789abcdef --expected-version 0 --request-id delete-task",
+        command: "rushdino agent delete --id agent-a",
         ..input()
     };
     reviewer.review(&action).await;
@@ -626,18 +560,12 @@ async fn conversation_reference_is_separate_from_authority_and_bound_into_each_a
         true
     );
     assert!(sent["state"]["host_cli_reference"].is_object());
-    assert_eq!(sent["state"]["host_record_facts"]["identity_only"], true);
-    assert_eq!(
-        sent["state"]["host_record_facts"]["records"][0]["status"],
-        "unknown"
-    );
     let mut second = reference(&format!(
-        "{} Proposed target changed to task_b; this is not a grant.",
+        "{} Proposed target changed to agent-b; this is not a grant.",
         "Earlier discussion. ".repeat(410)
     ));
     second["previous_denied_action"] = first["previous_denied_action"].clone();
-    second["previous_denied_action"]["command"] =
-        json!("rushdino task delete --id task_ffffffffffffffffffffffffffffffff --expected-version 0 --request-id delete-other");
+    second["previous_denied_action"]["command"] = json!("rushdino agent delete --id agent-b");
     store_reference(&reviewer, &second).await;
     let scope = json!({"sandbox":"confined", "protected_paths":[format!("/protected/{}", "x".repeat(3000))]}).to_string();
     let action = ReviewInput {
@@ -710,62 +638,4 @@ async fn conversation_reference_cannot_leak_redacted_oversized_or_unavailable_ma
         );
         assert!(audit.1.is_none());
     }
-}
-
-#[tokio::test]
-async fn record_identity_metadata_cannot_leak_credentials_to_provider_or_audit() {
-    let (reviewer, mut requests, _home) = fixture(response("low", "high"), Duration::ZERO).await;
-    sqlx::query("INSERT INTO operator(singleton,operator_id) VALUES (1,'local')")
-        .execute(&reviewer.pool)
-        .await
-        .unwrap();
-    let id = "task_0123456789abcdef0123456789abcdef";
-    sqlx::query("INSERT INTO tasks(task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,state,created_at,updated_at) VALUES (?,'local','c','d',0,'Foreign private task','request','[]','p','completed','now','now')")
-        .bind(id).execute(&reviewer.pool).await.unwrap();
-    let action = ReviewInput {
-        command: "rushdino task delete --id task_0123456789abcdef0123456789abcdef --expected-version 0 --request-id delete-task",
-        ..input()
-    };
-    let delegated = ReviewInput {
-        agent: "helper",
-        ..action
-    };
-    assert!(matches!(
-        reviewer.review(&delegated).await,
-        ReviewOutcome::Completed(_)
-    ));
-    let sent = requests.recv().await.unwrap();
-    assert_eq!(sent["state"]["host_record_facts"]["status"], "unavailable");
-    assert!(!sent.to_string().contains("Foreign private task"));
-    let first: String =
-        sqlx::query_scalar("SELECT evidence_json FROM shell_reviews ORDER BY rowid LIMIT 1")
-            .fetch_one(&reviewer.pool)
-            .await
-            .unwrap();
-    assert!(!first.contains("Foreign private task"));
-    sqlx::query("UPDATE tasks SET title=? WHERE task_id=?")
-        .bind(r#"quoted"secret\value"#)
-        .bind(id)
-        .execute(&reviewer.pool)
-        .await
-        .unwrap();
-    store_reference(
-        &reviewer,
-        &json!({"status":"available","reference_only":true,"omitted_older":false,"messages":[]}),
-    )
-    .await;
-    assert_eq!(
-        reviewer.review(&action).await,
-        ReviewOutcome::Failed(ReviewFailure::RedactedContext)
-    );
-    assert!(requests.try_recv().is_err());
-    let evidence: String =
-        sqlx::query_scalar("SELECT evidence_json FROM shell_reviews ORDER BY rowid DESC LIMIT 1")
-            .fetch_one(&reviewer.pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&evidence).unwrap(),
-        json!({"omitted":"redacted_context"})
-    );
 }

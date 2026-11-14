@@ -1,4 +1,4 @@
-//! `control` Spans: pauses, cap hits and kill-switch changes, with their reason.
+//! `control` Spans: pauses and cap hits, with their reason.
 use chrono::Utc;
 use serde_json::{json, Value};
 use sqlx::Sqlite;
@@ -45,10 +45,6 @@ where
         name: span.name.to_owned(),
         status: SpanStatus::Ok,
         conversation_id: attribution.conversation_id,
-        workflow_id: attribution.workflow_id,
-        node_attempt_id: attribution.node_attempt_id,
-        cron_job_id: attribution.cron_job_id,
-        project_id: attribution.project_id,
         agent_id: attribution.agent_id,
         epoch_id: attribution.epoch_id,
         failure_class: None,

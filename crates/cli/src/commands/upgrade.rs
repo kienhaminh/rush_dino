@@ -32,17 +32,9 @@ pub async fn run(beta: bool, version: Option<String>) -> Result<()> {
     let status = release_updater::upgrade(channel, version)?;
     println!("{}", status.green());
 
-    // Re-sync bundled skills now that the binary version has changed.
-    // Pristine skill files are updated; user-modified files are preserved.
-    println!("{}", "Syncing bundled skills...".blue().bold());
-    let home = init::canonical_home_dir();
-    match asset_sync::sync_bundled_assets(&home).await {
-        Ok(()) => println!("{} Bundled skills synced", "✔".green()),
-        Err(e) => println!(
-            "{} Skill sync failed (run `rushdino init` to retry): {e}",
-            "⚠".yellow()
-        ),
-    }
+    // Pristine skill files take the new binary's version; edited ones are kept.
+    asset_sync::ensure_bundled_core_skills(&init::canonical_home_dir())?;
+    println!("{} Bundled skills updated", "✔".green());
 
     Ok(())
 }

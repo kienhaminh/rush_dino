@@ -111,7 +111,7 @@ const RUNTIME_STATE: [&str; 8] = [
     "data.db",
     "data.db-wal",
     "data.db-shm",
-    ".supervisor",
+    ".locks",
 ];
 
 /// The temp directories every shell may write, canonicalized; together they are one write scope.
@@ -141,11 +141,10 @@ pub fn writes_temp(paths: &[PathBuf]) -> bool {
 }
 
 impl Fence {
-    /// Writes allowed in `workspace`, `folders`, the temp directories and the home caches; the
-    /// runtime state under `runtime_home` is closed. `folders` must be canonical.
-    pub fn for_workspace(workspace: &Path, runtime_home: &Path, folders: &[PathBuf]) -> Self {
+    /// Writes allowed in `workspace`, the temp directories and the home caches; the
+    /// runtime state under `runtime_home` is closed.
+    pub fn for_workspace(workspace: &Path, runtime_home: &Path) -> Self {
         let mut writable = vec![workspace.to_path_buf()];
-        writable.extend_from_slice(folders);
         writable.extend(temp_roots());
         if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
             writable.extend(HOME_CACHES.iter().map(|cache| home.join(cache)));
@@ -389,7 +388,7 @@ pub async fn run_shell(
     let writes_temp = fence.is_none_or(|fence| writes_temp(&fence.writable));
     // The execution owner keeps the descriptor, not the server waiting for a durable shell.
     let _temp_scope = if writes_temp {
-        let directory = runtime_home.join(".supervisor");
+        let directory = runtime_home.join(".locks");
         std::fs::create_dir_all(&directory)?;
         let file = std::fs::OpenOptions::new()
             .create(true)

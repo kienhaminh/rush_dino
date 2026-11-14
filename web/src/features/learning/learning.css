@@ -119,20 +119,6 @@
     justify-content: flex-end;
   }
 }
-.learning-scope {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 500;
-}
-.learning-scope select {
-  max-width: min(100%, 300px);
-  padding: 8px 32px 8px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--corner-md);
-  background: var(--card);
-  color: var(--foreground);
-}
 .skill-review-body {
   display: grid;
   gap: 20px;

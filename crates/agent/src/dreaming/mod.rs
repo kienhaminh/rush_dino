@@ -1,14 +1,12 @@
 //! Dreaming (ADR 0035): the background Dreamer is the only writer of derived Memory and
-//! Guidance. A dream reads what changed in its scope since its checkpoint and stops on the kill
-//! switch; every write is transactional with its checkpoint, so a stopped or interrupted dream
+//! Guidance. A dream reads what changed in its scope since its checkpoint;
+//! every write is transactional with its checkpoint, so an interrupted dream
 //! resumes without duplicate effects.
 mod checks;
 mod comprehend;
 mod consolidate;
 mod gather;
-mod library;
 pub mod measure;
-mod raise;
 pub mod records;
 pub mod runs;
 pub mod schedule;
@@ -24,8 +22,6 @@ use uuid::Uuid;
 use crate::{
     background_model::BackgroundModels,
     epoch::PromptVariant,
-    library::Library,
-    safety::{self, KillSwitch},
     system_prompt::PromptLayers,
     tracing::{scope, Purpose, SpanKind, SpanStart, TraceContext, TraceStore},
 };
@@ -36,27 +32,21 @@ pub use runs::{Checkpoint, DreamRun, DreamScope, DreamStatus, DreamTrigger};
 #[derive(Clone)]
 pub struct Dreamer {
     pool: Arc<SqlitePool>,
-    kill: Arc<KillSwitch>,
     jev: Option<Arc<JevClient>>,
     tracer: Arc<TraceStore>,
     background: BackgroundModels,
     /// Main's prompt as its next Epoch would freeze it, for the comprehension test.
     epoch: Arc<PromptLayers>,
-    /// The runtime home, whose Project Libraries Project dreams keep.
+    /// The runtime home containing skills considered for proposals.
     home: std::path::PathBuf,
 }
 
 impl crate::engine::AgentEngine {
-    /// A Dreamer for `scope`; its comprehension test reads the prompt `scope`'s next Epoch would
-    /// freeze: Main's, or the Project Main session's, with its tools, context and Guidance.
-    pub async fn dreamer(&self, scope: &DreamScope) -> Result<Dreamer> {
-        let epoch = match scope.project() {
-            None => self.current_epoch_snapshot(PromptVariant::Operator).await?,
-            Some(project) => self.project_main_snapshot(project).await?,
-        };
+    /// A Dreamer; comprehension reads Main's ordinary prompt.
+    pub async fn dreamer(&self) -> Result<Dreamer> {
+        let epoch = self.current_epoch_snapshot(PromptVariant::Operator).await?;
         Ok(Dreamer {
             pool: self.pool.clone(),
-            kill: self.safety.kill_switch.clone(),
             jev: self.jev.clone(),
             tracer: self.tracer.clone(),
             background: self.background.clone(),
@@ -99,18 +89,6 @@ impl Dreamer {
     }
 
     async fn begin(&self, scope: &DreamScope, trigger: DreamTrigger) -> Result<DreamRun> {
-        if let Some(project) = scope.project() {
-            let known: bool =
-                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)")
-                    .bind(project)
-                    .fetch_one(self.pool.as_ref())
-                    .await?;
-            if !known {
-                return Err(rushdino_common::AppError::NotFound(format!(
-                    "project {project}"
-                )));
-            }
-        }
         runs::begin(&self.pool, scope, trigger).await
     }
 
@@ -121,17 +99,9 @@ impl Dreamer {
         settings: &DreamingConfig,
         maintenance: impl Future<Output = Result<()>>,
     ) {
-        let dreamed = safety::guarded::killable(
-            self.kill.clone(),
-            self.kill.guard(self.dream(scope, id, settings)),
-        )
-        .await;
+        let dreamed = Box::pin(self.dream(scope, id, settings)).await;
         let (status, detail) = match dreamed {
             Ok(outcome) => outcome,
-            Err(error) if safety::is_halted(&error) => (
-                DreamStatus::Stopped,
-                Some("the kill switch is engaged".to_owned()),
-            ),
             Err(error) => {
                 tracing::warn!(scope = scope.as_str(), %error, "dream failed");
                 (DreamStatus::Failed, Some(error.to_string()))
@@ -155,12 +125,9 @@ impl Dreamer {
     ) -> Result<Outcome> {
         records::expire(&self.pool, scope, settings.approval_expiry_hours).await?;
         let checkpoint = runs::checkpoint(&self.pool, scope).await?;
-        let latest = latest(&self.pool, scope).await?;
+        let latest = latest(&self.pool).await?;
         let runtime = self.background.runtime().await;
-        let library_behind = scope.project().is_some()
-            && latest.observation_sequence > runs::library_sequence(&self.pool, scope).await?;
         if !latest.is_beyond(&checkpoint)
-            && !library_behind
             && !skill_proposals::has_ready(
                 &self.pool,
                 scope,
@@ -253,29 +220,6 @@ impl Dreamer {
                 Consolidated::OverBudget => return Ok(over_budget()),
                 Consolidated::Deferred(reason) => return Ok((DreamStatus::Deferred, Some(reason))),
             };
-            if let Some(project) = scope.project() {
-                let library = Library::new((*self.pool).clone(), self.home.clone(), None);
-                let spent = u64::try_from(runs::get(&self.pool, id).await?.tokens).unwrap_or(0);
-                let housekept = library::Housekeeper {
-                    pool: &self.pool,
-                    library: &library,
-                    provider: &runtime.provider,
-                    model: &runtime.model,
-                    dream_id: id,
-                    scope,
-                    project,
-                    recent_hours: settings.recent_document_hours,
-                    max_operations: settings.max_operations,
-                    token_budget: settings.token_budget.saturating_sub(spent),
-                }
-                .run()
-                .await?;
-                match housekept {
-                    library::Housekept::Done => {}
-                    library::Housekept::Bounded => return Ok(bounded(settings)),
-                    library::Housekept::OverBudget => return Ok(over_budget()),
-                }
-            }
             let outcome = if skill_failure {
                 let (status, detail) = outcome;
                 let warning = "skill proposal stage failed; see server log";
@@ -333,58 +277,30 @@ fn embedded_json(content: &str) -> Option<&str> {
     }
 }
 
-/// Main's global operator conversations, which the global dream reads.
-pub(crate) const GLOBAL_CONVERSATIONS: &str = "SELECT id FROM conversations \
-     WHERE kind='user' AND project_id IS NULL AND source IN ('desktop','mobile','telegram')";
+/// Main's operator conversations, which the dream reads.
+pub(crate) const CONVERSATIONS: &str =
+    "SELECT id FROM conversations WHERE kind='user' AND source IN ('desktop','mobile')";
 
-/// The conversations of the scope whose Project id is bound at `?{n}`: Main's global ones when
-/// it is NULL, else every conversation of that Project.
-pub(crate) fn conversations_of(n: usize) -> String {
-    format!(
-        "SELECT id FROM conversations WHERE (?{n} IS NULL AND id IN ({GLOBAL_CONVERSATIONS})) \
-         OR project_id=?{n}"
-    )
-}
-
-/// The messages the user sent a Project from Main's conversation, by id.
-const PROJECT_REQUESTS: &str = "SELECT 'project-user-' || run_id FROM runtime_run_projects";
-
-/// The condition on `messages` that keeps what the user and Main said in the scope whose Project
-/// id is bound at `?{n}`: for the global dream, Main's global conversations without the requests
-/// the user sent a Project; for a Project dream, those requests, the Project's own user
-/// conversations and its Project Main session, without the session's copy of a request the
-/// user sent.
-pub(crate) fn messages_of(n: usize) -> String {
-    format!(
-        "((?{n} IS NULL AND conversation_id IN ({GLOBAL_CONVERSATIONS}) \
-           AND id NOT IN ({PROJECT_REQUESTS})) \
-          OR conversation_id IN (SELECT id FROM conversations WHERE project_id=?{n} AND kind='user') \
-          OR id IN ({PROJECT_REQUESTS} WHERE project_id=?{n}) \
-          OR (conversation_id='project-main-' || ?{n} \
-              AND id NOT IN (SELECT 'project-input-' || run_id || '-task' FROM runtime_run_projects \
-                  WHERE project_id=?{n} \
-                  AND EXISTS (SELECT 1 FROM messages m WHERE m.id='project-user-' || run_id))))"
-    )
+/// Messages in Main's operator conversations.
+pub(crate) fn messages_of() -> String {
+    format!("conversation_id IN ({CONVERSATIONS})")
 }
 
 /// The newest message, tool failure and Observation of `scope`.
-async fn latest(pool: &SqlitePool, scope: &DreamScope) -> Result<Checkpoint> {
+async fn latest(pool: &SqlitePool) -> Result<Checkpoint> {
     let message_rowid: i64 = sqlx::query_scalar(&format!(
         "SELECT COALESCE(MAX(rowid),0) FROM messages WHERE {}",
-        messages_of(1)
+        messages_of()
     ))
-    .bind(scope.project())
     .fetch_one(pool)
     .await?;
     let tool_rowid: i64 = sqlx::query_scalar(&format!(
         "SELECT COALESCE(MAX(rowid),0) FROM tool_invocations \
-         WHERE status IN ('failed','blocked') AND conversation_id IN ({})",
-        conversations_of(1)
+         WHERE status IN ('failed','blocked') AND conversation_id IN ({CONVERSATIONS})"
     ))
-    .bind(scope.project())
     .fetch_one(pool)
     .await?;
-    let observation_sequence = latest_observation(pool, scope).await?;
+    let observation_sequence = latest_observation(pool).await?;
     Ok(Checkpoint {
         message_rowid,
         tool_rowid,
@@ -392,11 +308,10 @@ async fn latest(pool: &SqlitePool, scope: &DreamScope) -> Result<Checkpoint> {
     })
 }
 
-async fn latest_observation(pool: &SqlitePool, scope: &DreamScope) -> Result<i64> {
-    Ok(sqlx::query_scalar(
-        "SELECT COALESCE(MAX(sequence),0) FROM observations WHERE project_id IS ?1",
+async fn latest_observation(pool: &SqlitePool) -> Result<i64> {
+    Ok(
+        sqlx::query_scalar("SELECT COALESCE(MAX(sequence),0) FROM observations")
+            .fetch_one(pool)
+            .await?,
     )
-    .bind(scope.project())
-    .fetch_one(pool)
-    .await?)
 }

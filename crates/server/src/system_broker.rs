@@ -17,20 +17,16 @@ pub struct LocalSystemBroker {
     runtime: Arc<AgentRuntime>,
     api_host: String,
     api_port: u16,
-    work: Option<Arc<crate::orchestration::OrchestrationService>>,
     commands: Option<Arc<crate::commands::CommandService>>,
-    safety: Arc<rushdino_agent::safety::Safety>,
     local_clis: LocalCliProbe,
     antigravity_active: tokio::sync::Mutex<()>,
     codex_images: Option<Arc<crate::codex_image_service::CodexImageService>>,
-    user_message_paths: Option<(PathBuf, PathBuf)>,
 }
 
 impl LocalSystemBroker {
     pub fn new(
         input_request_gate: Arc<InputRequestGate>,
         runtime: Arc<AgentRuntime>,
-        safety: Arc<rushdino_agent::safety::Safety>,
         api_host: String,
         api_port: u16,
     ) -> Self {
@@ -39,23 +35,15 @@ impl LocalSystemBroker {
             runtime,
             api_host,
             api_port,
-            work: None,
             commands: None,
-            safety,
             local_clis: LocalCliProbe::from_config(&Default::default()),
             codex_images: None,
-            user_message_paths: None,
             antigravity_active: tokio::sync::Mutex::new(()),
         }
     }
 
     pub(crate) fn with_local_clis(mut self, probe: LocalCliProbe) -> Self {
         self.local_clis = probe;
-        self
-    }
-
-    pub(crate) fn with_user_messages(mut self, config: PathBuf, credentials: PathBuf) -> Self {
-        self.user_message_paths = Some((config, credentials));
         self
     }
 
@@ -70,32 +58,9 @@ impl LocalSystemBroker {
         self
     }
 
-    pub(crate) fn with_workflow(
-        mut self,
-        work: Arc<crate::orchestration::OrchestrationService>,
-    ) -> Self {
-        self.work = Some(work);
-        self
-    }
-
     pub(crate) fn with_commands(mut self, commands: Arc<crate::commands::CommandService>) -> Self {
         self.commands = Some(commands);
         self
-    }
-
-    /// Runs bound to a command task have no unrestricted shell or image
-    /// backend; processes go through the confined `exec.process`.
-    async fn refuse_command_task(&self, run_id: Option<&str>, tool: &str) -> Result<()> {
-        let (Some(commands), Some(run_id)) = (&self.commands, run_id) else {
-            return Ok(());
-        };
-        if commands.run_is_command_task(run_id).await? {
-            return Err(AppError::Agent(format!(
-                "{tool} is unavailable in a command task. Launch processes with exec.process: \
-                 confined to the task's workspace, with a durable execution handle."
-            )));
-        }
-        Ok(())
     }
 }
 
@@ -118,99 +83,21 @@ impl SystemBroker for LocalSystemBroker {
         }
         Ok(())
     }
-    async fn inspect_workflow(&self, workflow_id: &str) -> Result<serde_json::Value> {
-        self.work
-            .as_ref()
-            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
-            .inspect_scheduled_workflow(workflow_id)
-            .await
-    }
-
-    async fn validate_scheduled_task(&self, target: &serde_json::Value) -> Result<()> {
-        self.work
-            .as_ref()
-            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
-            .validate_scheduled_task(target)
-            .await
-    }
-
-    async fn start_scheduled_task(
-        &self,
-        target: &serde_json::Value,
-        cron_run_id: &str,
-    ) -> Result<serde_json::Value> {
-        self.work
-            .as_ref()
-            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
-            .start_scheduled_task(target, cron_run_id)
-            .await
-    }
-
-    async fn inspect_scheduled_task(&self, task_id: &str) -> Result<serde_json::Value> {
-        self.work
-            .as_ref()
-            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
-            .inspect_scheduled_task(task_id)
-            .await
-    }
-
-    async fn start_scheduled_workflow(
-        &self,
-        workflow_id: &str,
-        cron_run_id: &str,
-        input: Option<&str>,
-    ) -> Result<serde_json::Value> {
-        self.work
-            .as_ref()
-            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
-            .start_scheduled_workflow(workflow_id, cron_run_id, input)
-            .await
-    }
-    async fn runs_command_task(&self, run_id: &str) -> Result<bool> {
-        match &self.commands {
-            Some(commands) => commands.tasks().runs_command_task(run_id).await,
-            None => Ok(false),
-        }
-    }
     async fn execute_cli(&self, request: &ShellExecRequest) -> Result<Option<ShellExecResult>> {
         let Some(commands) = &self.commands else {
             return Ok(None);
         };
-        let caller = request.caller.as_ref();
-        let mut command_task = false;
-        for run in [
-            request.run_id.as_deref(),
-            caller.and_then(|c| c.root_run.as_deref()),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            command_task |= commands.run_is_command_task(run).await?;
-        }
-        let Some(caller) = caller else {
-            return if command_task {
-                Err(AppError::Validation(
-                    "command-task CLI requires its caller".into(),
-                ))
-            } else {
-                Ok(None)
-            };
+        let Some(caller) = request.caller.as_ref() else {
+            return Ok(None);
         };
         if caller.run != request.run_id || request.host_cwd.is_some() {
-            if !command_task {
-                return Ok(None);
-            }
-            return Err(AppError::Validation(
-                "command-task CLI cannot change caller or host directory".into(),
-            ));
+            return Ok(None);
         }
-        let result = match commands
+        let Some(result) = commands
             .invoke_management_cli(caller, &request.command, request.timeout_secs)
             .await?
-        {
-            Some(result) => result,
-            None if command_task => commands.invoke_task_cli(caller, &request.command).await?,
-            None => return Ok(None),
+        else {
+            return Ok(None);
         };
         Ok(Some(ShellExecResult {
             exit_status: result.exit_code().to_string(),
@@ -223,8 +110,6 @@ impl SystemBroker for LocalSystemBroker {
     }
 
     async fn prepare_shell(&self, request: &ShellExecRequest) -> Result<ShellLaunch> {
-        self.refuse_command_task(request.run_id.as_deref(), "bash")
-            .await?;
         let workspace = request.workspace.canonicalize().map_err(|err| {
             AppError::Validation(format!(
                 "invalid shell_exec workspace '{}': {err}",
@@ -241,15 +126,7 @@ impl SystemBroker for LocalSystemBroker {
         }
         let fence = (request.workspace_only || !full_access && seatbelt::shell_fence().is_some())
             .then(|| {
-                let folders: Vec<PathBuf> = request
-                    .writable
-                    .iter()
-                    .filter_map(|folder| {
-                        crate::writable_folders::writable_folder(folder, &self.local_clis.home)
-                    })
-                    .collect();
-                let mut fence =
-                    seatbelt::Fence::for_workspace(&workspace, &request.runtime_home, &folders);
+                let mut fence = seatbelt::Fence::for_workspace(&workspace, &request.runtime_home);
                 if request.workspace_only {
                     fence.writable = vec![workspace.clone()];
                 }
@@ -392,8 +269,6 @@ impl SystemBroker for LocalSystemBroker {
         &self,
         request: rushdino_agent::system_broker::ImageGenerationRequest,
     ) -> Result<Vec<u8>> {
-        self.refuse_command_task(request.run_id.as_deref(), "rushdino image generate")
-            .await?;
         let service = self.codex_images.as_ref().ok_or_else(|| {
             AppError::ProviderFailed(rushdino_common::provider_failure::ProviderFailure {
                 kind: rushdino_common::provider_failure::ProviderErrorKind::Unavailable,
@@ -401,49 +276,24 @@ impl SystemBroker for LocalSystemBroker {
                 message: "Codex image service is unavailable".into(),
             })
         })?;
-        self.safety
-            .kill_switch
-            .guard(service.generate(&self.local_clis, request))
-            .await
+        service.generate(&self.local_clis, request).await
     }
 
     async fn generate_antigravity_image(
         &self,
         request: rushdino_agent::system_broker::ImageGenerationRequest,
     ) -> Result<Vec<u8>> {
-        self.refuse_command_task(request.run_id.as_deref(), "rushdino image generate")
-            .await?;
-        self.safety
-            .kill_switch
-            .guard(async {
-                let _active = self.antigravity_active.lock().await;
-                let binary = self.local_clis.locate_antigravity().ok_or_else(|| {
-                    crate::antigravity_images::unavailable("requires installed Antigravity CLI (agy); install it and sign in with Google")
-                })?;
-                let auth = self
-                    .local_clis
-                    .home
-                    .join(".gemini/antigravity-cli/antigravity-oauth-token");
-                crate::antigravity_images::generate(&binary, &auth, &request).await
-            })
-            .await
-    }
-
-    async fn send_user_message(
-        &self,
-        request: rushdino_agent::system_broker::UserMessageRequest,
-    ) -> Result<String> {
-        let (config, credentials) = self
-            .user_message_paths
-            .as_ref()
-            .ok_or_else(|| AppError::Agent("User messaging is unavailable.".into()))?;
-        crate::telegram::notifications::publish_progress(
-            self.runtime.database_pool().as_ref(),
-            config,
-            credentials,
-            request,
-        )
-        .await
+        let _active = self.antigravity_active.lock().await;
+        let binary = self.local_clis.locate_antigravity().ok_or_else(|| {
+            crate::antigravity_images::unavailable(
+                "requires installed Antigravity CLI (agy); install it and sign in with Google",
+            )
+        })?;
+        let auth = self
+            .local_clis
+            .home
+            .join(".gemini/antigravity-cli/antigravity-oauth-token");
+        crate::antigravity_images::generate(&binary, &auth, &request).await
     }
 
     async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult> {

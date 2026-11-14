@@ -29,16 +29,11 @@ extension AppStore {
         }
     }
 
-    func refreshSelectedProjectAfterChatResult() {
-        guard case .project(let projectID) = selection else { return }
-        Task { await loadProjectDetail(projectID) }
-    }
-
     /// The detail area shows the chat transcript.
     var showsChat: Bool {
         switch selection {
-        case .conversation, .telegramConversation, .workspace(.chat), nil: true
-        case .workspace, .project, .settings, .telegramChannel: false
+        case .conversation, .workspace(.chat), nil: true
+        case .workspace, .settings: false
         }
     }
 
@@ -46,11 +41,8 @@ extension AppStore {
     var canStopRun: Bool { isSending && localRunId != nil && !chatBusy }
 
     var canStartNewChat: Bool {
-        guard case .telegramConversation = selection else {
-            return booted && !isSending && !chatBusy
+        booted && !isSending && !chatBusy
             && !(messages.isEmpty && pendingInputRequests.isEmpty)
-        }
-        return false
     }
 
     /// Aborts the local run and ends the turn here. A running run only stops
@@ -100,9 +92,6 @@ extension AppStore {
             guard selectedConversationID == conversationID else { return }
             messages = []
             pendingPromptChanges = false
-            pendingComposerProjectID = nil
-            pendingComposerProjectPrompt = nil
-            editedComposerProjectID = nil
             pendingInputRequests = []
             answeredQuestions.removeAll { $0.conversationId == nil || $0.conversationId == conversationID }
             stoppedMessageIDs = []
@@ -113,76 +102,7 @@ extension AppStore {
     }
 
     /// Puts an earlier message back in the composer for editing.
-    func editInComposer(_ text: String, projectID: String? = nil) {
-        pendingComposerProjectID = nil
-        pendingComposerProjectPrompt = nil
+    func editInComposer(_ text: String) {
         composerText = text
-        editedComposerProjectID = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : projectID
-    }
-
-    /// Selects a provider and model for subsequent chat turns in this app.
-    func switchChatModel(profileID: String, model: String) {
-        guard let api, !chatPreferencePending,
-              profiles.contains(where: { $0.id == profileID }) else { return }
-        let previousChoice = chatModelChoice
-        let previousPicked = chatModelChoiceWasPicked
-        let previousMode = chatModelModeOverride
-        chatModelChoice = ProviderModelChoice(profileID: profileID, model: model)
-        chatModelChoiceWasPicked = true
-        chatModelModeOverride = "manual"
-        error = nil
-        chatPreferencePending = true
-        Task {
-            defer { chatPreferencePending = false }
-            do {
-                try await api.setChatModelChoice(profileID: profileID, model: model)
-                modelSelection = "manual"
-                chatModelModeOverride = nil
-                await loadProfiles()
-            } catch {
-                chatModelChoice = previousChoice
-                chatModelChoiceWasPicked = previousPicked
-                chatModelModeOverride = previousMode
-                self.error = "Could not save chat model: \(error.localizedDescription)"
-            }
-        }
-    }
-
-    /// Set model routing mode: "auto" (Jev decided) or "manual".
-    func setModelSelection(_ mode: String) {
-        guard let api, !chatPreferencePending else { return }
-        let previousOverride = chatModelModeOverride
-        chatModelModeOverride = mode
-        chatPreferencePending = true
-        Task {
-            defer { chatPreferencePending = false }
-            do {
-                try await api.setModelSelection(mode == "auto" ? .auto : .manual)
-                modelSelection = mode
-                chatModelModeOverride = nil
-                await loadProfiles()
-                error = nil
-            } catch {
-                chatModelModeOverride = previousOverride
-                self.error = "Could not update model selection: \(error.localizedDescription)"
-            }
-        }
-    }
-
-    /// Set reasoning effort in manual mode (e.g. "low", "medium", "high").
-    func setChatThinkingLevel(_ level: String) {
-        guard let api, !chatPreferencePending else { return }
-        currentThinkingLevel = level
-        chatPreferencePending = true
-        Task {
-            defer { chatPreferencePending = false }
-            do {
-                try await api.setThinkingLevel(level)
-                await loadProfiles()
-                error = nil
-            } catch {
-                self.error = "Could not update thinking level: \(error.localizedDescription)"
-            }
-        }
     }
 }

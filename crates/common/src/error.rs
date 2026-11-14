@@ -1,4 +1,4 @@
-use axum::{Json, http::StatusCode, response::IntoResponse};
+use axum::{http::StatusCode, response::IntoResponse, Json};
 use serde::Serialize;
 use thiserror::Error;
 
@@ -24,7 +24,7 @@ pub enum AppError {
     Validation(String),
     #[error("conflict: {0}")]
     Conflict(String),
-    /// Autonomous work refused or aborted by the kill switch or an auto-pause.
+    /// Autonomous work refused by an auto-pause.
     #[error("{}: {1}", .0.as_str())]
     Halted(HaltReason, String),
     /// A refusal clients can match on by `code`.
@@ -38,14 +38,12 @@ pub enum AppError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HaltReason {
-    KillSwitch,
     AgentPaused,
 }
 
 impl HaltReason {
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::KillSwitch => "kill_switch",
             Self::AgentPaused => "agent_paused",
         }
     }

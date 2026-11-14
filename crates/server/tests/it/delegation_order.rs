@@ -18,7 +18,7 @@ static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 async fn recoverable_delegations_overlap_and_keep_both_results() {
     let _lock = TEST_LOCK.lock().await;
     let home = tempfile::tempdir().expect("disposable home");
-    rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
+    crate::support::team::seed(home.path()).expect("seed the shared team");
     let h = ToolHarness::start(home.path(), |_| {}).await;
 
     let research = "Research the saffron tea market in Hanoi.";
@@ -136,7 +136,7 @@ fn teammate_user_tasks(requests: &[serde_json::Value], marker: &str) -> Vec<Stri
 async fn two_delegations_to_one_teammate_do_not_overlap() {
     let _lock = TEST_LOCK.lock().await;
     let home = tempfile::tempdir().expect("disposable home");
-    rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
+    crate::support::team::seed(home.path()).expect("seed the shared team");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let first = "First Stego task: list the tea stalls.";
     let second = "Second Stego task: name the best stall.";
@@ -202,7 +202,7 @@ async fn two_delegations_to_one_teammate_do_not_overlap() {
 async fn a_fifth_top_level_delegation_waits_for_a_slot() {
     let _lock = TEST_LOCK.lock().await;
     let home = tempfile::tempdir().expect("disposable home");
-    rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
+    crate::support::team::seed(home.path()).expect("seed the shared team");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let tasks = [
         ("stego", "Slot task for Stego."),
@@ -273,7 +273,7 @@ async fn a_fifth_top_level_delegation_waits_for_a_slot() {
 async fn nested_same_teammate_calls_do_not_overlap() {
     let _lock = TEST_LOCK.lock().await;
     let home = tempfile::tempdir().expect("disposable home");
-    rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
+    crate::support::team::seed(home.path()).expect("seed the shared team");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let first = "First nested Stego task: list the tea stalls.";
     let second = "Second nested Stego task: name the best stall.";
@@ -384,7 +384,7 @@ async fn nested_same_teammate_calls_do_not_overlap() {
 async fn self_nested_delegation_fails_fast() {
     let _lock = TEST_LOCK.lock().await;
     let home = tempfile::tempdir().expect("disposable home");
-    rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
+    crate::support::team::seed(home.path()).expect("seed the shared team");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let nested_task = "Stego nested task for itself.";
     let stego_task = json!({"steps": [[
@@ -446,7 +446,7 @@ async fn self_nested_delegation_fails_fast() {
 async fn cyclic_delegation_releases_sessions_for_reuse() {
     let _lock = TEST_LOCK.lock().await;
     let home = tempfile::tempdir().expect("disposable home");
-    rushdino_common::starter_team::seed(home.path()).expect("seed the shared team");
+    crate::support::team::seed(home.path()).expect("seed the shared team");
     let h = ToolHarness::start(home.path(), |_| {}).await;
 
     let cycle_leaf = "A cycle must not open this Stego turn.";

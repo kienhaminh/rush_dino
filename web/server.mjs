@@ -17,12 +17,6 @@ const DEFAULT_SERVER_URL = "http://127.0.0.1:28847";
 const DEFAULT_PORT = 3000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const LOOPBACK_HOST = "127.0.0.1";
-const STUDIO_FRAME_PREFIX = "/studio-frame/";
-const STUDIO_CSP_HEADER = "x-rushdino-studio-csp";
-const STUDIO_FRAME_KEY_HEADER = "x-rushdino-studio-frame-key";
-// For a Studio response that carries no policy of its own, such as an error.
-const STUDIO_FALLBACK_POLICY =
-  "sandbox; default-src 'none'; frame-ancestors 'self'";
 const CONTENT_TYPES = new Map([
   [".css", "text/css; charset=utf-8"],
   [".html", "text/html; charset=utf-8"],
@@ -169,10 +163,7 @@ async function handleRequest(request, response, context) {
   const launchToken = launchTokenOf(request, target, pathname);
   if (launchToken !== null)
     return launch(response, launchToken, pathname, context);
-  if (
-    (pathname.startsWith("/api/") || isStudioFile(pathname)) &&
-    !pathname.startsWith(STUDIO_FRAME_PREFIX)
-  ) {
+  if (pathname.startsWith("/api/")) {
     if (request.headers[CALLER_TOKEN_HEADER] !== undefined)
       return sendText(
         response,
@@ -195,23 +186,6 @@ async function handleRequest(request, response, context) {
       expectedPort,
     );
   }
-  const studioFile = studioFileRoute(pathname);
-  if (studioFile) {
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      response.setHeader("allow", "GET, HEAD");
-      return sendText(response, 405, "Method Not Allowed");
-    }
-    return proxyRequest(
-      request,
-      response,
-      studioFile.target,
-      studioFile.target,
-      context,
-      { studioFrameKey: studioFile.key },
-    );
-  }
-  if (pathname.startsWith(STUDIO_FRAME_PREFIX))
-    return sendText(response, 404, "Not Found");
   if (pathname.startsWith("/api/") || pathname === "/healthz") {
     if (!SUPPORTED_METHODS.has(request.method)) {
       response.setHeader("allow", "GET, HEAD, POST, PUT, PATCH, DELETE");
@@ -301,8 +275,7 @@ function proxyUpgrade(request, socket, head, context) {
 
 function launchTokenOf(request, target, pathname) {
   if (request.method !== "GET" && request.method !== "HEAD") return null;
-  if (pathname.startsWith("/api/") || pathname.startsWith(STUDIO_FRAME_PREFIX))
-    return null;
+  if (pathname.startsWith("/api/")) return null;
   const { search } = splitTarget(target);
   return new URLSearchParams(search).get("launch");
 }
@@ -414,37 +387,6 @@ function splitTarget(target) {
     : { pathname: target.slice(0, queryAt), search: target.slice(queryAt) };
 }
 
-function isPanelAsset(pathname) {
-  return (
-    pathname === "/openui/panel.html" ||
-    /^\/openui\/assets\/[a-zA-Z0-9_.-]+\.(js|css)$/.test(pathname)
-  );
-}
-
-// Maps `/studio-frame/<id>/<revision>/<key>/<path>` to the operator's Studio
-// file route and the frame key it must present; its response carries the
-// revision's own policy (ADR 0035).
-function studioFileRoute(pathname) {
-  const match =
-    /^\/studio-frame\/([a-z0-9][a-z0-9-]*)\/(\d+)\/([A-Za-z0-9_-]+)\/([A-Za-z0-9._/-]+)$/.exec(
-      pathname,
-    );
-  return match
-    ? {
-        target: `/api/studios/${match[1]}/revisions/${match[2]}/files/${match[4]}`,
-        key: match[3],
-      }
-    : null;
-}
-
-// A Studio file through the frame route or the operator's file route.
-function isStudioFile(pathname) {
-  return (
-    pathname.startsWith(STUDIO_FRAME_PREFIX) ||
-    /^\/api\/studios\/[^/]+\/revisions\/[^/]+\/files\//.test(pathname)
-  );
-}
-
 function validateBrowserRequest(request, port, developmentOrigins, pathname) {
   const match = /^(localhost|127\.0\.0\.1):(\d+)$/.exec(
     request.headers.host ?? "",
@@ -457,31 +399,6 @@ function validateBrowserRequest(request, port, developmentOrigins, pathname) {
   const allowedOrigin =
     originHeader === requestOrigin ||
     (developmentOrigins !== null && developmentOrigins.includes(originHeader));
-
-  // Opaque sandbox frames can load only the public offline renderer assets.
-  // They never inherit the shell's authenticated API proxy access.
-  if (
-    isPanelAsset(pathname) &&
-    (request.method === "GET" || request.method === "HEAD") &&
-    (originHeader === undefined || originHeader === "null")
-  )
-    return { ok: true };
-
-  // A Studio runs only inside the shell's frame, never as a top-level page.
-  if (
-    isStudioFile(pathname) &&
-    request.headers["sec-fetch-dest"] === "document"
-  )
-    return { ok: false, status: 403, message: "Forbidden" };
-
-  // Opaque-origin Studio frames load their own files cross-site; the frame
-  // key in the path keeps other sites out.
-  if (
-    pathname.startsWith(STUDIO_FRAME_PREFIX) &&
-    (request.method === "GET" || request.method === "HEAD") &&
-    (originHeader === undefined || originHeader === "null" || allowedOrigin)
-  )
-    return { ok: true };
 
   const fetchSite = request.headers["sec-fetch-site"];
   if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
@@ -501,7 +418,7 @@ function validateBrowserRequest(request, port, developmentOrigins, pathname) {
 
 function isWorkspaceRoute(pathname) {
   return (
-    /^\/(chat|projects|inbox|tasks|processes|workflows|executions|team-activity|agents|studios|experiments|learning|automations|brain|settings)(?:\/|$)/.test(
+    /^\/(chat|team-activity|agents|learning|brain|settings)(?:\/|$)/.test(
       pathname,
     ) &&
     !/[%\\]/.test(pathname) &&
@@ -551,13 +468,6 @@ async function serveAsset(request, response, pathname, assetsRoot) {
     return sendText(response, 404, "Not Found");
 
   response.statusCode = 200;
-  if (pathname === "/openui/panel.html") {
-    response.setHeader(
-      "content-security-policy",
-      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src blob:; img-src 'self' data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
-    );
-    response.setHeader("x-frame-options", "SAMEORIGIN");
-  }
   response.setHeader(
     "content-type",
     CONTENT_TYPES.get(extname(canonicalPath).toLowerCase()) ??
@@ -580,9 +490,7 @@ async function proxyRequest(
   target,
   pathname,
   { serverUrl, secret },
-  { studioFrameKey = null } = {},
 ) {
-  const studioFrame = studioFrameKey !== null;
   const bodyResult = await readBodyLimited(request);
   if (bodyResult.tooLarge) return sendText(response, 413, "Payload Too Large");
   if (bodyResult.error) return sendText(response, 400, "Bad Request");
@@ -591,7 +499,6 @@ async function proxyRequest(
   const headers = forwardedRequestHeaders(request.headers);
   // Frame the buffered bytes explicitly: DELETE does not default to chunked bodies.
   headers["content-length"] = String(bodyResult.body.length);
-  if (studioFrame) headers[STUDIO_FRAME_KEY_HEADER] = studioFrameKey;
   if (pathname !== "/healthz") {
     headers.authorization = createAuthorizationHeader(
       secret,
@@ -628,7 +535,7 @@ async function proxyRequest(
     upstreamResponse = upstream;
     response.statusCode = upstream.statusCode ?? 502;
     if (upstream.statusMessage) response.statusMessage = upstream.statusMessage;
-    forwardedResponseHeaders(upstream.headers, response, studioFrame);
+    forwardedResponseHeaders(upstream.headers, response);
     upstream.once("error", () => {
       if (!response.headersSent) sendText(response, 502, "Bad Gateway");
       else response.destroy();
@@ -700,7 +607,6 @@ function forwardedRequestHeaders(source) {
   hopHeaders.add(SESSION_HEADER);
   hopHeaders.add("sec-websocket-protocol");
   hopHeaders.add(CALLER_TOKEN_HEADER);
-  hopHeaders.add("x-rushdino-task-token");
 
   const headers = {};
   for (const [name, value] of Object.entries(source)) {
@@ -715,7 +621,7 @@ function forwardedRequestHeaders(source) {
   return headers;
 }
 
-function forwardedResponseHeaders(source, response, studioFrame) {
+function forwardedResponseHeaders(source, response) {
   const hopHeaders = new Set(HOP_BY_HOP_HEADERS);
   const gatewaySecurityHeaders = new Set([
     "cache-control",
@@ -733,23 +639,11 @@ function forwardedResponseHeaders(source, response, studioFrame) {
       value !== undefined &&
       !hopHeaders.has(normalizedName) &&
       !gatewaySecurityHeaders.has(normalizedName) &&
-      !normalizedName.startsWith("access-control-") &&
-      normalizedName !== STUDIO_CSP_HEADER
+      !normalizedName.startsWith("access-control-")
     ) {
       response.setHeader(name, value);
     }
   }
-  // Any Studio file, framed or opened directly, keeps its revision's policy.
-  const studioPolicy = source[STUDIO_CSP_HEADER];
-  if (studioPolicy || studioFrame) {
-    response.setHeader(
-      "content-security-policy",
-      typeof studioPolicy === "string" ? studioPolicy : STUDIO_FALLBACK_POLICY,
-    );
-    response.setHeader("x-frame-options", "SAMEORIGIN");
-  }
-  // Studio frame responses are readable from any origin.
-  if (studioFrame) response.setHeader("access-control-allow-origin", "*");
 }
 
 function isInside(root, target) {

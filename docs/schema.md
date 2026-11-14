@@ -6,10 +6,8 @@ timestamp order through [`db::open_and_migrate`](../crates/common/src/db.rs).
 Automatic shell-review evidence and outcomes live in `shell_reviews`, independently
 of lossy trace projections. Records are action-specific audit evidence, never reusable
 execution grants; a pending or interrupted record carries no authorization.
-Assessment JSON retains optional historical `signals.action_reference`,
-`signals.reference_support` and `signals.reference_conflict` fields. Old records
-remain readable; current provider responses must supply the action-reference
-Choice, and the host derives target-comparison signals before authorization.
+Old assessments may carry `signals.action_reference`, `signals.reference_support` and
+`signals.reference_conflict`; readers ignore them.
 No saved assessment is replayed as a grant.
 
 A recoverable turn stores one call chain in `turn_checkpoints`. Each suspended shell command is its own `approval_requests` row, so one sibling's approval does not replace another's. `shell_inflight` records a shell before it launches; a row still running after restart is an unknown outcome, not a second launch (ADR 0093).
@@ -23,7 +21,7 @@ remain immutable. Unconverted question-log rows and the question checkpoint are 
 captured in the direct operator run's admission transaction. It is private review
 evidence, including an optional reference to the prior denied command, not another grant.
 Neither the transcript nor the prior action is reconstructed after admission.
-Legacy, relayed and other untrusted admissions leave
+Legacy and other untrusted admissions leave
 it null; review never reconstructs it from later or backdated transcript writes.
 A snapshot containing recognized credentials is persisted only as an unavailable
 marker, before any provider request.
@@ -31,7 +29,12 @@ marker, before any provider request.
 Successful context compaction or reset records its boundary time on the conversation so
 idle maintenance cannot reuse a pre-compaction measurement after restart.
 
-Tasks retain the validated origin conversation captured at admission, so asynchronous results return to the requesting conversation. User notification intents preserve channel provenance and delivery identity. Progress is separate from model history; outcome intents commit with their canonical transcript message. Delivery replays an eligible intent through the outbox rather than synthesizing notifications from historical transcripts. `telegram_outbox` pins each claimed message to its bot, destination, payload and transport. Bot API persists an unconfirmed claim before HTTP; only verified non-delivery requeues it (ADR 0091). MTProto persists a unique nonzero random ID per bot before its RPC, reuses it for retries and recovers interrupted sends on startup. Migration pins legacy rows to Bot API so a switch cannot replay their uncertain effects (ADR 0092).
+User notification intents (`send_user` progress) stay separate from model history; outcome intents commit with their canonical transcript message.
+
+Main Steering requests retain their request identity and canonical user message in
+`run_steering`, including after the run ends so uncertain delivery can be retried
+without duplicating a message. Admission and the run's closing barrier use the
+same SQLite writer transaction boundary (ADR 0010).
 
 ## Rules
 
@@ -42,7 +45,7 @@ Tasks retain the validated origin conversation captured at admission, so asynchr
   enforces; link the ADR when one made the decision.
 - SQL sources must retain LF line endings on every platform; `.gitattributes`
   keeps checkout conversion from changing embedded migration checksums.
-- SQLite owns durable run, policy, approval and delivery state. FTS indexes,
+- SQLite owns durable run, policy and approval state. FTS indexes,
   rollups and other projections are derived and must stay rebuildable.
 - A transaction that may write after it reads opens with `BEGIN IMMEDIATE`, in
   tests too. A deferred one fails with "database is locked" when another

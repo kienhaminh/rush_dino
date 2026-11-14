@@ -13,10 +13,9 @@ use reqwest::Method;
 use rushdino_agent::BackgroundKind;
 use serde_json::{json, Value};
 
-const EXPECTED: [(&str, &[&str]); 3] = [
+const EXPECTED: [(&str, &[&str]); 2] = [
     ("machine_review", &["bash", "read"]),
     ("disk_review", &["bash", "read"]),
-    ("automation_investigation", &["bash", "read"]),
 ];
 
 async fn run_background(h: &ToolHarness, kind: &str, message: &str) -> Value {

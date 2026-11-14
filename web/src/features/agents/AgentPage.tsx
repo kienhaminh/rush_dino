@@ -21,7 +21,7 @@ import {
   PageHeading,
 } from "../../components/PageHeading";
 import { AgentAvatar } from "./AgentAvatar";
-import { agentsApi, agentKeys, agentProjectLabel } from "./api";
+import { agentsApi, agentKeys } from "./api";
 import type { AgentFile } from "./api";
 import { AgentFileEditor } from "./AgentFileEditor";
 
@@ -94,7 +94,6 @@ export function AgentPage() {
               <dl>
                 <DetailRow label="Model" value={agent.resolvedModel} />
                 <DetailRow label="Tier" value={agent.modelTier} />
-                <DetailRow label="Projects" value={agentProjectLabel(agent)} />
                 <DetailRow label="Role" value={agent.teamRole} />
               </dl>
             </DetailSection>

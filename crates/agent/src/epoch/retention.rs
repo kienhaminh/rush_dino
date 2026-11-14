@@ -41,12 +41,7 @@ pub struct CleanupSummary {
 const CANDIDATES: &str = r#"
 WITH protected(epoch_id) AS (
     SELECT epoch_id FROM conversation_epochs
-    UNION SELECT epoch_id FROM workflow_run_epochs
-    UNION SELECT epoch_id FROM command_tasks WHERE epoch_id IS NOT NULL
-    UNION SELECT epoch_id FROM trials
     UNION SELECT epoch_id FROM trace_spans WHERE epoch_id IS NOT NULL
-    UNION SELECT j.value FROM issues i, json_tree(i.last_evidence_json) j
-      WHERE j.key = 'epochId' AND j.type = 'text'
 ), expired_history AS (
     SELECT h.rowid AS id FROM conversation_epoch_history h
     WHERE ?2 > 0 AND julianday(h.bound_at) < julianday(?1)

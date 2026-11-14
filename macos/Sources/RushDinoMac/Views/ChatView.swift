@@ -154,7 +154,7 @@ struct ChatTranscriptView: View {
                         UserTurn(
                             message: message,
                             edit: !live && message.id == lastUser?.id ? {
-                                store.editInComposer(message.content, projectID: message.projectId)
+                                store.editInComposer(message.content)
                                 focusComposer()
                             } : nil
                         )
@@ -162,7 +162,7 @@ struct ChatTranscriptView: View {
                         if !live, let traceId = unanswered[message.id] {
                             FailureBubble(
                                 retry: message.id == lastUser?.id ? {
-                                    store.sendMessage(message.content, projectID: message.projectId)
+                                    store.sendMessage(message.content)
                                 } : nil,
                                 openTrace: { store.openTurnTrace(traceId) }
                             )
@@ -177,7 +177,7 @@ struct ChatTranscriptView: View {
                             stopped: agent.messageIDs.contains(where: store.stoppedMessageIDs.contains),
                             worked: worked[agent.id],
                             askAgain: !live && turn.id == turns.last?.id
-                                ? lastUser.map { user in { store.sendMessage(user.content, projectID: user.projectId) } } : nil,
+                                ? lastUser.map { user in { store.sendMessage(user.content) } } : nil,
                             openTrace: agent.traceId == nil ? nil : { store.openTrace(for: agent) }
                         )
                     }

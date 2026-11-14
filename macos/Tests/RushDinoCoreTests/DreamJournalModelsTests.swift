@@ -77,7 +77,7 @@ final class DreamJournalModelsTests: XCTestCase {
         XCTAssertEqual(journal.housekeeping.first?.change.status, "dropped")
     }
 
-    /// `dreaming_gate.json`: `dreaming_gate::project_changes_apply_and_team_wide_guidance_waits_until_it_expires`.
+    /// `dreaming_gate.json`: `dreaming_gate::scoped_changes_apply_and_team_wide_guidance_waits_until_it_expires`.
     func testUnansweredProposalsShowAsExpiredNotNow() throws {
         let journal = try fixture("dreaming_gate")
 

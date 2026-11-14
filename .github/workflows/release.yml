@@ -78,9 +78,6 @@ jobs:
         run: |
           test -f web/dist/index.html
           cargo build --locked --release --target ${{ matrix.target }} -p rushdino-cli
-          if [[ "${{ matrix.target }}" == *apple* ]]; then
-            cargo build --locked --release --target ${{ matrix.target }} -p rushdino-supervisor
-          fi
           suffix=""
           if [[ "${{ matrix.target }}" == *windows* ]]; then suffix=".exe"; fi
           target/${{ matrix.target }}/release/rushdino${suffix} --help > /dev/null
@@ -91,9 +88,7 @@ jobs:
           if [[ "${{ matrix.target }}" == *windows* ]]; then suffix=".exe"; fi
           cp target/${{ matrix.target }}/release/rushdino${suffix} dist/${{ matrix.artifact }}
           if [[ "${{ matrix.target }}" == *apple* ]]; then
-            cp target/${{ matrix.target }}/release/rushdino-supervisor dist/rushdino-supervisor-${{ matrix.target == 'aarch64-apple-darwin' && 'macos-aarch64' || 'macos-x86_64' }}
             codesign --force --sign - dist/${{ matrix.artifact }}
-            codesign --force --sign - dist/rushdino-supervisor-*
           fi
           cd dist
           python3 -c 'import hashlib,pathlib; files=list(pathlib.Path(".").glob("rushdino-*")); [(p.with_name(p.name+".sha256").write_text(hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name+"\n",encoding="ascii")) for p in files]'

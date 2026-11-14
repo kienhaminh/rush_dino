@@ -55,15 +55,14 @@ function RailButton({
 
 /**
  * The always-visible icon rail on desktop, topped by the RushDino logo. The
- * sidebar belongs to the pages that have one (Projects, Settings): hovering
- * Projects peeks at it, and `SidebarToggle` pins it open beside the rail.
+ * sidebar belongs to the pages that have one (Chat, Settings): hovering
+ * Home peeks at it, and `SidebarToggle` pins it open beside the rail.
  */
 export function WorkspaceRail({
   open,
   onPeek,
   onSearch,
   homeActive,
-  projectsActive,
   items,
   settingsActive,
   connection,
@@ -73,7 +72,6 @@ export function WorkspaceRail({
   onPeek: (show: boolean) => void;
   onSearch: () => void;
   homeActive: boolean;
-  projectsActive: boolean;
   items: RailItem[];
   settingsActive: boolean;
   connection: "connecting" | "connected" | "offline";
@@ -111,25 +109,12 @@ export function WorkspaceRail({
             to="/chat"
             aria-label="Home"
             aria-current={homeActive ? "page" : undefined}
-          />
-        }
-      >
-        <QuietIcon name="home" />
-      </RailButton>
-      <RailButton
-        label="Projects"
-        active={projectsActive}
-        render={
-          <Link
-            to="/projects"
-            aria-label="Projects"
-            aria-current={projectsActive ? "page" : undefined}
             onMouseOver={() => peek(true)}
             onMouseOut={() => peek(false)}
           />
         }
       >
-        <QuietIcon name="folder" />
+        <QuietIcon name="home" />
       </RailButton>
       <RailButton
         label="Search workspace"

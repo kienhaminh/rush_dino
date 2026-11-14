@@ -48,7 +48,6 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
         store
             .append(NewObservation {
                 source_id: source.into(),
-                project_id: None,
                 provenance,
                 kind: ObservationKind::Correction,
                 signal: None,
@@ -120,7 +119,6 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
     store
         .append(NewObservation {
             source_id: "unrelated".into(),
-            project_id: None,
             provenance: Provenance::User,
             kind: ObservationKind::Correction,
             signal: None,
@@ -140,7 +138,6 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
         store
             .append(NewObservation {
                 source_id: source.into(),
-                project_id: None,
                 provenance: Provenance::User,
                 kind: ObservationKind::Correction,
                 signal: None,
@@ -167,7 +164,6 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
         store
             .append(NewObservation {
                 source_id: source.into(),
-                project_id: None,
                 provenance: Provenance::User,
                 kind: ObservationKind::Correction,
                 signal: None,
@@ -225,7 +221,6 @@ async fn declined_batch_does_not_starve_later_observations() {
         store
             .append(NewObservation {
                 source_id: format!("batch-{n}"),
-                project_id: None,
                 provenance: Provenance::User,
                 kind: ObservationKind::Correction,
                 signal: None,
@@ -295,7 +290,6 @@ async fn proposal_provider_failure_leaves_other_dream_stages_and_retry_available
         store
             .append(NewObservation {
                 source_id: format!("retry-{n}"),
-                project_id: None,
                 provenance: Provenance::User,
                 kind: ObservationKind::Correction,
                 signal: None,
@@ -353,7 +347,6 @@ async fn malformed_candidate_retries_and_invalid_skill_does_not_keep_dreaming() 
         store
             .append(NewObservation {
                 source_id: format!("invalid-{n}"),
-                project_id: None,
                 provenance: Provenance::User,
                 kind: ObservationKind::Correction,
                 signal: None,

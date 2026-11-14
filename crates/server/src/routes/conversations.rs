@@ -1,6 +1,5 @@
 use axum::{extract::Path, extract::Query, extract::State, Json};
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
 use tracing::debug;
 
 use rushdino_agent::{epoch::EpochStatus, InputRequest, RunSnapshot, RunState};
@@ -36,22 +35,12 @@ pub struct ConversationMetrics {
 #[serde(rename_all = "camelCase")]
 pub struct ConversationDetail {
     pub id: String,
-    pub project_id: Option<String>,
-    pub messages: Vec<ConversationMessage>,
+    pub messages: Vec<rushdino_common::models::Message>,
     pub pending_input_requests: Vec<InputRequest>,
     pub latest_metrics: Option<ConversationMetrics>,
     pub active_run: Option<RunSnapshot>,
     #[serde(flatten)]
     pub epoch: EpochStatus,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConversationMessage {
-    #[serde(flatten)]
-    pub message: rushdino_common::models::Message,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<String>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -165,37 +154,10 @@ pub async fn get_conversation(
     Query(query): Query<EpochQuery>,
 ) -> Result<Json<ConversationDetail>> {
     let engine = state.engine()?;
-    let conversation = engine
+    engine
         .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
         .await?;
-    let mut messages = engine.get_conversation_messages(&id).await?;
-    if matches!(
-        conversation.source.as_str(),
-        "telegram" | "desktop" | "mobile"
-    ) {
-        crate::telegram::notifications::append_progress(state.pool().as_ref(), &id, &mut messages)
-            .await?;
-    }
-    let projects: std::collections::HashMap<String, String> = sqlx::query(
-        "SELECT run_id,project_id FROM runtime_run_projects WHERE origin_conversation_id=?",
-    )
-    .bind(&id)
-    .fetch_all(state.pool().as_ref())
-    .await?
-    .into_iter()
-    .flat_map(|row| {
-        let run: String = row.get("run_id");
-        let project: String = row.get("project_id");
-        ["user", "ack", "result"].map(|phase| (format!("project-{phase}-{run}"), project.clone()))
-    })
-    .collect();
-    let messages = messages
-        .into_iter()
-        .map(|message| ConversationMessage {
-            project_id: projects.get(&message.id).cloned(),
-            message,
-        })
-        .collect();
+    let messages = engine.display_conversation_messages(&id).await?;
     let pending_input_requests = state.input_gate.list_pending_for_conversation(&id).await;
     let latest_metrics = build_latest_metrics(&engine, &id).await.ok().flatten();
     let active_run = engine
@@ -208,17 +170,9 @@ pub async fn get_conversation(
                 RunState::Running | RunState::AwaitingApproval | RunState::AwaitingInput
             )
         });
-    // A Project-bound Studio session's work runs in the Project's Main.
-    let active_run = match active_run {
-        None if conversation.source == rushdino_agent::studios::STUDIO_SESSION_SOURCE => {
-            engine.project_requests.open_studio_request(&id).await?
-        }
-        run => run,
-    };
     let epoch = engine.conversation_epoch_status(&id, query.pending).await?;
     Ok(Json(ConversationDetail {
         id,
-        project_id: conversation.project_id,
         messages,
         pending_input_requests,
         latest_metrics,

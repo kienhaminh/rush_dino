@@ -1,6 +1,7 @@
 pub mod antigravity_images;
 pub mod api_routes;
 mod background_choice;
+mod background_workers;
 mod chat_broadcast;
 #[cfg(target_os = "macos")]
 mod codex_app_server;
@@ -9,9 +10,7 @@ mod codex_image_service;
 mod codex_images;
 mod codex_oauth;
 pub mod commands;
-pub mod cron_runtime;
 mod dream_schedule;
-pub mod environments;
 mod epoch_retention;
 mod host_metrics;
 mod idle_activity;
@@ -20,15 +19,13 @@ mod idle_pending_epochs;
 #[cfg(target_os = "macos")]
 mod image_artifacts;
 pub mod input_request_gate;
-mod knowledge_graph_bridge;
 mod local_cli;
 pub mod mcp_manager;
 pub mod middleware;
 mod oauth_callback;
 mod opencode_catalog;
 mod openrouter_catalog;
-pub mod orchestration;
-mod project_store;
+pub mod operator;
 mod provider_connections;
 mod provider_runtime;
 pub mod request_auth;
@@ -39,16 +36,12 @@ mod runtime_log_store;
 mod runtime_state;
 mod startup;
 pub mod state;
-pub mod suite_schedules;
 mod system_broker;
-mod telegram;
 mod trace_retention;
 mod update_maintenance;
 mod usage_pricing;
 mod vercel_catalog;
 pub mod web_host;
-pub mod web_listener;
-mod writable_folders;
 pub mod ws;
 
 use std::sync::Arc;
@@ -59,16 +52,6 @@ use std::future::IntoFuture;
 
 use axum::{middleware as axum_middleware, Router};
 pub use state::AppState;
-
-/// Runs one dream-scheduler pass. Test harness only: production startup never
-/// calls this; it waits on the fixed 60s overnight tick inside `ServerServices::start`.
-#[cfg(feature = "test-support")]
-pub async fn run_due_dreams_for_tests(
-    state: &AppState,
-    booted: chrono::DateTime<chrono::Utc>,
-) -> rushdino_common::Result<()> {
-    dream_schedule::run_due_dreams(state, booted).await
-}
 
 /// Runs the production idle-Epoch scan without changing the production timer.
 #[cfg(feature = "test-support")]
@@ -84,7 +67,7 @@ pub use codex_images::with_scratch_in_for_tests as with_codex_image_scratch_in_f
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
-use rushdino_common::{asset_sync, db, init, AppConfig, AppError, CredentialsConfig, Result};
+use rushdino_common::{db, init, AppConfig, AppError, CredentialsConfig, Result};
 
 use crate::{
     middleware::{body_limit_middleware, cors_layer, rate_limit_middleware},
@@ -93,7 +76,8 @@ use crate::{
     runtime_log_store::RuntimeLogStore,
 };
 
-/// Build the Axum application router and return initialized state.
+/// Build the router and recover core state without activating background workers.
+/// Call `AppState::start_background_workers` before serving requests.
 pub async fn build_app_with_state(
     config: Arc<AppConfig>,
     credentials: Arc<CredentialsConfig>,
@@ -124,16 +108,25 @@ async fn build_app_with_endpoint(
     prepare_state: fn(AppState) -> AppState,
 ) -> Result<(Router, AppState)> {
     rushdino_agent::approval_review::interrupt_pending(&pool).await?;
-    rushdino_common::starter_team::ensure_shared_pm(&config.data_dir)?;
     let credentials = request_auth::with_operator_secret(credentials, &credentials_path)?;
-    let orchestration = Arc::new(orchestration::OrchestrationService::new(&config, &pool).await?);
+    let safety = Arc::new(
+        rushdino_agent::safety::Safety::load(
+            (*pool).clone(),
+            config.limits.consecutive_failures_before_pause,
+        )
+        .await?,
+    );
+    let operator = Arc::new(operator::OperatorIdentity::new(&pool).await?);
     let services = startup::ServerServices::new(
         config.clone(),
         credentials,
-        config_path,
-        credentials_path,
+        runtime_state::RuntimeConfigPaths {
+            config: config_path,
+            credentials: credentials_path,
+        },
         pool,
-        orchestration,
+        safety,
+        operator,
         endpoint,
     )?;
     let state = prepare_state(services.start().await?);
@@ -152,19 +145,6 @@ async fn build_app_with_endpoint(
         .with_state(state.clone());
 
     Ok((app, state))
-}
-
-/// Build the Axum application router with all state wired up.
-pub async fn build_app(
-    config: Arc<AppConfig>,
-    credentials: Arc<CredentialsConfig>,
-    config_path: std::path::PathBuf,
-    credentials_path: std::path::PathBuf,
-    pool: Arc<SqlitePool>,
-) -> Result<Router> {
-    let (app, _) =
-        build_app_with_state(config, credentials, config_path, credentials_path, pool).await?;
-    Ok(app)
 }
 
 /// Runs the server on the default home. `api_secret` is the operator secret a launching app hands
@@ -227,55 +207,25 @@ async fn run_server_with_state(
             );
         }
         tracing::info!("browser workspace listening on http://{web_addr}");
-        state
-            .environments
-            .set_shared_port(web_listener.local_addr()?.port());
         Some((web_listener, web_app))
     } else {
         None
     };
 
-    if config.environments.proxy_enabled {
-        let proxy_addr = ("127.0.0.1", config.environments.proxy_port);
-        match TcpListener::bind(proxy_addr).await {
-            Ok(listener) => {
-                let port = listener.local_addr()?.port();
-                state.environments.set_proxy_port(port);
-                tracing::info!("environment proxy listening on http://*.localhost:{port}");
-                tokio::spawn(environments::proxy::serve(
-                    listener,
-                    state.environments.clone(),
-                ));
-            }
-            Err(error) => tracing::warn!(
-                %error,
-                port = config.environments.proxy_port,
-                "environment proxy cannot bind; environments are reachable on their direct ports"
-            ),
-        }
-    }
-
-    let asset_home = init::default_home_dir();
-    tokio::spawn(async move {
-        if let Err(e) = asset_sync::sync_bundled_assets(&asset_home).await {
-            tracing::warn!("asset_sync failed: {e}");
-        }
-    });
-
+    state.start_background_workers().await?;
     let idle_epochs = tokio::spawn(idle_pending_epochs::run(state.runtime.clone()));
     let idle_compaction = tokio::spawn(crate::idle_compaction::run(state.runtime.clone()));
     let api = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
     let serving = async {
         match web {
             Some((web_listener, web_app)) => {
-                let web = web_listener::serve(
-                    web_listener,
-                    web_app,
-                    state.environments.clone(),
-                    Arc::new(web_host::operator_hosts(&config.web)),
-                    shutdown_signal(),
-                );
-                let (api, ()) = tokio::join!(api.into_future(), web);
+                let web = axum::serve(web_listener, web_app)
+                    .with_graceful_shutdown(shutdown_signal())
+                    .into_future();
+                let (api, web) = tokio::join!(api.into_future(), web);
+                if let Err(error) = web {
+                    tracing::warn!(%error, "web listener ended");
+                }
                 api
             }
             None => api.await,
@@ -294,7 +244,6 @@ async fn run_server_with_state(
     let _ = idle_epochs.await;
     idle_compaction.abort();
     let _ = idle_compaction.await;
-    state.environments.stop_all().await;
     state.runtime.background_processes().shutdown().await;
     served.map_err(|e| AppError::Agent(format!("server error: {e}")))
 }

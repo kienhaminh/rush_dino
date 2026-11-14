@@ -107,7 +107,6 @@ async fn start(
         .port();
     config.host = "127.0.0.1".into();
     config.port = port;
-    config.knowledge_graph.enabled = false;
     config.profiles.push(ProviderProfile {
         id: "main-openai".into(),
         name: "Main OpenAI".into(),

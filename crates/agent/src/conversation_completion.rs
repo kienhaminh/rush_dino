@@ -11,23 +11,17 @@ use crate::{
     epoch::{EpochSnapshot, EpochStore, PromptVariant},
 };
 
-pub(crate) enum TranscriptPolicy<'a> {
-    Preserve {
-        suppressed_reply: Option<&'a str>,
-    },
+pub(crate) enum TranscriptPolicy {
+    Preserve,
     Append,
-    PreserveAndQueue {
-        suppressed_reply: Option<&'a str>,
-        project_id: Option<&'a str>,
-        origin_trace_id: &'a str,
-    },
 }
 
 pub(crate) struct TurnCompletion<'a> {
     pub notification_run: Option<&'a str>,
+    pub run_output: Option<&'a str>,
     pub opening_ids: &'a [String],
     pub messages: &'a [Message],
-    pub transcript: TranscriptPolicy<'a>,
+    pub transcript: TranscriptPolicy,
 }
 
 impl ConversationManager {
@@ -72,6 +66,32 @@ impl ConversationManager {
             .collect();
         let pool = self.pool();
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let (Some(run), Some(output)) = (turn.notification_run, turn.run_output) {
+            use crate::runtime::{
+                store::{FieldUpdate, RunPatch, RunStore},
+                RunState,
+            };
+            let snapshot = RunStore::patch_run_on(
+                &mut tx,
+                run,
+                RunPatch {
+                    state: Some(RunState::Completed),
+                    output_text: FieldUpdate::Set(output.into()),
+                    active_tool: FieldUpdate::Clear,
+                    set_completed_at: true,
+                    event_type: Some("completed".into()),
+                    event_message: Some("Run completed successfully.".into()),
+                    ..RunPatch::default()
+                },
+            )
+            .await?;
+            if snapshot.state != RunState::Completed {
+                tx.commit().await?;
+                return Err(rushdino_common::AppError::Agent(
+                    "run aborted before output publication".into(),
+                ));
+            }
+        }
         let mut stored = Vec::new();
         for message in turn.messages.iter().filter(|message| {
             if message.role == Role::System
@@ -81,54 +101,14 @@ impl ConversationManager {
                 return false;
             }
             match &turn.transcript {
-                TranscriptPolicy::Preserve { suppressed_reply }
-                | TranscriptPolicy::PreserveAndQueue {
-                    suppressed_reply, ..
-                } => {
-                    !(synthetic.contains(message.id.as_str())
-                        || (message.role == Role::Assistant
-                            && message.tool_calls.is_none()
-                            && suppressed_reply
-                                .is_some_and(|reply| message.content.trim() == reply)))
-                }
+                TranscriptPolicy::Preserve => !synthetic.contains(message.id.as_str()),
                 _ => true,
             }
         }) {
-            if let Some(project_run) = message.id.strip_prefix("project-result-") {
-                let cancelled: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_result_synthesis s JOIN runtime_runs r ON r.id=s.synthesis_run_id WHERE s.project_run_id=? AND r.abort_requested=1 AND r.state='running')")
-                    .bind(project_run).fetch_one(&mut *tx).await?;
-                if cancelled {
-                    return Err(rushdino_common::AppError::Agent(
-                        "Main synthesis was cancelled before delivery".into(),
-                    ));
-                }
-            }
             if self
                 .insert_message(&mut tx, conversation_id, message, true)
                 .await?
             {
-                if let Some(project_run) = message.id.strip_prefix("project-result-") {
-                    sqlx::query("INSERT OR IGNORE INTO project_result_messages (run_id,conversation_id,message_id,created_at) SELECT project_run_id,conversation_id,?,? FROM project_result_synthesis WHERE project_run_id=? AND conversation_id=?")
-                        .bind(&message.id).bind(Utc::now().to_rfc3339()).bind(project_run).bind(conversation_id)
-                        .execute(&mut *tx).await?;
-                    rushdino_common::user_notifications::record_outcome(&mut tx, &message.id)
-                        .await?;
-                }
-                if let TranscriptPolicy::PreserveAndQueue {
-                    project_id,
-                    origin_trace_id,
-                    ..
-                } = &turn.transcript
-                {
-                    sqlx::query(
-                        "INSERT INTO kg_ingestion_queue (message_id, project_id, origin_trace_id) VALUES (?, ?, ?)",
-                    )
-                    .bind(&message.id)
-                    .bind(project_id)
-                    .bind(origin_trace_id)
-                    .execute(&mut *tx)
-                    .await?;
-                }
                 stored.push(message.clone());
             }
         }
@@ -143,8 +123,7 @@ impl ConversationManager {
                 &mut tx,
                 conversation_id,
                 run_id,
-                &final_message.id,
-                &final_message.content,
+                final_message,
             )
             .await?;
         }
@@ -160,11 +139,7 @@ impl ConversationManager {
             .bind(serde_json::json!(turn.opening_ids).to_string())
             .fetch_one(&mut *tx)
             .await?;
-        if matches!(
-            turn.transcript,
-            TranscriptPolicy::Preserve { .. } | TranscriptPolicy::PreserveAndQueue { .. }
-        ) && !reset
-        {
+        if matches!(turn.transcript, TranscriptPolicy::Preserve) && !reset {
             if let Some((index, summary)) = summary {
                 if let Some(start) = turn.messages.iter().skip(index + 2).find(|message| {
                     message.role != Role::System && message.is_ephemeral != Some(true)

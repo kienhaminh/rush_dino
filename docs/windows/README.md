@@ -1,6 +1,6 @@
 # Windows
 
-The native x64 CLI includes the Rust server and web workspace. It does not require
+The native x64 CLI includes the Rust server and web app. It does not require
 WSL. Stable releases from v0.1.3 include `rushdino-windows-x86_64.exe` and its
 SHA-256 checksum. Windows CI validates filesystem, CLI and foreground server
 start/stop/restart contracts.
@@ -28,7 +28,7 @@ run `./install.ps1 -InstallDirectory 'C:\Tools\RushDino' -NoPath`.
 Data defaults to `%USERPROFILE%\.rushdino`; set `RUSHDINO_HOME` to use another home.
 Initialization protects that home and credentials with a current-user-only ACL.
 Configure providers using `rushdino configure --help`. `rushdino open` opens the
-web workspace with an authenticated launch link.
+web app with an authenticated launch link.
 
 `rushdino start` registers a Scheduled Task for the current user and home, starts
 it, and starts it again at login. It does not run before login. If Task Scheduler
@@ -51,7 +51,7 @@ Windows SDK, and Bun. In a native Windows checkout:
 ./scripts/windows.ps1 -Action run
 ```
 
-The script builds the web workspace with the committed lockfile, then the native
+The script builds the web app with the committed lockfile, then the native
 CLI. Add `-Release` for an optimized build. `-Action run` serves the built web UI
 and stays attached to the terminal. It is not a source watcher.
 
@@ -61,9 +61,9 @@ Native filesystem access rejects reparse points and protected Windows path alias
 Creating symlinks may require Windows Developer Mode or appropriate privileges;
 failures are surfaced instead of silently changing link behavior.
 
-Confined process/script execution and Seatbelt-dependent provider backends are
+The shell fence and Seatbelt-dependent provider backends are
 unavailable on Windows. Whole-disk scanning and cache cleanup are also unavailable.
-Host metrics, the CLI/server and embedded web workspace have native adapters.
+Host metrics, the CLI/server and embedded web app have native adapters.
 Scheduled Task lifecycle and running-executable installer replacement still need
 validation on a Windows host; CI covers filesystem/ACL and foreground lifecycle.
 
@@ -79,5 +79,5 @@ With an existing WSL2 distribution and its normal non-root Linux user:
 
 Keep the checkout in the Linux filesystem. Linux owns that installation's data
 and services. This script does not create distributions, enable Windows features,
-or reboot. WSL retains the Linux limitation: production confined process/script
-execution is not yet available there.
+or reboot. WSL retains the Linux limitation: the shell fence
+requires Landlock (Linux 6.2+) there.

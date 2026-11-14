@@ -1,6 +1,6 @@
 import type { Message } from "./api";
 
-/** A timestamped trace note. */
+/** A timestamped trace note, used by the task timeline. */
 export type TurnNote = { id: string; text: string; at: string };
 
 type TurnMessage = Pick<
@@ -8,54 +8,39 @@ type TurnMessage = Pick<
   "id" | "role" | "content" | "created_at" | "traceId" | "tool_calls"
 >;
 
-/**
- * How the chat lays out each turn. The steps head the
- * turn's first answer; a run can post several replies, and the first may lack a
- * trace link, so the turn takes any trace among them. Prose before a tool call
- * is hidden unless the turn ended there and it is the answer.
- */
+/** Messages stay visible independently of run status; traces open on demand. */
 export function turnLayout(
   messages: TurnMessage[],
   activeTraceId?: string | null,
 ) {
-  const headers = new Map<number, string>();
-  const notes = new Map<number, TurnNote[]>();
-  const hidden = new Set<number>();
-  const activeNotes: TurnNote[] = [];
-  let activeHeaderIndex: number | null = null;
-  const placed = new Set<string>();
-
-  const layOut = (
-    turn: [number, TurnMessage][],
-    pendingTraceId?: string | null,
-  ) => {
+  const traceIds = new Map<number, string>();
+  const consecutive = new Set<number>();
+  const layOut = (turn: [number, TurnMessage][], fallback?: string | null) => {
     const traceId =
-      turn.map(([, m]) => m.traceId).find(Boolean) ?? pendingTraceId;
-    if (!traceId || placed.has(traceId)) return;
-    placed.add(traceId);
-    const live = traceId === activeTraceId;
-    const lines = turn.filter(
-      ([, m], n) => m.tool_calls?.length && (live || n < turn.length - 1),
-    );
-    lines.forEach(([i]) => hidden.add(i));
-    if (live) {
-      activeHeaderIndex = turn.find(([i]) => !hidden.has(i))?.[0] ?? null;
-      return;
-    }
-    const first = turn.find(([i]) => !hidden.has(i))?.[0];
-    if (first == null) return;
-    headers.set(first, traceId);
+      turn.map(([, message]) => message.traceId).find(Boolean) ?? fallback;
+    turn.forEach(([index, message]) => {
+      const messageTraceId = message.traceId || traceId;
+      if (message.role === "assistant" && messageTraceId)
+        traceIds.set(index, messageTraceId);
+    });
   };
 
   let turn: [number, TurnMessage][] = [];
   messages.forEach((message, index) => {
-    if (message.role !== "user") {
-      turn.push([index, message]);
-      return;
+    if (message.role === "user") {
+      layOut(turn);
+      turn = [];
     }
-    layOut(turn);
-    turn = [];
+    turn.push([index, message]);
+    const previous = messages[index - 1];
+    if (
+      previous &&
+      previous.role === message.role &&
+      new Date(previous.created_at).toDateString() ===
+        new Date(message.created_at).toDateString()
+    )
+      consecutive.add(index);
   });
   layOut(turn, activeTraceId);
-  return { headers, notes, hidden, activeNotes, activeHeaderIndex };
+  return { traceIds, consecutive };
 }

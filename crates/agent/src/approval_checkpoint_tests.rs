@@ -195,17 +195,11 @@ async fn shell_side_effect_survives_restart(stale_request: bool) {
         .execute(&*pool).await.unwrap();
     let broker = Arc::new(RealShellBroker);
     let registry = Arc::new(crate::tool_registry::ToolRegistry::new());
-    let library = Arc::new(crate::library::Library::new(
-        (*pool).clone(),
-        home.path().to_owned(),
-        None,
-    ));
     let policy = Arc::new(std::sync::atomic::AtomicU8::new(2));
     registry.register(ShellExecTool::new(
         60,
         broker.clone(),
         home.path().to_owned(),
-        library,
         crate::danger::Guard::new_with_reviewer_and_policy(
             broker,
             None,
@@ -215,7 +209,6 @@ async fn shell_side_effect_survives_restart(stale_request: bool) {
             None,
             policy,
         ),
-        crate::safety::test_safety().await,
     ));
     let context = ToolExecutionContext {
         actor_id: "main".into(),

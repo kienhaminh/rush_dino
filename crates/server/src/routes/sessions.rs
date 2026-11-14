@@ -4,7 +4,7 @@ use axum::{
 };
 use serde::Serialize;
 
-use rushdino_agent::sessions::{SessionDetail, SessionFilter, SessionSummary};
+use rushdino_agent::sessions::{SessionDetail, SessionSummary};
 use rushdino_common::Result;
 
 use crate::state::AppState;
@@ -18,13 +18,9 @@ pub struct SessionsResponse {
 pub async fn list_sessions(
     State(state): State<AppState>,
     agent: crate::routes::RequestCaller,
-    Query(filter): Query<SessionFilter>,
 ) -> Result<Json<SessionsResponse>> {
     let caller = agent.caller();
-    let items = state
-        .engine()?
-        .list_sessions(&filter, caller.as_ref())
-        .await?;
+    let items = state.engine()?.list_sessions(caller.as_ref()).await?;
     Ok(Json(SessionsResponse { items }))
 }
 

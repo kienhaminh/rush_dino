@@ -51,7 +51,7 @@ impl ModelTurns<'_> {
             "llm_call_context_size"
         );
         let result = match self.delivery {
-            Delivery::Blocking => crate::safety::guarded::chat(self.provider, request).await,
+            Delivery::Blocking => self.provider.chat(request).await,
             Delivery::Streaming(events) => stream_reply(self.provider, request, events).await,
         };
         let mut response = match result {
@@ -91,7 +91,6 @@ impl ModelTurns<'_> {
                 response.content.clone(),
             )
         });
-        crate::project_checkpoint::flush(messages).await?;
         if let Delivery::Streaming(events) = self.delivery {
             let _ = events
                 .send(StreamingEvent::ChatChunk(ChatChunk::end()))
@@ -110,9 +109,8 @@ async fn stream_reply(
         context.actor_id == "main"
             && context.delegation_depth == 0
             && context.turn == crate::caller::Turn::Main
-            && context.conversation_id.as_deref() == Some("desktop")
     });
-    let mut stream = crate::safety::guarded::stream_chat(provider, request).await?;
+    let mut stream = provider.stream_chat(request).await?;
     let mut response = ChatResponse {
         content: String::new(),
         tool_calls: Vec::new(),
@@ -159,12 +157,6 @@ async fn stream_reply(
     }
     if !response.tool_calls.is_empty() {
         response.finish_reason = "tool_calls".to_owned();
-    } else if buffer_text && !response.content.is_empty() {
-        let _ = events
-            .send(StreamingEvent::ChatChunk(ChatChunk::text(
-                response.content.clone(),
-            )))
-            .await;
     }
     Ok(response)
 }

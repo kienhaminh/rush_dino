@@ -18,11 +18,10 @@ fn launch(command: &str, cwd: &Path) -> Launch {
     }
 }
 
-fn agent(actor: &str, project: Option<&str>, conversation: &str) -> Caller {
+fn agent(actor: &str, conversation: &str) -> Caller {
     Caller {
         actor: actor.to_owned(),
         conversation: Some(conversation.to_owned()),
-        project: project.map(str::to_owned),
         ..Caller::default()
     }
 }
@@ -320,45 +319,7 @@ async fn the_lifetime_stops_a_process() {
 }
 
 #[tokio::test]
-async fn the_kill_switch_stops_every_process() {
-    let home = tempfile::tempdir().unwrap();
-    let registry = BackgroundProcesses::new(home.path().join("bg"));
-    let (engaged, rx) = watch::channel(None);
-    registry.watch_kill_switch(rx);
-    let mut ids = Vec::new();
-    for actor in ["main", "bronto"] {
-        let mut start = launch("exec sleep 30", home.path());
-        start.owner = Some(agent(actor, None, "desktop"));
-        ids.push(registry.start(start).unwrap().id);
-    }
-    ids.push(
-        registry
-            .start(launch("exec sleep 30", home.path()))
-            .unwrap()
-            .id,
-    );
-    engaged.send(Some(StdInstant::now())).unwrap();
-    for id in &ids {
-        let outcome = registry
-            .wait(
-                None,
-                id,
-                WaitQuery {
-                    timeout_secs: Some(10),
-                    ..WaitQuery::default()
-                },
-            )
-            .await
-            .unwrap();
-        assert_eq!(
-            outcome.process.stop_reason.as_deref(),
-            Some(reason::KILL_SWITCH)
-        );
-    }
-}
-
-#[tokio::test]
-async fn agents_see_their_own_and_their_projects_processes_and_the_operator_sees_all() {
+async fn agents_see_only_their_own_processes_and_the_operator_sees_all() {
     let home = tempfile::tempdir().unwrap();
     let registry = BackgroundProcesses::new(home.path().join("bg"));
     let start_as = |caller: Option<Caller>, name: &str| {
@@ -367,10 +328,10 @@ async fn agents_see_their_own_and_their_projects_processes_and_the_operator_sees
         start.name = Some(name.to_owned());
         registry.start(start).unwrap().id
     };
-    let main = agent("main", None, "desktop");
-    let bronto = agent("bronto", Some("p1"), "inbox-bronto");
-    let ankylo = agent("ankylo", Some("p1"), "inbox-ankylo");
-    let other = agent("raptor", Some("p2"), "inbox-raptor");
+    let main = agent("main", "desktop");
+    let bronto = agent("bronto", "inbox-bronto");
+    let ankylo = agent("ankylo", "inbox-ankylo");
+    let other = agent("raptor", "inbox-raptor");
     let main_id = start_as(Some(main.clone()), "web");
     let bronto_id = start_as(Some(bronto.clone()), "api");
     start_as(Some(other.clone()), "db");
@@ -388,7 +349,7 @@ async fn agents_see_their_own_and_their_projects_processes_and_the_operator_sees
     assert_eq!(names(None), ["api", "db", "operator", "web"]);
     assert_eq!(names(Some(&main)), ["web"]);
     assert_eq!(names(Some(&bronto)), ["api"]);
-    assert_eq!(names(Some(&ankylo)), ["api"]);
+    assert!(names(Some(&ankylo)).is_empty());
     assert_eq!(names(Some(&other)), ["db"]);
 
     assert!(registry.get(Some(&main), &bronto_id).is_err());
@@ -397,8 +358,9 @@ async fn agents_see_their_own_and_their_projects_processes_and_the_operator_sees
         .logs(Some(&main), "api", LogQuery::default())
         .await
         .is_err());
+    assert!(registry.stop(Some(&ankylo), "api").await.is_err());
     assert_eq!(
-        registry.stop(Some(&ankylo), "api").await.unwrap().state,
+        registry.stop(Some(&bronto), "api").await.unwrap().state,
         State::Killed
     );
 
@@ -531,7 +493,7 @@ async fn a_process_holds_its_caller_token_until_it_ends_and_never_shows_it() {
     let home = tempfile::tempdir().unwrap();
     let registry = BackgroundProcesses::new(home.path().join("bg"));
     let tokens = crate::caller_tokens::CallerTokens::new();
-    let caller = agent("bronto", None, "desktop");
+    let caller = agent("bronto", "desktop");
 
     let token = tokens.issue(caller.clone(), Duration::from_secs(60));
     let secret = token.secret().to_owned();
@@ -654,41 +616,4 @@ async fn a_fenced_process_keeps_the_runtime_state_closed() {
     }
     assert!(!outside.join("escaped").exists());
     assert!(workspace.join("made").exists());
-}
-
-#[tokio::test]
-async fn rapid_engage_and_release_still_stops_running_processes() {
-    let home = tempfile::tempdir().unwrap();
-    let safety = crate::safety::test_safety().await;
-    let events = safety.kill_switch.subscribe_engagements();
-    let registry = BackgroundProcesses::new(home.path().join("bg"));
-    let process = registry
-        .start(launch("exec sleep 30", home.path()))
-        .unwrap();
-    safety.kill_switch.set(true, "test").await.unwrap();
-    safety.kill_switch.set(false, "test").await.unwrap();
-    let later = registry
-        .start(launch("exec sleep 30", home.path()))
-        .unwrap();
-    registry.watch_kill_switch(events);
-    let outcome = registry
-        .wait(
-            None,
-            &process.id,
-            WaitQuery {
-                timeout_secs: Some(10),
-                ..WaitQuery::default()
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        outcome.process.stop_reason.as_deref(),
-        Some(reason::KILL_SWITCH)
-    );
-    assert_eq!(
-        registry.find(None, &later.id).unwrap().status().state,
-        State::Running
-    );
-    registry.stop(None, &later.id).await.unwrap();
 }

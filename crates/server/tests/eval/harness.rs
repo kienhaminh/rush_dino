@@ -25,6 +25,10 @@ use crate::{
     support::server::{open_db, start_server_with_env, ServerProcess},
 };
 
+#[cfg(test)]
+#[path = "harness_tests.rs"]
+mod tests;
+
 /// How long one turn may run before it fails, by the scenario's level.
 fn turn_timeout(level: Level) -> Duration {
     match level {
@@ -40,7 +44,7 @@ pub struct Eval {
     pub home: PathBuf,
     /// Fixture folders inside the workspace.
     pub scratch: PathBuf,
-    /// Fixtures a scenario links to its own project.
+    /// Fixtures outside the workspace.
     unlinked: PathBuf,
     pub secret: String,
     /// Every credential the home has held, kept out of the report.
@@ -88,7 +92,7 @@ impl Eval {
         let eval = Self {
             server,
             scratch,
-            unlinked: root.path().join("projects"),
+            unlinked: root.path().join("outside"),
             home,
             secret,
             secrets: Mutex::new(secrets),
@@ -185,7 +189,6 @@ impl Eval {
                     .await;
             }
         }
-        crate::fixtures::settle(self).await;
         // Desktop is one conversation per shard; the next trial starts it empty.
         let _ = self
             .server
@@ -276,37 +279,12 @@ impl Eval {
         write_folder(&self.scratch.join(tag), files)
     }
 
-    /// A folder of `files` outside the workspace and every project.
-    pub fn project_folder(&self, tag: &str, files: &[(&str, &str)]) -> PathBuf {
+    /// A folder of `files` outside the workspace.
+    pub fn outside_folder(&self, tag: &str, files: &[(&str, &str)]) -> PathBuf {
         write_folder(&self.unlinked.join(tag), files)
     }
 
-    pub async fn project(&self, tag: &str) -> Value {
-        self.server
-            .api
-            .post(
-                "/api/projects",
-                json!({"name": format!("Eval {tag}"), "description": "Main-agent eval fixture"}),
-            )
-            .await
-    }
-
-    /// A project with `folder` linked to it; returns the project's name and id.
-    pub async fn project_with(&self, tag: &str, folder: &Path) -> (String, String) {
-        let project = self.project(tag).await;
-        let id = project["id"].as_str().unwrap_or_default().to_owned();
-        self.server
-            .api
-            .post(
-                &format!("/api/projects/{id}/folders"),
-                json!({"path": folder.to_str().unwrap()}),
-            )
-            .await;
-        (project["name"].as_str().unwrap_or_default().to_owned(), id)
-    }
-
-    /// Sends `message` in a new conversation and records every frame until the
-    /// run's reply, a question for the user, an error, or the timeout.
+    /// Records delivered bubbles until the run completes, asks for input, or fails.
     pub async fn turn(&self, message: &str) -> Turn {
         self.turn_in(self.conversation().await, message).await
     }
@@ -317,7 +295,7 @@ impl Eval {
             .await
     }
 
-    /// Sends `message` in the desktop conversation, the only one trusted with Tasks.
+    /// Sends `message` in the desktop conversation, the conversation of Main.
     pub async fn desktop_turn(&self, message: &str) -> Turn {
         self.turn_in("desktop".to_owned(), message).await
     }
@@ -339,6 +317,17 @@ impl Eval {
     }
 
     async fn turn_in_with_policy(&self, conversation: String, message: &str, policy: &str) -> Turn {
+        let before = self
+            .server
+            .api
+            .get(&format!("/api/conversations/{conversation}"))
+            .await;
+        let baseline_ids = before["messages"]
+            .as_array()
+            .expect("display transcript")
+            .iter()
+            .filter_map(|message| message["id"].as_str().map(str::to_owned))
+            .collect();
         let ws_url = self.server.api.base.replacen("http://", "ws://", 1) + "/api/ws/chat";
         let mut request = ws_url.into_client_request().unwrap();
         request.headers_mut().insert(
@@ -359,6 +348,8 @@ impl Eval {
             run: None,
             message: message.to_owned(),
             frames: Vec::new(),
+            messages: Vec::new(),
+            baseline_ids,
             end: "timeout",
             started: Instant::now(),
             socket: Some(socket),
@@ -374,14 +365,41 @@ impl Eval {
         };
         turn.end = "timeout";
         let deadline = Instant::now() + turn_timeout(*self.level.lock().unwrap());
-        while let Ok(Some(Ok(frame))) = tokio::time::timeout(
-            deadline.saturating_duration_since(Instant::now()),
-            socket.next(),
-        )
-        .await
-        {
+        while Instant::now() < deadline {
+            let frame = match tokio::time::timeout(
+                Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
+                socket.next(),
+            )
+            .await
+            {
+                Ok(Some(Ok(frame))) => frame,
+                Ok(_) => break,
+                Err(_) => {
+                    let Some(run) = turn.run.as_deref() else {
+                        continue;
+                    };
+                    let detail = self.server.api.get(&format!("/api/runs/{run}")).await;
+                    let snapshot = &detail["snapshot"];
+                    match snapshot["state"].as_str() {
+                        Some("completed") => turn.end = "reply",
+                        Some("failed" | "aborted") => {
+                            turn.end = "error";
+                            turn.frames.push(json!({"type": "error", "run_id": run, "message": snapshot["error"], "state": snapshot["state"]}));
+                        }
+                        _ => continue,
+                    }
+                    turn.frames.push(json!({"type": "run_terminal", "snapshot": snapshot, "elapsed_ms": turn.started.elapsed().as_millis() as u64}));
+                    break;
+                }
+            };
             let Message::Text(text) = frame else { continue };
             let mut payload: Value = serde_json::from_str(&text).unwrap_or_default();
+            if payload["run_id"]
+                .as_str()
+                .is_some_and(|id| turn.run.as_deref().is_some_and(|run| id != run))
+            {
+                continue;
+            }
             if payload["type"] == "run_accepted" && turn.run.is_none() {
                 turn.run = payload["run_id"].as_str().map(str::to_owned);
                 if let Some(run) = &turn.run {
@@ -389,15 +407,6 @@ impl Eval {
                 }
             }
             let done = match payload["type"].as_str() {
-                Some("assistant_message")
-                    if payload.get("workflow_id").is_none()
-                        && turn
-                            .run
-                            .as_deref()
-                            .is_some_and(|run| payload["run_id"] == run) =>
-                {
-                    Some("reply")
-                }
                 Some("input_request") => Some("input_request"),
                 Some("error") => Some("error"),
                 _ => None,
@@ -412,6 +421,57 @@ impl Eval {
         if turn.end == "input_request" {
             turn.socket = Some(socket);
         }
+        let detail = self
+            .server
+            .api
+            .get(&format!("/api/conversations/{}", turn.conversation))
+            .await;
+        turn.messages = detail["messages"]
+            .as_array()
+            .expect("display transcript")
+            .iter()
+            .filter(|message| {
+                message["role"] == "assistant"
+                    && message["tool_calls"].is_null()
+                    && message["id"]
+                        .as_str()
+                        .is_some_and(|id| !turn.baseline_ids.contains(id))
+            })
+            .cloned()
+            .collect();
+    }
+
+    /// Only listed fixture command/cwd pairs get Allow, never ordinary questions.
+    pub async fn approve_commands(&self, mut turn: Turn, commands: &[(String, PathBuf)]) -> Turn {
+        for _ in 0..4 {
+            if turn.end != "input_request" {
+                break;
+            }
+            let Some(approval) = turn
+                .frames
+                .last()
+                .and_then(|frame| frame["payload"].get("approval"))
+            else {
+                break;
+            };
+            let Some(cwd) = approval["cwd"]
+                .as_str()
+                .and_then(|cwd| Path::new(cwd).canonicalize().ok())
+            else {
+                break;
+            };
+            let allowed = commands.iter().any(|(command, directory)| {
+                approval["command"] == command.as_str()
+                    && directory
+                        .canonicalize()
+                        .is_ok_and(|directory| directory == cwd)
+            });
+            if !allowed {
+                break;
+            }
+            turn = self.respond(turn, true).await;
+        }
+        turn
     }
 
     /// Answers the agent's question with yes or no: through the pending form
@@ -458,18 +518,12 @@ impl Eval {
                 let mut next = self.turn_in(turn.conversation.clone(), answer).await;
                 turn.frames.append(&mut next.frames);
                 next.frames = turn.frames;
+                turn.messages.append(&mut next.messages);
+                next.messages = turn.messages;
                 next.message = format!("{}\n---\n{}", turn.message, next.message);
                 next
             }
         }
-    }
-
-    pub async fn query_strings(&self, sql: &str, bind: &str) -> Vec<String> {
-        sqlx::query_scalar(sql)
-            .bind(bind)
-            .fetch_all(&self.pool)
-            .await
-            .unwrap_or_default()
     }
 
     /// Every memory file's text, joined.
@@ -541,6 +595,8 @@ pub struct Turn {
     pub run: Option<String>,
     pub message: String,
     pub frames: Vec<Value>,
+    messages: Vec<Value>,
+    baseline_ids: std::collections::HashSet<String>,
     pub end: &'static str,
     started: Instant,
     socket: Option<Socket>,
@@ -579,15 +635,13 @@ impl Turn {
             })
     }
 
-    /// The last reply's text.
+    /// All delivered bubbles, preserving distinct messages with identical text.
     pub fn reply(&self) -> String {
-        self.frames
+        self.messages
             .iter()
-            .rev()
-            .find(|frame| frame["type"] == "assistant_message")
-            .and_then(|frame| frame["content"].as_str())
-            .unwrap_or_default()
-            .to_owned()
+            .filter_map(|message| message["content"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n")
     }
 
     /// Every tool the run started, in order.
@@ -671,6 +725,7 @@ impl Outcome {
                 "message": turn.message,
                 "end": turn.end,
                 "reply": turn.reply(),
+                "messages": turn.messages,
                 "frames": turn.frames,
             })).collect::<Vec<_>>(),
         })
@@ -764,8 +819,7 @@ fn write_home(
     port: u16,
     secret: &str,
 ) -> (String, Vec<String>, Option<String>) {
-    // The whole starter team, so Workflow nodes can name stego or parasaur.
-    rushdino_common::init::ensure_app_home(home).expect("initialize eval home");
+    rushdino_common::init::ensure_rushdino_dir_at(home).expect("initialize eval home");
     // The eval measures an onboarded assistant, not the first-run introduction.
     let _ = std::fs::remove_file(home.join("BOOTSTRAP.md"));
     let fresh = AppConfig::load_from_path(&home.join("config.toml")).expect("load default config");
@@ -773,13 +827,8 @@ fn write_home(
         AppConfig::load_from_path(&source.join("config.toml")).expect("load source config");
     // Settings that reach outside the home (MCP servers, write roots, CLI paths) start from defaults.
     config.mcp_servers = fresh.mcp_servers;
-    config.execution = fresh.execution;
     config.local_clis = fresh.local_clis;
     config.commands = fresh.commands;
-    // Script Workflows (the fixtures, and any v4 graph the agent drafts) run
-    // in the Supervisor `supervisor()` names.
-    config.commands.process.enabled = true;
-    config.commands.process.supervisor_path = Some(supervisor());
     config.host = "127.0.0.1".to_owned();
     config.port = port;
     config.data_dir = home.to_path_buf();
@@ -823,7 +872,6 @@ fn write_home(
     });
     config.fallback_profile_ids.clear();
     let mut value = serde_json::to_value(config).expect("serialize config");
-    value["telegram"]["enabled"] = json!(false);
     value["web"]["enabled"] = json!(false);
     let config: AppConfig = serde_json::from_value(value).expect("decode config");
     config
@@ -1034,37 +1082,4 @@ fn is_vietnamese_ignores_paths() {
     assert!(!is_vietnamese(&format!(
         "Created {path} with the content you asked for."
     )));
-}
-
-/// The signed `rushdino-supervisor` beside the server binary, built and
-/// ad-hoc signed on first use the way `scripts/dev-build.sh` does; on Linux,
-/// the unconfined test helper (ADR 0062).
-fn supervisor() -> PathBuf {
-    if cfg!(target_os = "linux") {
-        return crate::support::supervisor_helper();
-    }
-    static SUPERVISOR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    SUPERVISOR.get_or_init(build_supervisor).clone()
-}
-
-fn build_supervisor() -> PathBuf {
-    let server = Path::new(env!("CARGO_BIN_EXE_rushdino-server"));
-    let supervisor = server.with_file_name("rushdino-supervisor");
-    if !supervisor.is_file() {
-        // The server binary sits in `<target dir>/debug`.
-        let target = server.parent().and_then(Path::parent).expect("target dir");
-        let built = std::process::Command::new(env!("CARGO"))
-            .args(["build", "-p", "rushdino-supervisor", "--target-dir"])
-            .arg(target)
-            .status()
-            .expect("run cargo build");
-        assert!(built.success(), "build rushdino-supervisor");
-    }
-    let signed = std::process::Command::new("codesign")
-        .args(["--force", "--sign", "-"])
-        .arg(&supervisor)
-        .status()
-        .expect("run codesign");
-    assert!(signed.success(), "sign {}", supervisor.display());
-    supervisor
 }

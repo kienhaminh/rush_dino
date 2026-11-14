@@ -1,8 +1,7 @@
 //! Pins an explicit instruction the user gives in their next message in an operator
-//! conversation, whether Main answers it or it goes to a Project (ADR 0035). Jev judges the
-//! follow-up against the reply before it; when it is an instruction for later work, the
-//! user's own words are pinned in the Project the message was sent to, else the
-//! conversation's scope. Without Jev nothing is pinned. Feedback itself is not recorded here:
+//! conversation (ADR 0035). Jev judges the follow-up against the reply before it; when it is an
+//! instruction for later work, the user's own words are pinned. Without Jev nothing is
+//! pinned. Feedback itself is not recorded here:
 //! dreams find it in the message log.
 use std::sync::Arc;
 
@@ -12,7 +11,7 @@ use sqlx::SqlitePool;
 
 use crate::{
     engine::AgentEngine,
-    observations::{conversation_scope, split_quotes},
+    observations::split_quotes,
     pinned_instructions::{NewPin, PinnedInstructions},
 };
 
@@ -25,8 +24,6 @@ struct FollowUp {
     user_text: String,
     /// When the user sent it.
     said_at: DateTime<Utc>,
-    /// The Project the message was sent to, when it was.
-    project: Option<String>,
     /// The pinned-instruction delivery budget, which also bounds one pin's text.
     pin_budget: usize,
 }
@@ -63,7 +60,6 @@ impl AgentEngine {
                 message_id: &message.id,
                 text: spoken,
                 said_at: message.created_at,
-                project: None,
             },
         );
         Ok(())
@@ -77,8 +73,6 @@ pub(crate) struct Spoken<'a> {
     pub text: &'a str,
     /// When the user sent it; a later judgment of an earlier message does not win its key.
     pub said_at: DateTime<Utc>,
-    /// The Project the message was sent to, when it was.
-    pub project: Option<&'a str>,
 }
 
 /// Judges `spoken` in the background as the follow-up to `reply`, read by [`previous_reply`]
@@ -99,7 +93,6 @@ pub(crate) fn spawn(
         user_message_id: spoken.message_id.to_owned(),
         user_text: spoken.text.to_owned(),
         said_at: spoken.said_at,
-        project: spoken.project.map(str::to_owned),
         pin_budget,
     };
     let pool = pool.clone();
@@ -111,8 +104,7 @@ pub(crate) fn spawn(
 }
 
 /// The last final assistant reply in `conversation_id` when it is an operator conversation
-/// (desktop, mobile or Telegram), where the next message may speak for the user. While a
-/// Project's acknowledgment is the last reply, its result has not arrived: there is none.
+/// (desktop or mobile), where the next message may speak for the user.
 pub(crate) async fn previous_reply(
     pool: &SqlitePool,
     conversation_id: &str,
@@ -120,20 +112,18 @@ pub(crate) async fn previous_reply(
     let row: Option<(String, String)> = sqlx::query_as(
         "SELECT m.id, m.content \
          FROM messages m JOIN conversations c ON c.id=m.conversation_id \
-         WHERE m.conversation_id=?1 AND c.kind='user' AND c.source IN ('desktop','mobile','telegram') \
+         WHERE m.conversation_id=?1 AND c.kind='user' AND c.source IN ('desktop','mobile') \
            AND m.role='assistant' AND (m.tool_calls IS NULL OR m.tool_calls IN ('', '[]')) \
          ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1",
     )
     .bind(conversation_id)
     .fetch_optional(pool)
     .await?;
-    Ok(row
-        .filter(|(id, _)| !id.starts_with("project-ack-"))
-        .map(|(_, text)| PreviousReply { text }))
+    Ok(row.map(|(_, text)| PreviousReply { text }))
 }
 
 /// Pins the user's own words in `follow_up` when Jev judges them an explicit instruction for
-/// later work, in the Project the message was sent to or else the conversation's scope.
+/// later work.
 async fn pin_instruction(
     pool: Arc<SqlitePool>,
     jev: &JevClient,
@@ -149,17 +139,10 @@ async fn pin_instruction(
     if own.is_empty() {
         return Ok(());
     }
-    let project_id = match follow_up.project {
-        Some(project) => Some(project),
-        None => conversation_scope(&pool, &follow_up.conversation_id).await?,
-    };
     let store = PinnedInstructions::new(pool, follow_up.pin_budget);
-    let attribute = store
-        .classify_attribute(Some(jev), project_id.as_deref(), &own)
-        .await;
+    let attribute = store.classify_attribute(Some(jev), &own).await;
     store
         .create(NewPin {
-            project_id,
             text: own,
             attribute,
             source_message_id: Some(follow_up.user_message_id),

@@ -7,7 +7,7 @@
 //! (see `store_recovery_tests`).
 //! H3.2: when a delegation ends (success, error, or cancel), processes the
 //! delegate opened with `rushdino process start` are dead at the OS within
-//! 10s. A project-specialist child's process stops while a parent-owned
+//! 10s. A specialist child's process stops while a parent-owned
 //! process stays alive.
 
 use std::path::{Path, PathBuf};
@@ -153,7 +153,6 @@ impl RecordedServer {
             profile_id: "recorded".into(),
             model: "gpt-6.1-terra".into(),
         });
-        config.knowledge_graph.enabled = false;
         config.host = "127.0.0.1".into();
         config.port = port;
         config
@@ -747,47 +746,38 @@ async fn delegate_processes_stop_when_delegation_ends() {
     paused_cancel.release_all();
     cancel_server.kill().await;
 
-    // --- Project specialist: child process stops; parent-owned process stays alive ---
-    let project = RecordedServer::start("process-project-secret", false).await;
-    project.write_scout("You are Scout process project fixture.");
-    let project_server = project.boot().await;
-    let project_cards = allow_every_card(project_server.api.clone());
-    let created_project = project_server
-        .api
-        .post("/api/projects", json!({"name": "process-lifecycle"}))
-        .await;
-    let project_id = created_project["id"]
-        .as_str()
-        .expect("project id")
-        .to_string();
+    // --- Specialist: child process stops; parent-owned process stays alive ---
+    let mixed = RecordedServer::start("process-mixed-secret", false).await;
+    mixed.write_scout("You are Scout process mixed fixture.");
+    let mixed_server = mixed.boot().await;
+    let mixed_cards = allow_every_card(mixed_server.api.clone());
 
     let parent_cmd = format!(
         "{} process start --name parent-owned-sleep -- sleep 300",
-        shell_quote(&project.cli.to_string_lossy())
+        shell_quote(&mixed.cli.to_string_lossy())
     );
-    let child_task = cli_task(&project, "project-child-sleep");
-    let project_message = json!({
+    let child_task = cli_task(&mixed, "mixed-child-sleep");
+    let mixed_message = json!({
         "steps": [
             [{"tool": "bash", "args": {"command": parent_cmd}}],
             [{"tool": "delegate", "args": {"agent_name": "scout", "task": child_task.to_string()}}],
         ]
     });
-    let project_parent = project
+    let mixed_parent = mixed
         .post_run(
-            &project_server.api,
+            &mixed_server.api,
             json!({
                 "conversationId": "desktop",
-                "projectId": project_id,
-                "message": project_message.to_string(),
+                "message": mixed_message.to_string(),
                 "profileId": "recorded",
                 "model": "gpt-6.1-terra",
             }),
         )
         .await;
     let parent_proc = wait_for_named_process(
-        &project,
-        &project_server.api,
-        &project_parent,
+        &mixed,
+        &mixed_server.api,
+        &mixed_parent,
         "parent-owned-sleep",
         true,
     )
@@ -800,41 +790,41 @@ async fn delegate_processes_stop_when_delegation_ends() {
         .to_string();
     assert_eq!(
         parent_proc["owner"]["run"].as_str(),
-        Some(project_parent.as_str()),
-        "parent-owned process must belong to the project-delegating parent run: {parent_proc}"
+        Some(mixed_parent.as_str()),
+        "parent-owned process must belong to the delegating parent run: {parent_proc}"
     );
     assert!(
         os_process_is_alive(parent_pid),
-        "parent-owned process {parent_proc_id} must be running before the project delegation ends"
+        "parent-owned process {parent_proc_id} must be running before the delegation ends"
     );
     let child_proc = wait_for_named_process(
-        &project,
-        &project_server.api,
-        &project_parent,
-        "project-child-sleep",
+        &mixed,
+        &mixed_server.api,
+        &mixed_parent,
+        "mixed-child-sleep",
         false,
     )
     .await;
-    let child_pid = child_proc["pid"].as_u64().expect("project child pid") as u32;
+    let child_pid = child_proc["pid"].as_u64().expect("mixed child pid") as u32;
     leftover.track(child_pid);
     let child_proc_id = child_proc["id"]
         .as_str()
-        .expect("project child process id")
+        .expect("mixed child process id")
         .to_string();
-    let project_wait = project_server
+    let mixed_wait = mixed_server
         .api
         .get(&format!(
-            "/api/runs/{project_parent}/wait?timeoutMs=30000&requireTerminal=true"
+            "/api/runs/{mixed_parent}/wait?timeoutMs=30000&requireTerminal=true"
         ))
         .await;
-    assert_eq!(project_wait["state"], "completed", "{project_wait}");
+    assert_eq!(mixed_wait["state"], "completed", "{mixed_wait}");
     wait_until_os_dead(child_pid, &child_proc_id).await;
     assert!(
         os_process_is_alive(parent_pid),
-        "parent-owned process {parent_proc_id} pid {parent_pid} must stay alive after the project-specialist child process stops"
+        "parent-owned process {parent_proc_id} pid {parent_pid} must stay alive after the specialist child process stops"
     );
-    stop_process(&project_server.api, &child_proc_id).await;
-    stop_process(&project_server.api, &parent_proc_id).await;
+    stop_process(&mixed_server.api, &child_proc_id).await;
+    stop_process(&mixed_server.api, &parent_proc_id).await;
     let stop_deadline = Instant::now() + Duration::from_secs(10);
     while os_process_is_alive(parent_pid) && Instant::now() < stop_deadline {
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -842,6 +832,6 @@ async fn delegate_processes_stop_when_delegation_ends() {
     if os_process_is_alive(parent_pid) {
         kill_os_process(parent_pid);
     }
-    project_cards.abort();
-    project_server.kill().await;
+    mixed_cards.abort();
+    mixed_server.kill().await;
 }

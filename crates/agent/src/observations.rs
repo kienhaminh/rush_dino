@@ -1,7 +1,6 @@
 //! Observations: immutable, append-only records a dream extracts from a turn that carries
 //! feedback (ADR 0035); foreground work appends none.
-//! A record's scope is its Project, or global when `project_id` is `None`. Appending is
-//! idempotent on `source_id`: reprocessing a source returns the record it already produced.
+//! Appending is idempotent on `source_id`: reprocessing a source returns the record it already produced.
 //! No dream consolidates records yet, so every record counts as unconsolidated.
 
 use std::{cmp::Reverse, collections::BinaryHeap, sync::Arc};
@@ -109,9 +108,6 @@ pub struct Evidence {
     /// Text the speaker quoted from someone else; it keeps `third_party` provenance.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub third_party_quotes: Vec<String>,
-    /// The Project whose dream raised this global Observation, with its entities removed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub raised_from: Option<String>,
     /// What Main cited for an answer to a team agent (`<kind>:<id>`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub derived_from: Vec<String>,
@@ -120,7 +116,6 @@ pub struct Evidence {
 #[derive(Debug, Clone)]
 pub struct NewObservation {
     pub source_id: String,
-    pub project_id: Option<String>,
     pub provenance: Provenance,
     pub kind: ObservationKind,
     pub signal: Option<String>,
@@ -134,7 +129,6 @@ pub struct Observation {
     pub id: String,
     pub sequence: i64,
     pub source_id: String,
-    pub project_id: Option<String>,
     pub provenance: Provenance,
     pub kind: ObservationKind,
     pub signal: Option<String>,
@@ -144,7 +138,7 @@ pub struct Observation {
 }
 
 const COLUMNS: &str =
-    "id,sequence,source_id,project_id,provenance,kind,signal,content,evidence_json,created_at";
+    "id,sequence,source_id,provenance,kind,signal,content,evidence_json,created_at";
 
 #[derive(Clone)]
 pub struct ObservationStore {
@@ -200,18 +194,12 @@ impl ObservationStore {
         .collect()
     }
 
-    /// Records of one scope appended after `after_sequence`, oldest first.
-    pub async fn list_since(
-        &self,
-        project_id: Option<&str>,
-        after_sequence: i64,
-        limit: i64,
-    ) -> Result<Vec<Observation>> {
+    /// Records appended after `after_sequence`, oldest first.
+    pub async fn list_since(&self, after_sequence: i64, limit: i64) -> Result<Vec<Observation>> {
         sqlx::query(&format!(
             "SELECT {COLUMNS} FROM observations \
-             WHERE project_id IS ?1 AND sequence > ?2 ORDER BY sequence LIMIT ?3"
+             WHERE sequence > ?1 ORDER BY sequence LIMIT ?2"
         ))
-        .bind(project_id)
         .bind(after_sequence)
         .bind(limit)
         .fetch_all(self.pool.as_ref())
@@ -221,11 +209,9 @@ impl ObservationStore {
         .collect()
     }
 
-    /// Unconsolidated records of one scope sharing a query term, most matching terms first.
-    /// Records a Project raised are left out: only the global dream reads them.
+    /// Unconsolidated records sharing a query term, most matching terms first.
     pub async fn search_unconsolidated(
         &self,
-        project_id: Option<&str>,
         query: &str,
         limit: usize,
     ) -> Result<Vec<Observation>> {
@@ -235,11 +221,8 @@ impl ObservationStore {
         }
         // SQLite folds only ASCII case, so every record of the scope is scored here, keeping
         // only the best `limit` in memory.
-        let sql = format!(
-            "SELECT {COLUMNS} FROM observations \
-             WHERE project_id IS ? AND json_extract(evidence_json, '$.raisedFrom') IS NULL"
-        );
-        let mut rows = sqlx::query(&sql).bind(project_id).fetch(self.pool.as_ref());
+        let sql = format!("SELECT {COLUMNS} FROM observations");
+        let mut rows = sqlx::query(&sql).fetch(self.pool.as_ref());
         let mut best: BinaryHeap<Reverse<Ranked>> =
             BinaryHeap::with_capacity(limit.saturating_add(1));
         while let Some(row) = rows.try_next().await? {
@@ -301,12 +284,11 @@ async fn insert<'c>(
         .map_err(|error| AppError::Agent(error.to_string()))?;
     let inserted = sqlx::query(
         "INSERT OR IGNORE INTO observations \
-         (id,source_id,project_id,provenance,kind,signal,content,evidence_json,created_at,dream_id) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+         (id,source_id,provenance,kind,signal,content,evidence_json,created_at,dream_id) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
     )
     .bind(Uuid::new_v4().to_string())
     .bind(&observation.source_id)
-    .bind(&observation.project_id)
     .bind(observation.provenance.as_str())
     .bind(observation.kind.as_str())
     .bind(&observation.signal)
@@ -366,20 +348,6 @@ pub fn split_quotes(text: &str) -> (String, Vec<String>) {
     (own.join("\n").trim().to_owned(), quotes)
 }
 
-/// The Project `conversation_id` is bound to; `None` for a global or missing conversation.
-pub(crate) async fn conversation_scope(
-    pool: &SqlitePool,
-    conversation_id: &str,
-) -> Result<Option<String>> {
-    Ok(
-        sqlx::query_scalar::<_, Option<String>>("SELECT project_id FROM conversations WHERE id=?")
-            .bind(conversation_id)
-            .fetch_optional(pool)
-            .await?
-            .flatten(),
-    )
-}
-
 /// The query's words, and whether they match only whole words: a query of only short words
 /// ("Go", "CI") would otherwise match inside longer ones.
 fn search_terms(query: &str) -> (Vec<String>, bool) {
@@ -404,7 +372,6 @@ fn map_row(row: &SqliteRow) -> Result<Observation> {
         id: row.try_get("id")?,
         sequence: row.try_get("sequence")?,
         source_id: row.try_get("source_id")?,
-        project_id: row.try_get("project_id")?,
         provenance: Provenance::parse(row.try_get::<&str, _>("provenance")?)?,
         kind: ObservationKind::parse(row.try_get::<&str, _>("kind")?)?,
         signal: row.try_get("signal")?,

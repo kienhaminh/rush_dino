@@ -18,7 +18,6 @@ struct LegacyModels {
     chat_model_choice: Option<LegacyChoice>,
     openai: LegacyModel,
     anthropic: LegacyModel,
-    ollama: LegacyModel,
 }
 
 #[derive(Deserialize)]
@@ -45,7 +44,6 @@ impl LegacyModels {
         let model = match profile_id.to_ascii_lowercase().as_str() {
             "openai" => Some(self.openai.model.as_str()),
             "anthropic" => Some(self.anthropic.model.as_str()),
-            "ollama" => Some(self.ollama.model.as_str()),
             _ => self
                 .profiles
                 .iter()
@@ -87,14 +85,13 @@ impl AppConfig {
             .merge(Toml::file(path))
             .merge(Env::prefixed("RUSHDINO_").split("__"));
         let figment = Figment::from(Serialized::defaults(Self::default())).merge(supplied.clone());
-        let mut config: Self = figment
-            .extract()
-            .map_err(|error| with_recovery_hint(error, path))?;
-        if !supplied.contains("auto_compaction") && supplied.contains("telegram.auto_compaction") {
-            config.auto_compaction = supplied
-                .extract_inner("telegram.auto_compaction")
-                .map_err(|error| with_recovery_hint(error, path))?;
-        }
+        let mut config: Self =
+            figment
+                .extract()
+                .map_err(|error| match unsupported_profile(&supplied, path) {
+                    Some(message) => figment::Error::from(message),
+                    None => with_recovery_hint(error, path),
+                })?;
         if config.chat_model_choice.is_none() {
             config.chat_model_choice = figment
                 .extract::<LegacyModels>()
@@ -104,16 +101,6 @@ impl AppConfig {
         if config.local_clis == LocalClisConfig::default() {
             if let Ok(legacy) = figment.extract::<LegacyClis>() {
                 config.local_clis = legacy.coding_agents;
-            }
-        }
-        for tool in &mut config.capabilities.disabled_tools {
-            if tool == "plan" {
-                *tool = "workflow".to_owned();
-            }
-        }
-        for skill in &mut config.capabilities.disabled_skills {
-            if skill == "plan-orchestration" {
-                *skill = "workflow-orchestration".to_owned();
             }
         }
         Ok(config)
@@ -142,6 +129,30 @@ struct LegacyClis {
 #[cfg(test)]
 #[path = "load_tests.rs"]
 mod tests;
+
+/// Names the first saved profile whose provider kind this build does not have.
+fn unsupported_profile(supplied: &Figment, path: &Path) -> Option<String> {
+    #[derive(Deserialize)]
+    struct SavedProfile {
+        id: String,
+        provider_kind: String,
+    }
+    let saved: Vec<SavedProfile> = supplied.extract_inner("profiles").ok()?;
+    let profile = saved.into_iter().find(|profile| {
+        let kind = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(
+            &profile.provider_kind,
+        );
+        super::Provider::deserialize(kind).is_err()
+    })?;
+    Some(format!(
+        "provider profile \"{}\" uses provider_kind \"{}\", which is no longer supported. \
+         Remove that [[profiles]] entry from {}, then add a supported provider with \
+         `rushdino configure --provider`",
+        profile.id,
+        profile.provider_kind,
+        path.display()
+    ))
+}
 
 fn with_recovery_hint(error: figment::Error, path: &Path) -> figment::Error {
     let from_file = matches!(

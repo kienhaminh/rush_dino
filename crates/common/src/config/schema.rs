@@ -2,10 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{
-    AutoCompactionConfig, CredentialsConfig, OllamaConfig, ProviderModelConfig, ProviderProfile,
-    TelegramConfig,
-};
+use super::{AutoCompactionConfig, CredentialsConfig, ProviderModelConfig, ProviderProfile};
 use crate::init;
 
 // ---------------------------------------------------------------------------
@@ -71,30 +68,6 @@ impl Default for SecurityConfig {
             trusted_proxies: Vec::new(),
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ShellExecSandboxConfig {
-    pub enabled: bool,
-    pub workspace_root: PathBuf,
-    pub allow_network: bool,
-    pub extra_write_roots: Vec<PathBuf>,
-}
-
-impl Default for ShellExecSandboxConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            workspace_root: PathBuf::from("workspaces"),
-            allow_network: false,
-            extra_write_roots: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ExecutionConfig {
-    pub shell_exec_sandbox: ShellExecSandboxConfig,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -180,66 +153,16 @@ impl Default for TracingConfig {
     }
 }
 
-/// Bounds on command outputs and task artifacts (ADR 0006).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Where the `machine.*` commands look.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct CommandsConfig {
-    pub artifact_max_bytes: u64,
-    /// Live artifact bytes one task may hold.
-    pub task_artifact_max_bytes: u64,
-    /// Larger result data is stored as a task artifact.
-    pub inline_result_max_bytes: usize,
-    pub process: ProcessConfig,
     /// Home folder `machine.*` measures and cleans; defaults to the user's home.
     pub machine_home: Option<PathBuf>,
     /// Folder `machine.scan` walks; defaults to the data volume.
     pub machine_scan_root: Option<PathBuf>,
     /// Persistent snapshot file for `machine.scan`; defaults to `<data_dir>/machine-disk-snapshot.json`.
     pub machine_snapshot_path: Option<PathBuf>,
-}
-
-impl Default for CommandsConfig {
-    fn default() -> Self {
-        Self {
-            artifact_max_bytes: 20 << 20,
-            task_artifact_max_bytes: 200 << 20,
-            inline_result_max_bytes: 32 << 10,
-            process: ProcessConfig::default(),
-            machine_home: None,
-            machine_scan_root: None,
-            machine_snapshot_path: None,
-        }
-    }
-}
-
-/// The confined `exec.process` backend. Off unless enabled on a qualified
-/// host with a verified Supervisor.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct ProcessConfig {
-    pub enabled: bool,
-    /// Defaults to `rushdino-supervisor` next to the server executable.
-    pub supervisor_path: Option<PathBuf>,
-    /// Read-only roots (toolchains, SDKs) every domain may read and execute.
-    pub read_roots: Vec<PathBuf>,
-    /// stdout and stderr bytes kept per execution; more stops it.
-    pub output_max_bytes: u64,
-    pub supervisor_idle_exit_secs: u64,
-    /// Processes one task may hold at once, counting any not yet confirmed stopped.
-    pub max_active_per_task: u32,
-}
-
-impl Default for ProcessConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            supervisor_path: None,
-            read_roots: Vec::new(),
-            output_max_bytes: 8 << 20,
-            supervisor_idle_exit_secs: 60,
-            max_active_per_task: 2,
-        }
-    }
 }
 
 /// Where to find the local CLIs RushDino drives as backends (Codex, Antigravity).
@@ -258,7 +181,7 @@ pub struct LocalClisConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct LimitsConfig {
-    /// Consecutive failed runs after which a cron job or Agent is paused.
+    /// Consecutive failed runs after which an Agent is paused.
     #[serde(default = "default_consecutive_failures_before_pause")]
     pub consecutive_failures_before_pause: u32,
     /// Identical tool calls in a row that stop a turn as `loop_stall`.
@@ -274,33 +197,6 @@ impl Default for LimitsConfig {
         Self {
             consecutive_failures_before_pause: default_consecutive_failures_before_pause(),
             repeated_tool_calls: 3,
-        }
-    }
-}
-
-/// Trials of an Experiment (ADR 0007).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct ExperimentsConfig {
-    /// Trials per input and model.
-    pub repeats: u32,
-    /// Trials of one input running at the same time.
-    pub max_parallel: usize,
-    /// Largest manifested workspace a Trial copies.
-    pub max_workspace_bytes: u64,
-    pub max_workspace_files: u64,
-    /// Days a finished Trial's diff artifact is kept.
-    pub artifact_retention_days: u32,
-}
-
-impl Default for ExperimentsConfig {
-    fn default() -> Self {
-        Self {
-            repeats: 3,
-            max_parallel: 2,
-            max_workspace_bytes: 1 << 30,
-            max_workspace_files: 20_000,
-            artifact_retention_days: 7,
         }
     }
 }
@@ -437,8 +333,6 @@ pub struct DreamingConfig {
     /// Characters all active Guidance may use in a prompt; past it the items with the weakest
     /// evidence retire first.
     pub guidance_budget_chars: usize,
-    /// Hours after its last change during which a Library document receives only proposals.
-    pub recent_document_hours: u32,
 }
 
 impl Default for DreamingConfig {
@@ -456,7 +350,6 @@ impl Default for DreamingConfig {
             harm_to_revert: 2,
             observation_window_days: 14,
             guidance_budget_chars: 2_000,
-            recent_document_hours: 24,
         }
     }
 }
@@ -478,27 +371,6 @@ pub struct BootstrapConfig {
     pub max_chars_per_file: Option<usize>,
     /// Max total characters for all bootstrap files combined (default: 150 000).
     pub max_total_chars: Option<usize>,
-}
-
-/// Local knowledge graph settings. Facts are extracted by the active provider
-/// and stored in the application database.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct KnowledgeGraphConfig {
-    pub enabled: bool,
-    pub auto_context: bool,
-    pub max_context_facts: u32,
-    pub max_extraction_chars: u32,
-}
-
-impl Default for KnowledgeGraphConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            auto_context: true,
-            max_context_facts: 12,
-            max_extraction_chars: 4_000,
-        }
-    }
 }
 
 /// Main chat's saved picker choice: the only model a profile runs when a run names none.
@@ -548,12 +420,9 @@ pub struct AppConfig {
     /// models.dev catalog that says which wire API each OpenCode model speaks.
     #[serde(default = "default_opencode_metadata_url")]
     pub opencode_metadata_url: String,
-    pub ollama: OllamaConfig,
     pub openai: ProviderModelConfig,
     pub anthropic: ProviderModelConfig,
     pub security: SecurityConfig,
-    pub execution: ExecutionConfig,
-    pub knowledge_graph: KnowledgeGraphConfig,
     #[serde(default)]
     pub bootstrap: BootstrapConfig,
     #[serde(default)]
@@ -574,8 +443,6 @@ pub struct AppConfig {
     #[serde(default)]
     pub dreaming: DreamingConfig,
     #[serde(default)]
-    pub experiments: ExperimentsConfig,
-    #[serde(default)]
     pub capabilities: CapabilitiesConfig,
     #[serde(default)]
     pub compaction: CompactionConfig,
@@ -584,11 +451,7 @@ pub struct AppConfig {
     #[serde(default)]
     pub commands: CommandsConfig,
     #[serde(default)]
-    pub telegram: TelegramConfig,
-    #[serde(default)]
     pub web: WebConfig,
-    #[serde(default)]
-    pub environments: EnvironmentsConfig,
 }
 
 fn default_opencode_metadata_url() -> String {
@@ -609,10 +472,6 @@ impl Default for AppConfig {
             data_dir: home,
             brave_search_endpoint: "https://api.search.brave.com/res/v1/web/search".to_owned(),
             opencode_metadata_url: default_opencode_metadata_url(),
-            ollama: OllamaConfig {
-                base_url: "http://localhost:11434/v1".to_owned(),
-                model: "llama3.2:latest".to_owned(),
-            },
             openai: ProviderModelConfig {
                 model: "gpt-5.6-terra".to_owned(),
             },
@@ -620,8 +479,6 @@ impl Default for AppConfig {
                 model: "claude-sonnet-5".to_owned(),
             },
             security: SecurityConfig::default(),
-            execution: ExecutionConfig::default(),
-            knowledge_graph: KnowledgeGraphConfig::default(),
             bootstrap: BootstrapConfig::default(),
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
@@ -630,28 +487,20 @@ impl Default for AppConfig {
             limits: LimitsConfig::default(),
             prompt: PromptConfig::default(),
             dreaming: DreamingConfig::default(),
-            experiments: ExperimentsConfig::default(),
             capabilities: CapabilitiesConfig::default(),
             compaction: CompactionConfig::default(),
             auto_compaction: AutoCompactionConfig::default(),
             commands: CommandsConfig::default(),
             web: WebConfig::default(),
-            environments: EnvironmentsConfig::default(),
-            telegram: TelegramConfig::default(),
         }
     }
 }
 
 impl AppConfig {
-    /// The selection runs actually use: `auto` needs Jev enabled and a TypeSafe key, and is
-    /// `manual` otherwise. Pass credentials with env fallbacks so `TYPESAFE_API_KEY` counts.
-    pub fn effective_model_selection(&self, credentials: &CredentialsConfig) -> ModelSelection {
-        match self.agent.model_selection {
-            ModelSelection::Auto if self.agent.jev && credentials.has_typesafe_key() => {
-                ModelSelection::Auto
-            }
-            _ => ModelSelection::Manual,
-        }
+    /// The selection runs actually use. Jev routing is disabled (ADR 0081), so a saved `auto`
+    /// runs as `manual`.
+    pub fn effective_model_selection(&self, _credentials: &CredentialsConfig) -> ModelSelection {
+        ModelSelection::Manual
     }
 
     /// The model Main chat's picker saved for `profile_id`, used when a run names no model.
@@ -661,24 +510,6 @@ impl AppConfig {
             .filter(|choice| choice.profile_id == profile_id)
             .map(|choice| choice.model.trim())
             .filter(|model| !model.is_empty())
-    }
-}
-
-/// The loopback proxy that serves runnable environments at `<id>.<project>.localhost`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct EnvironmentsConfig {
-    pub proxy_enabled: bool,
-    /// Port of the proxy on `127.0.0.1`; `0` picks a free port at start.
-    pub proxy_port: u16,
-}
-
-impl Default for EnvironmentsConfig {
-    fn default() -> Self {
-        Self {
-            proxy_enabled: true,
-            proxy_port: 28849,
-        }
     }
 }
 

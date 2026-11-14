@@ -23,14 +23,6 @@ pub struct StagedUpdate {
     pub version: String,
     pub path: PathBuf,
     pub sha256: String,
-    #[serde(default)]
-    pub supervisor: Option<StagedArtifact>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct StagedArtifact {
-    pub path: PathBuf,
-    pub sha256: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -105,20 +97,6 @@ async fn stage_latest_from(
 
     let updates_dir = directory(home)?;
     let staging_path = updates_dir.join(format!(".staging-{:032x}", rand::random::<u128>()));
-    let supervisor = if cfg!(target_os = "macos") {
-        let helper = select_supervisor(&release.assets)?;
-        let helper_name = helper.name.clone();
-        let helper_url = github_release_url(
-            &helper.browser_download_url,
-            &release.tag_name,
-            &helper.name,
-        )?;
-        let helper_hash = expected_asset_hash(client, release, helper).await?;
-        let helper_staging = updates_dir.join(format!(".staging-{:032x}", rand::random::<u128>()));
-        Some((helper_url, helper_hash, helper_staging, helper_name))
-    } else {
-        None
-    };
     let result = download_and_stage(
         client,
         &binary_url,
@@ -131,20 +109,6 @@ async fn stage_latest_from(
         let _ = tokio::fs::remove_file(&staging_path).await;
         return Err(error);
     }
-    let mut cleanup = TemporaryDownloads(vec![staging_path.clone()]);
-    let staged_supervisor = if let Some((url, hash, helper_staging, helper_name)) = supervisor {
-        if let Err(error) =
-            download_and_stage(client, &url, &helper_staging, MAX_BINARY_BYTES, &hash).await
-        {
-            let _ = tokio::fs::remove_file(&staging_path).await;
-            let _ = tokio::fs::remove_file(&helper_staging).await;
-            return Err(error);
-        }
-        cleanup.0.push(helper_staging.clone());
-        Some((hash, helper_staging, helper_name))
-    } else {
-        None
-    };
     let final_path = updates_dir.join(format!(
         "rushdino-{}-{}{}",
         version,
@@ -152,18 +116,10 @@ async fn stage_latest_from(
         std::env::consts::EXE_SUFFIX
     ));
     tokio::fs::rename(&staging_path, &final_path).await?;
-    let supervisor = if let Some((hash, helper_staging, helper_name)) = staged_supervisor {
-        let path = updates_dir.join(format!("{}-{}", helper_name, version));
-        tokio::fs::rename(&helper_staging, &path).await?;
-        Some(StagedArtifact { path, sha256: hash })
-    } else {
-        None
-    };
     Ok(Some(StagedUpdate {
         version: version.to_string(),
         path: final_path,
         sha256: expected_hash,
-        supervisor,
     }))
 }
 
@@ -201,11 +157,7 @@ async fn expected_asset_hash(
 
 /// Re-hash the staged bytes before a separate installer consumes them.
 pub fn verify_staged(staged: &StagedUpdate) -> Result<()> {
-    verify_artifact(&staged.path, &staged.sha256, "staged update")?;
-    if let Some(supervisor) = &staged.supervisor {
-        verify_artifact(&supervisor.path, &supervisor.sha256, "staged supervisor")?;
-    }
-    Ok(())
+    verify_artifact(&staged.path, &staged.sha256, "staged update")
 }
 
 fn verify_artifact(path: &Path, expected: &str, label: &str) -> Result<()> {
@@ -221,7 +173,6 @@ fn select_latest_stable(releases: &[ReleaseMetadata]) -> Option<&ReleaseMetadata
         .iter()
         .filter(|r| !r.draft && !r.prerelease)
         .filter(|r| select_binary(&r.assets).is_ok())
-        .filter(|r| !cfg!(target_os = "macos") || select_supervisor(&r.assets).is_ok())
         .filter_map(|r| parse_stable_tag(&r.tag_name).ok().map(|v| (r, v)))
         .max_by(|(_, a), (_, b)| a.cmp(b))
         .map(|(r, _)| r)
@@ -256,18 +207,6 @@ fn platform_asset_name() -> String {
         platform_target(),
         std::env::consts::EXE_SUFFIX
     )
-}
-
-fn supervisor_asset_name() -> String {
-    format!("rushdino-supervisor-{}", platform_target())
-}
-
-fn select_supervisor(assets: &[ReleaseAsset]) -> Result<&ReleaseAsset> {
-    let name = supervisor_asset_name();
-    assets
-        .iter()
-        .find(|asset| asset.name == name)
-        .ok_or_else(|| AppError::NotFound(format!("release has no exact supervisor asset {name}")))
 }
 
 fn select_binary(assets: &[ReleaseAsset]) -> Result<&ReleaseAsset> {

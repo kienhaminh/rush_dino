@@ -13,14 +13,12 @@ const MAX_FAILING_RUN_IDS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemKind {
-    CronJob,
     Agent,
 }
 
 impl ItemKind {
     fn as_str(self) -> &'static str {
         match self {
-            Self::CronJob => "cron_job",
             Self::Agent => "agent",
         }
     }
@@ -100,10 +98,6 @@ impl AutoPause {
         .await?;
         if pause {
             let attribution = match kind {
-                ItemKind::CronJob => crate::tracing::Attribution {
-                    cron_job_id: Some(id.to_owned()),
-                    ..Default::default()
-                },
                 ItemKind::Agent => crate::tracing::Attribution {
                     agent_id: Some(id.to_owned()),
                     ..Default::default()
@@ -189,7 +183,7 @@ impl AutoPause {
 }
 
 /// Reads the `auto_pause` columns; NULLs from a LEFT JOIN yield a healthy item.
-pub(crate) fn health_of(row: &SqliteRow) -> ItemHealth {
+fn health_of(row: &SqliteRow) -> ItemHealth {
     ItemHealth {
         consecutive_failures: row
             .get::<Option<i64>, _>("consecutive_failures")

@@ -33,7 +33,7 @@ extension AppStore {
         await loadProfiles()
     }
 
-    /// Typed provider profiles and model catalogs for the chat picker.
+    /// Typed provider profiles and OpenRouter model catalogs for Settings.
     /// Reloaded at boot and after every settings mutation.
     func loadProfiles() async {
         guard let api else { return }
@@ -41,61 +41,26 @@ extension AppStore {
         profilesRequestID = requestID
         if profiles.isEmpty { profilesLoading = true }
         async let fetched = try? api.getProfiles()
-        async let config = try? api.getJSON("/api/config")
-        async let credentials = try? api.credentials()
         async let health = try? api.get("/healthz", as: HealthResponse.self)
-        let previousChoice = chatModelChoice
         let loadedProfiles = await fetched ?? []
-        let loadedConfig = await config
         let loadedHealth = await health
-        let loadedCredentials = await credentials
         guard profilesRequestID == requestID else { return }
         profiles = loadedProfiles
         if let loadedHealth {
             chatReady = loadedHealth.chatReady ?? loadedHealth.connectionRequired.map { !$0 } ?? chatReady
         }
-        if let loadedCredentials {
-            hasTypeSafeKey = !(loadedCredentials[CredentialKey.typesafeAPIKey.rawValue]?.stringValue ?? "").isEmpty
-        }
-        let agentConfig = loadedConfig?["agent"]
-        modelSelection = agentConfig?["effective_model_selection"]?.stringValue
-            ?? agentConfig?["model_selection"]?.stringValue ?? "manual"
-        currentThinkingLevel = agentConfig?["thinking_level"]?.stringValue ?? "medium"
-        let choiceToKeep = chatModelChoice ?? previousChoice
-        if (chatPreferencePending || loadedConfig == nil), chatModelChoiceWasPicked,
-           let choiceToKeep,
-           profiles.contains(where: { $0.id == choiceToKeep.profileID }) {
-            chatModelChoice = choiceToKeep
-        } else if let profileID = loadedConfig?["chat_model_choice"]?["profile_id"]?.stringValue,
-                  let profile = profiles.first(where: { $0.id == profileID }) {
-            chatModelChoice = ProviderModelChoice(
-                profileID: profileID,
-                model: loadedConfig?["chat_model_choice"]?["model"]?.stringValue ?? profile.defaultModel
-            )
-            chatModelChoiceWasPicked = false
-        } else if let profile = Self.initialChatProfile(profiles, credentials: loadedCredentials, chatReady: chatReady) {
-            chatModelChoice = ProviderModelChoice(
-                profileID: profile.id,
-                model: profile.defaultModel
-            )
-            chatModelChoiceWasPicked = false
-        } else {
-            chatModelChoice = nil
-            chatModelChoiceWasPicked = false
-        }
-        await loadAvailableModels(for: loadedProfiles, requestID: requestID)
+        await loadOpenRouterCatalogs(for: loadedProfiles, requestID: requestID)
         guard profilesRequestID == requestID else { return }
         profilesLoading = false
     }
 
-    /// Fetches each profile's model catalog for the chat picker menu.
-    /// A profile keeps its single default-model row when its catalog
-    /// cannot be loaded, so the menu never breaks on a fetch failure.
-    func loadAvailableModels(for profiles: [ProviderProfileSummary], requestID: UUID) async {
+    /// Fetches each OpenRouter profile's model catalog for Settings. A profile without a
+    /// loadable catalog simply has no entry.
+    private func loadOpenRouterCatalogs(for profiles: [ProviderProfileSummary], requestID: UUID) async {
         guard let api else { return }
         var catalogs: [String: [AvailableModel]] = [:]
         await withTaskGroup(of: (String, [AvailableModel]?).self) { group in
-            for profile in profiles {
+            for profile in profiles where profile.providerKind == ProviderKind.openrouter.rawValue {
                 group.addTask {
                     (profile.id, try? await api.profileModelInfos(id: profile.id))
                 }
@@ -152,64 +117,20 @@ extension AppStore {
         availableModels = merged
     }
 
-    private static func initialChatProfile(
-        _ profiles: [ProviderProfileSummary],
-        credentials: JSONValue?,
-        chatReady: Bool?
-    ) -> ProviderProfileSummary? {
-        if let configured = profiles.first(where: { profileHasCredentials($0, credentials: credentials) }) {
-            return configured
-        }
-        guard chatReady == true else { return nil }
-        return profiles.first(where: { $0.providerKind == "ollama" }) ?? profiles.first
-    }
-
-    private static func profileHasCredentials(_ profile: ProviderProfileSummary, credentials: JSONValue?) -> Bool {
-        let secrets = credentials?["profiles"]?[profile.id]
-        let fields = ["api_key", "access_token", "refresh_token"]
-        if fields.contains(where: { hasSecret(secrets?[$0]) }) { return true }
-        let legacyKey: String? = switch profile.providerKind {
-        case "openai": "openai_api_key"
-        case "anthropic": "anthropic_api_key"
-        default: nil
-        }
-        return legacyKey.map { hasSecret(credentials?[$0]) } ?? false
-    }
-
-    private static func hasSecret(_ value: JSONValue?) -> Bool {
-        guard let value = value?.stringValue else { return false }
-        return !value.isEmpty
-    }
-
-    /// Profile selected for chat turns.
-    var currentProfile: ProviderProfileSummary? {
-        guard chatReady != false, let chatModelChoice else { return nil }
-        return profiles.first(where: { $0.id == chatModelChoice.profileID })
-    }
-
-    var currentChatModel: String? {
-        guard chatReady != false else { return nil }
-        return chatModelChoice?.model
-    }
-
     func createOpenRouterProfile(name: String, apiKey: String, defaultModel: String, baseURL: String) async -> Bool {
         guard let api, !settingsBusy else { return false }
         settingsBusy = true
         settingsError = nil
         defer { settingsBusy = false }
         do {
-            let profile = try await api.createProfile(ProfileDraft(
+            try await api.createProfile(ProfileDraft(
                 name: name,
                 providerKind: .openrouter,
                 defaultModel: defaultModel,
                 baseURL: baseURL,
                 apiKey: apiKey
             ))
-            guard let profileID = profile["id"]?.stringValue else {
-                throw APIError(message: "The server did not return the new provider profile.")
-            }
             await reloadSettings()
-            switchChatModel(profileID: profileID, model: defaultModel)
             return true
         } catch {
             settingsError = Self.settingsMessage(for: error)

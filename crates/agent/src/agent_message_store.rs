@@ -188,16 +188,6 @@ impl AgentMessageStore {
         reply_to_message_id: Option<&str>,
         assignment: Option<(&str, &str, &str)>,
     ) -> Result<AgentMessage> {
-        if state == AgentMessageState::Pending
-            && matches!(
-                crate::project_scope::current(),
-                Some(crate::project_scope::ProjectScope::Project(_))
-            )
-        {
-            return Err(rushdino_common::AppError::Validation(
-                "Project agents must delegate with a Project-scoped session".into(),
-            ));
-        }
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         let context = crate::tools::bash::current_tool_execution_context();
@@ -270,21 +260,6 @@ impl AgentMessageStore {
         row.map(Self::map_row).transpose()
     }
 
-    /// Project coordinator jobs use the inbox as transport, not as a team exchange.
-    pub(crate) async fn get_exchange(&self, message_id: &str) -> Result<Option<AgentMessage>> {
-        let row = sqlx::query(
-            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason, permission_policy, permission_task, assignment_tier, assignment_profile_id, assignment_model \
-             FROM agent_messages \
-             WHERE id = ?1 AND NOT EXISTS (\
-                 SELECT 1 FROM project_requests q JOIN runtime_runs r ON r.id = q.run_id \
-                 WHERE q.message_id = agent_messages.id AND r.source = 'project_main')",
-        )
-        .bind(message_id)
-        .fetch_optional(self.pool.as_ref())
-        .await?;
-        row.map(Self::map_row).transpose()
-    }
-
     pub async fn inbox(&self, agent_name: &str, unread_only: bool) -> Result<Vec<AgentMessage>> {
         let query = if unread_only {
             "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason, permission_policy, permission_task, assignment_tier, assignment_profile_id, assignment_model \
@@ -331,8 +306,6 @@ impl AgentMessageStore {
                AND (?3 IS NULL OR from_agent = ?3 OR to_agent = ?3) \
                AND (?4 IS NULL OR state = ?4) \
                AND (?6 IS NULL OR created_at >= ?6) \
-               AND NOT EXISTS (SELECT 1 FROM project_requests q JOIN runtime_runs r ON r.id = q.run_id \
-                   WHERE q.message_id = agent_messages.id AND r.source = 'project_main') \
              ORDER BY created_at DESC, id DESC LIMIT ?5",
         )
         .bind(before.map(|(created_at, _)| created_at))
@@ -352,8 +325,6 @@ impl AgentMessageStore {
         let rows = sqlx::query(
             "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason, permission_policy, permission_task, assignment_tier, assignment_profile_id, assignment_model \
              FROM agent_messages WHERE reply_to_message_id = ?1 \
-               AND NOT EXISTS (SELECT 1 FROM project_requests q JOIN runtime_runs r ON r.id = q.run_id \
-                   WHERE q.message_id = agent_messages.id AND r.source = 'project_main') \
              ORDER BY created_at ASC, id ASC LIMIT ?2",
         )
         .bind(message_id)

@@ -10,7 +10,6 @@ use crate::{
     background_processes::{BackgroundProcesses, Launch, ProcessView},
     caller::Caller,
     danger::{Chat, Guard, GuardPolicy},
-    library::Library,
     safety::Safety,
     system_broker::{SharedSystemBroker, ShellExecRequest},
     AgentEngine,
@@ -31,16 +30,15 @@ pub struct StartProcess {
 pub(crate) struct ProcessLauncher {
     pub(crate) processes: Arc<BackgroundProcesses>,
     pub(crate) guard: Arc<Guard>,
-    pub(crate) library: Arc<Library>,
     pub(crate) broker: SharedSystemBroker,
     pub(crate) home: PathBuf,
     pub(crate) safety: Arc<Safety>,
 }
 
 impl ProcessLauncher {
-    /// An agent's process starts like its `bash` command would: refused in a command task and
-    /// while the kill switch is engaged, judged by the risk check (asking in its chat when
-    /// risky), in its workspace and fence. The operator's starts unconfined, in `cwd`.
+    /// An agent's process starts like its `bash` command would: judged by the risk check
+    /// (asking in its chat when risky), in its workspace and fence.
+    /// The operator's starts unconfined, in `cwd`; both respect update maintenance.
     pub(crate) async fn start(
         &self,
         caller: Option<&Caller>,
@@ -90,8 +88,8 @@ impl ProcessLauncher {
                 })?;
             return self
                 .safety
-                .kill_switch
-                .serialize_start(|| {
+                .maintenance
+                .admit(|| {
                     self.processes.start(Launch {
                         command,
                         cwd,
@@ -105,27 +103,14 @@ impl ProcessLauncher {
                 })
                 .await;
         };
-        if caller.workspace_only && caller.depth > 0 {
-            return Err(AppError::Validation(
-                "Background processes are unavailable in delegated worktrees; use a foreground command so changes finish before handoff.".into(),
-            ));
-        }
-        if self.safety.kill_switch.engaged() {
-            return Err(crate::safety::halted());
-        }
         let workspace = caller
             .workspace
             .as_deref()
             .map_or_else(|| self.home.clone(), PathBuf::from);
-        let writable = match (&caller.project, caller.workspace_only) {
-            (Some(project), false) => self.library.linked_folders(project).await?,
-            _ => Vec::new(),
-        };
         let shell = ShellExecRequest {
             command: command.clone(),
             workspace: workspace.clone(),
             runtime_home: self.home.clone(),
-            writable,
             workspace_only: caller.workspace_only,
             permission_policy,
             host_cwd: request.cwd.map(PathBuf::from),
@@ -138,43 +123,31 @@ impl ProcessLauncher {
             run_id: caller.run.clone(),
             caller: Some(caller.clone()),
         };
-        // Resolve first: a refused command task or a bad directory fails before anyone is asked.
+        // Resolve first: a refused launch or a bad directory fails before anyone is asked.
         let launch = self.broker.prepare_shell(&shell).await?;
         let chat = Chat::of(&caller.context());
         let policy =
             GuardPolicy::from_snapshot(permission_policy, caller.permission_task.as_deref());
-        self.safety
-            .kill_switch
-            .guard(crate::tools::bash::with_tool_execution_context(
-                caller.context(),
-                crate::approval_review::within_operation(
-                    request
-                        .operation_id
-                        .clone()
-                        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-                    self.guard.authorize_launch(
-                        policy,
-                        &caller.actor,
-                        chat.as_ref(),
-                        &command,
-                        Some(&launch.workspace),
-                        Some(&launch.cwd),
-                        launch.fence.as_ref(),
-                    ),
+        crate::tools::bash::with_tool_execution_context(
+            caller.context(),
+            crate::approval_review::within_operation(
+                request
+                    .operation_id
+                    .clone()
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                self.guard.authorize_launch(
+                    policy,
+                    &caller.actor,
+                    chat.as_ref(),
+                    &command,
+                    Some(&launch.workspace),
+                    Some(&launch.cwd),
+                    launch.fence.as_ref(),
                 ),
-            ))
-            .await?;
-        if self.safety.kill_switch.engaged() {
-            return Err(crate::safety::halted());
-        }
-        let launch = self
-            .safety
-            .kill_switch
-            .guard(self.broker.activate_shell(&shell, launch))
-            .await?;
-        if self.safety.kill_switch.engaged() {
-            return Err(crate::safety::halted());
-        }
+            ),
+        )
+        .await?;
+        let launch = self.broker.activate_shell(&shell, launch).await?;
         if let Some((pool, id)) = operation {
             let claimed = sqlx::query("UPDATE process_start_operations SET state='claimed' WHERE operation_id=? AND state='pending'")
                 .bind(id).execute(pool).await?;
@@ -185,7 +158,7 @@ impl ProcessLauncher {
             }
         }
         self.safety
-            .kill_switch
+            .maintenance
             .admit(|| {
                 self.processes.start(Launch {
                     command,

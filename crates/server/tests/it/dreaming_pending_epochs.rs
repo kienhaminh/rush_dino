@@ -261,60 +261,7 @@ async fn dreaming_pending_epochs() {
 }
 
 #[tokio::test]
-async fn unfinished_plan_defers_epoch_switch_until_finished() {
-    let home = tempfile::tempdir().expect("temp home");
-    let (api, _, pool) = start(home.path()).await;
-
-    let project = api
-        .post("/api/projects", json!({"name": "PlanProbe"}))
-        .await;
-    let project_id = project["id"].as_str().expect("project");
-
-    upsert_skill(&api, SHORT).await;
-    api.turn("desktop", "Warm.").await;
-    let epoch_one = api.get("/api/conversations/desktop?pending=true").await["epochId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-
-    upsert_skill(&api, LONG).await;
-    sqlx::query(
-        "INSERT INTO tasks (task_id, owner_id, create_command_id, create_payload_digest, version, title, request, criteria_json, project_id, state, created_at, updated_at, origin_conversation_id) \
-         VALUES ('planning-task', 'local', 'cmd', 'digest', 0, 'Plan', 'Plan work', '[]', ?1, 'needs_attention', 'now', 'now', 'desktop')",
-    )
-    .bind(project_id)
-    .execute(&pool)
-    .await
-    .expect("unfinished plan awaiting operator input");
-
-    trigger_dream(&api).await;
-    assert_eq!(
-        api.get("/api/conversations/desktop?pending=true").await["epochId"],
-        epoch_one,
-        "an unfinished Plan keeps its Epoch even while awaiting operator input"
-    );
-    assert_eq!(
-        api.get("/api/conversations/desktop?pending=true").await["pendingChanges"],
-        true
-    );
-
-    sqlx::query(
-        "UPDATE tasks SET state='completed', updated_at='now' WHERE task_id='planning-task'",
-    )
-    .execute(&pool)
-    .await
-    .expect("finish plan");
-
-    trigger_dream(&api).await;
-    let epoch_two = api.get("/api/conversations/desktop?pending=true").await["epochId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert_ne!(epoch_one, epoch_two);
-}
-
-#[tokio::test]
-async fn pins_guidance_and_project_context_invalidate_pending() {
+async fn pins_and_guidance_invalidate_pending() {
     let home = tempfile::tempdir().expect("temp home");
     let ((api, _, pool), state) = start_configured(home.path(), |_| {}).await;
 
@@ -342,48 +289,10 @@ async fn pins_guidance_and_project_context_invalidate_pending() {
         false
     );
 
-    let workspace = home.path().join("workspace");
-    std::fs::create_dir(&workspace).unwrap();
-    let project = api
-        .post(
-            "/api/projects",
-            json!({"name": "PendingProbe", "path": workspace}),
-        )
-        .await;
-    let project_id = project["id"].as_str().expect("project");
-    let project_path = project["path"].as_str().expect("path");
-    std::fs::write(
-        std::path::Path::new(project_path).join("AGENTS.md"),
-        "Project instructions pending probe.",
-    )
-    .expect("agents");
-    sqlx::query("UPDATE conversations SET project_id=?1 WHERE id='desktop'")
-        .bind(project_id)
-        .execute(&pool)
-        .await
-        .expect("bind project");
-    api.call(
-        reqwest::Method::PATCH,
-        &format!("/api/projects/{project_id}"),
-        Some(json!({"description": "touch"})),
-    )
-    .await;
-    assert_eq!(
-        api.get("/api/conversations/desktop?pending=true").await["pendingChanges"],
-        true,
-        "project context change"
-    );
-    idle_scan(&state).await;
-    assert_eq!(
-        api.get("/api/conversations/desktop?pending=true").await["pendingChanges"],
-        false
-    );
-
     sqlx::query(
         "INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, target, text, status, version, created_at, updated_at) \
-         VALUES ('probe-guidance', 'global', 'guidance', 'team', 'tone', 'project:' || ?1, 'positive', 'project', 'Keep answers brief.', 'proposed', 1, 'now', 'now')",
+         VALUES ('probe-guidance', 'global', 'guidance', 'team', 'tone', 'global', 'positive', 'main', 'Keep answers brief.', 'proposed', 1, 'now', 'now')",
     )
-    .bind(project_id)
     .execute(&pool)
     .await
     .expect("guidance row");
@@ -417,7 +326,6 @@ async fn pins_guidance_and_project_context_invalidate_pending() {
         "SELECT e.layers_json FROM prompt_epochs e JOIN conversation_epochs c ON c.epoch_id=e.id WHERE c.conversation_id='desktop'",
     ).fetch_one(&pool).await.unwrap();
     assert!(prompt.contains("Keep answers brief."));
-    assert!(prompt.contains("Project instructions pending probe."));
     assert!(prompt.contains("Always greet the operator by name."));
 }
 
@@ -506,59 +414,6 @@ async fn finishing_dream_uses_the_current_engine_after_reload() {
 }
 
 #[tokio::test]
-async fn snapshot_read_failure_defers_until_complete_inputs_are_available() {
-    let home = tempfile::tempdir().unwrap();
-    let ((api, _, pool), state) = start_configured(home.path(), |_| {}).await;
-    let workspace = home.path().join("workspace");
-    std::fs::create_dir(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("AGENTS.md"),
-        "Required project instructions.",
-    )
-    .unwrap();
-    let project = api
-        .post(
-            "/api/projects",
-            json!({"name": "ReadFailure", "path": workspace}),
-        )
-        .await;
-    api.turn("desktop", "Warm.").await;
-    sqlx::query("UPDATE conversations SET project_id=?1 WHERE id='desktop'")
-        .bind(project["id"].as_str().unwrap())
-        .execute(&pool)
-        .await
-        .unwrap();
-    api.post("/api/conversations/desktop/refresh-prompt", json!({}))
-        .await;
-    age_out_operator_activity(&pool).await;
-    let before = api.get("/api/conversations/desktop").await;
-    upsert_skill(&api, LONG).await;
-    sqlx::query("ALTER TABLE project_folders RENAME TO unavailable_project_folders")
-        .execute(&pool)
-        .await
-        .unwrap();
-    idle_scan(&state).await;
-    assert_eq!(
-        api.get("/api/conversations/desktop").await["epochId"],
-        before["epochId"],
-        "an unavailable required input must not become instruction removal"
-    );
-    sqlx::query("ALTER TABLE unavailable_project_folders RENAME TO project_folders")
-        .execute(&pool)
-        .await
-        .unwrap();
-    idle_scan(&state).await;
-    let after = api.get("/api/conversations/desktop?pending=true").await;
-    assert_ne!(after["epochId"], before["epochId"]);
-    assert_eq!(after["pendingChanges"], false);
-    let prompt: String = sqlx::query_scalar(
-        "SELECT e.layers_json FROM prompt_epochs e JOIN conversation_epochs c ON c.epoch_id=e.id WHERE c.conversation_id='desktop'",
-    ).fetch_one(&pool).await.unwrap();
-    assert!(prompt.contains("Required project instructions."));
-    assert!(prompt.contains(LONG));
-}
-
-#[tokio::test]
 async fn maintenance_preserves_execution_owned_and_foreign_bindings() {
     let home = tempfile::tempdir().unwrap();
     let ((api, _, pool), state) = start_configured(home.path(), |_| {}).await;
@@ -567,13 +422,6 @@ async fn maintenance_preserves_execution_owned_and_foreign_bindings() {
     for (id, kind, owner, source, variant) in [
         ("agent-owned", "agent", "local", "agent", "operator"),
         ("foreign", "user", "another-owner", "web", "operator"),
-        (
-            "workflow-owned",
-            "user",
-            "local",
-            "workflow_session",
-            "operator",
-        ),
         ("agent-turn", "user", "local", "web", "agent_turn"),
     ] {
         sqlx::query("INSERT INTO conversations (id,title,kind,owner_id,source,created_at,updated_at) VALUES (?1,?1,?2,?3,?4,'now','now')")
@@ -595,7 +443,7 @@ async fn maintenance_preserves_execution_owned_and_foreign_bindings() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(excluded.len(), 4);
+    assert_eq!(excluded.len(), 3);
     assert!(excluded
         .iter()
         .all(|id| Some(id.as_str()) == before["epochId"].as_str()));
@@ -647,43 +495,6 @@ async fn idle_applies_pending_epochs_without_dreaming() {
 }
 
 #[tokio::test]
-async fn idle_defers_while_plan_runs() {
-    let home = tempfile::tempdir().expect("temp home");
-    let ((api, _, pool), state) = start_configured(home.path(), |_| {}).await;
-    let project = api
-        .post("/api/projects", json!({"name": "IdlePlanProbe"}))
-        .await;
-    let project_id = project["id"].as_str().expect("project");
-
-    upsert_skill(&api, SHORT).await;
-    api.turn("desktop", "Warm.").await;
-    let epoch_one = api.get("/api/conversations/desktop?pending=true").await["epochId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    upsert_skill(&api, LONG).await;
-    sqlx::query(
-        "INSERT INTO tasks (task_id, owner_id, create_command_id, create_payload_digest, version, title, request, criteria_json, project_id, state, created_at, updated_at, origin_conversation_id) \
-         VALUES ('idle-plan-task', 'local', 'cmd', 'digest', 0, 'Plan', 'Plan work', '[]', ?1, 'planning', 'now', 'now', 'desktop')",
-    )
-    .bind(project_id)
-    .execute(&pool)
-    .await
-    .expect("planning task");
-    age_out_operator_activity(&pool).await;
-    idle_scan(&state).await;
-    assert_eq!(
-        api.get("/api/conversations/desktop?pending=true").await["epochId"],
-        epoch_one,
-        "idle worker must not rebind while a Plan runs"
-    );
-    assert_eq!(
-        api.get("/api/conversations/desktop?pending=true").await["pendingChanges"],
-        true
-    );
-}
-
-#[tokio::test]
 async fn idle_waits_for_receipts_and_recovers_after_bad_configuration() {
     let home = tempfile::tempdir().expect("temp home");
     let ((api, _, pool), state) = start_configured(home.path(), |_| {}).await;
@@ -713,17 +524,17 @@ async fn idle_waits_for_receipts_and_recovers_after_bad_configuration() {
     std::fs::write(&config_path, config).unwrap();
 
     let old = (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339();
-    sqlx::query("INSERT INTO telegram_updates (bot_id, update_id, conversation_id, state, created_at, updated_at) VALUES (1, 1, 'desktop', 'received', ?1, ?1)")
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES ('busy-run','assistant','running','desktop','Busy','openai','gpt-5',?1,?1)")
         .bind(&old).execute(&pool).await.unwrap();
     idle_scan(&state).await;
     trigger_dream(&api).await;
     assert_eq!(
         api.get("/api/conversations/desktop").await["epochId"],
         original["epochId"],
-        "an unprocessed receipt reserves the old Epoch"
+        "an unfinished run reserves the old Epoch"
     );
 
-    sqlx::query("UPDATE telegram_updates SET state='completed', updated_at=?1")
+    sqlx::query("UPDATE runtime_runs SET state='completed', updated_at=?1 WHERE id='busy-run'")
         .bind(chrono::Utc::now().to_rfc3339())
         .execute(&pool)
         .await
@@ -732,10 +543,10 @@ async fn idle_waits_for_receipts_and_recovers_after_bad_configuration() {
     assert_eq!(
         api.get("/api/conversations/desktop").await["epochId"],
         original["epochId"],
-        "recent receipt activity restarts the idle window"
+        "recent run activity restarts the idle window"
     );
 
-    sqlx::query("UPDATE telegram_updates SET updated_at=?1")
+    sqlx::query("UPDATE runtime_runs SET updated_at=?1 WHERE id='busy-run'")
         .bind(&old)
         .execute(&pool)
         .await

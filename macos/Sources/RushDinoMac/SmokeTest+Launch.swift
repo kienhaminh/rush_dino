@@ -54,7 +54,7 @@ func launchRoundTrip() async throws {
         throw APIError(message: "launch: retry did not walk the boot steps to a lifted splash: \(steps.map(\.0))")
     }
     print("smoke: launch retry reached ready and lifted the splash in \(Int(lifted * 1000)) ms")
-    guard store.needsProviderConnection, store.currentProfile == nil, store.chatModelChoice == nil, store.error == nil else {
+    guard store.needsProviderConnection, store.error == nil else {
         throw APIError(message: "launch: a home without a connected provider did not say how to enable chats: \(store.error ?? "no error")")
     }
 
@@ -78,8 +78,8 @@ func launchRoundTrip() async throws {
         throw APIError(message: "launch: connecting a provider did not enable independent chat")
     }
     await store.loadProfiles()
-    guard !store.needsProviderConnection, store.currentProfile?.id == profileID else {
-        throw APIError(message: "launch: connected provider was not selected")
+    guard !store.needsProviderConnection, store.canSendChat else {
+        throw APIError(message: "launch: a connected provider did not enable sending")
     }
     store.selectConversation(id: "launch-smoke-c", navigate: false)
     store.selectConversation(id: ConversationSelection.desktopDefaultID, navigate: false)
@@ -89,7 +89,6 @@ func launchRoundTrip() async throws {
     }
     print("smoke: conversation switches held the history loader until the load failed or landed (\(Int(historyLoaded * 1000)) ms)")
 
-    let modelRouting = try await perRunModelsRoundTrip(store, api: api)
     let providerOAuth = try await oauthProviderRoundTrip(store, api: api)
     let providerOAuthCallback = try await oauthCallbackRoundTrip(store, api: api)
     try await questionRoundTrip(store, api: api)
@@ -105,7 +104,6 @@ func launchRoundTrip() async throws {
             "liftedMs": .number(Double(Int(lifted * 1000))),
             "historyLoadedMs": .number(Double(Int(historyLoaded * 1000))),
             "chatHandoffs": handoffs,
-            "modelRouting": modelRouting,
             "providerOAuth": providerOAuth,
             "providerOAuthCallback": providerOAuthCallback,
         ]

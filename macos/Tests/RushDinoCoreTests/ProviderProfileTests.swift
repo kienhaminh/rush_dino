@@ -10,15 +10,12 @@ final class ProviderProfileTests: XCTestCase {
         XCTAssertEqual(profile.id, "local")
         XCTAssertEqual(profile.providerKind, "openai")
         XCTAssertEqual(profile.defaultModel, "")
-        XCTAssertTrue(profile.modelOptions(catalog: nil).isEmpty)
-        XCTAssertEqual(profile.modelOptions(catalog: [AvailableModel(id: "listed", name: nil)]).map(\.id), ["listed"])
     }
 
     func testLegacyProfileStillKeepsItsModel() throws {
         let profile = try JSONDecoder().decode(ProviderProfileSummary.self, from: Data(
-            #"{"id":"old","name":"Old","provider_kind":"ollama","default_model":"legacy-model"}"#.utf8
+            #"{"id":"old","name":"Old","provider_kind":"openai","default_model":"legacy-model"}"#.utf8
         ))
         XCTAssertEqual(profile.defaultModel, "legacy-model")
-        XCTAssertEqual(profile.modelOptions(catalog: nil).map(\.id), ["legacy-model"])
     }
 }

@@ -155,23 +155,6 @@ impl ConversationManager {
             .await
     }
 
-    pub async fn list_project_conversations(
-        &self,
-        owner_id: &str,
-        project_id: &str,
-    ) -> Result<Vec<Conversation>> {
-        let rows = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id \
-             FROM conversations WHERE owner_id = ?1 AND kind = 'user' AND project_id = ?2 \
-             ORDER BY updated_at DESC",
-        )
-        .bind(owner_id)
-        .bind(project_id)
-        .fetch_all(self.pool.as_ref())
-        .await?;
-        rows.into_iter().map(map_conversation).collect()
-    }
-
     /// History sent to `model` for the next turn. A model switch restarts the
     /// context at the last `SWITCH_CONTEXT_EXCHANGES` user turns; compaction
     /// restarts it at the kept messages behind a summary. The full transcript
@@ -374,7 +357,7 @@ impl ConversationManager {
 
     pub async fn list_owned_conversations(&self, owner_id: &str) -> Result<Vec<Conversation>> {
         let rows = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind \
              FROM conversations WHERE owner_id = ?1 AND kind = 'user' \
              ORDER BY updated_at DESC",
         )
@@ -387,7 +370,7 @@ impl ConversationManager {
 
     pub async fn list_agent_conversations(&self) -> Result<Vec<Conversation>> {
         let rows = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id FROM conversations \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind FROM conversations \
              WHERE kind = 'agent' \
              ORDER BY updated_at DESC LIMIT 50",
         )
@@ -398,7 +381,7 @@ impl ConversationManager {
 
     pub async fn get_conversation(&self, id: &str) -> Result<Conversation> {
         let row = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind \
              FROM conversations WHERE id = ?1",
         )
         .bind(id)
@@ -411,7 +394,7 @@ impl ConversationManager {
 
     pub async fn get_owned_conversation(&self, owner_id: &str, id: &str) -> Result<Conversation> {
         let row = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind \
              FROM conversations WHERE owner_id = ?1 AND id = ?2 AND kind = 'user'",
         )
         .bind(owner_id)
@@ -424,7 +407,7 @@ impl ConversationManager {
 
     pub async fn get_conversation_record(&self, id: &str) -> Result<ConversationRecord> {
         let row = sqlx::query(
-            "SELECT id, title, created_at, updated_at, archived_at, owner_id, source, kind, project_id \
+            "SELECT id, title, created_at, updated_at, archived_at, owner_id, source, kind \
              FROM conversations WHERE id = ?1",
         )
         .bind(id)
@@ -442,30 +425,6 @@ impl ConversationManager {
             conversation,
             archived_at,
         })
-    }
-
-    pub async fn delete_conversation(&self, id: &str) -> Result<()> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let has_durable_workflow: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE conversation_id = ?1)")
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await?;
-        if has_durable_workflow {
-            return Err(AppError::Validation(
-                "conversation cannot be deleted because durable Workflow references it".to_owned(),
-            ));
-        }
-
-        let deleted = sqlx::query("DELETE FROM conversations WHERE id = ?1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        if deleted.rows_affected() == 0 {
-            return Err(AppError::NotFound(format!("conversation {id} not found")));
-        }
-        tx.commit().await?;
-        Ok(())
     }
 
     pub async fn reset_conversation(&self, id: &str) -> Result<()> {
@@ -601,26 +560,33 @@ impl ConversationManager {
         rows.into_iter().map(map_message).collect()
     }
 
-    /// Read one operator message without loading the whole transcript.
-    pub async fn get_owned_message(
-        &self,
-        owner_id: &str,
-        conversation_id: &str,
-        message_id: &str,
-    ) -> Result<Message> {
-        let row = sqlx::query(
-            "SELECT m.id, m.role, m.content, m.tool_calls, m.rich_content, \
-             m.rich_content_encoding, m.thinking, m.created_at FROM messages m \
-             JOIN conversations c ON c.id=m.conversation_id \
-             WHERE m.id=? AND c.id=? AND c.owner_id=? AND c.kind='user'",
+    /// The operator's transcript keeps sent messages stable across run completion.
+    /// Model context continues to use `get_messages`, without interleaved notifications.
+    pub async fn display_messages(&self, conversation_id: &str) -> Result<Vec<Message>> {
+        let rows = sqlx::query(
+            "SELECT m.id,m.role,m.content,m.tool_calls,m.rich_content,m.rich_content_encoding,\
+             m.thinking,m.created_at,NULL AS run_trace_id,0 AS stream,m.rowid AS position \
+             FROM messages m WHERE m.conversation_id=?1 \
+             AND m.id NOT IN(SELECT n.final_message_id FROM user_notifications n \
+                 WHERE n.conversation_id=?1 AND n.kind='progress' AND n.final_message_id IS NOT NULL) \
+             UNION ALL \
+             SELECT 'notification:'||n.id,'assistant',n.text,NULL,NULL,'markdown',NULL,\
+             n.created_at,r.trace_id,1,n.rowid FROM user_notifications n \
+             LEFT JOIN runtime_runs r ON r.id=n.run_id AND r.conversation_id=n.conversation_id \
+             WHERE n.conversation_id=?1 AND n.kind='progress' \
+             ORDER BY created_at,stream,position",
         )
-        .bind(message_id)
         .bind(conversation_id)
-        .bind(owner_id)
-        .fetch_optional(self.pool.as_ref())
-        .await?
-        .ok_or_else(|| AppError::NotFound("message not found".into()))?;
-        map_message(row)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                let trace_id = row.try_get("run_trace_id")?;
+                let mut message = map_message(row)?;
+                message.trace_id = trace_id;
+                Ok(message)
+            })
+            .collect()
     }
 
     pub async fn save_tool_log(
@@ -807,7 +773,7 @@ mod tests {
             .await
             .expect("create explicit user conversation");
         manager
-            .create_agent_conversation_with_id("cron-job-1", "Scheduled task")
+            .create_agent_conversation_with_id("agent-chat-1", "Agent chat")
             .await
             .expect("create explicit agent conversation");
 
@@ -822,45 +788,7 @@ mod tests {
             .expect("list agent");
         assert_eq!(
             agent.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
-            vec!["cron-job-1"]
-        );
-    }
-
-    #[tokio::test]
-    async fn delete_conversation_preserves_provenance_referenced_by_durable_workflows() {
-        let manager = setup_manager().await;
-        let conversation = manager
-            .create_user_conversation_with_id("work-source", "Workflow source", "local", "desktop")
-            .await
-            .expect("create source conversation");
-        sqlx::query(
-            "INSERT INTO works (
-                work_id, owner_id, command_id, request, objective, criteria_json,
-                conversation_id, admission_json, budget_limits_json, deadline_at,
-                state, reason, work_version, event_cursor, revision_id, created_at, updated_at
-             ) VALUES (
-                'work-1', 'local', 'command-1', 'request', NULL, '[]', ?1, '{}',
-                '{}', '2099-01-01T00:00:00Z', 'completed', '', 1, 1,
-                NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-             )",
-        )
-        .bind(&conversation.id)
-        .execute(manager.pool.as_ref())
-        .await
-        .expect("insert completed durable work");
-
-        let err = manager
-            .delete_conversation(&conversation.id)
-            .await
-            .expect_err("durable work reference prevents deletion");
-        assert!(matches!(err, AppError::Validation(_)));
-        assert_eq!(
-            manager
-                .get_conversation(&conversation.id)
-                .await
-                .expect("conversation remains")
-                .id,
-            conversation.id
+            vec!["agent-chat-1"]
         );
     }
 

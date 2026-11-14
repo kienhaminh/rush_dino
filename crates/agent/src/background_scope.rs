@@ -9,12 +9,10 @@ use crate::tool_registry::SessionToolContext;
 pub enum BackgroundKind {
     MachineReview,
     DiskReview,
-    AutomationInvestigation,
 }
 
 const MACHINE_REVIEW_TOOLS: &[&str] = &["bash", "read"];
 const DISK_REVIEW_TOOLS: &[&str] = &["bash", "read"];
-const AUTOMATION_INVESTIGATION_TOOLS: &[&str] = &["bash", "read"];
 
 const _: () = {
     let mut at = 0;
@@ -25,17 +23,12 @@ const _: () = {
 };
 
 impl BackgroundKind {
-    pub const ALL: [Self; 3] = [
-        Self::MachineReview,
-        Self::DiskReview,
-        Self::AutomationInvestigation,
-    ];
+    pub const ALL: [Self; 2] = [Self::MachineReview, Self::DiskReview];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::MachineReview => "machine_review",
             Self::DiskReview => "disk_review",
-            Self::AutomationInvestigation => "automation_investigation",
         }
     }
 
@@ -57,7 +50,6 @@ impl BackgroundKind {
         match self {
             Self::MachineReview => MACHINE_REVIEW_TOOLS,
             Self::DiskReview => DISK_REVIEW_TOOLS,
-            Self::AutomationInvestigation => AUTOMATION_INVESTIGATION_TOOLS,
         }
     }
 

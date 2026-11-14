@@ -121,7 +121,7 @@ test("last primary call shows unscaled estimates despite aggregate turn usage an
     call({
       spanId: "side",
       startedAt: "2026-10-22T00:00:06Z",
-      attributes: { purpose: "kg_extraction" },
+      attributes: { purpose: "compaction" },
     }),
     call({
       spanId: "delegate",
@@ -266,7 +266,7 @@ test("uses the request's actual model for breakdown when historical usage record
       provider: "openai",
       model: "selected-model",
       startedAt: "2026-10-22T00:00:06Z",
-      attributes: { purpose: "kg_extraction" },
+      attributes: { purpose: "compaction" },
     }),
   ]);
   try {

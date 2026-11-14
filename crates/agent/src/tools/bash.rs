@@ -8,7 +8,6 @@ use rushdino_common::{AppError, Result};
 
 use crate::{
     engine::WsStreamEvent,
-    library::Library,
     system_broker::{SharedSystemBroker, ShellExecRequest},
     tool_registry::Tool,
 };
@@ -30,8 +29,8 @@ pub struct ToolExecutionContext {
     /// Per-agent workspace directory override. When set, file tools resolve
     /// relative paths against this directory instead of the engine's default.
     pub workspace_override: Option<PathBuf>,
-    /// The top-level run a delegated context acts for; command-task limits
-    /// on that run apply to its delegates too.
+    /// The top-level run a delegated context acts for; limits on that run apply to its
+    /// delegates too.
     pub root_run_id: Option<String>,
     pub root_chat: Option<RootChat>,
     /// Brief summary of the parent/delegating agent's context, passed down so
@@ -69,8 +68,7 @@ tokio::task_local! {
     static WORKSPACE_ONLY: ();
 }
 
-/// Runs `future` with shell writes confined to the workspace: the Project's folders, which
-/// the workspace may sit inside, stay closed to writes.
+/// Runs `future` with shell writes confined to the workspace.
 pub async fn workspace_only<F: Future>(future: F) -> F::Output {
     WORKSPACE_ONLY.scope((), future).await
 }
@@ -84,9 +82,7 @@ pub struct ShellExecTool {
     timeout_secs: u64,
     broker: SharedSystemBroker,
     home: PathBuf,
-    library: Arc<Library>,
     guard: Arc<crate::danger::Guard>,
-    safety: Arc<crate::safety::Safety>,
 }
 
 impl ShellExecTool {
@@ -95,36 +91,13 @@ impl ShellExecTool {
         timeout_secs: u64,
         broker: SharedSystemBroker,
         home: PathBuf,
-        library: Arc<Library>,
         guard: Arc<crate::danger::Guard>,
-        safety: Arc<crate::safety::Safety>,
     ) -> Self {
         Self {
             timeout_secs,
             broker,
             home,
-            library,
             guard,
-            safety,
-        }
-    }
-
-    /// The folders linked to the Project the running turn works for.
-    async fn project_folders(&self) -> Vec<PathBuf> {
-        if writes_workspace_only() {
-            return Vec::new();
-        }
-        let Some(project_id) =
-            crate::project_scope::current().and_then(|scope| scope.project_id().map(str::to_owned))
-        else {
-            return Vec::new();
-        };
-        match self.library.linked_folders(&project_id).await {
-            Ok(folders) => folders,
-            Err(error) => {
-                tracing::warn!(%error, project_id, "could not list the Project's folders");
-                Vec::new()
-            }
         }
     }
 }
@@ -207,7 +180,6 @@ impl Tool for ShellExecTool {
             command: command.to_owned(),
             workspace,
             runtime_home: self.home.clone(),
-            writable: self.project_folders().await,
             workspace_only: writes_workspace_only(),
             permission_policy,
             host_cwd: cwd,
@@ -218,7 +190,6 @@ impl Tool for ShellExecTool {
             caller,
         };
         let guard = &self.guard;
-        let safety = &self.safety;
         let result = if let Some(id) = crate::approval_checkpoint::current()
             .and_then(|frame| frame["active_shell"]["id"].as_str().map(str::to_owned))
         {
@@ -237,30 +208,31 @@ impl Tool for ShellExecTool {
             }
             result
         } else {
-            safety
-                .kill_switch
-                .guard(async {
-                    let managed_mutation = request.host_cwd.is_none()
-                        && request.caller.as_ref().is_some_and(|caller| caller.run == request.run_id)
-                        && rushdino_common::commands::split_cli_words(command).is_some_and(|words| {
-                            words.first().is_some_and(|program| program == "rushdino")
-                                && rushdino_common::commands::Catalog::compiled()
-                                    .command(&words.iter().skip(1).take_while(|word| !word.starts_with('-')).cloned().collect::<Vec<_>>().join("."))
-                                    .is_some_and(|contract| contract.domain_owned() && contract.effects != [rushdino_common::commands::Effect::Observation])
-                        });
-                    if managed_mutation {
-                        let policy = crate::danger::GuardPolicy::from_snapshot(permission_policy,
-                            context.as_ref().and_then(|ctx| ctx.permission_task.as_deref()));
-                        let chat = context.as_ref().and_then(crate::danger::Chat::of);
-                        let agent = context.as_ref().map_or("main", |ctx| ctx.actor_id.as_str());
-                        guard.authorize_launch(policy, agent, chat.as_ref(), command,
-                            Some(&request.workspace), Some(&request.workspace), None).await?;
-                    }
-                    if let Some(result) = self.broker.execute_cli(&request).await? {
-                        return Ok(result);
-                    }
-                    guard_sensitive_file(command, permission_policy)?;
-                    let launch = self.broker.prepare_shell(&request).await?;
+            async {
+                let managed_mutation = request.host_cwd.is_none()
+                    && request
+                        .caller
+                        .as_ref()
+                        .is_some_and(|caller| caller.run == request.run_id)
+                    && rushdino_common::commands::split_cli_words(command).is_some_and(|words| {
+                        words.first().is_some_and(|program| program == "rushdino")
+                            && rushdino_common::commands::Catalog::compiled()
+                                .command(
+                                    &words
+                                        .iter()
+                                        .skip(1)
+                                        .take_while(|word| !word.starts_with('-'))
+                                        .cloned()
+                                        .collect::<Vec<_>>()
+                                        .join("."),
+                                )
+                                .is_some_and(|contract| {
+                                    contract.domain_owned()
+                                        && contract.effects
+                                            != [rushdino_common::commands::Effect::Observation]
+                                })
+                    });
+                if managed_mutation {
                     let policy = crate::danger::GuardPolicy::from_snapshot(
                         permission_policy,
                         context
@@ -274,35 +246,57 @@ impl Tool for ShellExecTool {
                             policy,
                             agent,
                             chat.as_ref(),
-                            &request.command,
-                            Some(&launch.workspace),
-                            Some(&launch.cwd),
-                            launch.fence.as_ref(),
+                            command,
+                            Some(&request.workspace),
+                            Some(&request.workspace),
+                            None,
                         )
                         .await?;
-                    if safety.kill_switch.engaged() {
-                        return Err(crate::safety::halted());
-                    }
-                    let shell_id = crate::shell_inflight::new_id();
-                    let pool = crate::approval_checkpoint::bound_pool();
-                    if let Some(pool) = &pool {
-                        crate::shell_inflight::note_running(
-                            pool,
-                            &shell_id,
-                            request.run_id.as_deref(),
-                            request.conversation_id.as_deref(),
-                            &request.command,
-                            launch.cwd.to_str().unwrap_or(""),
-                        )
-                        .await?;
-                    }
-                    let result = self.broker.execute_prepared_shell(request, launch).await;
-                    if let Some(pool) = &pool {
-                        let _ = crate::shell_inflight::note_done(pool, &shell_id).await;
-                    }
-                    result
-                })
-                .await?
+                }
+                if let Some(result) = self.broker.execute_cli(&request).await? {
+                    return Ok(result);
+                }
+                guard_sensitive_file(command, permission_policy)?;
+                let launch = self.broker.prepare_shell(&request).await?;
+                let policy = crate::danger::GuardPolicy::from_snapshot(
+                    permission_policy,
+                    context
+                        .as_ref()
+                        .and_then(|ctx| ctx.permission_task.as_deref()),
+                );
+                let chat = context.as_ref().and_then(crate::danger::Chat::of);
+                let agent = context.as_ref().map_or("main", |ctx| ctx.actor_id.as_str());
+                guard
+                    .authorize_launch(
+                        policy,
+                        agent,
+                        chat.as_ref(),
+                        &request.command,
+                        Some(&launch.workspace),
+                        Some(&launch.cwd),
+                        launch.fence.as_ref(),
+                    )
+                    .await?;
+                let shell_id = crate::shell_inflight::new_id();
+                let pool = crate::approval_checkpoint::bound_pool();
+                if let Some(pool) = &pool {
+                    crate::shell_inflight::note_running(
+                        pool,
+                        &shell_id,
+                        request.run_id.as_deref(),
+                        request.conversation_id.as_deref(),
+                        &request.command,
+                        launch.cwd.to_str().unwrap_or(""),
+                    )
+                    .await?;
+                }
+                let result = self.broker.execute_prepared_shell(request, launch).await;
+                if let Some(pool) = &pool {
+                    let _ = crate::shell_inflight::note_done(pool, &shell_id).await;
+                }
+                result
+            }
+            .await?
         };
 
         if let Some(mut frame) = crate::approval_checkpoint::current() {
