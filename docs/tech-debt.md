@@ -68,7 +68,7 @@ Order of work: the core first, following the adopted list in [ADR 0101](adr/dire
 - **Main writes `IDENTITY.md` and `SOUL.md` with `write`**, which skips the core-file size check; an oversized file is only cut in the prompt.
 - **SSE checks watermarks per subscriber every 250 ms** (ADR 0031). It avoids transcript reads and client polling while connected, but multiplies metadata checks with open clients. Measure this bounded implementation before adding shared commit notifications.
 - **The context budget reads only the static OpenAI and Anthropic catalog.** OpenRouter, OpenCode and Vercel models, whose catalogs carry a context window, fall back to the 272k cap (ADR 0040). The token estimate (characters / 4) also leaves out tool schemas.
-- **Opt-in model/effort routing is not quality/cost calibrated.** It uses an operator-approved official OpenAI roster and provisional probability thresholds; shadow mode, a Settings control and broader provider support require separate evaluation. Keep the default off until representative real-task outcomes justify enabling it (ADR 0103).
+- **Opt-in model/effort routing is not quality/cost calibrated.** Synthetic screening checks decisions against roster descriptions, not the selected model's ability or cost to complete the work. It uses an operator-approved official OpenAI roster and provisional probability thresholds; shadow mode, a Settings control and broader provider support require separate evaluation. Keep the default off until representative real-task outcomes justify enabling it (ADR 0103).
 - **agent-cli still hand-documents older CLI commands.**
 - **The eval shows Dino over-asks and under-delivers in places.**
 - **Ordinary async inbox replies do not wake Main.**
