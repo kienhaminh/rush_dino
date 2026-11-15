@@ -6,7 +6,6 @@ use super::types::{SecretType, Sensitivity};
 /// A single pattern entry in the registry.
 #[derive(Debug, Clone)]
 pub struct PatternEntry {
-    pub name: String,
     pub regex: String,
     pub pattern_type: SecretType,
 }
@@ -42,50 +41,42 @@ impl PatternRegistry {
         let mut entries = vec![
             // Private keys — use (?s) flag to allow . to match newlines
             PatternEntry {
-                name: "private_key".into(),
                 regex: r"(?s)-----BEGIN[A-Z ]*PRIVATE KEY-----.*?-----END[A-Z ]*PRIVATE KEY-----"
                     .into(),
                 pattern_type: SecretType::PrivateKey,
             },
             // OpenAI API keys
             PatternEntry {
-                name: "openai_key".into(),
                 regex: r"sk-[A-Za-z0-9]{20,}".into(),
                 pattern_type: SecretType::ApiKey,
             },
             // GitHub tokens (classic PATs: ghp_ + 36 chars, fine token: github_pat_*)
             PatternEntry {
-                name: "github_token".into(),
                 regex: r"ghp_[A-Za-z0-9]{34,}".into(),
                 pattern_type: SecretType::ApiKey,
             },
             // RushDino caller tokens (ADR 0061)
             PatternEntry {
-                name: "rushdino_caller_token".into(),
                 regex: r"rdct_[0-9a-f]{64}".into(),
                 pattern_type: SecretType::ApiKey,
             },
             // AWS access keys
             PatternEntry {
-                name: "aws_access_key".into(),
                 regex: r"AKIA[0-9A-Z]{16}".into(),
                 pattern_type: SecretType::ApiKey,
             },
             // Slack tokens
             PatternEntry {
-                name: "slack_token".into(),
                 regex: r"xoxb-[0-9A-Za-z\-]{50,}".into(),
                 pattern_type: SecretType::ApiKey,
             },
             // Generic password in config — full match includes key=value
             PatternEntry {
-                name: "password_in_config".into(),
                 regex: r#"(?i)(?:password|passwd|secret|token)\s*[=:]\s*["']?[^\s"']{8,}"#.into(),
                 pattern_type: SecretType::Password,
             },
             // Credentials in a database URL (`postgres://user:pass@host`)
             PatternEntry {
-                name: "database_url_credentials".into(),
                 regex: r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?)://[^\s:/@]+:[^\s/@]+@".into(),
                 pattern_type: SecretType::Password,
             },
@@ -94,17 +85,14 @@ impl PatternRegistry {
         // Add PII patterns only for Strict sensitivity
         if sensitivity == Sensitivity::Strict {
             entries.push(PatternEntry {
-                name: "email".into(),
                 regex: r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}".into(),
                 pattern_type: SecretType::Pii,
             });
             entries.push(PatternEntry {
-                name: "phone".into(),
                 regex: r"\b\d{3}[-.]?\d{3}[-.]?\d{4}\b".into(),
                 pattern_type: SecretType::Pii,
             });
             entries.push(PatternEntry {
-                name: "ssn".into(),
                 regex: r"\b\d{3}-\d{2}-\d{4}\b".into(),
                 pattern_type: SecretType::Ssn,
             });

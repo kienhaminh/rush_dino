@@ -353,9 +353,6 @@
   gap: 8px;
   min-width: 0;
 }
-.team-refresh {
-  grid-area: refresh;
-}
 @container (max-width: 520px) {
   .team-toolbar-row {
     grid-template-columns: minmax(0, 1fr) auto;

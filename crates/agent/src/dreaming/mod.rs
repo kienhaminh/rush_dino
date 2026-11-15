@@ -27,7 +27,7 @@ use crate::{
 };
 use consolidate::{Consolidated, Consolidator};
 use gather::{Gathered, Gatherer};
-pub use runs::{Checkpoint, DreamRun, DreamScope, DreamStatus, DreamTrigger};
+pub use runs::{Checkpoint, DreamRun, DreamScope, DreamStatus};
 
 #[derive(Clone)]
 pub struct Dreamer {
@@ -60,36 +60,16 @@ impl crate::engine::AgentEngine {
 type Outcome = (DreamStatus, Option<String>);
 
 impl Dreamer {
-    /// Starts a dream of `scope` in the background; refuses while one is running.
-    pub async fn start(
-        &self,
-        scope: DreamScope,
-        trigger: DreamTrigger,
-        settings: DreamingConfig,
-        maintenance: impl Future<Output = Result<()>> + Send + 'static,
-    ) -> Result<DreamRun> {
-        let run = self.begin(&scope, trigger).await?;
-        let dreamer = self.clone();
-        let id = run.id.clone();
-        tokio::spawn(async move { dreamer.execute(&scope, &id, &settings, maintenance).await });
-        Ok(run)
-    }
-
     /// Dreams `scope` to its end and returns the finished run; refuses while one is running.
     pub async fn run(
         &self,
         scope: DreamScope,
-        trigger: DreamTrigger,
         settings: DreamingConfig,
         maintenance: impl Future<Output = Result<()>>,
     ) -> Result<DreamRun> {
-        let run = self.begin(&scope, trigger).await?;
+        let run = runs::begin(&self.pool, &scope).await?;
         self.execute(&scope, &run.id, &settings, maintenance).await;
         runs::get(&self.pool, &run.id).await
-    }
-
-    async fn begin(&self, scope: &DreamScope, trigger: DreamTrigger) -> Result<DreamRun> {
-        runs::begin(&self.pool, scope, trigger).await
     }
 
     async fn execute(

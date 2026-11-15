@@ -1,8 +1,5 @@
 import type { Message } from "./api";
 
-/** A timestamped trace note, used by the task timeline. */
-export type TurnNote = { id: string; text: string; at: string };
-
 type TurnMessage = Pick<
   Message,
   "id" | "role" | "content" | "created_at" | "traceId" | "tool_calls"

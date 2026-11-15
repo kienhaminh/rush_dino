@@ -1,23 +1,13 @@
-import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Sheet,
   SheetContent,
   SheetDescription,
-  SheetFooter,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { ApiError, messageOf } from "@/lib/http";
-import {
-  learningApi,
-  learningKeys,
-  type SkillObservation,
-  type SkillProposal,
-  type SkillProposalDecision,
-} from "./api";
+import { type SkillObservation, type SkillProposal } from "./api";
 
 function evidenceSource(observation: SkillObservation): string {
   const provenance: Record<string, string> = {
@@ -63,30 +53,6 @@ export function SkillProposals({
   selectedId: string | null;
   onSelect: (id: string | null) => void;
 }) {
-  const client = useQueryClient();
-  const [conflict, setConflict] = useState(false);
-  const decision = useMutation({
-    mutationFn: ({
-      id,
-      action,
-    }: {
-      id: string;
-      action: SkillProposalDecision;
-    }) => learningApi.decideSkillProposal(id, action),
-    onSuccess: () => {
-      onSelect(null);
-      setConflict(false);
-    },
-    onError: (error) => {
-      if (error instanceof ApiError && error.status === 409) setConflict(true);
-    },
-    onSettled: () => client.invalidateQueries({ queryKey: learningKeys.all }),
-  });
-  const open = (proposal: SkillProposal) => {
-    decision.reset();
-    setConflict(false);
-    onSelect(proposal.id);
-  };
   const current = proposals.find((proposal) => proposal.id === selectedId);
   return (
     <section
@@ -97,7 +63,9 @@ export function SkillProposals({
         Skill proposals{" "}
         <span className="learning-count">{proposals.length}</span>
       </h2>
-      <p>Review suggested skill changes. Decisions do not change any files.</p>
+      <p>
+        Suggested skill changes and their evidence. No files are changed here.
+      </p>
       {proposals.length ? (
         <ul className="learning-rows">
           {proposals.map((proposal) => (
@@ -121,9 +89,9 @@ export function SkillProposals({
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => open(proposal)}
+                  onClick={() => onSelect(proposal.id)}
                 >
-                  Review
+                  View details
                 </Button>
               </div>
             </li>
@@ -151,9 +119,9 @@ export function SkillProposals({
           {current ? (
             <>
               <SheetHeader className="flex-none">
-                <SheetTitle>Review {current.skill} proposal</SheetTitle>
+                <SheetTitle>{current.skill} proposal</SheetTitle>
                 <SheetDescription>
-                  Review only. A decision does not apply changes to any file.
+                  Read-only log. Viewing this proposal does not change any file.
                 </SheetDescription>
               </SheetHeader>
               <ScrollArea
@@ -198,51 +166,8 @@ export function SkillProposals({
                     </p>
                     <pre className="skill-review-diff">{current.diff}</pre>
                   </section>
-                  {conflict ? (
-                    <p role="alert" className="skill-review-error">
-                      This proposal or its skill base changed since it was
-                      created. Refresh the list and review again; you can still
-                      dismiss a pending proposal.
-                    </p>
-                  ) : decision.error ? (
-                    <p role="alert" className="skill-review-error">
-                      {messageOf(decision.error)}
-                    </p>
-                  ) : null}
                 </div>
               </ScrollArea>
-              <SheetFooter className="flex-none flex-row justify-end">
-                {current.status === "proposed" ? (
-                  <>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={decision.isPending}
-                      onClick={() =>
-                        decision.mutate({ id: current.id, action: "dismissed" })
-                      }
-                    >
-                      Dismiss
-                    </Button>
-                    <Button
-                      type="button"
-                      disabled={decision.isPending || conflict}
-                      onClick={() =>
-                        decision.mutate({
-                          id: current.id,
-                          action: "acknowledged",
-                        })
-                      }
-                    >
-                      {decision.isPending ? "Saving…" : "Acknowledge"}
-                    </Button>
-                  </>
-                ) : (
-                  <p>
-                    Decision recorded: {current.status}. No file was changed.
-                  </p>
-                )}
-              </SheetFooter>
             </>
           ) : null}
         </SheetContent>

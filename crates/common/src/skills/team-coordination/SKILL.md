@@ -21,16 +21,7 @@ Main is the one voice the user talks to. Teammates are shared definitions; work 
 
 ## Pick the teammate by role
 
-Evaluate the request and its context, then pick an existing teammate by its mission tags and capabilities (`rushdino agent list --json`):
-
-- Rex: coordination
-- Ankylo: code
-- Bronto: planning
-- Parasaur: writing
-- Stego: research
-- Triceratops: review
-
-Ask the matching specialist directly. Do not route every request through Rex.
+Pick an installed teammate by its current mission tags and capabilities (`rushdino agent list --json`, then `rushdino agent get <id> --json` when needed). A new install has Main alone; names do not imply built-in roles. Ask the matching specialist directly. If none fits, do the work yourself or explain the missing capability; a task alone does not authorize creating a teammate.
 
 For each `delegate` call or `agent assign`, Main chooses the tier for the task: `fast` for routine work (the default), `balanced` for substantial work, and `deep` for unusually difficult reasoning or complex work. Pass it as `model_tier` to `delegate` or `--model-tier` to `agent assign`. The active provider resolves the tier to a model. Choose the tier independently for each task without asking the user to select a model.
 

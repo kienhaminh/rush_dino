@@ -1,9 +1,9 @@
-//! A config.toml from before the current layout stops the CLI and the server
+//! A config.toml with an invalid typed value stops the CLI and the server
 //! with an error that says how to recover. Writes the outputs to
 //! `$CARGO_TARGET_TMPDIR/legacy_config.json`.
 //!
 //! Failure modes this guards:
-//! - a legacy value panics instead of returning an error;
+//! - an invalid typed value panics instead of returning an error;
 //! - the error names the bad key but not how to get a working config;
 //! - the server starts anyway on a config it half understood.
 use std::{
@@ -46,7 +46,7 @@ fn legacy_config_fails_with_a_recovery_hint() {
     };
     let config = std::fs::read_to_string(&config_path).expect("read config");
     let legacy = format!(
-        "default_profile_id = \"x\"\nport = {port}\n{}\n[agent]\nmodel_selection = \"codex\"\n",
+        "default_profile_id = \"x\"\nport = {port}\n{}\n[agent]\nmax_iterations = \"invalid\"\n",
         config
             .lines()
             .filter(|line| !line.starts_with("port ="))
@@ -68,7 +68,7 @@ fn legacy_config_fails_with_a_recovery_hint() {
         "started on a legacy config: {stderr}"
     );
     assert!(!stderr.contains("panicked"), "panicked: {stderr}");
-    assert!(stderr.contains("model_selection"), "{stderr}");
+    assert!(stderr.contains("max_iterations"), "{stderr}");
     assert!(
         stderr.contains(&config_path.display().to_string()) && stderr.contains("rushdino init"),
         "gives no way to recover: {stderr}"

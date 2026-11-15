@@ -97,10 +97,3 @@ fn install_release(resolved: &ResolvedRelease, action: ReleaseAction) -> Result<
         status.version()
     ))
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-#[cfg(test)]
-mod tests {}

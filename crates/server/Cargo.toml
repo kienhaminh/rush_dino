@@ -28,13 +28,10 @@ test-support = []
 async-trait.workspace = true
 arc-swap.workspace = true
 base64.workspace = true
-figment.workspace = true
 hex.workspace = true
 ipnet = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-sha1 = "0.10"
 sha2.workspace = true
-similar = "2"
 axum.workspace = true
 chrono.workspace = true
 dirs.workspace = true
@@ -42,18 +39,10 @@ libc = "0.2"
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-oxc_allocator = "=0.126.0"
-oxc_ast = "=0.126.0"
-oxc_ast_visit = "=0.126.0"
-oxc_diagnostics = "=0.126.0"
-oxc_parser = "=0.126.0"
-oxc_semantic = "=0.126.0"
-oxc_span = "=0.126.0"
 sqlx.workspace = true
 sysinfo = { version = "0.38.2", default-features = false, features = ["system", "disk"] }
 tokio.workspace = true
 tower-http.workspace = true
-hyper-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
@@ -66,7 +55,6 @@ rushdino-auth = { path = "../auth" }
 rushdino-providers = { path = "../providers" }
 rushdino-agent = { path = "../agent" }
 rushdino-security = { path = "../security" }
-self_update = { workspace = true }
 tempfile = "3"
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 

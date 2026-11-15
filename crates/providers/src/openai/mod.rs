@@ -146,23 +146,11 @@ impl OpenAIHybridProvider {
                     .map(str::to_owned);
                 if Self::use_responses_for_model(model) {
                     responses
-                        .stream_chat(
-                            request,
-                            ResponsesStreamOptions {
-                                reasoning_effort,
-                                ..Default::default()
-                            },
-                        )
+                        .stream_chat(request, ResponsesStreamOptions { reasoning_effort })
                         .await
                 } else {
                     completions
-                        .stream_chat(
-                            request,
-                            CompletionsStreamOptions {
-                                reasoning_effort,
-                                ..Default::default()
-                            },
-                        )
+                        .stream_chat(request, CompletionsStreamOptions { reasoning_effort })
                         .await
                 }
             }

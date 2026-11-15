@@ -238,7 +238,7 @@ try {
   const select = createSelectHelpers({ send, evaluate, wait });
   const route = async (path, selector) => {
     await evaluate(
-      `history.pushState(null, "", ${JSON.stringify(path)}); window.dispatchEvent(new PopStateEvent("popstate"))`,
+      `(() => { history.pushState(null, "", ${JSON.stringify(path)}); window.dispatchEvent(new PopStateEvent("popstate")); })()`,
     );
     await wait(`!!document.querySelector(${JSON.stringify(selector)})`, path);
   };
@@ -1105,10 +1105,6 @@ try {
       false,
       "Isolated smoke settings start without a TypeSafe key",
     );
-    assert.ok(
-      await evaluate(`!!document.querySelector('#settings-typesafe-key')`),
-      "Missing TypeSafe key keeps the credential field available",
-    );
     assert.equal(
       await evaluate(`!!document.querySelector('#settings-model-selection')`),
       false,
@@ -1478,7 +1474,7 @@ try {
       mobile: true,
     });
     await evaluate(
-      `history.pushState(null, "", '/chat'); window.dispatchEvent(new PopStateEvent("popstate"))`,
+      `(() => { history.pushState(null, "", '/chat'); window.dispatchEvent(new PopStateEvent("popstate")); })()`,
     );
     await wait(
       `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,

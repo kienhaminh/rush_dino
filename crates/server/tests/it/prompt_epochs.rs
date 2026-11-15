@@ -1105,7 +1105,7 @@ async fn compact_idle(
     id: &str,
     settings: &rushdino_common::config::AutoCompactionConfig,
 ) -> rushdino_common::Result<bool> {
-    let choice = engine.background_overrides("").await;
+    let choice = engine.background_overrides().await;
     engine
         .compact_idle_conversation(
             id,

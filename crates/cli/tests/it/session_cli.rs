@@ -1,6 +1,6 @@
 //! `rushdino session` and `run start --conversation-id` against the production server: a turn
 //! starts in the named session but never from a teammate's shell, `history` lists that run for the operator and Main but not a
-//! teammate (ADR 0064), and the removed `message` and `spawn` actions name their replacements.
+//! teammate (ADR 0064), and retired session actions are rejected by the parser.
 //! Writes `$CARGO_TARGET_TMPDIR/session_cli.json`.
 //!
 //! Failure modes this guards:
@@ -8,7 +8,7 @@
 //! - a teammate's `run start` starts a turn in a session or Main's desktop chat;
 //! - a teammate reads a session's runs, or Main cannot;
 //! - `session message`, `session spawn`, `session create`, `session archive` or `session delete`
-//!   exits zero, or a removed action with a replacement does not name it.
+//!   is still accepted by the parser.
 use std::time::Duration;
 
 use rushdino_agent::caller::{Caller, Turn};
@@ -56,34 +56,17 @@ async fn session_commands_reach_real_routes_with_their_tiers() {
         }));
     };
 
-    // Negative cases first: removed actions refuse, naming the replacement where there is one.
-    for (args, replacement) in [
-        (
-            &["session", "message", "desktop", "hello", "--json"][..],
-            "rushdino run start --conversation-id",
-        ),
-        (
-            &["session", "spawn", "--agent", "scout", "--prompt", "hi"][..],
-            "rushdino agent assign",
-        ),
-    ] {
-        let out = cli_env(home, &[], args).await;
-        record("operator", args, &out);
-        assert_eq!(out.code, 1, "{args:?}: {}", out.stdout);
-        assert!(
-            out.stderr.contains("was removed") && out.stderr.contains(replacement),
-            "{args:?}: {}",
-            out.stderr
-        );
-    }
+    // Retired actions fail at parsing, before client setup or route dispatch.
     for args in [
+        &["session", "message", "desktop", "hello", "--json"][..],
+        &["session", "spawn", "--agent", "scout", "--prompt", "hi"][..],
         &["session", "create", "--title", "Side work"][..],
         &["session", "archive", "desktop"][..],
         &["session", "delete", "desktop"][..],
     ] {
         let out = cli_env(home, &[], args).await;
         record("operator", args, &out);
-        assert_ne!(out.code, 0, "{args:?} still runs: {}", out.stdout);
+        assert_eq!(out.code, 2, "{args:?}: {}", out.stderr);
         assert!(
             out.stderr.contains("unrecognized subcommand"),
             "{}",

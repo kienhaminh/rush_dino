@@ -76,11 +76,10 @@ impl InboxDispatcher {
         self
     }
 
-    /// The provider and config for an unattended turn of `template` on `input`.
+    /// The provider and config for an unattended turn of `template`.
     pub(crate) async fn background_turn(
         &self,
         template: &crate::agent_manager::AgentTemplate,
-        input: &str,
         config: &AgentConfig,
     ) -> (Arc<rushdino_providers::Provider>, AgentConfig) {
         let Some(background) = &self.background else {
@@ -91,12 +90,9 @@ impl InboxDispatcher {
             };
             return (self.turn.provider.clone(), config);
         };
-        let choice = background.choose(input, Some(template)).await;
+        let choice = background.choose(template).await;
         let config = AgentConfig {
             model_override: Some(choice.model),
-            thinking_level: choice
-                .effort
-                .unwrap_or_else(|| config.thinking_level.clone()),
             ..config.clone()
         };
         (choice.provider, config)
@@ -314,9 +310,7 @@ impl InboxDispatcher {
             };
             (provider, config, identity)
         } else {
-            let (provider, config) = self
-                .background_turn(&template, &message.content, &self.turn.config)
-                .await;
+            let (provider, config) = self.background_turn(&template, &self.turn.config).await;
             (provider, config, None)
         };
 

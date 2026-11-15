@@ -693,7 +693,14 @@ async fn test_connection_uses_saved_anthropic_oauth_credentials() {
     assert_eq!(request["model"], "claude-fixture-model");
     assert_eq!(request["messages"].as_array().unwrap().len(), 1);
     assert_eq!(request["messages"][0]["role"], "user");
-    assert_eq!(request["messages"][0]["content"], "Reply with OK.");
+    assert_eq!(
+        request["messages"][0]["content"],
+        serde_json::json!([{
+            "type": "text",
+            "text": "Reply with OK.",
+            "cache_control": {"type": "ephemeral"}
+        }])
+    );
     assert!(request["system"]
         .to_string()
         .contains("This is a connection test. Reply briefly."));

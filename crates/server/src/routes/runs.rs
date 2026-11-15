@@ -72,6 +72,7 @@ pub async fn create_run(
     agent: crate::routes::RequestCaller,
     Json(payload): Json<CreateRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
+    let started = std::time::Instant::now();
     let caller = agent.caller();
     // Legacy HTTP normalized selections before admission; command arguments remain strict.
     let mut seen_skills = std::collections::HashSet::new();
@@ -120,6 +121,8 @@ pub async fn create_run(
             });
         }
     };
+    tracing::info!(target: "rushdino_latency", run_id = %data.run.id,
+        elapsed_us = started.elapsed().as_micros() as u64, "http_run_admission_latency");
     let run = state
         .runtime
         .agent_runtime()

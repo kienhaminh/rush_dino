@@ -1,10 +1,91 @@
 //! The HTTP client the providers share, and the retry every request goes through.
 use std::{sync::OnceLock, time::Duration};
 
+use futures::{Stream, StreamExt};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
+use rushdino_common::ProviderFailure;
+use tokio::time::{timeout_at, Instant};
 
-/// How long a provider may go silent mid-response before the call fails.
+/// The transport limit also bounds non-streaming requests.
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(120);
+const FIRST_SIGNAL_TIMEOUT: Duration = Duration::from_secs(120);
+const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Only decoded content or tool progress advances this deadline, never SSE heartbeats.
+pub(crate) struct StreamWatchdog {
+    deadline: Instant,
+    started: bool,
+}
+
+impl StreamWatchdog {
+    pub(crate) fn new(start: Instant) -> Self {
+        Self {
+            deadline: start + FIRST_SIGNAL_TIMEOUT,
+            started: false,
+        }
+    }
+
+    pub(crate) fn progress(&mut self) {
+        self.started = true;
+        self.deadline = Instant::now() + STREAM_IDLE_TIMEOUT;
+    }
+
+    fn failure(&self) -> ProviderFailure {
+        ProviderFailure::stalled(
+            self.started,
+            if self.started {
+                STREAM_IDLE_TIMEOUT
+            } else {
+                FIRST_SIGNAL_TIMEOUT
+            },
+        )
+    }
+
+    pub(crate) async fn next<S, T>(
+        &self,
+        stream: &mut S,
+    ) -> Option<std::result::Result<T, ProviderFailure>>
+    where
+        S: Stream<Item = reqwest::Result<T>> + Unpin,
+    {
+        match timeout_at(self.deadline, stream.next()).await {
+            Ok(Some(Ok(chunk))) if Instant::now() < self.deadline => Some(Ok(chunk)),
+            Ok(Some(Err(error))) if !error.is_timeout() => Some(Err(ProviderFailure::stream(
+                format!("stream dropped: {error}"),
+            ))),
+            Ok(None) => None,
+            _ => Some(Err(self.failure())),
+        }
+    }
+}
+
+/// The first-content deadline includes headers, retries and the successful response body.
+pub(crate) async fn send_stream(
+    request: RequestBuilder,
+    start: Instant,
+) -> std::result::Result<Response, ProviderFailure> {
+    let watchdog = StreamWatchdog::new(start);
+    let response = timeout_at(watchdog.deadline, send(request))
+        .await
+        .map_err(|_| watchdog.failure())?
+        .map_err(|error| {
+            if error.is_timeout() && !error.is_connect() {
+                watchdog.failure()
+            } else {
+                ProviderFailure::request(&error, READ_TIMEOUT)
+            }
+        })?;
+    if response.status().is_success() {
+        return Ok(response);
+    }
+    let status = response.status();
+    let body = timeout_at(watchdog.deadline, response.text())
+        .await
+        .ok()
+        .and_then(std::result::Result::ok)
+        .unwrap_or_else(|| "provider error body unavailable".into());
+    Err(ProviderFailure::http(status, &body))
+}
 
 /// Tries after the first for a rate limit, a transient server error or a failed connection.
 const RETRIES: u32 = 2;

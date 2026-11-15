@@ -41,6 +41,7 @@ pub async fn chat(
     State(state): State<AppState>,
     Json(request): Json<ChatRequest>,
 ) -> Result<Json<ChatResponse>> {
+    let started = std::time::Instant::now();
     let engine = state.engine()?;
     let conversation_id = request
         .conversation_id
@@ -86,11 +87,15 @@ pub async fn chat(
     let (run, result_rx) = engine
         .submit_http_run_with_overrides(&session_id, conversation_id, &request.message, overrides)
         .await?;
+    let admitted_us = started.elapsed().as_micros() as u64;
     let output = result_rx
         .await
         .map_err(|err| AppError::Agent(format!("run result channel dropped: {err}")))?
         .map_err(AppError::Agent)?;
     let response = output.response;
+    tracing::info!(target: "rushdino_latency", run_id = %run.id,
+        trace_id = run.trace_id.as_deref().unwrap_or(""), admitted_us,
+        elapsed_us = started.elapsed().as_micros() as u64, "http_chat_latency");
 
     Ok(Json(ChatResponse {
         run_id: run.id,

@@ -9,9 +9,6 @@ use std::{
     process::Command,
 };
 
-use serde_json::json;
-use sha2::{Digest, Sha256};
-
 /// Path components that are never readable or writable from a domain,
 /// wherever they appear.
 pub const PROTECTED_NAMES: [&str; 2] = [".rushdino", "credentials.toml"];
@@ -83,7 +80,6 @@ pub fn sbpl_string(text: &str) -> Result<String, String> {
 #[derive(Debug, Clone)]
 pub struct CompiledPolicy {
     pub profile: String,
-    pub grant_sha256: String,
 }
 
 fn literal(path: &Path) -> Result<String, String> {
@@ -102,11 +98,6 @@ fn literal(path: &Path) -> Result<String, String> {
 fn protected_name(path: &Path) -> bool {
     path.components()
         .any(|c| PROTECTED_NAMES.iter().any(|name| c.as_os_str() == *name))
-}
-
-/// Compiles `grant` with the default `Allowances`.
-pub fn compile(grant: &DomainGrant) -> Result<CompiledPolicy, String> {
-    compile_with(grant, &Allowances::default())
 }
 
 /// Compiles `grant`; roots must already be canonical. A writable root
@@ -177,20 +168,7 @@ pub fn compile_with(grant: &DomainGrant, allow: &Allowances) -> Result<CompiledP
         ));
     }
     push_allowances(&mut profile, allow)?;
-    let mut canonical = json!({
-        "workspace": grant.workspace,
-        "scratch": grant.scratch,
-        "readRoots": grant.read_roots,
-        "protected": grant.protected,
-        "protectedNames": PROTECTED_NAMES,
-    });
-    if let Some(outputs) = &grant.outputs {
-        canonical["outputs"] = json!(outputs);
-    }
-    Ok(CompiledPolicy {
-        profile,
-        grant_sha256: format!("{:x}", Sha256::digest(canonical.to_string().as_bytes())),
-    })
+    Ok(CompiledPolicy { profile })
 }
 
 fn push_allowances(profile: &mut String, allow: &Allowances) -> Result<(), String> {

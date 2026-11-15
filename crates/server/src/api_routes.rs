@@ -259,7 +259,6 @@ api_routes! {
         POST routes::conversations::refresh_conversation_prompt => "Apply pending prompt changes without clearing history",
     }
     "/api/dreams" {
-        POST routes::dreams::start => "Start a dream of a scope (operator trigger)",
         GET routes::dreams::list => "List a scope's dreams, newest first",
     }
     "/api/dreams/pending-skill-reviews" {

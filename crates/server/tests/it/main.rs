@@ -109,3 +109,5 @@ mod web_search_failures;
 mod worktree_scripts;
 
 mod claimed_approval_recovery;
+
+mod anthropic_history;

@@ -5,7 +5,6 @@ use std::{
 };
 
 use chrono::Utc;
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot, Mutex};
 use uuid::Uuid;
@@ -382,17 +381,6 @@ impl InputRequestGate {
         result: InputRequestResult,
         displayed_command: Option<&str>,
     ) -> Result<InputRequest> {
-        self.resolve_inner(request_id, result, true, displayed_command)
-            .await
-    }
-
-    async fn resolve_inner(
-        &self,
-        request_id: &str,
-        result: InputRequestResult,
-        validate: bool,
-        displayed_command: Option<&str>,
-    ) -> Result<InputRequest> {
         let _lock = self.durable_lock.lock().await;
         let live = self
             .pending
@@ -424,7 +412,7 @@ impl InputRequestGate {
             .clone()
             .or(live)
             .ok_or_else(|| AppError::NotFound(format!("input request '{request_id}' not found")))?;
-        if validate && result.status == InputRequestStatus::Submitted {
+        if result.status == InputRequestStatus::Submitted {
             let values = result.values.as_ref().ok_or_else(|| {
                 AppError::Validation("submitted input request requires values".to_owned())
             })?;
@@ -461,18 +449,6 @@ impl InputRequestGate {
             let _ = entry.responder.send(result);
         }
         Ok(request)
-    }
-
-    /// Submits `values` read from a free-text chat reply. They skip the spec's validation:
-    /// the asking agent interprets them.
-    pub async fn answer_in_words(&self, request_id: &str, values: Value) -> Result<InputRequest> {
-        self.resolve_inner(
-            request_id,
-            InputRequestResult::submitted(values),
-            false,
-            None,
-        )
-        .await
     }
 }
 

@@ -54,11 +54,10 @@ test("sorts the journal into proposals, waiting items and decided changes", () =
   expect(sorted.decided.map((item) => item.id)).toEqual(["a", "x"]);
 });
 
-test("a new Guidance proposal shows why it waits and its test examples", () => {
+test("new Guidance uses proposed wording and separates negative examples", () => {
   const view = changeView(
     change({
       text: "When writing summaries, write them in English.",
-      gateReason: "Guidance for Main reaches beyond one conversation",
       detail: {
         comprehension: [
           { episode: "Summarize the standup", expected: true, applies: true },
@@ -73,10 +72,7 @@ test("a new Guidance proposal shows why it waits and its test examples", () => {
     records(record({ status: "proposed", text: "draft" })),
     {},
   );
-  expect(view.kind).toBe("New guidance");
   expect(view.text).toBe("When writing summaries, write them in English.");
-  expect(view.note).toBe("Guidance for Main reaches beyond one conversation");
-  expect(view.appliesTo).toEqual(["Summarize the standup"]);
   expect(view.notFor).toEqual(["Translate the note into French"]);
   expect(view.was).toBeNull();
 });
@@ -148,7 +144,6 @@ test("a decided change shows its outcome, decision reason and effect", () => {
   );
   expect(applied.outcome).toBe("Applied");
   expect(applied.note).toBe("Followed on 7 of 8 opportunities");
-  expect(applied.canUndo).toBe(true);
 
   const undone = changeView(
     change({
@@ -163,7 +158,6 @@ test("a decided change shows its outcome, decision reason and effect", () => {
   expect(undone.text).toBe("Works on macOS only.");
   expect(undone.outcome).toBe("Undone");
   expect(undone.note).toBe("Reason: Wrong");
-  expect(undone.canUndo).toBe(false);
 
   const expired = changeView(
     change({ status: "expired", reason: "not_now" }),

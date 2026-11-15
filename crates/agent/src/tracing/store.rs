@@ -21,7 +21,6 @@ use super::{
 enum QueuedOp {
     Insert(Box<SpanRecord>, Option<String>),
     Finish(Box<SpanFinish>, String),
-    Reopen(String),
 }
 
 pub struct SpanFinish {
@@ -150,17 +149,6 @@ impl TraceStore {
         }
     }
 
-    /// Marks a closed span running again.
-    pub fn reopen(&self, span_id: &str) {
-        if self
-            .tx
-            .try_send(QueuedOp::Reopen(span_id.to_owned()))
-            .is_err()
-        {
-            self.dropped_spans.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
     fn log_drop(&self, message: &str) -> Result<()> {
         tracing::warn!(message);
         let pool = self.pool.clone();
@@ -204,16 +192,22 @@ impl TraceStore {
                         tracing::warn!("trace span finish failed: {err}");
                     }
                 }
-                QueuedOp::Reopen(span_id) => {
-                    if let Err(err) = reopen_span(self.pool.as_ref(), &span_id).await {
-                        tracing::warn!("trace span reopen failed: {err}");
-                    }
-                }
             }
         }
     }
 
     pub async fn link_message(&self, trace_id: &str, message_id: &str, conversation_id: &str) {
+        let mut connection =
+            match rushdino_common::timing::measure("trace_link", "acquire", self.pool.acquire())
+                .await
+            {
+                Ok(connection) => connection,
+                Err(err) => {
+                    tracing::warn!("trace message link failed: {err}");
+                    return;
+                }
+            };
+        let execute = rushdino_common::timing::Stage::new("trace_link", "execute");
         let now = Utc::now().to_rfc3339();
         if let Err(err) = sqlx::query(
             "INSERT OR IGNORE INTO trace_message_links (message_id, trace_id, conversation_id, created_at) \
@@ -223,11 +217,12 @@ impl TraceStore {
         .bind(trace_id)
         .bind(conversation_id)
         .bind(now)
-        .execute(self.pool.as_ref())
+        .execute(&mut *connection)
         .await
         {
             tracing::warn!("trace message link failed: {err}");
         }
+        execute.finish();
     }
 
     pub async fn traces_for_messages(
@@ -322,18 +317,6 @@ async fn finish_span(pool: &SqlitePool, finish: &SpanFinish, ended_at: &str) -> 
     .bind(&finish.span_id)
     .bind(finish.attributes.as_ref().map(|a| a.to_string()))
     .bind(&finish.epoch_id)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-async fn reopen_span(pool: &SqlitePool, span_id: &str) -> Result<()> {
-    sqlx::query(
-        "UPDATE trace_spans SET status = 'running', ended_at = NULL, failure_class = NULL, \
-         attributes_json = json_remove(attributes_json, '$.causedBySpanId') \
-         WHERE span_id = ?1 AND status <> 'running'",
-    )
-    .bind(span_id)
     .execute(pool)
     .await?;
     Ok(())

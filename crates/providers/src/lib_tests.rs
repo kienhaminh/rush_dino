@@ -35,7 +35,6 @@ fn tier_catalog_is_only_used_for_official_endpoints() {
             official.cap_tier(ModelTier::Deep, balanced),
             ModelTier::Balanced
         );
-        assert!(official.check_pinned_model("chosen-model").is_err());
 
         let custom_config = match config {
             ProviderConfig::OpenAI { auth, model, .. } => ProviderConfig::OpenAI {
@@ -56,8 +55,5 @@ fn tier_catalog_is_only_used_for_official_endpoints() {
         }
         assert_eq!(custom.tier_of(balanced), None);
         assert_eq!(custom.cap_tier(ModelTier::Deep, balanced), ModelTier::Deep);
-        assert!(custom.check_pinned_model("another-model").is_ok());
-        assert!(custom.check_pinned_model("  ").is_err());
-        assert!(custom.check_pinned_model("model\nother").is_err());
     }
 }

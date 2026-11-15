@@ -34,7 +34,6 @@ export type ChangeView = {
   notFor: string[];
   /** The decided change's outcome, or null while it is pending. */
   outcome: string | null;
-  canUndo: boolean;
 };
 
 const OPERATIONS: Record<string, string> = {
@@ -155,9 +154,6 @@ export function changeView(
     outcome: pending
       ? null
       : (OUTCOMES[change.status] ?? humanize(change.status)),
-    canUndo:
-      (change.status === "applied" || change.status === "approved") &&
-      !change.undoneAt,
   };
 }
 

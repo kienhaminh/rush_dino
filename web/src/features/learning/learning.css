@@ -142,6 +142,3 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.skill-review-error {
-  color: var(--destructive);
-}

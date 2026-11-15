@@ -45,7 +45,7 @@ async fn paid_tool_requests_reach_metrics_without_counting_validation_or_rejecti
             let answers = body["questions"].as_object().unwrap().keys()
                 .map(|key| (key.clone(), json!({"type":"noul","noul":0.9})))
                 .collect::<serde_json::Map<_,_>>();
-            if body["state"]["text"] == "priced" {
+            if body["state"]["query"] == "priced" {
                 Json(json!({"answers":answers,"model":"jev-1.13.0","usage":{"input_tokens":1000}}))
             } else {
                 Json(json!({"answers":answers}))
@@ -86,8 +86,10 @@ async fn paid_tool_requests_reach_metrics_without_counting_validation_or_rejecti
     let jev = JevClient::with_endpoint("fixture-secret", format!("{mock}/jev"))
         .unwrap()
         .with_usage_store(usage.clone());
-    assert!(jev.has_durable_fact("I live in Seoul").await.unwrap());
-    assert!(jev.has_durable_fact("priced").await.unwrap());
+    let candidates = vec!["I live in Seoul".to_owned()];
+    for query in ["Where do I live?", "priced"] {
+        assert_eq!(jev.rank(query, &candidates).await.unwrap(), vec![0.9]);
+    }
     usage.record("brave", "web_search", Some(0.005)).await;
     sqlx::query("INSERT INTO service_usage(service, operation, estimated_cost_usd, created_at) VALUES ('brave','web_search',10,'2000-01-01T00:00:00Z')")
         .execute(pool.as_ref()).await.unwrap();

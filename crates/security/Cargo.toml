@@ -9,7 +9,6 @@ dirs.workspace = true
 hmac = "0.12"
 sha2.workspace = true
 subtle = "2.6"
-ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 rand = "0.8"
 base64.workspace = true
 dashmap = "6"
@@ -19,7 +18,6 @@ regex = "1"
 url.workspace = true
 tokio = { version = "1", features = ["sync", "time", "net"] }
 serde.workspace = true
-serde_json.workspace = true
 serde_yaml = "0.9"
 thiserror.workspace = true
 hex.workspace = true
@@ -28,4 +26,3 @@ rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 [dev-dependencies]
 tokio = { version = "1", features = ["sync", "time", "rt", "rt-multi-thread", "macros"] }
 tempfile = "3"
-

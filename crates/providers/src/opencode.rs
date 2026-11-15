@@ -171,19 +171,8 @@ impl OpenCodeProvider {
         })
     }
 
-    pub fn plan(&self) -> OpenCodePlan {
-        self.plan
-    }
-
     pub fn model(&self) -> &str {
         &self.default_model
-    }
-
-    /// Whether `model` is served by this profile's plan over a supported API.
-    pub fn check_model(&self, model: &str) -> std::result::Result<(), String> {
-        lookup(self.plan, &self.routes, model)
-            .map(|_| ())
-            .map_err(|error| error.to_string())
     }
 
     fn api_for(&self, request: &ChatRequest) -> Result<OpenCodeApi> {
@@ -208,13 +197,7 @@ impl OpenCodeProvider {
                     .and_then(|level| level.openai_reasoning_effort())
                     .map(str::to_owned);
                 self.completions
-                    .stream_chat(
-                        request,
-                        CompletionsStreamOptions {
-                            reasoning_effort,
-                            ..Default::default()
-                        },
-                    )
+                    .stream_chat(request, CompletionsStreamOptions { reasoning_effort })
                     .await
             }
             OpenCodeApi::Responses => {

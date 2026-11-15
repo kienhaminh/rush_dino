@@ -1,12 +1,11 @@
-//! Dreams (ADR 0035): the operator triggers one for a scope and reads their outcomes. Only the
+//! Dreams (ADR 0035): the operator reads scheduled outcomes and reviews proposals. Only the
 //! signed operator reaches these routes.
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
     Extension, Json,
 };
 use rushdino_agent::{
-    dreaming::{self, DreamRun, DreamScope, DreamTrigger},
+    dreaming::{self, DreamRun, DreamScope},
     observations::ObservationStore,
 };
 use serde::Deserialize;
@@ -21,26 +20,6 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 pub struct ListQuery {
     limit: Option<i64>,
-}
-
-pub async fn start(
-    State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-) -> std::result::Result<(StatusCode, Json<Value>), PilotApiError> {
-    state.operator.owner(principal)?;
-    let scope = DreamScope::Global;
-    let run = state
-        .engine()?
-        .dreamer()
-        .await?
-        .start(
-            scope,
-            DreamTrigger::Manual,
-            state.config().dreaming.clone(),
-            crate::idle_pending_epochs::after_dream(state.runtime.clone()),
-        )
-        .await?;
-    Ok((StatusCode::ACCEPTED, Json(json!({"run": run}))))
 }
 
 pub async fn list(

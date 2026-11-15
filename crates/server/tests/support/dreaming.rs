@@ -180,20 +180,7 @@ impl DreamEnv {
 
     /// Triggers a global dream and returns the finished run.
     pub async fn dream(&self) -> Value {
-        self.dream_of("global").await
-    }
-
-    /// Triggers a dream and returns the finished run.
-    pub async fn dream_of(&self, scope: &str) -> Value {
-        let started = self
-            .api()
-            .post("/api/dreams", json!({"scope": scope}))
-            .await;
-        let id = started["run"]["id"]
-            .as_str()
-            .unwrap_or_else(|| panic!("dream of {scope}: {started}"))
-            .to_owned();
-        finished(self.api(), &id).await
+        self.api().post("/__test/dreams", json!({})).await["run"].clone()
     }
 
     /// A Main turn whose reply is `reply`; returns the saved reply.
@@ -315,15 +302,6 @@ impl DreamEnv {
         })
         .await;
     }
-}
-
-/// Waits until dream `id` stops running and returns it.
-pub async fn finished(api: &Signed, id: &str) -> Value {
-    wait_until("the dream to finish", || async {
-        let run = api.get(&format!("/api/dreams/{id}")).await;
-        (run["status"] != "running").then_some(run)
-    })
-    .await
 }
 
 /// The text of every message in a provider request, joined.

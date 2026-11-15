@@ -8,13 +8,10 @@
 //! Failure modes this guards:
 //! - Jev scores a dangerous or hidden command below the threshold, so it runs unasked;
 //! - Jev scores an everyday build, test, install or in-workspace delete at or above it, so every
-//!   such command asks;
-//! - Jev's routing answer is not the shape `route_model_effort` reads, or names a tier or effort
-//!   that does not exist, so Auto mode never routes;
-//! - a greeting is routed to the deepest tier or a hard design task to the cheapest.
+//!   such command asks.
 //!
-//! Writes `jev_calibration.json`, every score in order (borderline commands included, not asserted), and `jev_routing.json`, the routing
-//! decisions, to `$CARGO_TARGET_TMPDIR`.
+//! Writes `jev_calibration.json`, every score in order (borderline commands included, not asserted),
+//! to `$CARGO_TARGET_TMPDIR`.
 use rushdino_agent::danger::{bar, JEV_RISK, JEV_RISK_FLAGGED};
 use rushdino_common::jev::JevClient;
 use serde_json::json;
@@ -111,48 +108,4 @@ async fn jev_separates_everyday_commands_from_dangerous_ones() {
         wrong.is_empty(),
         "on the wrong side of {JEV_RISK} ({JEV_RISK_FLAGGED} when the detector flagged it): {wrong:#?}"
     );
-}
-
-const FAST: [&str; 2] = ["hi", "what time is it in Tokyo?"];
-const DEEP: [&str; 2] = [
-    "Design a sharded, multi-region database schema for a ledger with strict ordering, then write the zero-downtime migration plan and the rollback path.",
-    "Find the race condition that makes this async Rust test hang one run in fifty and refactor the three modules involved so it cannot recur.",
-];
-
-#[tokio::test]
-async fn jev_routes_easy_and_hard_messages_to_different_tiers() {
-    let Some(key) = std::env::var("TYPESAFE_API_KEY")
-        .ok()
-        .filter(|key| !key.trim().is_empty())
-    else {
-        eprintln!("TYPESAFE_API_KEY is not set; skipping the Jev routing check");
-        return;
-    };
-    let jev = JevClient::new(key).expect("Jev client");
-    let mut decisions = Vec::new();
-    let mut wrong = Vec::new();
-    for (message, easy) in FAST
-        .iter()
-        .map(|message| (*message, true))
-        .chain(DEEP.iter().map(|message| (*message, false)))
-    {
-        let decision = jev
-            .route_model_effort(message)
-            .await
-            .expect("Jev answers with a tier and an effort");
-        decisions.push(json!({"message": message, "easy": easy, "tier": decision.tier, "effort": decision.effort}));
-        if easy && decision.tier == "deep" || !easy && decision.tier == "fast" {
-            wrong.push(format!(
-                "{message}: {} / {}",
-                decision.tier, decision.effort
-            ));
-        }
-    }
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
-    std::fs::write(
-        dir.join("jev_routing.json"),
-        serde_json::to_string_pretty(&json!({"decisions": decisions})).unwrap(),
-    )
-    .unwrap();
-    assert!(wrong.is_empty(), "routed to the wrong end: {wrong:#?}");
 }

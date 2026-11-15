@@ -69,7 +69,7 @@
     },
     {
       "id": "memory",
-      "purpose": "Recall and update durable facts and their graph.",
+      "purpose": "Recall and update durable facts.",
       "resourceBoundary": "Install-wide Memory and provenance.",
       "delivery": "expansion",
       "neighbors": [

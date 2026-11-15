@@ -43,6 +43,10 @@ the bounded journal. `conversation_feed_generations` changes inside reset's
 transaction, including an empty reset, so old update and history cursors cannot
 silently resume across it (ADR 0031).
 
+`messages.anthropic_content` retains ordered opaque provider response blocks for native
+tool-round replay, independently of display text and tool dispatch metadata (ADR 0081).
+Legacy rows remain null; signatures cannot be reconstructed from thinking summaries.
+
 ## Rules
 
 - Put each semantic change in a new `crates/common/migrations/<UTC YYYYMMDDHHMMSS>_description.sql`

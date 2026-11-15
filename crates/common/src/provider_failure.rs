@@ -13,6 +13,8 @@ pub enum ProviderErrorKind {
     /// An error event or dropped connection after the request was sent.
     StreamError,
     Timeout,
+    FirstSignalTimeout,
+    StreamStalled,
     /// Vercel AI Gateway refuses accounts without a credit card on file.
     AccountVerificationRequired,
     /// OpenCode free models refuse requests from outside OpenCode.
@@ -28,22 +30,11 @@ impl ProviderErrorKind {
             Self::ConnectFailed => "connect_failed",
             Self::StreamError => "stream_error",
             Self::Timeout => "timeout",
+            Self::FirstSignalTimeout => "first_signal_timeout",
+            Self::StreamStalled => "stream_stalled",
             Self::AccountVerificationRequired => "account_verification_required",
             Self::FreeTierRestricted => "free_tier_restricted",
         }
-    }
-
-    /// No output was produced, so the call definitely failed.
-    pub fn is_definite(self) -> bool {
-        matches!(
-            self,
-            Self::Rejected
-                | Self::RateLimited
-                | Self::Unavailable
-                | Self::ConnectFailed
-                | Self::AccountVerificationRequired
-                | Self::FreeTierRestricted
-        )
     }
 }
 
@@ -119,6 +110,28 @@ impl ProviderFailure {
             kind: ProviderErrorKind::StreamError,
             http_status: None,
             message: message.into(),
+        }
+    }
+
+    pub fn stalled(started: bool, timeout: std::time::Duration) -> Self {
+        let (kind, reason) = if started {
+            (
+                ProviderErrorKind::StreamStalled,
+                "stopped producing content",
+            )
+        } else {
+            (
+                ProviderErrorKind::FirstSignalTimeout,
+                "did not produce its first content",
+            )
+        };
+        Self {
+            kind,
+            http_status: None,
+            message: format!(
+                "The provider {reason} within {}s. Send a new message to try again; previous work was not replayed.",
+                timeout.as_secs()
+            ),
         }
     }
 }

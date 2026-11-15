@@ -63,7 +63,7 @@ It waits minutes: give the `bash` call a `timeoutSeconds` of 200.
 | `rushdino skill get <name> [--json]` | **Main.** A skill and its instructions | `rushdino skill get agent-cli` |
 | `rushdino skill install --name <n> --description <d> [--file <path>]` | **Main.** Install or replace a skill; instructions from the file or stdin | `rushdino skill install --name notes --description "Take notes" --file SKILL.md` |
 | `rushdino skill remove <name>` | **Main.** Remove a skill | `rushdino skill remove notes` |
-| `rushdino config get [<key>]` | **Main.** All of `config.toml`, or one dotted key; secrets read as `***` | `rushdino config get agent.model_selection` |
+| `rushdino config get [<key>]` | **Main.** All of `config.toml`, or one dotted key; secrets read as `***` | `rushdino config get agent.thinking_level` |
 | `rushdino config set <key> <value>` | **Main.** Change one key; the value is JSON, else text. Only model, thinking, iteration, `dreaming`, `prompt`, `bootstrap` and `compaction` keys; others are the operator's | `rushdino config set agent.thinking_level high` |
 | `rushdino run list [--state <s>] [--limit N] [--json]` | Recent runs of the sessions you see (`session list`); any other run is not found | `rushdino run list --state failed --json` |
 | `rushdino run abort <id> [--json]` | **Main.** Abort a run (older CLI) | `rushdino run abort r1 --json` |
@@ -86,7 +86,6 @@ Set API keys and add provider profiles non-interactively. Multiple key flags can
 | `--brave-api-key <key>` | Brave Search API key |
 | `--gemini-key <key>` | Google Gemini API key |
 | `--typesafe-key <key>` | TypeSafe API key for Jev |
-| `--model-selection <auto\|manual>` | `auto` is disabled and runs as `manual`; the harness chooses the model |
 | `--provider <openai\|anthropic\|openrouter\|opencode\|vercel>` | Add a provider profile; with `--model`, `--base-url`, `--name` and `--api-key-stdin` |
 
 Pass `--model` with `--provider` to set the model Main chat runs on that profile; without it, choose a model in Main chat before chatting. Restart the server (`rushdino restart`) for changes to take effect.

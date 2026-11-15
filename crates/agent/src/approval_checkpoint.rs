@@ -338,13 +338,6 @@ pub async fn flush() -> Result<()> {
         .await
 }
 
-/// Transcript generations are independent of the turn-wide managed command ledger.
-pub fn merge_chains(existing: &mut Value, incoming: &Value) {
-    if let Err(error) = merge_chains_checked(existing, incoming) {
-        tracing::warn!(%error, "checkpoint merge rejected conflicting managed intent");
-    }
-}
-
 fn merge_chains_checked(existing: &mut Value, incoming: &Value) -> Result<()> {
     if !existing.is_object() || !incoming.is_object() {
         return Err(AppError::Agent("invalid approval checkpoint frame".into()));
@@ -525,7 +518,8 @@ impl ApprovalCheckpointStore {
     }
 
     pub async fn save_chain(&self, run_id: &str, checkpoint: &Value) -> Result<()> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = rushdino_common::timing::begin(&self.pool, "checkpoint_save", true).await?;
+        let body = rushdino_common::timing::Stage::new("checkpoint_save", "body");
         let existing: Option<String> =
             sqlx::query_scalar("SELECT checkpoint_json FROM turn_checkpoints WHERE run_id=?")
                 .bind(run_id)
@@ -557,7 +551,9 @@ impl ApprovalCheckpointStore {
                         .bind(run_id)
                         .execute(&mut *tx)
                         .await?;
-                    tx.commit().await?;
+                    body.finish();
+                    rushdino_common::timing::measure("checkpoint_save", "commit", tx.commit())
+                        .await?;
                     return Ok(());
                 }
             }
@@ -568,12 +564,14 @@ impl ApprovalCheckpointStore {
         let now = chrono::Utc::now().to_rfc3339();
         sqlx::query("INSERT INTO turn_checkpoints (run_id, checkpoint_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET checkpoint_json=excluded.checkpoint_json, updated_at=excluded.updated_at")
             .bind(run_id).bind(json).bind(now).execute(&mut *tx).await?;
-        tx.commit().await?;
+        body.finish();
+        rushdino_common::timing::measure("checkpoint_save", "commit", tx.commit()).await?;
         Ok(())
     }
 
     pub async fn delete_chain(&self, run_id: &str) -> Result<()> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = rushdino_common::timing::begin(&self.pool, "checkpoint_delete", true).await?;
+        let body = rushdino_common::timing::Stage::new("checkpoint_delete", "body");
         let saved: Option<String> =
             sqlx::query_scalar("SELECT checkpoint_json FROM turn_checkpoints WHERE run_id=?")
                 .bind(run_id)
@@ -603,16 +601,23 @@ impl ApprovalCheckpointStore {
                 .execute(&mut *tx)
                 .await?;
         }
-        tx.commit().await?;
+        body.finish();
+        rushdino_common::timing::measure("checkpoint_delete", "commit", tx.commit()).await?;
         Ok(())
     }
 
     pub async fn chain_for_run(&self, run_id: &str) -> Result<Option<Value>> {
+        let mut connection =
+            rushdino_common::timing::measure("checkpoint_read", "acquire", self.pool.acquire())
+                .await?;
+        let execute = rushdino_common::timing::Stage::new("checkpoint_read", "execute");
         let row: Option<String> =
             sqlx::query_scalar("SELECT checkpoint_json FROM turn_checkpoints WHERE run_id=?")
                 .bind(run_id)
-                .fetch_optional(&*self.pool)
+                .fetch_optional(&mut *connection)
                 .await?;
+        execute.finish();
+        drop(connection);
         row.map(|raw| serde_json::from_str(&raw).map_err(json_error))
             .transpose()
     }

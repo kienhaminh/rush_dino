@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{AutoCompactionConfig, CredentialsConfig, ProviderModelConfig, ProviderProfile};
+use super::{AutoCompactionConfig, ProviderModelConfig, ProviderProfile};
 use crate::init;
 
 // ---------------------------------------------------------------------------
@@ -70,25 +70,15 @@ impl Default for SecurityConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum ModelSelection {
-    #[default]
-    Manual,
-    Auto,
-}
-
 /// Agent runtime settings (e.g. context window size). Retired keys (`tool_scope`,
-/// `tool_selection`) in an older config are ignored.
+/// `tool_selection`, `model_selection`) in an older config are ignored.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSection {
-    /// Use Jev (TypeSafe) for model routing, memory ranking, shell risk and tool evaluation. Off by default: the harness then makes none of those calls.
+    /// Use Jev (TypeSafe) for memory ranking, shell risk and tool evaluation. Off by default: the harness then makes none of those calls.
     #[serde(default)]
     pub jev: bool,
     #[serde(default)]
     pub tool_evaluation: bool,
-    #[serde(default)]
-    pub model_selection: ModelSelection,
     #[serde(default)]
     pub thinking_level: Option<String>,
     /// Upper bound on the context budget. A model whose catalog window is smaller uses its window. Defaults to 272,000.
@@ -111,7 +101,6 @@ impl Default for AgentSection {
         Self {
             jev: false,
             tool_evaluation: false,
-            model_selection: Default::default(),
             thinking_level: None,
             max_context_tokens: None,
             max_iterations: None,
@@ -497,12 +486,6 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    /// The selection runs actually use. Jev routing is disabled (ADR 0081), so a saved `auto`
-    /// runs as `manual`.
-    pub fn effective_model_selection(&self, _credentials: &CredentialsConfig) -> ModelSelection {
-        ModelSelection::Manual
-    }
-
     /// The model Main chat's picker saved for `profile_id`, used when a run names no model.
     pub fn chat_model_for(&self, profile_id: &str) -> Option<&str> {
         self.chat_model_choice

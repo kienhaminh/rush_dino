@@ -6,14 +6,16 @@ afterAll(() => GlobalRegistrator.unregister());
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { BoardListSwitch } = await import("./BoardListSwitch");
+const { HeaderViewSwitch } = await import("./HeaderViewSwitch");
+const { PageActions } = await import("@/components/PageActions");
 const { PageActionsSlot } = await import("@/components/pageActionsSlot");
+const { Columns2, Menu } = await import("lucide-react");
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-test("a page that needs it gets Board and List in the title bar", async () => {
+test("a page's view switch selects a layout in the title bar", async () => {
   for (const value of ["board", "list"] as const) {
     const actions = document.body.appendChild(document.createElement("div"));
     const host = document.body.appendChild(document.createElement("div"));
@@ -23,7 +25,17 @@ test("a page that needs it gets Board and List in the title bar", async () => {
       await act(async () =>
         root.render(
           <PageActionsSlot.Provider value={{ actions, controls: null }}>
-            <BoardListSwitch value={value} onChange={(v) => chosen.push(v)} />
+            <PageActions>
+              <HeaderViewSwitch
+                label="Layout"
+                value={value}
+                options={[
+                  { value: "board", label: "Board", icon: <Columns2 /> },
+                  { value: "list", label: "List", icon: <Menu /> },
+                ]}
+                onChange={(v) => chosen.push(v)}
+              />
+            </PageActions>
           </PageActionsSlot.Provider>,
         ),
       );

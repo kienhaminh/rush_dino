@@ -129,16 +129,7 @@ pub struct PendingCommand {
 }
 
 fn managed(request: &CommandRequest) -> bool {
-    matches!(
-        request.command_id.as_str(),
-        "task.create"
-            | "task.update"
-            | "task.delete"
-            | "task.start"
-            | "task.resume"
-            | "task.cancel"
-            | "run.start"
-    )
+    request.command_id == "run.start"
 }
 
 fn unavailable() -> AppError {

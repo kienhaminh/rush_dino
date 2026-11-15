@@ -1,7 +1,6 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use reqwest::StatusCode;
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{service_usage::ServiceUsageStore, AppError, Result};
@@ -9,12 +8,6 @@ use crate::{service_usage::ServiceUsageStore, AppError, Result};
 const DEFAULT_ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
 pub const MODEL: &str = "jev-latest";
 const MAX_QUESTIONS: usize = 32;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct JevRoutingDecision {
-    pub tier: String,
-    pub effort: String,
-}
 
 #[derive(Clone)]
 pub struct JevClient {
@@ -56,25 +49,6 @@ impl JevClient {
     pub fn with_usage_store(mut self, usage_store: std::sync::Arc<ServiceUsageStore>) -> Self {
         self.usage_store = Some(usage_store);
         self
-    }
-
-    pub async fn has_durable_fact(&self, text: &str) -> Result<bool> {
-        if text.trim().is_empty() {
-            return Ok(false);
-        }
-        let questions = BTreeMap::from([(
-            "durable".to_owned(),
-            json!({
-                "type": "noul",
-                "instructions": "Does `text` state a concrete, durable fact, preference, commitment, or decision worth recalling in a later conversation?",
-                "criteria": {
-                    "true": "A specific fact about a person, project, relationship, preference, or decision that remains useful later.",
-                    "false": "A greeting, question, command, fleeting status, speculation, or assistant-generated suggestion without a durable claim."
-                }
-            }),
-        )]);
-        let answers = self.evaluate(json!({"text": text}), &questions).await?;
-        Ok(answers["durable"] > 0.2)
     }
 
     pub async fn rank(&self, query: &str, candidates: &[String]) -> Result<Vec<f64>> {
@@ -286,56 +260,6 @@ impl JevClient {
             }
         }
         Ok(scores)
-    }
-
-    pub async fn route_model_effort(&self, query: &str) -> Result<JevRoutingDecision> {
-        let questions = BTreeMap::from([
-            (
-                "model_tier".to_owned(),
-                json!({
-                    "type": "choice",
-                    "instructions": "Which model tier should handle this user request given its capability, latency, and cost trade-offs?",
-                    "criteria": {
-                        "fast": "High-volume, simple queries, greetings, simple lookups, quick factual questions, or direct formatting.",
-                        "balanced": "Standard programming tasks, explanations, moderate editing, multi-step problem solving, or everyday conversations.",
-                        "deep": "Complex architectural design, deep debugging, difficult algorithms, subtle multi-file refactoring, or advanced math and reasoning."
-                    }
-                }),
-            ),
-            (
-                "reasoning_effort".to_owned(),
-                json!({
-                    "type": "choice",
-                    "instructions": "What reasoning effort (thinking depth) is required to answer this request accurately?",
-                    "criteria": {
-                        "low": "Straightforward questions or casual chat requiring minimal or no internal deliberation.",
-                        "medium": "Standard requests requiring code generation, synthesis, careful reading, or moderate reasoning.",
-                        "high": "Challenging technical problems, multi-step planning, intricate debugging, or edge-case analysis requiring deep reasoning."
-                    }
-                }),
-            ),
-        ]);
-        let answers = self
-            .evaluate_raw(json!({"query": query}), &questions)
-            .await?;
-        let choice = |question: &str, allowed: &[&str]| -> Result<String> {
-            let choice = answers
-                .get(question)
-                .and_then(|answer| answer.get("choice"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    AppError::Provider(format!("TypeSafe response lacks a choice for {question}"))
-                })?;
-            allowed
-                .contains(&choice)
-                .then(|| choice.to_owned())
-                .ok_or_else(|| {
-                    AppError::Provider(format!("TypeSafe chose {choice:?} for {question}"))
-                })
-        };
-        let tier = choice("model_tier", &["fast", "balanced", "deep"])?;
-        let effort = choice("reasoning_effort", &["low", "medium", "high"])?;
-        Ok(JevRoutingDecision { tier, effort })
     }
 
     async fn evaluate_raw(

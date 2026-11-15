@@ -7,14 +7,14 @@ use rushdino_common::{
     AppError, Result, RichContent,
 };
 use rushdino_providers::{
-    types::{ChatChunk, ChatRequest, ChatResponse},
+    types::{ChatRequest, ChatResponse},
     Provider,
 };
 use tokio::sync::mpsc;
 
 mod model_turn;
 
-use model_turn::{Delivery, ModelTurns};
+use model_turn::ModelTurns;
 
 pub use crate::tool_dispatch::ToolTimingRecord;
 use crate::{
@@ -70,8 +70,6 @@ fn tool_assessment_task(messages: &[Message]) -> String {
 
 #[derive(Debug, Clone)]
 pub enum StreamingEvent {
-    ChatChunk(ChatChunk),
-    AssistantReset,
     ToolStart {
         tool_call_id: String,
         tool_name: String,
@@ -98,44 +96,11 @@ pub async fn run_react_loop(
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
     let turns = ModelTurns {
         provider: &provider,
-        delivery: Delivery::Blocking,
         trace_id,
         trace,
         total_usage: None,
     };
     let tool_events = event_tx.as_ref();
-    let (response, messages, timing) = drive(
-        &provider,
-        registry,
-        session_ctx,
-        messages,
-        config,
-        tool_events,
-        turns,
-    )
-    .await?;
-    Ok((response, messages, timing))
-}
-
-#[allow(clippy::too_many_arguments)]
-pub async fn run_react_loop_streaming(
-    provider: Arc<Provider>,
-    registry: Arc<ToolRegistry>,
-    session_ctx: Arc<SessionToolContext>,
-    messages: Vec<Message>,
-    config: &AgentConfig,
-    event_tx: mpsc::Sender<StreamingEvent>,
-    trace_id: Option<&str>,
-    trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
-) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
-    let turns = ModelTurns {
-        provider: &provider,
-        delivery: Delivery::Streaming(&event_tx),
-        trace_id,
-        trace,
-        total_usage: None,
-    };
-    let tool_events = Some(&event_tx);
     let (response, messages, timing) = drive(
         &provider,
         registry,
@@ -177,6 +142,12 @@ async fn drive(
 
     // A compaction whose summary call failed is not retried this turn.
     let mut compaction_stuck = false;
+    let mut output_continuations = crate::approval_checkpoint::current()
+        .and_then(|saved| saved.get("output_continuations").cloned())
+        .map(serde_json::from_value::<usize>)
+        .transpose()
+        .map_err(|error| AppError::Agent(format!("invalid output continuation budget: {error}")))?
+        .unwrap_or(0);
     let mut first_iteration = 0;
     if let Some(saved) = crate::approval_checkpoint::current().and_then(|s| s.get("react").cloned())
     {
@@ -258,22 +229,113 @@ async fn drive(
             messages = compacted;
         }
         crate::managed_commands::set_iteration(iteration);
-        let request =
-            build_chat_request(messages.clone(), &session_ctx, config, &guard, &turn_time);
-        let call = crate::tracing::LlmCall::start(
-            &request,
-            crate::tracing::purpose::of_iteration(iteration),
-        )
-        .with_context(&request, trace);
-        let response = turns.call(request, &call, &messages).await?;
+        let mut continuation_messages = Vec::new();
+        let mut content = String::new();
+        let mut thinking: Option<String> = None;
+        let response = loop {
+            if !continuation_messages.is_empty()
+                && inject_steering(&mut messages, &archived, false).await?
+            {
+                continuation_messages.clear();
+                content.clear();
+                thinking = None;
+                last_sent_user_content = None;
+                if let Some(observer) = tool_observer.as_mut() {
+                    observer.task = tool_assessment_task(&messages);
+                }
+            }
+            let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
+            let mut request =
+                build_chat_request(messages.clone(), &session_ctx, config, &guard, &turn_time);
+            request.messages.extend(continuation_messages.clone());
+            let call = crate::tracing::LlmCall::start(
+                &request,
+                crate::tracing::purpose::of_iteration(iteration),
+            )
+            .with_context(&request, trace);
+            prepare.finish();
+            let mut response = turns.call(request, &call).await?;
+            crate::runtime::check_active_execution().await?;
+            let limited = matches!(response.finish_reason.as_str(), "length" | "max_tokens");
+            if !limited && continuation_messages.is_empty() {
+                break response;
+            }
+            let prior_content = content.clone();
+            content.push_str(&response.content);
+            if let Some(delta) = response.thinking.take() {
+                thinking.get_or_insert_default().push_str(&delta);
+            }
+            if !limited {
+                if response.tool_calls.iter().any(|call| {
+                    all_timing.iter().any(|done| {
+                        done.tool_name == call.name
+                            && (done.arguments == call.arguments
+                                || (call.name == "send_user"
+                                    && done.arguments["text"].as_str().map(str::trim)
+                                        == call.arguments["text"].as_str().map(str::trim)))
+                    })
+                }) {
+                    return Err(AppError::Agent(
+                        "Answer incomplete: output-limit continuation attempted to repeat an earlier tool call".into(),
+                    ));
+                }
+                if !prior_content.is_empty() {
+                    if let Some(blocks) = response.anthropic_content.as_mut() {
+                        let at = blocks
+                            .iter()
+                            .position(|block| {
+                                !matches!(
+                                    block["type"].as_str(),
+                                    Some("thinking" | "redacted_thinking")
+                                )
+                            })
+                            .unwrap_or(blocks.len());
+                        blocks.insert(at, serde_json::json!({"type":"text", "text":prior_content}));
+                    }
+                }
+                response.content = content;
+                response.thinking = thinking;
+                break response;
+            }
+            if output_continuations >= 2 {
+                return Err(AppError::Agent(
+                    "Answer incomplete: provider output limit reached after 2 continuations".into(),
+                ));
+            }
+            output_continuations += 1;
+            if let Some(mut checkpoint) = crate::approval_checkpoint::current() {
+                checkpoint["output_continuations"] = output_continuations.into();
+                crate::approval_checkpoint::update(checkpoint);
+                crate::approval_checkpoint::flush().await?;
+            }
+            if let Some(trace) = trace {
+                trace.set_attribute("outputLimitContinuations", output_continuations.into());
+            }
+            // Never dispatch or splice arguments from an interrupted tool batch.
+            if !response.content.is_empty() {
+                continuation_messages.push(Message::new(
+                    Uuid::new_v4().to_string(),
+                    Role::Assistant,
+                    response.content,
+                ));
+            }
+            let mut instruction = Message::new(
+                Uuid::new_v4().to_string(),
+                Role::User,
+                "[runtime context — ephemeral] The previous response reached its output limit. \
+                 Continue from the exact text boundary without repeating earlier text or messages \
+                 already sent through send_user. No tools from the interrupted response executed; \
+                 regenerate any needed calls in full. Earlier completed tools and their results \
+                 remain valid; do not repeat those calls.",
+            );
+            instruction.is_ephemeral = Some(true);
+            continuation_messages.push(instruction);
+        };
         crate::runtime::check_active_execution().await?;
 
         if response.tool_calls.is_empty() {
             if inject_steering(&mut messages, &archived, true).await? {
                 last_sent_user_content = None;
-                if let Some(events) = tool_events {
-                    let _ = events.send(StreamingEvent::AssistantReset).await;
-                }
                 continue;
             }
             let response = turns
@@ -294,6 +356,7 @@ async fn drive(
         messages.push(Message {
             tool_calls: Some(response.tool_calls.clone()),
             thinking: response.thinking.clone(),
+            anthropic_content: response.anthropic_content.clone(),
             ..Message::new(
                 Uuid::new_v4().to_string(),
                 Role::Assistant,

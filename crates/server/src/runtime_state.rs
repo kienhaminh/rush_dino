@@ -116,7 +116,6 @@ impl RuntimeState {
         crate::background_choice::BackgroundChoices {
             config: self.config.clone(),
             credentials_path: self.credentials_path.clone(),
-            pool: self.pool.clone(),
         }
     }
 

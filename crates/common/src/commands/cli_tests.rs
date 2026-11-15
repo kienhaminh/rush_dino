@@ -40,6 +40,14 @@ fn management_commands_share_json_and_typed_input_without_legacy_flags() {
         assert!(parse("run.start", args).is_err(), "{args}");
     }
     assert!(parse("run.wait", "--id run_demo --finished").is_err());
+    for contract in &catalog.commands {
+        assert!(!contract.help().contains("--task-id"), "{}", contract.id);
+        assert!(
+            parse(&contract.id, "--task-id task_demo").is_err(),
+            "{} accepts a retired task binding",
+            contract.id
+        );
+    }
 }
 
 #[test]

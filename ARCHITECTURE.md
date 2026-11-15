@@ -10,6 +10,12 @@ implementation reference, so this file keeps only the shape and the rules.
 
 ## Boundaries
 
+Anthropic owns its native response blocks; the agent preserves them through tool rounds,
+checkpoints and transcript storage, while display feeds omit the opaque payload. OAuth
+credential refresh shares the cross-process configuration lock with configuration writers.
+Auth owns an in-flight rotation through persistence independently of caller cancellation;
+runtime snapshot loading releases that lock before resolving authenticated providers (ADR 0081).
+
 SQLite owns durable run, policy and approval state; workspace files own
 instructions. Derived indexes and trace projections never
 replace those sources of truth. A terminal assistant run settles an unfinished request-root
@@ -20,7 +26,7 @@ request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
 Main resolves its default model and agent runtime configuration through one fallible
 resolver; a failed resolution never selects a stale fallback.
-Chat's Auto choice uses that resolver; an explicit browser choice pins only the next
+Chat's Auto choice uses that resolver without Jev routing; an explicit browser choice pins only the next
 turn. Steering and unconfirmed-send recovery retain the admitted request's model.
 User-directed progress (`send_user`) is a durable notification intent tied to its current
 run, never a model-selected destination. Canonical outcome publication and notification
@@ -28,7 +34,9 @@ intents commit together. Progress events project into the web transcript without
 model's assistant/tool-result sequence.
 The conversation domain also owns the web's display transcript: sent messages retain
 their identity across completion, separately from model context. A run ends on a
-model response without tool calls. The tool-round budget permits a response to the
+model response with neither tool calls nor an output-limit stop. The harness owns
+bounded output-limit continuation in that same run; it never dispatches interrupted
+tool batches or replays earlier calls to recover (ADR 0045). The tool-round budget permits a response to the
 last allowed round, but no further tool execution; an over-budget tool request or
 persistent repetition fails without a forced summary. Run status is not a required
 closing message (ADR 0090, 0101).
@@ -44,6 +52,9 @@ recovers interrupted effects and prepares chat without starting inbox dispatch o
 Dreaming; `AppState::start_background_workers` starts them once across state clones,
 and provider replacement preserves that activation, including when a provider becomes
 unavailable and reconnects.
+Dreaming starts only from the overnight/idle scheduler; its web surface reads logs
+and proposals without starting runs or making review decisions. Approval and undo
+remain explicit authenticated domain operations, not automatic side effects.
 The server schedules system-wide idle context maintenance; the agent runtime owns
 eligibility, conversation serialization and atomic context persistence. Reusable context owners share a runtime-owned context lock with maintenance;
 agent prompt bindings stay with their execution owner.
@@ -95,11 +106,11 @@ pending projections are rebuilt for each model request (ADR 0099).
 | macOS app (`macos/`) | Optional native client; launches its own local server |
 | Server | HTTP/SSE/WebSocket adapters, provider resolution, the web host and background timers (idle compaction, Dreaming schedule, retention) |
 | Agent runtime | Turns, delegation, conversation completion, queues, Epochs, cancellation, tools, Background processes, Memory, Dreaming |
-| Providers | LLM transports, model catalog/tiers and subscription quotas |
+| Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; Claude OAuth asks Auth for the pinned connection's current token before each request |
 | Auth | Provider subscription sign-in (OAuth) and token refresh |
 | Security | Authentication, policy, the shell fence (`confinement`), shell danger rating |
 | Common | Shared contracts, configuration, migrations, Jev and bundled assets |
-| CLI | Headless bootstrap, service control and recovery; managed macOS/Linux service updates own backend child replacement |
+| CLI | Headless bootstrap, service control and recovery; managed macOS/Linux launcher owns bounded health recovery and update-safe backend child replacement |
 
 Web screens compose the shadcn design-system components in `web/src/components/ui/`.
 Those components own appearance and variants; screens own layout. The web lint

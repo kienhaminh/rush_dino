@@ -1,4 +1,4 @@
-use rushdino_common::{init, AppConfig, AppError, CredentialsConfig, Result};
+use rushdino_common::{init, AppConfig, AppError, Result};
 
 pub async fn run(foreground: bool) -> Result<()> {
     init::ensure_rushdino_dir()?;
@@ -20,13 +20,7 @@ pub async fn run(foreground: bool) -> Result<()> {
 
     println!("\n🦕 Starting RushDino Server");
     println!("🌐 API Endpoint: http://{}:{}", config.host, config.port);
-    let credentials =
-        CredentialsConfig::load_from_path(&home.join("credentials.toml"))?.with_env_fallbacks();
-    println!(
-        "🧠 Provider profiles: {}; model selection: {}",
-        config.profiles.len(),
-        super::configure::selection_summary(&config, &credentials)
-    );
+    println!("🧠 Provider profiles: {}", config.profiles.len());
 
     let binary =
         std::env::current_exe().map_err(|e| AppError::Agent(format!("cannot find binary: {e}")))?;

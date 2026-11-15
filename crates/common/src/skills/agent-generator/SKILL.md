@@ -1,17 +1,17 @@
 ---
 name: agent-generator
-description: Create persistent dinosaur teammates for The Herd only when the user explicitly requests a new agent definition. Tailor identity, instructions, tools and installed skills to the work, then verify the saved member before delegating.
+description: Creates or edits persistent dinosaur teammates only when the user explicitly requests a lasting team change. Tailors identity, instructions, tools and installed skills, then verifies the saved definition.
 metadata:
   category: system
-  tags: agents, dinosaurs, herd
+  tags: agents, dinosaurs, team
 allowed-tools: read glob bash delegate
 ---
 
 # Generate a dinosaur teammate
 
-Main is the outward identity and coordinates the shared team. Agent definitions are global. A new workspace starts with six members: Rex (coordination), Triceratops (review), Stego (research), Bronto (planning), Parasaur (writing), and Ankylo (code). Read the live team before choosing an agent; older workspaces can differ.
+Main coordinates the team. Agent definitions belong to the whole install. A new install has Main alone; inspect the live team with `rushdino agent list --json` rather than assuming any teammate is installed.
 
-Receiving a task must not create another agent definition. Hand work on with `run.start` after loading `agent-cli` for its current catalog syntax, admission and recovery rules; use existing agents for execution. Create a definition only when the user explicitly requests a lasting team change.
+Use `team-coordination` to hand work to existing teammates. Receiving a task does not authorize creating a definition; create one only for an explicit lasting team change. `run.start` starts a Main turn in a user conversation, not a teammate assignment.
 
 ## Shape the member
 
@@ -46,15 +46,15 @@ Write a one-sentence description of the member's useful capability. Write a focu
 - Expected output and the evidence or checks it should report.
 - How it reports blockers and returns results to Main.
 
-Run `rushdino agent list --json` to inspect current members and `rushdino agent get <name> --json` to read one, with its tools, skills and temperament. `rushdino agent create --name <name> ...` without `--new` saves an edited definition; pass every field you mean to keep. `rushdino agent delete <name>` removes a member and its entire local workspace. The operator clears an auto-pause in the app. Only Main may create or change shared definitions, for an explicit user team-management request; PMs may list and inspect shared agents.
+Run `rushdino agent get <name> --json` to read a member's tools, skills and temperament. `rushdino agent create --name <name> ...` without `--new` saves an edited definition; pass every field you mean to keep. `rushdino agent delete <name>` removes a member and its entire local workspace. The operator clears an auto-pause in the app. Only Main may create or change shared definitions, for an explicit user team-management request; other sessions may list and inspect them.
 
-Assign only the basic tools the work needs: `read`, `write`, `edit`, `glob`, `grep`, `bash`, `web_search`, `web_fetch`, comma-separated. Every member gets `bash`, `read` and the skill tools anyway, and reaches RushDino (its inbox, Main, memory, history, coding sessions, images) through the `rushdino` CLI in `bash`; other tool names are dropped. A code-inspection member might use `read, glob, grep, bash`; a member asked to edit local files may also need `write, edit`. Do not invent tool names.
+Assign only the basic tools the work needs: `read`, `write`, `edit`, `glob`, `grep`, `bash`, `web_search`, `web_fetch`, comma-separated. Every member gets `bash`, `read` and the skill tools anyway, and reaches RushDino (its inbox, Main, Memory, conversation search and images) through the `rushdino` CLI in `bash`; other tool names are dropped. A code-inspection member might use `read, glob, grep, bash`; a member asked to edit local files may also need `write, edit`. Do not invent tool names.
 
-Attach only installed skills that match the specialty. Read their SKILL.md files to confirm fit. Leave skills out when none is needed. Do not change provider configuration.
+Attach only installed skills that match the specialty. Use `skill_search` and `skill_load` to confirm fit. Leave skills out when none is needed. Do not change provider configuration.
 
 ## Create and verify
 
-Run `rushdino agent create --new` once per member. It persists a member and makes it available to The Herd immediately; it does not start work. Example:
+Run `rushdino agent create --new` once per member. It persists a member and makes it available to the team immediately; it does not start work. Example:
 
 ```bash
 rushdino agent create --new --name pocket-rex \

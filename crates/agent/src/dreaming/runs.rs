@@ -13,34 +13,8 @@ pub enum DreamScope {
 }
 
 impl DreamScope {
-    /// `global`, the only scope.
-    pub fn parse(value: &str) -> Result<Self> {
-        match value.trim() {
-            "global" => Ok(Self::Global),
-            other => Err(AppError::Validation(format!(
-                "unknown dream scope {other}; the only scope is `global`"
-            ))),
-        }
-    }
-
     pub fn as_str(&self) -> &str {
         "global"
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DreamTrigger {
-    Schedule,
-    Manual,
-}
-
-impl DreamTrigger {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Schedule => "schedule",
-            Self::Manual => "manual",
-        }
     }
 }
 
@@ -100,18 +74,14 @@ pub struct Checkpoint {
 const COLUMNS: &str = "id,scope,trigger,status,detail,observations,operations,tokens,approvals,\
      notified_at,trace_id,started_at,finished_at";
 
-pub(crate) async fn begin(
-    pool: &SqlitePool,
-    scope: &DreamScope,
-    trigger: DreamTrigger,
-) -> Result<DreamRun> {
+pub(crate) async fn begin(pool: &SqlitePool, scope: &DreamScope) -> Result<DreamRun> {
     let id = Uuid::new_v4().to_string();
     let inserted = sqlx::query(
         "INSERT INTO dream_runs (id,scope,trigger,status,started_at) VALUES (?1,?2,?3,'running',?4)",
     )
     .bind(&id)
     .bind(scope.as_str())
-    .bind(trigger.as_str())
+    .bind("schedule")
     .bind(Utc::now().to_rfc3339())
     .execute(pool)
     .await;

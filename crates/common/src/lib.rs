@@ -1,5 +1,4 @@
 pub mod asset_sync;
-pub mod cleanup_manifests;
 pub mod commands;
 pub mod config;
 pub mod core_files;
@@ -21,6 +20,7 @@ pub mod templates;
 pub mod test_db;
 pub mod text;
 pub mod time;
+pub mod timing;
 pub mod updates;
 pub mod user_notifications;
 #[cfg(windows)]

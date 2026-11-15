@@ -19,7 +19,6 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
     pub tool_evaluation: bool,
-    pub model_selection: rushdino_common::config::ModelSelection,
     pub max_iterations: usize,
     pub max_context_tokens: usize,
     pub tool_timeout_secs: u64,
@@ -47,7 +46,6 @@ impl Default for AgentConfig {
     fn default() -> Self {
         Self {
             tool_evaluation: false,
-            model_selection: Default::default(),
             max_iterations: 10,
             max_context_tokens: rushdino_providers::catalog::DEFAULT_CONTEXT_CAP,
             tool_timeout_secs: 30,
@@ -80,7 +78,6 @@ pub struct AgentEngine {
     pub(crate) agent_manager: Arc<AgentManager>,
     pub(crate) usage_metrics: Arc<UsageMetricsStore>,
     pub(crate) provider_name: String,
-    pub(crate) auth_method: AuthMethod,
     pub(crate) jev: Option<Arc<JevClient>>,
     pub(crate) session_ctx: Arc<SessionToolContext>,
     pub(crate) message_store: Arc<crate::agent_message_store::AgentMessageStore>,
@@ -118,7 +115,6 @@ pub(crate) struct AssistantRunJob {
 pub struct AssistantRunOverrides {
     pub permission_policy: crate::caller::PermissionPolicy,
     pub permission_task: Option<String>,
-    pub model_selection: Option<rushdino_common::config::ModelSelection>,
     pub provider: Option<Arc<Provider>>,
     pub provider_name: Option<String>,
     pub model: Option<String>,
@@ -190,8 +186,6 @@ impl AgentEngine {
             input.background.clone(),
             provider.clone(),
             provider_name.clone(),
-            jev.clone(),
-            config.model_selection == rushdino_common::config::ModelSelection::Auto,
         );
         let deps = build_engine_deps(
             input,
@@ -232,7 +226,6 @@ impl AgentEngine {
             agent_manager: deps.agent_manager,
             usage_metrics,
             provider_name,
-            auth_method,
             jev,
             session_ctx: deps.session_ctx,
             message_store: deps.message_store,
@@ -284,18 +277,6 @@ impl AgentEngine {
         self.pinned_instructions()
             .classify_attribute(self.jev.as_deref(), text)
             .await
-    }
-
-    pub fn trace_identity(&self) -> crate::tracing::ModelIdentity {
-        crate::tracing::ModelIdentity {
-            provider: self.provider_name.clone(),
-            model: self.provider.model().to_owned(),
-            auth_method: match self.auth_method {
-                rushdino_common::config::AuthMethod::ApiKey => "apikey",
-                rushdino_common::config::AuthMethod::OAuth => "oauth",
-            }
-            .to_owned(),
-        }
     }
 
     pub fn config(&self) -> &crate::engine::AgentConfig {

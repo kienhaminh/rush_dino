@@ -2,9 +2,15 @@ use super::*;
 
 #[test]
 fn retired_agent_tool_keys_still_load() {
-    let config =
-        load("[agent]\ntool_scope = \"full\"\ntool_selection = \"jev\"\nmax_iterations = 7\n");
-    assert_eq!(config.agent.max_iterations, Some(7));
+    for selection in ["auto", "manual", "codex"] {
+        let config = load(&format!(
+            "[agent]\ntool_scope = \"full\"\ntool_selection = \"jev\"\nmodel_selection = \"{selection}\"\nmax_iterations = 7\n"
+        ));
+        assert_eq!(config.agent.max_iterations, Some(7));
+        assert!(!toml::to_string(&config)
+            .unwrap()
+            .contains("model_selection"));
+    }
 }
 
 #[test]

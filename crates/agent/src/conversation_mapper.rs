@@ -58,6 +58,13 @@ pub fn map_message(row: sqlx::sqlite::SqliteRow) -> Result<Message> {
         tool_calls,
         rich_content,
         thinking,
+        anthropic_content: row
+            .try_get::<Option<String>, _>("anthropic_content")
+            .unwrap_or(None)
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|e| AppError::Validation(format!("invalid stored Anthropic content: {e}")))?,
         trace_id: None,
         cache_breakpoint: None,
         is_ephemeral: None,

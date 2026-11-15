@@ -18,7 +18,7 @@ use crate::{
 /// Timing data for a single tool execution, returned from the react loop for persistence.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ToolTimingRecord {
-    /// The tool call ID — used as message_id in tool_logs (matches the Tool role message id).
+    /// The tool call ID, matching the Tool role message ID.
     pub tool_call_id: String,
     pub tool_name: String,
     pub arguments: serde_json::Value,

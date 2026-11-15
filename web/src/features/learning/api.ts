@@ -1,4 +1,4 @@
-import { request, segment } from "../../lib/http";
+import { request } from "../../lib/http";
 
 export type DreamChangeStatus =
   | "waiting"
@@ -111,11 +111,6 @@ export type PendingSkillReview = Pick<
   "id" | "skill" | "rationale" | "createdAt"
 >;
 
-export type SkillProposalDecision = "acknowledged" | "dismissed";
-
-/** Why the operator turns a change down; the server accepts only these. */
-export type DecisionReason = "wrong" | "unclear" | "not_now";
-
 export const learningKeys = {
   all: ["learning"] as const,
   journal: ["learning", "journal"] as const,
@@ -137,14 +132,6 @@ export const learningApi = {
       proposals: SkillProposal[];
       skippedObservations: SkillObservation[];
     }>("/api/dreams/skill-proposals", { signal }),
-  decideSkillProposal: (id: string, decision: SkillProposalDecision) =>
-    request<SkillProposal>(
-      `/api/dreams/skill-proposals/${segment(id)}/decision`,
-      {
-        method: "POST",
-        body: { decision },
-      },
-    ),
   journal: (signal?: AbortSignal) =>
     request<{ changes: DreamChange[]; effects: Record<string, Effect> }>(
       "/api/dreams/journal",
@@ -153,23 +140,7 @@ export const learningApi = {
   records: (signal?: AbortSignal) =>
     request<{ records: DerivedRecord[] }>("/api/dreams/records", { signal }),
   runs: (signal?: AbortSignal) =>
-    request<{ runs: DreamRun[] }>("/api/dreams?limit=1", { signal }),
-  dream: () => request<{ run: DreamRun }>("/api/dreams", { method: "POST" }),
-  approve: (change: Pick<DreamChange, "id" | "baseVersion">) =>
-    request<DreamChange>(`/api/dreams/journal/${segment(change.id)}/approve`, {
-      method: "POST",
-      body: { expectedVersion: change.baseVersion },
-    }),
-  reject: (id: string, reason: DecisionReason) =>
-    request<DreamChange>(`/api/dreams/journal/${segment(id)}/reject`, {
-      method: "POST",
-      body: { reason },
-    }),
-  undo: (id: string, reason: DecisionReason) =>
-    request<DreamChange>(`/api/dreams/journal/${segment(id)}/undo`, {
-      method: "POST",
-      body: { reason },
-    }),
+    request<{ runs: DreamRun[] }>("/api/dreams?limit=20", { signal }),
   pins: (signal?: AbortSignal) =>
     request<{ pins: PinnedInstruction[]; budgetChars: number }>(
       "/api/pinned-instructions",

@@ -30,7 +30,7 @@ export async function smokeRuntimeLayout({
   );
   await wait(
     `!!document.querySelector('aside#chat-runtime-status')`,
-    "1259px desktop inspector is inline",
+    "1259px desktop inspector is visible",
   );
   assert.equal(
     await evaluate(
@@ -51,26 +51,38 @@ export async function smokeRuntimeLayout({
     await evaluate(
       `document.activeElement?.getAttribute('aria-label')==='Message RushDino'`,
     ),
-    "Inline inspector does not trap conversation focus",
+    "Desktop inspector does not trap conversation focus",
   );
   const opened = await evaluate(`(()=>{
-    const main=document.querySelector('.chat-main'),panel=document.querySelector('#chat-runtime-status');
-    const a=main.getBoundingClientRect(),b=panel.getBoundingClientRect();
-    return {sameParent:main.parentElement===panel.parentElement,position:getComputedStyle(panel).position,
-      mainRight:a.right,panelLeft:b.left,panelRight:b.right,width:a.width};
+    const main=document.querySelector('.chat-workspace > div').getBoundingClientRect();
+    const panel=document.querySelector('#chat-runtime-status').getBoundingClientRect();
+    const composer=document.querySelector('.chat-composer').getBoundingClientRect();
+    const welcome=document.querySelector('[aria-label="Conversation start"] [data-slot="empty"]').getBoundingClientRect();
+    return {mainLeft:main.left,panelLeft:panel.left,panelRight:panel.right,
+      composerLeft:composer.left,composerRight:composer.right,composerWidth:composer.width,
+      welcomeLeft:welcome.left,welcomeRight:welcome.right,welcomeWidth:welcome.width};
   })()`);
   assert.ok(
-    opened.sameParent &&
-      opened.position !== "absolute" &&
-      opened.position !== "fixed",
-    "Inspector participates in the chat row layout",
+    opened.composerRight <= opened.panelLeft + 1 &&
+      opened.welcomeRight <= opened.panelLeft + 1 &&
+      opened.panelRight <= 1259,
+    "Inspector does not cover the composer or welcome content",
   );
   assert.ok(
-    opened.mainRight <= opened.panelLeft + 1 && opened.panelRight <= 1259,
-    "Inspector does not overlap the conversation",
+    Math.abs(
+      opened.composerLeft +
+        opened.composerWidth / 2 -
+        (opened.mainLeft + opened.panelLeft) / 2,
+    ) <= 1 &&
+      Math.abs(
+        opened.welcomeLeft +
+          opened.welcomeWidth / 2 -
+          (opened.mainLeft + opened.panelLeft) / 2,
+      ) <= 1,
+    "Composer and welcome content stay centered beside the inspector",
   );
   await overflow();
-  await screenshot("runtime-inline-1259");
+  await screenshot("runtime-desktop-1259");
   await click("Hide runtime status");
   await wait(
     `!document.querySelector('#chat-runtime-status')`,
@@ -78,21 +90,29 @@ export async function smokeRuntimeLayout({
   );
   assert.ok(
     (await evaluate(
-      `document.querySelector('.chat-main').getBoundingClientRect().width`,
+      `document.querySelector('[aria-label="Conversation start"] [data-slot="empty"]').getBoundingClientRect().width`,
     )) >
-      opened.width + 280,
-    "Closing the inspector returns its column width to chat",
+      opened.welcomeWidth + 280,
+    "Closing the inspector returns its reserved width to chat",
   );
   await click("Show runtime status");
   await viewport(1024);
   await wait(
     `!!document.querySelector('aside#chat-runtime-status')`,
-    "1024px desktop inspector is inline",
+    "1024px desktop inspector is visible",
+  );
+  assert.ok(
+    await evaluate(`(()=>{
+      const panel=document.querySelector('#chat-runtime-status').getBoundingClientRect();
+      return panel.right<=innerWidth && ['.chat-composer','[aria-label="Conversation start"] [data-slot="empty"]']
+        .every(selector=>document.querySelector(selector).getBoundingClientRect().right<=panel.left+1);
+    })()`),
+    "Inspector leaves the composer and welcome content unobscured at 1024px",
   );
   await overflow();
-  await screenshot("runtime-inline-1024");
+  await screenshot("runtime-desktop-1024");
   pass(
-    "Runtime status is a sibling column at 1259px and 1024px; toggling reclaims conversation width",
+    "Runtime status reserves chat space at 1259px and 1024px; toggling reclaims conversation width",
   );
   await send("Page.navigate", { url: base + "/agents" });
   await wait(

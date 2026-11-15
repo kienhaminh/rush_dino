@@ -42,12 +42,8 @@ pub(super) fn request_body(
         "model": model_id,
         "messages": messages,
         "stream": true,
+        "stream_options": { "include_usage": true },
     });
-
-    // Usage in streaming
-    if compat.supports_usage_in_streaming {
-        body["stream_options"] = json!({ "include_usage": true });
-    }
 
     // store: false (opt-out of server-side storage)
     if compat.supports_store {
@@ -55,7 +51,7 @@ pub(super) fn request_body(
     }
 
     // Max tokens
-    if let Some(max_tok) = request.max_tokens.or(stream_opts.max_tokens) {
+    if let Some(max_tok) = request.max_tokens {
         match compat.max_tokens_field {
             MaxTokensField::MaxTokens => {
                 body["max_tokens"] = json!(max_tok);
@@ -67,10 +63,7 @@ pub(super) fn request_body(
     }
 
     // Temperature
-    if let Some(temp) = request
-        .temperature
-        .or(stream_opts.temperature.map(|t| t as f32))
-    {
+    if let Some(temp) = request.temperature {
         body["temperature"] = json!(temp);
     }
 
@@ -79,17 +72,10 @@ pub(super) fn request_body(
         body["tools"] = json!(convert_tools(tools, compat));
     }
 
-    // Tool choice
-    if let Some(tc) = &stream_opts.tool_choice {
-        body["tool_choice"] = tc.clone();
-    }
-
     // Reasoning effort
     if let Some(effort) = &stream_opts.reasoning_effort {
         let mapped = map_reasoning_effort(effort, &compat.reasoning_effort_map);
-        if compat.thinking_format == ThinkingFormat::Zai
-            || compat.thinking_format == ThinkingFormat::Qwen
-        {
+        if compat.thinking_format == ThinkingFormat::Zai {
             body["enable_thinking"] = json!(!effort.is_empty());
         } else if compat.supports_reasoning_effort {
             body["reasoning_effort"] = json!(mapped);
@@ -97,11 +83,7 @@ pub(super) fn request_body(
     }
 
     // Prompt cache key (session affinity)
-    if let Some(cache_key) = request
-        .prompt_cache_key
-        .as_ref()
-        .or(stream_opts.session_id.as_ref())
-    {
+    if let Some(cache_key) = request.prompt_cache_key {
         body["prompt_cache_key"] = json!(cache_key);
     }
 
@@ -180,41 +162,23 @@ fn convert_messages(
         params.push(json!({ "role": role, "content": sys }));
     }
 
-    let mut last_role: Option<String> = None;
     let mut i = 0;
 
     while i < messages.len() {
         let msg = &messages[i];
 
-        // Some providers require a synthetic assistant message between tool results and user
-        if compat.requires_assistant_after_tool_result
-            && last_role.as_deref() == Some("tool")
-            && msg.role == Role::User
-        {
-            params.push(json!({
-                "role": "assistant",
-                "content": "I have processed the tool results."
-            }));
-        }
-
         match msg.role {
             Role::System => {
                 // Already handled above via system_prompt; skip inline system messages
-                last_role = Some("system".to_owned());
             }
 
             Role::User => {
                 params.push(json!({ "role": "user", "content": &msg.content }));
-                last_role = Some("user".to_owned());
             }
 
             Role::Assistant => {
                 let text_content: Value = if msg.content.trim().is_empty() {
-                    if compat.requires_assistant_after_tool_result {
-                        Value::String(String::new())
-                    } else {
-                        Value::Null
-                    }
+                    Value::Null
                 } else if provider == "github-copilot" {
                     Value::String(msg.content.clone())
                 } else {
@@ -248,7 +212,6 @@ fn convert_messages(
                 }
 
                 params.push(assistant_msg);
-                last_role = Some("assistant".to_owned());
             }
 
             Role::Tool => {
@@ -265,7 +228,6 @@ fn convert_messages(
                     i += 1;
                 }
 
-                last_role = Some("tool".to_owned());
                 continue; // i already advanced
             }
         }

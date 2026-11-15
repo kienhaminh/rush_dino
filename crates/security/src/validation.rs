@@ -30,8 +30,6 @@ pub enum ValidationError {
     MessageTooLarge { size: usize, max: usize },
     #[error("path too long ({len} chars, max {max})")]
     PathTooLong { len: usize, max: usize },
-    #[error("input rejected: high-confidence prompt injection (score={score:.2})")]
-    PromptInjection { score: f32 },
 }
 
 // ---------------------------------------------------------------------------

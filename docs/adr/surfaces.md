@@ -76,6 +76,9 @@ Why: an operator can dictate into the same draft they review and send, without e
   This bounds the first implementation without wiring every writer to a separate
   event bus. Web and macOS share this contract; the legacy chat WebSocket,
   its command frames and transport-specific agent plumbing are removed.
+  ReAct consumes whole model replies; provider transport streaming is retained.
+  The retired token-to-run output pipe is removed. Tool progress still reaches runtime state, while
+  message publication remains with `send_user` and run completion.
   Dictation retains its separate bidirectional audio WebSocket.
 - The initial snapshot contains the newest 100 messages. Older pages preserve
   raw stored timestamp, stream and rowid ordering; live upserts and removals win
@@ -190,20 +193,10 @@ Why: an operator can dictate into the same draft they review and send, without e
   same latest-call measurement and window limit as the expanded panel; missing
   measurements remain unavailable rather than appearing empty. Missing allocation
   or provenance details do not add diagnostic notices to the Context panel.
-- Chat trace icons and labels describe the recorded tool and explicit action,
-  including historical tools. Creation, updates and deletion remain distinct;
-  failed or cancelled calls never receive success labels, even in grouped rows.
-  Unknown actions stay neutral. Shell commands retain their terminal identity
-  and command detail; connector calls use a connection icon, not a teammate.
-  Live steps remain above the first answer even when it is persisted before the
-  run finishes; they never trail the answer during that handoff.
-  The inline divider belongs to the Working/Worked header and stays above the
-  steps in both expanded and collapsed states.
-  Successful answer-only turns omit the inline work summary and its divider.
-  Tool calls and delegation retain their steps; active, failed and cancelled
-  runs remain visible. The diagnostic trace still exposes model calls.
-  A subtle divider separates inline steps from the answer in both expanded
-  and collapsed states.
+- Chat keeps work status compact and opens diagnostic traces on demand.
+  It does not embed a tool-step timeline or Working/Worked summary above replies.
+  The trace viewer retains recorded model calls, tools and delegation, including
+  historical names; their persistence and recovery do not depend on a chat summary.
 - Chat's welcome screen, transcript and composer share the same horizontal
   centre in the space outside the desktop runtime panel. Closing the panel
   returns that space to Chat; the mobile overlay reserves no conversation width.
@@ -233,7 +226,7 @@ ports right.
 
 ## Main sends deliberate progress through `send_user` (ADR 0090)
 
-- Main can use `send_user` throughout its active run for status updates, milestones, blockers, and answers. The prompt does not instruct Main to stop after sending or prescribe a finish sequence. Plain model text produced alongside tool calls stays internal. The ReAct loop ends when the model returns no tool calls, even with empty text; no `final_answer` or `finish` is required. Plain text is a fallback only when no presentation tool succeeded in the turn. Questions still use `request_user_input`; a sent message does not suspend the run or capture the next incoming message.
+- Main can use `send_user` throughout its active run for status updates, milestones, blockers, and answers. The prompt does not instruct Main to stop after sending or prescribe a finish sequence. Plain model text produced alongside tool calls stays internal. The ReAct loop ends when the model returns no tool calls without hitting its output limit, even with empty text; no `final_answer` or `finish` is required. Output-limit continuation is bounded by ADR 0045, never a replay of sent bubbles. Plain text is a fallback only when no presentation tool succeeded in the turn. Questions still use `request_user_input`; a sent message does not suspend the run or capture the next incoming message.
 - Main chat has no Stop control. The operator sends steering messages while work continues in the same run; runtime cancellation remains available to internal lifecycle owners and the run API.
 - In the web chat, each sent message is its own bubble, visible while the run continues. Completion changes the working indicator, not the delivered bubbles' identities, timestamps or count. The conversation domain owns this display projection separately from the model's assistant/tool-result sequence; an internal completion copy of an already sent message is not another bubble. Trace details open on demand rather than framing each turn with a completion banner.
 - The iteration limit bounds executed tool rounds. After the last allowed round, the model may consume its results and return without tool calls; that completes normally, including after `send_user`. Any further tool request fails the run before dispatch, and persistent repetition still fails without another provider call. No forced-summary prompt or hidden tools turn exhaustion into success. Already delivered messages remain visible; a safety stop is not a successful answer.

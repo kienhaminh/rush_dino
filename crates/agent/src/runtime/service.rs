@@ -250,7 +250,7 @@ impl AgentRuntime {
         // a session reset of that conversation never lands between them.
         let first = self.store.get_run(run_id).await;
         let lane = self.lane(conversation_id);
-        let mut guard = lane.lock().await;
+        let mut guard = rushdino_common::timing::measure("lane_admit", "lock", lane.lock()).await;
         let read = match first {
             Ok(_) => self.store.get_run(run_id).await,
             Err(error) => Err(error),
@@ -546,21 +546,6 @@ impl AgentRuntime {
                     } else {
                         "Run completed successfully.".to_owned()
                     }),
-                    ..RunPatch::default()
-                },
-            )
-            .await?;
-        self.notify_run(run_id).await;
-        Ok(snapshot)
-    }
-
-    pub async fn record_output_text(&self, run_id: &str, output_text: &str) -> Result<RunSnapshot> {
-        let snapshot = self
-            .store
-            .patch_run(
-                run_id,
-                RunPatch {
-                    output_text: FieldUpdate::Set(output_text.to_owned()),
                     ..RunPatch::default()
                 },
             )

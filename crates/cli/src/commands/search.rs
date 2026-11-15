@@ -75,12 +75,8 @@ pub async fn history(query: String, limit: u32, json: bool) -> Result<()> {
 
 /// Prints what a Memory search found.
 fn print_memory(data: &serde_json::Value) {
-    print_layer(data);
-}
-
-fn print_layer(layer: &serde_json::Value) {
     let items = |key: &str, field: &str| -> Vec<String> {
-        layer[key]
+        data[key]
             .as_array()
             .into_iter()
             .flatten()
@@ -89,7 +85,7 @@ fn print_layer(layer: &serde_json::Value) {
     };
     let memory = items("memory", "text");
     let observations = items("observations", "content");
-    let files: Vec<String> = layer["files"]
+    let files: Vec<String> = data["files"]
         .as_array()
         .into_iter()
         .flatten()

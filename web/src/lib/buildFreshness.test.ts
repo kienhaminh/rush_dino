@@ -1,15 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { entryScript, reloadIfRebuilt } from "./buildFreshness";
+import { reloadIfRebuilt } from "./buildFreshness";
 
 const page = (entry: string) =>
   `<head><script type="module" crossorigin src="${entry}"></script></head>`;
 
 describe("build freshness", () => {
-  test("reads the module entry of a built page", () => {
-    expect(entryScript(page("/assets/index-A.js"))).toBe("/assets/index-A.js");
-    expect(entryScript("<title>RushDino</title>")).toBeNull();
-  });
-
   test("reloads only when the served build differs from the running one", async () => {
     let reloads = 0;
     const reload = () => void reloads++;
@@ -40,6 +35,13 @@ describe("build freshness", () => {
     expect(await reloadIfRebuilt("/assets/index-A.js", offline, reload)).toBe(
       false,
     );
+    expect(
+      await reloadIfRebuilt(
+        "/assets/index-A.js",
+        async () => "<title>RushDino</title>",
+        reload,
+      ),
+    ).toBe(false);
     expect(
       await reloadIfRebuilt(
         null,

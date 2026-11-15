@@ -430,6 +430,16 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
 fn anthropic_models() -> Vec<ModelInfo> {
     vec![
         ModelInfo {
+            id: "claude-fable-5-2".into(),
+            name: Some("Claude Fable 5.2".into()),
+            description: Some("Demanding reasoning and long-horizon agentic work".into()),
+            context_window: Some(1_000_000),
+            is_reasoning: Some(true),
+            openrouter: None,
+            is_free: None,
+            released_at: None,
+        },
+        ModelInfo {
             id: "claude-sonnet-5-5".into(),
             name: Some("Claude Sonnet 5.5".into()),
             description: Some("Balanced speed and intelligence".into()),
@@ -691,6 +701,7 @@ pub fn reasoning_efforts(kind: &Provider, model: &str) -> Vec<crate::types::Thin
 
 pub fn is_adaptive_anthropic_model(model: &str) -> bool {
     [
+        "claude-fable-5-2",
         "claude-fable-5-1",
         "claude-opus-5-5",
         "claude-sonnet-5-5",

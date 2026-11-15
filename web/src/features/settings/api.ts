@@ -60,7 +60,6 @@ export type ProviderInput = {
   base_url?: string;
   api_key?: string;
 };
-export type ModelSelection = "auto" | "manual";
 export type PermissionPolicy = "standard" | "auto_review" | "full_access";
 export type AutoCompactionConfig = {
   enabled: boolean;
@@ -74,9 +73,6 @@ export type Config = {
   security: { permission_policy: PermissionPolicy };
   chat_model_choice?: { profile_id: string; model: string } | null;
   agent?: {
-    model_selection: ModelSelection;
-    /** What runs use: auto is manual until a TypeSafe key is set. */
-    effective_model_selection?: ModelSelection;
     typesafe_key_set?: boolean;
   };
   log_level: string;

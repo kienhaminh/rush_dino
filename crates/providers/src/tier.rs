@@ -5,7 +5,6 @@
 //! - an unknown tier is accepted, or a tier resolves to a model the profile's catalog lacks;
 //! - a tier ordered by capability is not ordered by cost (fast dearer than deep);
 //! - a profile whose models are not in a bundled catalog crashes or ignores the tier;
-//! - a pinned model name that no catalog lists is accepted for a provider that has a catalog;
 //! - the resolution is cached and stale after the profile changes;
 //! - a cost claim invents dollars for a sign-in profile that is metered by quota;
 //! - a sub-agent's tier resolves to a costlier model than the caller's own.
@@ -121,36 +120,6 @@ pub fn cap_tier(
         Some(cap) => tier.min(cap),
         None => tier,
     }
-}
-
-/// Bundled providers validate pinned names against their catalog.
-pub fn check_pinned_model(
-    kind: &ProviderKind,
-    auth: &AuthMethod,
-    model: &str,
-) -> Result<(), String> {
-    check_model_name(model)?;
-    if matches!(kind, ProviderKind::OpenRouter | ProviderKind::Vercel) {
-        return Ok(());
-    }
-    let models = get_static_models_for_auth(kind.clone(), auth);
-    if models.iter().any(|m| m.id == model.trim()) {
-        Ok(())
-    } else {
-        let mut known: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
-        known.truncate(12);
-        Err(format!(
-            "{model:?} is not a model of the active provider; known models include {}. To choose by capability instead of by name, set a model tier (fast, balanced or deep)",
-            known.join(", ")
-        ))
-    }
-}
-
-pub(crate) fn check_model_name(model: &str) -> Result<(), String> {
-    if model.trim().is_empty() || model.contains(['\n', '\r']) {
-        return Err("a model name is one non-empty line".to_owned());
-    }
-    Ok(())
 }
 
 #[cfg(test)]

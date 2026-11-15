@@ -97,7 +97,12 @@ impl ToolFailure {
                         | ProviderErrorKind::FreeTierRestricted,
                         _,
                     ) => "account_refused",
-                    (ProviderErrorKind::Timeout, _) => "timeout",
+                    (
+                        ProviderErrorKind::Timeout
+                        | ProviderErrorKind::FirstSignalTimeout
+                        | ProviderErrorKind::StreamStalled,
+                        _,
+                    ) => "timeout",
                     (ProviderErrorKind::ConnectFailed, _) => "connect_failed",
                     (ProviderErrorKind::Unavailable | ProviderErrorKind::StreamError, _) => {
                         "unavailable"

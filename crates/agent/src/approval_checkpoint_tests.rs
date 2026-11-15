@@ -2,12 +2,18 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use super::{merge_chains, resume_tool, scope, ApprovalCheckpointStore, UNKNOWN_EFFECT};
+use super::{resume_tool, scope, ApprovalCheckpointStore, UNKNOWN_EFFECT};
 use crate::system_broker::InputRequest;
 
-#[test]
-fn merge_keeps_a_sibling_the_later_snapshot_omits() {
-    let mut existing = json!({
+#[tokio::test]
+async fn saved_chain_keeps_a_sibling_the_later_snapshot_omits() {
+    let (runtime, pool) = crate::runtime::AgentRuntime::in_memory().await;
+    let (run, _) = runtime
+        .submit_assistant_run("session", "conversation", "merge", "merge", "test", "test")
+        .await
+        .unwrap();
+    let store = ApprovalCheckpointStore::new(pool);
+    let existing = json!({
         "gen": 2,
         "react": {
             "gen": 2,
@@ -22,16 +28,18 @@ fn merge_keeps_a_sibling_the_later_snapshot_omits() {
             "children": {"1": {"gen": 1, "metadata": {"child_run_id": "child-b"}}}
         }
     });
-    merge_chains(&mut existing, &incoming);
+    store.save_chain(&run.id, &existing).await.unwrap();
+    store.save_chain(&run.id, &incoming).await.unwrap();
+    let saved = store.chain_for_run(&run.id).await.unwrap().unwrap();
     assert_eq!(
-        existing["react"]["children"]["0"]["metadata"]["child_run_id"],
+        saved["react"]["children"]["0"]["metadata"]["child_run_id"],
         "child-a"
     );
     assert_eq!(
-        existing["react"]["children"]["1"]["metadata"]["child_run_id"],
+        saved["react"]["children"]["1"]["metadata"]["child_run_id"],
         "child-b"
     );
-    assert!(existing["react"]["completed"]["0"].is_array());
+    assert!(saved["react"]["completed"]["0"].is_array());
 }
 
 #[tokio::test]
@@ -253,7 +261,10 @@ async fn shell_side_effect_survives_restart(stale_request: bool) {
                     result = &mut dispatch => panic!("shell returned before crash: {}", result.messages[0].content),
                     () = async {
                         tokio::time::timeout(Duration::from_secs(10), async {
-                            while !counter.exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
+                            // Crash after the side effect, not merely after opening its file.
+                            while std::fs::read_to_string(&counter).ok().as_deref() != Some("once\n") {
+                                tokio::time::sleep(Duration::from_millis(10)).await;
+                            }
                         }).await.expect("shell did not write counter");
                     } => {}
                 }
@@ -440,6 +451,7 @@ async fn unchanged_claimed_snapshots_keep_inflight_frames_recoverable() {
             };
         }
         store.publish(&request, &frame).await.unwrap();
+        let saved_before_claim = store.chain_for_run("root").await.unwrap().unwrap();
         assert!(store
             .answer(
                 "claim",
@@ -449,11 +461,9 @@ async fn unchanged_claimed_snapshots_keep_inflight_frames_recoverable() {
             .unwrap());
         assert!(store.claim("claim").await.unwrap().is_some());
         store.save_chain("root", &frame).await.unwrap();
-        let mut claimed_snapshot = json!({});
-        merge_chains(&mut claimed_snapshot, &frame);
         assert_eq!(
             store.chain_for_run("root").await.unwrap().unwrap(),
-            claimed_snapshot,
+            saved_before_claim,
             "{kind}: fixture must retain the unchanged claimed snapshot"
         );
         if store.resumable().await.unwrap().is_empty() {

@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::conversation_mapper::{map_conversation, map_message, role_to_str};
 use rushdino_common::{
-    models::{Conversation, ConversationKind, Message, ToolCall},
+    models::{Conversation, ConversationKind, Message},
     AppError, Result,
 };
 
@@ -511,9 +511,9 @@ impl ConversationManager {
             )?;
 
         let sql = if skip_existing {
-            "INSERT INTO messages (id, conversation_id, role, content, tool_calls, rich_content, thinking, created_at, rich_content_encoding) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id=?1 AND conversation_id=?2)"
+            "INSERT INTO messages (id, conversation_id, role, content, tool_calls, rich_content, thinking, created_at, rich_content_encoding, anthropic_content) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id=?1 AND conversation_id=?2)"
         } else {
-            "INSERT INTO messages (id, conversation_id, role, content, tool_calls, rich_content, thinking, created_at, rich_content_encoding) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+            "INSERT INTO messages (id, conversation_id, role, content, tool_calls, rich_content, thinking, created_at, rich_content_encoding, anthropic_content) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
         };
         let result = sqlx::query(sql)
             .bind(&message.id)
@@ -525,6 +525,14 @@ impl ConversationManager {
             .bind(&message.thinking)
             .bind(message.created_at.to_rfc3339())
             .bind(rich_content_encoding)
+            .bind(
+                message
+                    .anthropic_content
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()
+                    .map_err(|e| AppError::Validation(format!("invalid Anthropic content: {e}")))?,
+            )
             .execute(connection)
             .await?;
         Ok(result.rows_affected() != 0)
@@ -537,7 +545,7 @@ impl ConversationManager {
         start: &str,
     ) -> Result<Option<Vec<Message>>> {
         let rows = sqlx::query(
-            "SELECT id, role, content, tool_calls, rich_content, rich_content_encoding, thinking, created_at \
+            "SELECT id, role, content, tool_calls, rich_content, rich_content_encoding, thinking, anthropic_content, created_at \
              FROM messages WHERE conversation_id = ?1 AND created_at >= \
              (SELECT created_at FROM messages WHERE id = ?2 AND conversation_id = ?1) \
              ORDER BY created_at ASC",
@@ -557,13 +565,18 @@ impl ConversationManager {
     }
 
     pub async fn get_messages(&self, conversation_id: &str) -> Result<Vec<Message>> {
+        let mut connection =
+            rushdino_common::timing::measure("history_read", "acquire", self.pool.acquire())
+                .await?;
+        let execute = rushdino_common::timing::Stage::new("history_read", "execute");
         let rows = sqlx::query(
-            "SELECT id, role, content, tool_calls, rich_content, rich_content_encoding, thinking, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at ASC",
+            "SELECT id, role, content, tool_calls, rich_content, rich_content_encoding, thinking, anthropic_content, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at ASC",
         )
         .bind(conversation_id)
-        .fetch_all(self.pool.as_ref())
+        .fetch_all(&mut *connection)
         .await?;
-
+        execute.finish();
+        drop(connection);
         rows.into_iter().map(map_message).collect()
     }
 
@@ -594,35 +607,6 @@ impl ConversationManager {
                 Ok(message)
             })
             .collect()
-    }
-
-    pub async fn save_tool_log(
-        &self,
-        message_id: &str,
-        call: &ToolCall,
-        result: &str,
-        is_error: bool,
-        duration_ms: i64,
-        success: bool,
-    ) -> Result<()> {
-        sqlx::query(
-            "INSERT INTO tool_logs \
-             (id, message_id, tool_name, arguments, result, is_error, created_at, duration_ms, success) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        )
-        .bind(Uuid::new_v4().to_string())
-        .bind(message_id)
-        .bind(&call.name)
-        .bind(call.arguments.to_string())
-        .bind(result)
-        .bind(i64::from(is_error))
-        .bind(Utc::now().to_rfc3339())
-        .bind(duration_ms)
-        .bind(i64::from(success))
-        .execute(self.pool.as_ref())
-        .await?;
-
-        Ok(())
     }
 }
 
@@ -727,6 +711,7 @@ mod tests {
                     tool_calls: None,
                     rich_content: None,
                     thinking: None,
+                    anthropic_content: None,
                     trace_id: None,
                     cache_breakpoint: None,
                     is_ephemeral: None,
@@ -798,56 +783,6 @@ mod tests {
             vec!["agent-chat-1"]
         );
     }
-
-    #[tokio::test]
-    async fn save_tool_log_records_duration_and_success() {
-        use rushdino_common::models::ToolCall;
-
-        let pool = SqlitePool::connect(":memory:").await.expect("memory db");
-        rushdino_common::db::run_migrations(&pool)
-            .await
-            .expect("run migrations");
-        let manager = ConversationManager::new(Arc::new(pool.clone()));
-
-        let conv = manager
-            .create_conversation_with_id("conv-obs-test", "obs-test")
-            .await
-            .expect("create conversation");
-
-        let msg_id = Uuid::new_v4().to_string();
-        sqlx::query(
-            "INSERT INTO messages (id, conversation_id, role, content, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-        )
-        .bind(&msg_id)
-        .bind(&conv.id)
-        .bind("tool")
-        .bind("placeholder")
-        .bind(Utc::now().to_rfc3339())
-        .execute(&pool)
-        .await
-        .expect("insert message");
-
-        let call = ToolCall {
-            id: Uuid::new_v4().to_string(),
-            name: "bash".to_owned(),
-            arguments: serde_json::json!({"command": "echo hello"}),
-        };
-
-        manager
-            .save_tool_log(&msg_id, &call, "hello\n", false, 123, true)
-            .await
-            .expect("save_tool_log with duration and success");
-
-        let row = sqlx::query("SELECT duration_ms, success FROM tool_logs WHERE message_id = ?1")
-            .bind(&msg_id)
-            .fetch_one(&pool)
-            .await
-            .expect("fetch tool log");
-
-        assert_eq!(row.get::<Option<i64>, _>("duration_ms"), Some(123));
-        assert_eq!(row.get::<i64, _>("success"), 1);
-    }
 }
 
 fn legacy_model_alias(previous: Option<&str>, canonical: &str) -> bool {
@@ -859,3 +794,7 @@ fn legacy_model_alias(previous: Option<&str>, canonical: &str) -> bool {
 #[cfg(test)]
 #[path = "conversation_model_tests.rs"]
 mod model_tests;
+
+#[cfg(test)]
+#[path = "conversation_anthropic_tests.rs"]
+mod anthropic_tests;

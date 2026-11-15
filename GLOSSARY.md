@@ -36,14 +36,14 @@ A capability level (`fast`, `balanced`, `deep`) Main selects for delegated team 
 _Avoid_: Model level, model size
 
 **Model selection**:
-The chat choice between Auto, which uses Main's harness default, and an explicit provider/model for the next turn. Main still selects a Model tier for delegated work.
+The chat choice between Auto, which uses Main's harness default without a TypeSafe/Jev call, and an explicit provider/model for the next turn. Main still selects a Model tier for delegated work.
 _Avoid_: Model routing mode
 
 **Security level**:
 The operator's choice of shell authorization, one for the install: Standard asks when needed, Auto Review uses independent risk-tiered review to approve routine bounded work and asks the operator when potentially unsafe or unclear, and Full Access removes shell approval and confinement.
 
 **Reviewer**:
-Independent Jev judgments of a proposed shell action's risk, operator authorization, target correspondence, the current request's action reference and effect clarity using the captured execution scope. Code combines typed answers into automatic allow, operator approval needed, or a clear denial; evidence, signals and the result are durable. It uses the TypeSafe connection, with no generative LLM fallback. A review failure is distinct from a denial.
+Independent Jev judgments of a proposed shell action's risk, operator authorization, target correspondence and effect clarity using the captured execution scope. Code combines typed answers into automatic allow, operator approval needed, or a clear denial; evidence, signals and the result are durable. It uses the TypeSafe connection, with no generative LLM fallback. A review failure is distinct from a denial.
 
 **Background provider**:
 The connected provider used for background work (inbox and Background sessions).
@@ -116,7 +116,7 @@ The user and agent environment in which information applies, including its inter
 A short, ephemeral pointer placed just before the user's message when Memory clearly relates to it: at most one Memory item, cut short, with the command to read further. Memory is never imported up front (ADR 0051).
 
 **Dreaming**:
-Periodic overnight or idle background pass, the only writer of derived Memory and Guidance items: it distills Observations, organizes Memory and its short-term or long-term classification, preserves evidence and history, and measures, retires or reverts its own changes. It applies routine Memory changes itself, with undo, and asks approval for what reaches everyone; one dream runs at a time over the install-wide scope. Replaces Learning reviews and lessons, which are removed.
+Scheduled overnight or idle background pass, with no manual trigger; the web screen only displays its logs and proposals. The only writer of derived Memory and Guidance items: it distills Observations, organizes Memory and its short-term or long-term classification, preserves evidence and history, and measures, retires or reverts its own changes. It applies routine Memory changes itself, with authenticated undo, and asks approval for what reaches everyone; one dream runs at a time over the install-wide scope. Replaces Learning reviews and lessons, which are removed.
 
 **Pinned instruction**:
 An explicit user instruction or correction that reaches briefs and Main's context verbatim without waiting for Dreaming, install-wide; a newer one on the same claim key supersedes it. Only the user edits or removes it; Dreaming never rephrases, merges or retires it.

@@ -61,11 +61,11 @@ pub async fn fetch(config: &ProviderConfig) -> Result<SubscriptionQuotaSnapshot>
             snapshot_with_windows(parse_openai(&payload))
         }
         ProviderConfig::Anthropic {
-            auth: AnthropicAuth::OAuth { access_token },
+            auth: auth @ (AnthropicAuth::OAuth { .. } | AnthropicAuth::OAuthProfile { .. }),
             base_url,
             ..
         } => {
-            let access_token = access_token.trim();
+            let access_token = auth.oauth_token().await?;
             let response = client
                 .get(anthropic_usage_url(base_url.as_deref()))
                 .bearer_auth(access_token)

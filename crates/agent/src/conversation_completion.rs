@@ -3,7 +3,7 @@ use std::{collections::HashSet, future::Future};
 use chrono::Utc;
 use rushdino_common::{
     models::{Message, Role},
-    Result,
+    timing, Result,
 };
 
 use crate::{
@@ -65,7 +65,8 @@ impl ConversationManager {
             })
             .collect();
         let pool = self.pool();
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = timing::begin(&pool, "completion_write", true).await?;
+        let body = timing::Stage::new("completion_write", "body");
         if let (Some(run), Some(output)) = (turn.notification_run, turn.run_output) {
             use crate::runtime::{
                 store::{FieldUpdate, RunPatch, RunStore},
@@ -86,7 +87,8 @@ impl ConversationManager {
             )
             .await?;
             if snapshot.state != RunState::Completed {
-                tx.commit().await?;
+                body.finish();
+                timing::measure("completion_write", "commit", tx.commit()).await?;
                 return Err(rushdino_common::AppError::Agent(
                     "run aborted before output publication".into(),
                 ));
@@ -163,7 +165,8 @@ impl ConversationManager {
             .bind(conversation_id)
             .execute(&mut *tx)
             .await?;
-        tx.commit().await?;
+        body.finish();
+        timing::measure("completion_write", "commit", tx.commit()).await?;
         Ok(stored)
     }
 }

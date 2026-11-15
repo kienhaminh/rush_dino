@@ -62,17 +62,14 @@ pub async fn refresh_runtime_from_disk(
 ) -> Result<()> {
     let _refresh = runtime.refresh_lock.lock().await;
     let _config = runtime.config_write_lock.lock().await;
-    let _file_lock = runtime.lock_config_file().await?;
+    let file_lock = runtime.lock_config_file().await?;
     let config = Arc::new(AppConfig::load_from_path(runtime.config_path())?);
     let credentials =
         CredentialsConfig::load_from_path(runtime.credentials_path())?.with_env_fallbacks();
+    drop(file_lock);
     let mut status = RuntimeStatus::default();
-    let resolve_res = crate::background_choice::resolve(
-        config.as_ref(),
-        runtime.credentials_path(),
-        runtime.pool().as_ref(),
-    )
-    .await;
+    let resolve_res =
+        crate::background_choice::resolve(config.as_ref(), runtime.credentials_path()).await;
 
     match resolve_res {
         Ok(resolved) => {
@@ -111,7 +108,9 @@ pub async fn refresh_runtime_from_disk(
                 },
                 ProviderConfig::Anthropic { auth, .. } => match auth {
                     AnthropicAuth::ApiKey { .. } => AuthMethod::ApiKey,
-                    AnthropicAuth::OAuth { .. } => AuthMethod::OAuth,
+                    AnthropicAuth::OAuth { .. } | AnthropicAuth::OAuthProfile { .. } => {
+                        AuthMethod::OAuth
+                    }
                 },
             };
             let agent_config = {
@@ -119,7 +118,6 @@ pub async fn refresh_runtime_from_disk(
                     DEFAULT_BOOTSTRAP_MAX_CHARS, DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS,
                 };
                 AgentConfig {
-                    model_selection: config.effective_model_selection(&credentials),
                     tool_evaluation: config.agent.tool_evaluation,
                     acknowledge_tool_work: config.agent.acknowledge_tool_work,
                     thinking_level: config
@@ -542,25 +540,28 @@ async fn try_resolve_anthropic(
     }
 
     for profile in &config.profiles {
-        if profile.provider_kind == Provider::Anthropic && profile.auth_method == AuthMethod::OAuth
+        if profile.provider_kind == Provider::Anthropic
+            && profile.auth_method == AuthMethod::OAuth
+            && rushdino_auth::valid_access_token(profile, credentials, credentials_path)
+                .await
+                .is_ok()
         {
-            if let Ok(access_token) =
-                rushdino_auth::valid_access_token(profile, credentials, credentials_path).await
-            {
-                let Some(model) = config.chat_model_for(&profile.id) else {
-                    continue;
-                };
-                let model = model.to_owned();
-                return Ok(Some(ResolvedRuntimeProvider {
-                    profile_id: profile.id.clone(),
-                    provider_kind: Provider::Anthropic,
-                    provider_config: ProviderConfig::Anthropic {
-                        auth: AnthropicAuth::OAuth { access_token },
-                        model,
-                        base_url: profile.base_url.clone(),
+            let Some(model) = config.chat_model_for(&profile.id) else {
+                continue;
+            };
+            let model = model.to_owned();
+            return Ok(Some(ResolvedRuntimeProvider {
+                profile_id: profile.id.clone(),
+                provider_kind: Provider::Anthropic,
+                provider_config: ProviderConfig::Anthropic {
+                    auth: AnthropicAuth::OAuthProfile {
+                        profile: profile.clone(),
+                        credentials_path: credentials_path.to_owned(),
                     },
-                }));
-            }
+                    model,
+                    base_url: profile.base_url.clone(),
+                },
+            }));
         }
     }
 
@@ -642,10 +643,11 @@ pub(crate) async fn provider_config_from_profile(
         }
         Provider::Anthropic => {
             let auth = if profile.auth_method == AuthMethod::OAuth {
-                let access_token =
-                    rushdino_auth::valid_access_token(profile, credentials, credentials_path)
-                        .await?;
-                AnthropicAuth::OAuth { access_token }
+                rushdino_auth::valid_access_token(profile, credentials, credentials_path).await?;
+                AnthropicAuth::OAuthProfile {
+                    profile: profile.clone(),
+                    credentials_path: credentials_path.to_owned(),
+                }
             } else {
                 let api_key = require_api_key(credentials.profiles.get(&profile.id), &profile.id)?;
                 AnthropicAuth::ApiKey { api_key }

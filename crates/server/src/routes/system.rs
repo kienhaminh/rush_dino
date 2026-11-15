@@ -18,7 +18,6 @@ pub async fn get_host_metrics(
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentConfigView {
-    pub model_selection: rushdino_common::config::ModelSelection,
     pub thinking_level: ThinkingLevel,
     pub max_iterations: usize,
     pub max_context_tokens: usize,
@@ -209,7 +208,6 @@ pub async fn get_system_summary(
         agent_config: state.engine_opt().map(|engine| {
             let cfg = engine.config();
             AgentConfigView {
-                model_selection: cfg.model_selection,
                 thinking_level: engine.effective_thinking_level(),
                 max_iterations: cfg.max_iterations,
                 max_context_tokens: cfg.max_context_tokens,

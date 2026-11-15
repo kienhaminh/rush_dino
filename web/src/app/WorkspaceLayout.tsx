@@ -39,13 +39,6 @@ const pageIcon: Record<string, QuietIconName> = {
   settings: "settings",
 };
 
-export type WorkspaceContext = {
-  sidebarOpen: boolean;
-  sidebarCollapsed: boolean;
-  toggleSidebar: () => void;
-  setSidebarOpen: (open: boolean) => void;
-};
-
 /** Pages whose sidebar lists their own items; the others use the full width. */
 const sidebarPages = new Set(["chat", "settings"]);
 
@@ -70,7 +63,7 @@ export function WorkspaceLayout() {
   );
 }
 function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
-  const { open, openMobile, setOpenMobile, toggleSidebar } = useSidebar();
+  const { open, setOpenMobile, toggleSidebar } = useSidebar();
   const [searching, setSearching] = useState(false);
   const location = useLocation();
   const pendingReviews = useQuery({
@@ -348,10 +341,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
         className="min-w-0 overflow-hidden"
       >
         {/* The header sits on the chrome; the page below it is a card. */}
-        <header
-          className="quiet-header flex shrink-0 items-center"
-          data-settings={isSettings ? "" : undefined}
-        >
+        <header className="quiet-header flex shrink-0 items-center">
           <SidebarTrigger
             aria-label="Toggle sidebar"
             className="md:hidden"
@@ -393,16 +383,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
             <PageActionsSlot.Provider
               value={{ actions: actionsSlot, controls: controlsSlot }}
             >
-              <Outlet
-                context={
-                  {
-                    sidebarOpen: openMobile,
-                    sidebarCollapsed: !open,
-                    toggleSidebar,
-                    setSidebarOpen: setOpenMobile,
-                  } satisfies WorkspaceContext
-                }
-              />
+              <Outlet />
             </PageActionsSlot.Provider>
           </Suspense>
         </div>

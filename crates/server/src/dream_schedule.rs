@@ -3,7 +3,7 @@
 use chrono::{DateTime, Local, Utc};
 use tokio::time::{sleep, Duration};
 
-use rushdino_agent::dreaming::{self, DreamScope, DreamTrigger};
+use rushdino_agent::dreaming::{self, DreamScope};
 use rushdino_common::{AppError, Result};
 
 use crate::state::AppState;
@@ -54,7 +54,6 @@ async fn run_due_dream(state: &AppState, booted: DateTime<Utc>, scope: DreamScop
         .await?
         .run(
             scope,
-            DreamTrigger::Schedule,
             settings,
             crate::idle_pending_epochs::after_dream(state.runtime.clone()),
         )

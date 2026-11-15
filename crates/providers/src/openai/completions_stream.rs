@@ -1,9 +1,9 @@
-use std::{collections::HashMap, time::Instant};
+use std::collections::HashMap;
 
-use futures::StreamExt;
 use reqwest::Response;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
 use rushdino_common::{models::ToolCall, ProviderFailure};
 
@@ -15,6 +15,7 @@ pub(super) async fn process_completions_stream(
     tx: mpsc::Sender<ChatChunk>,
     call_start: Instant,
 ) {
+    let mut watchdog = crate::http::StreamWatchdog::new(call_start);
     let mut stream = response.bytes_stream();
     let mut buffer = String::new();
     // Pending tool calls in stream order, accumulating arguments across deltas:
@@ -29,12 +30,11 @@ pub(super) async fn process_completions_stream(
     let mut ttft_ms: Option<i64> = None;
 
     let mut finish_reason: Option<String> = None;
-    while let Some(item) = stream.next().await {
+    while let Some(item) = watchdog.next(&mut stream).await {
         let chunk = match item {
             Ok(chunk) => chunk,
             Err(e) => {
-                let failure = ProviderFailure::stream(format!("stream dropped: {e}"));
-                let _ = tx.send(ChatChunk::failed(failure)).await;
+                let _ = tx.send(ChatChunk::failed(e)).await;
                 return;
             }
         };
@@ -77,7 +77,35 @@ pub(super) async fn process_completions_stream(
                 .pointer("/choices/0/finish_reason")
                 .and_then(Value::as_str)
             {
+                watchdog.progress();
                 finish_reason = Some(reason.to_owned());
+            }
+
+            if value.pointer("/choices/0/delta").is_some_and(|delta| {
+                ["content", "reasoning_content", "reasoning"]
+                    .iter()
+                    .any(|key| {
+                        delta
+                            .get(key)
+                            .and_then(Value::as_str)
+                            .is_some_and(|text| !text.is_empty())
+                    })
+                    || delta
+                        .get("tool_calls")
+                        .and_then(Value::as_array)
+                        .is_some_and(|calls| {
+                            calls.iter().any(|call| {
+                                ["/id", "/function/name", "/function/arguments"].iter().any(
+                                    |path| {
+                                        call.pointer(path)
+                                            .and_then(Value::as_str)
+                                            .is_some_and(|text| !text.is_empty())
+                                    },
+                                )
+                            })
+                        })
+            }) {
+                watchdog.progress();
             }
 
             // Usage event: OpenAI sends a chunk with empty choices[] and a usage field

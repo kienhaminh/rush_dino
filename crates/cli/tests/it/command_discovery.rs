@@ -67,6 +67,20 @@ async fn capture(State(bodies): State<Requests>, body: String) -> (StatusCode, S
                 json!({"code": "execution_failed", "message": "canned", "details": {}, "recovery": "inspect_state"}),
             ),
         ),
+        Some("retired") => (
+            StatusCode::NOT_FOUND,
+            envelope(
+                "failed",
+                json!({"code": "task_not_found", "message": "retired task", "details": {}, "recovery": "inspect_state"}),
+            ),
+        ),
+        Some("version-conflict") => (
+            StatusCode::CONFLICT,
+            envelope(
+                "failed",
+                json!({"code": "version_conflict", "message": "stale version", "details": {}, "recovery": "inspect_state"}),
+            ),
+        ),
         Some("plain401") => (
             StatusCode::UNAUTHORIZED,
             "missing Authorization header".into(),
@@ -445,6 +459,8 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
     for (scope, code, error) in [
         ("pending", 6, None),
         ("failing", 5, Some("execution_failed")),
+        ("version-conflict", 4, Some("version_conflict")),
+        ("retired", 7, Some("transport_unavailable")),
         ("plain401", 3, Some("unauthenticated")),
         ("plain502", 7, Some("transport_unavailable")),
     ] {
@@ -458,6 +474,9 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
         let envelope = out.envelope();
         if let Some(error) = error {
             assert_eq!(envelope["error"]["code"], error, "{envelope}");
+        }
+        if code == 7 {
+            assert_eq!(envelope["status"], "unknown", "{envelope}");
         }
     }
 

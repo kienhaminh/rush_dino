@@ -14,7 +14,7 @@ pub struct ConfigArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum ConfigAction {
-    /// Print config.toml, or one value by dotted key such as `agent.model_selection`
+    /// Print config.toml, or one value by dotted key such as `web.enabled`
     Get { key: Option<String> },
     /// Change one value by dotted key; VALUE is read as JSON, else as text
     Set { key: String, value: String },

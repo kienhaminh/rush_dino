@@ -128,32 +128,6 @@ impl TraceContext {
         )
     }
 
-    /// Handle to a span recorded earlier.
-    pub fn attach(
-        store: Arc<TraceStore>,
-        trace_id: impl Into<String>,
-        span_id: impl Into<String>,
-        kind: SpanKind,
-        identity: ModelIdentity,
-        attribution: Attribution,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            trace_id: trace_id.into(),
-            span_id: span_id.into(),
-            kind,
-            store,
-            provider: identity.provider,
-            model: identity.model,
-            auth_method: identity.auth_method,
-            parent: None,
-            started: Instant::now(),
-            failed_child: Mutex::new(None),
-            attributes: Mutex::default(),
-            epoch_id: Mutex::new(attribution.epoch_id.clone()),
-            attribution,
-        })
-    }
-
     pub fn child(self: &Arc<Self>, start: SpanStart<'_>) -> Arc<Self> {
         self.child_with_identity(self.identity(), start)
     }
@@ -369,7 +343,9 @@ impl TraceContext {
                     self.set_attribute("httpStatus", status.into());
                 }
                 Some(match failure.kind {
-                    rushdino_common::ProviderErrorKind::Timeout => FailureClass::Timeout,
+                    rushdino_common::ProviderErrorKind::Timeout
+                    | rushdino_common::ProviderErrorKind::FirstSignalTimeout
+                    | rushdino_common::ProviderErrorKind::StreamStalled => FailureClass::Timeout,
                     _ => FailureClass::ProviderError,
                 })
             }

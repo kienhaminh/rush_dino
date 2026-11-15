@@ -4,7 +4,7 @@ use colored::Colorize;
 use dialoguer::{theme::ColorfulTheme, Input, Password, Select};
 
 use rushdino_common::{
-    config::{AuthMethod, ChatModelChoice, ModelSelection, NewProfile, Provider},
+    config::{AuthMethod, ChatModelChoice, NewProfile, Provider},
     init, AppConfig, AppError, CredentialsConfig, Result,
 };
 
@@ -49,21 +49,6 @@ pub struct ConfigureArgs {
     /// TypeSafe API key for Jev
     #[arg(long)]
     pub typesafe_key: Option<String>,
-
-    /// auto: Jev picks the model and effort of each message (needs a TypeSafe key);
-    /// manual: runs use the model picked in Main chat
-    #[arg(long, value_parser = parse_selection)]
-    pub model_selection: Option<ModelSelection>,
-}
-
-fn parse_selection(value: &str) -> std::result::Result<ModelSelection, String> {
-    match value.to_ascii_lowercase().as_str() {
-        "auto" => Ok(ModelSelection::Auto),
-        "manual" => Ok(ModelSelection::Manual),
-        other => Err(format!(
-            "unknown model selection {other:?}; use auto or manual"
-        )),
-    }
 }
 
 fn parse_provider(value: &str) -> std::result::Result<Provider, String> {
@@ -83,24 +68,17 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
     let home = init::ensure_rushdino_dir()?;
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
-    let mut credentials = CredentialsConfig::load_from_path(&credentials_path)?;
+    let saved_keys = [
+        &args.openai_key,
+        &args.anthropic_key,
+        &args.brave_api_key,
+        &args.gemini_key,
+        &args.typesafe_key,
+    ]
+    .iter()
+    .any(|key| key.is_some());
 
-    let keys = [
-        (&args.openai_key, &mut credentials.openai_api_key),
-        (&args.anthropic_key, &mut credentials.anthropic_api_key),
-        (&args.brave_api_key, &mut credentials.brave_api_key),
-        (&args.gemini_key, &mut credentials.gemini_api_key),
-        (&args.typesafe_key, &mut credentials.typesafe_api_key),
-    ];
-    let mut saved_keys = false;
-    for (value, slot) in keys {
-        if let Some(value) = value {
-            *slot = Some(value.trim().to_owned());
-            saved_keys = true;
-        }
-    }
-
-    let interactive = args.provider.is_none() && !saved_keys && args.model_selection.is_none();
+    let interactive = args.provider.is_none() && !saved_keys;
     if interactive && !std::io::stdin().is_terminal() {
         return Err(AppError::Validation(
             "nothing to configure; pass --provider or a key flag (see `rushdino configure --help`)"
@@ -108,7 +86,6 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
         ));
     }
 
-    let mut config = AppConfig::load_from_path(&config_path)?;
     let request = if interactive {
         Some(ask_profile()?)
     } else {
@@ -119,27 +96,9 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
             .map(|request| (request, args.model.clone()))
     };
 
-    let selection = if interactive {
-        Some(ask_selection(&config)?)
-    } else {
-        args.model_selection
-    };
-    let prompted_typesafe_key = if selection == Some(ModelSelection::Auto)
-        && !credentials.clone().with_env_fallbacks().has_typesafe_key()
-    {
-        if !std::io::stdin().is_terminal() {
-            return Err(AppError::Validation(
-                "auto model selection needs a TypeSafe API key; pass --typesafe-key".to_owned(),
-            ));
-        }
-        Some(prompt_typesafe_key()?)
-    } else {
-        None
-    };
-
     let _lock = rushdino_common::config::lock_config(&config_path)?;
-    config = AppConfig::load_from_path(&config_path)?;
-    credentials = CredentialsConfig::load_from_path(&credentials_path)?;
+    let mut config = AppConfig::load_from_path(&config_path)?;
+    let mut credentials = CredentialsConfig::load_from_path(&credentials_path)?;
     for (value, slot) in [
         (&args.openai_key, &mut credentials.openai_api_key),
         (&args.anthropic_key, &mut credentials.anthropic_api_key),
@@ -151,11 +110,6 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
             *slot = Some(value.trim().to_owned());
         }
     }
-    if let Some(key) = prompted_typesafe_key {
-        credentials.typesafe_api_key = Some(key);
-        saved_keys = true;
-    }
-
     if let Some((request, model)) = request {
         request.validate()?;
         let profile = request.add_to(
@@ -187,27 +141,12 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
             None => {}
         }
     }
-    if let Some(selection) = selection {
-        if selection == ModelSelection::Auto
-            && !credentials.clone().with_env_fallbacks().has_typesafe_key()
-        {
-            return Err(AppError::Validation(
-                "auto model selection needs a TypeSafe API key; pass --typesafe-key".to_owned(),
-            ));
-        }
-        config.agent.model_selection = selection;
-    }
     config.save_to_path(&config_path)?;
     credentials.save_to_path(&credentials_path)?;
     drop(_lock);
     if saved_keys {
         println!("{} Credentials saved.", "✔".green());
     }
-    println!(
-        "{} Model selection: {}",
-        "✔".green(),
-        selection_summary(&config, &credentials.with_env_fallbacks())
-    );
     if crate::service::detect().is_ok_and(|manager| manager.is_running()) {
         println!(
             "{} Run {} for the change to take effect.",
@@ -304,48 +243,4 @@ fn ask_profile() -> Result<(NewProfile, Option<String>)> {
         .map_err(|e| AppError::Validation(format!("could not read the model: {e}")))?;
     let api_key = prompt_key(&kind)?;
     Ok((new_profile(kind, None, None, api_key), Some(model)))
-}
-
-fn prompt_typesafe_key() -> Result<String> {
-    let key = Password::with_theme(&ColorfulTheme::default())
-        .with_prompt("TypeSafe API key (Jev)")
-        .interact()
-        .map_err(|e| AppError::Validation(format!("could not read the API key: {e}")))?;
-    Ok(key.trim().to_owned())
-}
-
-fn ask_selection(config: &AppConfig) -> Result<ModelSelection> {
-    let choices = [ModelSelection::Manual, ModelSelection::Auto];
-    let labels = [
-        "Manual: use the model picked in Main chat",
-        "Auto: Jev picks the model of each message (needs a TypeSafe API key)",
-    ];
-    let current = usize::from(config.agent.model_selection == ModelSelection::Auto);
-    let choice = Select::with_theme(&ColorfulTheme::default())
-        .with_prompt("Model selection")
-        .items(&labels)
-        .default(current)
-        .interact()
-        .map_err(|e| AppError::Validation(format!("could not read the selection: {e}")))?;
-    Ok(choices[choice])
-}
-
-/// How runs pick their model, e.g. `manual, Main chat model: OpenRouter / openrouter/auto`.
-pub fn selection_summary(config: &AppConfig, credentials: &CredentialsConfig) -> String {
-    let mode = match (
-        config.agent.model_selection,
-        config.effective_model_selection(credentials),
-    ) {
-        (_, ModelSelection::Auto) => "auto (Jev)",
-        (ModelSelection::Auto, ModelSelection::Manual) => "manual (auto is disabled)",
-        (ModelSelection::Manual, ModelSelection::Manual) => "manual",
-    };
-    let chat = config.chat_model_choice.as_ref().and_then(|choice| {
-        let profile = config.profiles.iter().find(|p| p.id == choice.profile_id)?;
-        Some(format!("{} / {}", profile.name, choice.model))
-    });
-    match chat {
-        Some(chat) => format!("{mode}, Main chat model: {chat}"),
-        None => mode.to_owned(),
-    }
 }

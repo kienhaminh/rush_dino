@@ -416,10 +416,7 @@ async fn approval_requires_exact_display_confirmation_when_legacy_description_om
         }
     });
     rx.recv().await.unwrap();
-    assert!(gate
-        .answer_in_words("missing-cwd", json!({"decision":"allow"}))
-        .await
-        .is_err());
+    assert!(gate.resolve("missing-cwd", allow.clone()).await.is_err());
     assert!(gate.has_pending("missing-cwd").await);
     gate.resolve_with_displayed_command("missing-cwd", allow.clone(), Some(short_command))
         .await

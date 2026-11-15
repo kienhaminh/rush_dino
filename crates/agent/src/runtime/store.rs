@@ -322,6 +322,9 @@ impl RunStore {
                 }
             }
         }
+        let mut connection =
+            rushdino_common::timing::measure("run_read", "acquire", self.pool.acquire()).await?;
+        let execute = rushdino_common::timing::Stage::new("run_read", "execute");
         let row = sqlx::query(
             r#"
             SELECT
@@ -336,9 +339,10 @@ impl RunStore {
             "#,
         )
         .bind(run_id)
-        .fetch_one(self.pool.as_ref())
+        .fetch_one(&mut *connection)
         .await?;
-
+        execute.finish();
+        drop(connection);
         map_run_row(row)
     }
 
@@ -444,9 +448,14 @@ impl RunStore {
     }
 
     pub async fn patch_run(&self, run_id: &str, patch: RunPatch) -> Result<RunSnapshot> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let snapshot = Self::patch_run_on(&mut tx, run_id, patch).await?;
-        tx.commit().await?;
+        let mut tx = rushdino_common::timing::begin(&self.pool, "run_patch", true).await?;
+        let snapshot = rushdino_common::timing::measure(
+            "run_patch",
+            "body",
+            Self::patch_run_on(&mut tx, run_id, patch),
+        )
+        .await?;
+        rushdino_common::timing::measure("run_patch", "commit", tx.commit()).await?;
         Ok(snapshot)
     }
 

@@ -2,6 +2,7 @@
 use rushdino_common::{config::ProviderProfile, init, AppConfig, CredentialsConfig};
 use std::{path::Path, sync::Arc};
 
+pub mod dream_control;
 pub mod dreaming;
 #[cfg(target_os = "macos")]
 pub mod fake_cli;

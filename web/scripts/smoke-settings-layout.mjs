@@ -15,7 +15,7 @@ export async function smokeSettingsLayout({
     "general settings loaded",
   );
   const geometry = await evaluate(
-    `(()=>{const c=document.querySelector('.settings-column'),n=document.querySelector('[data-slot="sidebar-container"]'),g=document.querySelector('.settings-list');return {width:c.getBoundingClientRect().width,nav:n.getBoundingClientRect().right,content:c.getBoundingClientRect().left,border:getComputedStyle(g).borderTopWidth,radius:getComputedStyle(g).borderRadius,overflow:document.documentElement.scrollWidth>innerWidth}})()`,
+    `(()=>{const c=document.querySelector('.settings-column'),n=document.querySelector('[data-slot="sidebar-container"]'),g=document.querySelector('.settings-group [data-slot="card"]');return {width:c.getBoundingClientRect().width,nav:n.getBoundingClientRect().right,content:c.getBoundingClientRect().left,border:getComputedStyle(g).borderTopWidth,radius:getComputedStyle(g).borderRadius,overflow:document.documentElement.scrollWidth>innerWidth}})()`,
   );
   assert.ok(
     geometry.width <= 729 &&
@@ -58,6 +58,30 @@ export async function smokeSettingsLayout({
     `!!document.querySelector('[aria-label="Provider settings"]')`,
     "providers loaded",
   );
+  await wait(
+    `!!document.querySelector('[role="group"][aria-label="TypeSafe"]')`,
+    "TypeSafe decision provider loaded",
+  );
+  assert.ok(
+    await evaluate(
+      `document.querySelector('[aria-label="Test connection for TypeSafe"]')?.disabled`,
+    ),
+    "A missing TypeSafe key cannot be tested",
+  );
+  await evaluate(
+    `document.querySelector('[role="group"][aria-label="TypeSafe"] button').click()`,
+  );
+  await wait(
+    `document.querySelector('[role="dialog"]')?.textContent.includes('Connect TypeSafe') && !!document.querySelector('[role="dialog"] input[type="password"]')`,
+    "TypeSafe credential entry lives in its provider dialog",
+  );
+  await screenshot("settings-typesafe-dialog-desktop");
+  await click("Cancel");
+  await wait(
+    `!document.querySelector('[role="dialog"]')`,
+    "TypeSafe editor closes without saving",
+  );
+  pass("TypeSafe key entry is available under Providers without a remote test");
   await screenshot("settings-providers-desktop");
   await evaluate(`document.querySelector('a[href="/settings"]').click()`);
   await wait(
@@ -67,7 +91,9 @@ export async function smokeSettingsLayout({
   pass(
     "Original Settings navigation, grouped content, routing work on desktop",
   );
-  await evaluate(`history.pushState(null, "", '/settings?section=metrics'); window.dispatchEvent(new PopStateEvent("popstate"))`);
+  await evaluate(
+    `(() => { history.pushState(null, "", '/settings?section=metrics'); window.dispatchEvent(new PopStateEvent("popstate")); })()`,
+  );
   await wait(
     `!!document.querySelector('.metrics-bar [role="tab"]')`,
     "Metrics toolbar loaded",
@@ -116,20 +142,18 @@ export async function smokeSettingsLayout({
     `document.querySelector('.metrics-prompt-cache')?.checkVisibility()`,
     "cache has its own tab",
   );
-  await click("Quota");
+  await evaluate(
+    `(() => { history.pushState(null, "", '/settings?section=metrics&tab=quota'); window.dispatchEvent(new PopStateEvent("popstate")); })()`,
+  );
   await wait(
-    `document.body.textContent.includes('Account-wide')`,
-    "quota account-wide label",
+    `location.search==='?section=providers' && !!document.querySelector('[aria-label="Provider settings"]')`,
+    "old quota URL redirects to Providers",
   );
-  assert.ok(
-    await evaluate(
-      `![...document.querySelectorAll('[aria-label="Last 7d"]')].some(n=>n.checkVisibility())`,
-    ),
-    "Quota has no misleading time-range selector",
-  );
-  await click("Overview");
+  pass("The retired Metrics Quota tab redirects to Providers");
 
-  await evaluate(`history.pushState(null, "", '/settings'); window.dispatchEvent(new PopStateEvent("popstate"))`);
+  await evaluate(
+    `(() => { history.pushState(null, "", '/settings'); window.dispatchEvent(new PopStateEvent("popstate")); })()`,
+  );
   await wait(
     `!!document.querySelector('input[name="failureLimit"]')`,
     "General restored before mobile checks",
@@ -187,7 +211,9 @@ export async function smokeSettingsLayout({
     "mobile general no horizontal overflow",
   );
   await screenshot("settings-general-mobile");
-  await evaluate(`history.pushState(null, "", '/settings?section=metrics'); window.dispatchEvent(new PopStateEvent("popstate"))`);
+  await evaluate(
+    `(() => { history.pushState(null, "", '/settings?section=metrics'); window.dispatchEvent(new PopStateEvent("popstate")); })()`,
+  );
   await wait(
     `!!document.querySelector('.metrics-bar [role="tab"]')`,
     "Mobile Metrics toolbar loaded",

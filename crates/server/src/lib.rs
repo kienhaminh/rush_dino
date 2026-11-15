@@ -61,6 +61,21 @@ pub async fn run_pending_epochs_for_tests(
     idle_pending_epochs::run_once(state.runtime.as_ref(), booted).await
 }
 
+/// Runs Dreaming and its completion maintenance without exposing a production trigger.
+#[cfg(feature = "test-support")]
+pub async fn run_dream_for_tests(state: &AppState) -> Result<rushdino_agent::dreaming::DreamRun> {
+    state
+        .engine()?
+        .dreamer()
+        .await?
+        .run(
+            rushdino_agent::dreaming::DreamScope::Global,
+            state.config().dreaming.clone(),
+            idle_pending_epochs::after_dream(state.runtime.clone()),
+        )
+        .await
+}
+
 #[cfg(all(target_os = "macos", feature = "test-support"))]
 pub use codex_images::with_scratch_in_for_tests as with_codex_image_scratch_in_for_tests;
 use tokio::net::TcpListener;
@@ -149,18 +164,27 @@ async fn build_app_with_endpoint(
 /// Runs the server on the default home. `api_secret` is the operator secret a launching app hands
 /// over (the macOS app's per-launch secret); without it the credentials file's secret is used.
 pub async fn run_server(api_secret: Option<String>) -> Result<()> {
-    run_server_with_state(api_secret, std::convert::identity).await
+    run_server_with_state(api_secret, std::convert::identity, |app, _| app).await
 }
 
 /// Entry point for the integration-test executable, absent from normal builds.
 #[cfg(feature = "test-support")]
-pub async fn run_server_for_tests(api_secret: Option<String>) -> Result<()> {
-    run_server_with_state(api_secret, AppState::with_relaxed_limits_for_tests).await
+pub async fn run_server_for_tests(
+    api_secret: Option<String>,
+    prepare_app: fn(Router, AppState) -> Router,
+) -> Result<()> {
+    run_server_with_state(
+        api_secret,
+        AppState::with_relaxed_limits_for_tests,
+        prepare_app,
+    )
+    .await
 }
 
 async fn run_server_with_state(
     api_secret: Option<String>,
     prepare_state: fn(AppState) -> AppState,
+    prepare_app: fn(Router, AppState) -> Router,
 ) -> Result<()> {
     init::ensure_rushdino_dir()?;
 
@@ -191,6 +215,7 @@ async fn run_server_with_state(
     )
     .await?;
 
+    let app = prepare_app(app, state.clone());
     tracing::info!(
         "rushdino server listening on http://{}",
         listener.local_addr()?

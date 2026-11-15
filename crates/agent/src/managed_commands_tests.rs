@@ -8,11 +8,10 @@ use crate::approval_checkpoint::{self as checkpoint, ApprovalCheckpointStore};
 
 fn request() -> CommandRequest {
     serde_json::from_value(json!({
-        "protocolVersion": 1, "commandId": "task.create", "contractVersion": 1,
+        "protocolVersion": 1, "commandId": "run.start", "contractVersion": 1,
         "requestId": "stable-request", "arguments": {
-            "title": "private title",
-            "request": "private request with credentials", "criteria": ["private criterion"],
-            "expectedVersion": 0
+            "message": "private request with credentials",
+            "conversationId": "target-session"
         }
     }))
     .unwrap()
@@ -54,7 +53,7 @@ async fn durable_intent_and_owner_survive_recovery_and_compaction_without_privat
                 assert_eq!(pending[0].recovery, Recovery::InspectState);
                 let mut result = CommandResult::succeeded(
                     &request,
-                    json!({"id": "task-owned", "title": "private receipt"}),
+                    json!({"run": {"id": "run-owned", "title": "private receipt"}}),
                 );
                 result.status = CommandStatus::Accepted;
                 settle(&request, &result).await.unwrap();
@@ -75,7 +74,7 @@ async fn durable_intent_and_owner_survive_recovery_and_compaction_without_privat
                 checkpoint::flush().await.unwrap();
                 let pending = pending_projection().unwrap();
                 assert_eq!(pending.len(), 1);
-                assert_eq!(pending[0].resource_handle.as_deref(), Some("task-owned"));
+                assert_eq!(pending[0].resource_handle.as_deref(), Some("run-owned"));
                 assert_eq!(pending[0].last_status, CommandStatus::Accepted);
                 let serialized = serde_json::to_string(&pending).unwrap();
                 assert!(!serialized.contains("private"));
@@ -84,7 +83,7 @@ async fn durable_intent_and_owner_survive_recovery_and_compaction_without_privat
                 let request = prepare(&caller(), request()).await.unwrap();
                 settle(
                     &request,
-                    &CommandResult::succeeded(&request, json!({"id": "task-owned"})),
+                    &CommandResult::succeeded(&request, json!({"run": {"id": "run-owned"}})),
                 )
                 .await
                 .unwrap();
@@ -109,10 +108,10 @@ async fn replay_binds_payload_call_and_authenticated_provenance_but_not_trace() 
                 traced.span = Some("new-span".into());
                 assert_eq!(prepare(&traced, original.clone()).await.unwrap(), original);
                 let mut changed = original.clone();
-                changed.arguments["title"] = json!("different");
+                changed.arguments["message"] = json!("different");
                 assert!(prepare(&caller(), changed).await.is_err());
                 let mut changed = original.clone();
-                changed.command_id = "task.update".into();
+                changed.contract_version = 2;
                 assert!(prepare(&caller(), changed).await.is_err());
                 let mut changed = original.clone();
                 changed.request_id = "different-id".into();
@@ -138,6 +137,9 @@ async fn replay_binds_payload_call_and_authenticated_provenance_but_not_trace() 
                     assert!(prepare(&caller(), changed).await.is_err());
                 })
                 .await;
+                let mut wrong_result = CommandResult::succeeded(&original, json!({}));
+                wrong_result.command_id = Some("run.get".into());
+                assert!(settle(&original, &wrong_result).await.is_err());
                 let mut wrong_result = CommandResult::succeeded(&original, json!({}));
                 wrong_result.request_id = Some("unrelated".into());
                 assert!(settle(&original, &wrong_result).await.is_err());
@@ -232,7 +234,7 @@ async fn new_batch_can_reuse_ordinal_and_unknown_retains_the_admitted_run_owner(
         assert_eq!(pending.len(), 2);
         let run = pending
             .iter()
-            .find(|intent| intent.command_id == "run.start")
+            .find(|intent| intent.request_id == "stable-run")
             .unwrap();
         assert_eq!(run.resource_handle.as_deref(), Some("run-owned"));
         assert_eq!(run.target.as_deref(), Some("target-chat"));
@@ -265,7 +267,7 @@ async fn terminal_cleanup_retains_only_unresolved_intents_without_resuming_the_t
                         let request = prepare(&caller(), request).await.unwrap();
                         let mut result = CommandResult::succeeded(
                             &request,
-                            json!({"id": format!("task-{ordinal}")}),
+                            json!({"run": {"id": format!("run-{ordinal}")}}),
                         );
                         result.status = status;
                         settle(&request, &result).await.unwrap();
@@ -346,8 +348,10 @@ async fn real_checkpoint_merge_unions_siblings_and_rejects_conflicting_identity_
                     let mut request = request();
                     request.request_id = format!("stable-{key}");
                     let request = prepare(&caller(), request).await.unwrap();
-                    let mut result =
-                        CommandResult::succeeded(&request, json!({"id": format!("task-{key}")}));
+                    let mut result = CommandResult::succeeded(
+                        &request,
+                        json!({"run": {"id": format!("run-{key}")}}),
+                    );
                     result.status = CommandStatus::Accepted;
                     settle(&request, &result).await.unwrap();
                     assert_eq!(
@@ -393,12 +397,15 @@ async fn real_checkpoint_merge_unions_siblings_and_rejects_conflicting_identity_
     let expected = store.chain_for_run("root").await.unwrap().unwrap();
     assert_eq!(expected["managed_commands"][0]["status"], "succeeded");
     assert_eq!(expected["managed_commands"][1]["status"], "accepted");
-    for change in ["payload", "caller", "call", "handle", "revision"] {
+    for change in ["payload", "command", "caller", "call", "handle", "revision"] {
         let mut conflicting = expected.clone();
         match change {
             "payload" => {
-                conflicting["managed_commands"][0]["request"]["arguments"]["title"] =
+                conflicting["managed_commands"][0]["request"]["arguments"]["message"] =
                     json!("different")
+            }
+            "command" => {
+                conflicting["managed_commands"][0]["request"]["commandId"] = json!("run.get")
             }
             "caller" => {
                 conflicting["managed_commands"][0]["caller"]["rootConversation"] =
@@ -473,7 +480,7 @@ async fn reset_retains_uncertain_history_but_aborts_and_dequeues_its_old_workers
                     caller.run = Some(id.clone());
                     let request = prepare(&caller, request()).await.unwrap();
                     let mut result =
-                        CommandResult::succeeded(&request, json!({"id": "owned-task"}));
+                        CommandResult::succeeded(&request, json!({"run": {"id": "owned-run"}}));
                     result.status = status;
                     settle(&request, &result).await.unwrap();
                 }),
@@ -579,7 +586,7 @@ async fn full_access_and_non_main_turns_keep_managed_evidence_without_shell_cont
                     assert!(before_dispatch.get("react").is_none());
                     let mut result = CommandResult::succeeded(
                         &request,
-                        json!({"id": format!("owned-{iteration}")}),
+                        json!({"run": {"id": format!("owned-{iteration}")}}),
                     );
                     result.status = CommandStatus::Accepted;
                     settle(&request, &result).await?;
@@ -631,7 +638,8 @@ async fn evidence_scope_does_not_replace_an_existing_main_approval_continuation(
                 assert!(checkpoint::current().is_some());
                 checkpoint::with_call_key("0", async {
                     let request = prepare(&caller(), request()).await?;
-                    let mut result = CommandResult::succeeded(&request, json!({"id":"owned-task"}));
+                    let mut result =
+                        CommandResult::succeeded(&request, json!({"run":{"id":"owned-run"}}));
                     result.status = CommandStatus::Accepted;
                     settle(&request, &result).await
                 })

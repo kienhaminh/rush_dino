@@ -176,7 +176,7 @@ impl PromptEstimate {
     }
 }
 
-/// Estimated tokens of a prompt prefix, or the difference between two.
+/// Estimated tokens of a prompt prefix.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrefixTokens {
@@ -187,20 +187,6 @@ pub struct PrefixTokens {
     pub agent_index: i64,
     pub tool_definitions: i64,
     pub total: i64,
-}
-
-impl PrefixTokens {
-    pub fn minus(&self, other: &Self) -> Self {
-        Self {
-            l1_static: self.l1_static - other.l1_static,
-            l2_slow: self.l2_slow - other.l2_slow,
-            l3_fast: self.l3_fast - other.l3_fast,
-            skill_index: self.skill_index - other.skill_index,
-            agent_index: self.agent_index - other.agent_index,
-            tool_definitions: self.tool_definitions - other.tool_definitions,
-            total: self.total - other.total,
-        }
-    }
 }
 
 /// Largest-remainder rounding, so the scaled parts sum to exactly `total`.

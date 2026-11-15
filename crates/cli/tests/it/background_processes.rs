@@ -65,7 +65,6 @@ async fn rushdino(home: &Path, args: &[&str], token: Option<&str>) -> Call {
     tokio::task::spawn_blocking(move || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rushdino"));
         command.env_remove(rushdino_agent::caller_tokens::CALLER_TOKEN_ENV);
-        command.env_remove("RUSHDINO_CALLER");
         if let Some(token) = token {
             command.env(rushdino_agent::caller_tokens::CALLER_TOKEN_ENV, token);
         }

@@ -7,14 +7,10 @@ pub enum Purpose {
     ToolLoop,
     Compaction,
     WebFetch,
-    Verifier,
     Delegation,
-    AgentTurn,
     Inbox,
-    Drift,
     Dreaming,
     RunTitle,
-    TurnAck,
 }
 
 impl Purpose {
@@ -24,14 +20,10 @@ impl Purpose {
             Self::ToolLoop => "tool_loop",
             Self::Compaction => "compaction",
             Self::WebFetch => "web_fetch",
-            Self::Verifier => "verifier",
             Self::Delegation => "delegation",
-            Self::AgentTurn => "agent_turn",
             Self::Inbox => "inbox",
-            Self::Drift => "drift",
             Self::Dreaming => "dreaming",
             Self::RunTitle => "run_title",
-            Self::TurnAck => "turn_ack",
         }
     }
 
@@ -39,7 +31,7 @@ impl Purpose {
     pub fn shares_prefix(self) -> bool {
         !matches!(
             self,
-            Self::Compaction | Self::WebFetch | Self::Dreaming | Self::RunTitle | Self::TurnAck
+            Self::Compaction | Self::WebFetch | Self::Dreaming | Self::RunTitle
         )
     }
 }

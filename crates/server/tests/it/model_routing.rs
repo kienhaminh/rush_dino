@@ -34,38 +34,11 @@ async fn jev(
         .as_object()
         .cloned()
         .unwrap_or_default();
-    let query = request["state"]["query"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
     if questions.contains_key("model_tier") {
-        routed.lock().unwrap().push(request.clone());
-        if query.contains("jev-down") {
-            return (
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({})),
-            );
-        }
-        let (tier, effort) = if query.contains("deep-please") {
-            ("deep", "high")
-        } else if query.contains("fast-please") {
-            ("fast", "low")
-        } else if query.contains("odd-tier") {
-            ("enormous", "medium")
-        } else if query.contains("odd-effort") {
-            ("deep", "ludicrous")
-        } else {
-            ("balanced", "medium")
-        };
-        let answers = json!({
-            "model_tier": {"type": "choice", "choice": tier},
-            "reasoning_effort": {"type": "choice", "choice": effort},
-        });
+        routed.lock().unwrap().push(request);
         return (
-            axum::http::StatusCode::OK,
-            Json(
-                json!({"model": "jev-latest", "answers": answers, "usage": {"input_tokens": 5, "output_tokens": 1}}),
-            ),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "model routing is retired"})),
         );
     }
     let answers: serde_json::Map<String, Value> = questions
@@ -89,7 +62,7 @@ struct Instance {
     _home: tempfile::TempDir,
 }
 
-async fn start(auto: bool, with_key: bool) -> Instance {
+async fn start(with_key: bool) -> Instance {
     let home = tempfile::tempdir().expect("temp home");
     let (llm, llm_server) = serve_llm().await;
     let routed = Routed::default();
@@ -114,11 +87,6 @@ async fn start(auto: bool, with_key: bool) -> Instance {
         model: DEFAULT_MODEL.to_owned(),
     });
     config.agent.jev = true;
-    config.agent.model_selection = if auto {
-        rushdino_common::config::ModelSelection::Auto
-    } else {
-        rushdino_common::config::ModelSelection::Manual
-    };
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .expect("free port")
         .local_addr()
@@ -229,7 +197,7 @@ async fn ask(instance: &Instance, message: &str, admitted: bool) -> (String, Val
 
 #[tokio::test]
 async fn main_uses_its_model_without_jev_routing() {
-    let auto = start(true, true).await;
+    let auto = start(true).await;
     let mut outcomes = Vec::new();
     for (message, delivered_updates) in [
         ("deep-please plan the migration", false),
@@ -260,7 +228,7 @@ async fn main_uses_its_model_without_jev_routing() {
     );
     auto.server.kill().await;
 
-    let keyless = start(true, false).await;
+    let keyless = start(false).await;
     let (model, _) = ask(&keyless, "deep-please without a key", false).await;
     assert_eq!(model, MAIN_MODEL);
     assert!(keyless.routed.lock().unwrap().is_empty());
@@ -271,7 +239,7 @@ async fn main_uses_its_model_without_jev_routing() {
 
 #[tokio::test]
 async fn assignments_select_worker_model_and_trace_while_ordinary_inbox_keeps_agent_model() {
-    let instance = start(true, true).await;
+    let instance = start(true).await;
     let pool = sqlx::SqlitePool::connect(&format!(
         "sqlite://{}",
         instance._home.path().join("data.db").display()

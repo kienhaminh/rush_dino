@@ -77,12 +77,6 @@ fn version_cache() -> &'static Mutex<Option<CachedCheck>> {
     CACHE.get_or_init(|| Mutex::new(None))
 }
 
-/// Invalidate the in-process version-check cache (useful after an upgrade).
-pub async fn invalidate_cache() {
-    let mut guard = version_cache().lock().await;
-    *guard = None;
-}
-
 /// Return a cached [`VersionCheckResult`], refreshing when the 1-hour TTL
 /// expires.  `skipped_versions` is used to set the `skipped` field:
 /// a non-critical update is marked skipped if it appears in the list.

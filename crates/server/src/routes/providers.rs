@@ -712,7 +712,9 @@ pub async fn test_provider_connection(
                 (rushdino_common::ProviderErrorKind::ConnectFailed, _) => {
                     "Could not reach the provider. Check the endpoint and network."
                 }
-                (rushdino_common::ProviderErrorKind::Timeout, _) => CONNECTION_TEST_TIMED_OUT,
+                (rushdino_common::ProviderErrorKind::Timeout
+                    | rushdino_common::ProviderErrorKind::FirstSignalTimeout
+                    | rushdino_common::ProviderErrorKind::StreamStalled, _) => CONNECTION_TEST_TIMED_OUT,
                 (rushdino_common::ProviderErrorKind::StreamError, _) => {
                     "The provider response was incomplete. Try again."
                 }

@@ -16,7 +16,6 @@ pub(crate) async fn resolve_main_run_overrides(
     let resolved = runtime.background_choices().resolve().await?;
     let provider = ProviderService::from_config(&resolved.provider_config)?;
     Ok(AssistantRunOverrides {
-        model_selection: Some(rushdino_common::config::ModelSelection::Manual),
         model: Some(provider.model().to_owned()),
         provider: Some(std::sync::Arc::new(provider)),
         provider_name: Some(provider_kind_label(&resolved.provider_kind).to_owned()),
@@ -41,20 +40,8 @@ pub(crate) async fn resolve_runtime_run_overrides(
     model: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
 ) -> rushdino_common::Result<AssistantRunOverrides> {
-    let mut overrides = AssistantRunOverrides {
-        thinking_level: thinking_mode.clone(),
-        ..AssistantRunOverrides::default()
-    };
-
     let config = runtime.config();
     let requested_profile = profile_id.filter(|value| !value.trim().is_empty());
-    if requested_profile.is_some() || model.is_some() {
-        overrides.model_selection = Some(if model.is_some() {
-            rushdino_common::config::ModelSelection::Manual
-        } else {
-            rushdino_common::config::ModelSelection::Auto
-        });
-    }
     if requested_profile.is_none() && model.is_none() {
         return resolve_main_run_overrides(runtime, thinking_mode).await;
     }
@@ -63,19 +50,14 @@ pub(crate) async fn resolve_runtime_run_overrides(
         None => runtime.background_choices().resolve().await?.profile_id,
     };
     let model = model.or_else(|| config.chat_model_for(&profile_id).map(str::to_owned));
-    let profile_overrides = resolve_profile_override(
+    resolve_profile_override(
         config.as_ref(),
         runtime.credentials_path(),
         &profile_id,
         model.as_deref(),
         thinking_mode,
     )
-    .await?;
-    overrides.provider = profile_overrides.provider;
-    overrides.provider_name = profile_overrides.provider_name;
-    overrides.model = profile_overrides.model;
-    overrides.profile_id = profile_overrides.profile_id;
-    Ok(overrides)
+    .await
 }
 
 pub(crate) async fn resolve_profile_override(
@@ -113,7 +95,6 @@ pub(crate) async fn resolve_profile_override(
     }
 
     Ok(AssistantRunOverrides {
-        model_selection: None,
         provider: Some(std::sync::Arc::new(provider)),
         provider_name: Some(provider_kind_label(&resolved.provider_kind).to_owned()),
         model: Some(model),

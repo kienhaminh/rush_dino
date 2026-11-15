@@ -7,12 +7,12 @@
 //!
 //! Used by both `responses.rs` (direct OpenAI) and `codex_responses.rs` (Codex).
 
-use std::{collections::HashMap, time::Instant};
+use std::collections::HashMap;
 
-use futures::StreamExt;
 use reqwest::Response;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
 use rushdino_common::{models::ToolCall, ProviderFailure};
 
@@ -94,7 +94,6 @@ pub fn convert_responses_messages(
     messages: &[rushdino_common::models::Message],
     system_prompt: Option<&str>,
     is_reasoning_model: bool,
-    _is_image_input: bool,
     allowed_tool_call_providers: &std::collections::HashSet<String>,
     provider: &str,
     options: &ConvertResponsesMessagesOptions,
@@ -231,6 +230,7 @@ pub async fn process_responses_stream(
     tx: mpsc::Sender<ChatChunk>,
     call_start: Instant,
 ) {
+    let mut watchdog = crate::http::StreamWatchdog::new(call_start);
     let mut ttft_ms = None;
     let mut stream = response.bytes_stream();
     let mut buffer = String::new();
@@ -240,12 +240,11 @@ pub async fn process_responses_stream(
     // Responses argument deltas are keyed by item_id, not call_id.
     let mut item_to_call: HashMap<String, String> = HashMap::new();
 
-    while let Some(item) = stream.next().await {
+    while let Some(item) = watchdog.next(&mut stream).await {
         let chunk = match item {
             Ok(chunk) => chunk,
             Err(e) => {
-                let failure = ProviderFailure::stream(format!("stream dropped: {e}"));
-                let _ = tx.send(ChatChunk::failed(failure)).await;
+                let _ = tx.send(ChatChunk::failed(e)).await;
                 return;
             }
         };
@@ -280,6 +279,26 @@ pub async fn process_responses_stream(
                     .get("type")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
+
+                if (matches!(
+                    event_type,
+                    "response.output_text.delta"
+                        | "response.refusal.delta"
+                        | "response.function_call_arguments.delta"
+                        | "response.reasoning_summary_text.delta"
+                        | "response.reasoning_text.delta"
+                ) && event
+                    .get("delta")
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| !text.is_empty()))
+                    || (matches!(
+                        event_type,
+                        "response.output_item.added" | "response.output_item.done"
+                    ) && event.pointer("/item/type").and_then(Value::as_str)
+                        == Some("function_call"))
+                {
+                    watchdog.progress();
+                }
 
                 match event_type {
                     // -------------------------- Output item added --------------------------

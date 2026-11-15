@@ -18,7 +18,6 @@ fn main_cannot_change_what_bounds_it() {
         json!({"security": {}}),
         json!({"security": null}),
         json!({"agent": {"jev": true}}),
-        json!({"agent": {"model_selection": "auto"}}),
         json!({"agent": {"tool_evaluation": false}}),
         json!({"agent": {"thinking_level": "high", "jev": false}}),
         json!({"agent": null}),

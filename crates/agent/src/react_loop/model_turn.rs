@@ -2,32 +2,22 @@ use std::sync::Arc;
 
 use rushdino_common::{
     models::{Message, Role},
-    AppError, Result, RichContent,
+    Result, RichContent,
 };
 use rushdino_providers::{
-    types::{ChatChunk, ChatRequest, ChatResponse, Usage},
+    types::{ChatRequest, ChatResponse, Usage},
     Provider,
 };
-use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use super::StreamingEvent;
 use crate::{
     tracing::{LlmCall, TraceContext},
     usage_accounting::{accumulate_usage, estimate_turn_usage},
 };
 
-/// How a model reply reaches the caller: whole, or streamed as it is generated.
-#[derive(Clone, Copy)]
-pub(super) enum Delivery<'a> {
-    Blocking,
-    Streaming(&'a mpsc::Sender<StreamingEvent>),
-}
-
 /// Makes every model call of one ReAct run and keeps its usage total.
 pub(super) struct ModelTurns<'a> {
     pub provider: &'a Provider,
-    pub delivery: Delivery<'a>,
     pub trace_id: Option<&'a str>,
     pub trace: Option<&'a Arc<TraceContext>>,
     pub total_usage: Option<Usage>,
@@ -35,27 +25,23 @@ pub(super) struct ModelTurns<'a> {
 
 impl ModelTurns<'_> {
     /// The reply's `usage` is the provider's report, or an estimate when it sent none.
-    pub async fn call(
-        &mut self,
-        request: ChatRequest,
-        call: &LlmCall,
-        messages: &[Message],
-    ) -> Result<ChatResponse> {
+    pub async fn call(&mut self, request: ChatRequest, call: &LlmCall) -> Result<ChatResponse> {
         tracing::info!(
             trace_id = self.trace_id.unwrap_or("none"),
-            context_tokens_estimate = messages
+            context_tokens_estimate = request
+                .messages
                 .iter()
                 .map(crate::compaction::estimate_message_tokens)
                 .sum::<usize>(),
-            message_count = messages.len(),
+            message_count = request.messages.len(),
             "llm_call_context_size"
         );
-        let result = crate::runtime::interrupt_on_abort(async {
-            match self.delivery {
-                Delivery::Blocking => self.provider.chat(request).await,
-                Delivery::Streaming(events) => stream_reply(self.provider, request, events).await,
-            }
-        })
+        let prompt_tokens = estimate_turn_usage(&request.messages, "", &[]).prompt_tokens;
+        let result = rushdino_common::timing::measure(
+            "provider",
+            "call",
+            crate::runtime::interrupt_on_abort(self.provider.chat(request)),
+        )
         .await;
         let mut response = match result {
             Ok(response) => response,
@@ -64,12 +50,16 @@ impl ModelTurns<'_> {
                 return Err(err);
             }
         };
+        let accounting = rushdino_common::timing::Stage::new("provider", "accounting");
         let reported = response.usage.take();
-        let estimated = estimate_turn_usage(messages, &response.content, &response.tool_calls);
+        let mut estimated = estimate_turn_usage(&[], &response.content, &response.tool_calls);
+        estimated.prompt_tokens = prompt_tokens;
+        estimated.total_tokens = prompt_tokens.saturating_add(estimated.completion_tokens);
         let usage = reported.clone().unwrap_or(estimated);
         response.usage = Some(usage.clone());
         crate::tracing::hooks::note_llm_ok(self.trace, call, &response, reported.as_ref());
         accumulate_usage(&mut self.total_usage, &usage);
+        accounting.finish();
         Ok(response)
     }
 
@@ -88,80 +78,15 @@ impl ModelTurns<'_> {
         messages.push(Message {
             rich_content: response.rich_content.clone(),
             thinking: response.thinking.clone(),
+            anthropic_content: response.anthropic_content.clone(),
             ..Message::new(
                 Uuid::new_v4().to_string(),
                 Role::Assistant,
                 response.content.clone(),
             )
         });
-        if let Delivery::Streaming(events) = self.delivery {
-            let _ = events
-                .send(StreamingEvent::ChatChunk(ChatChunk::end()))
-                .await;
-        }
         Ok(response)
     }
-}
-
-async fn stream_reply(
-    provider: &Provider,
-    request: ChatRequest,
-    events: &mpsc::Sender<StreamingEvent>,
-) -> Result<ChatResponse> {
-    let buffer_text = crate::tools::bash::current_tool_execution_context().is_some_and(|context| {
-        context.actor_id == "main"
-            && context.delegation_depth == 0
-            && context.turn == crate::caller::Turn::Main
-    });
-    let mut stream = provider.stream_chat(request).await?;
-    let mut response = ChatResponse {
-        content: String::new(),
-        tool_calls: Vec::new(),
-        rich_content: None,
-        usage: None,
-        finish_reason: "stop".to_owned(),
-        total_ms: None,
-        ttft_ms: None,
-        thinking: None,
-    };
-    let mut emitted_text = false;
-    while let Some(chunk) = stream.recv().await {
-        if let Some(failure) = chunk.error {
-            return Err(AppError::ProviderFailed(failure));
-        }
-        if !chunk.tool_calls.is_empty() {
-            if emitted_text {
-                emitted_text = false;
-                let _ = events.send(StreamingEvent::AssistantReset).await;
-            }
-            response.tool_calls.extend(chunk.tool_calls);
-        }
-        if let Some(delta) = chunk.thinking_delta {
-            response.thinking.get_or_insert_default().push_str(&delta);
-            let _ = events
-                .send(StreamingEvent::ChatChunk(ChatChunk::thinking(delta)))
-                .await;
-        }
-        if !chunk.delta.is_empty() && response.tool_calls.is_empty() {
-            response.content.push_str(&chunk.delta);
-            if !buffer_text {
-                emitted_text = true;
-                let _ = events
-                    .send(StreamingEvent::ChatChunk(ChatChunk::text(chunk.delta)))
-                    .await;
-            }
-        }
-        if chunk.done {
-            response.usage = chunk.usage;
-            response.ttft_ms = chunk.ttft_ms;
-            response.total_ms = chunk.total_ms;
-            break;
-        }
-    }
-    if !response.tool_calls.is_empty() {
-        response.finish_reason = "tool_calls".to_owned();
-    }
-    Ok(response)
 }
 
 #[cfg(test)]

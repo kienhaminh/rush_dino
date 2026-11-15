@@ -24,6 +24,7 @@ async fn records_only_measured_nonnegative_first_token_times() {
             total_ms: Some(900),
             ttft_ms,
             thinking: None,
+            anthropic_content: None,
         };
         note_llm_ok(
             Some(&trace),

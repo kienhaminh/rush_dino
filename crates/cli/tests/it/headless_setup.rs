@@ -9,17 +9,15 @@
 //! - a profile is written without being selected for chat, so nothing runs;
 //! - an API key lands in `config.toml` instead of `credentials.toml`;
 //! - `configure` without a terminal hangs on a prompt instead of failing;
-//! - auto model selection is saved without a TypeSafe key for Jev.
+//! - retired model-routing flags remain accepted;
+//! - saving a TypeSafe key requires a provider or changes the chat model.
 use std::{
     io::Write,
     path::Path,
     process::{Command, Output, Stdio},
 };
 
-use rushdino_common::{
-    config::{ModelSelection, Provider},
-    AppConfig, CredentialsConfig,
-};
+use rushdino_common::{config::Provider, AppConfig, CredentialsConfig};
 use serde_json::json;
 
 use crate::support;
@@ -145,33 +143,22 @@ fn cli_sets_up_a_headless_server() {
         Some("sk-headless-e2e\n"),
     );
     assert!(output.status.success(), "{output:?}");
-    let output = step(&["configure", "--model-selection", "auto"], None);
-    assert!(!output.status.success(), "auto without a TypeSafe key");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--typesafe-key"));
+    for selection in ["auto", "manual"] {
+        let output = step(&["configure", "--model-selection", selection], None);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("unexpected argument '--model-selection'"),
+            "{output:?}"
+        );
+    }
 
-    let output = step(&["configure", "--model-selection", "manual"], None);
+    let output = step(&["configure", "--typesafe-key", "ts-headless-e2e"], None);
     assert!(output.status.success(), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stdout)
-            .contains("manual, Main chat model: OpenRouter / openrouter/auto"),
-        "{output:?}"
-    );
-
-    let output = step(
-        &[
-            "configure",
-            "--typesafe-key",
-            "ts-headless-e2e",
-            "--model-selection",
-            "auto",
-        ],
-        None,
-    );
-    assert!(output.status.success(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stdout).contains("manual (auto is disabled)"));
-    assert_eq!(config(home).agent.model_selection, ModelSelection::Auto);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Credentials saved."));
 
     let saved = config(home);
+    assert_eq!(saved.profiles.len(), 2, "saving a key changed profiles");
     let openai = saved
         .profiles
         .iter()
@@ -181,9 +168,9 @@ fn cli_sets_up_a_headless_server() {
         saved
             .chat_model_choice
             .as_ref()
-            .map(|c| c.profile_id.as_str()),
-        Some(first.id.as_str()),
-        "a later profile replaced the chat choice"
+            .map(|c| (c.profile_id.as_str(), c.model.as_str())),
+        Some((first.id.as_str(), "openrouter/auto")),
+        "adding a later profile or saving a key changed the chat model"
     );
     let credentials =
         CredentialsConfig::load_from_path(&home.join("credentials.toml")).expect("credentials");
@@ -198,6 +185,8 @@ fn cli_sets_up_a_headless_server() {
     let config_text = std::fs::read_to_string(home.join("config.toml")).expect("config text");
     assert!(!config_text.contains("sk-headless-e2e"));
     assert!(!config_text.contains("sk-or-headless-e2e"));
+    assert!(!config_text.contains("ts-headless-e2e"));
+    assert!(!config_text.contains("model_selection"));
     assert!(!config_text.contains("active_provider"));
 
     let output = step(&["init", "--no-web"], None);

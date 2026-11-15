@@ -247,19 +247,24 @@ async fn an_interrupted_dream_resumes_without_duplicates() {
     env.say("Actually, follow the second rule", "Done.").await;
 
     let paused = env.llm.pause_request_containing("second rule");
-    let started = env
-        .api()
-        .post("/api/dreams", json!({"scope": "global"}))
-        .await;
+    let dreaming = {
+        let api = env.api().clone();
+        tokio::spawn(async move {
+            api.call(reqwest::Method::POST, "/__test/dreams", Some(json!({})))
+                .await
+        })
+    };
     tokio::time::timeout(Duration::from_secs(30), paused.wait_for_request())
         .await
         .expect("the dream reads the second turn");
+    let started = env.api().get("/api/dreams?limit=1").await;
     env.restart(home.path()).await;
+    let _ = dreaming.await;
     let interrupted = env
         .api()
         .get(&format!(
             "/api/dreams/{}",
-            started["run"]["id"].as_str().unwrap()
+            started["runs"][0]["id"].as_str().unwrap()
         ))
         .await;
     assert_eq!(interrupted["status"], "interrupted", "{interrupted}");

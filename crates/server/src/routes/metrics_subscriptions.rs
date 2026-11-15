@@ -133,12 +133,12 @@ async fn refresh(
             auth: OpenAIAuth::Codex { access_token },
             base_url,
             ..
-        }
-        | ProviderConfig::Anthropic {
-            auth: AnthropicAuth::OAuth { access_token },
+        } => (access_token.clone(), base_url.as_deref().unwrap_or("")),
+        ProviderConfig::Anthropic {
+            auth: auth @ (AnthropicAuth::OAuth { .. } | AnthropicAuth::OAuthProfile { .. }),
             base_url,
             ..
-        } => (access_token, base_url.as_deref().unwrap_or("")),
+        } => (auth.oauth_token().await?, base_url.as_deref().unwrap_or("")),
         _ => unreachable!(),
     };
     let mut hash = Sha256::new();

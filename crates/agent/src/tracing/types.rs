@@ -64,17 +64,6 @@ pub enum FailureClass {
 }
 
 impl FailureClass {
-    pub const ALL: [Self; 8] = [
-        Self::ToolError,
-        Self::Timeout,
-        Self::ProviderError,
-        Self::BudgetExceeded,
-        Self::LoopStall,
-        Self::RetriesExhausted,
-        Self::Cancelled,
-        Self::Killed,
-    ];
-
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::ToolError => "tool_error",

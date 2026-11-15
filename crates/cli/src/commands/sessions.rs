@@ -1,7 +1,7 @@
 use clap::Subcommand;
 use colored::Colorize;
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::Result;
 
 use crate::api_client::ApiClient;
 
@@ -31,18 +31,6 @@ pub enum SessionsAction {
         id: String,
         #[arg(long)]
         json: bool,
-    },
-    /// Removed: use `rushdino run start --conversation-id <id> --message <text>`
-    #[command(hide = true)]
-    Message {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    /// Removed: use `rushdino agent assign <agent> --message <text>`
-    #[command(hide = true)]
-    Spawn {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
     },
     /// List runs for a session
     History {
@@ -107,18 +95,6 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
                 );
             }
         }
-        SessionsAction::Message { .. } => {
-            return Err(removed(
-                "session message",
-                "rushdino run start --conversation-id <id> --message <text>",
-            ));
-        }
-        SessionsAction::Spawn { .. } => {
-            return Err(removed(
-                "session spawn",
-                "rushdino agent assign <agent> --message <text>",
-            ));
-        }
         SessionsAction::History { id, limit, json } => {
             let data = client
                 .get(&format!("/api/sessions/{id}/runs?limit={limit}"))
@@ -149,11 +125,4 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// A removed action's refusal, naming the command that replaced it.
-fn removed(command: &str, replacement: &str) -> AppError {
-    AppError::Validation(format!(
-        "`rushdino {command}` was removed; use `{replacement}`"
-    ))
 }

@@ -313,10 +313,6 @@ pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
     }
 }
 
-pub fn build_system_prompt(params: SystemPromptParams) -> String {
-    build_prompt_layers(params).full_prompt()
-}
-
 #[cfg(test)]
 #[path = "system_prompt_tests.rs"]
 mod tests;

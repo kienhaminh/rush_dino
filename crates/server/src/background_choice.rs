@@ -7,7 +7,6 @@ use rushdino_agent::background_model::{
 };
 use rushdino_common::{AppConfig, CredentialsConfig, Result};
 use rushdino_providers::ProviderService;
-use sqlx::SqlitePool;
 
 use crate::provider_runtime::{
     provider_kind_label, resolve_default_provider, resolve_selected_provider,
@@ -18,12 +17,11 @@ use crate::provider_runtime::{
 pub(crate) struct BackgroundChoices {
     pub(crate) config: Arc<ArcSwap<AppConfig>>,
     pub(crate) credentials_path: PathBuf,
-    pub(crate) pool: Arc<SqlitePool>,
 }
 
 impl BackgroundChoices {
     pub(crate) async fn resolve(&self) -> Result<ResolvedRuntimeProvider> {
-        resolve(&self.config.load(), &self.credentials_path, &self.pool).await
+        resolve(&self.config.load(), &self.credentials_path).await
     }
 
     /// The provider pinned to `profile_id` and `model`.
@@ -47,7 +45,6 @@ impl BackgroundChoices {
             provider_name: provider_kind_label(&resolved.provider_kind).to_owned(),
             profile_id: Some(resolved.profile_id),
             model: model.to_owned(),
-            effort: None,
         })
     }
 }
@@ -71,9 +68,7 @@ impl BackgroundProviderSource for BackgroundChoices {
 pub(crate) async fn resolve(
     config: &AppConfig,
     credentials_path: &std::path::Path,
-    pool: &SqlitePool,
 ) -> Result<ResolvedRuntimeProvider> {
     let mut credentials = CredentialsConfig::load_from_path(credentials_path)?.with_env_fallbacks();
-    let _ = pool;
     resolve_default_provider(config, &mut credentials, credentials_path).await
 }

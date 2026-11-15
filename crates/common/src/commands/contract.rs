@@ -338,12 +338,7 @@ impl CommandContract {
         let _ = writeln!(out, "{} (contract v{})", self.id, self.contract_version);
         let _ = writeln!(out, "{}\n", self.purpose);
         let legacy_output = if self.domain_owned() { "" } else { " [--json]" };
-        let task_binding = if self.domain_owned() {
-            ""
-        } else {
-            " [--task-id <id>]"
-        };
-        let _ = writeln!(out, "Usage: rushdino {usage} [flags] [--args-file <path> | --args-json <object>] [--request-id <id>]{task_binding}{legacy_output}\n");
+        let _ = writeln!(out, "Usage: rushdino {usage} [flags] [--args-file <path> | --args-json <object>] [--request-id <id>]{legacy_output}\n");
         let flags = self.typed_flags();
         if !flags.is_empty() {
             let _ = writeln!(out, "Flags:");

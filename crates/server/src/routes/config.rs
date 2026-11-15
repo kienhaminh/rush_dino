@@ -27,10 +27,8 @@ pub async fn get_config(
     config_response(&config, credentials, &agent)
 }
 
-/// The saved config plus two derived `agent` fields: `typesafe_key_set` (including
-/// `TYPESAFE_API_KEY`) and `effective_model_selection`, the selection runs use, which is
-/// `manual` while Jev routing is disabled. A PATCH that sends them back is ignored. An agent reads it
-/// with secrets redacted (ADR 0064).
+/// The saved config plus `agent.typesafe_key_set` (including `TYPESAFE_API_KEY`).
+/// A PATCH that sends it back is ignored. An agent reads secrets redacted (ADR 0064).
 fn config_response(
     config: &AppConfig,
     credentials: CredentialsConfig,
@@ -40,9 +38,6 @@ fn config_response(
     let mut value = serde_json::to_value(config)
         .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
     value["agent"]["typesafe_key_set"] = Value::Bool(credentials.has_typesafe_key());
-    value["agent"]["effective_model_selection"] =
-        serde_json::to_value(config.effective_model_selection(&credentials))
-            .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
     if agent.caller().is_some() {
         agent_access::redact_for_agent(&mut value);
     }
@@ -82,7 +77,6 @@ pub async fn patch_config(
             return Err(AppError::Validation("Choose a chat model".into()));
         }
     }
-    let chooses_auto = patch["agent"]["model_selection"] == "auto";
     let config_guard = state.runtime.config_write_lock.lock().await;
     let config_file_guard = state.runtime.lock_config_file().await?;
     // Load the current config from disk, then merge the patch on top.
@@ -111,13 +105,6 @@ pub async fn patch_config(
                 ));
             }
         }
-    }
-    if chooses_auto && !credentials.clone().with_env_fallbacks().has_typesafe_key() {
-        return Err(AppError::Validation(
-            "Auto model selection needs a TypeSafe API key for Jev; add it first \
-             (Settings, or `rushdino configure --typesafe-key`)"
-                .into(),
-        ));
     }
     updated.auto_compaction.validate()?;
     updated.compaction.validate()?;
@@ -313,7 +300,6 @@ fn execution_runtime_reload_required_from_config(current: &AppConfig, updated: &
         || current.agent.max_context_tokens != updated.agent.max_context_tokens
         || current.agent.tool_evaluation != updated.agent.tool_evaluation
         || current.agent.jev != updated.agent.jev
-        || current.agent.model_selection != updated.agent.model_selection
         || current.agent.thinking_level != updated.agent.thinking_level
         || current.agent.acknowledge_tool_work != updated.agent.acknowledge_tool_work
 }

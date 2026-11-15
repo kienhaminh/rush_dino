@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -69,11 +69,7 @@ pub enum ErrorCode {
     Unauthenticated,
     CapabilityDenied,
     CursorExpired,
-    TaskNotFound,
-    TaskInactive,
-    TaskActive,
     RequestConflict,
-    ReceiptNotFound,
     NotFound,
     Expired,
     LimitExceeded,
@@ -85,11 +81,7 @@ pub enum ErrorCode {
     AmbiguousMatch,
     InvalidEncoding,
     OutputLimit,
-    UnsupportedSnapshot,
-    SessionClosed,
     Halted,
-    ExecutionStale,
-    EvidenceInsufficient,
     VersionConflict,
 }
 
@@ -104,16 +96,9 @@ impl ErrorCode {
             Self::UnknownCommand
             | Self::UnknownScope
             | Self::CommandUnavailable
-            | Self::TaskNotFound
-            | Self::ReceiptNotFound
             | Self::NotFound
             | Self::Expired => 404,
-            Self::CursorExpired
-            | Self::TaskInactive
-            | Self::TaskActive
-            | Self::RequestConflict
-            | Self::LimitExceeded
-            | Self::Halted => 409,
+            Self::CursorExpired | Self::RequestConflict | Self::LimitExceeded | Self::Halted => 409,
             Self::PayloadTooLarge => 413,
             Self::ExecutionFailed => 500,
             Self::TransportUnavailable => 502,
@@ -122,11 +107,7 @@ impl ErrorCode {
             Self::ContentConflict => 409,
             Self::AmbiguousMatch | Self::InvalidEncoding => 400,
             Self::OutputLimit => 413,
-            Self::UnsupportedSnapshot
-            | Self::SessionClosed
-            | Self::ExecutionStale
-            | Self::EvidenceInsufficient
-            | Self::VersionConflict => 409,
+            Self::VersionConflict => 409,
         }
     }
 
@@ -141,11 +122,7 @@ impl ErrorCode {
             | Self::PayloadTooLarge => 2,
             Self::Unauthenticated | Self::CapabilityDenied => 3,
             Self::CursorExpired
-            | Self::TaskNotFound
-            | Self::TaskInactive
-            | Self::TaskActive
             | Self::RequestConflict
-            | Self::ReceiptNotFound
             | Self::NotFound
             | Self::Expired
             | Self::LimitExceeded
@@ -153,12 +130,7 @@ impl ErrorCode {
             Self::ExecutionFailed => 5,
             Self::SandboxUnavailable | Self::TransportUnavailable => 7,
             Self::PathDenied => 3,
-            Self::ContentConflict
-            | Self::UnsupportedSnapshot
-            | Self::SessionClosed
-            | Self::ExecutionStale
-            | Self::EvidenceInsufficient
-            | Self::VersionConflict => 4,
+            Self::ContentConflict | Self::VersionConflict => 4,
             Self::AmbiguousMatch | Self::InvalidEncoding | Self::OutputLimit => 2,
         }
     }
@@ -171,27 +143,17 @@ impl ErrorCode {
             | Self::UnknownCommand
             | Self::UnknownScope
             | Self::PayloadTooLarge => Recovery::CorrectInput,
-            Self::Unauthenticated | Self::CapabilityDenied => {
-                Recovery::RequestPermission
-            }
+            Self::Unauthenticated | Self::CapabilityDenied => Recovery::RequestPermission,
             Self::CursorExpired
-            | Self::TaskNotFound
             | Self::RequestConflict
-            | Self::ReceiptNotFound
             | Self::NotFound
             | Self::Expired
             | Self::ExecutionFailed => Recovery::InspectState,
-            Self::TaskActive => Recovery::ReturnToReasoning,
-            Self::TaskInactive | Self::LimitExceeded => Recovery::Stop,
+            Self::LimitExceeded => Recovery::Stop,
             Self::CommandUnavailable | Self::SandboxUnavailable => Recovery::ReturnToReasoning,
             Self::TransportUnavailable | Self::Halted => Recovery::Wait,
             Self::PathDenied => Recovery::RequestPermission,
-            Self::ContentConflict
-            | Self::UnsupportedSnapshot
-            | Self::SessionClosed
-            | Self::ExecutionStale
-            | Self::EvidenceInsufficient
-            | Self::VersionConflict => Recovery::InspectState,
+            Self::ContentConflict | Self::VersionConflict => Recovery::InspectState,
             Self::AmbiguousMatch | Self::InvalidEncoding | Self::OutputLimit => {
                 Recovery::CorrectInput
             }

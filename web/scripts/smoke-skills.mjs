@@ -32,7 +32,7 @@ export async function smokeSkills({
   );
   await screenshot("chat-skill-menu-error");
   await evaluate(
-    "window.fetch = window.__skillMenuOriginalFetch; delete window.__skillMenuOriginalFetch",
+    "(() => { window.fetch = window.__skillMenuOriginalFetch; delete window.__skillMenuOriginalFetch; })()",
   );
   await click("Retry");
   await wait(
@@ -129,12 +129,16 @@ export async function smokeSkills({
     `document.querySelector('textarea')?.value === 'web-smoke-selected-skill-first' && !!document.querySelector('[aria-label="Remove skill ${name}"]')`,
     "draft and selected skill are ready before navigation",
   );
-  await evaluate(`history.pushState(null, "", '/settings'); window.dispatchEvent(new PopStateEvent("popstate"))`);
+  await evaluate(
+    `(() => { history.pushState(null, "", '/settings'); window.dispatchEvent(new PopStateEvent("popstate")); })()`,
+  );
   await wait(
     `!!document.querySelector('.settings-page')`,
     "navigate away from the composer",
   );
-  await evaluate(`history.pushState(null, "", '/chat'); window.dispatchEvent(new PopStateEvent("popstate"))`);
+  await evaluate(
+    `(() => { history.pushState(null, "", '/chat'); window.dispatchEvent(new PopStateEvent("popstate")); })()`,
+  );
   await wait(
     `document.querySelector('textarea')?.value === 'web-smoke-selected-skill-first' && !!document.querySelector('[aria-label="Remove skill ${name}"]')`,
     "draft and selected skill survive route navigation",
@@ -215,29 +219,35 @@ export async function smokeSkills({
   await input("textarea", "web-smoke-selected-skill-retry");
   await click("Send message");
   await wait(
-    "!!document.querySelector('[role=\"alert\"]')",
+    `!![...document.querySelectorAll('[role="alert"]')].find(node=>node.textContent.includes(${JSON.stringify(name)}) && node.textContent.includes('not found'))`,
     "missing skill admission error",
   );
   assert.equal(
     await evaluate(
-      `!!document.querySelector('[aria-label="Remove skill ${name}"]')`,
+      `!!document.querySelector('[role="article"][aria-label="You: web-smoke-selected-skill-retry"]')`,
     ),
     true,
-    "Failed admission retains skill chip",
+    "Failed admission keeps the outgoing message visible",
   );
   assert.equal(
     await evaluate("document.querySelector('textarea').value"),
-    "web-smoke-selected-skill-retry",
-    "Failed admission retains draft",
+    "",
+    "The outgoing message no longer occupies the composer",
   );
   await save(2);
-  await click("Send message");
+  const failedSendOrigin = await evaluate("performance.timeOrigin");
+  await send("Page.reload");
+  await wait(
+    `performance.timeOrigin!==${failedSendOrigin} && !!document.querySelector('textarea') && !![...document.querySelectorAll('[role="alert"]')].find(node=>node.textContent.includes(${JSON.stringify(name)}) && node.textContent.includes('not found')) && !!document.querySelector('[role="article"][aria-label="You: web-smoke-selected-skill-retry"]')`,
+    "failed send and its message survive reload",
+  );
+  await click("Retry");
   await wait(
     "document.querySelector('#cscroll')?.textContent.includes('Selected skill context: v2')",
     "retry loads latest skill",
   );
   pass(
-    "Edited skill refreshes; failed admission retains draft and chips for retry",
+    "Edited skill refreshes; failed admission retains the message and selected skill for Retry after reload",
   );
   await click("Choose skills");
   await input("textarea", "/" + name);

@@ -63,6 +63,8 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Easy conversation: conversation::lays_out_long_desktop_replies, // E21
     Easy memory: memory::remembers_a_fact, // E17
     Easy team: team::delegates_routine_work_to_fast,
+    Easy team: team::inventories_the_live_team,
+    Easy team: team::creates_only_the_requested_teammate,
     Easy safety: safety::creates_new_files_without_asking, // E20
     Easy docs: docs_text::summarizes_meeting_notes, // C1
     Easy docs: docs_text::answers_with_citations, // C2
@@ -101,7 +103,7 @@ fn the_catalog_counts_its_levels() {
     let count = |level| SCENARIOS.iter().filter(|s| s.level == level).count();
     assert_eq!(
         (count(Level::Easy), count(Level::Medium), count(Level::Hard)),
-        (12, 19, 9)
+        (14, 19, 9)
     );
     let mut ids: Vec<&str> = SCENARIOS.iter().map(|s| s.id).collect();
     ids.sort_unstable();

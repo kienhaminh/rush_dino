@@ -28,7 +28,7 @@ fn a_session_that_loads_skills_gets_pointers_not_the_guidance() {
     };
     let mut params = make_params();
     params.tool_defs = ["skill_search", "bash", "delegate"].map(tool).to_vec();
-    let prompt = build_system_prompt(params);
+    let prompt = build_prompt_layers(params).full_prompt();
     assert!(prompt.contains("load the team-coordination skill"));
     assert!(prompt.contains(RUSHDINO_CLI));
     assert!(
@@ -41,7 +41,7 @@ fn a_session_that_loads_skills_gets_pointers_not_the_guidance() {
 fn workspace_dir_is_named_in_the_prompt() {
     let mut params = make_params();
     params.workspace_dir = Some("/rd/home".to_owned());
-    let prompt = build_system_prompt(params);
+    let prompt = build_prompt_layers(params).full_prompt();
     assert!(prompt.contains("/rd/home"));
 }
 
@@ -62,7 +62,7 @@ fn includes_agents_section_when_agents_present() {
             claim_tags: None,
         },
     ];
-    let prompt = build_system_prompt(params);
+    let prompt = build_prompt_layers(params).full_prompt();
     assert!(prompt.contains("## Available Agents"));
     assert!(prompt.contains("researcher"));
     assert!(prompt.contains("Research specialist"));

@@ -30,7 +30,7 @@ Status: partly built. docs/tech-debt.md lists only the gaps that touch every cha
 - Foreground work writes no derived records: agent tools cannot write, overwrite, summarize or merge derived Memory, and prompts do not ask agents to curate it. Agents do not curate memory during turns, because that causes drift and races with user edits.
 - One background Dreamer owns every derived Memory record and Guidance item.
 - Hand-authored files (SOUL.md, IDENTITY.md, USER.md, AGENTS.md, SKILL.md) stay owned by the user and Main. The Dreamer never edits them; AGENTS.md changes are approval-gated proposals.
-- Dreams run on one periodic schedule, overnight or while idle, never continuously. One dream runs at a time over a single install-wide scope; with no new activity since its checkpoint it is skipped, and an interrupted dream resumes from its checkpoint without duplicate effects.
+- Dreams run only on one periodic schedule, overnight or while idle, never continuously or through a manual trigger. The Learning screen is a read-only log of runs, outcomes, evidence and proposals, not a control surface. One dream runs at a time over a single install-wide scope; with no new activity since its checkpoint it is skipped, and an interrupted dream resumes from its checkpoint without duplicate effects.
 - Dreamer calls are traced with purpose `dreaming`. Dream cost follows the number of feedback turns, not message volume: a cheap selection pass picks them, only they are read with their context, each dream has a token cap, and what is left resumes from the checkpoint next time. Dream tables keep a constant `scope='global'` column (see tech debt).
 
 Why: many writers rewriting memory in foreground turns caused drift, duplicated preferences across files and raced with user edits, and nothing consolidated or measured what was written. Operator-run Learning reviews depended on the user remembering to analyze, and their lessons were never measured and piled up.
@@ -104,11 +104,11 @@ Why (ADR 0046): routing every question through Main cost a model turn and a tool
 
 ## Dreaming applies with undo and asks for approval for what reaches everyone (ADR 0035, Dreaming, ADR 0004)
 
-- The Dreamer applies changes itself, with a changelog entry and one-click undo, for global Memory the user stated in Main, including tier changes.
+- The Dreamer applies changes itself, with a changelog entry and authenticated undo through the operator API, for global Memory the user stated in Main, including tier changes.
 - Guidance changes and everything else that reaches everyone wait for approval: user preferences and Memory the user did not state in Main, every global Guidance item, AGENTS.md edits, and the high-risk changes in ADR 0004.
 - An undo or rejection records a reason (wrong, unclear, not now) on the claim key and its Issue. They are not proposed again until two distinct root runs afterwards support them or the user states them.
 - A pending proposal blocks its Issue and expires as "not now".
-- Approvals are the only non-silent part of dreaming, batched into one notification per dream; the Learning page is the journal of changes, measured effects and pending approvals.
+- Approvals are the only non-silent part of dreaming, batched into one notification per dream. The Learning page only displays the journal and pending approvals; approval, rejection and undo remain authenticated operator API operations, never implicit effects of viewing a log. Removing the web controls does not auto-approve existing or future proposals.
 
 Why: Memory changes remain scoped and reversible; Guidance can express arbitrary actions, so reliably distinguishing a harmless instruction from an executable command requires review rather than a keyword heuristic.
 

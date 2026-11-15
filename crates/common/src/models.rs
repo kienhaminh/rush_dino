@@ -30,6 +30,9 @@ pub struct Message {
     pub rich_content: Option<RichContent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
+    /// Opaque Messages API blocks, in provider order, for exact tool-round replay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anthropic_content: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "traceId")]
     pub trace_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -58,6 +61,7 @@ impl Message {
             tool_calls: None,
             rich_content: None,
             thinking: None,
+            anthropic_content: None,
             trace_id: None,
             cache_breakpoint: None,
             is_ephemeral: None,

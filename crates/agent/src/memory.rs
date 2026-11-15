@@ -135,37 +135,6 @@ impl MemoryManager {
         Ok(snippets)
     }
 
-    pub fn load_context(&self) -> Result<String> {
-        let mut sections = Vec::new();
-        self.push_file_if_exists(&mut sections, "BOOTSTRAP.md")?;
-
-        // Load identity files from ROOT (AGENTS.md is the system prompt — not loaded here)
-        for name in ["SOUL.md", "USER.md", "TOOLS.md", "IDENTITY.md"] {
-            self.push_file_if_exists(&mut sections, name)?;
-        }
-
-        let memory_md = self.canonical_memory_path();
-        if memory_md.exists() {
-            sections.push(fs::read_to_string(memory_md)?);
-        }
-
-        // Load Daily
-        let yesterday = Utc::now()
-            .date_naive()
-            .checked_sub_days(Days::new(1))
-            .unwrap_or_else(|| Utc::now().date_naive());
-        let daily = self
-            .root
-            .join("memory")
-            .join("daily")
-            .join(format!("{yesterday}.md"));
-        if daily.exists() {
-            sections.push(fs::read_to_string(daily)?);
-        }
-
-        Ok(sections.join("\n\n"))
-    }
-
     pub fn read_named(&self, file_name: &str) -> Result<String> {
         let path = self.resolve_named_path(file_name);
         Ok(fs::read_to_string(path)?)
@@ -201,8 +170,7 @@ impl MemoryManager {
         resolve_within_boundary(&self.root, trimmed).unwrap_or_else(|_| self.root.join(trimmed))
     }
 
-    /// Returns structured bootstrap file entries (name + path + content-or-missing)
-    /// for the same files loaded by `startup_context()`.
+    /// Structured bootstrap files for context diagnostics.
     pub fn collect_startup_files(&self) -> Vec<BootstrapFile> {
         let mut files = Vec::new();
 
@@ -243,14 +211,6 @@ impl MemoryManager {
 
         files
     }
-
-    fn push_file_if_exists(&self, sections: &mut Vec<String>, file_name: &str) -> Result<()> {
-        let path = self.root.join(file_name);
-        if path.exists() {
-            sections.push(fs::read_to_string(path)?);
-        }
-        Ok(())
-    }
 }
 
 /// The lowercase words of a recall query that are long enough to match on, in query order.
@@ -261,30 +221,4 @@ pub(crate) fn query_terms(query: &str) -> Vec<String> {
         .filter(|term| term.chars().count() >= 3)
         .map(str::to_owned)
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp_root() -> PathBuf {
-        std::env::temp_dir().join(format!("rushdino-memory-{}", uuid::Uuid::new_v4()))
-    }
-
-    #[test]
-    fn load_context_includes_bootstrap_when_present() {
-        let root = temp_root();
-        fs::create_dir_all(&root).expect("root dir");
-        fs::write(root.join("BOOTSTRAP.md"), "# BOOTSTRAP\n\nWho am I?").expect("bootstrap file");
-        fs::write(root.join("SOUL.md"), "# SOUL").expect("soul file");
-
-        let manager = MemoryManager::new(root.clone());
-        let content = manager.load_context().expect("load context");
-
-        assert!(content.starts_with("# BOOTSTRAP"));
-        assert!(content.contains("Who am I?"));
-        assert!(content.contains("# SOUL"));
-
-        let _ = fs::remove_dir_all(root);
-    }
 }

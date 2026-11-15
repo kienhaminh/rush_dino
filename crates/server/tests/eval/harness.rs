@@ -306,7 +306,12 @@ impl Eval {
             .await
     }
 
-    async fn turn_in_with_policy(&self, conversation: String, message: &str, policy: &str) -> Turn {
+    pub async fn turn_in_with_policy(
+        &self,
+        conversation: String,
+        message: &str,
+        policy: &str,
+    ) -> Turn {
         let before = self
             .server
             .api

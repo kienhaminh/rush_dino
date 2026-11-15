@@ -85,6 +85,131 @@ class ReleaseInstallTests(unittest.TestCase):
         self.assertIn("rushdino-macos-aarch64.sha256", fetched)
         self.assertFalse(list(self.install_dir.glob("*.tmp.*")))
 
+    def test_source_install_needs_no_openssl_and_preserves_build_environment(self):
+        fake_tool = """#!/usr/bin/python3
+import json, os, sys
+from pathlib import Path
+name, args = Path(sys.argv[0]).name, sys.argv[1:]
+with open(os.environ["FAKE_SOURCE_LOG"], "a") as log:
+    log.write(json.dumps({
+        "tool": name, "args": args,
+        "environment": {key: os.environ.get(key) for key in ("OPENSSL_DIR", "PKG_CONFIG_PATH")},
+    }) + "\\n")
+if name == "brew" and args == ["--prefix", "openssl"]:
+    print("/unneeded/openssl")
+elif name == "brew" and args[:1] == ["install"] and all(p in ("gcc", "pkgconf") for p in args[1:]):
+    pass
+elif name == "cargo" and args == ["--version"]:
+    print("cargo 1.0.0 fixture")
+elif name == "cargo" and args[:2] == ["build", "--release"]:
+    binary = Path("target/release/rushdino")
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    binary.write_text("source-build")
+elif name == "pagesize":
+    print("4096")
+elif name == "vm_stat":
+    print("Pages free: 2097152.")
+else:
+    raise SystemExit("Unexpected source-install tool call: " + name + " " + " ".join(args))
+"""
+        cases = [
+            (None, {}, []),
+            (
+                "cc",
+                {
+                    "OPENSSL_DIR": "/caller/openssl",
+                    "PKG_CONFIG_PATH": "/caller/pkgconfig",
+                },
+                ["gcc"],
+            ),
+            (
+                "pkg-config",
+                {
+                    "OPENSSL_DIR": "/caller/openssl",
+                    "PKG_CONFIG_PATH": "/caller/pkgconfig",
+                },
+                ["pkgconf"],
+            ),
+        ]
+        for missing, build_environment, packages in cases:
+            with (
+                self.subTest(missing=missing),
+                tempfile.TemporaryDirectory(dir=self.root) as temporary,
+            ):
+                checkout = Path(temporary) / "source checkout"
+                installer = checkout / "scripts/install.sh"
+                installer.parent.mkdir(parents=True)
+                installer.write_text(INSTALLER.read_text())
+                (checkout / "Cargo.toml").write_text("[workspace]\n")
+                tools = Path(temporary) / "tools"
+                tools.mkdir()
+                for name in (
+                    "cc",
+                    "pkg-config",
+                    "brew",
+                    "cargo",
+                    "pagesize",
+                    "vm_stat",
+                ):
+                    if name != missing:
+                        tool = tools / name
+                        tool.write_text(fake_tool)
+                        tool.chmod(0o755)
+                log = Path(temporary) / "tools.jsonl"
+                install_dir = Path(temporary) / "bin"
+                install_dir.mkdir()
+                env = {
+                    "PATH": f"{tools}:{self.tools}:{install_dir}",
+                    "HOME": temporary,
+                    "NO_COLOR": "1",
+                    "RUSHDINO_BUILD_FROM_SOURCE": "1",
+                    "RUSHDINO_INSTALL_DIR": str(install_dir),
+                    "FAKE_DOWNLOAD_LOG": str(self.download_log),
+                    "FAKE_SOURCE_LOG": str(log),
+                    **build_environment,
+                }
+                result = subprocess.run(
+                    ["/bin/bash", str(installer)],
+                    cwd=checkout,
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                    timeout=15,
+                )
+                calls = [json.loads(line) for line in log.read_text().splitlines()]
+                self.assertEqual(
+                    [
+                        call
+                        for call in calls
+                        if any("openssl" in arg.lower() for arg in call["args"])
+                    ],
+                    [],
+                    "OpenSSL must not be probed or installed: "
+                    + result.stdout
+                    + result.stderr,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                builds = [
+                    call
+                    for call in calls
+                    if call["tool"] == "cargo" and call["args"][:1] == ["build"]
+                ]
+                self.assertEqual(len(builds), 1)
+                self.assertEqual(
+                    builds[0]["environment"],
+                    {
+                        key: build_environment.get(key)
+                        for key in ("OPENSSL_DIR", "PKG_CONFIG_PATH")
+                    },
+                )
+                self.assertEqual(
+                    [call["args"] for call in calls if call["tool"] == "brew"],
+                    [["install", *packages]] if packages else [],
+                )
+                self.assertEqual((install_dir / "rushdino").read_text(), "source-build")
+                self.assertTrue(os.access(install_dir / "rushdino", os.X_OK))
+                self.assertFalse(list(install_dir.glob("*.tmp.*")))
+
     def test_refuses_to_install_without_sha256_tool(self):
         result = self.run_installer(without_hash_tools=True)
         self.assertNotEqual(result.returncode, 0)

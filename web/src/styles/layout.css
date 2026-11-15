@@ -66,28 +66,6 @@
     padding: 24px 16px;
   }
 }
-.feature-page-header {
-  display: flex;
-  flex: none;
-  min-width: 0;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 20px 24px;
-  border-bottom: 1px solid var(--border);
-}
-.feature-page-header h1 {
-  font-size: var(--type-title);
-  line-height: 28px;
-}
-@media (max-width: 639px) {
-  .feature-page-header {
-    padding: 16px;
-  }
-  .feature-page-header h1 {
-    flex-basis: calc(100% - 104px);
-  }
-}
 
 @media (max-width: 639px) {
   .page-heading-copy {

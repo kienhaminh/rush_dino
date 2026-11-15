@@ -4,7 +4,6 @@ use uuid::Uuid;
 
 use super::{
     context::{ModelIdentity, SpanStart, TraceContext},
-    scope,
     store::TraceStore,
 };
 
@@ -42,13 +41,5 @@ impl SpanOpener {
             self.identity.clone(),
             start,
         )
-    }
-
-    /// A child of the enclosing turn's span, or a new root when there is none.
-    pub fn nested(&self, start: SpanStart<'_>) -> Arc<TraceContext> {
-        match scope::current() {
-            Some(parent) => parent.child(start),
-            None => self.root(start),
-        }
     }
 }

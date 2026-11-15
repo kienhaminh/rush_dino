@@ -1,9 +1,6 @@
 use std::time::Duration;
 
-use rushdino_common::{
-    config::{AuthMethod, Provider},
-    models::{Message, Role},
-};
+use rushdino_common::models::{Message, Role};
 use rushdino_providers::{
     types::{ChatRequest, ProviderConfig},
     ProviderService,
@@ -35,24 +32,6 @@ fn request(model: Option<&str>) -> ChatRequest {
         prompt_cache_key: None,
         system_layers: None,
     }
-}
-
-#[tokio::test]
-async fn zen_is_metered_per_token_and_go_is_a_subscription() {
-    let zen = opencode("glm-5.3", None).expect("Zen profile should be accepted");
-    assert_eq!(
-        zen.kind_and_auth(),
-        (Provider::OpenCode, AuthMethod::ApiKey)
-    );
-    assert_eq!(zen.model(), "glm-5.3");
-    assert!(!zen.subscription_auth());
-
-    let go = opencode(
-        "kimi-k2.7-code",
-        Some("https://opencode.ai/inference/go/".to_owned()),
-    )
-    .expect("Go profile should be accepted");
-    assert!(go.subscription_auth());
 }
 
 #[tokio::test]

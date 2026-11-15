@@ -42,7 +42,7 @@ DEP_SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
 
 def git_files(*patterns):
     out = subprocess.run(["git", "ls-files", *patterns], cwd=ROOT, capture_output=True, text=True, check=True).stdout
-    return [line for line in out.splitlines() if line]
+    return [line for line in out.splitlines() if line and (ROOT / line).is_file()]
 
 
 def member_manifests():

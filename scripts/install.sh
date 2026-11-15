@@ -156,9 +156,7 @@ verify_checksum() {
 # ---------------------------------------------------------------------------
 # System dependency installer for source builds
 #
-# Installs pkg-config, OpenSSL dev headers, and a C compiler (needed by
-# openssl-sys and other -sys crates) using the detected package manager.
-# Also sets OPENSSL_DIR for Homebrew on macOS where OpenSSL is keg-only.
+# Installs pkg-config and a C compiler using the detected package manager.
 # ---------------------------------------------------------------------------
 ensure_system_deps() {
   local missing=()
@@ -197,41 +195,9 @@ ensure_system_deps() {
     esac
   fi
 
-  # --- Check: OpenSSL dev headers ---
-  local openssl_ok=false
-  if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists openssl 2>/dev/null; then
-    openssl_ok=true
-  elif [[ -f "/usr/include/openssl/ssl.h" ]] \
-    || [[ -f "/usr/local/include/openssl/ssl.h" ]] \
-    || [[ -f "/opt/homebrew/opt/openssl/include/openssl/ssl.h" ]]; then
-    openssl_ok=true
-  fi
-
-  if [[ "$openssl_ok" == "false" ]]; then
-    case "$pm" in
-      apt)     missing+=("libssl-dev") ;;
-      dnf)     missing+=("openssl-devel") ;;
-      yum)     missing+=("openssl-devel") ;;
-      apk)     missing+=("openssl-dev") ;;
-      pkg)     missing+=("openssl") ;;
-      brew)    missing+=("openssl") ;;
-      *)       error "OpenSSL dev headers not found and no package manager detected.\n  Install them manually and retry." ;;
-    esac
-  fi
-
   # Nothing to do
   if [[ ${#missing[@]} -eq 0 ]]; then
-    success "System dependencies satisfied (pkg-config, OpenSSL, C compiler)."
-
-    # Homebrew: even if already installed, OpenSSL may be keg-only — set env vars
-    if [[ "$pm" == "brew" ]] && command -v brew >/dev/null 2>&1; then
-      local ossl_prefix
-      ossl_prefix="$(brew --prefix openssl 2>/dev/null || true)"
-      if [[ -n "$ossl_prefix" ]]; then
-        export OPENSSL_DIR="$ossl_prefix"
-        export PKG_CONFIG_PATH="${ossl_prefix}/lib/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
-      fi
-    fi
+    success "System dependencies satisfied (pkg-config, C compiler)."
     return
   fi
 
@@ -253,17 +219,9 @@ ensure_system_deps() {
     yum)  $sudo_cmd yum  install -y "${missing[@]}" ;;
     apk)  $sudo_cmd apk  add --no-cache "${missing[@]}" ;;
     pkg)  $sudo_cmd pkg  install -y "${missing[@]}" ;;
-    brew)
-      brew install "${missing[@]}"
-      local ossl_prefix
-      ossl_prefix="$(brew --prefix openssl 2>/dev/null || true)"
-      if [[ -n "$ossl_prefix" ]]; then
-        export OPENSSL_DIR="$ossl_prefix"
-        export PKG_CONFIG_PATH="${ossl_prefix}/lib/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
-      fi
-      ;;
+    brew) brew install "${missing[@]}" ;;
     *)
-      error "Cannot install dependencies: no supported package manager found.\n  Install manually: pkg-config + OpenSSL dev headers, then retry."
+      error "Cannot install dependencies: no supported package manager found.\n  Install manually: pkg-config + C compiler, then retry."
       ;;
   esac
 
@@ -276,7 +234,7 @@ ensure_system_deps() {
 step "Step 3: Checking Required Tools..."
 
 if [[ "$build_from_source" == "true" ]]; then
-  # --- System dependencies (pkg-config, OpenSSL headers, C compiler) ---
+  # --- System dependencies (pkg-config, C compiler) ---
   ensure_system_deps
 
   # --- Rust toolchain check (auto-install via rustup if missing) ---

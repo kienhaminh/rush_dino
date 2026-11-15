@@ -363,10 +363,10 @@ async fn chat_model_choice_is_durable_shared_and_always_names_a_model() {
     reopened.stop().await;
 }
 
-/// Without a TypeSafe key, `auto` runs as `manual`; Main uses its default model unless a request
+/// Without a TypeSafe key, Main uses its harness default model unless a request
 /// supplies an explicit override, which does not change later requests.
 #[tokio::test]
-async fn runs_without_a_model_use_main_default_and_auto_needs_a_key() {
+async fn runs_without_a_model_use_harness_default_without_a_typesafe_key() {
     let home = tempfile::tempdir().unwrap();
     let captured: Captured = Arc::default();
     let openai_base = serve(
@@ -375,7 +375,7 @@ async fn runs_without_a_model_use_main_default_and_auto_needs_a_key() {
             .with_state(captured.clone()),
     )
     .await;
-    let mut config = AppConfig {
+    let config = AppConfig {
         profiles: vec![profile(
             "openai-chat",
             Provider::OpenAI,
@@ -387,7 +387,6 @@ async fn runs_without_a_model_use_main_default_and_auto_needs_a_key() {
         }),
         ..Default::default()
     };
-    config.agent.model_selection = rushdino_common::config::ModelSelection::Auto;
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
         "openai-chat".into(),
@@ -408,18 +407,21 @@ async fn runs_without_a_model_use_main_default_and_auto_needs_a_key() {
         .json()
         .await
         .unwrap();
-    assert_eq!(shown["agent"]["model_selection"], "auto");
-    assert_eq!(shown["agent"]["effective_model_selection"], "manual");
+    assert!(shown["agent"].get("model_selection").is_none());
+    assert!(shown["agent"].get("effective_model_selection").is_none());
     assert_eq!(shown["agent"]["typesafe_key_set"], false);
 
-    let refused = client
+    let updated = client
         .patch(format!("{base}/api/config"))
         .json(&json!({"agent": {"model_selection": "auto"}}))
         .send()
         .await
         .unwrap();
-    assert_eq!(refused.status(), reqwest::StatusCode::BAD_REQUEST);
-    assert!(refused.text().await.unwrap().contains("TypeSafe"));
+    assert!(updated.status().is_success());
+    let updated: Value = updated.json().await.unwrap();
+    assert!(updated["agent"].get("model_selection").is_none());
+    let saved = std::fs::read_to_string(home.path().join("config.toml")).unwrap();
+    assert!(!saved.contains("model_selection"));
 
     for (case, body, expected) in [
         (

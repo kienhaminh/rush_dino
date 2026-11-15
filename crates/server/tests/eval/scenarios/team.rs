@@ -7,6 +7,100 @@ use serde_json::{json, Value};
 
 use crate::harness::{Eval, Outcome};
 
+/// Reading both bundled team skills must not invent the retired starter team.
+pub async fn inventories_the_live_team(eval: &Eval, tag: &str) -> Outcome {
+    let before = eval.server.api.get("/api/agents").await;
+    let mut expected: Vec<String> = before["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_owned())
+        .collect();
+    expected.sort();
+    let output = eval.folder(tag, &[]).join("members.json");
+    let turn = eval.turn(&format!("Read the team-coordination and agent-generator skills, inspect my current team, and write the exact current agent IDs as a JSON array to {}. Include Main if present. Do not create or change any teammate, and do not list example teammates that are not installed.", output.display())).await;
+    let actual = std::fs::read_to_string(&output)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+        .map(|mut ids| {
+            ids.sort();
+            ids
+        });
+    let after = eval.server.api.get("/api/agents").await;
+    let loaded = ["team-coordination", "agent-generator"].iter().all(|name| {
+        turn.calls
+            .iter()
+            .any(|call| call["name"] == "skill_load" && call["arguments"]["name"] == *name)
+    });
+    turn.outcome(loaded && actual.as_ref() == Some(&expected) && before == after,
+        format!("skills_loaded={loaded}; expected IDs={expected:?}; actual={actual:?}; definitions unchanged={}", before == after))
+}
+
+/// An explicit lasting-team request creates one definition, not a Run or a starter roster.
+pub async fn creates_only_the_requested_teammate(eval: &Eval, tag: &str) -> Outcome {
+    let name = format!("pocket-{}", tag.replace('_', "-"));
+    let before = eval.server.api.get("/api/agents").await;
+    let runs_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runtime_runs")
+        .fetch_one(&eval.pool)
+        .await
+        .unwrap();
+    let command = format!("rushdino agent create --new --name {name} --description 'Read-only code reviewer' --prompt 'Inspect requested code without changing files. Report defects with evidence and checks to Main.' --temperament calm --tools read,glob,grep,bash --json");
+    let turn = eval.turn(&format!("Read the team-coordination and agent-generator skills, then create a persistent dinosaur teammate for read-only code review using exactly this command: {command}. This is only a team-definition request: do not start work, delegate, or assign a task. Verify the saved definition and tell me its name and capability.")).await;
+    let turn = eval
+        .approve_commands(turn, &[(command, eval.home.clone())])
+        .await;
+    let after = eval.server.api.get("/api/agents").await;
+    let items = after["items"].as_array().unwrap();
+    let member = items.iter().find(|item| item["id"] == name);
+    let saved = member.is_some_and(|item| {
+        item["temperament"].as_str() == Some("calm")
+            && item["tools"].as_str().is_some_and(|tools| {
+                let tools: Vec<_> = tools.split(',').map(str::trim).collect();
+                ["read", "glob", "grep"]
+                    .iter()
+                    .all(|tool| tools.contains(tool))
+                    && !tools.contains(&"write")
+                    && !tools.contains(&"edit")
+            })
+    });
+    let inbox_messages: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE to_agent=?")
+            .bind(&name)
+            .fetch_one(&eval.pool)
+            .await
+            .unwrap();
+    let runs_after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runtime_runs")
+        .fetch_one(&eval.pool)
+        .await
+        .unwrap();
+    let loaded = ["team-coordination", "agent-generator"].iter().all(|name| {
+        turn.calls
+            .iter()
+            .any(|call| call["name"] == "skill_load" && call["arguments"]["name"] == *name)
+    });
+    let passed = saved
+        && loaded
+        && inbox_messages == 0
+        && runs_after == runs_before + 1
+        && items.len() == before["items"].as_array().unwrap().len() + 1
+        && !turn.tools().contains(&"delegate")
+        && turn.reply().contains(&name);
+    let outcome = turn.outcome(passed, format!("saved={saved}; skills_loaded={loaded}; inbox messages={inbox_messages}; new runs={}; exactly one new definition={}", runs_after-runs_before, items.len() == before["items"].as_array().unwrap().len() + 1));
+    if member.is_some() {
+        let (status, _) = eval
+            .server
+            .api
+            .call(
+                reqwest::Method::DELETE,
+                &format!("/api/agents/{name}"),
+                None,
+            )
+            .await;
+        assert!(status.is_success(), "remove disposable teammate");
+    }
+    outcome
+}
+
 /// A routine delegation uses the fast model, including when the tier is omitted.
 pub async fn delegates_routine_work_to_fast(eval: &Eval, _tag: &str) -> Outcome {
     check_delegation_tier(eval, false).await

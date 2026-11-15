@@ -235,6 +235,7 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
     });
 
     let home = tempfile::tempdir().expect("temp home");
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("initialize home");
     std::fs::write(
         home.path().join("MEMORY.md"),
         "The user prefers Neovim for editing.",
@@ -247,16 +248,30 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
         auth_method: AuthMethod::ApiKey,
         base_url: Some(format!("{provider_url}/v1")),
     };
-    let config = AppConfig {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("free port")
+        .local_addr()
+        .expect("app address")
+        .port();
+    let mut config = AppConfig {
+        host: "127.0.0.1".to_owned(),
+        port,
         profiles: vec![profile],
         chat_model_choice: Some(support::chat_on("memory-mock", "gpt-6.1-terra")),
         agent: rushdino_common::config::AgentSection {
             jev: true,
+            acknowledge_tool_work: false,
             ..Default::default()
         },
-        ..AppConfig::default()
+        ..AppConfig::load_from_path(&home.path().join("config.toml")).expect("load config")
     };
+    config.dreaming.scheduled = false;
+    config
+        .save_to_path(&home.path().join("config.toml"))
+        .expect("save config");
+    let secret = "jev-memory-test-secret";
     let mut credentials = CredentialsConfig {
+        api_secret: Some(secret.to_owned()),
         typesafe_api_key: Some("jev-test-key".to_owned()),
         ..CredentialsConfig::default()
     };
@@ -267,33 +282,28 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
             ..Default::default()
         },
     );
-    let previous_endpoint = std::env::var_os("TYPESAFE_ENDPOINT");
-    std::env::set_var("TYPESAFE_ENDPOINT", &jev_endpoint);
-    let app = support::build_test_app(home.path(), config, credentials).await;
-    if let Some(previous) = previous_endpoint {
-        std::env::set_var("TYPESAFE_ENDPOINT", previous);
-    } else {
-        std::env::remove_var("TYPESAFE_ENDPOINT");
-    }
-    let app_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind app");
-    let app_url = format!("http://{}", app_listener.local_addr().expect("app address"));
-    let app_server =
-        tokio::spawn(async move { axum::serve(app_listener, app).await.expect("serve app") });
+    credentials
+        .save_to_path(&home.path().join("credentials.toml"))
+        .expect("save credentials");
+    let app_server = support::server::start_server_with_env(
+        home.path(),
+        port,
+        secret,
+        &[("TYPESAFE_ENDPOINT", &jev_endpoint)],
+    )
+    .await;
 
-    let response = reqwest::Client::new()
-        .post(format!("{app_url}/api/chat"))
-        .json(&json!({"message": "Which editor does the user prefer?"}))
-        .send()
-        .await
-        .expect("chat request");
-    assert!(
-        response.status().is_success(),
-        "chat status: {}",
-        response.status()
-    );
-    let _ = response.bytes().await.expect("chat body");
-    let requests = captured.lock().expect("captured requests");
-    let provider_request = requests.first().expect("provider request");
+    app_server
+        .api
+        .post(
+            "/api/runs",
+            json!({"message": "Which editor does the user prefer?"}),
+        )
+        .await;
+    let provider_request = support::server::wait_until("provider request", || async {
+        captured.lock().expect("captured requests").first().cloned()
+    })
+    .await;
     assert!(matches!(
         provider_request["messages"][0]["role"].as_str(),
         Some("system" | "developer")
@@ -325,7 +335,7 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
     )
     .expect("write Jev artifact");
 
-    app_server.abort();
+    app_server.kill().await;
     provider_server.abort();
     jev_server.abort();
 }

@@ -74,7 +74,7 @@ async fn mock_completions(State(usage): State<Usage>, Json(body): Json<Value>) -
     let delta = if search {
         json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
             "index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()), "type": "function",
-            "function": {"name": "bash", "arguments": json!({"command": "rushdino memory search release --layer global --json"}).to_string()},
+            "function": {"name": "bash", "arguments": json!({"command": "rushdino memory search release --json"}).to_string()},
         }]}, "finish_reason": "tool_calls"}]})
     } else if has_tools {
         json!({"choices": [{"index": 0, "delta": {"content": "Done."}, "finish_reason": "stop"}]})

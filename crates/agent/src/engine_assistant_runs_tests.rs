@@ -29,6 +29,7 @@ async fn assistant_usage_metrics_record_the_execution_provider_and_model() {
         total_ms: Some(120),
         ttft_ms: Some(35),
         thinking: None,
+        anthropic_content: None,
     };
     let execution_identity = crate::tracing::ModelIdentity {
         provider: "openai-codex".to_owned(),
@@ -82,6 +83,65 @@ fn main_and_background_sessions_keep_their_rules() {
     assert!(!accepts_new_work("background", "bg-1", "other", true));
 }
 
+#[tokio::test]
+async fn runtime_events_persist_tool_outcomes_without_a_transport_sink() {
+    use std::sync::Arc;
+
+    use tokio::sync::mpsc;
+
+    use crate::{react_loop::StreamingEvent, runtime::AgentRuntime};
+
+    let runtime = Arc::new(AgentRuntime::in_memory().await.0);
+    let (run, _) = runtime
+        .submit_assistant_run("session", "conversation", "Test", "test", "test", "test")
+        .await
+        .expect("submit run");
+    let (tx, rx) = mpsc::channel(16);
+    for (tool, is_error) in [("read", false), ("shell", true)] {
+        tx.send(StreamingEvent::ToolStart {
+            tool_call_id: tool.to_owned(),
+            tool_name: tool.to_owned(),
+            args: serde_json::json!({}),
+        })
+        .await
+        .expect("queue tool start");
+        tx.send(StreamingEvent::ToolEnd {
+            tool_call_id: tool.to_owned(),
+            tool_name: tool.to_owned(),
+            result: "tool result".to_owned(),
+            is_error,
+        })
+        .await
+        .expect("queue tool end");
+    }
+    drop(tx);
+
+    super::forward_runtime_events(runtime.clone(), run.id.clone(), rx).await;
+
+    let detail = runtime
+        .get_run_detail(&run.id, 20)
+        .await
+        .expect("run detail");
+    assert!(detail.snapshot.active_tool.is_none());
+    let tools: Vec<_> = detail
+        .events
+        .iter()
+        .filter_map(|event| {
+            event
+                .tool_name
+                .as_deref()
+                .map(|tool| (event.event_type.as_str(), tool))
+        })
+        .collect();
+    for expected in [
+        ("tool_started", "read"),
+        ("tool_finished", "read"),
+        ("tool_started", "shell"),
+        ("tool_failed", "shell"),
+    ] {
+        assert!(tools.contains(&expected), "missing {expected:?}: {tools:?}");
+    }
+}
 
 mod recovery {
     use tokio::sync::oneshot;
@@ -284,31 +344,4 @@ mod recovery {
         let orphan = runtime.get_run("orphan").await.expect("orphan run");
         assert_eq!(orphan.state, RunState::Failed);
     }
-}
-
-#[test]
-fn streamed_output_is_written_at_most_once_per_interval_and_flushed_at_the_end() {
-    use super::OutputThrottle;
-    use std::time::{Duration, Instant};
-
-    let start = Instant::now();
-    let mut throttle = OutputThrottle::new(Duration::from_millis(500));
-    assert!(!throttle.pending(), "nothing streamed yet");
-
-    // The first chunk is written at once so readers see the reply begin.
-    assert!(throttle.push(start));
-    throttle.written(start);
-    // Later chunks inside the interval wait.
-    for ms in [10, 100, 499] {
-        assert!(!throttle.push(start + Duration::from_millis(ms)), "{ms}ms");
-    }
-    assert!(throttle.pending(), "unwritten chunks are remembered");
-    // The next chunk after the interval is written.
-    assert!(throttle.push(start + Duration::from_millis(500)));
-    throttle.written(start + Duration::from_millis(500));
-    assert!(!throttle.pending());
-
-    // A chunk the interval held back is still pending when the stream ends.
-    assert!(!throttle.push(start + Duration::from_millis(600)));
-    assert!(throttle.pending());
 }

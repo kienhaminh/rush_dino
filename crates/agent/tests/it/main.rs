@@ -7,4 +7,5 @@ mod image_backends;
 mod inbox_loop;
 mod jev_calibration;
 mod loop_stall;
+mod output_limit;
 mod tool_call_metrics;

@@ -1,18 +1,10 @@
-//! The provider, model and effort of an unattended run. The server names the provider (the last
-//! desktop chat pick, else the first profile that resolves); an agent's pinned model or tier
-//! wins, otherwise Jev picks the tier and effort within that provider.
-use std::{
-    collections::HashMap,
-    hash::{Hash, Hasher},
-    sync::{Arc, Mutex},
-};
+//! Unattended runs use the harness default unless an agent names a model or tier.
+use std::sync::Arc;
 
-use rushdino_common::{jev::JevClient, Result};
-use rushdino_providers::{types::ThinkingLevel, ModelTier, Provider};
+use rushdino_common::Result;
+use rushdino_providers::Provider;
 
 use crate::agent_manager::AgentTemplate;
-
-const ROUTE_MEMO_LIMIT: usize = 512;
 
 pub struct BackgroundProvider {
     pub provider: Arc<Provider>,
@@ -36,13 +28,6 @@ pub struct BackgroundChoice {
     pub provider_name: String,
     pub profile_id: Option<String>,
     pub model: String,
-    pub effort: Option<ThinkingLevel>,
-}
-
-impl BackgroundProvider {
-    pub fn trace_identity(&self) -> crate::tracing::ModelIdentity {
-        trace_identity(&self.provider, &self.provider_name, self.provider.model())
-    }
 }
 
 impl BackgroundChoice {
@@ -69,10 +54,6 @@ pub struct BackgroundModels {
     source: Option<Arc<dyn BackgroundProviderSource>>,
     fallback: Arc<Provider>,
     fallback_name: String,
-    jev: Option<Arc<JevClient>>,
-    /// Whether runs that name no model ask Jev; in manual mode they keep the chat model.
-    auto: bool,
-    routes: Arc<Mutex<HashMap<u64, (ModelTier, ThinkingLevel)>>>,
 }
 
 impl BackgroundModels {
@@ -80,16 +61,11 @@ impl BackgroundModels {
         source: Option<Arc<dyn BackgroundProviderSource>>,
         fallback: Arc<Provider>,
         fallback_name: String,
-        jev: Option<Arc<JevClient>>,
-        auto: bool,
     ) -> Self {
         Self {
             source,
             fallback,
             fallback_name,
-            jev,
-            auto,
-            routes: Arc::default(),
         }
     }
 
@@ -133,7 +109,7 @@ impl BackgroundModels {
         }
     }
 
-    /// The background provider's own model, without Jev routing.
+    /// The harness default provider and model.
     pub(crate) async fn runtime(&self) -> BackgroundChoice {
         let (provider, provider_name, profile_id) = self.provider().await;
         BackgroundChoice {
@@ -141,93 +117,17 @@ impl BackgroundModels {
             provider,
             provider_name,
             profile_id,
-            effort: None,
         }
     }
 
-    pub(crate) async fn choose(
-        &self,
-        input: &str,
-        template: Option<&AgentTemplate>,
-    ) -> BackgroundChoice {
+    pub(crate) async fn choose(&self, template: &AgentTemplate) -> BackgroundChoice {
         let (provider, provider_name, profile_id) = self.provider().await;
-        if let Some(chosen) = template
-            .map(|template| crate::model_choice::resolve_agent_model(template, &provider))
-            .filter(|chosen| chosen.source != "default")
-        {
-            return BackgroundChoice {
-                provider,
-                provider_name,
-                profile_id,
-                model: chosen.model,
-                effort: None,
-            };
-        }
-        let routed = if self.auto {
-            self.route(input).await
-        } else {
-            None
-        };
-        let (model, effort) = match routed {
-            Some((tier, effort)) => {
-                let tier = provider.cap_tier(tier, provider.model());
-                (provider.resolve_tier(tier).model, Some(effort))
-            }
-            None => (provider.model().to_owned(), None),
-        };
+        let chosen = crate::model_choice::resolve_agent_model(template, &provider);
         BackgroundChoice {
             provider,
             provider_name,
             profile_id,
-            model,
-            effort,
+            model: chosen.model,
         }
-    }
-
-    /// Jev's tier and effort for `input`; a text it already answered is not asked again.
-    pub(crate) async fn route(&self, input: &str) -> Option<(ModelTier, ThinkingLevel)> {
-        let jev = self.jev.as_ref()?;
-        let query: String = input.chars().take(4000).collect();
-        let key = {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            query.hash(&mut hasher);
-            hasher.finish()
-        };
-        if let Some(route) = self.routes.lock().ok()?.get(&key).cloned() {
-            return Some(route);
-        }
-        let decision = match tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            jev.route_model_effort(&query),
-        )
-        .await
-        {
-            Ok(Ok(decision)) => decision,
-            Ok(Err(err)) => {
-                tracing::warn!(error = %err, "Jev model/effort routing failed; using default model");
-                return None;
-            }
-            Err(_) => {
-                tracing::warn!("Jev model/effort routing timed out; using default model");
-                return None;
-            }
-        };
-        let (Some(tier), Some(effort)) = (
-            ModelTier::parse(&decision.tier),
-            ThinkingLevel::parse(&decision.effort),
-        ) else {
-            tracing::warn!(
-                ?decision,
-                "Jev routed to an unknown tier or effort; using default model"
-            );
-            return None;
-        };
-        if let Ok(mut routes) = self.routes.lock() {
-            if routes.len() >= ROUTE_MEMO_LIMIT {
-                routes.clear();
-            }
-            routes.insert(key, (tier, effort.clone()));
-        }
-        Some((tier, effort))
     }
 }

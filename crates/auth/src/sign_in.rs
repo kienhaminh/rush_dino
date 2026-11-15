@@ -59,6 +59,7 @@ pub async fn complete(
         ref other => return Err(unsupported(other)),
     };
     let _lock = TOKENS_LOCK.lock().await;
+    let _file_lock = lock_credentials(credentials_path).await?;
     let mut credentials = CredentialsConfig::load_from_path(credentials_path)?;
     let secrets = credentials.profiles.entry(profile.id.clone()).or_default();
     secrets.access_token = Some(tokens.access_token);
@@ -77,6 +78,7 @@ pub async fn valid_access_token(
     credentials_path: &Path,
 ) -> Result<String> {
     let _lock = TOKENS_LOCK.lock().await;
+    let _file_lock = lock_credentials(credentials_path).await?;
     if credentials_path.exists() {
         *credentials = CredentialsConfig::load_from_path(credentials_path)?;
     }
@@ -86,9 +88,14 @@ pub async fn valid_access_token(
         .ok_or_else(|| not_signed_in(profile))?
         .to_owned();
     let now = rushdino_common::time::unix_secs() as i64;
+    let refresh_before = if profile.provider_kind == Provider::Anthropic {
+        now + 300
+    } else {
+        now
+    };
     if secrets
         .and_then(|secrets| secrets.token_expires_at)
-        .is_none_or(|expires_at| expires_at > now)
+        .is_none_or(|expires_at| expires_at > refresh_before)
     {
         return Ok(access_token);
     }
@@ -96,23 +103,51 @@ pub async fn valid_access_token(
         .and_then(|secrets| non_empty(secrets.refresh_token.as_deref()))
         .ok_or_else(|| sign_in_again(profile))?
         .to_owned();
-    let tokens = match refresh(&profile.provider_kind, &refresh_token).await {
-        Ok(tokens) => tokens,
-        Err(err) => {
-            tracing::warn!("OAuth refresh failed for profile '{}': {err}", profile.id);
-            return Err(sign_in_again(profile));
+    let profile = profile.clone();
+    let path = credentials_path.to_owned();
+    let mut current = credentials.clone();
+    // Once rotation starts, the credential owner must save its result even if the caller leaves.
+    let (token, updated) = tokio::spawn(async move {
+        let _token_guard = _lock;
+        let _file_guard = _file_lock;
+        let result = refresh_and_store(&profile, &mut current, &path, &refresh_token).await;
+        if result.is_err() {
+            tracing::warn!(profile_id = %profile.id, "OAuth refresh could not complete and persist");
         }
-    };
+        result.map(|token| (token, current))
+    })
+    .await
+    .map_err(|error| AppError::Agent(format!("OAuth refresh task failed: {error}")))??;
+    *credentials = updated;
+    Ok(token)
+}
+
+async fn refresh_and_store(
+    profile: &ProviderProfile,
+    credentials: &mut CredentialsConfig,
+    credentials_path: &Path,
+    refresh_token: &str,
+) -> Result<String> {
+    let tokens = refresh(&profile.provider_kind, refresh_token)
+        .await
+        .map_err(|_| sign_in_again(profile))?;
     if credentials_path.exists() {
         *credentials = CredentialsConfig::load_from_path(credentials_path)?;
     }
-    match store_refreshed_tokens(credentials, &profile.id, &refresh_token, &tokens)? {
+    match store_refreshed_tokens(credentials, &profile.id, refresh_token, &tokens)? {
         Stored::Refreshed => {
             credentials.save_to_path(credentials_path)?;
             Ok(tokens.access_token)
         }
         Stored::Adopted(token) => Ok(token),
     }
+}
+
+async fn lock_credentials(credentials_path: &Path) -> Result<rushdino_common::config::ConfigLock> {
+    let config_path = credentials_path.with_file_name("config.toml");
+    tokio::task::spawn_blocking(move || rushdino_common::config::lock_config(&config_path))
+        .await
+        .map_err(|error| AppError::Agent(format!("configuration lock failed: {error}")))?
 }
 
 async fn refresh(provider: &Provider, refresh_token: &str) -> Result<OAuthTokens> {

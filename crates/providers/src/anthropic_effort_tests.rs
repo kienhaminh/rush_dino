@@ -4,12 +4,19 @@ use crate::types::{ChatRequest, ThinkingLevel};
 #[test]
 fn current_claude_models_send_native_effort_instead_of_a_token_budget() {
     for model in [
+        "claude-fable-5-2",
         "claude-fable-5-1",
         "claude-opus-5-5",
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
     ] {
-        for (level, expected) in [(ThinkingLevel::Xhigh, "xhigh"), (ThinkingLevel::Max, "max")] {
+        for (level, expected) in [
+            (ThinkingLevel::Low, "low"),
+            (ThinkingLevel::Medium, "medium"),
+            (ThinkingLevel::High, "high"),
+            (ThinkingLevel::Xhigh, "xhigh"),
+            (ThinkingLevel::Max, "max"),
+        ] {
             let request = ChatRequest {
                 messages: vec![],
                 tools: None,

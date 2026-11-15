@@ -1,6 +1,8 @@
 //! Test-only child server. Production `main` never calls the relaxed state builder.
 use rushdino_common::config::API_SECRET_ENV;
 
+mod dream_control;
+
 fn main() {
     // Match production's secret handoff before any worker thread can inherit it.
     let api_secret = std::env::var(API_SECRET_ENV)
@@ -27,7 +29,10 @@ fn main() {
             args[3].clone().into(),
         ))
     } else {
-        runtime.block_on(rushdino_server::run_server_for_tests(api_secret))
+        runtime.block_on(rushdino_server::run_server_for_tests(
+            api_secret,
+            dream_control::mount,
+        ))
     };
     if let Err(error) = result {
         eprintln!("test server error: {error}");

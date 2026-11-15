@@ -148,6 +148,8 @@ pub struct ChatResponse {
     pub ttft_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anthropic_content: Option<Vec<serde_json::Value>>,
 }
 
 impl ChatResponse {
@@ -164,6 +166,7 @@ impl ChatResponse {
             total_ms: None,
             ttft_ms: None,
             thinking: None,
+            anthropic_content: None,
         };
         while let Some(chunk) = stream.recv().await {
             if let Some(error) = chunk.error {
@@ -173,6 +176,12 @@ impl ChatResponse {
             response.tool_calls.extend(chunk.tool_calls);
             if let Some(delta) = chunk.thinking_delta {
                 response.thinking.get_or_insert_default().push_str(&delta);
+            }
+            if let Some(blocks) = chunk.anthropic_content {
+                response
+                    .anthropic_content
+                    .get_or_insert_default()
+                    .extend(blocks);
             }
             if chunk.usage.is_some() {
                 response.usage = chunk.usage;
@@ -207,6 +216,8 @@ pub struct ChatChunk {
     pub usage: Option<Usage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking_delta: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anthropic_content: Option<Vec<serde_json::Value>>,
     /// Wall-clock milliseconds for the entire provider call (set on the final done chunk).
     #[serde(default)]
     pub total_ms: Option<i64>,
@@ -227,6 +238,7 @@ impl ChatChunk {
             finish_reason: None,
             usage: None,
             thinking_delta: None,
+            anthropic_content: None,
             total_ms: None,
             ttft_ms: None,
             error: None,
@@ -310,8 +322,35 @@ pub enum OpenAIAuth {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum AnthropicAuth {
-    ApiKey { api_key: String },
-    OAuth { access_token: String },
+    ApiKey {
+        api_key: String,
+    },
+    OAuth {
+        access_token: String,
+    },
+    /// A pinned connection whose token is resolved again before every request.
+    OAuthProfile {
+        profile: rushdino_common::config::ProviderProfile,
+        credentials_path: std::path::PathBuf,
+    },
+}
+
+impl AnthropicAuth {
+    pub async fn oauth_token(&self) -> rushdino_common::Result<String> {
+        match self {
+            Self::OAuth { access_token } => Ok(access_token.trim().to_owned()),
+            Self::OAuthProfile {
+                profile,
+                credentials_path,
+            } => {
+                let mut credentials = rushdino_common::CredentialsConfig::default();
+                rushdino_auth::valid_access_token(profile, &mut credentials, credentials_path).await
+            }
+            Self::ApiKey { .. } => Err(rushdino_common::AppError::Validation(
+                "OAuth profile required".into(),
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

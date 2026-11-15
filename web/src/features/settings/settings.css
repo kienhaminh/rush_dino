@@ -218,10 +218,6 @@
   overflow-wrap: anywhere;
 }
 
-.workspace-shell .quiet-header[data-settings]::before {
-  display: none;
-}
-
 .settings-provider-usage {
   margin: 0 0 16px 32px;
   font-size: var(--type-micro);

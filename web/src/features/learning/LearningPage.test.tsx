@@ -70,8 +70,7 @@ const skillProposal = {
   decidedAt: null,
 };
 
-function serve(sent: Sent[], options: { stale?: boolean } = {}) {
-  let status = "proposed";
+function serve(sent: Sent[]) {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const method = init?.method ?? "GET";
@@ -84,22 +83,23 @@ function serve(sent: Sent[], options: { stale?: boolean } = {}) {
       return Response.json({ proposals: [] });
     if (path === "/api/dreams/skill-proposals") {
       return Response.json({
-        proposals: [{ ...skillProposal, status }],
+        proposals: [skillProposal],
         skippedObservations: [{ id: "skipped", content: "too long" }],
       });
     }
-    if (path === "/api/dreams/skill-proposals/skill-1/decision") {
-      const decision = JSON.parse(String(init?.body)).decision;
-      if (decision === "acknowledged" && options.stale)
-        return Response.json(
-          { error: "skill base changed since proposal" },
-          { status: 409 },
-        );
-      status = decision;
-      return Response.json({ ...skillProposal, status });
-    }
     if (path === "/api/dreams/journal")
-      return Response.json({ changes: [proposal], effects: {} });
+      return Response.json({
+        changes: [
+          proposal,
+          {
+            ...proposal,
+            id: "c-applied",
+            status: "applied",
+            text: "When handing off, list open questions.",
+          },
+        ],
+        effects: {},
+      });
     if (path === "/api/dreams/records")
       return Response.json({
         records: [
@@ -127,14 +127,7 @@ function serve(sent: Sent[], options: { stale?: boolean } = {}) {
         ],
         budgetChars: 2000,
       });
-    if (path === "/api/dreams?limit=1") return Response.json({ runs: [] });
-    if (method === "POST" && path === "/api/dreams")
-      return Response.json(
-        { run: { id: "d-2", status: "running" } },
-        { status: 202 },
-      );
-    if (method === "POST" && path.endsWith("/approve"))
-      return Response.json({ ...proposal, status: "approved" });
+    if (path === "/api/dreams?limit=20") return Response.json({ runs: [] });
     return new Response("not found", { status: 404 });
   }) as typeof fetch;
 }
@@ -172,7 +165,7 @@ function button(name: string) {
   );
 }
 
-test("shows the global proposals and pins, and approves against the proposed version", async () => {
+test("shows the global journal and pins without mutation controls", async () => {
   const sent: Sent[] = [];
   serve(sent);
   await render();
@@ -184,29 +177,61 @@ test("shows the global proposals and pins, and approves against the proposed ver
   expect(text).toContain("Applies to: Summarize the standup");
   expect(text).toContain("Trả lời tôi bằng tiếng Việt.");
   expect(text).toContain("response language");
+  expect(text).toContain("When handing off, list open questions.");
+  expect(text).toContain("Applied");
   expect(sent.some((item) => item.path === "/api/dreams/journal")).toBe(true);
-
-  await act(async () => button("Approve")!.click());
-  await flush();
-  expect(
-    sent.find((item) => item.path === "/api/dreams/journal/c-1/approve"),
-  ).toEqual({
-    method: "POST",
-    path: "/api/dreams/journal/c-1/approve",
-    body: { expectedVersion: 0 },
-  });
+  expect(text).toContain("No dreams recorded yet.");
+  for (const name of ["Dream now", "Approve", "Reject", "Undo"])
+    expect(button(name)).toBeUndefined();
+  expect(sent.every((item) => item.method === "GET")).toBe(true);
 });
 
-test("Dream now starts an install-wide dream", async () => {
+test("observes scheduled dreams, including ones completed between reads", async () => {
   const sent: Sent[] = [];
   serve(sent);
   await render();
-  await act(async () => button("Dream now")!.click());
-  await flush();
-  expect(
-    sent.find((item) => item.method === "POST" && item.path === "/api/dreams")
-      ?.body,
-  ).toBeUndefined();
+  const { learningKeys } = await import("./api");
+  await act(async () =>
+    client.setQueryData(learningKeys.runs, {
+      runs: [
+        {
+          id: "auto-1",
+          status: "running",
+          trigger: "schedule",
+          startedAt: "2026-11-14T01:00:00Z",
+          finishedAt: null,
+          detail: null,
+        },
+      ],
+    }),
+  );
+  await waitFor(() => document.body.textContent?.includes("running") ?? false);
+  expect(document.body.textContent).toContain("Scheduled");
+  const readsBefore = sent.filter(
+    (item) => item.path === "/api/dreams/journal",
+  ).length;
+  await act(async () =>
+    client.setQueryData(learningKeys.runs, {
+      runs: [
+        {
+          id: "auto-2",
+          status: "completed",
+          trigger: "schedule",
+          startedAt: "2026-11-15T01:00:00Z",
+          finishedAt: "2026-11-15T01:02:00Z",
+          detail: "Recorded two observations.",
+        },
+      ],
+    }),
+  );
+  await waitFor(
+    () =>
+      sent.filter((item) => item.path === "/api/dreams/journal").length >
+      readsBefore,
+  );
+  expect(document.body.textContent).toContain("Recorded two observations.");
+  expect(document.body.textContent).toContain("completed");
+  expect(sent.every((item) => item.method === "GET")).toBe(true);
 });
 
 async function waitFor(check: () => boolean) {
@@ -217,73 +242,42 @@ async function waitFor(check: () => boolean) {
   throw new Error("Timed out waiting for the expected UI state");
 }
 
-test("reviews evidence and diff, and records acknowledgement", async () => {
+test("reads proposal evidence and diff without decision controls", async () => {
   const sent: Sent[] = [];
   serve(sent);
   await render();
-  await waitFor(() => !!button("Review"));
+  await waitFor(() => !!button("View details"));
   expect(document.body.textContent).toContain(
     "1 observation was not evaluated",
   );
-  await act(async () => button("Review")!.click());
-  await waitFor(() => !!button("Acknowledge"));
+  await act(async () => button("View details")!.click());
+  await waitFor(() => !!document.querySelector('[role="dialog"]'));
   const text = document.body.textContent ?? "";
-  expect(text).toContain("Review handoff proposal");
-  expect(text).toContain("A decision does not apply changes to any file");
+  expect(text).toContain("handoff proposal");
+  expect(text).toContain("Read-only log");
   expect(text).toContain("Blockers were missing");
   expect(text).toContain("The handoff missed blockers");
   expect(text).toContain("User · Correction · Conversation");
   expect(text).toContain("Base version: 123456789abc");
   expect(text).toContain("-old handoff\n+include blockers");
   expect(text).toContain("Not evaluated");
-  await act(async () => button("Acknowledge")!.click());
-  await waitFor(
-    () => document.body.textContent?.includes("Acknowledged") ?? false,
-  );
-  expect(sent.find((item) => item.path.endsWith("/skill-1/decision"))).toEqual({
-    method: "POST",
-    path: "/api/dreams/skill-proposals/skill-1/decision",
-    body: { decision: "acknowledged" },
-  });
+  expect(button("Acknowledge")).toBeUndefined();
+  expect(button("Dismiss")).toBeUndefined();
+  expect(sent.every((item) => item.method === "GET")).toBe(true);
   expect(document.body.textContent).toContain("Trả lời tôi bằng tiếng Việt.");
-});
-
-test("a stale skill proposal cannot be acknowledged but can be dismissed", async () => {
-  const sent: Sent[] = [];
-  serve(sent, { stale: true });
-  await render();
-  await waitFor(() => !!button("Review"));
-  await act(async () => button("Review")!.click());
-  await waitFor(() => !!button("Acknowledge"));
-  await act(async () => button("Acknowledge")!.click());
-  await waitFor(() => !!document.querySelector('[role="alert"]'));
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-    "changed since it was created",
-  );
-  expect(button("Acknowledge")?.disabled).toBe(true);
-  expect(button("Dismiss")?.disabled).toBe(false);
-  await act(async () => button("Dismiss")!.click());
-  await waitFor(
-    () => document.body.textContent?.includes("Dismissed") ?? false,
-  );
-  expect(
-    sent
-      .filter((item) => item.path.endsWith("/skill-1/decision"))
-      .map((item) => item.body),
-  ).toEqual([{ decision: "acknowledged" }, { decision: "dismissed" }]);
 });
 
 test("a review link opens the requested proposal and closes cleanly", async () => {
   const sent: Sent[] = [];
   serve(sent);
   await render("/learning?proposal=skill-1");
-  await waitFor(() => !!button("Acknowledge"));
-  expect(document.body.textContent).toContain("Review handoff proposal");
+  await waitFor(() => !!document.querySelector('[role="dialog"]'));
+  expect(document.body.textContent).toContain("handoff proposal");
   expect(document.body.textContent).toContain("The handoff missed blockers");
   const close = button("Close");
   expect(close).not.toBeNull();
   await act(async () => close!.click());
-  await waitFor(() => !button("Acknowledge"));
+  await waitFor(() => !document.querySelector('[role="dialog"]'));
   expect(
     document.querySelector('[data-testid="location"]')?.textContent,
   ).not.toContain("proposal=");
@@ -299,7 +293,7 @@ test("a review link to a missing proposal explains that it is unavailable", asyn
         "This skill proposal is no longer available.",
       ) ?? false,
   );
-  expect(button("Review")).toBeDefined();
+  expect(button("View details")).toBeDefined();
   expect(button("Acknowledge")).toBeUndefined();
   expect(sent.filter((item) => item.method === "POST")).toHaveLength(0);
 });

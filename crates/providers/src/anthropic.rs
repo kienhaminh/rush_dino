@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use futures::StreamExt;
 use reqwest::{Client, RequestBuilder};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -26,6 +25,7 @@ impl AnthropicProvider {
             AnthropicAuth::OAuth { access_token } => AnthropicAuth::OAuth {
                 access_token: access_token.trim().to_owned(),
             },
+            profile @ AnthropicAuth::OAuthProfile { .. } => profile,
         };
         Self {
             client: crate::http::client(),
@@ -43,34 +43,41 @@ impl AnthropicProvider {
     }
 
     pub fn endpoint(&self) -> String {
-        if let Some(base) = &self.base_url {
+        let endpoint = if let Some(base) = &self.base_url {
             format!("{}/v1/messages", base.trim_end_matches('/'))
         } else {
             "https://api.anthropic.com/v1/messages".to_owned()
+        };
+        if self.is_oauth() {
+            format!("{endpoint}?beta=true")
+        } else {
+            endpoint
         }
     }
 
     /// Applies the correct authentication headers based on auth method.
     /// OAuth requires Bearer token + specific beta flags + Claude Code identity headers.
-    fn authenticate(&self, req: RequestBuilder) -> RequestBuilder {
-        match &self.auth {
+    async fn authenticate(&self, req: RequestBuilder) -> Result<RequestBuilder> {
+        Ok(match &self.auth {
             AnthropicAuth::ApiKey { api_key } => req.header("x-api-key", api_key),
-            AnthropicAuth::OAuth { access_token } => req
-                .bearer_auth(access_token)
-                .header(
-                    "anthropic-beta",
-                    "claude-code-20250219,oauth-2025-04-20,fine-grained-tool-streaming-2025-05-14",
-                )
-                .header("user-agent", "claude-cli/1.0.0")
+            AnthropicAuth::OAuth { .. } | AnthropicAuth::OAuthProfile { .. } => req
+                .bearer_auth(self.auth.oauth_token().await?)
+                .header("anthropic-beta", "claude-code-20250219,oauth-2025-04-20")
+                .header("user-agent", "claude-cli/2.1.322")
+                .header("accept", "application/json")
+                .header("anthropic-dangerous-direct-browser-access", "true")
                 .header("x-app", "cli"),
-        }
+        })
     }
 
     pub fn is_oauth(&self) -> bool {
-        matches!(self.auth, AnthropicAuth::OAuth { .. })
+        !matches!(self.auth, AnthropicAuth::ApiKey { .. })
     }
 
     pub async fn chat(&self, mut request: ChatRequest) -> Result<ChatResponse> {
+        if self.is_oauth() {
+            return ChatResponse::collect(self.stream_chat(request).await?).await;
+        }
         let model = request.model.take().unwrap_or_else(|| self.model.clone());
         let body = to_anthropic_body(request, model, false, self.is_oauth());
 
@@ -80,6 +87,7 @@ impl AnthropicProvider {
         // A whole reply arrives at once, so this call keeps a total limit.
         let response = crate::http::send(
             self.authenticate(self.client.post(self.endpoint()))
+                .await?
                 .header("anthropic-version", "2023-06-01")
                 .json(&body)
                 .timeout(std::time::Duration::from_secs(300)),
@@ -154,43 +162,53 @@ impl AnthropicProvider {
             total_ms,
             ttft_ms: None,
             thinking,
+            anthropic_content: payload.get("content").and_then(Value::as_array).cloned(),
         })
     }
 
     pub async fn stream_chat(&self, request: ChatRequest) -> Result<mpsc::Receiver<ChatChunk>> {
         let (tx, rx) = mpsc::channel(128);
+        let mut tool_names = HashMap::new();
+        if self.is_oauth() {
+            for tool in request.tools.as_deref().unwrap_or_default() {
+                if tool_names
+                    .insert(oauth_tool_name(&tool.name).to_owned(), tool.name.clone())
+                    .is_some()
+                {
+                    return Err(AppError::Validation(
+                        "Claude OAuth tool names collide after normalization".into(),
+                    ));
+                }
+            }
+        }
         let model = request.model.clone().unwrap_or_else(|| self.model.clone());
         let body = to_anthropic_body(request, model, true, self.is_oauth());
 
         tracing::debug!(model = %body["model"].as_str().unwrap_or("unknown"), "anthropic stream_chat request");
 
-        let call_start = std::time::Instant::now();
-        let response = crate::http::send(
+        let call_start = tokio::time::Instant::now();
+        let response = crate::http::send_stream(
             self.authenticate(self.client.post(self.endpoint()))
+                .await?
                 .header("anthropic-version", "2023-06-01")
                 .json(&body),
+            call_start,
         )
         .await
-        .map_err(|e| {
-            AppError::ProviderFailed(ProviderFailure::request(&e, crate::http::READ_TIMEOUT))
-        })?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let err_body = response.text().await.unwrap_or_default();
-            return Err(AppError::ProviderFailed(ProviderFailure::http(
-                status, &err_body,
-            )));
-        }
+        .map_err(AppError::ProviderFailed)?;
 
         crate::spawn_stream(tx.clone(), async move {
+            let mut watchdog = crate::http::StreamWatchdog::new(call_start);
             let mut stream = response.bytes_stream();
-            let mut buffer = String::new();
+            let mut buffer = Vec::new();
 
             // Accumulate streaming tool call inputs keyed by index.
             // Anthropic sends: content_block_start (type=tool_use, id, name)
             //                  content_block_delta (type=input_json_delta, partial_json)
             //                  content_block_stop
+            let mut native_blocks = std::collections::BTreeMap::<u64, Value>::new();
+            let mut native_inputs = HashMap::<u64, String>::new();
+            let mut malformed_input = false;
             let mut pending_tools: Vec<ToolCall> = Vec::new();
             let mut tool_slots: HashMap<u64, usize> = HashMap::new();
             let mut input_tokens: u32 = 0;
@@ -202,20 +220,29 @@ impl AnthropicProvider {
             let mut stopped = false;
             let mut finish_reason = None;
 
-            while let Some(item) = stream.next().await {
+            'events: while let Some(item) = watchdog.next(&mut stream).await {
                 let chunk = match item {
                     Ok(chunk) => chunk,
                     Err(e) => {
-                        let failure = ProviderFailure::stream(format!("stream dropped: {e}"));
-                        let _ = tx.send(ChatChunk::failed(failure)).await;
+                        let _ = tx.send(ChatChunk::failed(e)).await;
                         return;
                     }
                 };
-                buffer.push_str(&String::from_utf8_lossy(&chunk));
+                buffer.extend_from_slice(&chunk);
 
-                while let Some(idx) = buffer.find('\n') {
-                    let line = buffer[..idx].trim().to_owned();
-                    buffer = buffer[idx + 1..].to_owned();
+                while let Some(idx) = buffer.iter().position(|byte| *byte == b'\n') {
+                    let line = match std::str::from_utf8(&buffer[..idx]) {
+                        Ok(line) => line.trim().to_owned(),
+                        Err(_) => {
+                            let _ = tx
+                                .send(ChatChunk::failed(ProviderFailure::stream(
+                                    "invalid UTF-8 in Anthropic stream",
+                                )))
+                                .await;
+                            return;
+                        }
+                    };
+                    buffer.drain(..=idx);
 
                     if !line.starts_with("data:") {
                         continue;
@@ -230,6 +257,21 @@ impl AnthropicProvider {
 
                     let event_type = value.get("type").and_then(Value::as_str).unwrap_or("");
 
+                    if (event_type == "content_block_delta"
+                        && ["text", "thinking", "partial_json"].iter().any(|key| {
+                            value
+                                .get("delta")
+                                .and_then(|delta| delta.get(key))
+                                .and_then(Value::as_str)
+                                .is_some_and(|text| !text.is_empty())
+                        }))
+                        || (event_type == "content_block_start"
+                            && value.pointer("/content_block/type").and_then(Value::as_str)
+                                == Some("tool_use"))
+                    {
+                        watchdog.progress();
+                    }
+
                     match event_type {
                         "error" => {
                             let message = value
@@ -241,7 +283,10 @@ impl AnthropicProvider {
                             let _ = tx.send(ChatChunk::failed(failure)).await;
                             return;
                         }
-                        "message_stop" => stopped = true,
+                        "message_stop" => {
+                            stopped = true;
+                            break 'events;
+                        }
                         "message_start" => {
                             if let Some(u) = value.pointer("/message/usage") {
                                 let (input, read, write) = anthropic_input_usage(u);
@@ -251,6 +296,11 @@ impl AnthropicProvider {
                             }
                         }
                         "content_block_start" => {
+                            if let (Some(index), Some(block)) =
+                                (value["index"].as_u64(), value.get("content_block"))
+                            {
+                                native_blocks.insert(index, block.clone());
+                            }
                             if value.pointer("/content_block/type").and_then(Value::as_str)
                                 == Some("tool_use")
                             {
@@ -269,12 +319,27 @@ impl AnthropicProvider {
                                 }
                                 pending_tools.push(ToolCall {
                                     id,
-                                    name,
+                                    name: tool_names.get(&name).cloned().unwrap_or(name),
                                     arguments: json!({}),
                                 });
                             }
                         }
                         "content_block_delta" => {
+                            if let Some(index) = value["index"].as_u64() {
+                                if let Some(block) = native_blocks.get_mut(&index) {
+                                    for key in ["text", "thinking", "signature"] {
+                                        if let Some(delta) = value["delta"][key].as_str() {
+                                            let mut text =
+                                                block[key].as_str().unwrap_or_default().to_owned();
+                                            text.push_str(delta);
+                                            block[key] = json!(text);
+                                        }
+                                    }
+                                    if let Some(delta) = value["delta"]["partial_json"].as_str() {
+                                        native_inputs.entry(index).or_default().push_str(delta);
+                                    }
+                                }
+                            }
                             let slot = value
                                 .get("index")
                                 .and_then(Value::as_u64)
@@ -303,6 +368,16 @@ impl AnthropicProvider {
                             }
                         }
                         "content_block_stop" => {
+                            if let Some(index) = value["index"].as_u64() {
+                                if let Some(input) = native_inputs.remove(&index) {
+                                    if let Some(block) = native_blocks.get_mut(&index) {
+                                        match serde_json::from_str::<Value>(&input) {
+                                            Ok(input) => block["input"] = input,
+                                            Err(_) => malformed_input = true,
+                                        }
+                                    }
+                                }
+                            }
                             let tool = value
                                 .get("index")
                                 .and_then(Value::as_u64)
@@ -346,6 +421,18 @@ impl AnthropicProvider {
                 return;
             }
 
+            if malformed_input && finish_reason.as_deref() != Some("max_tokens") {
+                let _ = tx
+                    .send(ChatChunk::failed(ProviderFailure::stream(
+                        "invalid Anthropic tool input",
+                    )))
+                    .await;
+                return;
+            }
+            if finish_reason.as_deref() == Some("max_tokens") {
+                native_blocks.retain(|_, block| block["type"] != "tool_use");
+            }
+
             // Flush any remaining tool calls in case message_delta was not received.
             if !pending_tools.is_empty() {
                 let _ = tx.send(ChatChunk::calls(pending_tools)).await;
@@ -366,6 +453,7 @@ impl AnthropicProvider {
 
             let _ = tx
                 .send(ChatChunk {
+                    anthropic_content: Some(native_blocks.into_values().collect()),
                     usage: final_usage,
                     finish_reason,
                     total_ms: Some(call_start.elapsed().as_millis() as i64),
@@ -391,6 +479,33 @@ fn append_tool_partial(pending_tools: &mut [ToolCall], slot: usize, partial: &st
 }
 
 const CLAUDE_CODE_IDENTITY: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
+
+fn oauth_tool_name(name: &str) -> &str {
+    const NAMES: &[&str] = &[
+        "Read",
+        "Write",
+        "Edit",
+        "Bash",
+        "Grep",
+        "Glob",
+        "AskUserQuestion",
+        "EnterPlanMode",
+        "ExitPlanMode",
+        "KillShell",
+        "NotebookEdit",
+        "Skill",
+        "Task",
+        "TaskOutput",
+        "TodoWrite",
+        "WebFetch",
+        "WebSearch",
+    ];
+    NAMES
+        .iter()
+        .find(|candidate| candidate.eq_ignore_ascii_case(name))
+        .copied()
+        .unwrap_or(name)
+}
 
 /// Strip unpaired Unicode surrogates that would cause Anthropic API errors.
 fn sanitize_surrogates(s: &str) -> String {
@@ -528,6 +643,47 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
             breakpoints_count += 1;
         }
 
+        let native = if matches!(m.role, rushdino_common::models::Role::Tool) {
+            Some(vec![
+                json!({"type":"tool_result", "tool_use_id":m.id, "content":m.content}),
+            ])
+        } else if matches!(m.role, rushdino_common::models::Role::Assistant) {
+            m.anthropic_content.clone().or_else(|| {
+                m.tool_calls.as_ref().filter(|calls| !calls.is_empty()).map(|calls| {
+                    let mut blocks = Vec::new();
+                    if !m.content.is_empty() { blocks.push(json!({"type":"text", "text":m.content})); }
+                    blocks.extend(calls.iter().map(|call| json!({"type":"tool_use", "id":call.id,
+                        "name":if is_oauth { oauth_tool_name(&call.name) } else { &call.name }, "input":call.arguments})));
+                    blocks
+                })
+            })
+        } else {
+            None
+        };
+        if let Some(mut blocks) = native.filter(|blocks| !blocks.is_empty()) {
+            if is_bp {
+                if let Some(block) = blocks
+                    .iter_mut()
+                    .rev()
+                    .find(|b| !matches!(b["type"].as_str(), Some("thinking" | "redacted_thinking")))
+                {
+                    block["cache_control"] = json!({"type":"ephemeral"});
+                }
+            }
+            if let Some(last) = merged
+                .last_mut()
+                .filter(|last| last["role"].as_str() == Some(role))
+            {
+                if let Some(text) = last["content"].as_str() {
+                    last["content"] = json!([{"type":"text", "text":text}]);
+                }
+                last["content"].as_array_mut().unwrap().extend(blocks);
+                last["_has_blocks"] = json!(true);
+            } else {
+                merged.push(json!({"role":role,"content":blocks,"_has_blocks":true}));
+            }
+            continue;
+        }
         if let Some(last) = merged.last_mut() {
             if last.get("role").and_then(Value::as_str) == Some(role) {
                 if m.is_ephemeral == Some(true)
@@ -609,7 +765,7 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
         defs.into_iter()
             .map(|t| {
                 json!({
-                    "name": t.name,
+                    "name": if is_oauth { oauth_tool_name(&t.name) } else { &t.name },
                     "description": t.description,
                     "input_schema": t.parameters,
                 })
@@ -681,6 +837,60 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
         }
     } else if let Some(temperature) = request.temperature {
         body["temperature"] = json!(temperature);
+    }
+
+    if is_oauth {
+        let caller_text = body["system"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .filter_map(|block| block["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        body["system"] = json!([{"type":"text", "text":CLAUDE_CODE_IDENTITY, "cache_control":{"type":"ephemeral"}}]);
+        if !caller_text.is_empty() {
+            body["system"].as_array_mut().unwrap().push(
+                json!({"type":"text", "text":caller_text, "cache_control":{"type":"ephemeral"}}),
+            );
+        }
+        if let Some(tools) = body["tools"].as_array_mut() {
+            for tool in tools.iter_mut() {
+                tool["eager_input_streaming"] = json!(true);
+            }
+            if let Some(last) = tools.last_mut() {
+                last["cache_control"] = json!({"type":"ephemeral"});
+            }
+        }
+        if let Some(messages) = body["messages"].as_array_mut() {
+            for message in messages.iter_mut() {
+                if let Some(blocks) = message["content"].as_array_mut() {
+                    for block in blocks {
+                        if let Some(object) = block.as_object_mut() {
+                            object.remove("cache_control");
+                        }
+                    }
+                }
+            }
+            if let Some(last) = messages.last_mut() {
+                if let Some(text) = last["content"].as_str() {
+                    last["content"] = json!([{"type":"text", "text":text}]);
+                }
+                if let Some(block) = last["content"].as_array_mut().and_then(|blocks| {
+                    blocks.iter_mut().rev().find(|block| {
+                        !matches!(
+                            block["type"].as_str(),
+                            Some("thinking" | "redacted_thinking")
+                        )
+                    })
+                }) {
+                    block["cache_control"] = json!({"type":"ephemeral"});
+                }
+            }
+        }
+        if thinking_enabled {
+            body["thinking"]["display"] = json!("summarized");
+        }
     }
 
     body

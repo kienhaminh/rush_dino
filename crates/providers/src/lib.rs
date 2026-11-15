@@ -168,10 +168,7 @@ impl ProviderService {
                     .map(str::to_owned);
                 p.stream_chat(
                     request,
-                    openai::completions::CompletionsStreamOptions {
-                        reasoning_effort,
-                        ..Default::default()
-                    },
+                    openai::completions::CompletionsStreamOptions { reasoning_effort },
                 )
                 .await
             }
@@ -188,16 +185,6 @@ impl ProviderService {
             Self::Vercel(_) => "vercel",
             Self::Anthropic(_) => "anthropic",
             Self::OpenCode(_) => "opencode",
-        }
-    }
-
-    /// Subscription/OAuth auth: calls cost nothing per call.
-    pub fn subscription_auth(&self) -> bool {
-        match self {
-            Self::OpenAI(p) => p.is_codex(),
-            Self::OpenRouter(_) | Self::Vercel(_) => false,
-            Self::Anthropic(p) => p.is_oauth(),
-            Self::OpenCode(p) => p.plan() == opencode::OpenCodePlan::Go,
         }
     }
 
@@ -262,18 +249,6 @@ impl ProviderService {
         tier::cap_tier(&kind, &auth, tier, ceiling)
     }
 
-    /// Whether `model` may be pinned on this profile.
-    pub fn check_pinned_model(&self, model: &str) -> std::result::Result<(), String> {
-        if self.has_custom_endpoint() {
-            return tier::check_model_name(model);
-        }
-        if let Self::OpenCode(p) = self {
-            return p.check_model(model.trim());
-        }
-        let (kind, auth) = self.kind_and_auth();
-        tier::check_pinned_model(&kind, &auth, model)
-    }
-
     fn has_custom_endpoint(&self) -> bool {
         match self {
             Self::OpenAI(p) => !p.uses_official_endpoint(),
@@ -311,3 +286,6 @@ where
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod stall_tests;

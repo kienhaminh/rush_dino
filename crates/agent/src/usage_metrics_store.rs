@@ -8,18 +8,6 @@ use rushdino_common::Result;
 use rushdino_providers::types::Usage;
 
 #[derive(Debug, Clone)]
-pub struct UsageMetricRow {
-    pub id: String,
-    pub conversation_id: String,
-    pub provider: String,
-    pub model: String,
-    pub prompt_tokens: i64,
-    pub completion_tokens: i64,
-    pub total_tokens: i64,
-    pub created_at: String,
-}
-
-#[derive(Debug, Clone)]
 pub struct UsageMetricSnapshot {
     pub compacted_at: Option<String>,
     pub provider: String,
@@ -53,6 +41,9 @@ impl UsageMetricsStore {
         ttft_ms: Option<i64>,
         total_ms: Option<i64>,
     ) -> Result<()> {
+        let mut connection =
+            rushdino_common::timing::measure("usage_write", "acquire", self.pool.acquire()).await?;
+        let execute = rushdino_common::timing::Stage::new("usage_write", "execute");
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         sqlx::query(
@@ -75,54 +66,10 @@ impl UsageMetricsStore {
         .bind(usage.cache_read_tokens.map(i64::from))
         .bind(usage.cache_write_tokens.map(i64::from))
         .bind(usage.context_tokens.map(i64::from))
-        .execute(self.pool.as_ref())
+        .execute(&mut *connection)
         .await?;
+        execute.finish();
         Ok(())
-    }
-
-    pub async fn list_usage(
-        &self,
-        start: Option<&str>,
-        end: Option<&str>,
-        provider: Option<&str>,
-        model: Option<&str>,
-        conversation_id: Option<&str>,
-        limit: i64,
-    ) -> Result<Vec<UsageMetricRow>> {
-        let rows = sqlx::query(
-            "SELECT id, conversation_id, provider, model, prompt_tokens, completion_tokens, total_tokens, created_at \
-             FROM usage_metrics \
-             WHERE (?1 IS NULL OR created_at >= ?1) \
-               AND (?2 IS NULL OR created_at < ?2) \
-               AND (auth_method IS NULL OR auth_method != 'oauth') \
-               AND (?3 IS NULL OR provider = ?3) \
-               AND (?4 IS NULL OR model = ?4) \
-               AND (?5 IS NULL OR conversation_id = ?5) \
-             ORDER BY created_at DESC \
-             LIMIT ?6",
-        )
-        .bind(start)
-        .bind(end)
-        .bind(provider)
-        .bind(model)
-        .bind(conversation_id)
-        .bind(limit)
-        .fetch_all(self.pool.as_ref())
-        .await?;
-
-        Ok(rows
-            .into_iter()
-            .map(|row| UsageMetricRow {
-                id: row.get("id"),
-                conversation_id: row.get("conversation_id"),
-                provider: row.get("provider"),
-                model: row.get("model"),
-                prompt_tokens: row.get("prompt_tokens"),
-                completion_tokens: row.get("completion_tokens"),
-                total_tokens: row.get("total_tokens"),
-                created_at: row.get("created_at"),
-            })
-            .collect())
     }
 
     pub async fn latest_usage_for_conversation(
@@ -176,7 +123,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn excludes_oauth_auth_method_from_usage_queries() {
+    async fn latest_usage_for_conversation_returns_the_latest_sample() {
         let pool = SqlitePool::connect(":memory:")
             .await
             .expect("connect sqlite");
@@ -237,16 +184,6 @@ mod tests {
             )
             .await
             .expect("insert apikey usage");
-
-        let rows = store
-            .list_usage(None, None, None, None, Some(conversation_id), 10)
-            .await
-            .expect("list usage");
-
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].provider, "openai");
-        assert_eq!(rows[0].model, "gpt-4o");
-        assert_eq!(rows[0].total_tokens, 30);
 
         let latest = store
             .latest_usage_for_conversation(conversation_id)

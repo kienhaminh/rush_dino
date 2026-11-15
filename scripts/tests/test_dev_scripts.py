@@ -736,6 +736,32 @@ class WorktreeScope(unittest.TestCase):
 
 
 class DeadcodeScope(unittest.TestCase):
+    def test_scan_handles_uncommitted_deletions_and_still_reports_existing_code(self):
+        with tempfile.TemporaryDirectory(prefix="deadcode deletions ") as directory:
+            root = Path(directory)
+            (root / "scripts").mkdir()
+            shutil.copy(ROOT / "scripts/deadcode.py", root / "scripts/deadcode.py")
+            (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n")
+            source = root / "crates/example/src"
+            source.mkdir(parents=True)
+            (source / "lib.rs").write_text("pub fn genuinely_unused() {}\n")
+            removed = source / "removed.rs"
+            removed.write_text("pub fn retired() {}\n")
+            subprocess.run(["git", "init"], cwd=root, capture_output=True, check=True)
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            removed.unlink()
+            dep_info = root / "target/debug/deps/example.d"
+            dep_info.parent.mkdir(parents=True)
+            dep_info.write_text("example: crates/example/src/lib.rs crates/example/src/removed.rs\n")
+
+            result = subprocess.run([sys.executable, "scripts/deadcode.py"], cwd=root,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("crates/example/src/lib.rs:1 fn genuinely_unused", result.stdout)
+            self.assertIn("orphan-files: 0", result.stdout)
+            self.assertNotIn("removed.rs", result.stdout + result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+
     def test_rust_semantic_scan_never_builds_swift_without_explicit_selection(self):
         with tempfile.TemporaryDirectory(prefix="deadcode scope ") as directory:
             root = Path(directory)

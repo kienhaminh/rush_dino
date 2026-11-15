@@ -2,12 +2,13 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot, Mutex};
 
 use rushdino_common::{
     models::{Message, Role, DESKTOP_CONVERSATION_ID, LOCAL_CONVERSATION_OWNER_ID},
+    timing::{self, Stage},
     AppError, Result,
 };
 use rushdino_providers::{types::ChatResponse, Provider};
@@ -238,16 +239,15 @@ impl crate::engine::AgentEngine {
         Ok(())
     }
 
-    /// The provider, model and effort for an unattended run on `input`.
-    pub async fn background_overrides(&self, _input: &str) -> AssistantRunOverrides {
+    /// The harness default provider and model for an unattended run.
+    pub async fn background_overrides(&self) -> AssistantRunOverrides {
         let choice = self.background.runtime().await;
         AssistantRunOverrides {
-            model_selection: Some(rushdino_common::config::ModelSelection::Manual),
             provider: Some(choice.provider),
             provider_name: Some(choice.provider_name),
             model: Some(choice.model),
             profile_id: choice.profile_id,
-            thinking_level: choice.effort,
+            thinking_level: None,
             selected_skills: Vec::new(),
             permission_policy: Default::default(),
             permission_task: None,
@@ -263,7 +263,7 @@ impl crate::engine::AgentEngine {
         RunSnapshot,
         oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
     )> {
-        let overrides = self.background_overrides(user_input).await;
+        let overrides = self.background_overrides().await;
         self.submit_http_run_selected(
             session_id,
             conversation_id,
@@ -371,6 +371,9 @@ impl crate::engine::AgentEngine {
             std::result::Result<crate::engine::AssistantRunOutput, String>,
         >,
     ) -> Result<RunSnapshot> {
+        let run_id = Uuid::new_v4().to_string();
+        timing::scope(&run_id, "admission", async {
+        let admission = Stage::new("admission", "total");
         let background = matches!(origin, AdmissionOrigin::Background);
         let conversation = self
             .conversation
@@ -397,9 +400,9 @@ impl crate::engine::AgentEngine {
             .unwrap_or_else(|| provider.model().to_owned());
         let model = selected_model;
         let thinking_level_override = overrides.thinking_level;
-        let run_id = Uuid::new_v4().to_string();
         let source: Option<String> = background.then(|| "ui_action".into());
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = timing::begin(&self.pool, "admission", true).await?;
+        let body = Stage::new("admission", "body");
         let reference = if matches!(origin, AdmissionOrigin::DirectOperator)
             && conversation.kind.as_str() == "user"
             && (conversation.source == "desktop" || conversation.source == "mobile")
@@ -452,11 +455,12 @@ impl crate::engine::AgentEngine {
                 .execute(&mut *tx)
                 .await?;
         }
-        tx.commit().await?;
+        body.finish();
+        timing::measure("admission", "commit", tx.commit()).await?;
 
         let (snapshot, _) = self
             .admit_held_run(AssistantRunJob {
-                run_id,
+                run_id: run_id.clone(),
                 session_id: session_id.to_owned(),
                 conversation_id: conversation_id.to_owned(),
                 user_input: user_input.to_owned(),
@@ -469,7 +473,12 @@ impl crate::engine::AgentEngine {
                 completion_tx: Some(completion_tx),
             })
             .await?;
+        if let Some(trace_id) = &snapshot.trace_id {
+            timing::bind_trace(trace_id);
+        }
+        admission.finish();
         Ok(snapshot)
+        }).await
     }
 
     /// Admits `job`'s run (see `PendingAssistantRuns::admit`) and spawns it
@@ -583,6 +592,8 @@ impl crate::engine::AgentEngine {
             let provider_override = job.provider_override.clone();
             let model = job.model.clone();
             let thinking_level_override = job.thinking_level_override.clone();
+            let next = timing::scope(&run_id, "execution", async {
+            let execute = Stage::new("execute", "total");
             let result = Box::pin(self.execute_assistant_with_runtime(
                 &run_id,
                 &session_id,
@@ -597,6 +608,8 @@ impl crate::engine::AgentEngine {
                 true,
             ))
             .await;
+            execute.finish();
+            let finalize = Stage::new("finalize", "total");
             let completion_tx = job.completion_tx.take();
 
             match result {
@@ -669,7 +682,10 @@ impl crate::engine::AgentEngine {
                 },
             }
 
-            match self.runtime.finish_assistant_run(&run_id).await {
+            finalize.finish();
+            timing::measure("lane_release", "total", self.runtime.finish_assistant_run(&run_id)).await
+            }).await;
+            match next {
                 Ok(next_run_id) => match self
                     .pending_assistant_runs
                     .next_job(&self.runtime, next_run_id)
@@ -701,6 +717,7 @@ impl crate::engine::AgentEngine {
         permission_task: Option<String>,
         recoverable: bool,
     ) -> Result<ChatResponse> {
+        let setup = Stage::new("prepare", "setup");
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
         let identity = crate::tracing::ModelIdentity {
             provider: provider_name.to_owned(),
@@ -718,6 +735,7 @@ impl crate::engine::AgentEngine {
             .ok()
             .and_then(|snapshot| snapshot.trace_id)
             .unwrap_or_else(|| Uuid::new_v4().to_string());
+        timing::bind_trace(&turn_trace_id);
         let trace = crate::tracing::TraceContext::new(
             self.tracer.clone(),
             turn_trace_id,
@@ -739,6 +757,8 @@ impl crate::engine::AgentEngine {
                 .await?
                 .map(|(checkpoint, _)| checkpoint)
         };
+        setup.finish();
+        let prepare = Stage::new("prepare", "context");
         let prepared = if let Some(checkpoint) = &recovered_checkpoint {
             let metadata: RecoveryMetadata =
                 serde_json::from_value(checkpoint.get("engine").cloned().unwrap_or_default())
@@ -769,6 +789,7 @@ impl crate::engine::AgentEngine {
             })
             .await
         };
+        prepare.finish();
         let PreparedTurn {
             messages,
             user_msg_id,
@@ -886,7 +907,7 @@ impl crate::engine::AgentEngine {
                 crate::managed_commands::scope(&run_id, self.pool.clone(), pooled).await
             }
         };
-        let result = model_call.await;
+        let result = timing::measure("model_loop", "total", model_call).await;
 
         if let Err(error) = &result {
             trace.finish_error(Some(&error.to_string()));
@@ -895,7 +916,8 @@ impl crate::engine::AgentEngine {
             .link_message(&trace.trace_id, &user_msg_id, &conversation_id)
             .await;
         let (response, all_messages, _timing) = result?;
-        let _ = forwarder.await;
+        let _ = timing::measure("events", "drain", forwarder).await;
+        let completion = Stage::new("completion", "total");
         let stored = self
             .complete_conversation_turn(
                 &conversation_id,
@@ -928,6 +950,7 @@ impl crate::engine::AgentEngine {
             &identity,
         )
         .await;
+        completion.finish();
         trace.finish_ok(Some(&response.content));
         Ok(response)
     }
@@ -1085,68 +1108,13 @@ pub(crate) fn selected_skills_prompt(
     Some(prompt)
 }
 
-/// How often streamed text is saved to the run while a reply streams.
-const OUTPUT_WRITE_INTERVAL: Duration = Duration::from_millis(500);
-
-/// Decides when streamed text is saved: the first chunk at once, then at most once per
-/// interval, so a reply costs a few writes instead of one transaction per chunk.
-pub(crate) struct OutputThrottle {
-    interval: Duration,
-    last_write: Option<Instant>,
-    pending: bool,
-}
-
-impl OutputThrottle {
-    pub(crate) fn new(interval: Duration) -> Self {
-        Self {
-            interval,
-            last_write: None,
-            pending: false,
-        }
-    }
-
-    /// Records a chunk received at `now`; true when the text should be written now.
-    pub(crate) fn push(&mut self, now: Instant) -> bool {
-        self.pending = true;
-        self.last_write
-            .is_none_or(|last| now.duration_since(last) >= self.interval)
-    }
-
-    pub(crate) fn written(&mut self, now: Instant) {
-        self.last_write = Some(now);
-        self.pending = false;
-    }
-
-    /// Text received since the last write.
-    pub(crate) fn pending(&self) -> bool {
-        self.pending
-    }
-}
-
 pub(crate) async fn forward_runtime_events(
     runtime: Arc<AgentRuntime>,
     run_id: String,
     mut internal_rx: mpsc::Receiver<StreamingEvent>,
 ) {
-    let mut streamed_output = String::new();
-    let mut throttle = OutputThrottle::new(OUTPUT_WRITE_INTERVAL);
     while let Some(event) = internal_rx.recv().await {
-        if !matches!(event, StreamingEvent::ChatChunk(_)) && throttle.pending() {
-            let _ = runtime.record_output_text(&run_id, &streamed_output).await;
-            throttle.written(Instant::now());
-        }
         match event {
-            StreamingEvent::ChatChunk(chunk) => {
-                let write = !chunk.delta.is_empty() && {
-                    streamed_output.push_str(&chunk.delta);
-                    throttle.push(Instant::now())
-                };
-                if write {
-                    let _ = runtime.record_output_text(&run_id, &streamed_output).await;
-                    throttle.written(Instant::now());
-                }
-            }
-            StreamingEvent::AssistantReset => {}
             StreamingEvent::ToolStart { tool_name, .. } => {
                 let _ = runtime
                     .mark_tool_started(
@@ -1175,9 +1143,6 @@ pub(crate) async fn forward_runtime_events(
                     .await;
             }
         }
-    }
-    if throttle.pending() {
-        let _ = runtime.record_output_text(&run_id, &streamed_output).await;
     }
 }
 

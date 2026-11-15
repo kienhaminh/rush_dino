@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 fn invalid(message: impl Into<String>) -> CommandError {
     CommandError::invalid(message)
 }
-const RESERVED_FLAGS: [&str; 5] = ["args-json", "args-file", "request-id", "task-id", "json"];
+const RESERVED_FLAGS: [&str; 4] = ["args-json", "args-file", "request-id", "json"];
 
 fn parser(contract: &CommandContract) -> Command {
     let mut command = Command::new(contract.id.clone())
@@ -21,9 +21,7 @@ fn parser(contract: &CommandContract) -> Command {
         .arg(Arg::new("args-json").long("args-json").num_args(1))
         .arg(Arg::new("request-id").long("request-id").num_args(1));
     if !contract.domain_owned() {
-        command = command
-            .arg(Arg::new("json").long("json").action(ArgAction::SetTrue))
-            .arg(Arg::new("task-id").long("task-id").num_args(1));
+        command = command.arg(Arg::new("json").long("json").action(ArgAction::SetTrue));
     }
     for (name, kind, _) in contract.typed_flags() {
         let flag = contract.cli_flag(&name);
@@ -112,18 +110,14 @@ pub fn cli_request(
         .get_one::<String>("request-id")
         .cloned()
         .or_else(|| default_request_id.map(str::to_owned))
-        .ok_or_else(|| invalid("--request-id is required for a command-task CLI call"))?;
-    let mut request = json!({
+        .ok_or_else(|| invalid("--request-id is required for a catalog CLI call"))?;
+    Ok(json!({
         "protocolVersion": PROTOCOL_VERSION,
         "commandId": contract.id,
         "contractVersion": contract.contract_version,
         "requestId": request_id,
         "arguments": contract.canonical_arguments(arguments),
-    });
-    if let Some(task_id) = matches.try_get_one::<String>("task-id").ok().flatten() {
-        request["taskId"] = Value::String(task_id.clone());
-    }
-    Ok(request)
+    }))
 }
 
 /// Shell words of `command`, or `None` when it uses anything beyond words and quotes.

@@ -8,12 +8,9 @@ Order of work: the core first, following the adopted list in [ADR 0101](adr/dire
 
 - **Dream tables keep a constant `scope='global'` column and `DreamScope` has one variant; dropping the column needs a table rebuild.**
 - **The operator cannot open a direct chat with a teammate.** `/api/chat` reaches Main only, and only Main starts a turn (ADR 0064).
-- **Bundled prompts and skills still teach the earlier shape:** Main as the one voice and a system-wide security mode (`team-coordination`, `agent-generator` and `agent-cli` skills; `system_prompt.rs`).
 
 ## Shell safety (ADR 0017, 0018)
 
-- **The reviewer's Jev instructions still describe `host_record_facts`, which nothing supplies any more.** Rewording them needs a reviewer eval run.
-- **The reviewer eval was not rerun after the action-reference question and literal deletion-ID comparison were removed.** It needs a copied home with a TypeSafe key (`crates/server/tests/eval/reviewer.rs`).
 - **An agent's shell inherits the server's environment** apart from the API secret (ADR 0101), so shell and git startup files can change what a command does.
 - **Shared temp serialization covers agent shells in one runtime home only** (ADR 0093); Background processes, separate runtime homes and external programs can still race those writes. Extending coordination requires those execution owners to join the same scope without deadlocking shells that start and wait for them.
 - **Shell scripts can still wait cyclically for another shell's effects while holding temp.** Literal run waits use the non-shell path and blocking agent HTTP waits are refused; arbitrary polling or file-based dependencies need a declared dependency model or isolated temp filesystems before they can be detected safely (ADR 0093).
@@ -24,7 +21,6 @@ Order of work: the core first, following the adopted list in [ADR 0101](adr/dire
 - **Reviewer evidence is bounded and tool-free.** Unknown script contents or missing authorization cannot be investigated by the reviewer; they fail closed. The direct operator's immutable reference window is bounded and may not contain an earlier target proposal; legacy or delegated runs may have none. Missing scope requires a concrete operator decision or clarification rather than promoting historical messages into authority. Adding read-only inspection requires a separately confined review session and evaluation before enabling it.
 
 - **Queued agent messages lack verified approval provenance.** Auto Review refuses commands needing review in those messages until an operator-authorized task can be carried durably through the queue.
-- **OAuth token refresh does not yet share the cross-process credentials lock.** Concurrent credential updates can overwrite each other; token refresh must join the lock without re-entering it during runtime reload.
 - **Shell confinement cannot exclude same-user filesystem races.** A separate filesystem or OS-principal boundary is needed to prevent another local process from swapping protected paths after launch checks.
 
 - **The Jev risk bars and risk-tiered reviewer thresholds rest on a small sample.** Routine-work and sensitive-action thresholds are product policy choices, not calibrated guarantees. Expand the real reviewer evaluation beyond its targeted cleanup, authorization, scope, injection and hidden-effect cases before claiming broader calibration.
@@ -40,10 +36,6 @@ Order of work: the core first, following the adopted list in [ADR 0101](adr/dire
 - **Package caches outside `HOME_CACHES` fail on their first write.**
 - **SwiftPM fails inside the fence**
 - **`bash_sandbox` writes to the real home.**
-
-## Model selection (ADR 0081)
-
-- **`model_selection = "auto"` is disabled, not removed** (ADR 0081, 0101): a saved `auto` runs as `manual` and no longer turns Jev on, but the setting, the `configure --model-selection` flag, the TypeSafe-key check, `chat_model_choice` and the Jev routing code behind them remain.
 
 ## File tools (ADR 0057)
 
@@ -63,9 +55,6 @@ Order of work: the core first, following the adopted list in [ADR 0101](adr/dire
 
 ## Agent runs
 
-- **A backend that is alive but unresponsive is not restarted** (ADR 0101): the managed launcher only notices an exit; `/healthz` is probed only during an update.
-- **A stalled model stream waits out one 120-second read timeout** (ADR 0101), with no shorter limit for a missing first token.
-- **An answer cut off at the output limit is not continued** (ADR 0101).
 - **A message sent mid-run can't steer the run** (ADR 0101): it waits for the run to end.
 - **Failures carry no shared code that says whether retrying can help** (ADR 0101): refusal codes exist, but the server, CLI and web do not share one retryable-or-not list.
 - **The static prompt layers use the default Anthropic cache lifetime** (ADR 0101); the one-hour lifetime is unmeasured.
@@ -103,6 +92,7 @@ Adapters that still hold rules; move each into the named domain function.
 
 ## Providers and auth
 
+- **Anthropic's API-key JSON chat keeps its 300-second total timeout.** OAuth chat now collects the streaming path with semantic first-content/idle deadlines; migrating the API-key path remains separate.
 - **Codex subscription calls ignore the output cap.**
 - **An OpenRouter denial is matched by elimination.**
 - **OpenCode prices are a bundled snapshot.**
@@ -113,6 +103,7 @@ Adapters that still hold rules; move each into the named domain function.
 
 ## Tests and tooling
 
+- **The default browser smoke fails at “More ideas”:** the five-item pool excludes the three visible suggestions, leaving two, while the scenario requires three. Resolve the suggestion-count contract without dropping the assertion.
 - **Linux test runs never exercise Seatbelt.** Confinement itself is tested only on a Mac, and `jev_shell::the_server_asks_when_jev_rates_a_command_risky` is ignored off macOS: without the fence every command asks and Jev is never consulted.
 - **Untested: the fence's deny-all fallback.**
 - **Eval scenarios share one desktop conversation.**
@@ -142,13 +133,13 @@ Decisions in `docs/adr/` that the code does not yet follow.
 
 - **Dropped delegation futures do not always complete their child-run record.** Cancellation needs a durable lifecycle owner to reconcile the run after an interrupted setup.
 
-- **`manual` still routes an API request that names a profile but no model.** The run is forced to `auto`, so Jev routes it with a TypeSafe key set. Explicit chat choices send a model; Auto omits overrides.
 - **`rushdino configure --help` omits `vercel`** although the provider parser accepts it.
 
 - **Context inspection is text-only and bounded.** Per-call snapshots omit media and keep at most 256 KiB of redacted text; truncated sections are labelled. Historical traces without snapshots retain only their short input excerpt. Provider-specific wire formatting is outside this view.
 
 ## Automatic release updates
 
+- **Inline update staging/application suspends managed watchdog probes.** The health-recovery time bounds exclude these serialized operations; independent probing needs to preserve update ownership and rollback safety.
 - **Private releases need authenticated Unix installation and updater support.** The Windows installer uses GitHub authentication, but the managed CLI updater and Unix installer still use anonymous release requests. Private repository releases require manual authenticated downloads there.
 
 - **Release downloads have no independent publisher signature.** HTTPS GitHub metadata/checksum files and SHA-256 provide integrity under the GitHub publishing trust boundary; pinned-key signing and key rotation remain to be provisioned.

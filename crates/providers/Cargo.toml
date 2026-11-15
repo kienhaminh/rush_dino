@@ -15,4 +15,8 @@ tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 rushdino-common = { path = "../common" }
+rushdino-auth = { path = "../auth" }
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

@@ -19,7 +19,6 @@ test("global maintenance loads saved values, validates edits and saves only its 
   let fail = true;
   const writes: unknown[] = [];
   const config = {
-    agent: { model_selection: "auto" },
     compaction: { threshold: 0.75, keep_recent: 0.3 },
     auto_compaction: {
       enabled: false,

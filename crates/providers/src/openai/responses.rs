@@ -26,35 +26,6 @@ fn openai_tool_call_providers() -> HashSet<String> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// Cache retention helpers
-// ---------------------------------------------------------------------------
-
-/// Cache retention preference.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum CacheRetention {
-    None,
-    #[default]
-    Short,
-    Long,
-}
-
-/// Resolve prompt_cache_retention for the Responses API.
-/// Only applies when `cacheRetention == Long` **and** the endpoint is api.openai.com.
-fn get_prompt_cache_retention(
-    base_url: &str,
-    cache_retention: CacheRetention,
-) -> Option<&'static str> {
-    if cache_retention != CacheRetention::Long {
-        return None;
-    }
-    if base_url.contains("api.openai.com") {
-        return Some("24h");
-    }
-    None
-}
-
 fn set_temperature(
     body: &mut serde_json::Value,
     temperature: Option<f32>,
@@ -83,15 +54,7 @@ fn set_temperature(
 /// Options for OpenAI Responses-API streaming calls.
 #[derive(Debug, Clone, Default)]
 pub struct ResponsesStreamOptions {
-    pub api_key: Option<String>,
-    pub max_tokens: Option<u32>,
-    pub temperature: Option<f64>,
     pub reasoning_effort: Option<String>, // "minimal"|"low"|"medium"|"high"|"xhigh"
-    pub reasoning_summary: Option<String>, // "auto"|"detailed"|"concise"
-    pub service_tier: Option<String>,     // "default"|"flex"|"priority"
-    pub cache_retention: Option<CacheRetention>,
-    pub session_id: Option<String>,
-    pub extra_headers: std::collections::HashMap<String, String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -112,8 +75,6 @@ pub struct ResponsesProvider {
     pub provider_hint: Option<String>,
     /// Whether the model is a reasoning model (influences system/developer role selection).
     pub is_reasoning_model: bool,
-    /// Whether the model accepts image input.
-    pub supports_images: bool,
 }
 
 impl ResponsesProvider {
@@ -131,7 +92,6 @@ impl ResponsesProvider {
             api_key: api_key.map(|k| k.trim().to_owned()),
             provider_hint,
             is_reasoning_model,
-            supports_images: false,
         }
     }
 
@@ -158,10 +118,7 @@ impl ResponsesProvider {
             .as_ref()
             .and_then(|l| l.openai_reasoning_effort())
             .map(str::to_owned);
-        let stream_opts = ResponsesStreamOptions {
-            reasoning_effort,
-            ..Default::default()
-        };
+        let stream_opts = ResponsesStreamOptions { reasoning_effort };
         let rx = self.stream_chat(request, stream_opts).await?;
         ChatResponse::collect(rx).await
     }
@@ -176,11 +133,7 @@ impl ResponsesProvider {
         let provider = self.provider_hint.clone().unwrap_or_default();
         let allowed_providers = openai_tool_call_providers();
         let model_id = request.model.clone().unwrap_or_else(|| self.model.clone());
-        let api_key = stream_opts
-            .api_key
-            .clone()
-            .or_else(|| self.api_key.clone())
-            .unwrap_or_default();
+        let api_key = self.api_key.clone().unwrap_or_default();
 
         // Extract system prompt from system_layers or messages
         let system_prompt: Option<String> = request
@@ -210,14 +163,10 @@ impl ResponsesProvider {
             &conversation,
             system_prompt.as_deref(),
             self.is_reasoning_model,
-            self.supports_images,
             &allowed_providers,
             &provider,
             &opts,
         );
-
-        // Resolve cache retention
-        let cache_retention = stream_opts.cache_retention.unwrap_or_default();
 
         // Guard: OpenAI Responses API rejects empty `input` arrays with
         // "missing_required_parameter". Ensure at least one user input exists.
@@ -239,39 +188,23 @@ impl ResponsesProvider {
         });
 
         // Prompt cache key (session affinity)
-        if let Some(sid) = request
-            .prompt_cache_key
-            .as_ref()
-            .or(stream_opts.session_id.as_ref())
-        {
+        if let Some(sid) = request.prompt_cache_key {
             body["prompt_cache_key"] = json!(sid);
         }
 
-        // Prompt cache retention
-        if let Some(retention) = get_prompt_cache_retention(&self.base_url, cache_retention) {
-            body["prompt_cache_retention"] = json!(retention);
-        }
-
         // Max output tokens
-        if let Some(max_tok) = request.max_tokens.or(stream_opts.max_tokens) {
+        if let Some(max_tok) = request.max_tokens {
             body["max_output_tokens"] = json!(max_tok);
         }
 
         // Temperature
         set_temperature(
             &mut body,
-            request
-                .temperature
-                .or(stream_opts.temperature.map(|t| t as f32)),
+            request.temperature,
             &provider,
             &self.base_url,
             &model_id,
         );
-
-        // Service tier
-        if let Some(tier) = &stream_opts.service_tier {
-            body["service_tier"] = json!(tier);
-        }
 
         // Tools
         if let Some(tools) = &request.tools {
@@ -280,15 +213,10 @@ impl ResponsesProvider {
 
         // Reasoning
         if self.is_reasoning_model {
-            let has_effort = stream_opts.reasoning_effort.is_some();
-            let has_summary = stream_opts.reasoning_summary.is_some();
-
-            if has_effort || has_summary {
-                let effort = stream_opts.reasoning_effort.as_deref().unwrap_or("medium");
-                let summary = stream_opts.reasoning_summary.as_deref().unwrap_or("auto");
+            if let Some(effort) = stream_opts.reasoning_effort {
                 body["reasoning"] = json!({
                     "effort": effort,
-                    "summary": summary
+                    "summary": "auto"
                 });
                 body["include"] = json!(["reasoning.encrypted_content"]);
             }
@@ -296,52 +224,25 @@ impl ResponsesProvider {
 
         let client = self.client.clone();
         let url = self.responses_url();
-        let mut headers = reqwest::header::HeaderMap::new();
 
-        for (k, v) in &stream_opts.extra_headers {
-            if let (Ok(name), Ok(val)) = (
-                reqwest::header::HeaderName::from_bytes(k.as_bytes()),
-                reqwest::header::HeaderValue::from_str(v),
-            ) {
-                headers.insert(name, val);
-            }
-        }
-
-        headers.insert("accept", "text/event-stream".parse().unwrap());
-
-        let call_start = std::time::Instant::now();
+        let call_start = tokio::time::Instant::now();
         crate::spawn_stream(tx.clone(), async move {
-            let mut req = client.post(&url).headers(headers).json(&body);
+            let mut req = client
+                .post(&url)
+                .header(reqwest::header::ACCEPT, "text/event-stream")
+                .json(&body);
 
             if !api_key.is_empty() {
                 req = req.bearer_auth(&api_key);
             }
 
-            let response = match crate::http::send(req).await {
+            let response = match crate::http::send_stream(req, call_start).await {
                 Ok(r) => r,
                 Err(e) => {
-                    let _ = tx
-                        .send(ChatChunk::failed(
-                            rushdino_common::ProviderFailure::request(
-                                &e,
-                                crate::http::READ_TIMEOUT,
-                            ),
-                        ))
-                        .await;
+                    let _ = tx.send(ChatChunk::failed(e)).await;
                     return;
                 }
             };
-
-            if !response.status().is_success() {
-                let status = response.status();
-                let body_text = response.text().await.unwrap_or_default();
-                let _ = tx
-                    .send(ChatChunk::failed(rushdino_common::ProviderFailure::http(
-                        status, &body_text,
-                    )))
-                    .await;
-                return;
-            }
 
             // Delegate to shared stream processor
             process_responses_stream(response, tx, call_start).await;

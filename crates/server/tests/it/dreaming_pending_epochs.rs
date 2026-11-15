@@ -2,7 +2,6 @@
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_pending_epochs.json` and related artifacts.
 use crate::support;
 use crate::support::{
-    dreaming::finished,
     server::{open_db, wait_until, write_artifact},
     signed::{serve, Signed},
     text_of,
@@ -98,7 +97,10 @@ async fn start_configured(
         },
     );
     let (app, state) = support::build_configured_test_app(home, config, credentials).await;
-    let api = Signed::new(serve(app).await, SECRET);
+    let api = Signed::new(
+        serve(support::dream_control::mount(app, state.clone())).await,
+        SECRET,
+    );
     let pool = open_db(home).await;
     ((api, capture, pool), state)
 }
@@ -146,9 +148,8 @@ async fn upsert_skill(api: &Signed, description: &str) {
 }
 
 async fn trigger_dream(api: &Signed) -> Value {
-    let started = api.post("/api/dreams", json!({"scope": "global"})).await;
-    let id = started["run"]["id"].as_str().expect("dream id");
-    let run = finished(api, id).await;
+    let started = api.post("/__test/dreams", json!({})).await;
+    let run = started["run"].clone();
     assert_ne!(run["status"], "running", "{run}");
     run
 }
@@ -387,7 +388,10 @@ async fn finishing_dream_uses_the_current_engine_after_reload() {
     api.turn("desktop", "Follow-up.").await;
     upsert_skill(&api, LONG).await;
     armed.store(true, Ordering::SeqCst);
-    let started = api.post("/api/dreams", json!({"scope": "global"})).await;
+    let dreaming = {
+        let api = api.clone();
+        tokio::spawn(async move { trigger_dream(&api).await })
+    };
     tokio::time::timeout(std::time::Duration::from_secs(10), entered.notified())
         .await
         .unwrap();
@@ -403,7 +407,7 @@ async fn finishing_dream_uses_the_current_engine_after_reload() {
     idle_scan(&state).await;
     let current = api.get("/api/conversations/desktop").await;
     release.notify_one();
-    let dream = finished(&api, started["run"]["id"].as_str().unwrap()).await;
+    let dream = dreaming.await.unwrap();
     assert_eq!(dream["status"], "completed", "{dream}");
     let after = api.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(

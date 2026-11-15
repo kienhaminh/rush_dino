@@ -68,5 +68,6 @@ with a scenario flag (`--dev`, `--skills`, `--metrics`, `--steering`,
 assertions, desktop and mobile screenshots and logs.
 
 `python3 -B web/scripts/smoke.py --dev --steering` (from the repository root)
-checks Main's same-run steering and Stop on desktop and mobile, including repeated
-messages, reload, closed-run refusal and suppression of late replies after Stop.
+checks Main's same-run steering without a Stop control on desktop and mobile,
+including repeated messages, reload, closed-run refusal and suppression of late
+replies after API cancellation.

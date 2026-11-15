@@ -16,7 +16,10 @@ fn a_larger_model_window_is_capped() {
 
 #[test]
 fn an_unknown_model_uses_the_cap() {
-    assert_eq!(context_budget("unlisted-model", DEFAULT_CONTEXT_CAP), 272_000);
+    assert_eq!(
+        context_budget("unlisted-model", DEFAULT_CONTEXT_CAP),
+        272_000
+    );
     assert_eq!(context_budget("unlisted-model", 12_000), 12_000);
 }
 
@@ -38,21 +41,46 @@ fn reasoning_efforts_are_model_specific() {
     );
     assert!(reasoning_efforts(&Provider::Anthropic, "claude-sonnet-5-5")
         .contains(&ThinkingLevel::Xhigh));
+    assert_eq!(
+        reasoning_efforts(&Provider::Anthropic, "claude-fable-5-2"),
+        vec![
+            ThinkingLevel::Low,
+            ThinkingLevel::Medium,
+            ThinkingLevel::High,
+            ThinkingLevel::Xhigh,
+            ThinkingLevel::Max,
+        ]
+    );
     assert!(reasoning_efforts(&Provider::Anthropic, "claude-3-5-sonnet-20241022").is_empty());
 }
 
 #[test]
 fn catalog_includes_current_models_without_duplicates() {
     for (provider, ids) in [
-        (Provider::OpenAI, vec!["gpt-6.1-sol", "gpt-6.1-terra"]),
+        (
+            Provider::OpenAI,
+            vec!["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6-astra"],
+        ),
         (
             Provider::Anthropic,
-            vec!["claude-sonnet-5-5", "claude-haiku-5-5"],
+            vec![
+                "claude-fable-5-2",
+                "claude-opus-5-5",
+                "claude-sonnet-5-5",
+                "claude-haiku-5-5",
+                "claude-fable-5-1",
+            ],
         ),
     ] {
-        let models = get_static_models(provider);
-        for id in ids {
-            assert_eq!(models.iter().filter(|m| m.id == id).count(), 1);
+        for auth in [AuthMethod::ApiKey, AuthMethod::OAuth] {
+            let models = get_static_models_for_auth(provider.clone(), &auth);
+            for id in &ids {
+                assert_eq!(models.iter().filter(|m| m.id == *id).count(), 1, "{id}");
+            }
         }
     }
+    assert_eq!(
+        context_window_for_model("claude-fable-5-2"),
+        Some(1_000_000)
+    );
 }

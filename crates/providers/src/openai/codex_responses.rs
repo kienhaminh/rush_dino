@@ -97,7 +97,6 @@ impl CodexResponsesProvider {
             &conversation,
             system_prompt.as_deref(),
             false,
-            false,
             &allowed_providers,
             "openai-codex",
             &opts,
@@ -163,7 +162,7 @@ impl CodexResponsesProvider {
         let url = self.url.clone();
         let access_token = self.access_token.clone();
 
-        let call_start = std::time::Instant::now();
+        let call_start = tokio::time::Instant::now();
         crate::spawn_stream(tx.clone(), async move {
             let request = client
                 .post(url)
@@ -177,31 +176,13 @@ impl CodexResponsesProvider {
                 Some(key) => request.header("session_id", key),
                 None => request,
             };
-            let response = match crate::http::send(request.json(&body)).await {
+            let response = match crate::http::send_stream(request.json(&body), call_start).await {
                 Ok(r) => r,
                 Err(e) => {
-                    let _ = tx
-                        .send(ChatChunk::failed(
-                            rushdino_common::ProviderFailure::request(
-                                &e,
-                                crate::http::READ_TIMEOUT,
-                            ),
-                        ))
-                        .await;
+                    let _ = tx.send(ChatChunk::failed(e)).await;
                     return;
                 }
             };
-
-            if !response.status().is_success() {
-                let status = response.status();
-                let body_text = response.text().await.unwrap_or_default();
-                let _ = tx
-                    .send(ChatChunk::failed(rushdino_common::ProviderFailure::http(
-                        status, &body_text,
-                    )))
-                    .await;
-                return;
-            }
 
             process_responses_stream(response, tx, call_start).await;
         });
