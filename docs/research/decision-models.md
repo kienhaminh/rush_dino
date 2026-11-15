@@ -1,8 +1,34 @@
 # Decision models trong RushDino
 
+**Triển khai v1, 2026-11-15 (ADR 0103):** Main Auto đã có routing cặp model + effort, mặc định `agent.model_routing.enabled=false`, độc lập với `agent.jev`. Roster được operator khai báo cho một profile OpenAI official; explicit model/profile bỏ qua router. Snapshot ở admission, quyết định khi tới lượt chạy, lưu trước inference, giữ context/Epoch và giữ baseline khi timeout/không chắc chắn. Chưa bật trên home đang dùng. Đã chạy screening Jev thật trên tình huống tổng hợp; chưa đo chất lượng/chi phí hoàn thành công việc của model được chọn. Phần thiết kế dưới đây là proposal rộng hơn v1: shadow mode, UI và calibration chưa triển khai. Contract hiện hành nằm ở [ADR 0103](../adr/models.md#opt-in-modeleffort-pairs-for-main-auto-adr-0103).
+
+Ví dụ cấu hình roster (giữ tắt; chỉ đổi `enabled` sau khi xác nhận quyền dùng model, mô tả suitability và đồng ý gửi context sang TypeSafe):
+
+```toml
+[agent.model_routing]
+enabled = false
+profile_id = "your-openai-profile"
+
+[[agent.model_routing.candidates]]
+model = "gpt-6.1-terra"
+effort = "medium"
+description = "Routine conversation, simple explanations, small, well-defined edits and routine lookup tasks. Prefer lower cost."
+
+[[agent.model_routing.candidates]]
+model = "gpt-6.1-sol"
+effort = "high"
+description = "Difficult multi-step reasoning or changes spanning several modules."
+```
+
+Đây là ví dụ policy, không phải roster đã được đánh giá chất lượng. Có thể cập nhật cùng cấu trúc qua `PATCH /api/config` bằng phiên operator; token agent không được tự bật routing. API-key/OAuth dùng catalog riêng, không chuyển profile. Quyết định/fallback đọc tại `run_model_selections`; Run và trace ghi model thực thi.
+
+Policy v3 chỉ cho Auto đề xuất Terra/Luna từ `medium` trở lên, trong các cặp đã khai báo. Cặp dưới sàn bị loại, không tự nâng effort; nếu hết cặp hợp lệ thì giữ baseline (baseline hoặc lựa chọn thủ công vẫn có thể là `low`). Các kết quả screening v2 dưới đây dùng Terra/low; không được coi là kết quả kiểm định roster Terra/medium mới.
+
+**Screening policy v2, 2026-11-15:** so sánh trực tiếp `Selection::decide` với Jev `1.14.0`, 32 tình huống Việt/Anh, hai lượt mỗi phiên bản, đổi thứ tự trước/sau giữa hai lượt. Bản gốc đạt 50/64; bản sửa đạt 64/64 theo nhãn đặt trước. Bản sửa gồm cả prompt phân biệt độ rõ của phạm vi công việc với điều kiện thực thi và mô tả cặp rẻ bao phủ hội thoại đơn giản; không đổi model, effort, ngưỡng 0.75/0.80 hay timeout 800 ms. Các ca đối chứng bao gồm lời chào kèm việc khó, continuation mơ hồ, thiếu ảnh/file, roster không có cặp phù hợp và chỉ dẫn ép chọn model. Đây là regression screening sau nhiều lần chỉnh prompt, không phải độ chính xác trên tập độc lập hay bằng chứng về năng lực/chi phí downstream. Home operator vẫn tắt routing; không chạy model được chọn trong phép đo này.
+
 Ưu tiên thiết kế model + reasoning effort: chụp cấu hình khi nhận Run, chọn một cặp hợp lệ khi Run tới lượt chạy, lưu lựa chọn rồi giữ nguyên trong toàn bộ Run. Automatic model switching phải bảo toàn context. Discovery và guardrail vẫn là các hướng tiếp theo, chưa nằm trong phạm vi triển khai đầu tiên.
 
-Ngày khảo sát: 2026-11-14. Decision routing vẫn là đề xuất, chưa triển khai. Bộ candidate cards `cards-2026-11-14-r2` bao phủ tám model trong catalog đã refresh, tách facts của provider khỏi giả thuyết screening và bằng chứng thực đo. Giá tham chiếu lấy từ tài liệu official ngày khảo sát, không phải bảng billing local. Smoke D01: chín cặp OpenAI qua API-key và đủ 12 cặp OpenAI qua OAuth hoàn thành đúng. Claude API-key thiếu credit; sau sửa phiên bản OAuth, rerun D01 của cả bốn model vẫn bị chặn bởi extra usage. Chưa chạy screening đầy đủ hoặc eval Jev routing.
+Ngày khảo sát: 2026-11-14. Tại thời điểm khảo sát, decision routing còn là đề xuất. Bộ candidate cards `cards-2026-11-14-r2` bao phủ tám model trong catalog đã refresh, tách facts của provider khỏi giả thuyết screening và bằng chứng thực đo. Giá tham chiếu lấy từ tài liệu official ngày khảo sát, không phải bảng billing local. Smoke D01: chín cặp OpenAI qua API-key và đủ 12 cặp OpenAI qua OAuth hoàn thành đúng. Claude API-key thiếu credit; sau sửa phiên bản OAuth, rerun D01 của cả bốn model vẫn bị chặn bởi extra usage. Chưa chạy screening đầy đủ hoặc eval Jev routing.
 
 **Cập nhật triển khai catalog, 2026-11-14:** đã bổ sung Fable 5.2 và native adaptive effort vào catalog runtime; bảy model còn lại trong danh sách mới đã có sẵn. Giữ model cũ, default Main, delegation tiers, pricing và cấu hình hiện tại. Bước cập nhật catalog không chạy inference; kết quả smoke được bổ sung bên dưới sau yêu cầu chạy thử. Decision routing vẫn tắt.
 
@@ -29,7 +55,7 @@ Không nên chỉ bật lại `model_selection=auto`: router cũ chỉ đọc t�
 
 ### 1. Chọn model và reasoning effort cùng lúc ở đầu Run
 
-**Thiết kế đề xuất, chưa triển khai:** một module `ModelSelection` trong agent sở hữu việc chọn model/effort cho Main. Nó trả một execution plan bất biến, không viết prompt chính, không chọn tool và không cấp quyền. Tái sử dụng transport Jev; không bật lại router cũ.
+**Thiết kế khảo sát (v1 triển khai subset được mô tả ở đầu trang):** một module `ModelSelection` trong agent sở hữu việc chọn model/effort cho Main. Nó trả một execution plan bất biến, không viết prompt chính, không chọn tool và không cấp quyền. Tái sử dụng transport Jev; không bật lại router cũ.
 
 #### Phạm vi đầu tiên là Main Auto, không tự mở rộng sang mọi Run
 

@@ -17,7 +17,7 @@ A conversation's system prompt is an Epoch snapshot, refreshed at compaction, co
 - Successful manual and idle compactions and context resets consume older measurements durably across restarts. The Context panel waits for the next measured reply instead of showing pre-compaction occupancy as current.
 - No per-turn contract check rebinds a bound prompt: when RushDino's own prompt text changes, a user conversation takes it up at its next compaction, reset or idle/Dreaming maintenance boundary (ADR 0042).
 - Exception: Pinned instructions (ADR 0035) reach the current Main conversation at once as a context message outside the cache-stable prefix, and the Epoch at its next refresh.
-- Starting a conversation, resetting its context or switching its provider or model loads the current files. Main loads `AGENTS.md` (or the onboarding `BOOTSTRAP.md`), `SOUL.md`, `IDENTITY.md` and `USER.md`.
+- Starting a conversation, resetting its context or explicitly switching its provider or model loads the current files. Automatic per-run model selection preserves the Epoch and context (ADR 0103). Main loads `AGENTS.md` (or the onboarding `BOOTSTRAP.md`), `SOUL.md`, `IDENTITY.md` and `USER.md`.
 - `MEMORY.md` and daily notes are read from their current contents through memory tools, independently of prompt refresh.
 - Snapshots serve tracing and Dreaming evidence; they do not model provider cache lifetime. The operator can see when the current prompt differs from the bound snapshot, with pending changes waiting for the boundary. Contents and ordering are deterministic so the prefix is identical between turns.
 
@@ -70,4 +70,3 @@ Why: the contract checks multiplied with every prompt change, each a hidden rebi
 - Delegation and team management (the `team-coordination` skill) is loaded on demand; the prompt keeps a one-line pointer to it.
 
 Why: the operational guidance cost several thousand tokens on every turn, most of which never coordinate anything. The cost is one extra `skill_load` call on turns that do.
-

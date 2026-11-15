@@ -249,7 +249,8 @@ impl ProviderService {
         tier::cap_tier(&kind, &auth, tier, ceiling)
     }
 
-    fn has_custom_endpoint(&self) -> bool {
+    /// Whether the connection overrides this provider's official endpoint.
+    pub fn has_custom_endpoint(&self) -> bool {
         match self {
             Self::OpenAI(p) => !p.uses_official_endpoint(),
             Self::Anthropic(p) => p.base_url.as_deref().is_some_and(|url| {

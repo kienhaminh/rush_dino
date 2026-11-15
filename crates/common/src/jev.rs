@@ -281,8 +281,26 @@ impl JevClient {
         state: Value,
         questions: &BTreeMap<String, Value>,
     ) -> Result<Value> {
+        self.evaluate_attempts(state, questions, 3).await
+    }
+
+    /// One attempt for deadline-bound decisions; the caller owns cancellation.
+    pub async fn evaluate_once(
+        &self,
+        state: Value,
+        questions: &BTreeMap<String, Value>,
+    ) -> Result<Value> {
+        self.evaluate_attempts(state, questions, 1).await
+    }
+
+    async fn evaluate_attempts(
+        &self,
+        state: Value,
+        questions: &BTreeMap<String, Value>,
+        attempts: usize,
+    ) -> Result<Value> {
         let request = json!({"state": state, "model": MODEL, "questions": questions});
-        for attempt in 0..3 {
+        for attempt in 0..attempts {
             let response = self
                 .http
                 .post(&self.endpoint)
@@ -302,7 +320,9 @@ impl JevClient {
                 }
             };
             let status = response.status();
-            if (status == StatusCode::TOO_MANY_REQUESTS || status.as_u16() == 529) && attempt < 2 {
+            if (status == StatusCode::TOO_MANY_REQUESTS || status.as_u16() == 529)
+                && attempt + 1 < attempts
+            {
                 tokio::time::sleep(Duration::from_millis(200 * (1 << attempt))).await;
                 continue;
             }

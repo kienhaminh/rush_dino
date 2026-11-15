@@ -47,6 +47,8 @@ silently resume across it (ADR 0031).
 tool-round replay, independently of display text and tool dispatch metadata (ADR 0081).
 Legacy rows remain null; signatures cannot be reconstructed from thinking summaries.
 
+`run_model_selections` freezes opt-in Auto's policy, profile/auth, candidate pairs and concrete baseline at admission. Its immutable final decision records the applied pair, fallback reason, elapsed time and bounded redacted decision evidence. Finalization updates `runtime_runs.model` in the same transaction while the run is active. Off, explicit and non-Main admissions have no row. Reset deletes these records with their runs (ADR 0103).
+
 ## Rules
 
 - Put each semantic change in a new `crates/common/migrations/<UTC YYYYMMDDHHMMSS>_description.sql`

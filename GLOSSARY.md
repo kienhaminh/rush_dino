@@ -36,8 +36,11 @@ A capability level (`fast`, `balanced`, `deep`) Main selects for delegated team 
 _Avoid_: Model level, model size
 
 **Model selection**:
-The chat choice between Auto, which uses Main's harness default without a TypeSafe/Jev call, and an explicit provider/model for the next turn. Main still selects a Model tier for delegated work.
+The chat choice between Auto, which lets Main choose, and an explicit provider/model for the next turn. Auto uses the harness default unless the operator enables Model/effort routing. Main still selects a Model tier for delegated work.
 _Avoid_: Model routing mode
+
+**Model/effort routing**:
+An opt-in choice of a model and reasoning effort together for one Main Auto run, from the operator's approved roster on the same connection. Uncertain decisions retain the run's baseline pair; explicit model choices bypass routing.
 
 **Security level**:
 The operator's choice of shell authorization, one for the install: Standard asks when needed, Auto Review uses independent risk-tiered review to approve routine bounded work and asks the operator when potentially unsafe or unclear, and Full Access removes shell approval and confinement.

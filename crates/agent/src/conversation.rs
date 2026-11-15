@@ -160,6 +160,16 @@ impl ConversationManager {
     /// restarts it at the kept messages behind a summary. The full transcript
     /// stays stored.
     pub async fn context_messages(&self, id: &str, model: &str) -> Result<Vec<Message>> {
+        self.context_messages_with_policy(id, model, false).await
+    }
+
+    /// Automatic per-run selection keeps the current context and Epoch intact.
+    pub(crate) async fn context_messages_with_policy(
+        &self,
+        id: &str,
+        model: &str,
+        preserve: bool,
+    ) -> Result<Vec<Message>> {
         let row = sqlx::query(
             "SELECT context_model, context_start_id, context_summary FROM conversations WHERE id = ?1",
         )
@@ -172,7 +182,10 @@ impl ConversationManager {
         let mut summary: Option<String> = row.get("context_summary");
         if previous_model.as_deref() != Some(model) {
             let mut tx = self.pool.begin().await?;
-            if previous_model.is_some() && !legacy_model_alias(previous_model.as_deref(), model) {
+            if !preserve
+                && previous_model.is_some()
+                && !legacy_model_alias(previous_model.as_deref(), model)
+            {
                 sqlx::query("DELETE FROM conversation_epochs WHERE conversation_id = ?")
                     .bind(id)
                     .execute(&mut *tx)
@@ -226,6 +239,15 @@ impl ConversationManager {
         id: &str,
         model: &str,
     ) -> Result<Vec<Message>> {
+        self.context_snapshot(id, Some(model)).await
+    }
+
+    /// With no prospective model, reads the current context without a model-switch reset.
+    pub(crate) async fn context_snapshot(
+        &self,
+        id: &str,
+        model: Option<&str>,
+    ) -> Result<Vec<Message>> {
         let row = sqlx::query(
             "SELECT context_model, context_start_id, context_summary FROM conversations WHERE id = ?1",
         )
@@ -236,10 +258,11 @@ impl ConversationManager {
         let previous_model: Option<String> = row.get("context_model");
         let mut start_id: Option<String> = row.get("context_start_id");
         let mut summary: Option<String> = row.get("context_summary");
-        if previous_model.as_deref() != Some(model)
-            && previous_model.is_some()
-            && !legacy_model_alias(previous_model.as_deref(), model)
-        {
+        if model.is_some_and(|model| {
+            previous_model.as_deref() != Some(model)
+                && previous_model.is_some()
+                && !legacy_model_alias(previous_model.as_deref(), model)
+        }) {
             start_id = sqlx::query_scalar(
                 "SELECT id FROM messages WHERE conversation_id = ?1 AND role = 'user' \
                  ORDER BY created_at DESC LIMIT 1 OFFSET ?2",
@@ -661,6 +684,24 @@ mod tests {
         assert_eq!(compacted.len(), 2 + 4);
         assert!(compacted[0].content.contains("earlier"));
         assert_eq!(ids(&compacted[2..]), ["m10-0", "m10-1", "m11-0", "m11-1"]);
+
+        // Decision evidence is read-only, and an automatic switch keeps the summary/cursor.
+        let snapshot = manager
+            .context_snapshot(&conversation.id, None)
+            .await
+            .unwrap();
+        assert!(snapshot[0].content.contains("earlier"));
+        let automatic = manager
+            .context_messages_with_policy(&conversation.id, "p/auto", true)
+            .await
+            .unwrap();
+        assert_eq!(automatic.len(), 6);
+        assert!(automatic[0].content.contains("earlier"));
+        assert_eq!(ids(&automatic[2..]), ["m10-0", "m10-1", "m11-0", "m11-1"]);
+        manager
+            .context_messages_with_policy(&conversation.id, "p/a", true)
+            .await
+            .unwrap();
 
         // A missing cursor message falls back to the whole history without the summary.
         sqlx::query("UPDATE conversations SET context_start_id='gone' WHERE id=?")

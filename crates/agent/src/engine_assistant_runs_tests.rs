@@ -185,6 +185,7 @@ mod recovery {
             provider_name: "openai".to_owned(),
             model: "gpt-5".to_owned(),
             thinking_level_override: None,
+            model_selection: None,
             permission_policy: Default::default(),
             permission_task: None,
             completion_tx: Some(tx),

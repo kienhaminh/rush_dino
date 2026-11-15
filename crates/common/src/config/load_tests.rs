@@ -7,6 +7,10 @@ fn retired_agent_tool_keys_still_load() {
             "[agent]\ntool_scope = \"full\"\ntool_selection = \"jev\"\nmodel_selection = \"{selection}\"\nmax_iterations = 7\n"
         ));
         assert_eq!(config.agent.max_iterations, Some(7));
+        assert!(
+            !config.agent.model_routing.enabled,
+            "legacy Auto cannot opt into decision inference"
+        );
         assert!(!toml::to_string(&config)
             .unwrap()
             .contains("model_selection"));

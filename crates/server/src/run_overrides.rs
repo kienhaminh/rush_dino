@@ -15,7 +15,14 @@ pub(crate) async fn resolve_main_run_overrides(
 ) -> rushdino_common::Result<AssistantRunOverrides> {
     let resolved = runtime.background_choices().resolve().await?;
     let provider = ProviderService::from_config(&resolved.provider_config)?;
+    let model_routing = rushdino_agent::model_routing::RoutingPolicy::new(
+        &runtime.config().agent.model_routing,
+        &provider,
+        &resolved.profile_id,
+        thinking_mode.clone(),
+    );
     Ok(AssistantRunOverrides {
+        model_routing,
         model: Some(provider.model().to_owned()),
         provider: Some(std::sync::Arc::new(provider)),
         provider_name: Some(provider_kind_label(&resolved.provider_kind).to_owned()),
@@ -101,6 +108,7 @@ pub(crate) async fn resolve_profile_override(
         profile_id: Some(resolved.profile_id),
         thinking_level: thinking_mode,
         selected_skills: Vec::new(),
+        model_routing: None,
         permission_policy: Default::default(),
         permission_task: None,
     })

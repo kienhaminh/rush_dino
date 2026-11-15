@@ -26,8 +26,7 @@ request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
 Main resolves its default model and agent runtime configuration through one fallible
 resolver; a failed resolution never selects a stale fallback.
-Chat's Auto choice uses that resolver without Jev routing; an explicit browser choice pins only the next
-turn. Steering and unconfirmed-send recovery retain the admitted request's model.
+Chat's Auto choice uses that resolver by default. Opt-in model/effort routing freezes its baseline and roster at admission, selects at lane activation, and durably records the applied pair before inference (ADR 0103). Admission excludes Terra/Luna candidates below medium without rewriting the baseline or manual choices. Automatic switching preserves the current context and Epoch; explicit browser choices bypass routing. Steering and approval recovery retain the Run's applied pair.
 User-directed progress (`send_user`) is a durable notification intent tied to its current
 run, never a model-selected destination. Canonical outcome publication and notification
 intents commit together. Progress events project into the web transcript without entering the
