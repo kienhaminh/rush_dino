@@ -246,6 +246,18 @@ have external effects. Failed versions do not retry continuously. An interrupted
 install with a journal pauses the managed service for repair instead of guessing
 whether rollback is safe.
 
+The launcher also detects an alive but unresponsive backend. After startup grace,
+bounded whole-response `/healthz` probes require consecutive failures before
+terminating only the owned child, escalating if necessary, and replacing it with
+backoff. Replacement does not replenish the restart budget; sustained healthy
+observations do. Exhaustion keeps the launcher alive but paused for operator
+repair so the service manager cannot reset the budget by relaunching it. An
+explicit operator restart grants a fresh budget. Retained update journals block
+automatic recovery, and inline staging/application temporarily suspends probes.
+Forced termination cancels an update rather than authorizing installation.
+Backend startup retains the existing interrupted-effect recovery rules; health
+recovery never replays requests or tools.
+
 Why: background downloads should not stop an agent turn, and executable rollback
 alone does not undo a database migration. Native service ownership must survive
 the backend's termination on both supported operating systems.

@@ -20,6 +20,112 @@ use tokio::{
 const STARTUP_DELAY: Duration = Duration::from_secs(60);
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const CHILD_STOP_TIMEOUT: Duration = Duration::from_secs(45);
+const CHILD_KILL_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy)]
+struct WatchdogPolicy {
+    startup_grace: Duration,
+    probe_interval: Duration,
+    probe_timeout: Duration,
+    failure_threshold: u32,
+    healthy_reset: Duration,
+    restart_backoff: Duration,
+    max_restarts: u32,
+    stop_grace: Duration,
+}
+
+impl Default for WatchdogPolicy {
+    fn default() -> Self {
+        Self {
+            startup_grace: Duration::from_secs(60),
+            probe_interval: Duration::from_secs(10),
+            probe_timeout: Duration::from_secs(2),
+            failure_threshold: 3,
+            healthy_reset: Duration::from_secs(120),
+            restart_backoff: Duration::from_secs(5),
+            max_restarts: 3,
+            stop_grace: Duration::from_secs(5),
+        }
+    }
+}
+
+struct Watchdog {
+    policy: WatchdogPolicy,
+    next_probe: tokio::time::Instant,
+    endpoint: Option<String>,
+    failures: u32,
+    healthy_since: Option<tokio::time::Instant>,
+    restarts: u32,
+}
+
+impl Watchdog {
+    fn new(policy: WatchdogPolicy) -> Self {
+        Self {
+            policy,
+            next_probe: tokio::time::Instant::now() + policy.startup_grace,
+            endpoint: None,
+            failures: 0,
+            healthy_since: None,
+            restarts: 0,
+        }
+    }
+
+    fn replaced(&mut self) {
+        // A new PID earns startup grace, not a new restart budget.
+        self.next_probe = tokio::time::Instant::now() + self.policy.startup_grace;
+        self.endpoint = None;
+        self.failures = 0;
+        self.healthy_since = None;
+    }
+
+    fn observed(&mut self, healthy: bool) -> bool {
+        let now = tokio::time::Instant::now();
+        self.next_probe = now + self.policy.probe_interval;
+        if healthy {
+            self.failures = 0;
+            let since = self.healthy_since.get_or_insert(now);
+            if now.duration_since(*since) >= self.policy.healthy_reset {
+                self.restarts = 0;
+            }
+        } else {
+            self.healthy_since = None;
+            self.failures += 1;
+        }
+        self.failures >= self.policy.failure_threshold
+    }
+
+    fn restart_delay(&mut self) -> Result<Duration> {
+        if self.restarts >= self.policy.max_restarts {
+            return Err(AppError::Agent(
+                "managed backend restart budget exhausted; operator repair required".into(),
+            ));
+        }
+        let delay = self.policy.restart_backoff * (1 << self.restarts);
+        self.restarts += 1;
+        Ok(delay)
+    }
+}
+
+async fn probe_health(client: &reqwest::Client, url: &str, timeout: Duration) -> bool {
+    tokio::time::timeout(timeout, async {
+        let mut response = client.get(url).send().await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if body.len() + chunk.len() > 16 * 1024 {
+                return None;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let value: serde_json::Value = serde_json::from_slice(&body).ok()?;
+        (value["status"] == "ok" && !value["update_validation"].as_bool().unwrap_or(false))
+            .then_some(())
+    })
+    .await
+    .is_ok_and(|result| result.is_some())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
@@ -161,54 +267,142 @@ pub async fn run_managed() -> Result<()> {
         shutdown_signal().await;
         return Ok(());
     }
-    let install_supported = install_layout_supported(&binary_path()?);
+    run_managed_at(
+        &home,
+        &binary_path()?,
+        || Ok(health_url(&rushdino_common::AppConfig::load()?)),
+        WatchdogPolicy::default(),
+        shutdown_signal(),
+    )
+    .await
+}
+
+async fn run_managed_at(
+    home: &Path,
+    executable: &Path,
+    endpoint: impl Fn() -> Result<String>,
+    policy: WatchdogPolicy,
+    shutdown: impl std::future::Future<Output = ()>,
+) -> Result<()> {
+    tokio::pin!(shutdown);
+    let client = reqwest::Client::builder()
+        .timeout(policy.probe_timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .map_err(|error| AppError::Agent(format!("cannot build backend health probe: {error}")))?;
+    let install_supported = install_layout_supported(executable);
     if !install_supported {
         tracing::warn!(
             "automatic installation is disabled for a development or unsupported executable path"
         );
     }
-    let mut child = spawn_server()?;
+    let mut child = spawn_server_at(executable, home)?;
+    let mut watchdog = Watchdog::new(policy);
+    let mut restart_at = None;
+    let mut paused = false;
     let mut next_check = tokio::time::Instant::now() + STARTUP_DELAY;
     let mut backoff = Duration::from_secs(60);
     let mut marker_poll = tokio::time::interval(Duration::from_secs(3));
+    marker_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut next_attempt = tokio::time::Instant::now();
     let mut child_check = tokio::time::interval(Duration::from_secs(1));
+    child_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
-            _ = child_check.tick() => {
+            biased;
+            _ = &mut shutdown => { terminate_child(&mut child, policy.stop_grace).await?; return Ok(()); }
+            _ = sleep_until(restart_at.unwrap_or_else(tokio::time::Instant::now)), if restart_at.is_some() => {
+                if update_failed(home) {
+                    tracing::error!("managed backend restart blocked by retained update state; paused for repair");
+                    paused = true;
+                    restart_at = None;
+                    continue;
+                }
+                child = spawn_server_at(executable, home)?;
+                watchdog.replaced();
+                restart_at = None;
+            }
+            _ = child_check.tick(), if restart_at.is_none() && !paused => {
                 let Some(status) = child.try_wait()? else { continue; };
-                if update_failed(&home) {
+                if update_failed(home) {
                     return Err(AppError::Agent("managed server exited after a failed update; retained failure record and binary backup".into()));
                 }
                 if let Some(code) = status.code() { if code != 0 { return Err(AppError::Agent(format!("managed server exited with status {code}"))); } }
-                child = spawn_server()?;
+                match watchdog.restart_delay() {
+                    Ok(delay) => restart_at = Some(tokio::time::Instant::now() + delay),
+                    Err(error) => { tracing::error!(%error); paused = true; }
+                }
             }
-            _ = shutdown_signal() => { stop_child(&mut child).await?; return Ok(()); }
+            _ = sleep_until(watchdog.next_probe), if restart_at.is_none() && !paused => {
+                // Installation owns its child, maintenance lease and rollback decisions.
+                if update_failed(home) {
+                    watchdog.replaced();
+                    continue;
+                }
+                if watchdog.endpoint.is_none() {
+                    watchdog.endpoint = match endpoint() {
+                        Ok(url) => Some(url),
+                        Err(error) => { tracing::warn!(%error, "cannot resolve backend health endpoint"); None }
+                    };
+                }
+                let healthy = match watchdog.endpoint.as_deref() {
+                    Some(url) => tokio::select! {
+                        biased;
+                        _ = &mut shutdown => { terminate_child(&mut child, policy.stop_grace).await?; return Ok(()); }
+                        healthy = probe_health(&client, url, policy.probe_timeout) => healthy,
+                    },
+                    None => false,
+                };
+                if watchdog.observed(healthy) && !update_failed(home) {
+                    tracing::error!("managed backend is unresponsive; terminating owned child");
+                    if let Err(error) = terminate_child(&mut child, policy.stop_grace).await {
+                        tracing::error!(%error, "backend termination failed; paused without replacement");
+                        paused = true;
+                        continue;
+                    }
+                    match watchdog.restart_delay() {
+                        Ok(delay) => restart_at = Some(tokio::time::Instant::now() + delay),
+                        // Do not exit: launchd/systemd would replenish the budget.
+                        Err(error) => { tracing::error!(%error); paused = true; }
+                    }
+                }
+            }
             _ = marker_poll.tick() => {
                 if home.join("updates/restart-request").exists() {
-                    stop_child(&mut child).await?;
+                    if let Err(error) = terminate_child(&mut child, policy.stop_grace).await {
+                        tracing::error!(%error, "requested restart could not stop owned child");
+                        paused = true;
+                        continue;
+                    }
                     let _ = tokio::fs::remove_file(home.join("updates/restart-request")).await;
-                    child = spawn_server()?;
+                    child = spawn_server_at(executable, home)?;
+                    watchdog = Watchdog::new(policy);
+                    restart_at = None;
+                    paused = false;
                 }
-                if home.join("updates/apply-request").exists() && install_supported && tokio::time::Instant::now() >= next_attempt && !update_failed(&home) {
+                if !paused && restart_at.is_none() && home.join("updates/apply-request").exists() && install_supported && tokio::time::Instant::now() >= next_attempt && !update_failed(home) {
+                    watchdog.healthy_since = None;
                     next_attempt = tokio::time::Instant::now() + Duration::from_secs(60);
-                    let Some(stage_result) = await_or_shutdown(maybe_stage(&home, true)).await else {
-                        stop_child(&mut child).await?;
+                    let Some(stage_result) = await_or_cancel(maybe_stage(home, true), &mut shutdown).await else {
+                        terminate_child(&mut child, policy.stop_grace).await?;
                         return Ok(());
                     };
                     if let Err(error) = stage_result { tracing::warn!(%error, "requested update check failed"); }
-                    else if staged_update(&home).is_none() { let _ = std::fs::remove_file(home.join("updates/apply-request")); }
-                    if !update_failed(&home) && staged_update(&home).is_some() {
-                        let Some(result) = await_or_shutdown(apply_staged(&home, &mut child, true)).await else {
-                            stop_child(&mut child).await?;
+                    else if staged_update(home).is_none() { let _ = std::fs::remove_file(home.join("updates/apply-request")); }
+                    if !update_failed(home) && staged_update(home).is_some() {
+                        let previous_child = child.id();
+                        let Some(result) = await_or_cancel(apply_staged(home, &mut child, true), &mut shutdown).await else {
+                            terminate_child(&mut child, policy.stop_grace).await?;
                             return Ok(());
                         };
+                        if child.id() != previous_child { watchdog.replaced(); }
                         if let Err(error) = result { tracing::error!(%error, "requested update failed"); }
                     }
                 }
             }
-            _ = sleep_until(next_check) => {
-                let settings = match read_settings(&home) {
+            _ = sleep_until(next_check), if restart_at.is_none() && !paused => {
+                let settings = match read_settings(home) {
                     Ok(settings)=>settings,
                     Err(error)=>{tracing::warn!(%error,"invalid update settings; backend remains running");next_check=tokio::time::Instant::now()+Duration::from_secs(60);continue;}
                 };
@@ -216,8 +410,9 @@ pub async fn run_managed() -> Result<()> {
                 let mode = settings.mode.unwrap_or(if install_supported { UpdateMode::Auto } else { UpdateMode::Off });
                 let automatic = mode == UpdateMode::Auto;
                 if mode != UpdateMode::Off {
-                    let Some(stage_result) = await_or_shutdown(maybe_stage(&home, true)).await else {
-                        stop_child(&mut child).await?;
+                    watchdog.healthy_since = None;
+                    let Some(stage_result) = await_or_cancel(maybe_stage(home, true), &mut shutdown).await else {
+                        terminate_child(&mut child, policy.stop_grace).await?;
                         return Ok(());
                     };
                     if let Err(error) = stage_result {
@@ -227,15 +422,17 @@ pub async fn run_managed() -> Result<()> {
                         continue;
                     }
                 }
-                if install_supported && ((automatic && automatic_candidate_allowed(&home)) || apply) && !update_failed(&home) && staged_update(&home).is_some() {
-                    let Some(result) = await_or_shutdown(apply_staged(&home, &mut child, apply)).await else {
-                        stop_child(&mut child).await?;
+                if install_supported && ((automatic && automatic_candidate_allowed(home)) || apply) && !update_failed(home) && staged_update(home).is_some() {
+                    let previous_child = child.id();
+                    let Some(result) = await_or_cancel(apply_staged(home, &mut child, apply), &mut shutdown).await else {
+                        terminate_child(&mut child, policy.stop_grace).await?;
                         return Ok(());
                     };
+                    if child.id() != previous_child { watchdog.replaced(); }
                     if let Err(error) = result { tracing::error!(%error, "managed update deferred or failed"); }
                 }
                 backoff = Duration::from_secs(60);
-                let interval = if automatic && automatic_candidate_allowed(&home) && !update_failed(&home) { Duration::from_secs(60) } else { CHECK_INTERVAL };
+                let interval = if automatic && automatic_candidate_allowed(home) && !update_failed(home) { Duration::from_secs(60) } else { CHECK_INTERVAL };
                 next_check = tokio::time::Instant::now() + jitter(interval);
             }
         }
@@ -253,8 +450,11 @@ async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-async fn await_or_shutdown<F: std::future::Future>(future: F) -> Option<F::Output> {
-    tokio::select! { result=future=>Some(result), _=shutdown_signal()=>None }
+async fn await_or_cancel<F: std::future::Future>(
+    future: F,
+    shutdown: impl std::future::Future<Output = ()>,
+) -> Option<F::Output> {
+    tokio::select! { biased; _=shutdown=>None, result=future=>Some(result) }
 }
 
 async fn request_apply() -> Result<()> {
@@ -751,10 +951,6 @@ async fn wait_for_health(
     false
 }
 
-fn spawn_server() -> Result<Child> {
-    spawn_server_at(&binary_path()?, &init::default_home_dir())
-}
-
 fn spawn_server_at(executable: &Path, home: &Path) -> Result<Child> {
     Command::new(executable)
         .args(["start", "--foreground"])
@@ -777,8 +973,19 @@ fn spawn_server_at(executable: &Path, home: &Path) -> Result<Child> {
 }
 
 async fn stop_child(child: &mut Child) -> Result<()> {
+    if terminate_child(child, CHILD_STOP_TIMEOUT).await? {
+        // A forced stop is not permission to proceed with an installation.
+        return Err(AppError::Agent(
+            "server required forced termination after 45 seconds; update cancelled".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Returns whether escalation was needed; only this launcher's Child is signalled.
+async fn terminate_child(child: &mut Child, grace: Duration) -> Result<bool> {
     if child.try_wait()?.is_some() {
-        return Ok(());
+        return Ok(false);
     }
     #[cfg(unix)]
     if let Some(pid) = child.id() {
@@ -788,12 +995,20 @@ async fn stop_child(child: &mut Child) -> Result<()> {
     }
     #[cfg(not(unix))]
     child.start_kill()?;
-    tokio::time::timeout(CHILD_STOP_TIMEOUT, child.wait())
+    if let Ok(status) = tokio::time::timeout(grace, child.wait()).await {
+        status?;
+        return Ok(false);
+    }
+    child.start_kill()?;
+    tokio::time::timeout(CHILD_KILL_TIMEOUT, child.wait())
         .await
         .map_err(|_| {
-            AppError::Agent("server did not stop within 45 seconds; update cancelled".into())
+            AppError::Agent(
+                "server did not exit within 2 seconds of forced termination; refusing replacement"
+                    .into(),
+            )
         })??;
-    Ok(())
+    Ok(true)
 }
 
 async fn sleep_until(instant: tokio::time::Instant) {
