@@ -150,16 +150,8 @@ impl SpaceLedger {
             }
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             let before = schema_objects(&mut tx).await?;
-            let ledger_before = ledger_rows(&mut tx).await?;
-            sqlx::Executor::execute(&mut *tx, migration.sql).await?;
+            run_guarded(&mut tx, id, &before, migration.sql).await?;
             let after = schema_objects(&mut tx).await?;
-            if ledger_rows(&mut tx).await? != ledger_before {
-                return Err(AppError::Refused {
-                    kind: rushdino_common::error::RefusalKind::Conflict,
-                    code: "space_touched_core",
-                    message: format!("space `{id}` migration wrote to the Space ledger"),
-                });
-            }
             let created = checked_changes(id, &before, &after)?;
             let prefix = format!("{id}_");
             for name in before
@@ -207,6 +199,17 @@ impl SpaceLedger {
             .bind(backup.to_string_lossy().into_owned())
             .execute(&self.pool)
             .await?;
+        if let Err(error) = self.drop_and_forget(id).await {
+            // Nothing was dropped, so the copy would only pile up across retries. Best effort: a
+            // copy left behind is harmless and the drop error is the one the caller needs.
+            let _ = std::fs::remove_file(&backup);
+            return Err(error);
+        }
+        Ok(backup)
+    }
+
+    /// In one transaction, drops everything `id` created and deletes its ledger rows.
+    async fn drop_and_forget(&self, id: &str) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         // Space tables may reference each other; check foreign keys once all are gone.
         sqlx::query("PRAGMA defer_foreign_keys = ON")
@@ -222,7 +225,7 @@ impl SpaceLedger {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        Ok(backup)
+        Ok(())
     }
 }
 
@@ -284,6 +287,79 @@ fn checked_changes(id: &str, before: &Objects, after: &Objects) -> Result<Object
     Ok(created)
 }
 
+/// The prefix of the temporary triggers that refuse a migration's writes outside its Space.
+const GUARD_PREFIX: &str = "rushdino_space_guard_";
+
+/// Runs `sql` with every table outside `<id>_…` refusing row writes, and with any commit the SQL
+/// issues itself turned into a rollback, so a migration can neither touch core rows nor commit
+/// half of itself. The guards are temporary triggers on this connection and are gone afterwards.
+async fn run_guarded(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    before: &Objects,
+    sql: &str,
+) -> Result<()> {
+    let prefix = format!("{id}_");
+    let guarded: Vec<&String> = before
+        .iter()
+        .filter(|(name, (kind, _, ddl))| {
+            kind == "table"
+                && !name.starts_with(&prefix)
+                && !ddl
+                    .as_deref()
+                    .is_some_and(|ddl| ddl.to_ascii_uppercase().starts_with("CREATE VIRTUAL"))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    for (n, table) in guarded.iter().enumerate() {
+        let quoted = table.replace('"', "\"\"");
+        let message = format!("{GUARD_PREFIX}{table}").replace('\'', "''");
+        for (event, slot) in ["INSERT", "UPDATE", "DELETE"].iter().zip(['i', 'u', 'd']) {
+            sqlx::query(&format!(
+                "CREATE TEMP TRIGGER \"{GUARD_PREFIX}{n}{slot}\" BEFORE {event} ON main.\"{quoted}\"
+                 BEGIN SELECT RAISE(ABORT, '{message}'); END"
+            ))
+            .execute(&mut **tx)
+            .await?;
+        }
+    }
+    tx.lock_handle().await?.set_commit_hook(|| false);
+    let ran = sqlx::Executor::execute(&mut **tx, sql).await;
+    tx.lock_handle().await?.remove_commit_hook();
+    if let Err(error) = &ran {
+        let text = error.to_string();
+        if let Some(at) = text.find(GUARD_PREFIX) {
+            let table = text[at + GUARD_PREFIX.len()..].trim();
+            return Err(touched_core(format!(
+                "space `{id}` migration wrote rows of core table `{table}`"
+            )));
+        }
+    }
+    // A COMMIT or ROLLBACK in the SQL ends the transaction; BEGIN only succeeds outside one.
+    if sqlx::query("BEGIN").execute(&mut **tx).await.is_ok() {
+        return Err(touched_core(format!(
+            "space `{id}` migration ended its own transaction"
+        )));
+    }
+    ran?;
+    for (n, _) in guarded.iter().enumerate() {
+        for slot in ['i', 'u', 'd'] {
+            sqlx::query(&format!("DROP TRIGGER temp.\"{GUARD_PREFIX}{n}{slot}\""))
+                .execute(&mut **tx)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+fn touched_core(message: String) -> AppError {
+    AppError::Refused {
+        kind: rushdino_common::error::RefusalKind::Conflict,
+        code: "space_touched_core",
+        message,
+    }
+}
+
 async fn schema_objects(conn: &mut SqliteConnection) -> Result<Objects> {
     let rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
         "SELECT name, type, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
@@ -294,17 +370,6 @@ async fn schema_objects(conn: &mut SqliteConnection) -> Result<Objects> {
         .into_iter()
         .map(|(name, kind, table, sql)| (name, (kind, table, sql)))
         .collect())
-}
-
-/// Every ledger row, so a migration that writes to the ledger itself is caught.
-async fn ledger_rows(conn: &mut SqliteConnection) -> Result<Vec<(String, String, String)>> {
-    Ok(sqlx::query_as(
-        "SELECT space_id, kind, name FROM space_objects
-         UNION ALL SELECT space_id, CAST(version AS TEXT), hex(checksum) FROM space_migrations
-         ORDER BY 1, 2, 3",
-    )
-    .fetch_all(conn)
-    .await?)
 }
 
 async fn owned_objects(pool: &SqlitePool, id: &str) -> Result<Vec<String>> {
