@@ -1,0 +1,92 @@
+---
+title: "Web app"
+description: "The operator's surface: how it is served and what it shows."
+---
+
+The web app is the primary surface. The macOS app follows it and shares the server's contracts.
+
+- **The server hosts the app.** The server binary embeds the built web app and serves it on its own listener when the operator enables it.
+- **Remote access is Tailscale only.** The listener binds loopback or Tailscale addresses; the app is never public.
+- **A browser signs in with a one-time launch link** from `rushdino open`, which starts a browser session for that browser.
+- **Chat** shows Main's messages as bubbles, compact work status with the trace on demand, the model picker, and the request that was actually sent to the model.
+- **Tracing and metrics.** Every request, delegation, model call and tool call is a span in the local database, with tokens, latency and cost. A missing measurement is shown as unavailable, never as zero.
+- **Dictation** transcribes speech into the draft the operator reviews and sends.
+- **Avatars** are the agent's initials.
+
+## Status
+
+Built. Screen layouts are only partly ported to the design mock; see Web app in [tech debt](../tech-debt.md).
+
+## Rules
+
+### Tracing uses a local span store
+
+- **One tree per unit of work.** Every user request, Main routing step, delegation, LLM call and tool call is a span in the local SQLite database, with tokens, latency, cost, error and truncated input and output.
+- **Read in place.** Quality control, bottleneck detection, Metrics and self-improvement query this store directly; it is not an export. Metrics counts calls, tokens and estimated cost from spans, never from a separate end-of-turn ledger, and cost is an estimate, not an invoice.
+- **Retention.** Detailed spans are kept for a bounded period; daily aggregates are kept indefinitely.
+- **Latency diagnostics go to process logs,** without payloads, not to more database writes.
+- **Structural failures are classified by rules.**
+
+Why: self-improvement needs the parent/child structure across Main and teammates, held locally. An OpenTelemetry export as the primary store breaks local-first operation (it may come later as an optional exporter), and stitching separate tool and usage logs at read time has no tree.
+
+### The server hosts the web app
+
+- **One binary.** The server embeds the built web app and serves it on its own listener when the web app is enabled. It is off by default; init asks, or a flag decides.
+- **The web listener is a gateway.** It admits a request only with an allowed `Host`, a matching `Origin` and same-origin fetch metadata, and a write only with a same-origin `Origin`. An API request also needs a browser session, which only a one-time launch link starts; each browser opens its own. A request carrying a caller token is refused. Admitted requests run as the operator.
+- **Tailscale is the only remote way in.** Enabling remote access requires a running Tailscale with a MagicDNS name and publishes through Tailscale Serve. The listener binds only loopback or Tailscale addresses, and Funnel requests are refused, so the app is never public. Tailnet ACLs decide who reaches it; a browser there still needs a launch link.
+- **A development gateway applies the same rules.** Frontend development and a desktop-launched backend use a separate gateway with the same launch link, session and origin checks.
+- **Paths, not hashes.** Navigation uses browser history paths, and both hosts serve the app shell for a workspace path on direct entry and refresh; missing assets and API routes keep their own responses.
+- **Web first.** The macOS app follows the web app and shares its server contracts.
+
+Why: a headless server has no JavaScript runtime to run a separate gateway, and a loopback-only gateway leaves a server reached over SSH or Tailscale without a UI. An SSH tunnel is rejected as the supported path because each operator would have to get forwarding and ports right.
+
+### What the workspace shows
+
+- **A reply is Markdown.**
+- **Main speaks in bubbles.** Each `send_user` message is its own bubble, shown while the run continues; completion changes the working indicator, not the delivered bubbles. Progress messages are stored apart from model messages, so they cannot split an assistant and tool-result group, and an identical final copy of a sent message is not another bubble. Reset clears them. `send_user` takes text only and reaches the conversation of its own run; delegates and background agents do not hold it. The loop rules are in [One simple harness, driven through the CLI](tools-and-commands.md#one-simple-harness-driven-through-the-cli).
+- **The operator steers a run by sending a message** while it continues. Cancelling a run is an API action, not a chat control.
+- **Work status stays compact.** Chat shows that work is in progress and opens the trace on demand.
+- **A sent message is never silently lost or duplicated.** The outgoing bubble stays until the conversation holds its persisted counterpart. A failed send keeps its text and selected skills across navigation and reload until it is persisted or the operator dismisses it, and an uncertain send needs explicit confirmation before it is sent again.
+- **The model choice is the operator's or Auto.** The picker offers Auto and explicit provider and model choices; an explicit choice is local to that browser and applies to the next turn. It is disabled during a run, so steering cannot replace the model the run froze. Settings owns connection credentials and testing.
+- **Prompt changes wait for their boundary.** A prompt change stays pending until its Epoch boundary; the pending state is shown without replacing the transcript or draft.
+- **The context view shows what was sent.** It reads the request recorded for the latest successful primary call, not reconstructed history. Snapshots are redacted before they are stored, bounded with explicit truncation markers, hold no media, are read on demand through an operator-only route and are deleted with their trace.
+- **A measurement that is missing is shown as unavailable,** never as zero or empty: cache hit rate, context occupancy and quota alike.
+- **Connection state is recorded, not probed.** A saved key alone is unverified and editing it clears the previous check. The quota rail shows only subscription providers whose recorded check succeeded and reads that state without calling the provider.
+
+Why: a conversation needs useful updates without turning every internal step into another message, and the operator must be able to trust what the screen claims: that a message was sent once, which model answers, what the model was given and whether a number was measured.
+
+### Browser dictation
+
+- **Dictation is part of the core**. The web composer uses the server's dictation service through the authenticated browser session; no backend credential reaches browser code.
+- **The draft is the operator's.** Transcription is inserted into the draft the operator reviews and sends; stopping finalizes the current phrase before the message can be sent. A failed session releases the microphone, keeps the draft and shows the service's error so the operator can retry.
+- **Its own audio WebSocket,** admitted by the same origin and session checks as the API, on both web hosts.
+- **Requirements.** The service is available when its macOS, Codex CLI and connected OpenAI requirements are met.
+
+Why: an operator can dictate into the same draft they review and send, without exposing backend credentials to the browser.
+
+### Agent avatars are initials
+
+- **Initials.** Web and native avatars show the uppercase first character of the agent's display name, then of its ID, then `?`. Personality and role routing do not depend on the avatar.
+- **The mascot is separate.** The branded Dino keeps its own assets and animation;
+
+Why: an avatar only has to tell agents apart, and initials do that with nothing to generate, check or serve.
+
+Related rules on other pages: [Chat follows one resumable display feed](chat.md#chat-follows-one-resumable-display-feed).
+
+## Where the code starts
+
+| Path | Holds |
+| --- | --- |
+| `web/src` | The web app |
+| `web/src/features` | One folder per screen |
+| `web/src/components/ui` | The shared design-system components |
+| `crates/server/src/web_host.rs` | The embedded web host and its gateway rules |
+| `crates/cli/src/tailscale.rs` | Tailscale Serve setup |
+| `crates/server/src/routes/browser_sessions.rs` | Launch links and browser sessions |
+| `crates/agent/src/tracing` | The span store and its queries |
+| `crates/server/src/routes/traces.rs` | Trace routes |
+| `crates/server/src/routes/metrics.rs` | Metrics routes |
+| `crates/server/src/routes/dictation.rs` | The dictation WebSocket |
+| `macos` | The macOS app |
+
+Colour, type, components and motion are specified in [Design](../design.md).

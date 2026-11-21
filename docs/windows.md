@@ -1,4 +1,6 @@
-# Windows
+---
+title: "Windows"
+---
 
 The native x64 CLI includes the Rust server and web app. It does not require
 WSL. Stable releases from v0.1.3 include `rushdino-windows-x86_64.exe` and its
@@ -57,7 +59,6 @@ and stays attached to the terminal. It is not a source watcher.
 
 ## Current limits
 
-Native filesystem access rejects reparse points and protected Windows path aliases.
 Creating symlinks may require Windows Developer Mode or appropriate privileges;
 failures are surfaced instead of silently changing link behavior.
 

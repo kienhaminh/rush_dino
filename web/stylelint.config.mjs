@@ -1,6 +1,6 @@
 // Design-token gate for the app's CSS. shadcn/lint checks class names in TSX;
 // this checks the values written in stylesheets. Raw values live only in
-// src/styles/tokens.css (DESIGN.md); every other stylesheet reads a token.
+// src/styles/tokens.css (docs/design.md); every other stylesheet reads a token.
 const token = (prefix) => `var\\(--${prefix}-[a-z]+\\)`;
 // A hairline or ring: zero blur, coloured by a token. Blurred shadows are
 // elevation and must use var(--elevation-float).

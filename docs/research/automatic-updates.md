@@ -1,6 +1,6 @@
 # Automatic update research
 
-Implementation follow-up: managed CLI services now support macOS and Linux; see [ADR 0077](../adr/runtime-and-safety.md#installed-services-own-automatic-release-updates-adr-0077) and the [setup commands](../../README.md#automatic-updates-on-macos-and-linux). The observations below record the pre-implementation research; signature verification, persistent HTTP validators and crash-journal recovery remain gaps as recorded in tech debt.
+Implementation follow-up: managed CLI services now support macOS and Linux; see [Installed services own automatic release updates](../features/operations.md#installed-services-own-automatic-release-updates) and the [setup commands](../../README.md#automatic-updates-on-macos-and-linux). The observations below record the pre-implementation research; signature verification, persistent HTTP validators and crash-journal recovery remain gaps as recorded in tech debt.
 
 ## Findings
 

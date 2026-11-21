@@ -27,6 +27,15 @@
         "RUSHDINO_WEB_PORT=\"${PORT:-3001}\" exec bun --cwd web server.mjs"
       ],
       "port": 3001
+    },
+    {
+      "name": "docs",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd docs && MINTLIFY_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 exec bunx mint@4.3.11 dev --no-open --port \"${PORT:-3333}\""
+      ],
+      "port": 3333
     }
   ]
 }

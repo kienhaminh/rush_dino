@@ -340,7 +340,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* Motion (DESIGN.md 5.3): spans slide in as they start, bars ease to their
+/* Motion (docs/design.md 5.3): spans slide in as they start, bars ease to their
    new extent, running spans pulse, and the root cause pops in when found. */
 .trace-span-row {
   transition:
