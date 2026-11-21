@@ -530,7 +530,7 @@ fn reference(content: &str) -> Value {
 }
 
 async fn store_reference(reviewer: &Reviewer, value: &Value) {
-    sqlx::query("INSERT OR IGNORE INTO conversations (id,title,kind,owner_id,source,created_at,updated_at) VALUES ('review-context','review context','user','local','mobile','2020-01-01','2020-01-01')")
+    sqlx::query("INSERT OR IGNORE INTO conversations (id,title,kind,owner_id,source,created_at,updated_at) VALUES ('review-context','review context','user','local','session','2020-01-01','2020-01-01')")
         .execute(&reviewer.pool).await.unwrap();
     sqlx::query("INSERT INTO runtime_runs (id,kind,state,session_id,conversation_id,title,input_text,provider,model,created_at,updated_at,review_reference_json) VALUES ('run-test','assistant','completed','review-context','review-context','review context',?,'test','test','2020-01-02','2020-01-02',?) ON CONFLICT(id) DO UPDATE SET review_reference_json=excluded.review_reference_json")
         .bind(input().task).bind(value.to_string()).execute(&reviewer.pool).await.unwrap();

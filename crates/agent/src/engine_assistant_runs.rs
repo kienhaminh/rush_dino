@@ -405,7 +405,7 @@ impl crate::engine::AgentEngine {
         let model_selection = overrides.model_routing.filter(|_| {
             matches!(origin, AdmissionOrigin::DirectOperator)
                 && conversation.parent_id.is_none()
-                && matches!(conversation.source.as_str(), "desktop" | "mobile")
+                && matches!(conversation.source.as_str(), "desktop" | "session")
                 && caller::agent_turn(user_input).is_none()
         }).map(|mut policy| {
             policy.redact(&self.tracer);
@@ -424,7 +424,7 @@ impl crate::engine::AgentEngine {
         let body = Stage::new("admission", "body");
         let reference = if matches!(origin, AdmissionOrigin::DirectOperator)
             && conversation.kind.as_str() == "user"
-            && (conversation.source == "desktop" || conversation.source == "mobile")
+            && (conversation.source == "desktop" || conversation.source == "session")
             && conversation.parent_id.is_none()
             && caller::agent_turn(user_input).is_none()
         {

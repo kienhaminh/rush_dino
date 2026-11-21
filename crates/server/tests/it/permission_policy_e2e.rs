@@ -380,7 +380,7 @@ async fn auto_review_uses_jev_with_harness_disabled_and_never_calls_llm_reviewer
         .call(
             Method::POST,
             "/api/conversations",
-            Some(json!({"source":"mobile"})),
+            Some(json!({"source":"session"})),
         )
         .await;
     assert!(status.is_success(), "{created}");

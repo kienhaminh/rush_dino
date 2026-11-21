@@ -132,7 +132,7 @@ async fn only_direct_root_run_can_load_its_saved_reference() {
     let pool = rushdino_common::test_db::file_pool(&dir.path().join("db.sqlite"))
         .await
         .unwrap();
-    sqlx::query("INSERT INTO conversations (id,title,source,created_at,updated_at,parent_id) VALUES ('child','child','mobile','now','now','desktop')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO conversations (id,title,source,created_at,updated_at,parent_id) VALUES ('child','child','session','now','now','desktop')").execute(&pool).await.unwrap();
     let reference = serde_json::json!({"status":"available", "messages": []});
     save_run(&pool, "child-run", "child", &reference).await;
     assert!(load(&pool, Some("child-run"), "current", "main")
@@ -253,7 +253,7 @@ async fn snapshot_captures_only_latest_same_conversation_root_main_denial() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db.sqlite");
     let pool = rushdino_common::test_db::file_pool(&path).await.unwrap();
-    sqlx::query("INSERT INTO conversations (id,title,source,created_at,updated_at) VALUES ('other','other','mobile','now','now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO conversations (id,title,source,created_at,updated_at) VALUES ('other','other','session','now','now')").execute(&pool).await.unwrap();
     let empty = serde_json::json!({});
     for (id, conv) in [
         ("root", "desktop"),

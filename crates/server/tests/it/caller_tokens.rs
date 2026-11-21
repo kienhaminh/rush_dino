@@ -940,12 +940,12 @@ async fn only_main_starts_a_turn_and_reads_the_operator_s_general_sessions_and_r
         .await
         .unwrap();
     }
-    // A general session besides the desktop chat, as the mobile app opens one.
+    // The operator opens a general session alongside Main.
     let side = env
         .api
         .post(
             "/api/conversations",
-            json!({"title": "Side work", "source": "mobile"}),
+            json!({"title": "Side work", "source": "session"}),
         )
         .await["id"]
         .as_str()

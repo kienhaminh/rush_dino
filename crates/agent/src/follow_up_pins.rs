@@ -104,7 +104,7 @@ pub(crate) fn spawn(
 }
 
 /// The last final assistant reply in `conversation_id` when it is an operator conversation
-/// (desktop or mobile), where the next message may speak for the user.
+/// (Main or a general session), where the next message may speak for the user.
 pub(crate) async fn previous_reply(
     pool: &SqlitePool,
     conversation_id: &str,
@@ -112,7 +112,7 @@ pub(crate) async fn previous_reply(
     let row: Option<(String, String)> = sqlx::query_as(
         "SELECT m.id, m.content \
          FROM messages m JOIN conversations c ON c.id=m.conversation_id \
-         WHERE m.conversation_id=?1 AND c.kind='user' AND c.source IN ('desktop','mobile') \
+         WHERE m.conversation_id=?1 AND c.kind='user' AND c.source IN ('desktop','session') \
            AND m.role='assistant' AND (m.tool_calls IS NULL OR m.tool_calls IN ('', '[]')) \
          ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1",
     )

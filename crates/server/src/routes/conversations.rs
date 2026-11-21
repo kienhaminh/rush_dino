@@ -75,9 +75,9 @@ pub async fn create_conversation(
     Json(request): Json<CreateConversationRequest>,
 ) -> Result<Json<Conversation>> {
     let source = request.source.as_deref().unwrap_or("desktop").trim();
-    if source != "desktop" && source != "mobile" {
+    if source != "desktop" && source != "session" {
         return Err(AppError::Validation(
-            "operator conversations must use the desktop or mobile source".to_owned(),
+            "operator conversations must use the desktop or session source".to_owned(),
         ));
     }
     let title = request

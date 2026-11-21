@@ -16,7 +16,7 @@ async fn create_conversation(api: &Signed, title: &str) -> String {
     let response = api
         .post(
             "/api/conversations",
-            json!({"source": "mobile", "title": title}),
+            json!({"source": "session", "title": title}),
         )
         .await;
     response["id"].as_str().expect("conversation id").to_owned()

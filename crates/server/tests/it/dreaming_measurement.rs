@@ -380,21 +380,21 @@ async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
     model(&env, OWN_ISSUES);
     two_items_in_a_new_epoch(&env).await;
 
-    // Desktop ends on a reply the user has not answered; the mobile turns come after it.
+    // Desktop ends on a reply the user has not answered; the general session's turns come after it.
     env.say("Summarize the retro", "Résumé de la rétro.").await;
-    let mobile = env
+    let session = env
         .api()
         .post(
             "/api/conversations",
-            json!({"source": "mobile", "title": "Phone"}),
+            json!({"source": "session", "title": "Phone"}),
         )
         .await;
-    let mobile = mobile["id"].as_str().expect("conversation id").to_owned();
-    env.say_in(&mobile, "Summarize the demo", "Résumé de la démo.")
+    let session = session["id"].as_str().expect("conversation id").to_owned();
+    env.say_in(&session, "Summarize the demo", "Résumé de la démo.")
         .await;
-    env.say_in(&mobile, "Summarize the plan", "Résumé du plan.")
+    env.say_in(&session, "Summarize the plan", "Résumé du plan.")
         .await;
-    env.say_in(&mobile, "Thanks", "You're welcome.").await;
+    env.say_in(&session, "Thanks", "You're welcome.").await;
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
 
@@ -402,7 +402,7 @@ async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
     let english = record(&records, ENGLISH);
     assert_eq!(
         english["effect"]["opportunities"], 2,
-        "both answered mobile turns are measured: {english}"
+        "both answered turns in the general session are measured: {english}"
     );
     assert_eq!(english["effect"]["verdict"], "low_compliance", "{english}");
 

@@ -533,7 +533,7 @@ async fn edits_wait_for_a_new_context(home: &Path) -> Value {
         .send(
             reqwest::Method::POST,
             "/api/conversations",
-            json!({"source": "mobile", "title": "Fresh"}),
+            json!({"source": "session", "title": "Fresh"}),
         )
         .await;
     let fresh_id = created["id"].as_str().expect("conversation id").to_owned();

@@ -290,11 +290,11 @@ impl Eval {
         self.turn_in("desktop".to_owned(), message).await
     }
 
-    /// A new conversation; desktop has one shared conversation, so trials use mobile ones.
+    /// Opens a general session for a trial.
     pub async fn conversation(&self) -> String {
         self.server
             .api
-            .post("/api/conversations", json!({"source": "mobile"}))
+            .post("/api/conversations", json!({"source": "session"}))
             .await["id"]
             .as_str()
             .expect("conversation id")

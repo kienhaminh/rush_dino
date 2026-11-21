@@ -19,7 +19,7 @@ Built. Opening a direct chat with a teammate is planned, not built. The chat lis
 
 ### Main is the operator's one conversation
 
-- **One writable conversation.** The operator has one Main conversation and writes nowhere else. Main is for messages the operator types; what the operator sees there is those requests and their results.
+- **Main plus deliberately opened general sessions.** The operator types in one Main conversation; what the operator sees there is those requests and their results. Apart from Main, only a general session accepts new work: a separate conversation the operator opens deliberately through the API (`POST /api/conversations` with source `session`). Main may start a turn in it with `rushdino run start --conversation-id`, and only Main among agents lists or opens it. No app screen opens one yet. Every other user conversation is read-only history.
 - **Agent transcripts are execution state,** not conversations the operator joins.
 - **A message sent while Main is busy steers that run.** It is delivered in order at the next safe tool-round boundary. The runtime neither aborts and restarts the turn nor queues another one; completed tool effects and delivered replies stay, and a run cannot finish while an accepted steering message is unread.
 - **Steering is durable or refused.** An accepted message is stored and visible as a user message; a closed run refuses it. Retrying the same message is idempotent, and a refused one is never silently turned into new work.
@@ -28,7 +28,7 @@ Built. Opening a direct chat with a teammate is planned, not built. The chat lis
 - **Context keeps tool rounds whole.** Main's model context pairs each completed tool call with its result and withholds an incomplete round; the stored transcript stays complete.
 - **Direct chat with a teammate is planned.** Not built; [The core is chat with a team; Spaces are planned](../architecture.md#the-core-is-chat-with-a-team-spaces-are-planned) lists it as open. Spaces add no conversation of their own: they share this Main.
 
-Why: the operator needs one place that is always there to start from. A correction should change ongoing work rather than wait behind the answer it corrects; aborting and restarting the turn could repeat completed effects. Being the only place is a limit, not a goal: the operator should be able to talk to the teammate doing the work.
+Why: the operator needs one place that is always there to start from. A correction should change ongoing work rather than wait behind the answer it corrects; aborting and restarting the turn could repeat completed effects. Being the only place is a limit, not a goal: the operator should be able to talk to the teammate doing the work. General sessions keep separate work, such as CLI runs and evaluation trials, out of Main's transcript without giving any other agent a conversation of its own.
 
 ### Agents decide when to ask
 

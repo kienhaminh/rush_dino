@@ -173,25 +173,25 @@ async fn prompt_cache_history_uses_reported_per_call_usage_and_caps_points() {
     let other = api
         .post(
             "/api/conversations",
-            json!({"source":"mobile", "title":"Other"}),
+            json!({"source":"session", "title":"Other"}),
         )
         .await;
     let empty = api
         .post(
             "/api/conversations",
-            json!({"source":"mobile", "title":"Empty"}),
+            json!({"source":"session", "title":"Empty"}),
         )
         .await;
     let cap = api
         .post(
             "/api/conversations",
-            json!({"source":"mobile", "title":"Capped"}),
+            json!({"source":"session", "title":"Capped"}),
         )
         .await;
     let invalid = api
         .post(
             "/api/conversations",
-            json!({"source":"mobile", "title":"Invalid cache reports"}),
+            json!({"source":"session", "title":"Invalid cache reports"}),
         )
         .await;
     let other_id = other["id"].as_str().expect("other conversation id");

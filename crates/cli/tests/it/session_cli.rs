@@ -74,11 +74,11 @@ async fn session_commands_reach_real_routes_with_their_tiers() {
         );
     }
 
-    // A second general session besides Main's desktop chat, as the mobile app opens one.
+    // The operator opens a general session alongside Main.
     let (status, created) = Http::new(port, Some(SECRET))
         .post(
             "/api/conversations",
-            &json!({"title": "Side work", "source": "mobile"}),
+            &json!({"title": "Side work", "source": "session"}),
         )
         .await;
     assert_eq!(status, 200, "{created}");
