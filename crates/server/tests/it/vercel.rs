@@ -1,15 +1,15 @@
 use axum::{
+    Json, Router,
     extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
 };
 use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::support::{self, signed::serve};
 
