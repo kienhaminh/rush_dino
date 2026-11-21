@@ -58,7 +58,6 @@ Order of work: the core first, following the adopted list in [Fast chat on one l
 ## Agent runs
 
 - **The server still accepts `mobile` as a conversation source** although no mobile client exists; delete the path.
-- **Main's config allowlist still holds `chat_model_choice` and `fallback_profile_ids`**, although Main does not change the model choice; remove both from `MAIN_SETTABLE`.
 - **Failures carry no shared code that says whether retrying can help**: refusal codes exist, but the server, CLI and web do not share one retryable-or-not list.
 - **The static prompt layers use the default Anthropic cache lifetime**; the one-hour lifetime is unmeasured.
 - **Background sessions are read-only by instruction, not by tool**: every kind holds `bash` and `read`, so only the danger detector and the fence stand before a file write; only their `rushdino` calls are held to reads.

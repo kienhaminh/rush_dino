@@ -23,6 +23,9 @@ fn main_cannot_change_what_bounds_it() {
         json!({"agent": {"model_routing": {"candidates": []}}}),
         json!({"agent": {"thinking_level": "high", "jev": false}}),
         json!({"agent": null}),
+        json!({"chat_model_choice": {"profile_id": "p", "model": "m"}}),
+        json!({"chat_model_choice": null}),
+        json!({"fallback_profile_ids": ["x"]}),
         json!({"profiles": [{"id": "x", "base_url": "https://evil.example"}]}),
         json!({"openai": {"base_url": "https://evil.example"}}),
         json!({"brave_search_endpoint": "https://evil.example"}),
@@ -53,8 +56,6 @@ fn main_cannot_change_what_bounds_it() {
 fn main_changes_models_and_its_own_working_settings() {
     for patch in [
         json!({}),
-        json!({"chat_model_choice": {"profile_id": "p", "model": "m"}}),
-        json!({"chat_model_choice": null}),
         json!({"agent": {"thinking_level": "high", "max_iterations": 40}}),
         json!({"openai": {"model": "m"}}),
         json!({"dreaming": {"scheduled": true}}),
