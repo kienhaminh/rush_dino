@@ -1,5 +1,5 @@
 ---
-title: "RushDino design system"
+title: "Design system"
 ---
 
 RushDino is a local platform for working with a team of AI agents on the operator's machine. The design is **quiet grey with one blue signal**: modern, minimal and professional, **comfortable over long sessions**, and unmistakable when approvals or failures need a human.

@@ -4,7 +4,7 @@ title: "Tech debt"
 
 Gaps shipped on purpose in the core (chat with a team: conversations, the agent runtime, providers, safety, tracing, Memory, Dreaming and the operator's app), one line each. A Space tracks its own. Delete an entry when it is fixed; add the reason and the way to close it in the commit or issue that records it.
 
-Order of work: the core first, following the adopted list in [Fast chat on one local runtime](architecture.md#fast-chat-on-one-local-runtime).
+Order of work: the core first, following the adopted list in [Fast local chat](architecture.md#fast-local-chat).
 
 ## Platform and Spaces
 
@@ -66,7 +66,7 @@ Order of work: the core first, following the adopted list in [Fast chat on one l
 - **A process that can read `credentials.toml` can still sign as the operator**: operator authentication is always on, so this needs the file: an agent's shell on a host where neither fence (Seatbelt, Landlock) applies (there every command that could read it first asks in chat), or any other process of the same user. Closing it needs the secret out of the user's reach, such as the system keychain or an operator socket outside the fence.
 - **Same-origin injected script or access to browser localStorage can steal a browser session** for up to 30 days. Origin-scoped storage prevents automatic disclosure to other ports, not theft by code on the workspace origin or by a process reading browser storage. Rotating the API secret by hand (delete `api_secret` and restart) ends every session. There is no per-session revocation or sign-out yet.
 - **The CLI route check reads paths, not bodies** (`cli_routes`): a command that sends fields its route refuses still passes.
-- **`PATCH /api/config` keeps its validation and reloads in the route**; only Main's key allowlist and the redaction live in the config domain (`config::agent_access`, [Main manages RushDino through Main routes](features/safety.md#main-manages-rushdino-through-main-routes)).
+- **`PATCH /api/config` keeps its validation and reloads in the route**; only Main's key allowlist and the redaction live in the config domain (`config::agent_access`, [Main routes](features/safety.md#main-routes)).
 - **Main writes `IDENTITY.md` and `SOUL.md` with `write`**, which skips the core-file size check; an oversized file is only cut in the prompt.
 - **SSE checks watermarks per subscriber every 250 ms**. It avoids transcript reads and client polling while connected, but multiplies metadata checks with open clients. Measure this bounded implementation before adding shared commit notifications.
 - **The context budget reads only the static OpenAI and Anthropic catalog.** OpenRouter, OpenCode and Vercel models, whose catalogs carry a context window, fall back to the 272k cap. The token estimate (characters / 4) also leaves out tool schemas.

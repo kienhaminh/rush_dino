@@ -1,21 +1,15 @@
 ---
-title: "Install, service and updates"
+title: "Operations"
 description: "How RushDino is installed, kept running and updated."
 ---
 
-- **One CLI.** `rushdino` initializes a runtime home, starts and stops the server, opens the web app and repairs an install. It embeds the server.
-- **A managed service.** An installed service runs a launcher that owns the backend, restarts it when it stops responding, and can replace it.
-- **Automatic updates.** A managed install downloads stable releases, checks them against the published SHA-256, and installs when no agent run or dream is active. The database and binaries roll back together until the new version is active.
-- **Windows.** The same CLI, server and web app run natively on Windows x64 with explicit limits; see [Windows](../windows.md).
-- **The runtime home** is `~/.rushdino` by default. Secrets live in `credentials.toml`, never in `config.toml`.
+`rushdino` is one CLI: it initializes a runtime home, starts and stops the server, opens the web app and repairs an install, and it embeds the server. The runtime home is `~/.rushdino` by default; secrets live in `credentials.toml`, never in `config.toml`.
 
-## Status
-
-Built on macOS and Linux. On Windows, updates are manual and the shell fence is unavailable. An update does not wait for Background processes; see Automatic release updates in [tech debt](../tech-debt.md).
+<Info>**Status:** Built on macOS and Linux. On Windows, updates are manual and the shell fence is unavailable. An update does not wait for Background processes; see Automatic release updates in [tech debt](../tech-debt.md).</Info>
 
 ## Rules
 
-### Installed services own automatic release updates
+### Automatic updates
 
 - **Only a managed install updates itself.** The installed service runs a launcher that owns the backend and can replace it. Foreground, development, app-bundle and package-manager binaries never self-install.
 - **Modes.** A managed install defaults to automatic stable updates; the operator can choose download-only or off. Pinned and beta versions are manual. Update control is operator-only.
@@ -27,7 +21,7 @@ Built on macOS and Linux. On Windows, updates are manual and the shell fence is 
 
 Why: a background download must not stop an agent turn, and rolling back an executable alone does not undo a database migration. The service must survive its backend's termination on both supported operating systems.
 
-### Native Windows runtime with explicit limits
+### Windows
 
 - **Windows x64 runs the same CLI, server and embedded web app.** The installer verifies the release checksum before replacing the executable in the user's application data, and starts no service.
 - **The runtime home and credential files are protected for the current user,** before any secret is written.
@@ -38,13 +32,13 @@ Why: a background download must not stop an agent turn, and rolling back an exec
 
 Why: native installation can ship before a Windows process-confinement backend exists, provided every missing guard refuses instead of running open. Cross-compilation alone does not establish runtime support, so Windows CI checks the startup lifecycle.
 
-### Pooled SQLite connections never retain a cancelled transaction
+### SQLite pool
 
 - **The pool owns the invariant.** A connection returned with a transaction still open is rolled back or closed, never handed to a later caller. Committed writes and ordinary rollbacks are unaffected.
 
 Why: a write cancelled between `BEGIN` and its guard leaves an open transaction with nothing to roll it back, and a later update on that connection would look successful while staying invisible to every other connection. Shielding each store against cancellation was rejected in favour of one rule in the pool.
 
-### Production quotas are fixed; only a test executable relaxes them
+### Admission quotas
 
 - **Production always starts with the fixed endpoint quotas.** The production executable has no environment variable or argument that relaxes admission.
 - **Relaxed, finite quotas exist only in a separate test executable** behind a Cargo feature that ordinary builds do not contain. Tests of admission limits keep the production quotas.
@@ -52,7 +46,7 @@ Why: a write cancelled between `BEGIN` and its guard leaves an open transaction 
 
 Why: an isolated end-to-end server needs higher limits to run in parallel, but a selector inside the production binary would be one setting away from switching admission off. Separate entry points keep a test build from changing production defaults.
 
-### Development scripts require explicit destructive scope
+### Development scripts
 
 - **Verification never rewrites or uploads.** Routine checks read generated inputs, and local builds stay local.
 - **Destructive or shared effects need a separate, explicit scope:** cleanup, shared-hook installation, additional platform scans and replacing an app bundle. A clean or merged Git state does not establish that a task owns something.
@@ -61,7 +55,7 @@ Why: an isolated end-to-end server needs higher limits to run in parallel, but a
 
 Why: agent guidance alone does not prevent a script's side effects, so defaults refuse or preview ambiguous work while explicit maintenance commands stay available. Deleting all build output after each test, or a cache budget by age alone, would trade disk for rebuild churn.
 
-## Where the code starts
+## Code
 
 | Path | Holds |
 | --- | --- |
@@ -76,4 +70,4 @@ Why: agent guidance alone does not prevent a script's side effects, so defaults 
 | `crates/common/migrations` | The schema |
 | `scripts` | Development and build scripts |
 
-The schema rules are in [Database schema](../schema.md); the development procedures are in [Development](../engineering/development.md).
+The schema rules are in [Schema](../schema.md); the development procedures are in [Development](../engineering/development.md).

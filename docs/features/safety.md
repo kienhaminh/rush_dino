@@ -1,24 +1,15 @@
 ---
-title: "Shell safety and access"
+title: "Safety"
 description: "What an agent's shell may do, who approves it, and who may call which route."
 ---
 
 Safety belongs to the core and is enforced at admission and execution, not in prompts.
 
-- **One security level for the install.** Standard asks the operator when a command needs it. Auto Review lets an independent reviewer approve routine bounded work and asks when a command is unsafe or unclear. Full Access removes shell approval and the fence.
-- **Commands are judged before they run.** A danger detector rates every command; with Jev enabled, a typed review adds a risk and authorization judgment. A failed review never grants permission.
-- **Writes are fenced.** Under Standard and Auto Review a shell command can write only to the agent's workspace, the temp directories and known package caches, under Seatbelt on macOS or Landlock on Linux. The runtime home's credentials and database are closed to it.
-- **An approval answers one command.** It waits until the operator resolves it, survives a restart, and is never replayed.
-- **An agent's `rushdino` calls carry a Caller token** issued by the server for one execution. It reaches only routes marked for agents; Main's token also reaches the Main routes that manage RushDino.
-- **Operator authentication is always on.** The API is signed; a browser gets a session only from a one-time launch link.
-
-## Status
-
-Built. Windows has no fence, so every command there asks. The known limits of the fence and the reviewer are listed under Shell safety in [tech debt](../tech-debt.md).
+<Info>**Status:** Built. Windows has no fence, so every command there asks. The known limits of the fence and the reviewer are listed under Shell safety in [tech debt](../tech-debt.md).</Info>
 
 ## Rules
 
-### Three shell security levels, one choice for the install
+### Security levels
 
 - **The operator chooses one level** in Security settings: Standard (the default), Auto Review or Full Access. It is install-wide and owned by the core. The saved choice applies to the next shell authorization, including delegated, inbox and background agent work. An agent cannot choose or change it.
 - **Standard** keeps the fence and asks the user for a risky command.
@@ -31,7 +22,7 @@ Built. Windows has no fence, so every command there asks. The known limits of th
 
 Why: the operator picks the tradeoff between interactive approval, independent review and unrestricted execution once, for the system, and no agent or generated prompt can grant itself more. An unconfined shell can act outside the application's own authorization, so Full Access is a broad grant, not a stronger sandbox.
 
-### Jev is optional; shell commands are judged with or without it
+### Command review
 
 - **Scope.** Every `bash` command and every command an agent starts as a background process is judged. File tools are confined to the workspace and are not judged.
 - **Plainly read-only commands run at once.** A short list of read-only programs, with no redirect, substitution or environment prefix, is not judged and nobody waits. Where no fence applies, the list shrinks to programs that read no file contents; the rest wait for the user, because nothing else stops them reading the runtime's credentials.
@@ -45,7 +36,7 @@ Why: the operator picks the tradeoff between interactive approval, independent r
 
 Why: with no approval of ordinary tool calls, nothing else stands between an agent and `rm -rf` or a download piped into a shell. A rule list cannot tell `rm -rf build` from `rm -rf ~` or see a command that hides what it does, and asking every time is a setting nobody wants to manage. Jev's side calls add latency to every turn, so they are off until measured to help. Accepted costs: a command Jev rates safe runs even if the detector flagged it; review is a model judgment, not a guarantee of safety.
 
-### Shell commands write only inside a fence
+### Write fence
 
 - **Writes are fenced; reads and network are not.** Under Standard and Auto Review each shell command runs under macOS Seatbelt, or Landlock on Linux, with every file write denied except the agent's workspace, the temp directories and known package caches. Full Access removes the fence.
 - **Runtime state is closed.** The runtime home's credentials, database and state can be neither read nor written, by any name a command builds.
@@ -58,7 +49,7 @@ Why: with no approval of ordinary tool calls, nothing else stands between an age
 
 Why: a judgment by text misses commands that hide what they do, while the OS bounds what the process does whatever the text says; unfenced, `bash` can write anywhere the user can, including the runtime's credentials and database. Seatbelt is deprecated but still ships and no Apple-supported replacement confines one child process, so RushDino uses the smallest profile and keeps the backend in one place. Mount namespaces were rejected on Linux because unprivileged user namespaces are disabled on many distributions and in containers. Accepted costs: tools that start their own sandbox need it disabled, and a package manager with an unlisted cache fails until the list names it.
 
-### Shell approvals wait until resolved and are never replayed
+### Approvals
 
 - **No deadline.** A shell approval waits until the operator answers. Ordinary input requests keep their deadline.
 - **The suspended work is saved before the card is published.** After a restart the same turn resumes from that point, without regenerating the command or repeating completed effects. Parallel delegations keep every sibling.
@@ -71,7 +62,7 @@ Why: a judgment by text misses commands that hide what they do, while the OS bou
 
 Why: an operator may come back after the server has restarted. Saving the suspended boundary keeps their decision without repeating a completed or uncertain shell effect, and failing an interrupted claim closes the stale run without guessing.
 
-### No resource budgets; execution controls bound runaway work
+### Runaway work
 
 - **No spend or token budgets.** There are no USD caps and no spend ledger. Checks against a model's context window stay.
 - **No install-wide kill switch.** Stopping a run aborts that run and the work it owns, not unrelated conversations. Background processes keep their own stop and lifetime controls.
@@ -81,7 +72,7 @@ Why: an operator may come back after the server has restarted. Saving the suspen
 
 Why: caps stop ordinary work more often than runaway work. Each call must reserve a worst-case estimate, so caps trip well before real spend reaches them, and denied calls leave uncertain attempts for the operator to settle.
 
-### An agent's CLI calls authenticate with a server-issued caller token
+### Caller tokens
 
 - **Issued per execution.** When the server starts an agent's `bash` command or background process, it issues a random token mapped to the full caller: actor, conversation, run, root chat, delegation depth, kind of turn, workspace and confinement. The shell receives it in its environment. The operator's own commands get none.
 - **Revoked when the execution ends,** when its conversation is reset, and on restart. A shell suspended for approval keeps its token; after a restart it is restored only for a run that is still active.
@@ -92,7 +83,7 @@ Why: caps stop ordinary work more often than runaway work. Each call must reserv
 
 Why: a self-reported caller lets an agent's shell rewrite it (another actor, a wider workspace) or drop it and act as the operator, and a CLI that must sign as the operator cannot sign inside the fence. A token the server issues and resolves makes the server the source of who is calling, and binding it to the execution bounds what a leaked token is worth. Rejected: signing the caller with the operator's secret (nothing revokes a signature). Accepted costs: dropping the token still yields operator authority to a shell that can read the operator's credentials, which happens only where no fence applies; and any process of the same user can read a live token, which carries only that agent's own authority.
 
-### Operator authentication is always on; agents reach only marked routes
+### Operator authentication
 
 - **No off switch.** Every request to the API listener authenticates: the operator with a signature, an agent with its caller token. Only the health check is open. A config that names an authentication switch loads and ignores it. The API secret is generated when missing, never logged, and cannot be changed through the API.
 - **The macOS app's secret stays in the server.** The server removes it from its own environment before starting anything, so no agent shell inherits it.
@@ -103,7 +94,7 @@ Why: a self-reported caller lets an agent's shell rewrite it (another actor, a w
 
 Why: with authentication that can be switched off, any local process is the operator on the loopback API; a web listener that trusts a same-origin header trusts any process; and a token that stands in for the operator reaches settings and credentials. Rejected: a switch with a warning, a password for the web app, server-side session storage (a restart would sign every browser out), and cookies (another HTTP service on the same host can read them). Accepted costs: a browser needs a new launch link when its session expires or the secret changes; anything that can read the credentials file can sign as the operator; script injected into the page can steal a session, so the content security policy stays essential.
 
-### Main manages RushDino through Main routes
+### Main routes
 
 - **A second tier.** Routes marked for Main admit the operator and Main's own caller token and refuse every other token.
 - **Main is a kind of turn, set where the turn starts.** It is actor `main` at delegation depth 0 in a turn started as Main's in one of the operator's chats. A request never sets it, and every other turn defaults to an agent's: a teammate, a delegate, an inbox turn, a background session and a process another agent started are not Main.
@@ -116,7 +107,7 @@ Why: with authentication that can be switched off, any local process is the oper
 
 Why: default-deny alone would take from Main the CLI commands it drives RushDino with. Main acts for the user in their own chat, so it manages RushDino; agents working for someone else do not, and nothing on the list lets Main widen what bounds it. An allowlist of config keys keeps a new key the operator's until reviewed. Detecting Main from conversation names or sources was rejected as one more thing a new entry point could get wrong in the open direction. Accepted costs: prompt injection that reaches Main's own turn can manage the team, bounded by the checks on destructive commands and by everything that stays the operator's; Main can install a skill other agents load.
 
-## Where the code starts
+## Code
 
 | Path | Holds |
 | --- | --- |

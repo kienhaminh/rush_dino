@@ -2,7 +2,7 @@
 title: "Coding delegation"
 ---
 
-This page is about building RushDino, not about the product's own delegation from Main to teammates ([Team and delegation](../features/team.md)). How the lead hands coding to the two command-line coding agents on the host, Codex (`codex`) and Antigravity (`agy`), through `scripts/delegate.py`. Commands run from the repository root.
+This page is about building RushDino, not about the product's own delegation from Main to teammates ([Team](../features/team.md)). How the lead hands coding to the two command-line coding agents on the host, Codex (`codex`) and Antigravity (`agy`), through `scripts/delegate.py`. Commands run from the repository root.
 
 ## Roles
 

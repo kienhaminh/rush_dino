@@ -1,5 +1,5 @@
 ---
-title: "Issue tracker: GitHub"
+title: "Issue tracker"
 ---
 
 Engineering issues and specs live in [kienhaminh/rush_dino](https://github.com/kienhaminh/rush_dino/issues). Run `gh` from this checkout; elsewhere, pass `--repo kienhaminh/rush_dino`. Supporting drafts live in `.scratch/<feature>/` and link to their published issues.

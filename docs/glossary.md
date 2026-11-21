@@ -11,7 +11,7 @@ ownership and lifecycle contracts.
 ### Organisation
 
 **Space** (planned):
-The place for one kind of work, a backend module (its own crate) that would connect to the core through one contract and bring its own team, tools, skills and screens. The only planned unit of extension; none is built and the core imports none. All Spaces share one Main and one database, and are switched on in configuration. An agent's working folder is a "workspace" in code, a different thing.
+A module for one kind of work that connects to the core through one contract; see [Spaces](features/spaces.md). An agent's working folder is a "workspace" in code, a different thing.
 _Avoid_: Workspace (an agent's working folder in code), mode, profile, plugin
 
 **Shared record** (planned):
@@ -33,7 +33,7 @@ The global chat for deliberate user messages; selects teammates by role or does 
 _Avoid_: Director, CEO, orchestrator
 
 **Background session**:
-A separate conversation for a UI action, preserving Main's draft, selection, transcript and queue. Receives its result once and takes no follow-up. It uses the Operator prompt with an action-specific tool scope and never runs as Main: its Caller token only reads.
+A separate, read-only conversation for a UI action. It uses the Operator prompt with an action-specific tool scope. See [Background sessions](features/team.md#background-sessions).
 _Avoid_: Hidden chat, side chat
 
 **Agent**:
@@ -41,24 +41,24 @@ A definition (prompt, model tier, tools, claim tags) for the whole install, reus
 _Avoid_: Employee, worker
 
 **Write scope**:
-An area a delegated teammate may change: its workspace, or the temporary directories shared by agent shells in one runtime home. Teammates do not write the same workspace concurrently; shells with access to shared temp take turns.
+An area a delegated teammate may change: its workspace, or the temporary directories shared by agent shells in one runtime home. See [Delegation](features/team.md#delegation).
 
 **Model tier**:
-A capability level (`fast`, `balanced`, `deep`) Main selects for delegated team work, defaulting to `fast`.
+A capability level (`fast`, `balanced`, `deep`) Main selects for delegated work. See [Delegation tiers](features/models.md#delegation-tiers).
 _Avoid_: Model level, model size
 
 **Model selection**:
-The chat choice between Auto, which lets Main choose, and an explicit provider/model for the next turn. Auto uses the harness default unless the operator enables Model/effort routing. Main still selects a Model tier for delegated work.
+The chat choice between Auto and an explicit provider and model for the next turn. See [Provider connections](features/models.md#provider-connections).
 _Avoid_: Model routing mode
 
 **Model/effort routing**:
-An opt-in choice of a model and reasoning effort together for one Main Auto run, from the operator's approved roster on the same connection. Uncertain decisions retain the run's baseline pair; explicit model choices bypass routing.
+An opt-in choice of a model and reasoning effort together for one Main Auto run. See [Model and effort routing](features/models.md#model-and-effort-routing).
 
 **Security level**:
-The operator's choice of shell authorization, one for the install: Standard asks when needed, Auto Review uses independent risk-tiered review to approve routine bounded work and asks the operator when potentially unsafe or unclear, and Full Access removes shell approval and confinement.
+The operator's install-wide choice of shell authorization: Standard, Auto Review or Full Access. See [Security levels](features/safety.md#security-levels).
 
 **Reviewer**:
-Independent Jev judgments of a proposed shell action's risk, operator authorization, target correspondence and effect clarity using the captured execution scope. Code combines typed answers into automatic allow, operator approval needed, or a clear denial; evidence, signals and the result are durable. It uses the TypeSafe connection, with no generative LLM fallback. A review failure is distinct from a denial.
+Independent Jev judgments of a proposed shell action's risk, operator authorization, target correspondence and effect clarity using the captured execution scope. A review failure is distinct from a denial. See [Command review](features/safety.md#command-review).
 
 **Background provider**:
 The connected provider used for background work (inbox and Background sessions).
@@ -85,7 +85,7 @@ _Avoid_: Queued turn, interrupt-and-restart
 A RushDino management operation whose execution owner retains its intent and unresolved outcome independently of the agent's conversation summary. Admission of work is not completion of that work.
 
 **Background process**:
-A long-running shell command (a dev server, a watcher, a long test run) the server keeps after the `bash` call that started it, with `rushdino process start`: run like that agent's `bash` command, with bounded output to read and wait on, stopped on request, at the end of its lifetime, on a conversation reset or server stop.
+A long-running shell command (a dev server, a watcher, a long test run) the server keeps after the `bash` call that started it. See [Background processes](features/tools-and-commands.md#background-processes).
 
 **Detached shell owner**:
 A separate runtime worker that preserves an agent shell and its pending CLI calls while the server is replaced. Its durable result reconnects the suspended tool call; cancellation and active execution time limits still apply.
@@ -113,7 +113,7 @@ One tracked/traced execution: an agent request or delegation. This is the meanin
 ### Documents and Memory
 
 **Memory**:
-The retained connections between past conversations, feedback and their context that help the agent respond to the present request; it includes source evidence and derived records. One install-wide store, shared by Main and every teammate: no member keeps a private Memory.
+The retained connections between past conversations, feedback and their context that help the agent respond to the present request; it includes source evidence and derived records. See [Shared by the team](features/memory.md#shared-by-the-team).
 
 **Memory evidence**:
 An original message or feedback item that supports a remembered claim and lets the operator trace it back to its source.
@@ -128,10 +128,10 @@ Less frequently used Memory retained with its context and evidence and available
 The user and agent environment in which information applies, including its interaction and feedback relationships; changes to that context remain part of its history.
 
 **Recall hint**:
-A short, ephemeral pointer placed just before the user's message when Memory clearly relates to it: at most one Memory item, cut short, with the command to read further. Memory is never imported up front.
+A short, ephemeral pointer placed just before the user's message when Memory clearly relates to it: at most one Memory item, cut short, with the command to read further. See [Recall hint](features/context.md#recall-hint).
 
 **Dreaming**:
-Scheduled overnight or idle background pass, with no manual trigger; the web and macOS Learning screens only display its logs and proposals. The only writer of derived Memory and Guidance items: it distills Observations, organizes Memory and its short-term or long-term classification, preserves evidence and history, and measures, retires or reverts its own changes. It applies routine Memory changes itself, with authenticated undo, and asks approval for what reaches everyone; one dream runs at a time over the install-wide scope.
+The scheduled overnight or idle background pass that is the only writer of derived Memory and Guidance items. See [Dreaming](features/memory.md#dreaming).
 
 **Pinned instruction**:
 An explicit user instruction or correction that reaches briefs and Main's context verbatim without waiting for Dreaming, install-wide; a newer one on the same claim key supersedes it. Only the user edits or removes it; Dreaming never rephrases, merges or retires it.
@@ -159,10 +159,10 @@ _Avoid_: Bug, incident
 A proposed/applied skill, prompt, Memory, Guidance or preference change with evidence and revert.
 
 **Context compaction**:
-Summarizing older model context while retaining the full stored chat transcript and the latest exchange. Compaction invalidates earlier context-window measurements while keeping the owner's prompt contract: interactive chats refresh their Epoch, and agent-owned or frozen bindings stay intact during idle maintenance. Idle sessions throughout the system use Settings → General's enabled state, inactivity period and context threshold (default: enabled, 45 minutes, no minimum context occupancy); active or waiting work postpones it.
+Summarizing older model context while retaining the full stored chat transcript and the latest exchange. Idle sessions throughout the system use Settings → General's enabled state, inactivity period and context threshold (default: enabled, 45 minutes, no minimum context occupancy); active or waiting work postpones it. See [Epoch snapshots](features/context.md#epoch-snapshots).
 
 **Epoch**:
-A conversation's snapshot of instructions, and skill/agent indexes. It is created when the conversation starts and refreshed at compaction, context reset or automatic idle/Dreaming maintenance for user conversations. Active work defers automatic refresh; agent-owned and frozen bindings stay with their execution owner, and a running turn keeps its snapshot. Memory retrieval reads current data independently.
+A conversation's snapshot of instructions, and skill/agent indexes, created when the conversation starts and refreshed only at a boundary. Memory retrieval reads current data independently. See [Epoch snapshots](features/context.md#epoch-snapshots).
 
 ### Operations and delivery
 

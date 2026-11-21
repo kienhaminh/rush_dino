@@ -1,23 +1,15 @@
 ---
-title: "Chat with Main"
+title: "Chat"
 description: "One conversation with Main, steered while it runs."
 ---
 
 The operator works with RushDino through one conversation with Main. Main answers itself or delegates, and every answer comes back in Main's voice.
 
-- **A message sent while Main is running steers that run.** It does not start a second turn and does not stop the run.
-- **Main speaks through `send_user`.** Each message is its own bubble and appears while the run continues. Apart from these messages, only the run's completion reaches the operator.
-- **Agents ask only when the answer changes the work,** through a question or form card answered in the conversation.
-- **The web chat follows a display feed.** It loads a bounded snapshot, then fetches only what changed; a one-way stream tells it when to fetch.
-- **A run can be cancelled through the API.** The chat has no Stop control.
-
-## Status
-
-Built. Opening a direct chat with a teammate is planned, not built. The chat list renders every message; windowing it is on the [tech debt](../tech-debt.md) list.
+<Info>**Status:** Built. Opening a direct chat with a teammate is planned, not built. The chat list renders every message; windowing it is on the [tech debt](../tech-debt.md) list.</Info>
 
 ## Rules
 
-### Main is the operator's one conversation
+### One conversation
 
 - **One writable conversation.** The operator has one Main conversation and writes nowhere else. Main is for messages the operator types; what the operator sees there is those requests and their results.
 - **Agent transcripts are execution state,** not conversations the operator joins.
@@ -26,11 +18,11 @@ Built. Opening a direct chat with a teammate is planned, not built. The chat lis
 - **Steering changes only the instructions.** Only the operator steers. The run keeps its model, skills, Epoch and permission scope, and a steering message neither answers a pending question nor approves a command.
 - **Stop is run cancellation through the API.** It cancels the in-flight model request without waiting for a reply, and no completion reply is published afterwards. The web has no Stop control.
 - **Context keeps tool rounds whole.** Main's model context pairs each completed tool call with its result and withholds an incomplete round; the stored transcript stays complete.
-- **Direct chat with a teammate is planned.** Not built; [The core is chat with a team; Spaces are planned](../architecture.md#the-core-is-chat-with-a-team-spaces-are-planned) lists it as open. Spaces add no conversation of their own: they share this Main.
+- **Direct chat with a teammate is planned.** Not built; [The core](../architecture.md#the-core) lists it as open. Spaces add no conversation of their own: they share this Main.
 
 Why: the operator needs one place that is always there to start from. A correction should change ongoing work rather than wait behind the answer it corrects; aborting and restarting the turn could repeat completed effects. Being the only place is a limit, not a goal: the operator should be able to talk to the teammate doing the work.
 
-### Agents decide when to ask
+### When agents ask
 
 - **Tools run without approval.** The one gate is a shell command the install's security level holds for the operator; a run with no chat to ask in fails that command.
 - **A question only when the answer changes the work.** An agent asks through a question or form card while the run waits. Progress messages never ask and never capture an answer.
@@ -38,20 +30,20 @@ Why: the operator needs one place that is always there to start from. A correcti
 
 Why: approving every tool call makes the operator an inbox. The operator chooses the shell security level once instead, and agents stay bounded by tool scope, cancellation and execution limits.
 
-### Chat follows one resumable display feed
+### Display feed
 
 - **A bounded display feed, not the transcript.** Main chat reads a bounded snapshot of the newest messages and then deltas. Older messages load as pages, and a failed page keeps the transcript and can be retried. The feed synchronizes current display state, not every intermediate transition.
 - **Notices over a stream, state over HTTP.** A server-sent stream only says that a conversation changed; it carries no transcript and no recovery cursor. HTTP owns chat admission, steering, approval answers and the snapshot and delta reads. A client reconciles from its last applied delta, so a dropped or reconnected stream loses nothing, and it falls back to polling when the stream fails.
 - **The cursor is opaque and scoped.** It is signed and bound to the operator, the conversation, its reset generation and the server instance. An expired, foreign, reset or restarted cursor is answered with a resync, which replaces the display with a fresh bounded snapshot; a conversation the caller cannot access stays not found.
 - **One consistent read.** Messages, run state, traces, metrics and approvals in one response come from one read; a concurrent change retries it. Identity, never text, deduplicates bubbles, and a live change wins over an overlapping history page.
-- **No WebSocket and no token stream.** Chat has no WebSocket; only dictation has one. A run consumes whole model replies, and nothing reaches the operator except `send_user` messages and run completion.
+- **No WebSocket and no token stream.** Chat has no WebSocket; only dictation has one. A run consumes whole model replies, and nothing reaches the operator except `send_user` messages and run completion. Each `send_user` message is its own bubble and appears while the run continues.
 - **Bounded on the server.** Streams share a concurrency limit and release it on disconnect, and retained change history is bounded; a client too far behind resyncs.
 
 Why: reading the whole transcript on every change grows with the conversation, and a stream that carried the transcript would make recovery depend on every event arriving. A notice plus an idempotent read keeps one source of truth and makes reconnect trivial.
 
-Related rules on other pages: [One simple harness, driven through the CLI](tools-and-commands.md#one-simple-harness-driven-through-the-cli), [What the workspace shows](web-app.md#what-the-workspace-shows), [Fast chat on one local runtime](../architecture.md#fast-chat-on-one-local-runtime).
+Related: [Harness](tools-and-commands.md#harness), [Workspace](web-app.md#workspace), [Fast local chat](../architecture.md#fast-local-chat).
 
-## Where the code starts
+## Code
 
 | Path | Holds |
 | --- | --- |
