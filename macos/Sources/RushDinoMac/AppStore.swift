@@ -157,6 +157,8 @@ final class AppStore {
     var metricsRange: MetricsRange = .week
     var metricsLoading = false
     var metricsError: String?
+    var menuBarUsage: MetricsTotals?
+    @ObservationIgnored var menuBarPollingTask: Task<Void, Never>?
     var machineStatus: MachineStatus?
     var machineLoading = false
     var machineError: String?
@@ -223,6 +225,7 @@ final class AppStore {
             conversationFeed?.start()
             startQuestionPolling()
             startAutonomyPolling()
+            startMenuBarPolling()
             conversationListPollingTask = Task { [weak self] in
                 while !Task.isCancelled {
                     do { try await Task.sleep(nanoseconds: 15_000_000_000) } catch { return }
@@ -253,6 +256,7 @@ final class AppStore {
         conversationListPollingTask?.cancel()
         questionPollingTask?.cancel()
         autonomyPollingTask?.cancel()
+        menuBarPollingTask?.cancel()
         conversationRequestID = UUID()
         agentListRequestID = UUID()
         agentDetailRequestID = UUID()

@@ -35,7 +35,7 @@ func renderPages() throws {
                 .background(Theme.canvas)
                 .foregroundStyle(Theme.text)
                 .environment(\.colorScheme, scheme.colorScheme)
-            try snapshot(menu, appearance: scheme.appearance, size: NSSize(width: 260, height: 100),
+            try snapshot(menu, appearance: scheme.appearance, size: NSSize(width: 300, height: 320),
                          to: output.appendingPathComponent("menu-\(autoPaused ? "paused" : "idle")-\(scheme.name).png"))
         }
     }
