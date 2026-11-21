@@ -31,6 +31,7 @@ pub(crate) struct ServerServices {
     input_gate: Arc<InputRequestGate>,
     pending_oauth: Arc<state::PendingOAuthStore>,
     mcp_manager: Arc<McpManager>,
+    spaces: Vec<Arc<dyn rushdino_space::Space>>,
 }
 
 impl ServerServices {
@@ -111,7 +112,14 @@ impl ServerServices {
             input_gate,
             pending_oauth,
             mcp_manager,
+            spaces: Vec::new(),
         })
+    }
+
+    /// The binary's Spaces, installed and switched by `[spaces]` when the services start.
+    pub(crate) fn with_spaces(mut self, spaces: Vec<Arc<dyn rushdino_space::Space>>) -> Self {
+        self.spaces = spaces;
+        self
     }
 
     /// Reconcile interrupted runs before restoring approval workers or accepting traffic.
@@ -127,6 +135,7 @@ impl ServerServices {
             input_gate,
             pending_oauth,
             mcp_manager,
+            spaces,
         } = self;
         let hmac_auth = Arc::new(crate::request_auth::HmacAuthState::new(
             crate::request_auth::secret_bytes(credentials.api_secret().ok_or_else(|| {
@@ -160,6 +169,13 @@ impl ServerServices {
         // The HTTP client is created on first reconcile, which happens after
         // the user configures MCP servers — not unconditionally at startup.
         let servers_bg = config.mcp_servers.clone();
+
+        let space_host = Arc::new(
+            crate::spaces::SpaceHost::new((*runtime_state.pool()).clone(), &config.db_path, spaces)
+                .await?,
+        );
+        space_host.apply(&config.spaces.enabled).await;
+        runtime_state.set_spaces(space_host);
 
         // Publish provider status before serving; building an engine does not activate
         // its background workers.

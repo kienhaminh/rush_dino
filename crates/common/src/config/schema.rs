@@ -462,6 +462,15 @@ pub struct AppConfig {
     pub commands: CommandsConfig,
     #[serde(default)]
     pub web: WebConfig,
+    #[serde(default)]
+    pub spaces: SpacesConfig,
+}
+
+/// `[spaces]`: the Spaces the operator switched on. Switching one on installs it first.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SpacesConfig {
+    #[serde(default)]
+    pub enabled: Vec<String>,
 }
 
 fn default_opencode_metadata_url() -> String {
@@ -502,6 +511,7 @@ impl Default for AppConfig {
             auto_compaction: AutoCompactionConfig::default(),
             commands: CommandsConfig::default(),
             web: WebConfig::default(),
+            spaces: SpacesConfig::default(),
         }
     }
 }

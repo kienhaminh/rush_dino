@@ -79,12 +79,20 @@ impl ToolRegistry {
             .insert(source.to_owned(), tools);
     }
 
-    /// Drops the tools of every source not in `sources`.
+    /// Drops the tools of every MCP source not in `sources`; Space sources (`space:<id>`) stay.
     pub fn retain_external(&self, sources: &[&str]) {
         self.external
             .write()
             .expect("tool registry lock poisoned")
-            .retain(|source, _| sources.contains(&source.as_str()));
+            .retain(|source, _| source.starts_with("space:") || sources.contains(&source.as_str()));
+    }
+
+    /// Removes the tools `source` provides.
+    pub fn remove_external(&self, source: &str) {
+        self.external
+            .write()
+            .expect("tool registry lock poisoned")
+            .remove(source);
     }
 
     pub fn external_tools(&self) -> Vec<Arc<dyn Tool>> {

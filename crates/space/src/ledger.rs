@@ -1,0 +1,305 @@
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use rushdino_common::{AppError, Result};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use sqlx::{
+    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+    Sqlite, SqliteConnection, SqlitePool, Transaction,
+};
+
+use crate::{validate_id, Space, SpaceReader};
+
+/// Where one listed Space stands in this database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SpaceStatus {
+    pub id: String,
+    pub description: String,
+    pub installed: bool,
+}
+
+/// The core's record of what every Space installed, so it can upgrade and remove exactly that.
+#[derive(Clone)]
+pub struct SpaceLedger {
+    pool: SqlitePool,
+    db_path: PathBuf,
+    spaces: Vec<Arc<dyn Space>>,
+}
+
+/// One schema object as SQLite records it: (kind, table it belongs to, defining SQL).
+type Objects = BTreeMap<String, (String, String, Option<String>)>;
+
+impl SpaceLedger {
+    /// Refuses a list with an invalid or repeated id, or an id that prefixes a core table.
+    pub async fn new(
+        pool: SqlitePool,
+        db_path: &Path,
+        spaces: Vec<Arc<dyn Space>>,
+    ) -> Result<Self> {
+        let objects = schema_objects(&mut *pool.acquire().await?).await?;
+        let mut seen = Vec::new();
+        for space in &spaces {
+            let id = space.id();
+            validate_id(id)?;
+            if seen.contains(&id) {
+                return Err(AppError::Validation(format!(
+                    "space `{id}` is listed twice"
+                )));
+            }
+            seen.push(id);
+            if space.migrations().is_empty() {
+                return Err(AppError::Validation(format!(
+                    "space `{id}` ships no migrations; installing it records its first one"
+                )));
+            }
+            let prefix = format!("{id}_");
+            let owned = owned_objects(&pool, id).await?;
+            if let Some(name) = objects
+                .keys()
+                .find(|name| name.starts_with(&prefix) && !owned.contains(name))
+            {
+                return Err(AppError::Validation(format!(
+                    "space id `{id}` collides with core object `{name}`"
+                )));
+            }
+        }
+        Ok(Self {
+            pool,
+            db_path: db_path.to_path_buf(),
+            spaces,
+        })
+    }
+
+    pub fn spaces(&self) -> &[Arc<dyn Space>] {
+        &self.spaces
+    }
+
+    pub fn space(&self, id: &str) -> Result<&Arc<dyn Space>> {
+        self.spaces
+            .iter()
+            .find(|space| space.id() == id)
+            .ok_or_else(|| AppError::NotFound(format!("space `{id}` is not in this build")))
+    }
+
+    /// A handle whose connections can only read, for a Space's query functions.
+    pub async fn reader(&self) -> Result<SpaceReader> {
+        let options = SqliteConnectOptions::new()
+            .filename(&self.db_path)
+            .read_only(true)
+            .busy_timeout(Duration::from_secs(5));
+        let pool = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_lazy_with(options);
+        Ok(SpaceReader::new(pool))
+    }
+
+    pub async fn status(&self) -> Result<Vec<SpaceStatus>> {
+        let mut out = Vec::new();
+        for space in &self.spaces {
+            out.push(SpaceStatus {
+                id: space.id().to_owned(),
+                description: space.description().to_owned(),
+                installed: self.is_installed(space.id()).await?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub async fn is_installed(&self, id: &str) -> Result<bool> {
+        let count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM space_migrations WHERE space_id = ?1")
+                .bind(id)
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(count > 0)
+    }
+
+    /// Applies every migration of `id` not yet recorded: installs a new Space, upgrades an old one.
+    /// Each migration commits alone and only if it created `<id>_…` objects and changed no other.
+    pub async fn install(&self, id: &str) -> Result<()> {
+        let space = self.space(id)?.clone();
+        let recorded: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+            "SELECT version, checksum FROM space_migrations WHERE space_id = ?1 ORDER BY version",
+        )
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut last = None;
+        for migration in space.migrations() {
+            if last.is_some_and(|last| migration.version <= last) {
+                return Err(AppError::Validation(format!(
+                    "space `{id}` migration {} is out of order",
+                    migration.version
+                )));
+            }
+            last = Some(migration.version);
+            let checksum = Sha256::digest(migration.sql.as_bytes()).to_vec();
+            if let Some((_, applied)) = recorded.iter().find(|(v, _)| *v == migration.version) {
+                if *applied != checksum {
+                    return Err(AppError::Conflict(format!(
+                        "space `{id}` migration {} changed after it was applied",
+                        migration.version
+                    )));
+                }
+                continue;
+            }
+            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+            let before = schema_objects(&mut tx).await?;
+            sqlx::Executor::execute(&mut *tx, migration.sql).await?;
+            let after = schema_objects(&mut tx).await?;
+            let created = checked_changes(id, &before, &after)?;
+            for (name, (kind, _, _)) in &created {
+                sqlx::query("INSERT INTO space_objects (space_id, kind, name) VALUES (?1, ?2, ?3)")
+                    .bind(id)
+                    .bind(kind)
+                    .bind(name)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            sqlx::query(
+                "INSERT INTO space_migrations (space_id, version, description, checksum)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )
+            .bind(id)
+            .bind(migration.version)
+            .bind(migration.description)
+            .bind(&checksum)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+        }
+        Ok(())
+    }
+
+    /// Backs up the database, then drops everything `id` created and forgets it, in one transaction.
+    /// Returns the backup path.
+    pub async fn uninstall(&self, id: &str) -> Result<PathBuf> {
+        self.space(id)?;
+        if !self.is_installed(id).await? {
+            return Err(AppError::NotFound(format!("space `{id}` is not installed")));
+        }
+        let backup = backup_path(&self.db_path, id);
+        sqlx::query("VACUUM INTO ?1")
+            .bind(backup.to_string_lossy().into_owned())
+            .execute(&self.pool)
+            .await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        drop_owned(&mut tx, id).await?;
+        sqlx::query("DELETE FROM space_objects WHERE space_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM space_migrations WHERE space_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(backup)
+    }
+}
+
+async fn drop_owned(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<()> {
+    let owned: Vec<(String, String)> =
+        sqlx::query_as("SELECT kind, name FROM space_objects WHERE space_id = ?1")
+            .bind(id)
+            .fetch_all(&mut **tx)
+            .await?;
+    // Dependents first: dropping a table also drops its indexes and triggers.
+    for kind in ["trigger", "view", "index", "table"] {
+        for (_, name) in owned.iter().filter(|(k, _)| k == kind) {
+            let sql = format!(
+                "DROP {} IF EXISTS \"{}\"",
+                kind.to_uppercase(),
+                name.replace('"', "\"\"")
+            );
+            sqlx::query(&sql).execute(&mut **tx).await?;
+        }
+    }
+    Ok(())
+}
+
+/// The objects a migration created, refused when it touched anything outside `<id>_…`.
+fn checked_changes(id: &str, before: &Objects, after: &Objects) -> Result<Objects> {
+    let prefix = format!("{id}_");
+    for (name, object) in before {
+        if after.get(name) != Some(object) && !name.starts_with(&prefix) {
+            return Err(AppError::Refused {
+                kind: rushdino_common::error::RefusalKind::Conflict,
+                code: "space_touched_core",
+                message: format!("space `{id}` migration changed or dropped core object `{name}`"),
+            });
+        }
+    }
+    let mut created = Objects::new();
+    for (name, object) in after {
+        if before.contains_key(name) {
+            continue;
+        }
+        let (_, table, _) = object;
+        if !name.starts_with(&prefix) || !table.starts_with(&prefix) {
+            return Err(AppError::Refused {
+                kind: rushdino_common::error::RefusalKind::Conflict,
+                code: "space_object_unprefixed",
+                message: format!(
+                    "space `{id}` migration created `{name}` on `{table}`; both must be named `{prefix}…`"
+                ),
+            });
+        }
+        created.insert(name.clone(), object.clone());
+    }
+    Ok(created)
+}
+
+async fn schema_objects(conn: &mut SqliteConnection) -> Result<Objects> {
+    let rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT name, type, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(name, kind, table, sql)| (name, (kind, table, sql)))
+        .collect())
+}
+
+async fn owned_objects(pool: &SqlitePool, id: &str) -> Result<Vec<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT name FROM space_objects WHERE space_id = ?1")
+            .bind(id)
+            .fetch_all(pool)
+            .await?,
+    )
+}
+
+fn backup_path(db_path: &Path, id: &str) -> PathBuf {
+    let stamp = chrono_stamp();
+    let mut name = db_path.as_os_str().to_os_string();
+    name.push(format!(".pre-uninstall-{id}-{stamp}"));
+    PathBuf::from(name)
+}
+
+fn chrono_stamp() -> String {
+    chrono::Utc::now().format("%Y%m%d%H%M%S").to_string()
+}
+
+#[cfg(test)]
+#[path = "ledger_tests.rs"]
+mod tests;
+
+#[allow(dead_code)]
+fn assert_send(ledger: &SpaceLedger) {
+    fn is_send<T: Send>(_: T) {}
+    is_send(ledger.install(""));
+    is_send(ledger.uninstall(""));
+    is_send(ledger.status());
+    is_send(SpaceLedger::new(
+        ledger.pool.clone(),
+        Path::new(""),
+        Vec::new(),
+    ));
+}

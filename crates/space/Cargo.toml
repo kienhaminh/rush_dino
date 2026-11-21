@@ -1,0 +1,19 @@
+[package]
+name = "rushdino-space"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+rushdino-agent = { path = "../agent" }
+rushdino-common = { path = "../common" }
+rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[dev-dependencies]
+tokio.workspace = true
+tempfile = "3"
+

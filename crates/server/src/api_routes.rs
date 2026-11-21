@@ -361,6 +361,12 @@ api_routes! {
     "/api/mcp/status" {
         GET routes::mcp::get_mcp_status => "MCP server status",
     }
+    "/api/spaces" {
+        GET routes::spaces::list_spaces => "List the Spaces this build lists, installed and on or not",
+    }
+    "/api/spaces/:id/uninstall" {
+        POST routes::spaces::uninstall_space => "Uninstall a Space that is off, after a backup",
+    }
     "/api/profiles/:id" {
         PUT routes::providers::update_profile => "Update a provider profile",
         DELETE routes::providers::delete_profile => "Delete a provider profile",

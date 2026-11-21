@@ -43,6 +43,11 @@ A row stored without native blocks is null; signatures cannot be reconstructed f
 
 `run_model_selections` freezes opt-in Auto's policy, profile/auth, candidate pairs and concrete baseline at admission. Its immutable final decision records the applied pair, fallback reason, elapsed time and bounded redacted decision evidence. Finalization updates `runtime_runs.model` in the same transaction while the run is active. Off, explicit and non-Main admissions have no row. Reset deletes these records with their runs.
 
+`space_migrations` records each migration a Space applied, with its checksum, and
+`space_objects` every table, index, trigger or view it created. Uninstalling a Space drops
+exactly those objects and its rows, so the schema returns to what it was before install.
+A Space's own migrations run through this ledger, never through `_sqlx_migrations`.
+
 ## Rules
 
 - Put each semantic change in a new `crates/common/migrations/<UTC YYYYMMDDHHMMSS>_description.sql`
