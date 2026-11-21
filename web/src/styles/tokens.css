@@ -1,4 +1,4 @@
-/* Design tokens: the Design System artifact (DESIGN.md) under shadcn's
+/* Design tokens: the Design System artifact (docs/design.md) under shadcn's
    variable names, which components already consume.
    Design System name → web variable:
      chrome → --sidebar          canvas → --background      surface → --card
@@ -80,7 +80,7 @@
   --chart-7: #cd2834;
   --chart-8: #7e7e7e;
 
-  /* Type (DESIGN.md §4): Inter for UI and prose, IBM Plex Mono for
+  /* Type (docs/design.md §4): Inter for UI and prose, IBM Plex Mono for
      machine-authored text. */
   --font-ui:
     "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
@@ -95,7 +95,7 @@
   --type-micro: 12px;
   --type-eyebrow: 11px;
 
-  /* Motion durations (DESIGN.md §5.3), always eased out. */
+  /* Motion durations (docs/design.md §5.3), always eased out. */
   --motion-press: 150ms;
   --motion-panel: 200ms;
   --motion-sheet: 300ms;
@@ -105,7 +105,7 @@
   --motion-shimmer: 2s;
   --motion-live: 3s;
 
-  /* Radius (DESIGN.md §5.1) under its brand names. Stylesheets read these;
+  /* Radius (docs/design.md §5.1) under its brand names. Stylesheets read these;
      theme.css maps Tailwind's rounded-* onto them. */
   --corner-xs: 4px;
   --corner-sm: 6px;

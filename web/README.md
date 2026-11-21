@@ -3,7 +3,7 @@
 The primary operator surface. From the repository root, `./scripts/build-and-run.sh`
 starts the Rust backend and Vite (`http://127.0.0.1:5173`) using `~/.rushdino` by default; see
 the root [README](../README.md). On a headless server, `rushdino init --web` serves
-the embedded bundle instead ([ADR 0031](../docs/adr/surfaces.md)).
+the embedded bundle instead.
 
 Use the launch link printed by the launcher in each browser that needs access.
 Browser sessions are separate between browsers and between `localhost` and

@@ -5,7 +5,7 @@
   --font-sans: var(--font-ui);
   --font-mono: var(--font-code);
   --font-heading: var(--font-sans);
-  /* DESIGN.md §4 type scale; every other text size is unknown to Tailwind.
+  /* docs/design.md §4 type scale; every other text size is unknown to Tailwind.
      xs = micro, sm = secondary, base = body, lg = headline, xl = title,
      2xl = heading, 3xl = display. Line heights sit on the 4-pt grid. */
   --text-*: initial;
@@ -74,7 +74,7 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
-  /* DESIGN.md §5.1 radius. Tailwind names sit one step below the brand
+  /* docs/design.md §5.1 radius. Tailwind names sit one step below the brand
      names: rounded-sm = xs 4 (tags, tick boxes), rounded-md = sm 6 (icon
      buttons, menu items), rounded-lg = md 10 (fields, rows, alerts),
      rounded-xl = lg 14 (cards, menus, the composer, bubbles). Larger names
@@ -90,9 +90,9 @@
   --shadow-float: var(--elevation-float);
   --shadow-composer: var(--elevation-composer);
   --shadow-control: var(--elevation-control);
-  /* DESIGN.md §5.2: focus and invalid rings are 1.5 pt. */
+  /* docs/design.md §5.2: focus and invalid rings are 1.5 pt. */
   --default-ring-width: 1.5px;
 
-  /* DESIGN.md §5.3: a live state pulses opacity 1 → 0.45 over 3 s. */
+  /* docs/design.md §5.3: a live state pulses opacity 1 → 0.45 over 3 s. */
   --animate-live: live var(--motion-live) ease-in-out infinite;
 }

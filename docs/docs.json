@@ -1,0 +1,57 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "RushDino",
+  "colors": {
+    "primary": "#4F46E5"
+  },
+  "navigation": {
+    "groups": [
+      {
+        "group": "Overview",
+        "pages": [
+          "index"
+        ]
+      },
+      {
+        "group": "Features",
+        "pages": [
+          "features/chat",
+          "features/team",
+          "features/safety",
+          "features/tools-and-commands",
+          "features/context",
+          "features/memory",
+          "features/models",
+          "features/web-app",
+          "features/operations",
+          "features/spaces",
+          "features/music"
+        ]
+      },
+      {
+        "group": "System",
+        "pages": [
+          "architecture",
+          "glossary",
+          "schema",
+          "tech-debt",
+          "windows",
+          "design"
+        ]
+      },
+      {
+        "group": "Working on the repository",
+        "pages": [
+          "engineering/index",
+          "coding-standards",
+          "engineering/development",
+          "engineering/coding-delegation",
+          "engineering/domain",
+          "engineering/issue-tracker",
+          "engineering/triage-labels"
+        ]
+      }
+    ]
+  }
+}

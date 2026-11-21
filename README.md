@@ -31,7 +31,7 @@ Vite at `http://127.0.0.1:5173`); `rushdino open --url <gateway>` with the same
 `RUSHDINO_HOME` makes another. Development defaults to `~/.rushdino`, reusing your
 config, provider credentials and database. Stop an existing RushDino service with
 `rushdino stop` before starting dev. Set `RUSHDINO_HOME` to use another directory.
-Ports and watcher behavior are in [docs/agents/development.md](docs/agents/development.md).
+Ports and watcher behavior are in [docs/engineering/development.md](docs/engineering/development.md).
 
 ## Optional macOS client
 
@@ -49,7 +49,7 @@ Native modes remain available through `--macos`, for example
 ## Windows
 
 Native Windows x64 builds use `rushdino.exe` with an embedded web app.
-See the [Windows guide](docs/windows/README.md) for installation, source builds,
+See the [Windows guide](docs/windows.md) for installation, source builds,
 Scheduled Task startup, and current feature limits. `scripts/install.ps1` installs
 the native release; `scripts/windows.ps1 -Action build` builds it from source.
 WSL2 remains optional through `scripts/windows-wsl.ps1`.
@@ -73,7 +73,7 @@ rushdino start              # add --foreground to stay attached
 rushdino open               # open the web app with a one-time launch link
 ```
 
-`rushdino configure` with no arguments asks for a provider on a terminal. You can also add an OpenAI connection entirely in Settings, without CLI model setup. Chat offers Auto for the harness default, without a TypeSafe key or routing call, and a picker for an explicit provider/model on the next turn; Main picks a tier for delegated work ([ADR 0081](docs/adr/models.md)). `--web` serves the web app on `127.0.0.1:28848` and publishes it to your tailnet as `https://<machine>.<tailnet>.ts.net/` through `tailscale serve`. It requires [Tailscale](https://tailscale.com/download) installed and connected (`tailscale up`), with MagicDNS and HTTPS certificates enabled for the tailnet; without Tailscale, init refuses to turn the web UI on. A browser gets in only through a one-time launch link: `rushdino open` opens one on this machine, and `rushdino open --tailnet --print` prints one to open on another device. The session lasts 30 days. Restrict who reaches the machine with Tailscale ACLs; Funnel requests are refused ([ADR 0031](docs/adr/surfaces.md), [ADR 0063](docs/adr/runtime-and-safety.md)). On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
+`rushdino configure` with no arguments asks for a provider on a terminal. You can also add an OpenAI connection entirely in Settings, without CLI model setup. Chat offers Auto for the harness default, without a TypeSafe key or routing call, and a picker for an explicit provider/model on the next turn; Main picks a tier for delegated work. `--web` serves the web app on `127.0.0.1:28848` and publishes it to your tailnet as `https://<machine>.<tailnet>.ts.net/` through `tailscale serve`. It requires [Tailscale](https://tailscale.com/download) installed and connected (`tailscale up`), with MagicDNS and HTTPS certificates enabled for the tailnet; without Tailscale, init refuses to turn the web UI on. A browser gets in only through a one-time launch link: `rushdino open` opens one on this machine, and `rushdino open --tailnet --print` prints one to open on another device. The session lasts 30 days. Restrict who reaches the machine with Tailscale ACLs; Funnel requests are refused. On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
 
 ## Automatic updates on macOS and Linux
 
@@ -116,17 +116,21 @@ Run `rushdino --help` for commands. Service control (`init`, `start`, `stop`, `r
 
 ## Development
 
-Follow [AGENTS.md](./AGENTS.md) and [CODING_STANDARDS.md](./CODING_STANDARDS.md). Release with `./scripts/release.sh patch --latest` (stable) or `./scripts/release.sh patch --beta`.
+Follow [AGENTS.md](AGENTS.md) and the [coding standards](docs/coding-standards.md). Release with `./scripts/release.sh patch --latest` (stable) or `./scripts/release.sh patch --beta`.
 
 ## Docs
 
-Docs keep only what code cannot show: decisions, vision, vocabulary and procedures.
+The docs are a [Mintlify](https://mintlify.com) site in [docs/](docs/), read locally. Preview it at `http://localhost:3333`:
 
-- [Architecture](./ARCHITECTURE.md): boundaries, rules and an index of decisions
-- [Architecture decisions](./docs/adr/)
-- [Domain terms](./GLOSSARY.md)
-- [Design system](./DESIGN.md)
-- [Known gaps](./docs/tech-debt.md)
+```sh
+cd docs && MINTLIFY_TELEMETRY_DISABLED=1 bunx mint@4.3.11 dev --port 3333
+```
+
+- [Overview and features](docs/index.md)
+- [Architecture](docs/architecture.md): boundaries and rules
+- [Glossary](docs/glossary.md)
+- [Design system](docs/design.md)
+- [Known gaps](docs/tech-debt.md)
 
 ## License
 
