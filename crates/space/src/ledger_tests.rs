@@ -285,3 +285,97 @@ async fn an_object_dropped_and_recreated_across_migrations_stays_in_the_ledger_o
     let second = ledger.uninstall("notes").await.unwrap();
     assert_ne!(first, second);
 }
+
+#[tokio::test]
+async fn a_migration_may_not_write_core_rows_or_end_its_own_transaction() {
+    static DELETES_CORE: [SpaceMigration; 1] = [SpaceMigration {
+        version: 1,
+        description: "clears a core table",
+        sql: "CREATE TABLE notes_ok (id INTEGER); DELETE FROM schema_marker_probe;",
+    }];
+    static COMMITS: [SpaceMigration; 1] = [SpaceMigration {
+        version: 1,
+        description: "commits half of itself",
+        sql: "CREATE TABLE notes_a (id INTEGER); COMMIT; CREATE TABLE notes_b (id INTEGER);",
+    }];
+    static ROLLS_BACK: [SpaceMigration; 1] = [SpaceMigration {
+        version: 1,
+        description: "rolls back and carries on",
+        sql: "CREATE TABLE notes_a (id INTEGER); ROLLBACK; CREATE TABLE notes_b (id INTEGER);",
+    }];
+    for (label, migrations) in [
+        ("deletes core rows", &DELETES_CORE[..]),
+        ("commits mid-migration", &COMMITS[..]),
+        ("rolls back mid-migration", &ROLLS_BACK[..]),
+    ] {
+        let (_dir, pool, ledger) = fixture(vec![notes(migrations)]).await;
+        let ledger = ledger.unwrap();
+        sqlx::query("CREATE TABLE schema_marker_probe (id INTEGER)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO schema_marker_probe VALUES (1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let pristine = schema(&pool).await;
+        let refused = ledger.install("notes").await;
+        assert!(
+            matches!(
+                &refused,
+                Err(AppError::Refused {
+                    code: "space_touched_core",
+                    ..
+                })
+            ),
+            "{label}: {refused:?}"
+        );
+        assert_eq!(
+            schema(&pool).await,
+            pristine,
+            "{label}: nothing is left behind"
+        );
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM schema_marker_probe")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 1, "{label}: core rows are untouched");
+        assert!(!ledger.is_installed("notes").await.unwrap(), "{label}");
+        // The guards and the commit hook do not outlive the migration on the pooled connection.
+        sqlx::query("INSERT INTO schema_marker_probe VALUES (2)")
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_failed_uninstall_leaves_no_backup_behind() {
+    let (dir, pool, ledger) = fixture(vec![notes(&NOTES[..1])]).await;
+    let ledger = ledger.unwrap();
+    ledger.install("notes").await.unwrap();
+    // A ledger row outside the Space's prefix makes the drop refuse.
+    sqlx::query(
+        "INSERT INTO space_objects (space_id, kind, name) VALUES ('notes', 'table', 'stray')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(matches!(
+        ledger.uninstall("notes").await,
+        Err(AppError::Conflict(_))
+    ));
+    let backups = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".pre-uninstall-")
+        })
+        .count();
+    assert_eq!(backups, 0);
+    assert!(ledger.is_installed("notes").await.unwrap());
+}
