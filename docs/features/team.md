@@ -5,15 +5,28 @@ description: "Teammates the operator defines, and how Main hands work to them."
 
 A team is Main plus the bots the operator creates. A new install has Main alone.
 
+<Info>**Status:** Built.</Info>
+
+## How it works
+
+```mermaid
+flowchart LR
+  Op["Operator"] -->|message| Main
+  Main -->|"delegate (up to 4 at once, 3 levels deep)"| A["Teammate A"]
+  Main -->|delegate| B["Teammate B"]
+  A -->|result| Main
+  B -->|result| Main
+  Main -->|"one answer"| Op
+  UI["UI action"] --> BG["Background session (read-only)"]
+```
+
+
 - **An agent is a definition:** a prompt, a model tier, tools and mission tags, stored as a file and shared by the whole install. Each use runs in its own session with its own workspace.
 - **Main delegates focused work** to a teammate it picks by mission tags and capabilities, and turns the results into one answer.
 - **Delegations in one batch run together,** up to four at the top level and three levels deep. A teammate has one session, so two delegations to it take turns.
 - **A delegation survives a restart.** Finished results are reused. A tool, shell or process with no recorded result is reported as unknown and is not run again.
 - **A UI action runs in a Background session:** a separate, read-only conversation that never touches Main's draft or queue and never acts as Main.
 
-## Status
-
-Built.
 
 ## Rules
 
@@ -59,7 +72,14 @@ Why: unattended work must recover from restarts without silently replaying side 
 
 Why: forwarded reports read as several voices and bury the answer. Work that went through Main comes back as one answer while the evidence stays traceable.
 
-Related rules on other pages: [Main chooses a tier for delegated work](models.md#main-chooses-a-tier-for-delegated-work).
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Main chooses a tier for delegated work" icon="microchip" href="/features/models#main-chooses-a-tier-for-delegated-work">The model tier a teammate runs on.</Card>
+  <Card title="Shell safety and access" icon="shield-halved" href="/features/safety">The security level and fence every session follows.</Card>
+  <Card title="Chat with Main" icon="comments" href="/features/chat">The conversation delegated work reports back to.</Card>
+  <Card title="Glossary" icon="book" href="/glossary">Agent, Teammate, Background session and the other terms used here.</Card>
+</CardGroup>
 
 ## Where the code starts
 

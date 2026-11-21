@@ -10,13 +10,41 @@ modules of their own; neither is built. [the glossary](glossary.md) defines the 
 feature pages record each rule and why it exists. The code is the
 implementation reference, so this file keeps only the shape and the rules.
 
+## The system at a glance
+
+```mermaid
+flowchart TD
+  Clients["Web app · macOS app · rushdino CLI"] -->|"HTTP + SSE (dictation: WebSocket)"| Server["Local server"]
+  Server --> Runtime["Agent runtime"]
+  Runtime --> Providers["Providers"]
+  Providers --> Team["Main and its team"]
+  Runtime --> Tools["Tools · Memory · MCP"]
+  Runtime --> Store[("SQLite + RUSHDINO_HOME files")]
+```
+
+| Boundary | Owns |
+| --- | --- |
+| Web app (`web/`) | Primary operator surface; origin-scoped browser storage holds a session started by a one-time launch link. The web listener or dev gateway admits explicit session credentials as the operator; API signing and provider secrets stay server-side |
+| macOS app (`macos/`) | Optional native client; launches its own local server |
+| Server | HTTP/SSE/WebSocket adapters, provider resolution, the web host and background timers (idle compaction, Dreaming schedule, retention) |
+| Agent runtime | Turns, delegation, conversation completion, queues, Epochs, cancellation, tools, Background processes, Memory, Dreaming |
+| Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; Claude OAuth asks Auth for the pinned connection's current token before each request |
+| Auth | Provider subscription sign-in (OAuth) and token refresh |
+| Security | Authentication, policy, the shell fence (`confinement`), shell danger rating |
+| Common | Shared contracts, configuration, migrations, Jev and bundled assets |
+| CLI | Headless bootstrap, service control and recovery; managed macOS/Linux launcher owns bounded health recovery and update-safe backend child replacement |
+
 ## Boundaries
+
+### Providers and auth
 
 Anthropic owns its native response blocks; the agent preserves them through tool rounds,
 checkpoints and transcript storage, while display feeds omit the opaque payload. OAuth
 credential refresh shares the cross-process configuration lock with configuration writers.
 Auth owns an in-flight rotation through persistence independently of caller cancellation;
 runtime snapshot loading releases that lock before resolving authenticated providers.
+
+### State and storage
 
 SQLite owns durable run, policy and approval state; workspace files own
 instructions. Derived indexes and trace projections never
@@ -26,10 +54,16 @@ The common SQLite pool never reuses a connection with an abandoned transaction a
 Model-context inspection reads a bounded, redacted
 request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
+
+### Models and routing
+
 Main resolves its default model and agent runtime configuration through one fallible
 resolver; a failed resolution never selects a stale fallback.
 Chat's Auto choice uses that resolver by default. Opt-in model/effort routing freezes its baseline and roster at admission, selects at lane activation, and durably records the applied pair before inference. Admission excludes Terra/Luna candidates below medium without rewriting the baseline or manual choices. Automatic switching preserves the current context and Epoch; explicit browser choices bypass routing. Steering and approval recovery retain the Run's applied pair.
 Routing Choice matches the operator's suitability descriptions; an independent Noul gates scope clarity. Neither judgment measures downstream model capability.
+
+### Runs, progress and transcript
+
 User-directed progress (`send_user`) is a durable notification intent tied to its current
 run, never a model-selected destination. Canonical outcome publication and notification
 intents commit together. Progress events project into the web transcript without entering the
@@ -42,12 +76,18 @@ tool batches or replays earlier calls to recover. The tool-round budget permits 
 last allowed round, but no further tool execution; an over-budget tool request or
 persistent repetition fails without a forced summary. Run status is not a required
 closing message.
+
+### Steering and cancellation
+
 The runtime owns operator Steering requests for the active Main run, distinct from
 the queue of new turns. Durable admission and completion share a serialization
 boundary so the model cannot finish with accepted steering unread. Steering
 preserves completed effects and frozen authority; cancellation closes in-flight
 model requests and suppresses late completion output without removing messages
 already delivered.
+
+### Startup and background work
+
 Safety belongs to the core runtime. Bootstrap loads it once and preserves the
 lifetimes of caller tokens and background processes across provider refreshes. Core app construction
 recovers interrupted effects and prepares chat without starting inbox dispatch or
@@ -57,6 +97,9 @@ unavailable and reconnects.
 Dreaming starts only from the overnight/idle scheduler; its web surface reads logs
 and proposals without starting runs or making review decisions. Approval and undo
 remain explicit authenticated domain operations, not automatic side effects.
+
+### Context maintenance
+
 The server schedules system-wide idle context maintenance; the agent runtime owns
 eligibility, conversation serialization and atomic context persistence. Reusable context owners share a runtime-owned context lock with maintenance;
 agent prompt bindings stay with their execution owner.
@@ -67,6 +110,8 @@ after Dreaming. The runtime serializes refresh with
 turns and transactionally defers active work; it preserves
 transcripts, historical Epochs, and agent-owned or frozen bindings. The authenticated
 explicit refresh endpoint remains for tooling, with owned-conversation admission.
+
+### Shell review
 
 Automatic shell reviews use typed Jev decisions through the TypeSafe connection,
 independently of generative chat providers and optional harness Jev features. They
@@ -87,6 +132,8 @@ same operator approval boundary as Standard; clear violations and review failure
 remain blocked. The operator approves the full pending command and working directory,
 not a general grant.
 
+### Approvals and recovery
+
 Main and delegated approvals suspend a durable call chain at its pending tool boundary.
 One recoverable turn may run several delegations together; the chain keeps every sibling.
 Recovery reserves the original conversation lane and reuses completed tool results.
@@ -102,17 +149,7 @@ their domain owners. Mutations retain the shell approval policy and run cancella
 private canonical requests are execution state, not skill instructions or compaction summaries;
 pending projections are rebuilt for each model request.
 
-| Boundary | Owns |
-| --- | --- |
-| Web app (`web/`) | Primary operator surface; origin-scoped browser storage holds a session started by a one-time launch link. The web listener or dev gateway admits explicit session credentials as the operator; API signing and provider secrets stay server-side |
-| macOS app (`macos/`) | Optional native client; launches its own local server |
-| Server | HTTP/SSE/WebSocket adapters, provider resolution, the web host and background timers (idle compaction, Dreaming schedule, retention) |
-| Agent runtime | Turns, delegation, conversation completion, queues, Epochs, cancellation, tools, Background processes, Memory, Dreaming |
-| Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; Claude OAuth asks Auth for the pinned connection's current token before each request |
-| Auth | Provider subscription sign-in (OAuth) and token refresh |
-| Security | Authentication, policy, the shell fence (`confinement`), shell danger rating |
-| Common | Shared contracts, configuration, migrations, Jev and bundled assets |
-| CLI | Headless bootstrap, service control and recovery; managed macOS/Linux launcher owns bounded health recovery and update-safe backend child replacement |
+### Web display feed
 
 Web screens compose the shadcn design-system components in `web/src/components/ui/`.
 Those components own appearance and variants; screens own layout. The web lint
@@ -128,22 +165,11 @@ replay log. There is no chat WebSocket; the separate dictation WebSocket carries
 bidirectional audio only.
 Agent identity uses client-rendered initials. The branded Dino mascot is separate.
 
+### Windows
+
 Windows shares the Rust runtime and web app, with a native
 Scheduled Task service adapter. The shell fence remains unavailable on Windows;
 WSL2 is an optional Linux runtime path.
-
-```text
-web app / macOS app / rushdino CLI
-                |
-       Local HTTP + SSE server (dictation: WebSocket)
-                |
-       Runtime ---> Providers
-          |        |        |
-          |        +--> Main and its team
-          +--> Tools / Memory / MCP
-                |
-       SQLite + RUSHDINO_HOME files
-```
 
 ## Architectural rules
 
