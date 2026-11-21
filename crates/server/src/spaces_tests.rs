@@ -96,8 +96,7 @@ async fn switching_a_space_on_and_off_adds_and_removes_mains_functions() {
     .await;
     let registry = ToolRegistry::new();
 
-    host.apply(&["notes".to_owned()]).await;
-    host.register_into(&registry);
+    host.switch(&["notes".to_owned()], Some(&registry)).await;
     assert_eq!(names(&registry), ["notes_count"]);
     let tool = registry.enabled_external_tools().pop().unwrap();
     assert_eq!(
@@ -120,8 +119,7 @@ async fn switching_a_space_on_and_off_adds_and_removes_mains_functions() {
         })
     ));
 
-    host.apply(&[]).await;
-    host.register_into(&registry);
+    host.switch(&[], Some(&registry)).await;
     assert!(names(&registry).is_empty());
     let view = host.status().await.unwrap();
     assert!(view[0].installed && !view[0].enabled, "off keeps the data");
@@ -130,22 +128,38 @@ async fn switching_a_space_on_and_off_adds_and_removes_mains_functions() {
 }
 
 #[tokio::test]
-async fn a_space_whose_functions_break_the_rules_stays_off() {
-    for (label, tools) in [
-        ("unprefixed name", &["count"][..]),
-        (
-            "more than eight",
-            &[
-                "notes_a", "notes_b", "notes_c", "notes_d", "notes_e", "notes_f", "notes_g",
-                "notes_h", "notes_i",
-            ][..],
-        ),
+async fn a_space_whose_functions_break_the_rules_stays_off_and_says_why() {
+    const EIGHT: [&str; 8] = [
+        "notes_a", "notes_b", "notes_c", "notes_d", "notes_e", "notes_f", "notes_g", "notes_h",
+    ];
+    const NINE: [&str; 9] = [
+        "notes_a", "notes_b", "notes_c", "notes_d", "notes_e", "notes_f", "notes_g", "notes_h",
+        "notes_i",
+    ];
+    for (label, tools, on) in [
+        ("exactly eight", &EIGHT[..], true),
+        ("unprefixed name", &["count"][..], false),
+        ("more than eight", &NINE[..], false),
     ] {
         let (_dir, host) = host(Notes { id: "notes", tools }).await;
         let registry = ToolRegistry::new();
-        host.apply(&["notes".to_owned()]).await;
-        host.register_into(&registry);
-        assert!(names(&registry).is_empty(), "{label}");
-        assert!(!host.status().await.unwrap()[0].enabled, "{label}");
+        host.switch(&["notes".to_owned()], Some(&registry)).await;
+        assert_eq!(names(&registry).len(), if on { 8 } else { 0 }, "{label}");
+        let view = &host.status().await.unwrap()[0];
+        assert_eq!(view.enabled, on, "{label}");
+        assert_eq!(view.error.is_some(), !on, "{label}: {:?}", view.error);
     }
+}
+
+#[tokio::test]
+async fn a_space_this_build_does_not_list_is_reported_not_fatal() {
+    let (_dir, host) = host(Notes {
+        id: "notes",
+        tools: &["notes_count"],
+    })
+    .await;
+    let registry = ToolRegistry::new();
+    host.switch(&["ghost".to_owned(), "notes".to_owned()], Some(&registry))
+        .await;
+    assert_eq!(names(&registry), ["notes_count"]);
 }

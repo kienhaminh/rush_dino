@@ -10,6 +10,9 @@ use serde_json::Value;
 use rushdino_common::Result;
 use rushdino_providers::types::ToolDefinition;
 
+/// Tool sources named `space:<id>` hold a Space's functions for Main, not an MCP server's.
+pub const SPACE_SOURCE_PREFIX: &str = "space:";
+
 #[async_trait]
 pub trait Tool: Send + Sync {
     fn name(&self) -> &str;
@@ -84,7 +87,9 @@ impl ToolRegistry {
         self.external
             .write()
             .expect("tool registry lock poisoned")
-            .retain(|source, _| source.starts_with("space:") || sources.contains(&source.as_str()));
+            .retain(|source, _| {
+                source.starts_with(SPACE_SOURCE_PREFIX) || sources.contains(&source.as_str())
+            });
     }
 
     /// Removes the tools `source` provides.
