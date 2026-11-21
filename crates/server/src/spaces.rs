@@ -19,8 +19,11 @@ pub struct SpaceView {
     pub description: String,
     pub installed: bool,
     pub enabled: bool,
+<<<<<<< HEAD
     /// Why the Space stayed off when `[spaces]` last enabled it.
     pub error: Option<String>,
+=======
+>>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
 }
 
 pub struct SpaceHost {
@@ -28,10 +31,13 @@ pub struct SpaceHost {
     reader: SpaceReader,
     /// Main's functions of every Space that is on, by id.
     tools: RwLock<BTreeMap<String, Vec<Arc<dyn Tool>>>>,
+<<<<<<< HEAD
     /// Why each enabled Space stayed off, by id.
     errors: RwLock<BTreeMap<String, String>>,
     /// Held by every switch and uninstall, so one cannot interleave with the other.
     gate: tokio::sync::Mutex<()>,
+=======
+>>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
 }
 
 impl SpaceHost {
@@ -46,6 +52,7 @@ impl SpaceHost {
             ledger,
             reader,
             tools: RwLock::new(BTreeMap::new()),
+<<<<<<< HEAD
             errors: RwLock::new(BTreeMap::new()),
             gate: tokio::sync::Mutex::new(()),
         })
@@ -64,12 +71,29 @@ impl SpaceHost {
                     Ok(()) => checked_main_tools(space.as_ref(), self.reader.clone()),
                     Err(error) => Err(error),
                 },
+=======
+        })
+    }
+
+    /// Installs or upgrades each Space `enabled` lists and keeps the functions of those that are
+    /// on. A Space that fails to install stays off; the others still apply.
+    pub async fn apply(&self, enabled: &[String]) {
+        let mut on = BTreeMap::new();
+        for id in enabled {
+            let Ok(space) = self.ledger.space(id) else {
+                tracing::warn!(space = %id, "[spaces] enables a Space this build does not list");
+                continue;
+            };
+            let tools = match self.ledger.install(id).await {
+                Ok(()) => checked_main_tools(space.as_ref(), self.reader.clone()),
+>>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
                 Err(error) => Err(error),
             };
             match tools {
                 Ok(tools) => {
                     on.insert(id.clone(), tools);
                 }
+<<<<<<< HEAD
                 Err(error) => {
                     tracing::error!(space = %id, %error, "space stays off");
                     errors.insert(id.clone(), error.to_string());
@@ -81,6 +105,12 @@ impl SpaceHost {
         if let Some(registry) = registry {
             self.register_into(registry);
         }
+=======
+                Err(error) => tracing::error!(space = %id, %error, "space stays off"),
+            }
+        }
+        *self.tools.write().expect("space tools lock poisoned") = on;
+>>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
     }
 
     /// Publishes the functions of the Spaces that are on and removes those of the rest.
@@ -101,11 +131,14 @@ impl SpaceHost {
             .read()
             .expect("space tools lock poisoned")
             .clone();
+<<<<<<< HEAD
         let errors = self
             .errors
             .read()
             .expect("space errors lock poisoned")
             .clone();
+=======
+>>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
         Ok(self
             .ledger
             .status()
@@ -113,7 +146,10 @@ impl SpaceHost {
             .into_iter()
             .map(|status| SpaceView {
                 enabled: on.contains_key(&status.id),
+<<<<<<< HEAD
                 error: errors.get(&status.id).cloned(),
+=======
+>>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
                 id: status.id,
                 description: status.description,
                 installed: status.installed,
@@ -123,7 +159,10 @@ impl SpaceHost {
 
     /// Drops everything the Space created. Refused while the Space is on.
     pub async fn uninstall(&self, id: &str) -> Result<PathBuf> {
+<<<<<<< HEAD
         let _gate = self.gate.lock().await;
+=======
+>>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
         if self
             .tools
             .read()
@@ -143,7 +182,11 @@ impl SpaceHost {
 #[allow(dead_code)]
 fn assert_send(host: &SpaceHost) {
     fn is_send<T: Send>(_: T) {}
+<<<<<<< HEAD
     is_send(host.switch(&[], None));
+=======
+    is_send(host.apply(&[]));
+>>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
     is_send(host.uninstall(""));
     is_send(host.status());
 }

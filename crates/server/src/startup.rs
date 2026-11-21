@@ -174,7 +174,11 @@ impl ServerServices {
             crate::spaces::SpaceHost::new((*runtime_state.pool()).clone(), &config.db_path, spaces)
                 .await?,
         );
+<<<<<<< HEAD
         space_host.switch(&config.spaces.enabled, None).await;
+=======
+        space_host.apply(&config.spaces.enabled).await;
+>>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
         runtime_state.set_spaces(space_host);
 
         // Publish provider status before serving; building an engine does not activate

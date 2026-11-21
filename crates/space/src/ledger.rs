@@ -150,6 +150,7 @@ impl SpaceLedger {
             }
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             let before = schema_objects(&mut tx).await?;
+<<<<<<< HEAD
             let ledger_before = ledger_rows(&mut tx).await?;
             sqlx::Executor::execute(&mut *tx, migration.sql).await?;
             let after = schema_objects(&mut tx).await?;
@@ -172,6 +173,11 @@ impl SpaceLedger {
                     .execute(&mut *tx)
                     .await?;
             }
+=======
+            sqlx::Executor::execute(&mut *tx, migration.sql).await?;
+            let after = schema_objects(&mut tx).await?;
+            let created = checked_changes(id, &before, &after)?;
+>>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
             for (name, (kind, _, _)) in &created {
                 sqlx::query("INSERT INTO space_objects (space_id, kind, name) VALUES (?1, ?2, ?3)")
                     .bind(id)
@@ -208,10 +214,13 @@ impl SpaceLedger {
             .execute(&self.pool)
             .await?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+<<<<<<< HEAD
         // Space tables may reference each other; check foreign keys once all are gone.
         sqlx::query("PRAGMA defer_foreign_keys = ON")
             .execute(&mut *tx)
             .await?;
+=======
+>>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
         drop_owned(&mut tx, id).await?;
         sqlx::query("DELETE FROM space_objects WHERE space_id = ?1")
             .bind(id)
@@ -232,12 +241,15 @@ async fn drop_owned(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<()> {
             .bind(id)
             .fetch_all(&mut **tx)
             .await?;
+<<<<<<< HEAD
     let prefix = format!("{id}_");
     if let Some((_, name)) = owned.iter().find(|(_, name)| !name.starts_with(&prefix)) {
         return Err(AppError::Conflict(format!(
             "space `{id}` ledger names `{name}`, which is not one of its objects"
         )));
     }
+=======
+>>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
     // Dependents first: dropping a table also drops its indexes and triggers.
     for kind in ["trigger", "view", "index", "table"] {
         for (_, name) in owned.iter().filter(|(k, _)| k == kind) {
@@ -296,6 +308,7 @@ async fn schema_objects(conn: &mut SqliteConnection) -> Result<Objects> {
         .collect())
 }
 
+<<<<<<< HEAD
 /// Every ledger row, so a migration that writes to the ledger itself is caught.
 async fn ledger_rows(conn: &mut SqliteConnection) -> Result<Vec<(String, String, String)>> {
     Ok(sqlx::query_as(
@@ -307,6 +320,8 @@ async fn ledger_rows(conn: &mut SqliteConnection) -> Result<Vec<(String, String,
     .await?)
 }
 
+=======
+>>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
 async fn owned_objects(pool: &SqlitePool, id: &str) -> Result<Vec<String>> {
     Ok(
         sqlx::query_scalar("SELECT name FROM space_objects WHERE space_id = ?1")
@@ -324,7 +339,11 @@ fn backup_path(db_path: &Path, id: &str) -> PathBuf {
 }
 
 fn chrono_stamp() -> String {
+<<<<<<< HEAD
     chrono::Utc::now().format("%Y%m%d%H%M%S%3f").to_string()
+=======
+    chrono::Utc::now().format("%Y%m%d%H%M%S").to_string()
+>>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
 }
 
 #[cfg(test)]
