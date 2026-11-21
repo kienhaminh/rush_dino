@@ -10,7 +10,7 @@ ownership and lifecycle contracts.
 
 ### Organisation
 
-**Space** (planned):
+**Space**:
 A module for one kind of work that connects to the core through one contract; see [Spaces](features/spaces.md). An agent's working folder is a "workspace" in code, a different thing.
 _Avoid_: Workspace (an agent's working folder in code), mode, profile, plugin
 

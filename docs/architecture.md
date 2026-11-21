@@ -4,9 +4,9 @@ title: "Architecture"
 
 RushDino is a local place to chat with a team of bots: the operator talks
 to Main (Dino), and the team carries out the work on the operator's own machine.
-Nothing outside chat with a team is in the core. Planned:
-the operator can talk to a teammate directly, and Spaces extend the core with
-modules of their own; neither is built. [the glossary](glossary.md) defines the vocabulary; the
+Nothing outside chat with a team is in the core; Spaces extend it with
+modules of their own ([Spaces](features/spaces.md) says which parts are built).
+Planned, not built: the operator can talk to a teammate directly. [the glossary](glossary.md) defines the vocabulary; the
 feature pages record each rule and why it exists. The code is the
 implementation reference, so this file keeps only the shape and the rules.
 
@@ -162,7 +162,7 @@ Windows: [Windows](features/operations.md#windows).
 ## Direction
 
 The web app and local server come first; the macOS app follows once the web is
-stable. The core is chat with a team and nothing else; Spaces, if built, extend
+stable. The core is chat with a team and nothing else; Spaces extend
 it without the core importing them. Chat must feel immediate, and
 background work must not slow it.
 
