@@ -1,4 +1,6 @@
-# RushDino design system
+---
+title: "RushDino design system"
+---
 
 RushDino is a local platform for working with a team of AI agents on the operator's machine. The design is **quiet grey with one blue signal**: modern, minimal and professional, **comfortable over long sessions**, and unmistakable when approvals or failures need a human.
 
@@ -8,7 +10,7 @@ RushDino is a local platform for working with a team of AI agents on the operato
   - macOS: `macos/Sources/RushDinoMac/Theme.swift`
   - Landing: `landing/app/globals.css`
 
-  A token change updates all three and the Design System artifact in the same task. macOS and landing still carry the previous indigo palette ([tech debt](docs/tech-debt.md)).
+  A token change updates all three and the Design System artifact in the same task. macOS and landing still carry the previous indigo palette ([tech debt](tech-debt.md)).
 
 ## 1. Idea
 

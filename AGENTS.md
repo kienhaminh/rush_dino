@@ -1,15 +1,38 @@
 # Repository instructions
 
-- Priority: the web app (`web/`) and local server (`crates/`). The macOS app (`macos/`) waits until the web is stable; touch it or run its checks only when the task names it or a shared design-token change requires cross-surface synchronization under [DESIGN.md](DESIGN.md).
-- Before changing source, tests, documentation, doing manual runtime work, or committing, read [CODING_STANDARDS.md](CODING_STANDARDS.md).
-- For schema changes, read [docs/schema.md](docs/schema.md).
-- For worktrees, dependencies, build output, dead-code analysis, or changes affecting boot time, memory, or turn latency, read [docs/agents/development.md](docs/agents/development.md).
-- For domain or architecture changes, use [GLOSSARY.md](GLOSSARY.md), [ARCHITECTURE.md](ARCHITECTURE.md), and the relevant [ADRs](docs/adr/).
-- When fixing a known gap, update [docs/tech-debt.md](docs/tech-debt.md) and remove its entry when resolved.
-- Before finishing a task, sync the docs with what you changed, in the same commit:
-  - A new or changed decision updates its section in the matching `docs/adr/<area>.md` (new decisions take the next ADR number).
-  - A new, renamed or removed domain term updates [GLOSSARY.md](GLOSSARY.md); drop "(planned)" once a term is built.
-  - A boundary, rule or direction change updates [ARCHITECTURE.md](ARCHITECTURE.md); a changed setup command updates the README that documents it.
-  - A gap you ship on purpose gets a line in [docs/tech-debt.md](docs/tech-debt.md).
-  - Delete any doc text your change made false. Do not add docs that restate code.
-- After changes to runtime code, configuration or build inputs, rebuild and restart only the affected local development services, then confirm they are healthy. The user has authorized these routine local restarts. Documentation-only and test-only changes do not require service restarts; isolated test fixtures own their teardown.
+These instructions are for you, a coding agent building RushDino. RushDino is a product that runs its own agents for the people who use it. Those agents are what you build, not who you are: their prompts, rules and skills are product code, and these instructions are yours.
+
+## Docs
+
+- The docs are the specification; the code is the memory of how it is implemented. When they disagree, the docs win unless the user changes them; report the mismatch.
+- Everything is catalogued in [docs/docs.json](docs/docs.json). Start at [docs/index.md](docs/index.md) for the product and [docs/engineering/index.md](docs/engineering/index.md) for working on the repository.
+
+## Feature steps
+
+1. Read the feature page and the glossary terms it uses before building.
+2. A change that alters, removes or weakens a documented rule needs the user's confirmation before any code.
+3. Update the page first, then the code, then check the code against the page.
+4. Sync the docs in the same commit before calling it done. Checklist: Docs in [coding standards](docs/coding-standards.md).
+
+## Working rules
+
+- Web app and local server first; touch `macos/` only when the task names it.
+- Keep the change to what was asked. Report unrelated findings instead of fixing them.
+- Routine restarts of local dev services are allowed; anything touching the operator's `~/.rushdino` data, credentials or Keychain is not.
+- Ask the user before pushing, opening a PR or writing to the issue tracker.
+
+## Conventions
+
+- Rules live in domain functions; tools, CLI commands and routes only adapt. Tests are the smallest set that catches each failure mode, against real modules.
+- Schema changes are new migrations only. Details: [coding standards](docs/coding-standards.md), [schema](docs/schema.md), [development](docs/engineering/development.md).
+
+## Delegation
+
+- The lead (the session the user talks to) hands code changes to Codex or Antigravity with `scripts/delegate.py`, with a brief that quotes the rules to keep. A worker does its brief and stops if it would have to change a documented rule.
+- A worker's change is a draft until the lead has read every changed file and run the checks. Details: [coding delegation](docs/engineering/coding-delegation.md).
+
+## Code review and verification
+
+- Before calling work done, run the checks for the areas you changed (Verification in [coding standards](docs/coding-standards.md)) and review the full diff in a fresh pass for bugs, broken rules and leftover code.
+- Security-sensitive changes (shell fence, auth, credentials, migrations, updater, CI workflows) also get a security review. Fix findings or state why they stay.
+- Git: branch from `dev`, `<type>/<topic>` branches and `<type>(<scope>): <subject>` commits, PRs target `dev`.
