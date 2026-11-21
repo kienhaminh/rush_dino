@@ -133,21 +133,14 @@ pub async fn patch_config(
         live.dreaming = updated.dreaming.clone();
         state.runtime.update_config(Arc::new(live));
     }
+    if current.spaces != updated.spaces {
+        // Under the config lock, so two patches switch Spaces in the order they were saved.
+        state.runtime.switch_spaces(&updated.spaces).await;
+    }
     drop(config_file_guard);
     drop(config_guard);
     if reload {
         crate::refresh_engine_provider(&state).await?;
-    }
-    if current.spaces != updated.spaces {
-        let mut live = (*state.config()).clone();
-        live.spaces = updated.spaces.clone();
-        state.runtime.update_config(Arc::new(live));
-        if let Some(spaces) = state.runtime.spaces() {
-            spaces.apply(&updated.spaces.enabled).await;
-            if let Some(engine) = state.engine_opt() {
-                spaces.register_into(&engine.tool_registry);
-            }
-        }
     }
     if mcp_reload_required(&current, &updated) {
         if let Some(engine) = state.engine_opt() {

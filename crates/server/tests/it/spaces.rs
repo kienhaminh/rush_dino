@@ -1,0 +1,203 @@
+//! A Space switched on through `PATCH /api/config` gives Main its functions, keeps them across an
+//! engine rebuild, and can only be uninstalled through `/api/spaces` once it is off.
+use std::{path::Path, sync::Arc};
+
+use async_trait::async_trait;
+use reqwest::{Method, StatusCode};
+use rushdino_agent::Tool;
+use rushdino_common::{
+    config::{AuthMethod, ChatModelChoice, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
+};
+use rushdino_space::{Space, SpaceMigration, SpaceReader};
+use serde_json::{json, Value};
+
+use crate::support::{
+    self,
+    signed::{serve, Signed},
+};
+
+const SECRET: &str = "spaces-test-secret";
+
+struct Count(SpaceReader, &'static str);
+
+#[async_trait]
+impl Tool for Count {
+    fn name(&self) -> &str {
+        self.1
+    }
+    fn description(&self) -> &str {
+        "Count notes"
+    }
+    fn parameters(&self) -> Value {
+        json!({ "type": "object", "properties": {} })
+    }
+    async fn execute(&self, _args: Value) -> rushdino_common::Result<String> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes_items")
+            .fetch_one(self.0.pool())
+            .await?;
+        Ok(count.to_string())
+    }
+}
+
+static MIGRATIONS: [SpaceMigration; 1] = [SpaceMigration {
+    version: 1,
+    description: "items",
+    sql: "CREATE TABLE notes_items (body TEXT); INSERT INTO notes_items VALUES ('a');",
+}];
+
+struct Notes {
+    id: &'static str,
+    tool: &'static str,
+}
+
+impl Space for Notes {
+    fn id(&self) -> &'static str {
+        self.id
+    }
+    fn description(&self) -> &'static str {
+        "notes"
+    }
+    fn migrations(&self) -> &'static [SpaceMigration] {
+        &MIGRATIONS
+    }
+    fn main_tools(&self, reader: SpaceReader) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(Count(reader, self.tool))]
+    }
+}
+
+async fn start(home: &Path) -> (Signed, rushdino_server::AppState) {
+    rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
+    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
+    // An engine is built from this profile; nothing in these tests asks it for a reply.
+    config.profiles = vec![ProviderProfile {
+        id: "mock".to_owned(),
+        name: "mock".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some("http://127.0.0.1:9/v1".to_owned()),
+    }];
+    config.chat_model_choice = Some(ChatModelChoice {
+        profile_id: "mock".to_owned(),
+        model: "gpt-4.1-mini".to_owned(),
+    });
+    let mut credentials = CredentialsConfig {
+        api_secret: Some(SECRET.to_owned()),
+        ..Default::default()
+    };
+    credentials.profiles.insert(
+        "mock".to_owned(),
+        ProfileSecrets {
+            api_key: Some("test-key".to_owned()),
+            access_token: None,
+            refresh_token: None,
+            token_expires_at: None,
+        },
+    );
+    let spaces: Vec<Arc<dyn Space>> = vec![
+        Arc::new(Notes {
+            id: "notes",
+            tool: "notes_count",
+        }),
+        // Its function breaks the naming rule, so it can never switch on.
+        Arc::new(Notes {
+            id: "broken",
+            tool: "count",
+        }),
+    ];
+    let (app, state) = support::build_test_app_with_spaces(home, config, credentials, spaces).await;
+    (Signed::new(serve(app).await, SECRET), state)
+}
+
+fn main_functions(state: &rushdino_server::AppState) -> Vec<String> {
+    let engine = state.engine_opt().expect("an engine is running");
+    let mut names: Vec<String> = engine
+        .tool_registry
+        .enabled_external_tools()
+        .iter()
+        .map(|tool| tool.name().to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+async fn switch(api: &Signed, enabled: &[&str]) {
+    let (status, body) = api
+        .call(
+            Method::PATCH,
+            "/api/config",
+            Some(json!({ "spaces": { "enabled": enabled } })),
+        )
+        .await;
+    assert!(status.is_success(), "{status}: {body}");
+}
+
+fn view<'a>(spaces: &'a Value, id: &str) -> &'a Value {
+    spaces
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|space| space["id"] == id)
+        .unwrap_or_else(|| panic!("{id} listed in {spaces}"))
+}
+
+#[tokio::test]
+async fn a_space_switched_through_config_reaches_main_and_uninstalls_only_when_off() {
+    let home = tempfile::tempdir().unwrap();
+    let (api, state) = start(home.path()).await;
+    let spaces = api.get("/api/spaces").await;
+    assert_eq!(view(&spaces, "notes")["installed"], false, "{spaces}");
+    assert!(main_functions(&state).is_empty());
+
+    switch(&api, &["notes", "broken"]).await;
+    let spaces = api.get("/api/spaces").await;
+    let notes = view(&spaces, "notes");
+    assert_eq!(
+        (&notes["installed"], &notes["enabled"]),
+        (&json!(true), &json!(true))
+    );
+    let broken = view(&spaces, "broken");
+    assert_eq!(broken["enabled"], false, "{spaces}");
+    assert!(
+        broken["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("notes_") || e.contains("broken_")),
+        "a Space that stays off says why: {spaces}"
+    );
+    assert_eq!(main_functions(&state), ["notes_count"]);
+
+    let before = state.engine_opt().unwrap();
+    rushdino_server::refresh_engine_provider(&state)
+        .await
+        .unwrap();
+    assert!(
+        !Arc::ptr_eq(&before, &state.engine_opt().unwrap()),
+        "the refresh built a new engine"
+    );
+    assert_eq!(
+        main_functions(&state),
+        ["notes_count"],
+        "a rebuilt engine gets the functions of the Spaces that are on"
+    );
+
+    let (status, body) = api
+        .call(Method::POST, "/api/spaces/notes/uninstall", None)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.to_string().contains("space_enabled"), "{body}");
+
+    switch(&api, &[]).await;
+    assert!(main_functions(&state).is_empty());
+    let (status, body) = api
+        .call(Method::POST, "/api/spaces/notes/uninstall", None)
+        .await;
+    assert!(status.is_success(), "{status}: {body}");
+    assert!(
+        Path::new(body["backup"].as_str().unwrap()).exists(),
+        "{body}"
+    );
+    assert_eq!(
+        view(&api.get("/api/spaces").await, "notes")["installed"],
+        false
+    );
+}

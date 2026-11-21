@@ -58,6 +58,18 @@ impl RuntimeState {
         self.spaces.get()
     }
 
+    /// Makes `spaces` the live `[spaces]` setting and switches the listed Spaces to match it.
+    pub(crate) async fn switch_spaces(&self, spaces: &rushdino_common::config::SpacesConfig) {
+        let mut live = (*self.config()).clone();
+        live.spaces = spaces.clone();
+        self.update_config(Arc::new(live));
+        if let Some(host) = self.spaces() {
+            let engine = self.engine_opt();
+            host.switch(&spaces.enabled, engine.as_ref().map(|e| &*e.tool_registry))
+                .await;
+        }
+    }
+
     pub(crate) fn safety(&self) -> &Arc<rushdino_agent::safety::Safety> {
         &self.safety
     }

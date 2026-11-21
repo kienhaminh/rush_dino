@@ -51,7 +51,7 @@ impl SpaceReader {
 
 /// The tool source name under which a Space's functions are registered.
 pub fn tool_source(id: &str) -> String {
-    format!("space:{id}")
+    format!("{}{id}", rushdino_agent::tool_registry::SPACE_SOURCE_PREFIX)
 }
 
 pub(crate) fn validate_id(id: &str) -> Result<()> {

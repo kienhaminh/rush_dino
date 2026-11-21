@@ -155,8 +155,18 @@ async fn test_pool(home: &Path) -> sqlx::SqlitePool {
 /// Like `build_test_app_with_state`, keeping every setting of `config`.
 pub async fn build_configured_test_app(
     home: &Path,
+    config: AppConfig,
+    credentials: CredentialsConfig,
+) -> (axum::Router, rushdino_server::AppState) {
+    build_test_app_with_spaces(home, config, credentials, Vec::new()).await
+}
+
+/// `build_configured_test_app` for a build that lists `spaces`.
+pub async fn build_test_app_with_spaces(
+    home: &Path,
     mut config: AppConfig,
     credentials: CredentialsConfig,
+    spaces: Vec<Arc<dyn rushdino_space::Space>>,
 ) -> (axum::Router, rushdino_server::AppState) {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
     config.data_dir = home.to_path_buf();
@@ -174,12 +184,13 @@ pub async fn build_configured_test_app(
     let brings_secret = credentials
         .api_secret()
         .is_some_and(|secret| !generated_secrets().contains(secret));
-    let (app, state) = rushdino_server::build_app_with_state(
+    let (app, state) = rushdino_server::build_app_with_spaces(
         Arc::new(config),
         Arc::new(credentials),
         config_path,
         credentials_path,
         pool,
+        spaces,
     )
     .await
     .expect("build app");

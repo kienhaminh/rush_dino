@@ -109,6 +109,12 @@ async fn uninstall_after_upgrade_restores_the_schema_before_install() {
         .await;
     assert!(write.is_err(), "the reader handle cannot write");
 
+    // Space tables that reference each other still come out cleanly.
+    sqlx::query("INSERT INTO notes_tags (item, tag) VALUES (1, 'kept')")
+        .execute(&pool)
+        .await
+        .unwrap();
+
     let backup = upgraded.uninstall("notes").await.unwrap();
     assert_eq!(schema(&pool).await, pristine);
     let left: i64 = sqlx::query_scalar(
@@ -146,6 +152,12 @@ async fn a_migration_that_reaches_outside_its_prefix_is_rolled_back() {
         description: "index on a core table",
         sql: "CREATE INDEX notes_by_kind ON space_objects (kind);",
     }];
+    static WRITES_LEDGER: [SpaceMigration; 1] = [SpaceMigration {
+        version: 1,
+        description: "claims a core table",
+        sql: "CREATE TABLE notes_ok (id INTEGER);
+              INSERT INTO space_objects (space_id, kind, name) VALUES ('notes', 'table', 'space_migrations');",
+    }];
     for (label, migrations, code) in [
         (
             "alters a core table",
@@ -161,6 +173,11 @@ async fn a_migration_that_reaches_outside_its_prefix_is_rolled_back() {
             "indexes a core table",
             &INDEX_ON_CORE[..],
             "space_object_unprefixed",
+        ),
+        (
+            "writes a core name into the ledger",
+            &WRITES_LEDGER[..],
+            "space_touched_core",
         ),
     ] {
         let (_dir, pool, ledger) = fixture(vec![notes(migrations)]).await;
@@ -229,4 +246,42 @@ async fn a_listed_space_needs_a_valid_unique_id_clear_of_core_names() {
         let (_dir, _pool, ledger) = fixture(spaces).await;
         assert!(matches!(ledger, Err(AppError::Validation(_))), "{label}");
     }
+}
+
+#[tokio::test]
+async fn an_object_dropped_and_recreated_across_migrations_stays_in_the_ledger_once() {
+    static RENAMES: [SpaceMigration; 3] = [
+        SpaceMigration {
+            version: 1,
+            description: "draft",
+            sql: "CREATE TABLE notes_draft (id INTEGER); CREATE TABLE notes_items (id INTEGER);",
+        },
+        SpaceMigration {
+            version: 2,
+            description: "drop both",
+            sql: "DROP TABLE notes_draft; DROP TABLE notes_items;",
+        },
+        SpaceMigration {
+            version: 3,
+            description: "recreate items",
+            sql: "CREATE TABLE notes_items (id INTEGER PRIMARY KEY, body TEXT);",
+        },
+    ];
+    let (_dir, pool, ledger) = fixture(vec![notes(&RENAMES)]).await;
+    let ledger = ledger.unwrap();
+    let pristine = schema(&pool).await;
+    ledger.install("notes").await.unwrap();
+    let owned: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM space_objects WHERE space_id = 'notes'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(owned, ["notes_items"]);
+
+    // A failed first attempt must not block the retry on its backup file.
+    let first = ledger.uninstall("notes").await.unwrap();
+    assert_eq!(schema(&pool).await, pristine);
+    ledger.install("notes").await.unwrap();
+    let second = ledger.uninstall("notes").await.unwrap();
+    assert_ne!(first, second);
 }

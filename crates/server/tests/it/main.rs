@@ -86,6 +86,7 @@ mod service_metrics;
 mod session_reset;
 mod shell_approval_restart;
 mod shell_unfenced;
+mod spaces;
 mod streamed_reply;
 mod subscription_metrics;
 mod system_smoke;

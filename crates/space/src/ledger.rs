@@ -150,9 +150,28 @@ impl SpaceLedger {
             }
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             let before = schema_objects(&mut tx).await?;
+            let ledger_before = ledger_rows(&mut tx).await?;
             sqlx::Executor::execute(&mut *tx, migration.sql).await?;
             let after = schema_objects(&mut tx).await?;
+            if ledger_rows(&mut tx).await? != ledger_before {
+                return Err(AppError::Refused {
+                    kind: rushdino_common::error::RefusalKind::Conflict,
+                    code: "space_touched_core",
+                    message: format!("space `{id}` migration wrote to the Space ledger"),
+                });
+            }
             let created = checked_changes(id, &before, &after)?;
+            let prefix = format!("{id}_");
+            for name in before
+                .keys()
+                .filter(|name| name.starts_with(&prefix) && !after.contains_key(*name))
+            {
+                sqlx::query("DELETE FROM space_objects WHERE space_id = ?1 AND name = ?2")
+                    .bind(id)
+                    .bind(name)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             for (name, (kind, _, _)) in &created {
                 sqlx::query("INSERT INTO space_objects (space_id, kind, name) VALUES (?1, ?2, ?3)")
                     .bind(id)
@@ -189,6 +208,10 @@ impl SpaceLedger {
             .execute(&self.pool)
             .await?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        // Space tables may reference each other; check foreign keys once all are gone.
+        sqlx::query("PRAGMA defer_foreign_keys = ON")
+            .execute(&mut *tx)
+            .await?;
         drop_owned(&mut tx, id).await?;
         sqlx::query("DELETE FROM space_objects WHERE space_id = ?1")
             .bind(id)
@@ -209,6 +232,12 @@ async fn drop_owned(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<()> {
             .bind(id)
             .fetch_all(&mut **tx)
             .await?;
+    let prefix = format!("{id}_");
+    if let Some((_, name)) = owned.iter().find(|(_, name)| !name.starts_with(&prefix)) {
+        return Err(AppError::Conflict(format!(
+            "space `{id}` ledger names `{name}`, which is not one of its objects"
+        )));
+    }
     // Dependents first: dropping a table also drops its indexes and triggers.
     for kind in ["trigger", "view", "index", "table"] {
         for (_, name) in owned.iter().filter(|(k, _)| k == kind) {
@@ -267,6 +296,17 @@ async fn schema_objects(conn: &mut SqliteConnection) -> Result<Objects> {
         .collect())
 }
 
+/// Every ledger row, so a migration that writes to the ledger itself is caught.
+async fn ledger_rows(conn: &mut SqliteConnection) -> Result<Vec<(String, String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT space_id, kind, name FROM space_objects
+         UNION ALL SELECT space_id, CAST(version AS TEXT), hex(checksum) FROM space_migrations
+         ORDER BY 1, 2, 3",
+    )
+    .fetch_all(conn)
+    .await?)
+}
+
 async fn owned_objects(pool: &SqlitePool, id: &str) -> Result<Vec<String>> {
     Ok(
         sqlx::query_scalar("SELECT name FROM space_objects WHERE space_id = ?1")
@@ -284,7 +324,7 @@ fn backup_path(db_path: &Path, id: &str) -> PathBuf {
 }
 
 fn chrono_stamp() -> String {
-    chrono::Utc::now().format("%Y%m%d%H%M%S").to_string()
+    chrono::Utc::now().format("%Y%m%d%H%M%S%3f").to_string()
 }
 
 #[cfg(test)]
