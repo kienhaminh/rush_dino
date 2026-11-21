@@ -68,18 +68,13 @@ public struct DreamChange: Codable, Identifiable, Hashable, Sendable {
     /// Why the change waits for approval.
     public let gateReason: String?
 
-    /// Whether Undo can reverse it: it changed records and is not undone yet.
-    public var isUndoable: Bool {
-        ["applied", "approved"].contains(status) && operation != "near_collision"
-    }
-
     /// Whether it changed or would change what RushDino knows or does, rather than tidy up.
     public var isBehaviorChange: Bool {
         ["add", "merge", "split", "rephrase", "retire", "return"].contains(operation) && status != "dropped"
     }
 }
 
-/// Why the operator rejects a proposal or undoes a change.
+/// Why the operator rejected a proposal or undid a change.
 public enum DreamRejection: String, CaseIterable, Sendable {
     case wrong
     case unclear

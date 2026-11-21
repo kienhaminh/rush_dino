@@ -127,18 +127,12 @@ struct ChatTranscriptView: View {
     private var transcript: some View {
         let turns = ChatTranscript.turns(store.messages)
         let unanswered = ChatTranscript.unansweredTraces(turns)
-        let worked = ChatTranscript.workDurations(turns)
         let lastUser = store.messages.last { $0.role == .user }
         let live = store.isSending || store.chatBusy
-        let streamingID = store.streamingMessageId
         let answered = store.answeredQuestions.filter {
             $0.conversationId == nil || $0.conversationId == store.selectedConversationID
         }
         let anchored = Set(turns.flatMap(\.messageIDs))
-        let hasLiveTurn = turns.contains { turn in
-            if case .agent(let agent) = turn, let streamingID { return agent.messageIDs.contains(streamingID) }
-            return false
-        }
         return VStack(alignment: .leading, spacing: 8) {
             if let day = store.messages.first?.createdAt.flatMap(dayLabel) {
                 Text(day)
@@ -170,12 +164,7 @@ struct ChatTranscriptView: View {
                     case .agent(let agent):
                         AgentTurnView(
                             turn: agent,
-                            store: store,
-                            conversationID: store.selectedConversationID,
-                            streamingSince: streamingID.map(agent.messageIDs.contains) == true
-                                ? store.streamingStartedAt ?? Date() : nil,
-                            stopped: agent.messageIDs.contains(where: store.stoppedMessageIDs.contains),
-                            worked: worked[agent.id],
+                            live: store.isSending && turn.id == turns.last?.id,
                             askAgain: !live && turn.id == turns.last?.id
                                 ? lastUser.map { user in { store.sendMessage(user.content) } } : nil,
                             openTrace: agent.traceId == nil ? nil : { store.openTrace(for: agent) }
@@ -185,8 +174,8 @@ struct ChatTranscriptView: View {
                         question.afterMessageID.map(turn.messageIDs.contains) == true
                     }) { AnsweredQuestionLine(question: $0) }
                 }
-                if live && !hasLiveTurn {
-                    TurnTrace(steps: [], since: store.streamingStartedAt ?? Date())
+                if store.isSending {
+                    WorkingBubble()
                 }
                 ForEach(answered.filter { question in
                     question.afterMessageID.map { !anchored.contains($0) } ?? true

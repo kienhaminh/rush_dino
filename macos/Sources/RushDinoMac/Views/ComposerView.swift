@@ -4,8 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Composer: the floating box where the operator talks to the agent.
-/// Return sends; ⇧↩ inserts a newline. While a run is live the send button
-/// becomes Stop (⌘.).
+/// Return sends; ⇧↩ inserts a newline. While a run is live a message steers it.
 ///
 /// The text area grows from one line to 150 pt; the row under it holds + on the left, the
 /// context gauge, and the dictation and send controls on the right.
@@ -16,14 +15,14 @@ struct ComposerView: View {
 
     private var canSend: Bool {
         !store.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !store.isSending && !store.dictationController.isActive && store.canSendChat
+            && !store.dictationController.isActive && store.canSubmitChat
     }
 
     var body: some View {
         box
             .overlay(alignment: .bottomTrailing) {
-                if canSend || store.canStopRun {
-                    Text(store.isSending ? "⌘. stop" : "↩ send · ⇧↩ newline")
+                if canSend {
+                    Text("↩ send · ⇧↩ newline")
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.textSubtle)
                         .padding(.trailing, 6)
@@ -176,26 +175,13 @@ struct ComposerView: View {
     }
 
     private var sendButton: some View {
-        Group {
-            if store.isSending {
-                // Separate button so ⌘↩ can never abort a run.
-                Button(action: store.stopRun) {
-                    Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold))
-                }
-                .buttonStyle(.send)
-                .keyboardShortcut(".", modifiers: .command)
-                .hoverHint("Stop (⌘.)")
-                .disabled(!store.canStopRun)
-            } else {
-                Button(action: send) {
-                    Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold))
-                }
-                .buttonStyle(.send)
-                .keyboardShortcut(.return, modifiers: .command)
-                .hoverHint("Send (↩)")
-                .disabled(!canSend)
-            }
+        Button(action: send) {
+            Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold))
         }
+        .buttonStyle(.send)
+        .keyboardShortcut(.return, modifiers: .command)
+        .hoverHint("Send (↩)")
+        .disabled(!canSend)
     }
 
     private func send() {

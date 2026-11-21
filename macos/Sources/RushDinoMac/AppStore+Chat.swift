@@ -1,7 +1,7 @@
 import Foundation
 import RushDinoCore
 
-/// Chat controls beyond sending: stop a live run and start over.
+/// Chat controls beyond sending: steer a live run and start over.
 extension AppStore {
     func openMainChat() {
         selectConversation(id: Self.defaultDesktopConversationID)
@@ -37,40 +37,12 @@ extension AppStore {
         }
     }
 
-    /// Stop is only possible once the server has named the run.
-    var canStopRun: Bool { isSending && localRunId != nil && !chatBusy }
+    /// The composer can send: a new turn when idle, or steering once the server has named the live run.
+    var canSubmitChat: Bool { canSendChat && !chatBusy && (!isSending || localRunId != nil) }
 
     var canStartNewChat: Bool {
         booted && !isSending && !chatBusy
             && !(messages.isEmpty && pendingInputRequests.isEmpty)
-    }
-
-    /// Requests an abort over HTTP, then reconciles the durable run state.
-    func stopRun() {
-        guard canStopRun, let runID = localRunId, let api else { return }
-        chatBusy = true
-        Task {
-            defer { chatBusy = false }
-            do {
-                try await api.send("POST", "/api/runs/\(APIClient.pathSegment(runID))/abort")
-            } catch {
-                self.error = "Could not stop the run: \(error.localizedDescription)"
-                return
-            }
-            guard localRunId == runID else { return }
-            if let index = streamingIndex {
-                if messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    messages.remove(at: index)
-                } else {
-                    stoppedMessageIDs.insert(messages[index].id)
-                }
-            }
-            // The server resolves the run's gates; drop their cards now.
-            pendingInputRequests = []
-            finishStreaming()
-            await reloadHistory()
-            Task { await adoptStoppedTurnTraceID() }
-        }
     }
 
     /// Clears the conversation's history and runs on the server, then starts
@@ -92,7 +64,6 @@ extension AppStore {
             pendingPromptChanges = false
             pendingInputRequests = []
             answeredQuestions.removeAll { $0.conversationId == nil || $0.conversationId == conversationID }
-            stoppedMessageIDs = []
             latestMetrics = nil
             error = nil
             await reloadHistory()

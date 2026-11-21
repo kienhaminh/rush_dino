@@ -119,7 +119,7 @@ The user and agent environment in which information applies, including its inter
 A short, ephemeral pointer placed just before the user's message when Memory clearly relates to it: at most one Memory item, cut short, with the command to read further. Memory is never imported up front (ADR 0051).
 
 **Dreaming**:
-Scheduled overnight or idle background pass, with no manual trigger; the web screen only displays its logs and proposals. The only writer of derived Memory and Guidance items: it distills Observations, organizes Memory and its short-term or long-term classification, preserves evidence and history, and measures, retires or reverts its own changes. It applies routine Memory changes itself, with authenticated undo, and asks approval for what reaches everyone; one dream runs at a time over the install-wide scope. Replaces Learning reviews and lessons, which are removed.
+Scheduled overnight or idle background pass, with no manual trigger; the web and macOS Learning screens only display its logs and proposals. The only writer of derived Memory and Guidance items: it distills Observations, organizes Memory and its short-term or long-term classification, preserves evidence and history, and measures, retires or reverts its own changes. It applies routine Memory changes itself, with authenticated undo, and asks approval for what reaches everyone; one dream runs at a time over the install-wide scope. Replaces Learning reviews and lessons, which are removed.
 
 **Pinned instruction**:
 An explicit user instruction or correction that reaches briefs and Main's context verbatim without waiting for Dreaming, install-wide; a newer one on the same claim key supersedes it. Only the user edits or removes it; Dreaming never rephrases, merges or retires it.

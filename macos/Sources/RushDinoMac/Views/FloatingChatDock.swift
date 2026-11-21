@@ -109,21 +109,11 @@ struct FloatingChatDock: View {
                     if focused { store.agentChatVisible = true }
                 }
             if store.needsProviderConnection { ConnectProviderButton(store: store, iconOnly: true, diameter: 32) }
-            Group {
-                if store.isSending {
-                    Button(action: store.stopRun) {
-                        Image(systemName: "stop.fill").font(.system(size: 12))
-                    }
-                    .disabled(!store.canStopRun)
-                    .accessibilityLabel("Stop")
-                } else {
-                    Button(action: send) {
-                        Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold))
-                    }
-                    .disabled(!canSend)
-                    .accessibilityLabel("Send")
-                }
+            Button(action: send) {
+                Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold))
             }
+            .disabled(!canSend)
+            .accessibilityLabel("Send")
             .buttonStyle(.send(diameter: 34))
         }
         .padding(.leading, 8)
@@ -174,7 +164,7 @@ struct FloatingChatDock: View {
 
     private var canSend: Bool {
         !store.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !store.isSending && store.canSendChat
+            && store.canSubmitChat
     }
 
     private func send() {

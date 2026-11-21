@@ -9,30 +9,23 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     public var role: ChatRole
     public var content: String
     public var createdAt: String?
-    /// Calls an assistant message asked for; their results follow as tool messages.
-    public var toolCalls: [ToolCallInfo]?
-    /// Presentation-only tool progress used by transcript fixtures.
-    public var liveStep: ToolStep?
     public var traceId: String?
 
     public init(
         role: ChatRole,
         content: String,
         id: String = UUID().uuidString,
-        createdAt: String? = nil,
-        liveStep: ToolStep? = nil
+        createdAt: String? = nil
     ) {
         self.id = id
         self.role = role
         self.content = content
         self.createdAt = createdAt
-        self.liveStep = liveStep
     }
 
     enum CodingKeys: String, CodingKey {
         case id, role, content
         case createdAt = "created_at"
-        case toolCalls = "tool_calls"
         case traceId
     }
 
@@ -56,15 +49,8 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
             content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
         }
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
-        toolCalls = try? container.decodeIfPresent([ToolCallInfo].self, forKey: .toolCalls)
         traceId = try container.decodeIfPresent(String.self, forKey: .traceId)
     }
-}
-
-public struct ToolCallInfo: Codable, Hashable, Sendable {
-    public let id: String
-    public let name: String
-    public let arguments: JSONValue?
 }
 
 public struct ConversationDetail: Decodable, Sendable {

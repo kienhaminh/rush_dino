@@ -88,22 +88,10 @@ private func renderSeededScenes(_ output: URL) throws {
     let idle = try seededChat()
 
     let working = try seededChat()
-    let liveSteps = [
-        ChatMessage(role: .tool, content: "", id: "live-1", liveStep: ToolStep(id: "live-1", name: "read", arguments: .object(["path": .string("release-candidate/notes.md")]), state: .done)),
-        ChatMessage(role: .tool, content: "", id: "live-2", liveStep: ToolStep(id: "live-2", name: "exec.process", arguments: .object(["command": .string("cargo test --workspace")]), state: .running)),
-    ]
     working.messages.removeLast()
-    working.messages.append(ChatMessage(role: .assistant, content: "", id: "a3"))
-    working.messages.append(contentsOf: liveSteps)
+    working.messages.append(ChatMessage(role: .assistant, content: "Reading the release notes first.", id: "a3"))
+    working.messages.append(ChatMessage(role: .tool, content: "", id: "live-1"))
     working.isSending = true
-    working.streamingMessageId = "live-2"
-    working.streamingStartedAt = Date().addingTimeInterval(-14)
-
-    let stopped = try seededChat()
-    stopped.stoppedMessageIDs = ["a3"]
-    stopped.messages.removeLast()
-    stopped.messages.append(ChatMessage(role: .assistant, content: "Running `cargo test --workspace` next.", id: "a3"))
-    stopped.messages.append(ChatMessage(role: .tool, content: "", id: "stop-1", liveStep: ToolStep(id: "stop-1", name: "grep", state: .done)))
 
     let errored = try seededStore()
     errored.selection = .workspace(.chat)
@@ -143,7 +131,6 @@ private func renderSeededScenes(_ output: URL) throws {
         ("agent-editor", .light, AnyView(editorView), NSSize(width: 940, height: 1080)),
         ("chat-idle", .dark, AnyView(RootView(store: idle)), pageSize),
         ("chat-working", .light, AnyView(RootView(store: working)), pageSize),
-        ("chat-stopped", .dark, AnyView(RootView(store: stopped)), pageSize),
         ("chat-failed", .light, AnyView(RootView(store: failed)), pageSize),
         ("chat-error", .light, AnyView(RootView(store: errored)), pageSize),
         ("dock-open", .light, AnyView(RootView(store: dock)), pageSize),
