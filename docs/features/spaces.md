@@ -35,7 +35,7 @@ The contract crate, the Space ledger, install, switch, uninstall, Main's query f
 ### The contract
 
 - **`crates/space`** holds the `Space` trait: id, description, migrations and query functions. It depends on `common` and `agent`, never on `server`. A Space depends on the contract, the core on no Space, and no Space on another.
-- **Only a binary lists Spaces.** The server's entry point takes the list. Both shipped binaries, `rushdino` and `rushdino-server`, list the same Spaces.
+- **Only a binary lists Spaces.** The server's entry point takes the list. RushDino ships one binary, `rushdino`, whose `start --foreground` runs the server, so the CLI, the service and the macOS app list the same Spaces.
 - **Routes.** `GET /api/spaces` lists each listed Space's id, description, whether it is installed, whether it is on, and the error that kept it off. `POST /api/spaces/<id>/uninstall` uninstalls. Both are operator-only. Installing and switching go through the config switch.
 
 #### Open, for the operator to decide

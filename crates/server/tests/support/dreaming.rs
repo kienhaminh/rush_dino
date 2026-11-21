@@ -1,4 +1,4 @@
-//! A `rushdino-server` child process wired to the recorded LLM and a scripted Jev, with helpers
+//! A server child process wired to the recorded LLM and a scripted Jev, with helpers
 //! to trigger a dream and wait for it (ADR 0035).
 use std::{
     path::Path,

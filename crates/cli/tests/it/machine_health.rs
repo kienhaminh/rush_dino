@@ -26,14 +26,14 @@
 use crate::support;
 
 use std::{
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::{symlink, PermissionsExt},
     path::Path,
 };
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use support::{
-    Evidence, Http, Server, assert_error, cli, cli_env, free_port, head_commit, start_server,
-    write_evidence, write_home,
+    assert_error, cli, cli_env, free_port, head_commit, start_server, write_evidence, write_home,
+    Evidence, Http, Server,
 };
 
 const SECRET: &str = "canary-operator-secret-machine-7a1d";

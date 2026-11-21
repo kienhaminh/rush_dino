@@ -88,7 +88,7 @@ def build_backend(env):
 
 
 def start_backend(binary, env, url):
-    child = start('backend', [str(binary)], env)
+    child = start('backend', [str(binary), 'start', '--foreground'], env)
     deadline = time.monotonic() + 60
     opener = build_opener(ProxyHandler({}))
     while time.monotonic() < deadline:
@@ -143,7 +143,7 @@ def main():
     metadata = subprocess.check_output(
         ['cargo', 'metadata', '--no-deps', '--format-version', '1'], cwd=ROOT, env=env, text=True,
     )
-    binary = Path(json.loads(metadata)['target_directory']) / 'debug/rushdino-server'
+    binary = Path(json.loads(metadata)['target_directory']) / 'debug/rushdino'
     start_backend(binary, env, url)
     start('web', ['bun', 'run', 'dev'], env, ROOT / 'web')
     try:

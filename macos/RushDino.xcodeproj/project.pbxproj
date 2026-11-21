@@ -110,7 +110,7 @@
 				D1A000000000000000000801 /* Sources */,
 				D1A000000000000000000401 /* Frameworks */,
 				D1A000000000000000000802 /* Resources */,
-				D1A000000000000000000803 /* Bundle rushdino-server */,
+				D1A000000000000000000803 /* Bundle rushdino */,
 			);
 			buildRules = (
 			);
@@ -212,7 +212,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		D1A000000000000000000803 /* Bundle rushdino-server */ = {
+		D1A000000000000000000803 /* Bundle rushdino */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -222,7 +222,7 @@
 			);
 			inputPaths = (
 			);
-			name = "Bundle rushdino-server";
+			name = "Bundle rushdino";
 			outputFileListPaths = (
 			);
 			outputPaths = (

@@ -466,7 +466,7 @@ async fn web_listener_refuses_a_public_bind_address() {
     );
     let output = tokio::time::timeout(
         Duration::from_secs(60),
-        tokio::process::Command::new(env!("CARGO_BIN_EXE_rushdino-server"))
+        support::server::production_server_command()
             .env("RUSHDINO_HOME", home.path())
             .env("RUST_LOG", "warn")
             .stdin(Stdio::null())

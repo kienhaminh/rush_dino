@@ -367,12 +367,7 @@ impl ToolHarness {
         self.tool_request(session, tool, args).await.0
     }
 
-    pub async fn tool_request(
-        &self,
-        session: &str,
-        tool: &str,
-        args: Value,
-    ) -> (String, Value) {
+    pub async fn tool_request(&self, session: &str, tool: &str, args: Value) -> (String, Value) {
         let request = self
             .turn(session, json!({"tool": tool, "args": args}))
             .await;

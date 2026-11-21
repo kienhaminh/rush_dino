@@ -54,7 +54,7 @@ async fn cli_process_approval_resumes_shell_after_restart() {
         .save_to_path(&home.path().join("credentials.toml"))
         .unwrap();
 
-    let cli_dir = std::path::Path::new(env!("CARGO_BIN_EXE_rushdino-server"))
+    let cli_dir = std::path::Path::new(env!("CARGO_BIN_EXE_rushdino-server-it"))
         .parent()
         .unwrap();
     let cli = cli_dir.join("rushdino");

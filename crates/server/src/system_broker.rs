@@ -191,7 +191,7 @@ impl SystemBroker for LocalSystemBroker {
         let launch = self.activate_shell(&request, launch).await?;
         if rushdino_agent::approval_checkpoint::current().is_some()
             && std::env::current_exe()?.file_stem().is_some_and(|name| {
-                let server = name == "rushdino-server";
+                let server = name == "rushdino";
                 #[cfg(feature = "test-support")]
                 let server = server || name == "rushdino-server-it";
                 server

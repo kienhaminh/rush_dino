@@ -1,6 +1,7 @@
 use rushdino_common::{init, AppConfig, AppError, Result};
 
-pub async fn run(foreground: bool) -> Result<()> {
+/// `api_secret` is the operator secret taken from the environment for a foreground server.
+pub async fn run(foreground: bool, api_secret: Option<String>) -> Result<()> {
     init::ensure_rushdino_dir()?;
 
     if foreground {
@@ -11,7 +12,7 @@ pub async fn run(foreground: bool) -> Result<()> {
             )
             .try_init();
         println!("Running in foreground mode...");
-        return rushdino_server::run_server(None, Vec::new()).await;
+        return rushdino_server::run_server(api_secret, Vec::new()).await;
     }
 
     let config = AppConfig::load()?;

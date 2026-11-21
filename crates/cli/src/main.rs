@@ -7,6 +7,7 @@ mod updater;
 
 use clap::{Parser, Subcommand};
 
+use rushdino_common::config::API_SECRET_ENV;
 use rushdino_common::Result;
 
 #[derive(Parser, Debug)]
@@ -93,19 +94,62 @@ enum Command {
     Config(commands::config::ConfigArgs),
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if commands::scoped::handles(&args) {
-        std::process::exit(commands::scoped::run(args).await);
+    // The server's durable shells re-run this executable as their worker.
+    let worker = args.len() == 4 && args[1] == "--durable-shell-worker";
+    // A foreground server takes the operator secret the macOS app hands it out of the
+    // environment before any thread starts, so no child (an agent's shell above all) inherits it.
+    // Client commands keep it: they read it to sign their requests.
+    let api_secret = if is_foreground_start(&args) {
+        let secret = std::env::var(API_SECRET_ENV)
+            .ok()
+            .filter(|secret| !secret.trim().is_empty());
+        std::env::remove_var(API_SECRET_ENV);
+        secret
+    } else {
+        None
+    };
+    let mut builder = if worker {
+        tokio::runtime::Builder::new_current_thread()
+    } else {
+        tokio::runtime::Builder::new_multi_thread()
+    };
+    let runtime = match builder.enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("rushdino error: cannot start the async runtime: {err}");
+            std::process::exit(1);
+        }
+    };
+    if worker {
+        if let Err(err) = runtime.block_on(rushdino_agent::durable_shell::run_worker(
+            &args[2],
+            args[3].clone().into(),
+        )) {
+            eprintln!("rushdino error: {err}");
+            std::process::exit(1);
+        }
+        return;
     }
-    if let Err(err) = run().await {
+    if commands::scoped::handles(&args) {
+        std::process::exit(runtime.block_on(commands::scoped::run(args)));
+    }
+    if let Err(err) = runtime.block_on(run(api_secret)) {
         eprintln!("rushdino error: {err}");
         std::process::exit(1);
     }
 }
 
-async fn run() -> Result<()> {
+/// `rushdino start --foreground` (or `-f`): the invocation that runs the server in this process.
+fn is_foreground_start(args: &[String]) -> bool {
+    args.get(1).is_some_and(|arg| arg == "start")
+        && args[2..]
+            .iter()
+            .any(|arg| arg == "--foreground" || arg == "-f")
+}
+
+async fn run(api_secret: Option<String>) -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
@@ -117,13 +161,13 @@ async fn run() -> Result<()> {
             if managed {
                 updater::run_managed().await
             } else {
-                commands::start::run(foreground).await
+                commands::start::run(foreground, api_secret).await
             }
         }
         Command::Stop => commands::stop::run().await,
         Command::Restart => {
             commands::stop::run().await?;
-            commands::start::run(false).await
+            commands::start::run(false, None).await
         }
         Command::Status => commands::status::run().await,
         Command::Open(args) => commands::open::run(args).await,

@@ -175,7 +175,7 @@ private func renderLaunch(_ output: URL) throws {
                          size: pageSize, to: output.appendingPathComponent("launch-\(step)-\(scheme.name).png"))
         }
         let failed = AppStore()
-        failed.bootFailure = "rushdino-server exited early with status 1"
+        failed.bootFailure = "rushdino exited early with status 1"
         try snapshot(RootView(store: failed).environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance,
                      size: pageSize, to: output.appendingPathComponent("launch-failed-\(scheme.name).png"))
         let meter = HStack(spacing: 24) {

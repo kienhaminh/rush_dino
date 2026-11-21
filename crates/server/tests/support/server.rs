@@ -35,7 +35,7 @@ pub struct ServerProcess {
     pub api: Signed,
 }
 
-/// Spawns `rushdino-server` on an initialized `home` and waits for `/healthz`.
+/// Spawns the integration server on an initialized `home` and waits for `/healthz`.
 pub async fn start_server(home: &Path, port: u16, secret: &str) -> ServerProcess {
     start_server_with_env(home, port, secret, &[]).await
 }
@@ -58,8 +58,21 @@ pub async fn start_production_server_with_env(
     secret: &str,
     envs: &[(&str, &str)],
 ) -> ServerProcess {
-    let command = tokio::process::Command::new(env!("CARGO_BIN_EXE_rushdino-server"));
-    spawn_server(command, home, port, secret, envs, false).await
+    spawn_server(production_server_command(), home, port, secret, envs, false).await
+}
+
+/// The shipped server: `rushdino start --foreground`, from the CLI built next to the test binary.
+pub fn production_server_command() -> tokio::process::Command {
+    let cli = std::path::Path::new(env!("CARGO_BIN_EXE_rushdino-server-it"))
+        .with_file_name(format!("rushdino{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        cli.is_file(),
+        "build the CLI before running this test: {}",
+        cli.display()
+    );
+    let mut command = tokio::process::Command::new(cli);
+    command.args(["start", "--foreground"]);
+    command
 }
 
 /// Like `start_server`, with the server unable to apply the shell fence and `envs` added to its
@@ -166,7 +179,7 @@ async fn spawn_server(
         .envs(envs.iter().copied())
         .kill_on_drop(true)
         .spawn()
-        .expect("spawn rushdino-server");
+        .expect("spawn the server");
     let api = Signed::new(format!("http://127.0.0.1:{port}"), secret);
     wait_until("server to answer /healthz", || async {
         api.healthy().await.then_some(())

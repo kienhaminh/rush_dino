@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Xcode "Bundle rushdino-server" build phase (macos/RushDino.xcodeproj):
+# Xcode "Bundle rushdino" build phase (macos/RushDino.xcodeproj):
 # build the Rust backend and copy it into the
 # app's Resources, where BackendProcess looks for it. Xcode
 # signs the outer app afterwards.
@@ -13,10 +13,10 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 if [[ "${CONFIGURATION:-Debug}" == "Release" ]]; then
-  cargo build --release -p rushdino-server
+  cargo build --release -p rushdino-cli
   PROFILE_DIR="release"
 else
-  cargo build -p rushdino-server
+  cargo build -p rushdino-cli
   PROFILE_DIR="debug"
 fi
 
@@ -31,7 +31,7 @@ SIGN_ARGS=(--force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}")
 if [[ "${ENABLE_HARDENED_RUNTIME:-NO}" == "YES" ]]; then
   SIGN_ARGS+=(--options runtime)
 fi
-for BINARY in rushdino-server; do
+for BINARY in rushdino; do
   cp "$RUST_TARGET_DIR/$PROFILE_DIR/$BINARY" "$RESOURCES/$BINARY"
   chmod +x "$RESOURCES/$BINARY"
   codesign "${SIGN_ARGS[@]}" "$RESOURCES/$BINARY"

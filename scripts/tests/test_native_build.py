@@ -91,7 +91,7 @@ class NativeBuildTests(unittest.TestCase):
         self.write(self.swift / "Lottie.framework/Lottie", "framework")
         self.target = self.root / "target"
         for configuration in ("debug", "release"):
-            for binary in ("rushdino-server",):
+            for binary in ("rushdino",):
                 self.write(self.target / configuration / binary, "stub binary")
         self.write(self.dist / ".AppIcon.icns", "cached icon")
         self.env = {
@@ -121,7 +121,7 @@ class NativeBuildTests(unittest.TestCase):
                 continue
             rows.extend([
                 [pid, 1, os.getuid(), str(bundle / "Contents/MacOS/RushDino")],
-                [pid + 1, pid, os.getuid(), str(bundle / "Contents/Resources/rushdino-server")],
+                [pid + 1, pid, os.getuid(), str(bundle / "Contents/Resources/rushdino")],
                 # A child outside the known bundled server is not owned by the builder.
                 [pid + 2, pid, os.getuid(), str(self.root / "unrelated-helper")],
             ])
