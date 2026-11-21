@@ -3,7 +3,25 @@
   "theme": "mint",
   "name": "RushDino",
   "colors": {
-    "primary": "#4F46E5"
+    "primary": "#126FD4",
+    "light": "#4D9BFF",
+    "dark": "#0B6DD3"
+  },
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg",
+    "href": "/"
+  },
+  "favicon": "/logo/favicon.svg",
+  "fonts": {
+    "family": "Inter",
+    "weight": 500
+  },
+  "background": {
+    "color": {
+      "light": "#FCFCFC",
+      "dark": "#121212"
+    }
   },
   "navigation": {
     "groups": [
