@@ -8,10 +8,6 @@ license.workspace = true
 name = "rushdino_server"
 path = "src/lib.rs"
 
-[[bin]]
-name = "rushdino-server"
-path = "src/main.rs"
-
 # Separate executable for child-process integration fixtures; never the production entry point.
 [[bin]]
 name = "rushdino-server-it"

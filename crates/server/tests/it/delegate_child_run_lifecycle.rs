@@ -32,7 +32,7 @@ fn is_terminal_run_state(state: &str) -> bool {
 }
 
 fn rushdino_cli() -> PathBuf {
-    let cli = Path::new(env!("CARGO_BIN_EXE_rushdino-server")).with_file_name("rushdino");
+    let cli = Path::new(env!("CARGO_BIN_EXE_rushdino-server-it")).with_file_name("rushdino");
     assert!(
         cli.is_file(),
         "build the CLI before running this test: {}",

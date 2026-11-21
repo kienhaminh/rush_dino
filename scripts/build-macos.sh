@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the native SwiftUI client (macos/), bundle rushdino-server into it, and run.
+# Build the native SwiftUI client (macos/), bundle the rushdino binary into it, and run.
 # `release` builds an optimized, ad-hoc signed local app; uploading is explicit
 # through scripts/sign-and-notarize.sh.
 set -euo pipefail
@@ -68,7 +68,7 @@ if apps and stop_app != "1":
 
 targets = set(apps)
 targets.update(pid for pid, parent, executable in processes
-               if parent in apps and executable.resolve() == apps[parent] / "Contents" / "Resources" / "rushdino-server")
+               if parent in apps and executable.resolve() == apps[parent] / "Contents" / "Resources" / "rushdino")
 for pid in targets:
     try:
         os.kill(pid, signal.SIGTERM)
@@ -94,13 +94,13 @@ RUST_TARGET_DIR="$(
   cargo metadata --no-deps --format-version 1 \
     | /usr/bin/plutil -extract target_directory raw -o - -
 )"
-SERVER_BINARY="$RUST_TARGET_DIR/$BUILD_CONFIGURATION/rushdino-server"
+SERVER_BINARY="$RUST_TARGET_DIR/$BUILD_CONFIGURATION/rushdino"
 
 if [[ "${RUSHDINO_SKIP_RUST:-0}" != "1" && "$MODE" != "fast" && "$MODE" != "--fast" ]]; then
   if [[ "$BUILD_CONFIGURATION" == "release" ]]; then
-    cargo build --release -p rushdino-server
+    cargo build --release -p rushdino-cli
   else
-    cargo build -p rushdino-server
+    cargo build -p rushdino-cli
   fi
 fi
 
@@ -121,7 +121,7 @@ APP_FRAMEWORKS="$APP_CONTENTS/Frameworks"
 mkdir -p "$APP_FRAMEWORKS"
 cp -R "$SWIFT_BIN_DIR/Lottie.framework" "$APP_FRAMEWORKS/"
 install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP_BINARY"
-cp "$SERVER_BINARY" "$APP_RESOURCES/rushdino-server"
+cp "$SERVER_BINARY" "$APP_RESOURCES/rushdino"
 cp "$MACOS_DIR/Resources/Info.plist" "$APP_CONTENTS/Info.plist"
 
 APP_ICON_PNG="$MACOS_DIR/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
@@ -141,8 +141,8 @@ cp "$CACHED_ICNS" "$APP_RESOURCES/AppIcon.icns"
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$APP_CONTENTS/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD_NUMBER" "$APP_CONTENTS/Info.plist"
-chmod +x "$APP_BINARY" "$APP_RESOURCES/rushdino-server"
-codesign --force --sign - "$APP_RESOURCES/rushdino-server" >/dev/null
+chmod +x "$APP_BINARY" "$APP_RESOURCES/rushdino"
+codesign --force --sign - "$APP_RESOURCES/rushdino" >/dev/null
 codesign --force --sign - "$APP_FRAMEWORKS/Lottie.framework" >/dev/null
 codesign --force --sign - --entitlements "$MACOS_DIR/Resources/RushDino.entitlements" "$APP_BINARY" >/dev/null
 codesign --force --sign - --entitlements "$MACOS_DIR/Resources/RushDino.entitlements" "$APP_BUNDLE" >/dev/null

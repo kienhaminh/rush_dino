@@ -62,7 +62,7 @@ Configure those contracts in `eslint.config.js` and `stylelint.config.mjs`; layo
 
 `web/scripts/smoke.py` is the E2E proof: a real Rust server, its database, the
 gateway and headless Chrome, with only the LLM transport mocked, in temporary
-homes. Build first with `cargo build -p rushdino-server`, then run it bare or
+homes. Build first with `cargo build -p rushdino-cli`, then run it bare or
 with a scenario flag (`--dev`, `--skills`, `--metrics`, `--steering`,
 ...; the flags are read in `smoke.py`). It prints the evidence folder holding
 assertions, desktop and mobile screenshots and logs.

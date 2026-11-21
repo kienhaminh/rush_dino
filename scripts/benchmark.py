@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Performance snapshot of the shipped RushDino server.
 
-Builds the release rushdino-server, runs the server on
+Builds the release rushdino binary, runs `rushdino start --foreground` on
 disposable RUSHDINO_HOMEs against a local mock LLM, and writes
 dist/benchmarks/<UTC>-<commit>/ with results.json, REPORT.md, server.log and
 upstream.log.
@@ -241,7 +241,7 @@ class Server:
         env.update(RUSHDINO_HOME=str(self.home), RUSHDINO_ASSETS_BASE=self.assets_base, RUST_LOG="info")
         start = time.perf_counter()
         self.proc = subprocess.Popen(
-            [str(self.binary)], env=env, cwd=self.home, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True
+            [str(self.binary), "start", "--foreground"], env=env, cwd=self.home, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True
         )
         SPAWNED.append(self.proc)
         deadline = start + 60
@@ -477,7 +477,7 @@ def bytes_to_mb(size):
 
 def summarize(results):
     s = {
-        "server_binary_mb": round(results["binaries"]["rushdino-server"] / 2**20, 2),
+        "server_binary_mb": round(results["binaries"]["rushdino"] / 2**20, 2),
         "cold_boot_p50_ms": results["boot"]["cold"]["ready_ms"]["p50"],
         "warm_boot_p50_ms": results["boot"]["warm"]["ready_ms"]["p50"],
         "idle_rss_mb": round(results["steady"]["idle"]["rss_kb_end"] / 1024, 1),
@@ -575,7 +575,7 @@ def report(results, compare):
         "",
         "## Definitions",
         "",
-        "- **Binary size**: executable selected by `--binary`, or the default release `rushdino-server` (LTO, `codegen-units = 1`). Explicit executables retain their supplied build profile.",
+        "- **Binary size**: executable selected by `--binary`, or the default release `rushdino` (LTO, `codegen-units = 1`). Explicit executables retain their supplied build profile.",
         "- **Binary identity**: SHA256 of each executable used by this run, recorded alongside byte sizes in `results.json`.",
         "- **Cold boot**: spawn to first `GET /healthz` 200 on an empty home, so it includes creating the home and running every migration. Bundled-asset sync continues in the background after this point.",
         "- **Warm boot**: the same, on a home whose database is already migrated.",
@@ -619,14 +619,14 @@ def main():
     out.mkdir(parents=True)
 
     if not params.skip_build and params.binary is None:
-        print("building release rushdino-server ...", flush=True)
-        subprocess.run(["cargo", "build", "--release", "-p", "rushdino-server"], check=True, cwd=ROOT)
+        print("building release rushdino ...", flush=True)
+        subprocess.run(["cargo", "build", "--release", "-p", "rushdino-cli"], check=True, cwd=ROOT)
     if params.binary is not None:
         binary = params.binary.resolve(strict=True)
     else:
         target = Path(json.loads(run(["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"])
-        binary = target / "release" / "rushdino-server"
-    binary_paths = {"rushdino-server": binary}
+        binary = target / "release" / "rushdino"
+    binary_paths = {"rushdino": binary}
     binaries = {name: path.stat().st_size for name, path in binary_paths.items()}
     binary_sha256 = {}
     for name, path in binary_paths.items():

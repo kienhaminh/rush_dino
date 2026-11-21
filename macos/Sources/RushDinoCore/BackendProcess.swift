@@ -1,6 +1,6 @@
 import Foundation
 
-/// Spawns and supervises the bundled `rushdino-server` helper process.
+/// Spawns and supervises the bundled `rushdino` binary as the app's server (`rushdino start --foreground`).
 public final class BackendProcess: @unchecked Sendable {
     private let process: Process
     public let baseURL: String
@@ -20,6 +20,7 @@ public final class BackendProcess: @unchecked Sendable {
 
         let process = Process()
         process.executableURL = try serverBinaryURL()
+        process.arguments = ["start", "--foreground"]
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         // `Process.environment` replaces the whole environment: start from ours
         // so PATH, HOME, and RUSHDINO_HOME carry through.
@@ -39,12 +40,12 @@ public final class BackendProcess: @unchecked Sendable {
         for _ in 0..<80 {
             if await isHealthy(baseURL) { return backend }
             if !process.isRunning {
-                throw APIError(message: "rushdino-server exited early with status \(process.terminationStatus)")
+                throw APIError(message: "rushdino exited early with status \(process.terminationStatus)")
             }
             try await Task.sleep(for: .milliseconds(125))
         }
         backend.stop()
-        throw APIError(message: "rushdino-server did not become healthy in time")
+        throw APIError(message: "rushdino did not become healthy in time")
     }
 
     public func stop() {
@@ -59,7 +60,8 @@ public final class BackendProcess: @unchecked Sendable {
         return (response as? HTTPURLResponse)?.statusCode == 200
     }
 
-    /// Locate `rushdino-server`: env override, app bundle Resources, or next to this binary.
+    /// Locate `rushdino`: env override, app bundle Resources, or next to this binary. The app's own
+    /// executable is `RushDino`, which a case-insensitive volume would also match as `rushdino`.
     static func serverBinaryURL() throws -> URL {
         let fm = FileManager.default
         if let override = ProcessInfo.processInfo.environment["RUSHDINO_SERVER_BIN"] {
@@ -67,15 +69,23 @@ public final class BackendProcess: @unchecked Sendable {
         }
         var candidates: [URL] = []
         if let resources = Bundle.main.resourceURL {
-            candidates.append(resources.appendingPathComponent("rushdino-server"))
+            candidates.append(resources.appendingPathComponent("rushdino"))
         }
+        let ownExecutable = Bundle.main.executableURL?.resolvingSymlinksInPath()
         if let executable = Bundle.main.executableURL {
-            candidates.append(executable.deletingLastPathComponent().appendingPathComponent("rushdino-server"))
+            candidates.append(executable.deletingLastPathComponent().appendingPathComponent("rushdino"))
         }
-        if let found = candidates.first(where: { fm.isExecutableFile(atPath: $0.path) }) {
+        let isOwnExecutable = { (url: URL) -> Bool in
+            guard let ownExecutable else { return false }
+            let own = try? ownExecutable.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+            let other = try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+            if let own, let other { return own.isEqual(other) }
+            return url.resolvingSymlinksInPath().path.lowercased() == ownExecutable.path.lowercased()
+        }
+        if let found = candidates.first(where: { fm.isExecutableFile(atPath: $0.path) && !isOwnExecutable($0) }) {
             return found
         }
-        throw APIError(message: "rushdino-server binary not found (set RUSHDINO_SERVER_BIN)")
+        throw APIError(message: "rushdino binary not found (set RUSHDINO_SERVER_BIN)")
     }
 
     private static func freePort() throws -> UInt16 {

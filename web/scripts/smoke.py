@@ -159,9 +159,9 @@ def ready(url, process):
 
 
 def main():
-    binary = Path(os.environ.get('RUSHDINO_WEB_SMOKE_BINARY', ROOT / 'target/debug/rushdino-server'))
+    binary = Path(os.environ.get('RUSHDINO_WEB_SMOKE_BINARY', ROOT / 'target/debug/rushdino'))
     if not binary.is_file():
-        raise RuntimeError('Build the Rust server first: cargo build -p rushdino-server')
+        raise RuntimeError('Build the Rust server first: cargo build -p rushdino-cli')
     evidence = Path(tempfile.mkdtemp(prefix='rushdino-web-evidence-'))
     processes = []
     with tempfile.TemporaryDirectory(prefix='rushdino-web-smoke-') as temporary:
@@ -196,7 +196,7 @@ def main():
         env.update(RUSHDINO_HOME=str(home), RUSHDINO_ASSETS_BASE=upstream.base_url + '/assets', RUST_LOG='info')
         try:
             with open(evidence / 'server.log', 'w') as backend_log, open(evidence / 'gateway.log', 'w') as gateway_log:
-                backend = subprocess.Popen([str(binary)], env=env, cwd=ROOT, stdout=backend_log, stderr=subprocess.STDOUT)
+                backend = subprocess.Popen([str(binary), 'start', '--foreground'], env=env, cwd=ROOT, stdout=backend_log, stderr=subprocess.STDOUT)
                 processes.append(backend)
                 ready(f'http://127.0.0.1:{backend_port}/healthz', backend)
                 if '--updates' in sys.argv:

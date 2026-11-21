@@ -10,8 +10,8 @@ RushDino is a local place to chat with a team of AI agents. You talk to Main, th
 
 - **Web app** (`web/`): the primary development interface, served by the local Rust backend.
 - **macOS app** (`macos/`): the optional native SwiftUI client. It launches its own local Rust server.
-- **Local server** (`rushdino-server`): serves the HTTP API and SSE conversation notifications; dictation uses its own audio WebSocket. The app starts it on a free loopback port with a secret made for that launch; `rushdino start` runs it headless on port `28847`.
-- **CLI** (`rushdino`): bootstrap, service control and recovery, with agent commands for when the app is unavailable.
+- **Local server** (`rushdino start --foreground`): serves the HTTP API and SSE conversation notifications; dictation uses its own audio WebSocket. The app starts it on a free loopback port with a secret made for that launch; `rushdino start` runs it headless on port `28847`.
+- **CLI** (`rushdino`): the one shipped binary, which also runs the server; bootstrap, service control and recovery, with agent commands for when the app is unavailable.
 
 Runtime data lives in `~/.rushdino` (`config.toml`, `credentials.toml` and the SQLite database). `credentials.toml` holds the operator's API secret, which every request to the server is signed with; `rushdino init` or the first server start writes it. Set `RUSHDINO_HOME` to use another directory.
 

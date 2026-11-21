@@ -48,7 +48,7 @@ while True: time.sleep(.1)
 ''')
         (self.root / 'runtime').mkdir()
         (self.root / 'runtime/credentials.toml').write_text('api_secret = "0011aabb"\n')
-        self.stub('target/debug/rushdino-server', '''import json, os
+        self.stub('target/debug/rushdino', '''import json, os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 with open(os.environ['LOG'], 'a') as log:
     log.write(f"backend:{os.getpid()}:{os.environ['RUSHDINO_HOME']}:{os.environ['RUSHDINO_WEB__ENABLED']}\\n")
