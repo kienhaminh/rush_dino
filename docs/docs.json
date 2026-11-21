@@ -42,14 +42,14 @@
           "features/memory",
           "features/models",
           "features/web-app",
-          "features/operations",
-          {
-            "group": "Spaces",
-            "pages": [
-              "features/spaces",
-              "features/music"
-            ]
-          }
+          "features/operations"
+        ]
+      },
+      {
+        "group": "Spaces",
+        "pages": [
+          "features/spaces",
+          "features/music"
         ]
       },
       {
