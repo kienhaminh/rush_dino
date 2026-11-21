@@ -87,13 +87,9 @@ impl ToolRegistry {
         self.external
             .write()
             .expect("tool registry lock poisoned")
-<<<<<<< HEAD
             .retain(|source, _| {
                 source.starts_with(SPACE_SOURCE_PREFIX) || sources.contains(&source.as_str())
             });
-=======
-            .retain(|source, _| source.starts_with("space:") || sources.contains(&source.as_str()));
->>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
     }
 
     /// Removes the tools `source` provides.

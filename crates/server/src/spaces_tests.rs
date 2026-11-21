@@ -96,12 +96,7 @@ async fn switching_a_space_on_and_off_adds_and_removes_mains_functions() {
     .await;
     let registry = ToolRegistry::new();
 
-<<<<<<< HEAD
     host.switch(&["notes".to_owned()], Some(&registry)).await;
-=======
-    host.apply(&["notes".to_owned()]).await;
-    host.register_into(&registry);
->>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
     assert_eq!(names(&registry), ["notes_count"]);
     let tool = registry.enabled_external_tools().pop().unwrap();
     assert_eq!(
@@ -124,12 +119,7 @@ async fn switching_a_space_on_and_off_adds_and_removes_mains_functions() {
         })
     ));
 
-<<<<<<< HEAD
     host.switch(&[], Some(&registry)).await;
-=======
-    host.apply(&[]).await;
-    host.register_into(&registry);
->>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
     assert!(names(&registry).is_empty());
     let view = host.status().await.unwrap();
     assert!(view[0].installed && !view[0].enabled, "off keeps the data");
@@ -138,7 +128,6 @@ async fn switching_a_space_on_and_off_adds_and_removes_mains_functions() {
 }
 
 #[tokio::test]
-<<<<<<< HEAD
 async fn a_space_whose_functions_break_the_rules_stays_off_and_says_why() {
     const EIGHT: [&str; 8] = [
         "notes_a", "notes_b", "notes_c", "notes_d", "notes_e", "notes_f", "notes_g", "notes_h",
@@ -174,24 +163,3 @@ async fn a_space_this_build_does_not_list_is_reported_not_fatal() {
         .await;
     assert_eq!(names(&registry), ["notes_count"]);
 }
-=======
-async fn a_space_whose_functions_break_the_rules_stays_off() {
-    for (label, tools) in [
-        ("unprefixed name", &["count"][..]),
-        (
-            "more than eight",
-            &[
-                "notes_a", "notes_b", "notes_c", "notes_d", "notes_e", "notes_f", "notes_g",
-                "notes_h", "notes_i",
-            ][..],
-        ),
-    ] {
-        let (_dir, host) = host(Notes { id: "notes", tools }).await;
-        let registry = ToolRegistry::new();
-        host.apply(&["notes".to_owned()]).await;
-        host.register_into(&registry);
-        assert!(names(&registry).is_empty(), "{label}");
-        assert!(!host.status().await.unwrap()[0].enabled, "{label}");
-    }
-}
->>>>>>> 76d808a12ecd79325d8a9eaf424342ff78db9951
