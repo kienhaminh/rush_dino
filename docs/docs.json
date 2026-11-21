@@ -43,8 +43,13 @@
           "features/models",
           "features/web-app",
           "features/operations",
-          "features/spaces",
-          "features/music"
+          {
+            "group": "Spaces",
+            "pages": [
+              "features/spaces",
+              "features/music"
+            ]
+          }
         ]
       },
       {

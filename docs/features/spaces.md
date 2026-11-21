@@ -1,5 +1,6 @@
 ---
 title: "Spaces"
+sidebarTitle: "Overview"
 description: "Modules that plug into the core through one contract: installed, switched on and off, and uninstalled cleanly."
 ---
 
