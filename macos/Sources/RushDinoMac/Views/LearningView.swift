@@ -1,16 +1,13 @@
 import RushDinoCore
 import SwiftUI
 
-/// The Learning page is the dream journal: changes that apply on their own come with Undo, changes
-/// that reach Main or the team wait for Approve or Reject, behavior changes come
-/// first and housekeeping is collapsed, beside the user's pinned instructions, which only the
-/// user edits or removes (ADR 0035).
+/// The Learning page is a read-only dream journal: proposals waiting for a decision, what dreams
+/// applied, behavior changes first and housekeeping collapsed, beside the user's pinned
+/// instructions, which only the user edits or removes (ADR 0035). Dreams run on their schedule.
 struct LearningView: View {
     @Bindable var store: AppStore
     @State private var list: PinnedInstructionList?
     @State private var journal: DreamJournal?
-    @State private var deciding: String?
-    @State private var dreaming = false
     @State private var error: String?
     @State private var editing: PinnedInstruction?
     @State private var removing: PinnedInstruction?
@@ -23,14 +20,6 @@ struct LearningView: View {
             if let error {
                 ErrorBanner(message: error) { self.error = nil }
             }
-            HStack {
-                Spacer()
-                Button(dreaming ? "Dreaming…" : "Dream now") { Task { await dream() } }
-                    .buttonStyle(.labSoft)
-                    .disabled(dreaming || store.api == nil)
-                    .hoverHint("Review recent conversations now instead of waiting for the night")
-            }
-            .padding(EdgeInsets(top: 12, leading: 26, bottom: 0, trailing: 28))
             if pins.isEmpty && isJournalEmpty {
                 LabEmptyState(
                     symbol: "sparkles",
@@ -43,17 +32,15 @@ struct LearningView: View {
                         if let journal, !journal.proposals.isEmpty {
                             journalSection(
                                 "Proposed changes",
-                                caption: "These changes reach Main or the team, so nothing changes until you approve them. Unanswered ones expire as not now.",
-                                entries: journal.proposals,
-                                decidable: true
+                                caption: "These changes reach Main or the team, so nothing changes until they are approved. Unanswered ones expire as not now.",
+                                entries: journal.proposals
                             )
                         }
                         if let journal, !journal.waiting.isEmpty {
                             journalSection(
                                 "Waiting for another example",
                                 caption: "Guidance is tested on an example it was not written from, so it waits for a second one.",
-                                entries: journal.waiting,
-                                decidable: false
+                                entries: journal.waiting
                             )
                         }
                         if !pins.isEmpty {
@@ -72,15 +59,14 @@ struct LearningView: View {
                         if let journal, !journal.behavior.isEmpty {
                             journalSection(
                                 "Changes",
-                                caption: "What dreams applied and what you decided. Undo puts a change back and tells RushDino why.",
-                                entries: Array(journal.behavior.prefix(30)),
-                                decidable: false
+                                caption: "What dreams applied and what was decided.",
+                                entries: Array(journal.behavior.prefix(30))
                             )
                         }
                         if let journal, !journal.housekeeping.isEmpty {
                             DisclosureGroup(isExpanded: $showsHousekeeping) {
                                 VStack(alignment: .leading, spacing: 6) {
-                                    ForEach(journal.housekeeping.prefix(30)) { entry in row(entry, decidable: false) }
+                                    ForEach(journal.housekeeping.prefix(30)) { JournalRow(entry: $0) }
                                 }
                                 .padding(.top, 6)
                             } label: {
@@ -118,29 +104,16 @@ struct LearningView: View {
             && journal.housekeeping.isEmpty
     }
 
-    private func journalSection(
-        _ title: String, caption: String, entries: [JournalEntry], decidable: Bool
-    ) -> some View {
+    private func journalSection(_ title: String, caption: String, entries: [JournalEntry]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             LabSectionHeading(title: title, detail: "\(entries.count)")
             Text(caption)
                 .font(.system(size: Theme.secondary))
                 .foregroundStyle(Theme.textSubtle)
                 .padding(.bottom, 6)
-            ForEach(entries) { entry in row(entry, decidable: decidable) }
+            ForEach(entries) { JournalRow(entry: $0) }
         }
         .padding(.bottom, 12)
-    }
-
-    private func row(_ entry: JournalEntry, decidable: Bool) -> some View {
-        JournalRow(
-            entry: entry,
-            decidable: decidable,
-            busy: deciding == entry.id,
-            approve: { Task { await approve(entry.change) } },
-            reject: { reason in Task { await reject(entry.change, reason: reason) } },
-            undo: { reason in Task { await undo(entry.change, reason: reason) } }
-        )
     }
 
     private func load() async {
@@ -153,69 +126,6 @@ struct LearningView: View {
             guard !Task.isCancelled else { return }
             self.error = "Learning could not be loaded. \(error.localizedDescription)"
         }
-    }
-
-    private func approve(_ change: DreamChange) async {
-        guard let api = store.api else { return }
-        deciding = change.id
-        defer { deciding = nil }
-        do {
-            try await api.approveDreamChange(change)
-            await load()
-        } catch {
-            self.error = "The change could not be approved. \(error.localizedDescription)"
-            await load()
-        }
-    }
-
-    private func reject(_ change: DreamChange, reason: DreamRejection) async {
-        guard let api = store.api else { return }
-        deciding = change.id
-        defer { deciding = nil }
-        do {
-            try await api.rejectDreamChange(change, reason: reason)
-            await load()
-        } catch {
-            self.error = "The change could not be rejected. \(error.localizedDescription)"
-        }
-    }
-
-    private func undo(_ change: DreamChange, reason: DreamRejection) async {
-        guard let api = store.api else { return }
-        deciding = change.id
-        defer { deciding = nil }
-        do {
-            try await api.undoDreamChange(change, reason: reason)
-            await load()
-        } catch {
-            self.error = "The change could not be undone. \(error.localizedDescription)"
-            await load()
-        }
-    }
-
-    /// Starts a dream, or follows the one already running, and reloads the journal when it ends.
-    private func dream() async {
-        guard let api = store.api else { return }
-        dreaming = true
-        defer { dreaming = false }
-        let id: String?
-        do {
-            id = try await api.startDream()
-        } catch {
-            self.error = "A dream could not start. \(error.localizedDescription)"
-            return
-        }
-        do {
-            if let id {
-                while try await api.isDreamRunning(id) {
-                    try await Task.sleep(for: .seconds(2))
-                }
-            }
-        } catch {
-            guard !Task.isCancelled else { return }
-            self.error = "The dream's progress could not be read. \(error.localizedDescription)"
-        }
-        await load()
     }
 
     /// Saves `text` and returns whether the server took it.
@@ -328,15 +238,9 @@ private struct PinEditor: View {
     }
 }
 
-/// One journal entry: what changes, the wording, for a proposal Approve and Reject, and for an
-/// applied change Undo with a reason.
+/// One journal entry: what changes, its wording, status and evidence.
 private struct JournalRow: View {
     let entry: JournalEntry
-    let decidable: Bool
-    let busy: Bool
-    let approve: () -> Void
-    let reject: (DreamRejection) -> Void
-    let undo: (DreamRejection) -> Void
 
     private var status: String? {
         switch entry.change.status {
@@ -389,30 +293,7 @@ private struct JournalRow: View {
                     .foregroundStyle(Theme.textSubtle)
                 }
             }
-            Spacer(minLength: 12)
-            if decidable {
-                Button("Approve", action: approve)
-                    .buttonStyle(.labSoft)
-                    .disabled(busy)
-                Menu("Reject") {
-                    ForEach(DreamRejection.allCases, id: \.self) { reason in
-                        Button(reason.title) { reject(reason) }
-                    }
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .disabled(busy)
-            } else if entry.change.isUndoable {
-                Menu("Undo") {
-                    ForEach(DreamRejection.allCases, id: \.self) { reason in
-                        Button(reason.title) { undo(reason) }
-                    }
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .disabled(busy)
-                .hoverHint("Put it back as it was, and say why")
-            }
+            Spacer(minLength: 0)
         }
         .padding(12)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))

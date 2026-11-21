@@ -61,51 +61,28 @@ struct UserTurn: View {
     }
 }
 
-/// Agent reply to one operator message, as on the Scenarios page: a "Working" header with its
-/// steps while the run is live, folded to "Worked for Ns" once done, above the reply as open text.
+/// Agent reply to one operator message: its delivered messages as open text. Tool work stays in
+/// the trace; a turn without prose says how it ended.
 struct AgentTurnView: View {
     let turn: AgentTurn
-    var store: AppStore?
-    var conversationID: String?
-    /// Non-nil while this turn is the live run.
-    let streamingSince: Date?
-    var stopped = false
-    /// How long the finished turn worked, from the question to its last reply.
-    var worked: TimeInterval?
+    /// Set while this turn belongs to the live run: no outcome or actions until it ends.
+    var live = false
     /// Set on the latest finished turn: sends the prompt that produced it again.
     var askAgain: (() -> Void)?
     var openTrace: (() -> Void)?
 
     @State private var hover = TurnHover()
-    /// How long the run took when it finished here; live replies have no timestamps until reload.
-    @State private var ranFor: TimeInterval?
 
     var body: some View {
-        let took = worked ?? ranFor
-        VStack(alignment: .leading, spacing: 0) {
-            if streamingSince != nil || took != nil || stepCount > 0 {
-                TurnTrace(steps: turn.steps, since: streamingSince, worked: took, stopped: stopped)
-                    .padding(.top, 4)
-            }
-            if streamingSince == nil || !turn.text.isEmpty { reply }
-        }
-        .onChange(of: streamingSince) { since, _ in
-            if let since { ranFor = Date().timeIntervalSince(since) }
-        }
+        if !live || !turn.text.isEmpty { reply }
     }
-
-    private var stepCount: Int { turn.steps.count }
 
     private var reply: some View {
         VStack(alignment: .leading, spacing: 3) {
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(turn.segments) { segment in
-                    if case .text(let message) = segment {
-                        if !message.content.isEmpty {
-                            MarkdownText(source: message.content, bodySize: Theme.body)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
+                ForEach(turn.replies) { message in
+                    MarkdownText(source: message.content, bodySize: Theme.body)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let outcome {
                     TurnOutcome(text: outcome, openTrace: openTrace)
@@ -114,17 +91,19 @@ struct AgentTurnView: View {
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            TurnActions(hover: hover) {
-                if !turn.text.isEmpty { CopyButton(text: turn.text) }
-                if let askAgain {
-                    TurnActionButton(symbol: "arrow.clockwise", help: "Retry", action: askAgain)
+            if !live {
+                TurnActions(hover: hover) {
+                    if !turn.text.isEmpty { CopyButton(text: turn.text) }
+                    if let askAgain {
+                        TurnActionButton(symbol: "arrow.clockwise", help: "Retry", action: askAgain)
+                    }
+                    if let openTrace {
+                        TurnActionButton(symbol: "point.3.connected.trianglepath.dotted", help: "Trace", action: openTrace)
+                    }
+                    if let time = turn.repliedAt.map(shortTime) { TurnTime(text: time) }
                 }
-                if let openTrace {
-                    TurnActionButton(symbol: "point.3.connected.trianglepath.dotted", help: "Trace", action: openTrace)
-                }
-                if let time = turn.repliedAt.map(shortTime) { TurnTime(text: time) }
+                .padding(.leading, 4)
             }
-            .padding(.leading, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -133,12 +112,11 @@ struct AgentTurnView: View {
         .accessibilityLabel("RushDino: \(turn.text.isEmpty ? outcome ?? "No reply" : turn.text)")
     }
 
-    /// A turn that ended without prose, or was stopped, says how it ended and where to look.
+    /// A finished turn that ended without prose says how it ended and where to look.
     private var outcome: String? {
-        let steps = stepCount == 1 ? "1 step" : "\(stepCount) steps"
-        if stopped { return stepCount > 0 ? "Stopped · \(steps)" : "Stopped" }
-        if turn.text.isEmpty { return stepCount > 0 ? "Done · \(steps)" : "No reply" }
-        return nil
+        guard !live, turn.text.isEmpty else { return nil }
+        let steps = turn.stepCount == 1 ? "1 step" : "\(turn.stepCount) steps"
+        return turn.stepCount > 0 ? "Done · \(steps)" : "No reply"
     }
 }
 
@@ -161,106 +139,28 @@ private struct TurnOutcome: View {
     }
 }
 
-/// The steps behind a turn: open with a running clock while it works, folded to
-/// "Worked for Ns" once done. Click the header to open or fold them.
-struct TurnTrace: View {
-    let steps: [ToolStep]
-    /// Set while the run is live.
-    var since: Date?
-    var worked: TimeInterval?
-    var stopped = false
-    @State private var toggled: Bool?
+/// Run status, independent of the messages the run has already delivered.
+struct WorkingBubble: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var live: Bool { since != nil }
-    private var open: Bool { toggled ?? live }
-
-    private var title: String {
-        if live { return "Working" }
-        let took = worked.map(ChatTranscript.workedLabel)
-        if stopped { return took.map { "Stopped after \($0)" } ?? "Stopped" }
-        if let took { return "Worked for \(took)" }
-        return steps.count == 1 ? "1 step" : "\(steps.count) steps"
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Button {
-                withAnimation(controlMotion(reduceMotion, 0.2)) { toggled = !open }
-            } label: {
-                HStack(spacing: 6) {
-                    if live {
-                        ProgressView().controlSize(.mini).frame(width: 13)
-                    } else {
-                        Image(systemName: stopped ? "stop.circle" : "checkmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Theme.icon)
-                            .frame(width: 13)
-                    }
-                    Text(title)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Theme.textMuted)
-                    if let since { Elapsed(since: since) }
-                    if !steps.isEmpty {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(Theme.icon)
-                            .rotationEffect(.degrees(open ? 90 : 0))
-                    }
+        TimelineView(.animation(minimumInterval: 1.0 / 12, paused: reduceMotion)) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { index in
+                    Circle()
+                        .fill(Theme.textSubtle)
+                        .frame(width: 6, height: 6)
+                        .opacity(reduceMotion ? 0.7 : 0.35 + 0.65 * max(0, sin((phase * 2 - Double(index) * 0.25) * .pi)))
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(steps.isEmpty)
-            .accessibilityLabel(title)
-            .accessibilityValue(steps.isEmpty ? "" : open ? "Expanded" : "Collapsed")
-            if open && !steps.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(steps) { StepLine(step: $0) }
-                }
-                .padding(.leading, 19)
             }
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Theme.fill, in: bubbleShape(tail: .leading))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
-    }
-}
-
-private struct StepLine: View {
-    let step: ToolStep
-
-    var body: some View {
-        HStack(spacing: 8) {
-            switch step.state {
-            case .running: ProgressView().controlSize(.mini).frame(width: 12)
-            case .done: Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Tone.success.mark).frame(width: 12)
-            case .failed: Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.danger).frame(width: 12)
-            }
-            Text(step.name)
-                .font(.system(size: 12.5, design: .monospaced))
-                .foregroundStyle(Theme.text)
-            if let summary = step.argumentSummary, !summary.isEmpty {
-                Text(summary)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.textSubtle)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-        }
-    }
-}
-
-private struct Elapsed: View {
-    let since: Date
-
-    var body: some View {
-        TimelineView(.periodic(from: since, by: 0.5)) { context in
-            let seconds = max(context.date.timeIntervalSince(since), 0)
-            Text(seconds < 60 ? String(format: "%.1fs", seconds) : "\(Int(seconds) / 60)m \(Int(seconds) % 60)s")
-                .font(.system(size: 12, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(Theme.textSubtle)
-        }
+        .accessibilityElement()
+        .accessibilityLabel("RushDino is working")
     }
 }
 

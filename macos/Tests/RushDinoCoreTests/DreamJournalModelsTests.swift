@@ -66,12 +66,11 @@ final class DreamJournalModelsTests: XCTestCase {
     }
 
     /// `dreaming_undo.json`: `dreaming_gate::undo_restores_a_record_and_its_claim_waits_for_two_root_runs`.
-    func testAppliedChangesComeFirstWithUndoAndBlockedOnesAreHousekeeping() throws {
+    func testAppliedChangesComeFirstAndBlockedOnesAreHousekeeping() throws {
         let journal = try fixture("dreaming_undo")
 
         XCTAssertEqual(journal.proposals, [])
         XCTAssertEqual(journal.behavior.map(\.change.status), ["applied", "undone", "applied"])
-        XCTAssertEqual(journal.behavior.map(\.change.isUndoable), [true, false, true])
         XCTAssertEqual(journal.behavior[1].note, "Reason: Wrong")
         XCTAssertEqual(journal.housekeeping.map(\.change.operation), ["rephrase"])
         XCTAssertEqual(journal.housekeeping.first?.change.status, "dropped")
@@ -84,7 +83,6 @@ final class DreamJournalModelsTests: XCTestCase {
         let expired = journal.behavior.filter { $0.change.status == "expired" }
         XCTAssertEqual(expired.count, 3)
         XCTAssertEqual(Set(expired.map(\.note)), ["Reason: Not now"])
-        XCTAssertEqual(journal.behavior.filter(\.change.isUndoable).count, 2)
     }
 
     /// `dreaming_measurement.json`: `dreaming_measurement::a_shared_correction_reverts_no_item_and_two_harms_revert_one`.

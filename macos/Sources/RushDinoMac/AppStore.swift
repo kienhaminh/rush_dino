@@ -62,14 +62,9 @@ final class AppStore {
     }
     @ObservationIgnored private var applyingDictationDraft = false
     var isSending = false
-    var streamingMessageId: String?
     /// Run id of this window's in-flight turn, once the server accepts it.
     var localRunId: String?
     @ObservationIgnored private var admittingChat = false
-    /// When the current run started, for the live elapsed readout.
-    var streamingStartedAt: Date?
-    /// Assistant turns the operator stopped mid-run, labeled in the transcript.
-    var stoppedMessageIDs: Set<String> = []
     /// Drives the "New Chat" confirmation, from the toolbar or ⌘N.
     var confirmingNewChat = false
     var chatBusy = false
@@ -282,7 +277,6 @@ final class AppStore {
         let steering = localRunId.map { ChatSteering(runID: $0) }
         if override == nil { composerText = "" }
         error = nil
-        streamingStartedAt = Date()
         isSending = true
         admittingChat = true
 
@@ -351,12 +345,9 @@ final class AppStore {
         admittingChat = false
         isSending = false
         localRunId = nil
-        streamingMessageId = nil
-        streamingStartedAt = nil
         composerText = ""
         error = nil
         pendingInputRequests = []
-        stoppedMessageIDs = []
         messages = []
         historyLoading = true
         latestMetrics = nil
@@ -454,7 +445,6 @@ final class AppStore {
                     self.pendingInputRequests = state.pendingInputRequests
                     self.localRunId = state.activeRun?.id
                     self.isSending = self.admittingChat || state.activeRun != nil
-                    if !self.isSending { self.streamingStartedAt = nil }
                 }
                 if let error = feed.error { self.error = error }
             }
@@ -474,15 +464,8 @@ final class AppStore {
         adoptLatestTraceID(from: detail.messages)
     }
 
-    var streamingIndex: Int? {
-        guard let id = streamingMessageId else { return nil }
-        return messages.firstIndex { $0.id == id }
-    }
-
     func finishStreaming() {
         localRunId = nil
-        streamingMessageId = nil
-        streamingStartedAt = nil
         isSending = false
     }
 

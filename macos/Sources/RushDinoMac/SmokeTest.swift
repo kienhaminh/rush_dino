@@ -102,10 +102,9 @@ enum SmokeTest {
     }
 }
 
-/// Drives the chat screen's Stop and New Chat calls against a real run: a
-/// profile pointed at a closed port gets a run accepted, the
-/// run is aborted (twice, a finished run must still accept it) and waited to
-/// a terminal state, then the desktop conversation resets to empty history.
+/// Drives the chat screen's send and New Chat calls against a real run: a
+/// profile pointed at a closed port gets a run accepted and waited to a
+/// terminal state, then the desktop conversation resets to empty history.
 @MainActor
 private func chatControlsRoundTrip(_ api: APIClient) async throws {
     let desktop = ConversationSelection.desktopDefaultID
@@ -119,27 +118,23 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
     defer { feed.stop() }
     await feed.refresh()
     feed.start()
-    let accepted = try await api.submitChat("stop me", conversationID: desktop)
+    let accepted = try await api.submitChat("reach nowhere", conversationID: desktop)
     feed.observeAdmission(accepted)
     let runID = accepted.id
     let deadline = Date().addingTimeInterval(10)
-    while !feed.messages.contains(where: { $0.role == .user && $0.content == "stop me" }), Date() < deadline {
+    while !feed.messages.contains(where: { $0.role == .user && $0.content == "reach nowhere" }), Date() < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }
-    guard feed.messages.contains(where: { $0.role == .user && $0.content == "stop me" }) else {
+    guard feed.messages.contains(where: { $0.role == .user && $0.content == "reach nowhere" }) else {
         throw APIError(message: "chat: admitted message missing from SSE-reconciled history")
     }
     let runPath = "/api/runs/\(APIClient.pathSegment(runID))"
-    for _ in 0..<2 {
-        let run = try await api.send("POST", "\(runPath)/abort")
-        guard run["id"]?.stringValue == runID else { throw APIError(message: "chat: abort returned \(run)") }
-    }
-    let finished = try await api.getJSON("\(runPath)/wait?timeoutMs=10000&requireTerminal=true")
+    let finished = try await api.getJSON("\(runPath)/wait?timeoutMs=30000&requireTerminal=true")
     let state = finished["state"]?.stringValue ?? "?"
-    guard ["aborted", "failed", "completed"].contains(state) else {
-        throw APIError(message: "chat: run not terminal after abort (\(state))")
+    guard ["failed", "completed"].contains(state) else {
+        throw APIError(message: "chat: run not terminal (\(state))")
     }
-    print("smoke: chat stop ok (run \(runID) \(state))")
+    print("smoke: chat run settled ok (run \(runID) \(state))")
     try await traceRoundTrip(api, conversationID: desktop)
 
     guard try await !api.getConversation(desktop).messages.isEmpty else {
@@ -240,7 +235,7 @@ private func settingsRoundTrip(_ api: APIClient) async throws {
     print("smoke: settings profile delete ok")
 }
 
-/// Opens the stopped turn's trace the way the trace panel does: from the
+/// Opens the settled turn's trace the way the trace panel does: from the
 /// turn's `traceId`, through the recent-traces list, down to the span tree.
 /// Writes the decoded tree to `$RUSHDINO_HOME/smoke-trace.json`.
 private func traceRoundTrip(_ api: APIClient, conversationID: String) async throws {
@@ -268,7 +263,7 @@ private func traceRoundTrip(_ api: APIClient, conversationID: String) async thro
         try await Task.sleep(for: .milliseconds(200))
     }
     guard let traceID, let detail, let root = detail.root else {
-        throw APIError(message: "trace: stopped turn has no closed trace (traceId \(traceID ?? "none"))")
+        throw APIError(message: "trace: settled turn has no closed trace (traceId \(traceID ?? "none"))")
     }
     try check(root.span.kind == .request, "root kind is \(root.span.kind.rawValue)")
     try check(root.children.contains { $0.span.kind == .llmCall }, "no llm_call under the request")

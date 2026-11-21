@@ -55,7 +55,7 @@ struct SourceConversationView: View {
                             case .user(let message):
                                 UserTurn(message: message)
                             case .agent(let agent):
-                                AgentTurnView(turn: agent, streamingSince: nil)
+                                AgentTurnView(turn: agent)
                             }
                         }
                     }
