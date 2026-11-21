@@ -12,6 +12,7 @@ The web app is the primary surface. The macOS app follows it and shares the serv
 - **Tracing and metrics.** Every request, delegation, model call and tool call is a span in the local database, with tokens, latency and cost. A missing measurement is shown as unavailable, never as zero.
 - **Dictation** transcribes speech into the draft the operator reviews and sends.
 - **Avatars** are the agent's initials.
+- **The macOS menu bar** shows the Dino with live status and shortcuts.
 
 ## Status
 
@@ -71,6 +72,14 @@ Why: an operator can dictate into the same draft they review and send, without e
 
 Why: an avatar only has to tell agents apart, and initials do that with nothing to generate, check or serve.
 
+### The macOS menu bar shows status and shortcuts
+
+- **Status from existing contracts.** The menu under the menu-bar Dino shows whether the server is running, the agent count with how many are auto-paused, whether Main is working, active Background work, questions waiting for the operator, and the last 24 hours of tokens and estimated cost from Metrics. It adds no server route; usage refreshes every minute and the rest follows the app's own polls.
+- **A status line opens its screen.** Agents, Background work, waiting questions and usage open the Agents screen, the Background work panel, Main chat and Settings › Metrics.
+- **Shortcuts work while the menu is open:** ⌘O open RushDino, ⌘N new chat, ⌘K search, ⌘B Background work, ⌘, Settings, ⌘Q quit. There is no system-wide hotkey.
+
+Why: the operator can check on the team and jump to a screen without bringing the window forward first.
+
 Related rules on other pages: [Chat follows one resumable display feed](chat.md#chat-follows-one-resumable-display-feed).
 
 ## Where the code starts
@@ -88,5 +97,6 @@ Related rules on other pages: [Chat follows one resumable display feed](chat.md#
 | `crates/server/src/routes/metrics.rs` | Metrics routes |
 | `crates/server/src/routes/dictation.rs` | The dictation WebSocket |
 | `macos` | The macOS app |
+| `macos/Sources/RushDinoMac/Views/MenuBarContent.swift` | The macOS menu-bar menu |
 
 Colour, type, components and motion are specified in [Design](../design.md).

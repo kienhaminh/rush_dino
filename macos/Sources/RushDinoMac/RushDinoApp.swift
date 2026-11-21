@@ -14,7 +14,7 @@ struct RushDinoApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarContent(store: appDelegate.store)
+            MenuBarContent(store: appDelegate.store) { appDelegate.showWorkspaceWindow() }
         } label: {
             Image(nsImage: MenuBarIcon.image)
                 .accessibilityLabel("RushDino")
@@ -90,9 +90,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWorkspaceWindow()
+        return true
+    }
+
+    /// Brings the operator window forward, from the Dock or the menu-bar dino.
+    func showWorkspaceWindow() {
         workspaceWindow?.deminiaturize(nil)
         workspaceWindow?.makeKeyAndOrderFront(nil)
-        return true
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

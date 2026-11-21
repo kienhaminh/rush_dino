@@ -20,19 +20,3 @@ struct TitleBarHosted<Content: View>: NSViewRepresentable {
         override var mouseDownCanMoveWindow: Bool { false }
     }
 }
-
-struct MenuBarContent: View {
-    @Bindable var store: AppStore
-
-    var body: some View {
-        if store.booted {
-            if store.autoPausedCount > 0 {
-                Text("\(store.autoPausedCount) auto-paused")
-                Divider()
-            }
-        } else {
-            Text("Starting…")
-        }
-        Button("Open RushDino") { NSApp.activate(ignoringOtherApps: true) }
-    }
-}
