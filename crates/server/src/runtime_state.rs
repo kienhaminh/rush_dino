@@ -43,9 +43,21 @@ pub struct RuntimeState {
     /// Runtime-only override for the agent's thinking level.
     /// Shared with the engine via Arc so it survives engine swaps.
     pub thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
+    /// The Spaces the binary lists; set once at startup, before the first engine is built.
+    spaces: std::sync::OnceLock<Arc<crate::spaces::SpaceHost>>,
 }
 
 impl RuntimeState {
+    pub(crate) fn set_spaces(&self, spaces: Arc<crate::spaces::SpaceHost>) {
+        if self.spaces.set(spaces).is_err() {
+            tracing::warn!("spaces were already set; keeping the first list");
+        }
+    }
+
+    pub(crate) fn spaces(&self) -> Option<&Arc<crate::spaces::SpaceHost>> {
+        self.spaces.get()
+    }
+
     pub(crate) fn safety(&self) -> &Arc<rushdino_agent::safety::Safety> {
         &self.safety
     }
@@ -79,6 +91,7 @@ impl RuntimeState {
             system_broker,
             config_path: paths.config,
             credentials_path: paths.credentials,
+            spaces: std::sync::OnceLock::new(),
             thinking_level_override: Arc::new(RwLock::new(
                 initial_config
                     .agent

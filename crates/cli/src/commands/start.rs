@@ -11,7 +11,7 @@ pub async fn run(foreground: bool) -> Result<()> {
             )
             .try_init();
         println!("Running in foreground mode...");
-        return rushdino_server::run_server(None).await;
+        return rushdino_server::run_server(None, Vec::new()).await;
     }
 
     let config = AppConfig::load()?;

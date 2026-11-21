@@ -38,7 +38,7 @@ fn main() {
             args[3].clone().into(),
         ))
     } else {
-        runtime.block_on(rushdino_server::run_server(api_secret))
+        runtime.block_on(rushdino_server::run_server(api_secret, Vec::new()))
     };
     if let Err(err) = result {
         eprintln!("rushdino error: {err}");

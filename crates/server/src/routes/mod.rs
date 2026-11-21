@@ -36,6 +36,7 @@ pub mod runs;
 pub mod sessions;
 pub mod skills;
 pub mod soul_memory;
+pub mod spaces;
 pub mod system;
 pub mod team_activity;
 pub mod traces;

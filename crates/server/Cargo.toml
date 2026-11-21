@@ -54,6 +54,7 @@ rushdino-common = { path = "../common" }
 rushdino-auth = { path = "../auth" }
 rushdino-providers = { path = "../providers" }
 rushdino-agent = { path = "../agent" }
+rushdino-space = { path = "../space" }
 rushdino-security = { path = "../security" }
 tempfile = "3"
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
