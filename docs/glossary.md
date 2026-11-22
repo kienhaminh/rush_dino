@@ -164,6 +164,10 @@ Summarizing older model context while retaining the full stored chat transcript 
 **Epoch**:
 A conversation's snapshot of instructions, and skill/agent indexes, created when the conversation starts and refreshed only at a boundary. Memory retrieval reads current data independently. See [Epoch snapshots](features/context.md#epoch-snapshots).
 
+**Developer mode**:
+A per-browser web app setting, off by default, that shows the diagnostic tools: message traces, the context breakdown and sent request, the Activity Monitor, detailed Metrics tabs, the log level and the runtime home. It changes only what is shown, never what is recorded. See [Web app](features/web-app.md#developer-mode).
+_Avoid_: Debug mode, advanced mode
+
 ### Operations and delivery
 
 **Update maintenance**:

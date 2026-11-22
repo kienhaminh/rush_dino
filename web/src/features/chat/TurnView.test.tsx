@@ -2,6 +2,8 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, test } from "bun:test";
 
 GlobalRegistrator.register();
+// These tests cover the diagnostic tools, which Developer mode shows.
+localStorage.setItem("rushdino-web-developer-mode-v1", "on");
 afterAll(() => GlobalRegistrator.unregister());
 
 const { act } = await import("react");
@@ -126,4 +128,14 @@ test("a message that was not sent offers Retry", async () => {
   );
   await act(async () => retry?.click());
   expect(retried).toBe(1);
+});
+
+test("without Developer mode a message has no trace button", async () => {
+  localStorage.removeItem("rushdino-web-developer-mode-v1");
+  try {
+    const host = await render(<ActiveTurn traceId="tr_1" />);
+    expect(host.querySelector('[aria-label="View message trace"]')).toBeNull();
+  } finally {
+    localStorage.setItem("rushdino-web-developer-mode-v1", "on");
+  }
 });

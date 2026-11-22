@@ -17,6 +17,7 @@ import { ContextWindow } from "./ContextWindow";
 import { DinoStatusCard } from "./DinoStatusCard";
 import { BackgroundWorkDialog } from "../background-work/BackgroundWorkDialog";
 import type { Conversation } from "./api";
+import { useDeveloperMode } from "../settings/developerMode";
 import "./runtime-panel.css";
 
 type Connector = {
@@ -75,7 +76,8 @@ export function ChatInspector({
 }) {
   const [expanded, setExpanded] = useState<string[]>(["context"]);
   const [backgroundOpen, setBackgroundOpen] = useState(false);
-  const activityOpen = open && expanded.includes("activity");
+  const developerMode = useDeveloperMode();
+  const activityOpen = developerMode && open && expanded.includes("activity");
   const hostMetrics = useQuery({
     queryKey: ["system", "host-metrics"],
     queryFn: ({ signal }) =>
@@ -218,21 +220,23 @@ export function ChatInspector({
               ))}
             </AsyncContent>
           </Stack>
-          <Stack
-            id="activity"
-            title="Activity Monitor"
-            summary={
-              activityOpen
-                ? hostMetrics.isError
-                  ? "Offline"
-                  : hostMetrics.data
-                    ? "Live · 2s"
-                    : "Loading…"
-                : undefined
-            }
-          >
-            <HostActivity metrics={hostMetrics} />
-          </Stack>
+          {developerMode && (
+            <Stack
+              id="activity"
+              title="Activity Monitor"
+              summary={
+                activityOpen
+                  ? hostMetrics.isError
+                    ? "Offline"
+                    : hostMetrics.data
+                      ? "Live · 2s"
+                      : "Loading…"
+                  : undefined
+              }
+            >
+              <HostActivity metrics={hostMetrics} />
+            </Stack>
+          )}
         </Accordion>
       </div>
     </ScrollArea>

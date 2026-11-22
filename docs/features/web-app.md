@@ -35,15 +35,30 @@ Why: a headless server has no JavaScript runtime to run a separate gateway, and 
 - **A reply is Markdown.**
 - **Main speaks in bubbles.** Each `send_user` message is its own bubble, shown while the run continues; completion changes the working indicator, not the delivered bubbles. Progress messages are stored apart from model messages, so they cannot split an assistant and tool-result group, and an identical final copy of a sent message is not another bubble. Reset clears them. `send_user` takes text only and reaches the conversation of its own run; delegates and background agents do not hold it. The loop rules are in [Harness](tools-and-commands.md#harness).
 - **The operator steers a run by sending a message** while it continues. Cancelling a run is an API action, not a chat control.
-- **Work status stays compact.** Chat shows that work is in progress and opens the trace on demand.
+- **Work status stays compact.** Chat shows that work is in progress; with Developer mode on, it opens the trace on demand.
 - **A sent message is never silently lost or duplicated.** The outgoing bubble stays until the conversation holds its persisted counterpart. A failed send keeps its text and selected skills across navigation and reload until it is persisted or the operator dismisses it, and an uncertain send needs explicit confirmation before it is sent again.
 - **The model choice is the operator's or Auto.** The picker offers Auto and explicit provider and model choices; an explicit choice is local to that browser and applies to the next turn. It is disabled during a run, so steering cannot replace the model the run froze. Settings owns connection credentials and testing.
 - **Prompt changes wait for their boundary.** A prompt change stays pending until its Epoch boundary; the pending state is shown without replacing the transcript or draft.
-- **The context view shows what was sent.** It reads the request recorded for the latest successful primary call, not reconstructed history. Snapshots are redacted before they are stored, bounded with explicit truncation markers, hold no media, are read on demand through an operator-only route and are deleted with their trace.
+- **The context view shows what was sent.** Without Developer mode, the Context panel shows only the share of the context window used and Compact session; with it on, it adds the breakdown and the sent request, which reads the request recorded for the latest successful primary call, not reconstructed history. Snapshots are redacted before they are stored, bounded with explicit truncation markers, hold no media, are read on demand through an operator-only route and are deleted with their trace.
 - **A measurement that is missing is shown as unavailable,** never as zero or empty: cache hit rate, context occupancy and quota alike.
 - **Connection state is recorded, not probed.** A saved key alone is unverified and editing it clears the previous check. The quota rail shows only subscription providers whose recorded check succeeded and reads that state without calling the provider.
 
 Why: a conversation needs useful updates without turning every internal step into another message, and the operator must be able to trust what the screen claims: that a message was sent once, which model answers, what the model was given and whether a number was measured.
+
+### Developer mode
+
+- **Off by default.** A new browser starts with Developer mode off, so the app shows only what the operator needs to work with the team.
+- **A per-browser setting.** The toggle lives in Settings › General and is stored in that browser, like the theme. It changes no server configuration, and the server records traces, spans and context snapshots either way.
+- **What it hides when off:**
+  - the trace button on each message, and with it the trace browser;
+  - in the Context panel, the token breakdown and the sent request; the share used and Compact session stay;
+  - the Activity Monitor in the runtime panel;
+  - every Metrics tab except Overview; a link to a hidden tab opens Overview;
+  - Log level under Settings › Runtime and the Runtime home row under Local server.
+- **What stays in both modes:** running tasks, connectors, the model picker, quota, the Agents, Learning and Brain screens, and the macOS menu bar.
+- **Display only.** Hiding a tool never changes what is recorded, measured or enforced, and a hidden setting keeps its saved value.
+
+Why: most of the time the operator talks to the team and does not need span trees, token breakdowns or host load; those tools stay one switch away for debugging and tuning.
 
 ### Dictation
 
@@ -77,6 +92,7 @@ Related: [Display feed](chat.md#display-feed).
 | --- | --- |
 | `web/src` | The web app |
 | `web/src/features` | One folder per screen |
+| `web/src/features/settings/developerMode.ts` | The Developer mode setting |
 | `web/src/components/ui` | The shared design-system components |
 | `crates/server/src/web_host.rs` | The embedded web host and its gateway rules |
 | `crates/cli/src/tailscale.rs` | Tailscale Serve setup |
