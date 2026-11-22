@@ -1,25 +1,15 @@
 ---
-title: "Tools and commands"
+title: "Tools"
 description: "The small tool set an agent holds and the commands it drives RushDino with."
 ---
 
 An agent holds a few tools and does everything else through the `rushdino` CLI in its shell.
 
-- **One harness.** Main and teammates run the same loop with a short fixed tool list. Managing RushDino is a CLI command, not a tool.
-- **One command catalog.** Commands share one contract for arguments, output, identity and retry. An outcome that cannot be established is reported as unknown and never retried automatically.
-- **Logic lives in domain functions.** Tools, CLI commands and HTTP routes are adapters: they parse input, resolve the caller, call one domain function and format the result.
-- **File tools edit exactly.** `edit` replaces an exact match and returns a diff; a write over a file the session has not read, or that changed since, is refused.
-- **Long output keeps the failure.** Clipped command output keeps its start, its end and the failing lines.
-- **Background processes.** An agent starts a dev server or watcher with `rushdino process start`; it runs under the same review and fence as `bash` and stops with its owner.
-- **Images** are generated through a CLI command.
-
-## Status
-
-Built. Adapters that still hold rules are listed under Domain functions and adapters in [tech debt](../tech-debt.md).
+<Info>**Status:** Built. Adapters that still hold rules are listed under Domain functions and adapters in [tech debt](../tech-debt.md).</Info>
 
 ## Rules
 
-### Commands share one catalog contract
+### Command catalog
 
 - **One catalog, several adapters.** The CLI and the HTTP command API share one versioned catalog and one admission path. Help and discovery derive from the contract. A description never grants permission.
 - **Scopes.** A command is `<scope>.<action>`, the same in the CLI, structured calls and traces. The catalog holds `catalog`, `system`, `machine` and `run` commands; config, skills and the other CLI operations are not catalog commands. A scope is a discovery category, not a grant: each command declares its effects and the runtime checks every target.
@@ -32,7 +22,7 @@ Built. Adapters that still hold rules are listed under Domain functions and adap
 
 Why: one model tool per operation grows definitions, context and round trips, and two argument, output and retry contracts in one binary make agents guess whether an operation was admitted, finished or safe to retry. Rejected: unrestricted shell as the control interface (authority would depend on shell parsing), a CLI wrapper per endpoint, automatic reconciliation, and a promise of exactly-once execution that cannot be kept.
 
-### One simple harness, driven through the CLI
+### Harness
 
 - **Main's tools are fixed:** `bash`, `read`, `write`, `edit`, `glob`, `grep`, `web_search`, `web_fetch`, `request_user_input`, `send_user`, `skill_search`, `skill_load`, `delegate` and `message`, plus the operator's MCP tools. The desktop Main chat has no `message`; it speaks through `send_user`. Every schema is sent on each request; there is no tool discovery.
 - **Teammates hold only the basic tools they were given,** with `bash`, `read` and the skill tools always; a teammate given `delegate` may keep it, and an operator MCP tool stays only when named. Other tool names in a definition are dropped. Background sessions hold `bash` and `read`.
@@ -43,7 +33,7 @@ Why: one model tool per operation grows definitions, context and round trips, an
 
 Why: a small, fixed tool set is easier to reason about, cheaper per turn and keeps one control surface for people and agents. The cost is that system actions go through text commands and JSON output instead of typed tool calls, and that a shell which drops its token can still act as the operator wherever it can read the operator's secret.
 
-### Logic lives in domain functions; tools, CLI and routes are adapters
+### Domain functions
 
 - **Every rule is a domain function:** validation, authorization by caller, cross-entity checks, transitions, receipts and SQL.
 - **Tools, HTTP routes, CLI commands and the system broker are adapters.** An adapter parses its input, resolves the caller and scope, calls one domain function and formats the result. It holds no rule.
@@ -52,7 +42,7 @@ Why: a small, fixed tool set is easier to reason about, cheaper per turn and kee
 
 Why: a rule attached to one adapter is lost or duplicated when another adapter needs it, so the same request would be checked less from the CLI than from a tool.
 
-### Images are a CLI command
+### Images
 
 - **`rushdino image generate` is the only way to make an image.** It is part of the core, blocks until the image is saved under the runtime home, and returns one result.
 - **Backends are local CLIs first.** Without a named backend it tries each in a fixed order, moving on only when one is unavailable or denies authentication or quota. A named backend never switches.
@@ -60,7 +50,7 @@ Why: a rule attached to one adapter is lost or duplicated when another adapter n
 
 Why: an `image` tool would be the only non-basic tool in the harness. A blocking command keeps one control surface for people and agents and needs no status or wait command.
 
-### File tools edit exactly, return diffs and refuse stale writes
+### File tools
 
 - **Nothing is cut silently.** `read` returns numbered lines and, for a long file, where to continue. Binary and non-UTF-8 files are refused.
 - **Edits are exact and atomic.** Each edit must match exactly once unless it asks to replace all; a call's edits apply in order and write once, all or nothing. A failure names the edit and why. The result is a diff.
@@ -70,13 +60,13 @@ Why: an `image` tool would be the only non-basic tool in the harness. A blocking
 
 Why: a coding agent spends turns retrying edits that miss on whitespace or match twice; naming the failing edit fixes most misses in one retry, and the diff confirms the change without a re-read. Writing over a file the agent has not seen, or has seen an older version of, silently loses changes made by the operator, a delegate or the agent's own shell. Accepted cost: an agent must read a file before changing it.
 
-### Long command output keeps the failure
+### Long output
 
 - **Clipped output keeps its start, its end and the failing lines.** When a command's output exceeds the bound, lines that report a failure and the lines after them survive from the cut middle, and every gap says how many lines it dropped.
 
 Why: cut at the bound alone, a long build or test log loses the failure in its middle; keeping the failing lines keeps the signal without raising the bound.
 
-### Agents run long-running commands as background processes
+### Background processes
 
 - **The server owns them.** `rushdino process` starts, lists, reads, waits on and stops processes that outlive the `bash` call that started them.
 - **Same admission as `bash`.** An agent's start is judged by the same risk check, asking in the chat of the run it works for and failing where there is none, and runs in the same workspace and fence. Owner, workspace and confinement come from the caller the token was issued for, never from the request. The operator's own starts run unconfined and unjudged.
@@ -87,7 +77,7 @@ Why: cut at the bound alone, a long build or test log loses the failure in its m
 
 Why: a coding agent that cannot keep a dev server or watcher running cannot try what it built, and backgrounding inside `bash` either dies with the call or escapes every stop and record. Reusing `bash`'s admission keeps one rule for what an agent may run and where it may write. Persisting processes in the database was rejected: they cannot outlive the server, so a durable record would only describe dead processes. Accepted cost: a shell that drops its caller token and still authenticates as the operator starts an unconfined, unjudged process.
 
-## Where the code starts
+## Code
 
 | Path | Holds |
 | --- | --- |

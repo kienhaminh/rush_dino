@@ -1,5 +1,5 @@
 ---
-title: "RushDino design system"
+title: "Design system"
 ---
 
 RushDino is a local platform for working with a team of AI agents on the operator's machine. The design is **quiet grey with one blue signal**: modern, minimal and professional, **comfortable over long sessions**, and unmistakable when approvals or failures need a human.
@@ -93,6 +93,7 @@ Tick-box rings (`borderStrong`) are 1.7:1, so an unchecked box always carries it
 | `assets/mascot/character.json` | Branded mascot character description |
 | `macos/Resources/Assets.xcassets/AppIcon.appiconset/` | macOS app icon |
 | `landing/public/`, `landing/app/icon.png` | Landing mascot and icons |
+| `docs/logo/` | Docs site logo (head plus wordmark, light and dark) and favicon, copied from `head.svg` |
 
 Edit the mascot drawing in `scripts/mascot-avatar.py` and run `python3 scripts/mascot-avatar.py`; it writes `head.svg`, `head.lottie.json`, `character.json` and `macos/Sources/RushDinoMac/MascotLottie.swift`. Never edit the generated files by hand. The macOS menu-bar icon is an 18 pt monochrome template rendered from `MenuBarIconContours.swift`.
 

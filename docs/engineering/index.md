@@ -1,5 +1,6 @@
 ---
 title: "Working on the repository"
+sidebarTitle: "Overview"
 description: "Two layers share the word agent: the coding agents that build RushDino, and the agents RushDino runs."
 ---
 

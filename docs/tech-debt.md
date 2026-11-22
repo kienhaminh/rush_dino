@@ -4,18 +4,16 @@ title: "Tech debt"
 
 Gaps shipped on purpose in the core (chat with a team: conversations, the agent runtime, providers, safety, tracing, Memory, Dreaming and the operator's app), one line each. A Space tracks its own. Delete an entry when it is fixed; add the reason and the way to close it in the commit or issue that records it.
 
-Order of work: the core first, following the adopted list in [Fast chat on one local runtime](architecture.md#fast-chat-on-one-local-runtime).
+Order of work: the core first, following the adopted list in [Fast local chat](architecture.md#fast-local-chat).
 
 ## Platform and Spaces
 
 - **Dream tables keep a constant `scope='global'` column and `DreamScope` has one variant; dropping the column needs a table rebuild.**
-- **The operator cannot open a direct chat with a teammate.** `/api/chat` reaches Main only, and only Main starts a turn.
 
 ## Shell safety
 
 - **An agent's shell inherits the server's environment** apart from the API secret, so shell and git startup files can change what a command does.
-- **Shared temp serialization covers agent shells in one runtime home only**; Background processes, separate runtime homes and external programs can still race those writes. Extending coordination requires those execution owners to join the same scope without deadlocking shells that start and wait for them.
-- **Shell scripts can still wait cyclically for another shell's effects while holding temp.** Literal run waits use the non-shell path and blocking agent HTTP waits are refused; arbitrary polling or file-based dependencies need a declared dependency model or isolated temp filesystems before they can be detected safely.
+- **Shared temp serialization covers agent shells in one runtime home only**; Background processes, separate runtime homes and external programs can still race those writes, and a shell script can still wait cyclically for another shell's effects while holding temp. Literal run waits use the non-shell path and blocking agent HTTP waits are refused; extending coordination needs those execution owners in the same scope, plus a declared dependency model or isolated temp filesystems, without deadlocking shells that start and wait for them.
 - **Durable CLI endpoints assume a stable server port.** An already running shell keeps the endpoint supplied at activation. A restart that changes the API port (including a newly assigned port 0) cannot update that process environment; endpoint discovery or capability invalidation is needed before supporting that recovery scenario.
 
 - **A crash after an approval is claimed but before its shell launch is durable can lose that continuation.** A single unchanged claimed snapshot now settles as outcome unknown; closing the execution window needs an atomic execution intent and approval-claim handoff. Merged snapshots with multiple claimed approvals remain conservative. Pending and answered-but-unclaimed approvals remain recoverable.
@@ -34,7 +32,7 @@ Order of work: the core first, following the adopted list in [Fast chat on one l
 - **The Landlock fence does not cover `chmod`, `chown`, timestamps or extended attributes, nor listing:** a command can change the mode of the runtime's database or a file outside its roots.
 - **On Linux a package cache that does not exist yet cannot be created inside the fence;** Seatbelt allows creating a listed cache.
 - **Linux before 6.2 (Landlock ABI below 3) has no fence,** so every command there asks unless it reads no file contents.
-- **Only `/healthz` and the macOS Settings show the shell fence;** the web Settings does not show which fence applies (`shell_fence`) or that every command asks without one.
+- **Only `/healthz` shows the shell fence;** the web Settings does not show which fence applies (`shell_fence`) or that every command asks without one.
 - **Package caches outside `HOME_CACHES` fail on their first write.**
 - **SwiftPM fails inside the fence**
 - **`bash_sandbox` writes to the real home.**
@@ -48,7 +46,6 @@ Order of work: the core first, following the adopted list in [Fast chat on one l
 
 ## Background processes
 
-- **A shell that drops its caller token and still signs as the operator starts an unconfined, unjudged process**; see the residual entry under Agent runs.
 - **A crashed server's leftovers are reaped only while their shell still runs;** a group whose leader already exited is not verified and keeps running.
 - **Processes have no idle timeout;** only their lifetime, a stop, a reset or a server stop ends them, and the operator sees them only through `rushdino process`.
 - **Output lives only in memory;** it is gone when the server stops, and nothing is traced as a span.
@@ -63,16 +60,14 @@ Order of work: the core first, following the adopted list in [Fast chat on one l
 - **The static prompt layers use the default Anthropic cache lifetime**; the one-hour lifetime is unmeasured.
 - **Background sessions are read-only by instruction, not by tool**: every kind holds `bash` and `read`, so only the danger detector and the fence stand before a file write; only their `rushdino` calls are held to reads.
 - **A background session reads every agent `GET`**: agents and the processes it may see, beyond what its kind of UI action needs; a per-kind list of reading routes would narrow it.
-- **A process that can read `credentials.toml` can still sign as the operator**: operator authentication is always on, so this needs the file: an agent's shell on a host where neither fence (Seatbelt, Landlock) applies (there every command that could read it first asks in chat), or any other process of the same user. Closing it needs the secret out of the user's reach, such as the system keychain or an operator socket outside the fence.
+- **A process that can read `credentials.toml` can still sign as the operator**: operator authentication is always on, so this needs the file: an agent's shell on a host where neither fence (Seatbelt, Landlock) applies (there every command that could read it first asks in chat), or any other process of the same user. A shell that does this starts Background processes unconfined and unjudged. Closing it needs the secret out of the user's reach, such as the system keychain or an operator socket outside the fence.
 - **Same-origin injected script or access to browser localStorage can steal a browser session** for up to 30 days. Origin-scoped storage prevents automatic disclosure to other ports, not theft by code on the workspace origin or by a process reading browser storage. Rotating the API secret by hand (delete `api_secret` and restart) ends every session. There is no per-session revocation or sign-out yet.
 - **The CLI route check reads paths, not bodies** (`cli_routes`): a command that sends fields its route refuses still passes.
-- **`PATCH /api/config` keeps its validation and reloads in the route**; only Main's key allowlist and the redaction live in the config domain (`config::agent_access`, [Main manages RushDino through Main routes](features/safety.md#main-manages-rushdino-through-main-routes)).
+- **`PATCH /api/config` keeps its validation and reloads in the route**; only Main's key allowlist and the redaction live in the config domain (`config::agent_access`, [Main routes](features/safety.md#main-routes)).
 - **Main writes `IDENTITY.md` and `SOUL.md` with `write`**, which skips the core-file size check; an oversized file is only cut in the prompt.
 - **SSE checks watermarks per subscriber every 250 ms**. It avoids transcript reads and client polling while connected, but multiplies metadata checks with open clients. Measure this bounded implementation before adding shared commit notifications.
 - **The context budget reads only the static OpenAI and Anthropic catalog.** OpenRouter, OpenCode and Vercel models, whose catalogs carry a context window, fall back to the 272k cap. The token estimate (characters / 4) also leaves out tool schemas.
 - **Opt-in model/effort routing is not quality/cost calibrated.** Synthetic screening checks decisions against roster descriptions, not the selected model's ability or cost to complete the work. It uses an operator-approved official OpenAI roster and provisional probability thresholds; shadow mode, a Settings control and broader provider support require separate evaluation. Keep the default off until representative real-task outcomes justify enabling it.
-- **agent-cli still hand-documents older CLI commands.**
-- **The eval shows Dino over-asks and under-delivers in places.**
 - **Ordinary async inbox replies do not wake Main.**
 - **Long runtime homes can exceed macOS's Unix socket path limit.**
 - **Approval recovery can retain multiple request roots after repeated restarts.** Trace reads use an unambiguous terminal runtime record to stop stale root status/timers; raw historical attempts remain separate.
@@ -119,6 +114,7 @@ Adapters that still hold rules; move each into the named domain function.
 - **macOS and landing still draw the previous indigo design.** The web moved to the Design System palette, Inter/IBM Plex Mono and the 13/14 px scale; `Theme.swift` and `landing/app/globals.css` keep the old indigo tokens, type and radius until the macOS work resumes. The web's `data-platform="native"` block keeps the old surfaces and accent tint for native embeds, so those embeds mix them with the new inverse-pill primary and blue signal.
 - **`shadcn/no-arbitrary-values` forces small departures from the Design System in `web/src/components/ui/`:** 12 px badges and chart axis labels (DS 11), 15 px command input (DS 16), `xs` buttons kept at 20 px, inset-ring hairlines, Tailwind `ease-out` instead of the DS curve, and no 32 px `lg` input or select.
 - **Web screens are only partly re-laid out to the Mock.** Tokens and the shared components follow the Design System; screen layouts (Chat, Agents, Settings) still need porting from their Mock artboards.
+- **Context inspection is text-only and bounded.** Per-call snapshots omit media and keep at most 256 KiB of redacted text; truncated sections are labelled. Historical traces without snapshots retain only their short input excerpt. Provider-specific wire formatting is outside this view.
 - **Legacy tool logs lack outcome detail and are excluded from tool activity charts.**
 - **Web Brain saves are last-write-wins:** the soul-memory and skill routes take no version, and saving a skill resets its `metadata`, `license` and `compatibility` frontmatter.
 
@@ -135,10 +131,6 @@ Adapters that still hold rules; move each into the named domain function.
 Rules on the feature pages that the code does not yet follow.
 
 - **Dropped delegation futures do not always complete their child-run record.** Cancellation needs a durable lifecycle owner to reconcile the run after an interrupted setup.
-
-- **`rushdino configure --help` omits `vercel`** although the provider parser accepts it.
-
-- **Context inspection is text-only and bounded.** Per-call snapshots omit media and keep at most 256 KiB of redacted text; truncated sections are labelled. Historical traces without snapshots retain only their short input excerpt. Provider-specific wire formatting is outside this view.
 
 ## Automatic release updates
 

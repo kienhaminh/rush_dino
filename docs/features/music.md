@@ -1,18 +1,11 @@
 ---
-title: "Music Space"
+title: "Music"
 description: "Planned: the first Space, a songwriting teammate whose melody and lyrics are checked by code."
 ---
 
 `music` is the first Space. The operator asks Main for a song; Main delegates to a songwriting teammate, which composes a melody and its lyrics in Vietnamese or English and checks them before it answers.
 
-- **A song is one voice:** a key, a meter, a tempo, one line of notes, lyrics attached note by note, and sections such as verse and chorus.
-- **The teammate writes through tools.** It passes a compact list of notes with their syllables; code checks it and stores the song as MusicXML.
-- **Code checks every rule that has a right answer.**
-  - *Validity blocks a save:* full bars, pitches in the key, a singable range, a syllable on every sung note.
-  - *Fit is flagged:* a Vietnamese syllable whose tone moves against the melody, or an English word whose stressed syllable sits on a weaker beat than an unstressed one. Flags are saved with the song, and the teammate names them in its answer.
-- **Every save is a new version.** An old version can be restored.
-- **One read-only screen** lists songs, draws the staff with lyrics under the notes and flags marked, plays the melody, and shows versions. Changes go through chat.
-- **Switched on by the operator** in `[spaces]` in `config.toml`. Off, the teammate, skill, tools and screen are hidden and the songs are kept.
+<Info>**Status:** Not built. It follows the Space contract, the `/api/spaces` list route and the `[spaces]` switch, none of which is built either. Open questions are listed under the rule below.</Info>
 
 ## How a song is written
 
@@ -28,19 +21,9 @@ flowchart LR
     V --> W[Music screen: staff, playback, versions]
 ```
 
-## Status
-
-Not built. It follows the Space contract, the `/api/spaces` list route and the `[spaces]` switch, none of which is built either.
-
-Open, for the operator to decide:
-
-- Turning a hummed recording into notes.
-- What `music` publishes as Shared records.
-- Importing a MusicXML file written elsewhere.
-
 ## Rules
 
-### The music Space writes single-voice songs that code checks
+### Songs and checks
 
 Decided, not built. It is built after the Space contract of [The Space contract](spaces.md#the-contract).
 
@@ -55,9 +38,10 @@ Decided, not built. It is built after the Space contract of [The Space contract]
 - **Every save is a new version.** Versions are append-only. Restoring an old one saves it again as the newest.
 - **The Space has one read-only screen.** It lists songs, draws the staff with lyrics under the notes and the flagged syllables marked, plays the melody, and shows and restores versions. Every change to a song goes through chat, so there is one write path and it always passes the checker.
 - **RushDino draws and plays the song itself.** The web app renders the staff from the MusicXML RushDino wrote and plays the notes with the browser's audio synthesis. It adds no notation or audio library, and it reads only the subset of MusicXML that RushDino writes.
+- **Switched on by the operator** in `[spaces]` in `config.toml`. Off, the teammate, skill, tools and screen are hidden and the songs are kept.
 - **Routes.** The Space's tools reach only its teammate. The operator's routes list songs, read a version with its flags, and restore a version.
 
-#### Open, for the operator to decide
+#### Open questions
 
 - **Turning a hummed recording into notes.**
 - **What `music` publishes as Shared records.** Nothing is published until a second Space needs it.
@@ -65,8 +49,8 @@ Decided, not built. It is built after the Space contract of [The Space contract]
 
 Why: a model writes plausible melodies and lyrics but cannot be trusted to count beats or to hear a tone fight a note, so code owns every rule that has a right answer and the model owns the choices that do not. Blocking only on validity keeps a deliberate artistic exception possible while guaranteeing that what is stored can always be drawn and played. Writing through tools keeps drafts cheap in tokens. Drawing and playing in-house is affordable because a song is one voice, and it keeps the web app free of a large dependency. A read-only screen avoids a second write path that could bypass the checker.
 
-Related rules on other pages: [The Space contract](spaces.md#the-contract).
+Related: [The Space contract](spaces.md#the-contract).
 
-## Where the code will start
+## Code
 
 Nothing exists yet. [Spaces](spaces.md) lists the core seams a Space connects to.

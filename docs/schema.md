@@ -1,5 +1,5 @@
 ---
-title: "Database schema"
+title: "Schema"
 ---
 
 The migrations in `crates/common/migrations/` are the schema; SQLx applies them in

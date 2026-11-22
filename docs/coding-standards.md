@@ -1,5 +1,5 @@
 ---
-title: "Coding and test standards"
+title: "Coding standards"
 ---
 
 ## Behavior and ownership
@@ -17,7 +17,7 @@ title: "Coding and test standards"
 Before finishing, sync the docs with what you changed, in the same commit:
 
 - A new or changed rule updates the Rules section of its feature page, with a `Why:` line; a rule that spans features goes in [architecture](architecture.md).
-- A feature whose behaviour, status or code entry points changed updates its page in `docs/features/`; a new feature gets a page there and an entry in `docs/docs.json` and [the index](index.md).
+- A feature whose behaviour, status or code entry points changed updates its page in `docs/features/`; a new feature gets a page there and an entry in `docs/docs.json`.
 - A new, renamed or removed term updates [the glossary](glossary.md); drop "(planned)" once a term is built.
 - A changed setup command updates the README that documents it. A gap you ship on purpose, or fix, updates [tech debt](tech-debt.md).
 - Delete any doc text your change made false.

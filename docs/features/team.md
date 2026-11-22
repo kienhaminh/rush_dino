@@ -1,23 +1,28 @@
 ---
-title: "Team and delegation"
+title: "Team"
 description: "Teammates the operator defines, and how Main hands work to them."
 ---
 
 A team is Main plus the bots the operator creates. A new install has Main alone.
 
-- **An agent is a definition:** a prompt, a model tier, tools and mission tags, stored as a file and shared by the whole install. Each use runs in its own session with its own workspace.
-- **Main delegates focused work** to a teammate it picks by mission tags and capabilities, and turns the results into one answer.
-- **Delegations in one batch run together,** up to four at the top level and three levels deep. A teammate has one session, so two delegations to it take turns.
-- **A delegation survives a restart.** Finished results are reused. A tool, shell or process with no recorded result is reported as unknown and is not run again.
-- **A UI action runs in a Background session:** a separate, read-only conversation that never touches Main's draft or queue and never acts as Main.
+<Info>**Status:** Built.</Info>
 
-## Status
+## How it works
 
-Built.
+```mermaid
+flowchart LR
+  Op["Operator"] -->|message| Main
+  Main -->|"delegate (up to 4 at once, 3 levels deep)"| A["Teammate A"]
+  Main -->|delegate| B["Teammate B"]
+  A -->|result| Main
+  B -->|result| Main
+  Main -->|"one answer"| Op
+  UI["UI action"] --> BG["Background session (read-only)"]
+```
 
 ## Rules
 
-### UI actions run in background sessions
+### Background sessions
 
 - **A UI action gets its own session.** It never touches Main's draft, selection, transcript or queue.
 - **Readable, not writable.** The operator sees the session's state, result and failure, and cannot write to it; it takes no follow-up message. Its result is delivered once, to the session.
@@ -27,9 +32,9 @@ Built.
 
 Why: UI actions in Main would block typed messages and mix machine-made prompts into the operator's conversation. Invisible sessions are rejected because the operator must see progress and failures. A background session reads untrusted content (a folder, a disk listing) with nobody watching; as Main it could manage RushDino or put words in the operator's chat, so its authority matches its read-only tool scope. Rejected: giving it the whole agent tier, since processes and inbox messages are writes no UI action needs.
 
-### Agent definitions belong to the install; sessions are isolated
+### Definitions and sessions
 
-- **One set of definitions.** An Agent's instructions, skills, tools and model preferences are defined once for the install and are not copied per task. A new home starts with Main alone: startup installs no teammate and the operator creates the team.
+- **One set of definitions.** An Agent's instructions, skills, tools and model preferences are stored as a file, defined once for the install and are not copied per task. A new home starts with Main alone: startup installs no teammate and the operator creates the team.
 - **Sessions are isolated.** Session identity, transcript, workspace, queue and authority are independent of the definition. Reusing an Agent never transfers another execution's context or permissions.
 - **Only Main changes the team.** Of agents, only Main creates or changes a lasting definition, and only on an explicit operator request. Other sessions may read definitions.
 - **A Space's teammates join the same team.** They carry their Space as owner and are brought by the Space, not created by Main. Not built.
@@ -37,7 +42,7 @@ Why: UI actions in Main would block typed messages and mix machine-made prompts 
 
 Why: per-task copies of agents drift and multiply. One definition per Agent with isolated sessions avoids that without leaking context or authority between sessions.
 
-### Main delegates to teammates in one recoverable chain
+### Delegation
 
 - **Main does simple work itself and delegates focused work.** It picks an existing teammate by its mission tags and capabilities. There is no second coordinating bot.
 - **A delegate keeps the run's scope.** It inherits the parent run's execution scope, security level and original operator request, works in its own agent workspace and cannot manage the team.
@@ -51,7 +56,7 @@ Why: per-task copies of agents drift and multiply. One definition per Agent with
 
 Why: unattended work must recover from restarts without silently replaying side effects or repeating answers. Running a turn's delegations one after another is the simple way to give one approval one continuation; one chain that records every sibling lets them run together without replaying a finished or uncertain effect.
 
-### Main synthesizes teammate results
+### One answer
 
 - **One answer.** Main turns teammate results into one operator-facing answer instead of forwarding or concatenating reports.
 - **Evidence stays.** Raw replies remain in the teammates' sessions, inbox history and traces; the full original is shown only when the operator asks.
@@ -59,9 +64,16 @@ Why: unattended work must recover from restarts without silently replaying side 
 
 Why: forwarded reports read as several voices and bury the answer. Work that went through Main comes back as one answer while the evidence stays traceable.
 
-Related rules on other pages: [Main chooses a tier for delegated work](models.md#main-chooses-a-tier-for-delegated-work).
+## Related
 
-## Where the code starts
+<CardGroup cols={2}>
+  <Card title="Delegation tiers" icon="microchip" href="/features/models#delegation-tiers">The model tier a teammate runs on.</Card>
+  <Card title="Safety" icon="shield-halved" href="/features/safety">The security level and fence every session follows.</Card>
+  <Card title="Chat" icon="comments" href="/features/chat">The conversation delegated work reports back to.</Card>
+  <Card title="Glossary" icon="book" href="/glossary">Agent, Teammate, Background session and the other terms used here.</Card>
+</CardGroup>
+
+## Code
 
 | Path | Holds |
 | --- | --- |
