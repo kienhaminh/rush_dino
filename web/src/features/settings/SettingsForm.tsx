@@ -20,6 +20,7 @@ import {
 import { ErrorNotice } from "../../components/AsyncContent";
 import { settingsApi, settingsKeys } from "./api";
 import type { Config } from "./api";
+import { useDeveloperMode } from "./developerMode";
 
 const logLevels = [
   { value: "error", label: "Error" },
@@ -31,6 +32,7 @@ const logLevels = [
 
 export function SettingsForm({ config }: { config: Config }) {
   const client = useQueryClient();
+  const developerMode = useDeveloperMode();
   const editRevisionRef = useRef(0);
   const submissionRef = useRef(0);
   const [editRevision, setEditRevision] = useState(0);
@@ -44,7 +46,8 @@ export function SettingsForm({ config }: { config: Config }) {
       submission: number;
     }) => {
       return settingsApi.saveConfig({
-        log_level: String(form.get("log_level")),
+        // Log level is a Developer mode field; when hidden it keeps its value.
+        log_level: String(form.get("log_level") ?? config.log_level),
         limits: {
           consecutive_failures_before_pause: Number(form.get("failureLimit")),
         },
@@ -100,34 +103,36 @@ export function SettingsForm({ config }: { config: Config }) {
             defaultValue={config.limits.consecutive_failures_before_pause}
           />
         </Field>
-        <Field density="compact-row" orientation="horizontal">
-          <FieldContent>
-            <FieldLabel htmlFor="settings-log-level">Log level</FieldLabel>
-          </FieldContent>
-          <Select
-            items={logLevels}
-            name="log_level"
-            defaultValue={config.log_level}
-            onValueChange={markEdited}
-          >
-            <SelectTrigger
-              className="w-36 shrink-0"
-              size="sm"
-              id="settings-log-level"
+        {developerMode && (
+          <Field density="compact-row" orientation="horizontal">
+            <FieldContent>
+              <FieldLabel htmlFor="settings-log-level">Log level</FieldLabel>
+            </FieldContent>
+            <Select
+              items={logLevels}
+              name="log_level"
+              defaultValue={config.log_level}
+              onValueChange={markEdited}
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="start" alignItemWithTrigger={false}>
-              <SelectGroup>
-                {logLevels.map(({ value, label }) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
+              <SelectTrigger
+                className="w-36 shrink-0"
+                size="sm"
+                id="settings-log-level"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start" alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {logLevels.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </Field>
+        )}
       </FieldGroup>
       <ErrorNotice error={mutation.error} />
       <div className="settings-save-row">

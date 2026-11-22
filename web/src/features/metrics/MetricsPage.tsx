@@ -20,6 +20,7 @@ import {
 } from "./MetricAnalysis";
 import { MetricsEpochs } from "./MetricsEpochs";
 import { messageOf } from "@/lib/http";
+import { useDeveloperMode } from "../settings/developerMode";
 import "./metrics.css";
 const tabs = [
   "Overview",
@@ -32,9 +33,13 @@ const tabs = [
 ] as const;
 export function MetricsPage() {
   const [params, setParams] = useSearchParams();
+  const developerMode = useDeveloperMode();
+  // Without Developer mode only Overview shows; a link to another tab opens it.
+  const visibleTabs = developerMode ? tabs : tabs.slice(0, 1);
   const selected = params.get("tab") || "overview";
   const tab =
-    tabs.find((t) => t.toLowerCase() === selected)?.toLowerCase() || "overview";
+    visibleTabs.find((t) => t.toLowerCase() === selected)?.toLowerCase() ||
+    "overview";
   const range: MetricsRange =
     params.get("range") === "24h"
       ? "24h"
@@ -80,15 +85,17 @@ export function MetricsPage() {
         aria-label="Metrics"
       >
         <div className="metrics-bar">
-          <div className="metrics-tabs">
-            <TabsList aria-label="Metrics views" wrap>
-              {tabs.map((t) => (
-                <TabsTrigger value={t.toLowerCase()} key={t}>
-                  {t}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </div>
+          {developerMode && (
+            <div className="metrics-tabs">
+              <TabsList aria-label="Metrics views" wrap>
+                {visibleTabs.map((t) => (
+                  <TabsTrigger value={t.toLowerCase()} key={t}>
+                    {t}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
+          )}
           <div className="metrics-bar-actions">
             {tab === "epochs" ? (
               <span className="metrics-muted">All history</span>

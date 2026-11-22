@@ -2,6 +2,8 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, expect, test } from "bun:test";
 
 GlobalRegistrator.register({ url: "http://localhost:5173" });
+// These tests cover the diagnostic tools, which Developer mode shows.
+localStorage.setItem("rushdino-web-developer-mode-v1", "on");
 const realFetch = globalThis.fetch;
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");

@@ -3,6 +3,7 @@ import { request, segment } from "@/lib/http";
 import { Progress } from "@/components/ui/progress";
 import { ContextActions } from "./ContextActions";
 import { ContextDetails } from "./ContextDetails";
+import { useDeveloperMode } from "../settings/developerMode";
 import { Button } from "@/components/ui/button";
 import type { Conversation } from "./api";
 import type { CSSProperties } from "react";
@@ -65,6 +66,7 @@ export function ContextWindow({
   enabled: boolean;
   compact?: boolean;
 }) {
+  const developerMode = useDeveloperMode();
   const recorded = conversation?.latestMetrics;
   const compacted =
     !!recorded?.compactedAt &&
@@ -152,6 +154,11 @@ export function ContextWindow({
             color: "var(--chart-1)",
           },
         ];
+  // Without Developer mode the meter is one bar of used context.
+  const meterRows =
+    developerMode || used === null
+      ? rows
+      : [{ label: "Used context", tokens: used, color: "var(--chart-1)" }];
   const free = limit && used !== null ? Math.max(0, limit - used) : null;
   if (compactView) {
     if (!metrics || used === null || !limit) return <span>Unavailable</span>;
@@ -221,7 +228,7 @@ export function ContextWindow({
           aria-valuenow={Math.min(used, limit)}
           aria-valuetext={`${estimated ? "Approximately " : ""}${used.toLocaleString()} of ${limit.toLocaleString()} tokens used`}
         >
-          {rows
+          {meterRows
             .filter((part) => part.tokens > 0)
             .map((part) => (
               <i
@@ -238,34 +245,37 @@ export function ContextWindow({
             ))}
         </div>
       )}
-      <p className="runtime-note context-progress-label">
-        <span>{used !== null ? "Estimate" : ""}</span>
-        <span aria-label="Prompt caching">
-          {cacheRate === null
-            ? "Unavailable"
-            : `${cacheRate.toFixed(1)}% cached`}
-        </span>
-      </p>
+      {developerMode && (
+        <p className="runtime-note context-progress-label">
+          <span>{used !== null ? "Estimate" : ""}</span>
+          <span aria-label="Prompt caching">
+            {cacheRate === null
+              ? "Unavailable"
+              : `${cacheRate.toFixed(1)}% cached`}
+          </span>
+        </p>
+      )}
       {used !== null && !limit && (
         <p className="runtime-note">Window limit unavailable</p>
       )}
-      {rows.map((part) => (
-        <div className="context-part" key={part.label}>
-          <i
-            className="swatch"
-            style={{ "--swatch": part.color } as CSSProperties}
-            aria-hidden="true"
-          />
-          <span>{part.label}</span>
-          <span>{amount(part.tokens, hasParts || estimated)}</span>
-          <span>
-            {limit
-              ? `${hasParts || estimated ? "≈" : ""}${((part.tokens / limit) * 100).toFixed(1)}%`
-              : "—"}
-          </span>
-        </div>
-      ))}
-      {free !== null && (
+      {developerMode &&
+        rows.map((part) => (
+          <div className="context-part" key={part.label}>
+            <i
+              className="swatch"
+              style={{ "--swatch": part.color } as CSSProperties}
+              aria-hidden="true"
+            />
+            <span>{part.label}</span>
+            <span>{amount(part.tokens, hasParts || estimated)}</span>
+            <span>
+              {limit
+                ? `${hasParts || estimated ? "≈" : ""}${((part.tokens / limit) * 100).toFixed(1)}%`
+                : "—"}
+            </span>
+          </div>
+        ))}
+      {developerMode && free !== null && (
         <div className="context-part context-free">
           <i aria-hidden="true" />
           <span>Free space</span>
@@ -282,7 +292,7 @@ export function ContextWindow({
           conversation={conversation}
           usedFraction={used !== null && limit ? used / limit : null}
         >
-          {traceId && span && (
+          {developerMode && traceId && span && (
             <ContextDetails
               key={span.spanId}
               traceId={traceId}
@@ -293,10 +303,10 @@ export function ContextWindow({
           )}
         </ContextActions>
       )}
-      {!hasParts && trace.isFetching && (
+      {developerMode && !hasParts && trace.isFetching && (
         <p className="runtime-note">Loading usage breakdown…</p>
       )}
-      {trace.isError && (
+      {developerMode && trace.isError && (
         <Button variant="ghost" size="xs" onClick={() => void trace.refetch()}>
           Retry breakdown
         </Button>

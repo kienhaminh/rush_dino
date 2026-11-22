@@ -18,6 +18,8 @@ import { ProviderUsage } from "./ProviderUsage";
 import { ProviderRow } from "./ProviderRow";
 import { SettingsForm } from "./SettingsForm";
 import { AppearanceControl } from "./AppearanceControl";
+import { DeveloperModeControl } from "./DeveloperModeControl";
+import { useDeveloperMode } from "./developerMode";
 import { SecuritySettings } from "./SecuritySettings";
 import { IdentitySettings } from "./IdentitySettings";
 import { OpenRouterSection } from "./OpenRouterSection";
@@ -49,6 +51,7 @@ export function SettingsPage() {
   const providersView = params.get("section") === "providers";
   const securityView = params.get("section") === "security";
   const metricsView = params.get("section") === "metrics";
+  const developerMode = useDeveloperMode();
   const config = useQuery({
     queryKey: settingsKeys.config,
     queryFn: ({ signal }) => settingsApi.config(signal),
@@ -265,12 +268,17 @@ export function SettingsPage() {
                     </Button>
                   ) : null}
                 </div>
-                <div className="settings-row">
-                  <span className="settings-row-name">Runtime home</span>
-                  <span className="settings-path" title={config.data.data_dir}>
-                    {config.data.data_dir}
-                  </span>
-                </div>
+                {developerMode && (
+                  <div className="settings-row">
+                    <span className="settings-row-name">Runtime home</span>
+                    <span
+                      className="settings-path"
+                      title={config.data.data_dir}
+                    >
+                      {config.data.data_dir}
+                    </span>
+                  </div>
+                )}
               </SettingsGroup>
               <SettingsGroup title="Identity">
                 <IdentitySettings />
@@ -284,6 +292,18 @@ export function SettingsPage() {
                     </p>
                   </div>
                   <AppearanceControl />
+                </div>
+              </SettingsGroup>
+              <SettingsGroup title="Developer">
+                <div className="settings-row settings-appearance-row">
+                  <div className="settings-row-content">
+                    <p className="settings-row-name">Developer mode</p>
+                    <p className="settings-row-description">
+                      Show traces, context details, host activity and detailed
+                      metrics in this browser.
+                    </p>
+                  </div>
+                  <DeveloperModeControl />
                 </div>
               </SettingsGroup>
               <div className="settings-group">

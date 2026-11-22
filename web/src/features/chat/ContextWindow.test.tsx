@@ -4,6 +4,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Conversation } from "./api";
 
 GlobalRegistrator.register();
+// These tests cover the diagnostic tools, which Developer mode shows.
+localStorage.setItem("rushdino-web-developer-mode-v1", "on");
 afterAll(() => GlobalRegistrator.unregister());
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
@@ -435,5 +437,25 @@ test("compacted sessions do not present the previous turn's occupancy as current
     expect(view.host.querySelector('[role="meter"]')).toBeNull();
   } finally {
     await view.close();
+  }
+});
+
+test("without Developer mode the context shows only its share and Compact session", async () => {
+  localStorage.removeItem("rushdino-web-developer-mode-v1");
+  const view = await render([root, call()], {
+    ...conversation,
+    latestMetrics: { ...conversation.latestMetrics!, limitTokens: 10_000 },
+  });
+  try {
+    expect(view.text).toContain("10.8% used");
+    expect(view.host.querySelectorAll('[role="meter"] i')).toHaveLength(1);
+    expect(view.text).toContain("Compact session");
+    expect(view.text).not.toContain("System prompt");
+    expect(view.text).not.toContain("Free space");
+    expect(view.text).not.toContain("cached");
+    expect(view.text).not.toContain("View context");
+  } finally {
+    await view.close();
+    localStorage.setItem("rushdino-web-developer-mode-v1", "on");
   }
 });

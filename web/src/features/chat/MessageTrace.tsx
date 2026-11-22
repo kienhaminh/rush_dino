@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/dialog";
 import { request, segment } from "@/lib/http";
 import { cn } from "@/lib/utils";
+import { useDeveloperMode } from "../settings/developerMode";
 import "./MessageTrace.css";
 
 export type Span = {
@@ -59,7 +60,8 @@ export type Trace = {
 
 export function MessageTraceButton({ traceId }: { traceId?: string | null }) {
   const [open, setOpen] = useState(false);
-  if (!traceId) return null;
+  const developerMode = useDeveloperMode();
+  if (!traceId || !developerMode) return null;
   return (
     <>
       <Button
