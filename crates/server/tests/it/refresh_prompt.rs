@@ -187,7 +187,7 @@ async fn refresh_prompt_checks_admission_then_rebinds_without_clearing_messages(
 
     sqlx::query(
         "INSERT INTO conversations (id, title, owner_id, source, kind, created_at, updated_at) \
-         VALUES ('other-user', 'Remote', 'other-owner', 'mobile', 'user', 'now', 'now')",
+         VALUES ('other-user', 'Remote', 'other-owner', 'session', 'user', 'now', 'now')",
     )
     .execute(&pool)
     .await
@@ -203,7 +203,7 @@ async fn refresh_prompt_checks_admission_then_rebinds_without_clearing_messages(
 
     sqlx::query(
         "INSERT INTO conversations (id, title, owner_id, source, kind, created_at, updated_at) \
-         VALUES ('missing-epoch', 'No binding', 'local', 'mobile', 'user', \
+         VALUES ('missing-epoch', 'No binding', 'local', 'session', 'user', \
          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
     )
     .execute(&pool)

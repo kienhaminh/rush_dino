@@ -286,7 +286,7 @@ async fn main_run_wait_releases_temp_for_target_shell_and_preserves_visibility()
         .api
         .post(
             "/api/conversations",
-            json!({"title":"Wait target", "source":"mobile"}),
+            json!({"title":"Wait target", "source":"session"}),
         )
         .await;
     assert_ne!(target_session["id"], "desktop", "target needs its own lane");

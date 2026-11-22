@@ -49,8 +49,8 @@ pub struct AbortRunOutcome {
     pub removed_from_queue: bool,
 }
 
-/// Assistant runs execute one at a time per conversation so concurrent ingress
-/// (desktop, channels, mobile) cannot interleave writes to the same history.
+/// Assistant runs execute one at a time per conversation so concurrent runs
+/// cannot interleave writes to the same history.
 #[derive(Debug)]
 struct ConversationLane {
     active_run_id: Option<String>,

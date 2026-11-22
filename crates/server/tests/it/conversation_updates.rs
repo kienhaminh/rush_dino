@@ -296,6 +296,26 @@ async fn resync(h: &ToolHarness, path: &str) {
 }
 
 #[tokio::test]
+async fn creating_a_conversation_refuses_the_legacy_source() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (status, body) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/conversations",
+            Some(json!({"source": "mobile"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "validation error: operator conversations must use the desktop or session source"
+    );
+    h.stop().await;
+}
+
+#[tokio::test]
 async fn cursors_are_owned_expire_and_reset_even_without_messages() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
@@ -324,7 +344,7 @@ async fn cursors_are_owned_expire_and_reset_even_without_messages() {
     .await;
     let other = h
         .api
-        .post("/api/conversations", json!({"source":"mobile"}))
+        .post("/api/conversations", json!({"source":"session"}))
         .await;
     resync(
         &h,
@@ -334,7 +354,7 @@ async fn cursors_are_owned_expire_and_reset_even_without_messages() {
         ),
     )
     .await;
-    sqlx::query("INSERT INTO conversations(id,title,source,owner_id,created_at,updated_at) VALUES('foreign','Private','mobile','another-owner','now','now')")
+    sqlx::query("INSERT INTO conversations(id,title,source,owner_id,created_at,updated_at) VALUES('foreign','Private','session','another-owner','now','now')")
         .execute(&*h.state.pool()).await.unwrap();
     let (status, _) = h
         .api
@@ -490,7 +510,7 @@ async fn events_follow_commits_not_rollbacks_and_reconnect_uses_last_applied_cur
     let initial = snapshot(&h).await;
     let other = h
         .api
-        .post("/api/conversations", json!({"source":"mobile"}))
+        .post("/api/conversations", json!({"source":"session"}))
         .await;
     assert_ne!(other["id"], "desktop");
     sqlx::query("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES('other-message',?,'user','private','now')")
@@ -617,7 +637,7 @@ async fn events_keepalive_and_question_cleanup_are_conversation_scoped() {
     let gate = h.state.input_gate.clone();
     let other = h
         .api
-        .post("/api/conversations", json!({"source":"mobile"}))
+        .post("/api/conversations", json!({"source":"session"}))
         .await;
     assert_ne!(other["id"], "desktop");
     let other_id = other["id"].as_str().unwrap().to_owned();
@@ -720,7 +740,7 @@ async fn events_require_operator_ownership_and_release_bounded_capacity_on_close
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["error"], "operator_only");
-    sqlx::query("INSERT INTO conversations(id,title,source,owner_id,created_at,updated_at) VALUES('sse-foreign','Private','mobile','another-owner','now','now')")
+    sqlx::query("INSERT INTO conversations(id,title,source,owner_id,created_at,updated_at) VALUES('sse-foreign','Private','session','another-owner','now','now')")
         .execute(&*h.state.pool()).await.unwrap();
     for id in ["sse-foreign", "sse-missing"] {
         let response = event_response(&h, id).await;
@@ -775,7 +795,7 @@ async fn events_require_operator_ownership_and_release_bounded_capacity_on_close
     );
     let other = h
         .api
-        .post("/api/conversations", json!({"source":"mobile"}))
+        .post("/api/conversations", json!({"source":"session"}))
         .await;
     let id = other["id"].as_str().unwrap();
     let mut events = Events::open(&h, id).await;

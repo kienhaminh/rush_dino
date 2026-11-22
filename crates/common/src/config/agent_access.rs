@@ -9,8 +9,6 @@ use crate::{AppError, Result};
 
 /// The keys Main may set, each with everything under it.
 const MAIN_SETTABLE: &[&str] = &[
-    "chat_model_choice",
-    "fallback_profile_ids",
     "agent.thinking_level",
     "agent.max_context_tokens",
     "agent.max_iterations",

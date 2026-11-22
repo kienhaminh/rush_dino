@@ -97,7 +97,7 @@ pub(crate) async fn load(
         } else {
             None
         };
-    let value: Option<String> = sqlx::query_scalar("SELECT r.review_reference_json FROM runtime_runs r JOIN conversations c ON c.id = r.conversation_id WHERE r.id = ? AND r.kind = 'assistant' AND r.input_text = ? AND r.parent_run_id IS NULL AND r.source IS NULL AND c.parent_id IS NULL AND c.owner_id = 'local' AND c.kind = 'user' AND c.source IN ('desktop', 'mobile') AND (? IS NULL OR r.conversation_id = ?)")
+    let value: Option<String> = sqlx::query_scalar("SELECT r.review_reference_json FROM runtime_runs r JOIN conversations c ON c.id = r.conversation_id WHERE r.id = ? AND r.kind = 'assistant' AND r.input_text = ? AND r.parent_run_id IS NULL AND r.source IS NULL AND c.parent_id IS NULL AND c.owner_id = 'local' AND c.kind = 'user' AND c.source IN ('desktop', 'session') AND (? IS NULL OR r.conversation_id = ?)")
         .bind(run_id).bind(task).bind(&execution_conversation).bind(&execution_conversation).fetch_optional(pool).await?.flatten();
     let Some(value) = value else { return Ok(None) };
     let mut reference: Value = serde_json::from_str(&value).map_err(|error| {

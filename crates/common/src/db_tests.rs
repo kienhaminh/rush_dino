@@ -155,6 +155,44 @@ async fn history_index_upgrade_and_writes_preserve_searchable_evidence() {
 }
 
 #[tokio::test]
+async fn upgrade_renames_the_legacy_general_session_source() {
+    let home = tempfile::tempdir().unwrap();
+    let db_path = home.path().join("data.db");
+    let pool = init_pool(&db_path).await.unwrap();
+    let previous = sqlx::migrate::Migrator {
+        migrations: MIGRATOR
+            .iter()
+            .take_while(|migration| migration.version < 20261121180000)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into(),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    previous.run(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO conversations (id, title, source, created_at, updated_at) \
+         VALUES ('general', 'Existing conversation', 'mobile', 'created', 'updated')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let upgraded = open_and_migrate(&db_path).await.unwrap();
+    let sources: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, source FROM conversations WHERE id IN ('desktop', 'general') ORDER BY id",
+    )
+    .fetch_all(&upgraded)
+    .await
+    .unwrap();
+    let sources: Vec<_> = sources
+        .iter()
+        .map(|(id, source)| (id.as_str(), source.as_str()))
+        .collect();
+    assert_eq!(sources, [("desktop", "desktop"), ("general", "session")]);
+}
+
+#[tokio::test]
 async fn fresh_database_migrates_and_reopens() {
     let home = tempfile::tempdir().expect("temp dir");
     let db_path = home.path().join("data.db");

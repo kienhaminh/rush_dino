@@ -129,7 +129,7 @@ async fn assistant_thinking(pool: &sqlx::SqlitePool, conversation_id: &str) -> V
 async fn create_conversation(client: &reqwest::Client, base: &str) -> String {
     let created: Value = client
         .post(format!("{base}/api/conversations"))
-        .json(&json!({"title": "reasoning", "source": "mobile"}))
+        .json(&json!({"title": "reasoning", "source": "session"}))
         .send()
         .await
         .unwrap()

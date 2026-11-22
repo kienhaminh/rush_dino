@@ -74,6 +74,10 @@ _Avoid_: Icon, profile picture
 
 ### Sessions
 
+**General session**:
+A user conversation besides Main that the operator opened deliberately (source `session`) and that accepts new work. Only Main among agents lists or opens it. See [Chat with Main](features/chat.md).
+_Avoid_: mobile session, side chat
+
 **Agent session**:
 An isolated conversation and tool execution context using an Agent definition. Each session keeps its own execution scope, trace and result.
 
