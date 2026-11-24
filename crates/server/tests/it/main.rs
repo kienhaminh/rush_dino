@@ -75,6 +75,7 @@ mod provider_secrets;
 mod reasoning_persistence;
 mod refresh_prompt;
 mod reply_surface;
+mod roster_and_loops;
 mod run_overrides;
 mod run_titles;
 mod runtime_clock;

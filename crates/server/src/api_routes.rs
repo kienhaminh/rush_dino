@@ -206,8 +206,25 @@ api_routes! {
     "/api/team-activity/:id" {
         GET routes::team_activity::get_team_activity_message => "Get an agent team message",
     }
+    "/api/agents/catalog" {
+        GET routes::agents::list_starter_catalog => "List opt-in starter teammate templates",
+    }
+    "/api/agents/catalog/:id/install" {
+        POST routes::agents::install_starter_template => "Install a starter teammate template",
+    }
     "/api/agents/progress" {
         GET routes::agent_progress::get_agent_progress => "Progress of working agents",
+    }
+    "/api/agent-loops" {
+        GET routes::agent_loops::list_loops => "List recurring agent loops",
+        POST routes::agent_loops::create_loop => "Create a recurring agent loop",
+    }
+    "/api/agent-loops/:id" {
+        PATCH routes::agent_loops::update_loop => "Update a recurring agent loop",
+        DELETE routes::agent_loops::delete_loop => "Delete a recurring agent loop",
+    }
+    "/api/agent-loops/:id/run" {
+        POST routes::agent_loops::run_loop => "Trigger a recurring agent loop immediately",
     }
     "/api/agents/:id" {
         DELETE routes::agents::delete_agent => Main "Delete an agent",

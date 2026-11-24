@@ -1,3 +1,4 @@
+pub mod agent_loops;
 pub mod agent_progress;
 mod agent_runtime_view;
 pub mod agent_team;

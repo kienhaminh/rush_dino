@@ -92,7 +92,7 @@ pub struct AgentEngine {
     pub(crate) background: crate::background_model::BackgroundModels,
     pub(crate) images: Arc<crate::images::ImageGenerator>,
     pub(crate) process_launcher: Arc<crate::engine_background_processes::ProcessLauncher>,
-    inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
+    pub(crate) inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
     inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
     pub(crate) pending_epoch_cache: Arc<crate::pending_epoch_cache::PendingEpochCache>,
 }

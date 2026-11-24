@@ -21,13 +21,17 @@ import {
   PageHeading,
 } from "../../components/PageHeading";
 import { AgentAvatar } from "./AgentAvatar";
-import { agentsApi, agentKeys } from "./api";
+import { AgentEditor } from "./AgentEditor";
+import { AgentLoopsPanel } from "./AgentLoopsPanel";
+import { AgentMoodBadge } from "./AgentMoodBadge";
+import { agentsApi, agentKeys, oversightLabel } from "./api";
 import type { AgentFile } from "./api";
 import { AgentFileEditor } from "./AgentFileEditor";
 
 export function AgentPage() {
   const { id = "" } = useParams();
   const [editing, setEditing] = useState<AgentFile | null>(null);
+  const [editingContract, setEditingContract] = useState(false);
   const client = useQueryClient();
   const list = useQuery({
     queryKey: agentKeys.all,
@@ -71,31 +75,65 @@ export function AgentPage() {
             </Button>
             <PageHeading
               title={
-                <span className="flex items-center gap-3">
+                <span className="flex flex-wrap items-center gap-3">
                   <AgentAvatar id={agent.id} name={agent.name} size={56} />
                   <span>{agent.name}</span>
+                  <AgentMoodBadge mood={agent.mood} title={agent.activeTask} />
+                  {(agent.pendingInboxCount ?? 0) > 0 ? (
+                    <Badge variant="attention">
+                      {agent.pendingInboxCount} queued
+                    </Badge>
+                  ) : null}
                 </span>
               }
               subtitle={agent.description}
             >
-              {agent.pausedReason ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={resume.isPending}
-                  onClick={() => resume.mutate()}
+                  onClick={() => setEditingContract(true)}
                 >
-                  Resume
+                  Edit contract
                 </Button>
-              ) : null}
+                {agent.pausedReason ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={resume.isPending}
+                    onClick={() => resume.mutate()}
+                  >
+                    Resume
+                  </Button>
+                ) : null}
+              </div>
             </PageHeading>
             <ErrorNotice error={resume.error} />
             <DetailSection title="Runtime">
               <dl>
                 <DetailRow label="Model" value={agent.resolvedModel} />
                 <DetailRow label="Tier" value={agent.modelTier} />
+                <DetailRow label="Active task" value={agent.activeTask} />
                 <DetailRow label="Role" value={agent.teamRole} />
               </dl>
+            </DetailSection>
+            <DetailSection title="Bot contract">
+              <dl>
+                <DetailRow label="Owns" value={agent.owns} />
+                <DetailRow label="Anti-jobs" value={agent.antiJobs} />
+                <DetailRow
+                  label="Oversight"
+                  value={oversightLabel(agent.oversight)}
+                />
+                <DetailRow
+                  label="Proof requirements"
+                  value={agent.proofRequirements}
+                />
+                <DetailRow label="Temperament" value={agent.temperament} />
+              </dl>
+            </DetailSection>
+            <DetailSection title="Recurring loops">
+              <AgentLoopsPanel agentId={agent.id} />
             </DetailSection>
             <DetailSection title="Instructions and workspace files">
               <Accordion multiple>
@@ -171,6 +209,12 @@ export function AgentPage() {
                 agentId={id}
                 file={editing}
                 onClose={() => setEditing(null)}
+              />
+            ) : null}
+            {editingContract ? (
+              <AgentEditor
+                agent={agent}
+                onClose={() => setEditingContract(false)}
               />
             ) : null}
           </>

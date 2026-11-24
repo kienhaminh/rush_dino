@@ -1,3 +1,4 @@
+pub mod agent_loops;
 pub mod agent_manager;
 pub mod agent_message_store;
 pub mod agent_progress;
@@ -71,6 +72,7 @@ pub mod seatbelt;
 pub mod session_hook;
 pub mod sessions;
 pub mod skill_manager;
+pub mod starter_catalog;
 mod steering;
 pub mod system_broker;
 pub mod system_prompt;
@@ -84,11 +86,13 @@ pub mod tracing;
 mod usage_accounting;
 pub mod usage_metrics_store;
 
+pub use agent_loops::{AgentLoop, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput};
 pub use agent_manager::{AgentManager, AgentTemplate, OversightLevel};
 pub use agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore};
 pub use agent_progress::{
-    AgentProgressAgentIdentity, AgentProgressCard, AgentProgressCardStatus, AgentProgressColumns,
-    AgentProgressEvent, AgentProgressLane, AgentProgressSummary,
+    derive_agent_statuses, AgentLiveStatus, AgentMood, AgentProgressAgentIdentity,
+    AgentProgressCard, AgentProgressCardStatus, AgentProgressColumns, AgentProgressEvent,
+    AgentProgressLane, AgentProgressSummary,
 };
 pub use background_scope::BackgroundKind;
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput};
@@ -99,6 +103,9 @@ pub use runtime::{
 };
 pub use session_hook::{ChildRunStartParams, RuntimeSessionHook, ToolSessionHook};
 pub use skill_manager::{Skill, SkillManager};
+pub use starter_catalog::{
+    install_starter_template, list_starter_catalog, StarterCatalogItem, StarterTemplateSpec,
+};
 pub use system_broker::{
     InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType, InputFormSection,
     InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult, InputRequestSpec,
@@ -109,7 +116,7 @@ pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricSnapshot, UsageMetricsStore};
 
 pub use team_ops::{
-    assign_work, default_temperament, handoff, list_teammates, persist_teammate,
+    assign_work, create_agent, default_temperament, handoff, list_teammates, persist_teammate,
     teammate_is_data_capable, validate_oversight, AssignWorkInput, AssignmentRecord, HandoffInput,
     PersistTeammateInput, DEFAULT_TEMPERAMENTS, OPERATOR_ID,
 };

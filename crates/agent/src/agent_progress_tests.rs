@@ -1,0 +1,127 @@
+use super::*;
+use crate::system_broker::{InputRequestKind, InputRequestPayload, InputRequestSpec};
+
+fn input_req(conversation_id: &str, title: &str) -> InputRequest {
+    InputRequest {
+        request_id: "req-1".to_owned(),
+        session_id: conversation_id.to_owned(),
+        conversation_id: conversation_id.to_owned(),
+        run_id: None,
+        payload: InputRequestPayload {
+            spec: InputRequestSpec {
+                version: 1,
+                columns: 1,
+                kind: InputRequestKind::Question,
+                title: title.to_owned(),
+                description: None,
+                submit_label: None,
+                cancel_label: None,
+                fields: vec![],
+                sections: vec![],
+            },
+            approval: None,
+        },
+        created_at: "2026-11-25T00:00:00Z".to_owned(),
+    }
+}
+
+fn run_signal(state: RunState, active_tool: Option<&str>) -> ActiveRunSignal {
+    ActiveRunSignal {
+        id: "run-1".to_owned(),
+        state,
+        session_id: Some("scout".to_owned()),
+        conversation_id: Some("inbox-scout@desktop".to_owned()),
+        source: None,
+        title: "Inspecting release notes".to_owned(),
+        active_tool: active_tool.map(str::to_owned),
+    }
+}
+
+#[test]
+fn derives_all_six_working_moods_with_clear_precedence() {
+    // 1. Idle when nothing is active.
+    let idle = derive_agent_live_status("scout", ItemHealth::default(), &[], &[], &[]);
+    assert_eq!(idle.mood, AgentMood::Idle);
+    assert_eq!(idle.pending_inbox_count, 0);
+    assert_eq!(idle.active_task, None);
+
+    // 2. Focused when running an ordinary tool or processing an operator request.
+    let focused = derive_agent_live_status(
+        "scout",
+        ItemHealth::default(),
+        &[run_signal(RunState::Running, Some("write"))],
+        &[ActiveMessageSignal {
+            from_agent: "operator".to_owned(),
+            to_agent: "scout".to_owned(),
+            content: "queued work".to_owned(),
+            state: AgentMessageState::Pending,
+            kind: "request".to_owned(),
+        }],
+        &[],
+    );
+    assert_eq!(focused.mood, AgentMood::Focused);
+    assert_eq!(focused.pending_inbox_count, 1);
+    assert_eq!(
+        focused.active_task.as_deref(),
+        Some("Inspecting release notes")
+    );
+
+    // 3. Researching when running web/file inspection tools.
+    let researching = derive_agent_live_status(
+        "scout",
+        ItemHealth::default(),
+        &[run_signal(RunState::Running, Some("web_search"))],
+        &[],
+        &[],
+    );
+    assert_eq!(researching.mood, AgentMood::Researching);
+
+    // 4. Collaborating when calling message_agent or trading messages with peers.
+    let collaborating = derive_agent_live_status(
+        "scout",
+        ItemHealth::default(),
+        &[],
+        &[ActiveMessageSignal {
+            from_agent: "scout".to_owned(),
+            to_agent: "scribe".to_owned(),
+            content: "Draft summary from these notes".to_owned(),
+            state: AgentMessageState::Pending,
+            kind: "handoff".to_owned(),
+        }],
+        &[],
+    );
+    assert_eq!(collaborating.mood, AgentMood::Collaborating);
+    assert_eq!(
+        collaborating.active_task.as_deref(),
+        Some("Draft summary from these notes")
+    );
+
+    // 5. WaitingApproval takes precedence over running tools.
+    let waiting = derive_agent_live_status(
+        "scout",
+        ItemHealth::default(),
+        &[run_signal(RunState::Running, Some("web_search"))],
+        &[],
+        &[input_req("desktop", "Scout wants to run a risky command")],
+    );
+    assert_eq!(waiting.mood, AgentMood::WaitingApproval);
+    assert_eq!(
+        waiting.active_task.as_deref(),
+        Some("Scout wants to run a risky command")
+    );
+
+    // 6. Blocked (auto_pause) overrides everything else.
+    let blocked = derive_agent_live_status(
+        "scout",
+        ItemHealth {
+            consecutive_failures: 3,
+            failing_run_ids: vec!["r1".to_owned()],
+            paused_reason: Some("auto_paused_failures".to_owned()),
+            paused_at: Some("2026-11-25T00:00:00Z".to_owned()),
+        },
+        &[run_signal(RunState::Running, Some("web_search"))],
+        &[],
+        &[input_req("desktop", "Scout wants to run a risky command")],
+    );
+    assert_eq!(blocked.mood, AgentMood::Blocked);
+}

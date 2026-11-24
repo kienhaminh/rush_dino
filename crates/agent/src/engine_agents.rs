@@ -1,8 +1,17 @@
+use std::collections::HashMap;
+
 use rushdino_common::Result;
 
 use crate::{
+    agent_loops::{AgentLoop, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput},
     agent_manager::AgentTemplate,
-    agent_progress::{build_lanes_from_conversation_store, AgentProgressLane},
+    agent_message_store::AgentMessage,
+    agent_progress::{
+        build_lanes_from_conversation_store, derive_agent_statuses, AgentLiveStatus,
+        AgentProgressLane, AgentProgressWindow,
+    },
+    starter_catalog::{self, StarterCatalogItem},
+    system_broker::InputRequest,
 };
 
 impl crate::engine::AgentEngine {
@@ -139,16 +148,93 @@ impl crate::engine::AgentEngine {
         lookback_minutes: u32,
         per_column: usize,
         active_window_seconds: u32,
+        pending_input_requests: &[InputRequest],
     ) -> Result<Vec<AgentProgressLane>> {
         let templates = self.agent_manager.list();
         build_lanes_from_conversation_store(
             self.conversation.as_ref(),
+            self.inbox_dispatcher.safety.auto_pause.as_ref(),
+            pending_input_requests,
             templates,
-            lookback_minutes,
-            per_column,
-            active_window_seconds,
-            chrono::Utc::now(),
+            AgentProgressWindow {
+                lookback_minutes,
+                per_column,
+                active_window_seconds,
+                now: chrono::Utc::now(),
+            },
         )
         .await
+    }
+
+    pub async fn derive_agent_statuses(
+        &self,
+        agent_ids: &[String],
+        pending_input_requests: &[InputRequest],
+    ) -> Result<HashMap<String, AgentLiveStatus>> {
+        derive_agent_statuses(
+            self.pool.as_ref(),
+            self.inbox_dispatcher.safety.auto_pause.as_ref(),
+            pending_input_requests,
+            agent_ids,
+        )
+        .await
+    }
+
+    pub fn list_starter_catalog(&self) -> Vec<StarterCatalogItem> {
+        starter_catalog::list_starter_catalog(&self.agent_manager)
+    }
+
+    pub async fn install_starter_template(&self, id: &str) -> Result<AgentTemplate> {
+        let spec = starter_catalog::find_starter_spec(id).ok_or_else(|| {
+            rushdino_common::AppError::NotFound(format!("unknown starter template: {id}"))
+        })?;
+        crate::team_ops::validate_capabilities(
+            &self.tool_registry,
+            &self.skill_manager,
+            Some(spec.tools),
+            None,
+        )?;
+        starter_catalog::install_starter_template(&self.agent_manager, id)
+    }
+
+    pub async fn list_agent_loops(&self, agent_id: Option<&str>) -> Result<Vec<AgentLoop>> {
+        AgentLoopStore::new(self.pool.clone()).list(agent_id).await
+    }
+
+    pub async fn create_agent_loop(&self, input: CreateAgentLoopInput) -> Result<AgentLoop> {
+        AgentLoopStore::new(self.pool.clone())
+            .create(&self.agent_manager, input, chrono::Utc::now())
+            .await
+    }
+
+    pub async fn update_agent_loop(
+        &self,
+        id: &str,
+        input: UpdateAgentLoopInput,
+    ) -> Result<AgentLoop> {
+        AgentLoopStore::new(self.pool.clone())
+            .update(id, input, chrono::Utc::now())
+            .await
+    }
+
+    pub async fn delete_agent_loop(&self, id: &str) -> Result<()> {
+        AgentLoopStore::new(self.pool.clone()).delete(id).await
+    }
+
+    pub async fn run_agent_loop_now(&self, id: &str) -> Result<(AgentLoop, AgentMessage)> {
+        AgentLoopStore::new(self.pool.clone())
+            .run_now(
+                id,
+                &self.agent_manager,
+                &self.message_store,
+                self.inbox_dispatcher.safety.auto_pause.as_ref(),
+                Some(&self.background),
+                chrono::Utc::now(),
+            )
+            .await
+    }
+
+    pub async fn tick_agent_loops(&self) -> Result<usize> {
+        self.inbox_dispatcher.tick_agent_loops().await
     }
 }

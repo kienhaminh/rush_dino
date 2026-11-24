@@ -44,6 +44,10 @@ pub struct AgentListItem {
     pub resolved_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_source: Option<&'static str>,
+    pub mood: rushdino_agent::AgentMood,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_task: Option<String>,
+    pub pending_inbox_count: usize,
     #[serde(flatten)]
     pub health: rushdino_agent::safety::ItemHealth,
 }
@@ -79,6 +83,9 @@ pub(crate) fn agent_to_list_item(
         model: agent.model,
         resolved_model: None,
         model_source: None,
+        mood: rushdino_agent::AgentMood::Idle,
+        active_task: None,
+        pending_inbox_count: 0,
         health: Default::default(),
     }
 }

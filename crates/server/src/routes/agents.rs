@@ -42,20 +42,22 @@ pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_jso
     items.sort_by(|a, b| a.name.cmp(&b.name));
 
     let agents_dir = config.data_dir.join("agents");
-    let mut health = state
-        .runtime
-        .safety()
-        .auto_pause
-        .health_map(ItemKind::Agent)
+    let agent_ids: Vec<String> = items.iter().map(|agent| agent.name.clone()).collect();
+    let pending_inputs = state.input_gate.list_pending().await;
+    let mut statuses = engine
+        .derive_agent_statuses(&agent_ids, &pending_inputs)
         .await?;
     let mapped = items
         .into_iter()
         .map(|agent| {
             let workspace = agent_workspace(&agents_dir, &agent.name);
-            let agent_health = health.remove(&agent.name).unwrap_or_default();
+            let status = statuses.remove(&agent.name).unwrap_or_default();
             let choice = engine.resolve_agent_model(&agent);
             AgentListItem {
-                health: agent_health,
+                mood: status.mood,
+                active_task: status.active_task,
+                pending_inbox_count: status.pending_inbox_count,
+                health: status.health,
                 resolved_model: Some(choice.model),
                 model_source: Some(choice.source),
                 ..agent_to_list_item(agent, workspace)
@@ -79,11 +81,56 @@ pub async fn resume_agent(
     auto_pause.reset(ItemKind::Agent, &id).await?;
     let workspace = agent_workspace(&state.config().data_dir.join("agents"), &id);
     let choice = engine.resolve_agent_model(&agent);
+    let pending_inputs = state.input_gate.list_pending().await;
+    let status = engine
+        .derive_agent_statuses(std::slice::from_ref(&id), &pending_inputs)
+        .await?
+        .remove(&id)
+        .unwrap_or_default();
     let item = AgentListItem {
-        health: auto_pause.health(ItemKind::Agent, &id).await?,
+        mood: status.mood,
+        active_task: status.active_task,
+        pending_inbox_count: status.pending_inbox_count,
+        health: status.health,
         resolved_model: Some(choice.model),
         model_source: Some(choice.source),
         ..agent_to_list_item(agent, workspace)
+    };
+    Ok(Json(item))
+}
+
+/// Lists the opt-in anti-generalist starter team templates.
+pub async fn list_starter_catalog(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>> {
+    let engine = state.engine()?;
+    let items = engine.list_starter_catalog();
+    Ok(Json(serde_json::json!({ "items": items })))
+}
+
+/// Installs one opt-in starter template by id, refusing duplicates with 409 Conflict.
+pub async fn install_starter_template(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<AgentListItem>> {
+    let engine = state.engine()?;
+    let template = engine.install_starter_template(&id).await?;
+    let workspace = agent_workspace(&state.config().data_dir.join("agents"), &template.name);
+    let choice = engine.resolve_agent_model(&template);
+    let pending_inputs = state.input_gate.list_pending().await;
+    let status = engine
+        .derive_agent_statuses(std::slice::from_ref(&template.name), &pending_inputs)
+        .await?
+        .remove(&template.name)
+        .unwrap_or_default();
+    let item = AgentListItem {
+        mood: status.mood,
+        active_task: status.active_task,
+        pending_inbox_count: status.pending_inbox_count,
+        health: status.health,
+        resolved_model: Some(choice.model),
+        model_source: Some(choice.source),
+        ..agent_to_list_item(template, workspace)
     };
     Ok(Json(item))
 }

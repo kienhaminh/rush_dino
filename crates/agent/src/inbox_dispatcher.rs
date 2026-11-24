@@ -125,6 +125,7 @@ impl InboxDispatcher {
             let mut active = HashSet::new();
             let mut worker_names = HashMap::<tokio::task::Id, String>::new();
             loop {
+                let mut heartbeat_fired = false;
                 tokio::select! {
                     _ = stopped.changed() => {
                         workers.abort_all();
@@ -132,7 +133,9 @@ impl InboxDispatcher {
                         break;
                     }
                     _ = self.message_notify.notified() => {}
-                    _ = heartbeat.tick() => {}
+                    _ = heartbeat.tick() => {
+                        heartbeat_fired = true;
+                    }
                     completed = workers.join_next_with_id(), if !workers.is_empty() => {
                         match completed {
                             Some(Ok((id, (name, result)))) => {
@@ -152,6 +155,11 @@ impl InboxDispatcher {
                             }
                             None => {}
                         }
+                    }
+                }
+                if heartbeat_fired {
+                    if let Err(error) = self.tick_agent_loops().await {
+                        tracing::warn!(%error, "agent loops heartbeat tick error");
                     }
                 }
                 let queue_keys = match self.pending_agents().await {
@@ -229,6 +237,19 @@ impl InboxDispatcher {
         queue_keys.sort();
         queue_keys.dedup();
         Ok(queue_keys)
+    }
+
+    pub async fn tick_agent_loops(&self) -> Result<usize> {
+        let store = crate::agent_loops::AgentLoopStore::new(self.turn.conversation.pool().clone());
+        store
+            .dispatch_due(
+                self.turn.agent_manager.as_ref(),
+                self.store.as_ref(),
+                self.safety.auto_pause.as_ref(),
+                self.background.as_ref(),
+                chrono::Utc::now(),
+            )
+            .await
     }
 
     #[cfg(test)]

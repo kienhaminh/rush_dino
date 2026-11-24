@@ -110,7 +110,17 @@ pub async fn persist_agent(
         .await?;
     let workspace = agent_workspace(&config.data_dir.join("agents"), &template.name);
     let choice = engine.resolve_agent_model(&template);
+    let pending_inputs = state.input_gate.list_pending().await;
+    let status = engine
+        .derive_agent_statuses(std::slice::from_ref(&template.name), &pending_inputs)
+        .await?
+        .remove(&template.name)
+        .unwrap_or_default();
     let mut item = agent_to_list_item(template, workspace);
+    item.mood = status.mood;
+    item.active_task = status.active_task;
+    item.pending_inbox_count = status.pending_inbox_count;
+    item.health = status.health;
     item.resolved_model = Some(choice.model);
     item.model_source = Some(choice.source);
     Ok(Json(item))

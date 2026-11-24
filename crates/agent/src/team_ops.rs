@@ -211,6 +211,15 @@ pub fn teammate_is_data_capable(template: &AgentTemplate) -> bool {
         .any(|tool| matches!(tool, "read" | "write" | "edit" | "bash" | "glob" | "grep"))
 }
 
+/// Create a brand-new teammate on disk, refusing duplicates with `409 Conflict`.
+pub fn create_agent(
+    manager: &AgentManager,
+    mut input: PersistTeammateInput,
+) -> Result<AgentTemplate> {
+    input.create = true;
+    persist_teammate(manager, input)
+}
+
 /// Persist (create or update) a teammate via [`AgentManager::save`], then reload it.
 pub fn persist_teammate(
     manager: &AgentManager,
