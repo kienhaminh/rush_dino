@@ -178,7 +178,7 @@ pub async fn refresh_runtime_from_disk(
                 mgr.register_into(&engine_inner.tool_registry);
             }
             if let Some(spaces) = runtime.spaces() {
-                spaces.register_into(&engine_inner.tool_registry);
+                spaces.register_into_engine(&engine_inner);
             }
             let engine = Arc::new(engine_inner);
             if let Some(previous) = runtime.engine_opt() {

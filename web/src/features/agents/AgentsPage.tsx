@@ -112,6 +112,9 @@ function AgentCard({
         </CardDescription>
         <div className="agent-card-tags">
           {isMain ? <Badge variant="secondary">Main</Badge> : null}
+          {agent.spaceOwner ? (
+            <Badge variant="outline">Space: {agent.spaceOwner}</Badge>
+          ) : null}
           {agent.oversight ? (
             <Badge variant="outline">{oversightLabel(agent.oversight)}</Badge>
           ) : null}

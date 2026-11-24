@@ -40,7 +40,7 @@ Why: UI actions in Main would block typed messages and mix machine-made prompts 
 - **Anti-generalist rule.** Split a teammate only when goal, tools, working style, oversight boundary or cadence differs; avoid vague "general helper" definitions without concrete `owns` and `proof_requirements`. New teammates default to `review` oversight and `inbox_enabled: true`.
 - **Sessions are isolated.** Session identity, transcript, workspace, queue and authority are independent of the definition. Reusing an Agent never transfers another execution's context or permissions.
 - **Only Main changes the team.** Of agents, only Main creates or changes a lasting definition, and only on an explicit operator request. Other sessions may read definitions.
-- **A Space's teammates join the same team.** They carry their Space as owner and are brought by the Space, not created by Main. Not built.
+- **A Space's teammates join the same team.** They carry their Space as owner (`space_owner`), are brought by the Space while it is on (never created, overwritten, or deleted by Main), and vanish cleanly when the Space is switched off without touching operator-created teammates.
 - **A session is not a sandbox.** Security levels, the fence, tool scope and run cancellation apply to every session.
 
 Why: per-task copies of agents drift and multiply. One definition per Agent with isolated sessions and an explicit Bot contract keeps role boundaries and verification clear without leaking context or authority between sessions. Keeping the starter catalog strictly opt-in preserves a minimal default home while still giving operators fast, well-scoped specialist templates.

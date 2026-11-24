@@ -65,8 +65,7 @@ impl RuntimeState {
         self.update_config(Arc::new(live));
         if let Some(host) = self.spaces() {
             let engine = self.engine_opt();
-            host.switch(&spaces.enabled, engine.as_ref().map(|e| &*e.tool_registry))
-                .await;
+            host.switch_engine(&spaces.enabled, engine.as_deref()).await;
         }
     }
 

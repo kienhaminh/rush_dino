@@ -33,6 +33,8 @@ rushdino-agent = { path = "../agent" }
 rushdino-common = { path = "../common" }
 rushdino-server = { path = "../server" }
 rushdino-security = { path = "../security" }
+rushdino-space = { path = "../space" }
+rushdino-space-coding = { path = "../space-coding" }
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 

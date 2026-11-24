@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/sidebar";
 import { request } from "../lib/http";
 import { learningApi, learningKeys } from "../features/learning/api";
+import { spaceKeys, spacesApi } from "../features/spaces/api";
 import { MascotAvatar } from "../features/chat/MascotAvatar";
 import { QuickNavigation } from "./QuickNavigation";
 import { SidebarToggle, WorkspaceRail } from "./WorkspaceRail";
@@ -36,6 +37,7 @@ const pageIcon: Record<string, QuietIconName> = {
   agents: "agents",
   learning: "learning",
   brain: "brain",
+  spaces: "spaces",
   settings: "settings",
 };
 
@@ -73,6 +75,17 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
     retry: false,
   });
   const pendingCount = pendingReviews.data?.proposals.length ?? 0;
+  const spacesQuery = useQuery({
+    queryKey: spaceKeys.all,
+    queryFn: ({ signal }) => spacesApi.list(signal),
+    refetchInterval: 30000,
+    retry: false,
+  });
+  const spaceScreens = Array.isArray(spacesQuery.data)
+    ? spacesQuery.data
+        .filter((space) => space.enabled)
+        .flatMap((space) => space.screens)
+    : [];
   const health = useQuery({
     queryKey: ["health"],
     queryFn: ({ signal }) =>
@@ -176,6 +189,18 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
             icon: "brain",
             active: page === "brain",
           },
+          {
+            to: "/spaces",
+            label: "Spaces",
+            icon: "spaces",
+            active: location.pathname === "/spaces",
+          },
+          ...spaceScreens.map((screen) => ({
+            to: screen.route,
+            label: screen.label,
+            icon: (screen.icon === "code" ? "code" : "spaces") as QuietIconName,
+            active: location.pathname === screen.route,
+          })),
         ]}
         settingsActive={isSettings}
         connection={connection}
@@ -289,6 +314,22 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                       <QuietIcon name="brain" />,
                       page === "brain",
                     )}
+                    {nav(
+                      "/spaces",
+                      "Spaces",
+                      <QuietIcon name="spaces" />,
+                      location.pathname === "/spaces",
+                    )}
+                    {spaceScreens.map((screen) =>
+                      nav(
+                        screen.route,
+                        screen.label,
+                        <QuietIcon
+                          name={screen.icon === "code" ? "code" : "spaces"}
+                        />,
+                        location.pathname === screen.route,
+                      ),
+                    )}
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>
@@ -356,14 +397,17 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
           <span className="shrink-0 text-sm font-semibold">
             {isChat || isSettings
               ? ""
-              : ((
-                  {
-                    agents: "Agents",
-                    learning: "Learning",
-                    brain: "Brain",
-                    settings: "Settings",
-                  } as Record<string, string>
-                )[page] ?? "RushDino")}
+              : location.pathname.startsWith("/spaces/coding")
+                ? "Coding"
+                : ((
+                    {
+                      agents: "Agents",
+                      learning: "Learning",
+                      brain: "Brain",
+                      spaces: "Spaces",
+                      settings: "Settings",
+                    } as Record<string, string>
+                  )[page] ?? "RushDino")}
           </span>
           <div
             ref={setActionsSlot}

@@ -150,7 +150,18 @@ pub async fn get_agent_runtime(
         .ok_or_else(|| AppError::Validation(format!("unknown agent: {id}")))?;
 
     let agents_dir = config.data_dir.join("agents");
-    let file = read_agent_file_record(&agents_dir, &id);
+    let file = if let Some(owner) = agent.space_owner.as_deref() {
+        AgentFileRecord {
+            name: format!("{id}.md"),
+            path: format!("space:{owner}"),
+            size: format_bytes(agent.system_prompt.len() as u64),
+            updated_at: "Space-managed".to_owned(),
+            missing: false,
+            content: agent.system_prompt.clone(),
+        }
+    } else {
+        read_agent_file_record(&agents_dir, &id)
+    };
     let mut files = vec![file];
 
     // Add workspace files
@@ -195,6 +206,20 @@ pub async fn update_agent_file(
         return Err(AppError::Validation(
             "invalid agent id or filename".to_owned(),
         ));
+    }
+
+    if let Some(owner) = state
+        .engine_opt()
+        .and_then(|engine| engine.get_agent_template(&agent_id))
+        .and_then(|agent| agent.space_owner)
+    {
+        return Err(AppError::Refused {
+            kind: rushdino_common::error::RefusalKind::Conflict,
+            code: "space_owned",
+            message: format!(
+                "teammate `{agent_id}` is owned by space `{owner}` and cannot be edited"
+            ),
+        });
     }
 
     let agents_dir = config.data_dir.join("agents");

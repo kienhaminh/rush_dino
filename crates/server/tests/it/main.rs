@@ -21,6 +21,7 @@ mod capabilities;
 mod cli_approval_restart;
 #[cfg(target_os = "macos")]
 mod codex_images;
+mod coding_space;
 mod config_concurrency;
 mod conversation_updates;
 mod dangerous_commands;

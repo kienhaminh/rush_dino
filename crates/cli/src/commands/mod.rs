@@ -17,6 +17,7 @@ pub mod search;
 pub mod sessions;
 pub mod skill_proposals;
 pub mod skills;
+pub mod spaces;
 pub mod start;
 pub mod status;
 pub mod stop;

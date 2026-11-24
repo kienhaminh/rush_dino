@@ -89,13 +89,15 @@ export function AgentPage() {
               subtitle={agent.description}
             >
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setEditingContract(true)}
-                >
-                  Edit contract
-                </Button>
+                {!agent.spaceOwner ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setEditingContract(true)}
+                  >
+                    Edit contract
+                  </Button>
+                ) : null}
                 {agent.pausedReason ? (
                   <Button
                     type="button"
@@ -115,6 +117,9 @@ export function AgentPage() {
                 <DetailRow label="Tier" value={agent.modelTier} />
                 <DetailRow label="Active task" value={agent.activeTask} />
                 <DetailRow label="Role" value={agent.teamRole} />
+                {agent.spaceOwner ? (
+                  <DetailRow label="Space owner" value={agent.spaceOwner} />
+                ) : null}
               </dl>
             </DetailSection>
             <DetailSection title="Bot contract">
@@ -152,14 +157,16 @@ export function AgentPage() {
                         <pre className="w-full rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap break-words">
                           {file.content || "No content yet."}
                         </pre>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setEditing(file)}
-                        >
-                          Edit file
-                        </Button>
+                        {!agent.spaceOwner ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setEditing(file)}
+                          >
+                            Edit file
+                          </Button>
+                        ) : null}
                       </div>
                     </AccordionContent>
                   </AccordionItem>

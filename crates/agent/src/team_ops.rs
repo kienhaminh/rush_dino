@@ -257,6 +257,15 @@ pub fn persist_teammate(
     }
 
     let existing = manager.get(&name);
+    if let Some(owner) = existing.as_ref().and_then(|t| t.space_owner.as_deref()) {
+        return Err(AppError::Refused {
+            kind: rushdino_common::error::RefusalKind::Conflict,
+            code: "space_owned",
+            message: format!(
+                "teammate `{name}` is owned by space `{owner}` and cannot be overwritten"
+            ),
+        });
+    }
     if input.create && existing.is_some() {
         return Err(AppError::Conflict(format!(
             "an agent with id {name:?} already exists"
@@ -350,6 +359,7 @@ pub fn persist_teammate(
         anti_jobs,
         oversight,
         proof_requirements,
+        space_owner: None,
         sandbox_policy: existing.as_ref().and_then(|t| t.sandbox_policy.clone()),
     };
 

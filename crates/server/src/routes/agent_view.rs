@@ -33,6 +33,8 @@ pub struct AgentListItem {
     pub oversight: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proof_requirements: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_owner: Option<String>,
     /// The capability tier chosen for this agent: fast, balanced or deep.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_tier: Option<String>,
@@ -79,6 +81,7 @@ pub(crate) fn agent_to_list_item(
         anti_jobs: agent.anti_jobs,
         oversight: agent.oversight.map(|level| level.as_str().to_owned()),
         proof_requirements: agent.proof_requirements,
+        space_owner: agent.space_owner,
         model_tier: agent.model_tier,
         model: agent.model,
         resolved_model: None,

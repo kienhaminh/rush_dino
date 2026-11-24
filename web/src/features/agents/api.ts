@@ -28,6 +28,7 @@ export type Agent = {
   resolvedModel?: string;
   modelTier?: string;
   teamRole?: string | null;
+  spaceOwner?: string | null;
   mood?: AgentMood;
   activeTask?: string | null;
   pendingInboxCount?: number;

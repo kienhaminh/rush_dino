@@ -220,6 +220,7 @@ fn is_workspace_route(path: &str) -> bool {
         "learning",
         "automations",
         "brain",
+        "spaces",
         "settings",
         "team-activity",
     ];

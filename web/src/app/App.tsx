@@ -33,6 +33,16 @@ const BrainPage = lazy(() =>
     default: module.BrainPage,
   })),
 );
+const SpacesPage = lazy(() =>
+  import("../features/spaces/SpacesPage").then((module) => ({
+    default: module.SpacesPage,
+  })),
+);
+const CodingSpacePage = lazy(() =>
+  import("../features/spaces/CodingSpacePage").then((module) => ({
+    default: module.CodingSpacePage,
+  })),
+);
 const SettingsPage = lazy(() =>
   import("../features/settings/SettingsPage").then((module) => ({
     default: module.SettingsPage,
@@ -62,6 +72,8 @@ export function App() {
         <Route path="learning" element={<LearningPage />} />
         <Route path="brain" element={<Navigate to="/brain/memory" replace />} />
         <Route path="brain/:tab" element={<BrainPage />} />
+        <Route path="spaces" element={<SpacesPage />} />
+        <Route path="spaces/coding" element={<CodingSpacePage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/chat" replace />} />
       </Route>

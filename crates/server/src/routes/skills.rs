@@ -94,8 +94,9 @@ pub async fn list_skills(State(state): State<AppState>) -> Result<Json<SkillsLis
         .list_skills()?
         .into_iter()
         .map(|skill| {
+            let space_owner = engine.skill_manager().space_owner(&skill.name);
             let used_by = users.remove(&skill.name).unwrap_or_default();
-            map_skill(config.as_ref(), skill, used_by)
+            map_skill(config.as_ref(), skill, used_by, space_owner.as_deref())
         })
         .collect::<Vec<_>>();
     items.sort_by(|a, b| a.name.cmp(&b.name));
@@ -125,7 +126,7 @@ pub async fn upsert_skill(
     };
     engine.save_skill(&skill)?;
 
-    Ok(Json(map_skill(config.as_ref(), skill, Vec::new())))
+    Ok(Json(map_skill(config.as_ref(), skill, Vec::new(), None)))
 }
 
 pub async fn delete_skill(
@@ -156,17 +157,22 @@ fn map_skill(
     config: &rushdino_common::AppConfig,
     skill: Skill,
     used_by: Vec<SkillUser>,
+    space_owner: Option<&str>,
 ) -> SkillRecord {
-    let is_built_in = is_built_in_skill_name(&skill.name);
-    SkillRecord {
-        enabled: !config.capabilities.disabled_skills.contains(&skill.name),
-        path: config
+    let is_built_in = is_built_in_skill_name(&skill.name) || space_owner.is_some();
+    let path = match space_owner {
+        Some(owner) => format!("space:{owner}/skills/{}/SKILL.md", skill.name),
+        None => config
             .data_dir
             .join("skills")
             .join(&skill.name)
             .join("SKILL.md")
             .display()
             .to_string(),
+    };
+    SkillRecord {
+        enabled: !config.capabilities.disabled_skills.contains(&skill.name),
+        path,
         name: skill.name,
         description: skill.description,
         instructions: skill.instructions,

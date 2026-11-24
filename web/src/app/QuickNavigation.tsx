@@ -20,6 +20,7 @@ export function QuickNavigation({ onClose }: { onClose: () => void }) {
     },
     { label: "Learning", detail: "Dream changes and pins", to: "/learning" },
     { label: "Brain", detail: "Memory, skills", to: "/brain" },
+    { label: "Spaces", detail: "Domain modules", to: "/spaces" },
     { label: "General", detail: "Settings", to: "/settings" },
     {
       label: "Providers",

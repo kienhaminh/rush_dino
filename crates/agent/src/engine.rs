@@ -318,6 +318,10 @@ impl AgentEngine {
         &self.skill_manager
     }
 
+    pub fn agent_manager(&self) -> &AgentManager {
+        &self.agent_manager
+    }
+
     pub fn tool_registry(&self) -> &ToolRegistry {
         &self.tool_registry
     }

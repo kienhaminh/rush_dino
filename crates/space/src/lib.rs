@@ -1,10 +1,11 @@
 //! The Space contract: what a Space module declares, and the core's ledger that installs,
 //! upgrades and uninstalls it so the schema returns to what it was before.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
-use rushdino_agent::tool_registry::Tool;
-use rushdino_common::{AppError, Result};
+use rushdino_agent::{tool_registry::Tool, AgentTemplate, OversightLevel, Skill};
+use rushdino_common::{models::DESKTOP_CONVERSATION_ID, skill_format, AppError, Result};
+use serde::Serialize;
 use sqlx::SqlitePool;
 
 mod ledger;
@@ -22,6 +23,108 @@ pub struct SpaceMigration {
     pub sql: &'static str,
 }
 
+/// A Space-owned teammate definition that joins the live team while the Space is on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceTeammateSpec {
+    pub name: String,
+    pub description: String,
+    pub system_prompt: String,
+    pub icon: Option<String>,
+    pub tools: Option<String>,
+    pub skills: Option<String>,
+    pub color: Option<String>,
+    pub model_tier: Option<String>,
+    pub inbox_enabled: bool,
+    pub claim_tags: Option<String>,
+    pub temperament: Option<String>,
+    pub owns: Option<String>,
+    pub anti_jobs: Option<String>,
+    pub oversight: Option<OversightLevel>,
+    pub proof_requirements: Option<String>,
+}
+
+impl Default for SpaceTeammateSpec {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            description: String::new(),
+            system_prompt: String::new(),
+            icon: None,
+            tools: None,
+            skills: None,
+            color: None,
+            model_tier: None,
+            inbox_enabled: true,
+            claim_tags: None,
+            temperament: None,
+            owns: None,
+            anti_jobs: None,
+            oversight: Some(OversightLevel::Review),
+            proof_requirements: None,
+        }
+    }
+}
+
+impl SpaceTeammateSpec {
+    pub fn to_agent_template(&self, space_id: &str) -> AgentTemplate {
+        AgentTemplate {
+            name: self.name.clone(),
+            description: self.description.clone(),
+            system_prompt: self.system_prompt.clone(),
+            icon: self.icon.clone(),
+            tools: self.tools.clone(),
+            skills: self.skills.clone(),
+            color: self.color.clone(),
+            model: None,
+            model_tier: self.model_tier.clone(),
+            inbox_enabled: self.inbox_enabled,
+            claim_tags: self.claim_tags.clone(),
+            temperament: self.temperament.clone(),
+            owns: self.owns.clone(),
+            anti_jobs: self.anti_jobs.clone(),
+            oversight: self.oversight,
+            proof_requirements: self.proof_requirements.clone(),
+            space_owner: Some(space_id.to_owned()),
+            sandbox_policy: None,
+        }
+    }
+}
+
+/// A Space-bundled skill that joins the live skill catalog while the Space is on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceSkillSpec {
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    pub tools: Option<Vec<String>>,
+}
+
+impl SpaceSkillSpec {
+    pub fn to_skill(&self) -> Skill {
+        Skill {
+            name: self.name.clone(),
+            description: self.description.clone(),
+            instructions: self.instructions.clone(),
+            tools: self.tools.clone(),
+            metadata: Default::default(),
+            license: None,
+            compatibility: None,
+        }
+    }
+}
+
+/// A navigation screen exposed by an enabled Space.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceScreenSpec {
+    pub id: String,
+    pub label: String,
+    pub route: String,
+    pub icon: String,
+}
+
 /// A module that plugs into the core. The core never imports one; only a binary lists them.
 pub trait Space: Send + Sync {
     /// Lowercase letters and digits, starting with a letter; every object it creates is named `<id>_…`.
@@ -30,6 +133,18 @@ pub trait Space: Send + Sync {
     fn migrations(&self) -> &'static [SpaceMigration];
     /// Read-only functions Main may call while the Space is on, named `<id>_<name>`.
     fn main_tools(&self, reader: SpaceReader) -> Vec<Arc<dyn Tool>>;
+    /// Space-owned teammates active while the Space is on.
+    fn teammates(&self) -> Vec<SpaceTeammateSpec> {
+        Vec::new()
+    }
+    /// Space-bundled skills active while the Space is on.
+    fn skills(&self) -> Vec<SpaceSkillSpec> {
+        Vec::new()
+    }
+    /// UI screens registered while the Space is on.
+    fn screens(&self) -> Vec<SpaceScreenSpec> {
+        Vec::new()
+    }
 }
 
 /// A read-only connection to the operator database, handed to a Space's query functions.
@@ -86,4 +201,90 @@ pub fn checked_main_tools(space: &dyn Space, reader: SpaceReader) -> Result<Vec<
         )));
     }
     Ok(tools)
+}
+
+/// The teammates `space` declares, validated and tagged with `space_owner`.
+pub fn checked_teammates(space: &dyn Space) -> Result<Vec<AgentTemplate>> {
+    let id = space.id();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for spec in space.teammates() {
+        let name = spec.name.as_str();
+        if name.is_empty() || name.contains('/') || name.contains('\\') || name.starts_with('.') {
+            return Err(AppError::Validation(format!(
+                "space `{id}` teammate `{name}` has an invalid name"
+            )));
+        }
+        let normalized = name.to_lowercase().replace(' ', "-");
+        if normalized == DESKTOP_CONVERSATION_ID || normalized == "main" {
+            return Err(AppError::Validation(format!(
+                "space `{id}` teammate `{name}` uses a reserved name"
+            )));
+        }
+        if spec.description.trim().is_empty() {
+            return Err(AppError::Validation(format!(
+                "space `{id}` teammate `{name}` must have a non-empty description"
+            )));
+        }
+        if !seen.insert(spec.name.clone()) {
+            return Err(AppError::Validation(format!(
+                "space `{id}` declares teammate `{name}` twice"
+            )));
+        }
+        out.push(spec.to_agent_template(id));
+    }
+    Ok(out)
+}
+
+/// The skills `space` bundles, validated against the Agent Skills naming/description rules.
+pub fn checked_skills(space: &dyn Space) -> Result<Vec<Skill>> {
+    let id = space.id();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for spec in space.skills() {
+        skill_format::validate_name(&spec.name)?;
+        let desc = spec.description.trim();
+        if desc.is_empty() || desc.chars().count() > 1024 {
+            return Err(AppError::Validation(format!(
+                "space `{id}` skill `{}` description must be 1-1024 characters",
+                spec.name
+            )));
+        }
+        if !seen.insert(spec.name.clone()) {
+            return Err(AppError::Validation(format!(
+                "space `{id}` declares skill `{}` twice",
+                spec.name
+            )));
+        }
+        out.push(spec.to_skill());
+    }
+    Ok(out)
+}
+
+/// The screens `space` exposes, validated for non-empty fields and `/spaces/` routes.
+pub fn checked_screens(space: &dyn Space) -> Result<Vec<SpaceScreenSpec>> {
+    let id = space.id();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for screen in space.screens() {
+        if screen.id.trim().is_empty() || screen.label.trim().is_empty() {
+            return Err(AppError::Validation(format!(
+                "space `{id}` screen must have non-empty id and label"
+            )));
+        }
+        if !screen.route.starts_with("/spaces/") {
+            return Err(AppError::Validation(format!(
+                "space `{id}` screen `{}` route `{}` must start with `/spaces/`",
+                screen.id, screen.route
+            )));
+        }
+        if !seen.insert(screen.id.clone()) {
+            return Err(AppError::Validation(format!(
+                "space `{id}` declares screen `{}` twice",
+                screen.id
+            )));
+        }
+        out.push(screen);
+    }
+    Ok(out)
 }

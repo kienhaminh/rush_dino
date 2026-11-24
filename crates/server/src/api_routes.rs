@@ -384,6 +384,12 @@ api_routes! {
     "/api/spaces" {
         GET routes::spaces::list_spaces => "List the Spaces this build lists, installed and on or not",
     }
+    "/api/spaces/:id/toggle" {
+        POST routes::spaces::toggle_space => "Switch a Space on or off in config.toml and live runtime",
+    }
+    "/api/spaces/:id/query" {
+        POST routes::spaces::query_space => "Execute a read-only query function on an enabled Space",
+    }
     "/api/spaces/:id/uninstall" {
         POST routes::spaces::uninstall_space => "Uninstall a Space that is off, after a backup",
     }

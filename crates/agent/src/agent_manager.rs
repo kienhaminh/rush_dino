@@ -2,11 +2,12 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
+    sync::{Arc, RwLock},
 };
 
 use serde::{Deserialize, Serialize};
 
-use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
+use rushdino_common::{error::RefusalKind, models::DESKTOP_CONVERSATION_ID, AppError, Result};
 
 /// A teammate's behavioral autonomy tier, bounded by and never widening the install-wide Security level.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -97,6 +98,9 @@ pub struct AgentTemplate {
     /// Required proof of work before reporting completion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof_requirements: Option<String>,
+    /// Space id that owns this teammate while that Space is enabled; `None` for operator-created teammates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_owner: Option<String>,
     /// Optional sandbox policy loaded from `{agents_dir}/{name}/sandbox.yaml`.
     /// Present only when the file exists; absent for agents without a sandbox config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,21 +202,34 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
         anti_jobs,
         oversight,
         proof_requirements,
+        space_owner: None,
         // sandbox_policy is populated by AgentManager::get/list after parsing.
         sandbox_policy: None,
     };
     Some(template)
 }
 
-/// Manages agent templates stored as Markdown or TOML files in a directory.
+/// Manages agent templates stored as Markdown or TOML files in a directory, plus transient
+/// teammates contributed by currently enabled Spaces.
 #[derive(Clone)]
 pub struct AgentManager {
     agents_dir: PathBuf,
+    space_teammates: Arc<RwLock<Vec<AgentTemplate>>>,
 }
 
 impl AgentManager {
     pub fn new(agents_dir: PathBuf) -> Self {
-        Self { agents_dir }
+        Self {
+            agents_dir,
+            space_teammates: Arc::new(RwLock::new(Vec::new())),
+        }
+    }
+
+    pub fn set_space_teammates(&self, templates: Vec<AgentTemplate>) {
+        *self
+            .space_teammates
+            .write()
+            .expect("space teammates lock poisoned") = templates;
     }
 
     pub fn agents_dir(&self) -> &Path {
@@ -251,8 +268,19 @@ impl AgentManager {
         } else {
             // Fall back to .toml
             let toml_path = self.agents_dir.join(format!("{name}.toml"));
-            let content = fs::read_to_string(toml_path).ok()?;
-            toml::from_str(&content).ok()?
+            if toml_path.exists() {
+                let content = fs::read_to_string(toml_path).ok()?;
+                let mut parsed: AgentTemplate = toml::from_str(&content).ok()?;
+                parsed.space_owner = None;
+                parsed
+            } else {
+                self.space_teammates
+                    .read()
+                    .expect("space teammates lock poisoned")
+                    .iter()
+                    .find(|template| template.name == name)
+                    .cloned()?
+            }
         };
 
         // Attach sandbox policy if a per-agent sandbox.yaml exists.
@@ -268,58 +296,56 @@ impl AgentManager {
     /// When both a `.md` and `.toml` exist for the same agent name, `.md` wins.
     /// Returns an empty vec if the directory is missing — this is not an error.
     pub fn list(&self) -> Vec<AgentTemplate> {
-        let read_dir = match fs::read_dir(&self.agents_dir) {
-            Ok(rd) => rd,
-            Err(_) => return Vec::new(),
-        };
-
-        // Collect (is_md, template) tuples — md entries sort before toml entries
         let mut entries: Vec<(bool, AgentTemplate)> = Vec::new();
-        for entry in read_dir.flatten() {
-            let path = entry.path();
-            match path.extension().and_then(|x| x.to_str()) {
-                Some("md") => {
-                    let Ok(content) = fs::read_to_string(&path) else {
-                        continue;
-                    };
-                    if let Some(mut template) = parse_agent_markdown(&content) {
-                        // Attach sandbox policy if a per-agent sandbox.yaml exists.
-                        template.sandbox_policy =
-                            rushdino_security::policy::types::SandboxPolicy::load_for_agent(
-                                &self.agents_dir,
-                                &template.name,
-                            )
-                            .ok()
-                            .flatten();
-                        entries.push((true, template));
+        if let Ok(read_dir) = fs::read_dir(&self.agents_dir) {
+            // Collect (is_md, template) tuples — md entries sort before toml entries
+            for entry in read_dir.flatten() {
+                let path = entry.path();
+                match path.extension().and_then(|x| x.to_str()) {
+                    Some("md") => {
+                        let Ok(content) = fs::read_to_string(&path) else {
+                            continue;
+                        };
+                        if let Some(mut template) = parse_agent_markdown(&content) {
+                            // Attach sandbox policy if a per-agent sandbox.yaml exists.
+                            template.sandbox_policy =
+                                rushdino_security::policy::types::SandboxPolicy::load_for_agent(
+                                    &self.agents_dir,
+                                    &template.name,
+                                )
+                                .ok()
+                                .flatten();
+                            entries.push((true, template));
+                        }
                     }
-                }
-                Some("toml") => {
-                    let Ok(content) = fs::read_to_string(&path) else {
-                        continue;
-                    };
-                    if let Ok(mut template) = toml::from_str::<AgentTemplate>(&content) {
-                        // Attach sandbox policy if a per-agent sandbox.yaml exists.
-                        template.sandbox_policy =
-                            rushdino_security::policy::types::SandboxPolicy::load_for_agent(
-                                &self.agents_dir,
-                                &template.name,
-                            )
-                            .ok()
-                            .flatten();
-                        entries.push((false, template));
+                    Some("toml") => {
+                        let Ok(content) = fs::read_to_string(&path) else {
+                            continue;
+                        };
+                        if let Ok(mut template) = toml::from_str::<AgentTemplate>(&content) {
+                            template.space_owner = None;
+                            // Attach sandbox policy if a per-agent sandbox.yaml exists.
+                            template.sandbox_policy =
+                                rushdino_security::policy::types::SandboxPolicy::load_for_agent(
+                                    &self.agents_dir,
+                                    &template.name,
+                                )
+                                .ok()
+                                .flatten();
+                            entries.push((false, template));
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
             }
         }
 
         // Sort so .md entries come first (is_md = true → sorts before false)
         entries.sort_by(|(a_is_md, _), (b_is_md, _)| b_is_md.cmp(a_is_md));
 
-        // Dedup by name — keep first occurrence (.md wins)
+        // Dedup by name — keep first occurrence (.md wins, disk wins over Space)
         let mut seen_names: HashSet<String> = HashSet::new();
-        entries
+        let mut out: Vec<AgentTemplate> = entries
             .into_iter()
             .filter_map(|(_, template)| {
                 if seen_names.insert(template.name.clone()) {
@@ -328,7 +354,26 @@ impl AgentManager {
                     None
                 }
             })
-            .collect()
+            .collect();
+
+        let space_teammates = self
+            .space_teammates
+            .read()
+            .expect("space teammates lock poisoned")
+            .clone();
+        for mut template in space_teammates {
+            if seen_names.insert(template.name.clone()) {
+                template.sandbox_policy =
+                    rushdino_security::policy::types::SandboxPolicy::load_for_agent(
+                        &self.agents_dir,
+                        &template.name,
+                    )
+                    .ok()
+                    .flatten();
+                out.push(template);
+            }
+        }
+        out
     }
 
     /// Writes an agent template to `{agents_dir}/{template.name}.md` in front-matter format.
@@ -336,6 +381,20 @@ impl AgentManager {
     /// Returns the path where the file was written.
     pub fn save(&self, template: &AgentTemplate) -> Result<PathBuf> {
         Self::validate_name(&template.name)?;
+        if template.space_owner.is_some()
+            || self
+                .get(&template.name)
+                .is_some_and(|existing| existing.space_owner.is_some())
+        {
+            return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "space_owned",
+                message: format!(
+                    "teammate `{}` is owned by a Space and cannot be overwritten",
+                    template.name
+                ),
+            });
+        }
         fs::create_dir_all(&self.agents_dir)?;
         let path = self.agents_dir.join(format!("{}.md", template.name));
 
@@ -391,6 +450,15 @@ impl AgentManager {
     /// Deletes both `.md` and `.toml` files for the given agent name, plus any workspace directory.
     pub fn delete(&self, name: &str) -> Result<()> {
         Self::validate_name(name)?;
+        if let Some(owner) = self.get(name).and_then(|template| template.space_owner) {
+            return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "space_owned",
+                message: format!(
+                    "teammate `{name}` is owned by space `{owner}` and cannot be deleted"
+                ),
+            });
+        }
 
         let md_path = self.agents_dir.join(format!("{name}.md"));
         if md_path.exists() {
