@@ -331,14 +331,21 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
     }
 
     let prompt = format!(
-        "Summarize the following conversation history into a compact context note.\n\
-         Focus on:\n\
-         - What the user asked or requested\n\
-         - What tools were called and the key information found\n\
-         - Important facts, decisions, or discoveries\n\
-         - What has been completed and what remains pending\n\n\
-         Be concise. Use bullet points. Preserve specific details that may be needed \
-         later (file names, URLs, key facts, exact values).\n\n\
+        "Summarize the following conversation history into a contract-preserving context note.\n\
+         Use these exact headings and concise bullet points. Preserve exact identifiers (file paths, \
+         run/agent IDs, URLs, error codes) and never promote unverified claims or pending runs to completed.\n\n\
+         ### 1. User Goal & Active Constraints / Anti-Jobs\n\
+         - Original operator goal, scope boundaries, explicit exclusions, and anti-jobs still in force.\n\
+         ### 2. Verified Facts & Proof\n\
+         - Only facts directly observed in tool outputs, files, or verified proofs (include paths/IDs).\n\
+         ### 3. Pending / Unverified Work\n\
+         - Admitted runs, delegated tasks, or open questions without verified completion.\n\
+         ### 4. Approvals & Decisions\n\
+         - Operator approvals or refusals and their exact target scope (reference only, not blanket authority).\n\
+         ### 5. Active Files, Artifacts & Processes\n\
+         - Modified/created files, produced artifacts, and running background processes.\n\
+         ### 6. Next Concrete Step\n\
+         - The immediate remaining action or decision needed.\n\n\
          Conversation history:\n{history}"
     );
 

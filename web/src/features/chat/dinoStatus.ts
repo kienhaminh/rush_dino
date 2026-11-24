@@ -22,7 +22,7 @@ const toolLabels: Record<string, string> = {
   edit: "Editing a file",
   bash: "Running a command",
   command: "Running a command",
-  delegate: "Handing off to a teammate",
+  message_agent: "Messaging a teammate",
   spawn_agents: "Starting teammates",
   agent_team: "Coordinating the team",
   session_send: "Messaging a teammate",

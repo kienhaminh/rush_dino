@@ -169,3 +169,53 @@ async fn malformed_edit_arguments_are_refused() {
         assert!(error.contains(expected), "{error}");
     }
 }
+
+#[tokio::test]
+async fn core_files_enforce_size_limits_in_runtime_home_on_write_and_edit() {
+    let home = tempfile::tempdir().unwrap();
+    let states = Arc::new(FileStateStore::default());
+    let read = FileReadTool::new(home.path().to_path_buf(), states.clone());
+    let edit = FileEditTool::new(home.path().to_path_buf(), states.clone());
+    let write = FileWriteTool::new(home.path().to_path_buf(), states);
+
+    let err = write
+        .execute(json!({"path": "IDENTITY.md", "content": "x".repeat(2_001)}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("limit is 2000"), "{err}");
+    assert!(!home.path().join("IDENTITY.md").exists());
+
+    let err = write
+        .execute(json!({"path": "SOUL.md", "content": "s".repeat(4_001)}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("limit is 4000"), "{err}");
+
+    write
+        .execute(json!({"path": "IDENTITY.md", "content": "Name: Dino\n"}))
+        .await
+        .unwrap();
+    read.execute(json!({"path": "IDENTITY.md"})).await.unwrap();
+    let err = edit
+        .execute(json!({
+            "path": "IDENTITY.md",
+            "oldText": "Dino",
+            "newText": "x".repeat(2_000),
+        }))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("limit is 2000"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(home.path().join("IDENTITY.md")).unwrap(),
+        "Name: Dino\n"
+    );
+
+    // Same filename in a nested folder is not a runtime-home core file.
+    write
+        .execute(json!({"path": "notes/SOUL.md", "content": "s".repeat(5_000)}))
+        .await
+        .unwrap();
+}

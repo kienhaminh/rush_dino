@@ -188,6 +188,8 @@ mod recovery {
             model_selection: None,
             permission_policy: Default::default(),
             permission_task: None,
+            permission_verified: false,
+            mission_id: None,
             completion_tx: Some(tx),
         };
         (job, rx)

@@ -84,7 +84,7 @@ pub mod tracing;
 mod usage_accounting;
 pub mod usage_metrics_store;
 
-pub use agent_manager::{AgentManager, AgentTemplate};
+pub use agent_manager::{AgentManager, AgentTemplate, OversightLevel};
 pub use agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore};
 pub use agent_progress::{
     AgentProgressAgentIdentity, AgentProgressCard, AgentProgressCardStatus, AgentProgressColumns,
@@ -110,6 +110,6 @@ pub use usage_metrics_store::{UsageMetricSnapshot, UsageMetricsStore};
 
 pub use team_ops::{
     assign_work, default_temperament, handoff, list_teammates, persist_teammate,
-    teammate_is_data_capable, AssignWorkInput, AssignmentRecord, HandoffInput,
+    teammate_is_data_capable, validate_oversight, AssignWorkInput, AssignmentRecord, HandoffInput,
     PersistTeammateInput, DEFAULT_TEMPERAMENTS, OPERATOR_ID,
 };

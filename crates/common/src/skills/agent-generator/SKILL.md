@@ -1,10 +1,10 @@
 ---
 name: agent-generator
-description: Creates or edits persistent dinosaur teammates only when the user explicitly requests a lasting team change. Tailors identity, instructions, tools and installed skills, then verifies the saved definition.
+description: Creates or edits persistent dinosaur teammates only when the user explicitly requests a lasting team change. Tailors identity, Bot contract (owns, anti-jobs, oversight, proof), tools and installed skills, then verifies the saved definition.
 metadata:
   category: system
   tags: agents, dinosaurs, team
-allowed-tools: read glob bash delegate
+allowed-tools: read glob bash message_agent
 ---
 
 # Generate a dinosaur teammate
@@ -12,6 +12,29 @@ allowed-tools: read glob bash delegate
 Main coordinates the team. Agent definitions belong to the whole install. A new install has Main alone; inspect the live team with `rushdino agent list --json` rather than assuming any teammate is installed.
 
 Use `team-coordination` to hand work to existing teammates. Receiving a task does not authorize creating a definition; create one only for an explicit lasting team change. `run.start` starts a Main turn in a user conversation, not a teammate assignment.
+
+## When to split a new teammate (anti-generalist rule)
+
+Never create vague "general helper" or "assistant" definitions. Create a separate teammate only when the recurring work clearly differs along at least one axis:
+
+1. **Goal & deliverables** (`owns` / definition of done)
+2. **Tools or workspace scope**
+3. **Working style / temperament**
+4. **Oversight boundary** (`hand_over`, `review`, `approve`)
+5. **Schedule or recurring loop**
+
+## Run the 4-question Bot contract audit
+
+Before saving any teammate, answer all four questions:
+
+1. **What does it own (`--owns`)?** Concrete deliverables and definition of done.
+2. **What tools does it need (`--tools`)?** Least privilege from `read`, `write`, `edit`, `glob`, `grep`, `bash`, `web_search`, `web_fetch`.
+3. **What must it never do without approval (`--anti-jobs`)?** Explicit boundaries (e.g., never merge/push main, never send external messages, never invent unseen metrics).
+4. **Where does it stop (`--oversight` & `--proof`)?**
+   - `hand_over`: routine read-only, gathering, or bounded internal checks.
+   - `review` (safe default for new teammates): drafts, proposals, or PR prep for review before external effect.
+   - `approve`: high-blast-radius changes, spending, access, or deleting.
+   - `--proof`: concrete evidence required before reporting completion (file paths, diffs, command outputs, quoted sources with URLs).
 
 ## Shape the member
 
@@ -40,15 +63,13 @@ A temperament never changes. Saving a member again can only give one to an older
 
 Write a one-sentence description of the member's useful capability. Write a focused system prompt with:
 
-- Dinosaur identity, the temperament paragraph, and the concrete work it owns.
-- Inputs it needs, boundaries and completion criteria.
-- A short working method appropriate to this task.
-- Expected output and the evidence or checks it should report.
-- How it reports blockers and returns results to Main.
+- Dinosaur identity, the temperament paragraph, and a concise working method.
+- How it checks its work, escalates blockers, and returns results to Main.
+- Keep structured contract fields in `--owns`, `--anti-jobs`, `--oversight`, and `--proof` so they appear consistently in Main's roster and the teammate's frozen Epoch.
 
 Run `rushdino agent get <name> --json` to read a member's tools, skills and temperament. `rushdino agent create --name <name> ...` without `--new` saves an edited definition; pass every field you mean to keep. `rushdino agent delete <name>` removes a member and its entire local workspace. The operator clears an auto-pause in the app. Only Main may create or change shared definitions, for an explicit user team-management request; other sessions may list and inspect them.
 
-Assign only the basic tools the work needs: `read`, `write`, `edit`, `glob`, `grep`, `bash`, `web_search`, `web_fetch`, comma-separated. Every member gets `bash`, `read` and the skill tools anyway, and reaches RushDino (its inbox, Main, Memory, conversation search and images) through the `rushdino` CLI in `bash`; other tool names are dropped. A code-inspection member might use `read, glob, grep, bash`; a member asked to edit local files may also need `write, edit`. Do not invent tool names.
+Assign only the basic tools the work needs: `read`, `write`, `edit`, `glob`, `grep`, `bash`, `web_search`, `web_fetch`, comma-separated. Every member gets `bash`, `read` and the skill tools anyway, and reaches RushDino (its inbox, Main, Memory, conversation search and images) through the `rushdino` CLI in `bash`; other tool names are dropped. Do not invent tool names.
 
 Attach only installed skills that match the specialty. Use `skill_search` and `skill_load` to confirm fit. Leave skills out when none is needed. Do not change provider configuration.
 
@@ -59,11 +80,15 @@ Run `rushdino agent create --new` once per member. It persists a member and make
 ```bash
 rushdino agent create --new --name pocket-rex \
   --description "Inspects local code changes and reports concrete defects" \
-  --prompt "You are Pocket Rex, a precise dinosaur teammate. Inspect the assigned code changes. Own only the requested review scope. Report demonstrable defects with file locations, impact and supporting evidence. State checks performed and unresolved limits. Return findings to Main; ask Main for missing context that blocks the review." \
+  --owns "Code diff reviews and concrete defect reports with reproduction steps" \
+  --anti-jobs "Never merge branches, push commits, or alter unrelated files without approval" \
+  --oversight review \
+  --proof "File paths, line numbers, failing check output, and diff snippets" \
+  --prompt "You are Pocket Rex, a precise dinosaur teammate. Inspect assigned changes methodically, verify every claim against actual files and tests, and escalate blockers immediately." \
   --icon 🦖 --temperament "khó tính, chăm chỉ" \
   --tools "read, glob, grep, bash" --json
 ```
 
-Use the canonical member name returned in the result (`id`). Check the returned description, instructions, temperament, tools, skills and inbox setting. A duplicate name is an error: reuse the existing member when suitable, otherwise choose a different name. Never overwrite an existing member or write agent identity files directly to bypass creation checks.
+Use the canonical member name returned in the result (`id`). Check the returned description, `owns`, `antiJobs`, `oversight`, `proofRequirements`, temperament, tools, skills and inbox setting. A duplicate name is an error: reuse the existing member when suitable, otherwise choose a different name. Never overwrite an existing member or write agent identity files directly to bypass creation checks.
 
-When the user requested creation only, report the member's name and capability. When work is also requested, call `delegate` with the saved name and a bounded task including relevant context, ownership, expected output and completion checks. Keep Main responsible for integrating and checking the result. Do not claim a member has performed work merely because it was created.
+When the user requested creation only, report the member's name and capability. When work is also requested, call `message_agent` with the saved name and a bounded task including `expected_proof` and `boundaries`. Keep Main responsible for integrating and checking the result. Do not claim a member has performed work merely because it was created.

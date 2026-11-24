@@ -7,7 +7,7 @@ use rushdino_common::{models::Role, AppError, Result};
 use uuid::Uuid;
 
 use crate::{
-    agent_manager::{AgentManager, AgentTemplate},
+    agent_manager::{AgentManager, AgentTemplate, OversightLevel},
     agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore},
     conversation::ConversationManager,
     engine_bootstrap::title_from,
@@ -106,6 +106,16 @@ pub fn validate_model_tier(value: &str) -> Result<String> {
         })
 }
 
+/// An oversight level is `hand_over`, `review`, or `approve`.
+pub fn validate_oversight(value: &str) -> Result<OversightLevel> {
+    OversightLevel::parse(value).ok_or_else(|| {
+        AppError::Validation(
+            "oversight must be hand_over (runs alone), review (drafts/checks first) or approve (stops before external/mutating actions)"
+                .to_owned(),
+        )
+    })
+}
+
 /// The one rule for changing a personality: an agent is given one once and keeps it. Asking again
 /// for the same value is harmless; asking for another is refused. A different personality means
 /// removing the agent and creating a new one.
@@ -137,6 +147,14 @@ pub struct PersistTeammateInput {
     /// The capability tier to use: fast, balanced or deep. Omitted, the existing tier is kept, and
     /// a new agent inherits the chat model.
     pub model_tier: Option<String>,
+    /// What this teammate owns (deliverables and definition of done).
+    pub owns: Option<String>,
+    /// Actions prohibited without explicit approval.
+    pub anti_jobs: Option<String>,
+    /// Behavioral autonomy tier (`hand_over`, `review`, `approve`); defaults to `review` on create.
+    pub oversight: Option<String>,
+    /// Required proof of work before reporting completion.
+    pub proof_requirements: Option<String>,
     /// Create only: fail instead of overwriting an agent with the same id.
     pub create: bool,
 }
@@ -205,6 +223,10 @@ pub fn persist_teammate(
         ("claim_tags", &input.claim_tags),
         ("temperament", &input.temperament),
         ("model_tier", &input.model_tier),
+        ("owns", &input.owns),
+        ("anti_jobs", &input.anti_jobs),
+        ("oversight", &input.oversight),
+        ("proof_requirements", &input.proof_requirements),
     ] {
         if value
             .as_ref()
@@ -268,6 +290,32 @@ pub fn persist_teammate(
         },
     };
 
+    let oversight = match input.oversight.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => Some(validate_oversight(raw)?),
+        _ => existing
+            .as_ref()
+            .and_then(|teammate| teammate.oversight)
+            .or_else(|| existing.is_none().then_some(OversightLevel::Review)),
+    };
+    let owns = input
+        .owns
+        .as_deref()
+        .map(flatten_front_matter)
+        .filter(|value| !value.is_empty())
+        .or_else(|| existing.as_ref().and_then(|t| t.owns.clone()));
+    let anti_jobs = input
+        .anti_jobs
+        .as_deref()
+        .map(flatten_front_matter)
+        .filter(|value| !value.is_empty())
+        .or_else(|| existing.as_ref().and_then(|t| t.anti_jobs.clone()));
+    let proof_requirements = input
+        .proof_requirements
+        .as_deref()
+        .map(flatten_front_matter)
+        .filter(|value| !value.is_empty())
+        .or_else(|| existing.as_ref().and_then(|t| t.proof_requirements.clone()));
+
     let template = AgentTemplate {
         name: name.clone(),
         description,
@@ -289,6 +337,10 @@ pub fn persist_teammate(
             .claim_tags
             .or_else(|| existing.as_ref().and_then(|t| t.claim_tags.clone())),
         temperament,
+        owns,
+        anti_jobs,
+        oversight,
+        proof_requirements,
         sandbox_policy: existing.as_ref().and_then(|t| t.sandbox_policy.clone()),
     };
 

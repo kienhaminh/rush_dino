@@ -149,6 +149,7 @@ impl Tool for FileWriteTool {
 
         let target = resolve_write_target(&effective_workspace, path_str)?;
         file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
+        file_edit_ops::check_core_file_size(&target, &self.workspace, content)?;
 
         let changed = file_edit_ops::write_file(
             &self.states,

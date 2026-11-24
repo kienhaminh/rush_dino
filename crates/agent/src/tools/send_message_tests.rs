@@ -24,6 +24,7 @@ fn context() -> ToolExecutionContext {
         turn: Turn::Main,
         permission_policy: PermissionPolicy::default(),
         permission_task: None,
+        ..Default::default()
     }
 }
 #[tokio::test]

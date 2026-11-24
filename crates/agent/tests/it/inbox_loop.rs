@@ -26,6 +26,7 @@ fn context(actor: &str) -> ToolExecutionContext {
         root_run_id: None,
         root_chat: None,
         parent_context: None,
+        ..Default::default()
     }
 }
 

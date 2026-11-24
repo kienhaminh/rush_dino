@@ -226,7 +226,7 @@ pub(crate) fn is_reread(tool: &str) -> bool {
 
 /// Whether a durable tool call may run again. A recorded result is reused by the dispatcher.
 pub async fn resume_tool(tool: &str, key: &str) -> bool {
-    if !started(key) || tool == "delegate" || is_reread(tool) {
+    if !started(key) || is_reread(tool) {
         return true;
     }
     let frame = current().unwrap_or_else(|| serde_json::json!({}));

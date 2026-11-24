@@ -20,7 +20,6 @@ Order of work: the core first, following the adopted list in [Fast local chat](a
 
 - **Reviewer evidence is bounded and tool-free.** Unknown script contents or missing authorization cannot be investigated by the reviewer; they fail closed. The direct operator's immutable reference window is bounded and may not contain an earlier target proposal; legacy or delegated runs may have none. Missing scope requires a concrete operator decision or clarification rather than promoting historical messages into authority. Adding read-only inspection requires a separately confined review session and evaluation before enabling it.
 
-- **Queued agent messages lack verified approval provenance.** Auto Review refuses commands needing review in those messages until an operator-authorized task can be carried durably through the queue.
 - **Shell confinement cannot exclude same-user filesystem races.** A separate filesystem or OS-principal boundary is needed to prevent another local process from swapping protected paths after launch checks.
 
 - **The Jev risk bars and risk-tiered reviewer thresholds rest on a small sample.** Routine-work and sensitive-action thresholds are product policy choices, not calibrated guarantees. Expand the real reviewer evaluation beyond its targeted cleanup, authorization, scope, injection and hidden-effect cases before claiming broader calibration.
@@ -62,11 +61,9 @@ Order of work: the core first, following the adopted list in [Fast local chat](a
 - **Same-origin injected script or access to browser localStorage can steal a browser session** for up to 30 days. Origin-scoped storage prevents automatic disclosure to other ports, not theft by code on the workspace origin or by a process reading browser storage. Rotating the API secret by hand (delete `api_secret` and restart) ends every session. There is no per-session revocation or sign-out yet.
 - **The CLI route check reads paths, not bodies** (`cli_routes`): a command that sends fields its route refuses still passes.
 - **`PATCH /api/config` keeps its validation and reloads in the route**; only Main's key allowlist and the redaction live in the config domain (`config::agent_access`, [Main routes](features/safety.md#main-routes)).
-- **Main writes `IDENTITY.md` and `SOUL.md` with `write`**, which skips the core-file size check; an oversized file is only cut in the prompt.
 - **SSE checks watermarks per subscriber every 250 ms**. It avoids transcript reads and client polling while connected, but multiplies metadata checks with open clients. Measure this bounded implementation before adding shared commit notifications.
 - **The context budget reads only the static OpenAI and Anthropic catalog.** OpenRouter, OpenCode and Vercel models, whose catalogs carry a context window, fall back to the 272k cap. The token estimate (characters / 4) also leaves out tool schemas.
 - **Opt-in model/effort routing is not quality/cost calibrated.** Synthetic screening checks decisions against roster descriptions, not the selected model's ability or cost to complete the work. It uses an operator-approved official OpenAI roster and provisional probability thresholds; shadow mode, a Settings control and broader provider support require separate evaluation. Keep the default off until representative real-task outcomes justify enabling it.
-- **Ordinary async inbox replies do not wake Main.**
 - **Long runtime homes can exceed macOS's Unix socket path limit.**
 - **Approval recovery can retain multiple request roots after repeated restarts.** Trace reads use an unambiguous terminal runtime record to stop stale root status/timers; raw historical attempts remain separate.
 
@@ -128,7 +125,7 @@ Adapters that still hold rules; move each into the named domain function.
 
 Rules on the feature pages that the code does not yet follow.
 
-- **Dropped delegation futures do not always complete their child-run record.** Cancellation needs a durable lifecycle owner to reconcile the run after an interrupted setup.
+*(None currently recorded.)*
 
 ## Automatic release updates
 

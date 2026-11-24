@@ -137,7 +137,7 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
         );
     }
     let system = system_text(&request);
-    assert!(system.contains("`rushdino` CLI in bash"), "{system}");
+    assert!(system.contains("`rushdino` in `bash`"), "{system}");
     assert!(!system.contains("Use tool_search"), "{system}");
 
     // Memory loads passively: only a recall hint, right before the user's message.

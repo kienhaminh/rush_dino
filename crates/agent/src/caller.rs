@@ -44,6 +44,16 @@ pub struct Caller {
     pub permission_policy: PermissionPolicy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_task: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mission_id: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub hop_count: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub permission_verified: bool,
+}
+
+fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
 }
 
 /// Per-run policy inherited by work started within a run.
@@ -115,6 +125,9 @@ impl Caller {
             turn: context.turn,
             permission_policy: context.permission_policy,
             permission_task: context.permission_task,
+            mission_id: context.mission_id,
+            hop_count: context.hop_count,
+            permission_verified: context.permission_verified,
         })
     }
 
@@ -162,6 +175,10 @@ impl Caller {
             turn: self.turn,
             permission_policy: self.permission_policy,
             permission_task: self.permission_task.clone(),
+            mission_id: self.mission_id.clone(),
+            hop_count: self.hop_count,
+            permission_verified: self.permission_verified
+                || (self.turn == Turn::Main && self.permission_task.is_some()),
         }
     }
 }
@@ -282,6 +299,9 @@ mod tests {
             turn: Turn::Agent,
             permission_policy: PermissionPolicy::FullAccess,
             permission_task: Some("operator task".into()),
+            mission_id: Some("mission-1".into()),
+            hop_count: 1,
+            permission_verified: true,
         };
         let caller =
             crate::tools::bash::with_tool_execution_context(context, async { Caller::current() })
@@ -381,7 +401,7 @@ mod tests {
     fn only_the_operator_and_main_read_sessions() {
         let mut not_main: Vec<(&str, Caller)> = main_but_not_main().into();
         not_main.push(("teammate", agent(0)));
-        not_main.push(("delegate", agent(1)));
+        not_main.push(("nested teammate", agent(1)));
         for (who, caller) in &not_main {
             assert!(!sees_session(Some(caller)), "{who}");
             assert!(matches!(

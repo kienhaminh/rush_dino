@@ -26,34 +26,7 @@ pub enum AgentsAction {
         json: bool,
     },
     /// Persist a new or edited teammate on this machine
-    Create {
-        #[arg(long)]
-        name: String,
-        #[arg(long)]
-        description: String,
-        #[arg(long)]
-        prompt: Option<String>,
-        #[arg(long)]
-        icon: Option<String>,
-        #[arg(long)]
-        tools: Option<String>,
-        /// Installed skills to attach, comma-separated
-        #[arg(long)]
-        skills: Option<String>,
-        /// One personality trait, optionally a second after a comma; set once, never replaced
-        #[arg(long)]
-        temperament: Option<String>,
-        /// fast, balanced or deep
-        #[arg(long)]
-        model_tier: Option<String>,
-        /// Refuse when a teammate with this name already exists
-        #[arg(long)]
-        new: bool,
-        #[arg(long)]
-        data_capable: bool,
-        #[arg(long)]
-        json: bool,
-    },
+    Create(Box<CreateAgentArgs>),
     /// Assign work to a named teammate
     Assign {
         id: String,
@@ -95,6 +68,48 @@ pub enum AgentsAction {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(clap::Args, Debug)]
+pub struct CreateAgentArgs {
+    #[arg(long)]
+    pub name: String,
+    #[arg(long)]
+    pub description: String,
+    #[arg(long)]
+    pub prompt: Option<String>,
+    #[arg(long)]
+    pub icon: Option<String>,
+    #[arg(long)]
+    pub tools: Option<String>,
+    /// Installed skills to attach, comma-separated
+    #[arg(long)]
+    pub skills: Option<String>,
+    /// One personality trait, optionally a second after a comma; set once, never replaced
+    #[arg(long)]
+    pub temperament: Option<String>,
+    /// fast, balanced or deep
+    #[arg(long)]
+    pub model_tier: Option<String>,
+    /// What this teammate owns (deliverables and definition of done)
+    #[arg(long)]
+    pub owns: Option<String>,
+    /// Actions prohibited without explicit approval
+    #[arg(long)]
+    pub anti_jobs: Option<String>,
+    /// Behavioral autonomy tier: hand_over, review (default), or approve
+    #[arg(long)]
+    pub oversight: Option<String>,
+    /// Required proof of work before reporting completion
+    #[arg(long)]
+    pub proof: Option<String>,
+    /// Refuse when a teammate with this name already exists
+    #[arg(long)]
+    pub new: bool,
+    #[arg(long)]
+    pub data_capable: bool,
+    #[arg(long)]
+    pub json: bool,
 }
 
 pub async fn run(args: AgentsArgs) -> Result<()> {
@@ -145,19 +160,24 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 }
             }
         }
-        AgentsAction::Create {
-            name,
-            description,
-            prompt,
-            icon,
-            tools,
-            skills,
-            temperament,
-            model_tier,
-            new,
-            data_capable,
-            json,
-        } => {
+        AgentsAction::Create(create) => {
+            let CreateAgentArgs {
+                name,
+                description,
+                prompt,
+                icon,
+                tools,
+                skills,
+                temperament,
+                model_tier,
+                owns,
+                anti_jobs,
+                oversight,
+                proof,
+                new,
+                data_capable,
+                json,
+            } = *create;
             let mut body = json!({
                 "name": name,
                 "description": description,
@@ -165,6 +185,10 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 "skills": skills,
                 "temperament": temperament,
                 "modelTier": model_tier,
+                "owns": owns,
+                "antiJobs": anti_jobs,
+                "oversight": oversight,
+                "proofRequirements": proof,
                 "create": new,
             });
             if let Some(prompt) = prompt {

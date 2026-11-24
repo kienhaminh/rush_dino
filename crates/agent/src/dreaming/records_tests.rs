@@ -76,6 +76,10 @@ async fn agent_guidance_reaches_only_its_agent_and_is_frozen_in_the_epoch() {
                 name: name.to_owned(),
                 system_prompt: "base".to_owned(),
                 tools: None,
+                owns: None,
+                anti_jobs: None,
+                oversight: None,
+                proof_requirements: None,
             })
             .collect(),
         tool_digest: String::new(),

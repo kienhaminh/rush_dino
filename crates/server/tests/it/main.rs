@@ -4,6 +4,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod actor_messaging;
 mod agent_team;
 #[cfg(target_os = "macos")]
 mod antigravity_images;
@@ -22,11 +23,6 @@ mod codex_images;
 mod config_concurrency;
 mod conversation_updates;
 mod dangerous_commands;
-mod delegate_child_run_lifecycle;
-mod delegate_failures;
-mod delegated_approval_restart;
-mod delegation_epochs;
-mod delegation_order;
 #[cfg(target_os = "macos")]
 mod dictation;
 mod dreaming_comprehension;

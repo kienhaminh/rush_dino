@@ -20,9 +20,9 @@ use crate::{
     system_broker::SharedSystemBroker,
     tool_registry::{SessionToolContext, ToolRegistry},
     tools::{
-        agent_turn::AgentTurnCtx, bash::ShellExecTool, delegate_to_agent::DelegateToAgentTool,
-        file_edit::FileEditTool, file_read::FileReadTool, file_write::FileWriteTool,
-        glob_search::GlobSearchTool, grep_search::GrepSearchTool,
+        agent_turn::AgentTurnCtx, bash::ShellExecTool, file_edit::FileEditTool,
+        file_read::FileReadTool, file_write::FileWriteTool, glob_search::GlobSearchTool,
+        grep_search::GrepSearchTool, message_agent::MessageAgentTool,
         present_message::PresentMessageTool, request_user_input::RequestUserInputTool,
         send_message::SendUserTool, skill_load::SkillLoadTool, skill_search::SkillSearchTool,
         web_fetch::WebFetchTool, web_search::WebSearchTool,
@@ -139,8 +139,6 @@ pub fn build_engine_deps(
 
     let agent_manager = Arc::new(AgentManager::new(home_dir.join("agents")));
 
-    // ConversationManager is constructed before the cyclic closure because
-    // DelegateToAgentTool needs it to create isolated sub-conversations.
     let conversation = Arc::new(ConversationManager::new(pool.clone()));
 
     // Clone all variables needed inside Arc::new_cyclic closures before they
@@ -157,11 +155,9 @@ pub fn build_engine_deps(
             .with_usage_store(usage_store.clone()),
     );
 
-    // First Arc::new_cyclic builds the ToolRegistry. DelegateToAgentTool is
-    // NOT registered here because it also needs Weak<SessionToolContext>, which
-    // is only available in the second Arc::new_cyclic below. It is registered
-    // there.
     let file_states = Arc::new(crate::file_state::FileStateStore::default());
+    let message_store_c = message_store.clone();
+    let agent_manager_c = agent_manager.clone();
     let registry = Arc::new_cyclic(|_| {
         let shell_exec = ShellExecTool::new(
             tool_timeout,
@@ -185,6 +181,7 @@ pub fn build_engine_deps(
         r.register(PresentMessageTool::new());
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
         r.register(SendUserTool::new(pool_c.clone()));
+        r.register(MessageAgentTool::new(message_store_c, agent_manager_c));
         r.register(SkillSearchTool::new(skills.clone()));
         r.register(SkillLoadTool::new(skills.clone()));
         r
@@ -193,13 +190,7 @@ pub fn build_engine_deps(
     // Build WebFetchTool, attaching the provider.
     let web_fetch = WebFetchTool::new().with_provider(provider.clone());
     registry.register(web_fetch);
-    let session_hook: Arc<dyn crate::session_hook::ToolSessionHook> =
-        Arc::new(crate::session_hook::RuntimeSessionHook::new(pool.clone()));
 
-    // Build SessionToolContext with Arc::new_cyclic so that tools which need a
-    // Weak<SessionToolContext> back-reference (DelegateToAgentTool) can be
-    // registered/constructed inside the closure without a retain cycle:
-    //   SessionToolContext.pool → Arc<Tool> → Weak<SessionToolContext>
     let mut turn_out = None;
     let session_ctx = Arc::new_cyclic(|weak: &Weak<SessionToolContext>| {
         let turn_ctx = AgentTurnCtx {
@@ -215,25 +206,6 @@ pub fn build_engine_deps(
             spans: spans.clone(),
         };
         turn_out = Some(turn_ctx);
-        // DelegateToAgentTool needs both Weak<ToolRegistry> and Weak<SessionToolContext>.
-        // Registered here (inside session_ctx's Arc::new_cyclic) so that `weak` is the
-        // live back-reference rather than the permanently-dead Weak::new() sentinel that
-        // was previously used when the tool was registered in the registry closure.
-        registry.register(DelegateToAgentTool {
-            agent_manager: agent_manager.clone(),
-            provider: provider.clone(),
-            config: config.clone(),
-            registry: Arc::downgrade(&registry),
-            session_ctx: weak.clone(),
-            skill_manager: skills.clone(),
-            task_memory: task_memory.clone(),
-            conversation: conversation.clone(),
-            home_dir: home_dir.clone(),
-            safety: safety.clone(),
-            epochs: epochs.clone(),
-            background_processes: background_processes.clone(),
-            session_hook: Some(session_hook.clone()),
-        });
         registry.set_disabled(capabilities.disabled_tools);
         SessionToolContext::with_external(registry.enabled_tools(), registry.clone())
             .with_tool_metrics(tool_metrics.clone())

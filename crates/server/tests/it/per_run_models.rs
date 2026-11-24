@@ -38,16 +38,16 @@ async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) ->
         .as_array()
         .and_then(|messages| messages.last())
         .is_some_and(|message| {
-            message["content"] == "delegate with this provider"
+            message["content"] == "message with this provider"
                 || message["content"].as_array().is_some_and(|blocks| {
                     blocks
                         .iter()
-                        .any(|block| block["text"] == "delegate with this provider")
+                        .any(|block| block["text"] == "message with this provider")
                 })
         })
     {
         return Json(
-            json!({"content": [{"type": "tool_use", "id": "delegate-selected", "name": "delegate", "input": {"agent_name": "software-engineer", "task": "reply from the selected provider"}}], "stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 2}}),
+            json!({"content": [{"type": "tool_use", "id": "message-selected", "name": "message_agent", "input": {"to": "software-engineer", "content": "reply from the selected provider"}}], "stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 2}}),
         );
     }
     Json(
@@ -210,25 +210,30 @@ async fn selected_models_route_each_run_without_global_or_background_mutation() 
         .await
         .unwrap();
     assert_eq!(health["chat_ready"], true);
-    let before_delegate = captured_anthropic.lock().unwrap().len();
+    let before_message = captured_anthropic.lock().unwrap().len();
     let before_other = captured_openai.lock().unwrap().len();
     let delegated = client.post(format!("{base}/api/chat"))
-        .json(&json!({"message": "delegate with this provider", "profile_id": "anthropic-chat", "model": "claude-sonnet-5"}))
+        .json(&json!({"message": "message with this provider", "profile_id": "anthropic-chat", "model": "claude-sonnet-5"}))
         .send().await.unwrap();
     assert!(
         delegated.status().is_success(),
         "{}",
         delegated.text().await.unwrap()
     );
+    let reached = support::eventually(
+        || async { captured_anthropic.lock().unwrap().len() - before_message },
+        |count| *count >= 4,
+    )
+    .await;
     assert_eq!(
-        captured_anthropic.lock().unwrap().len() - before_delegate,
-        3,
-        "root, delegate and root completion must all reach the selected provider"
+        reached,
+        4,
+        "root call, enqueue reply, inbox teammate, and Main wake synthesis must all reach the selected provider"
     );
     assert_eq!(
         captured_openai.lock().unwrap().len(),
         before_other,
-        "delegate leaked to engine provider"
+        "teammate message or wake-up leaked to engine provider"
     );
     let independent = client
         .post(format!("{base}/api/chat"))

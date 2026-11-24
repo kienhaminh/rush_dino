@@ -41,16 +41,38 @@ async fn create_scout(h: &ToolHarness) {
                 "name": "scout",
                 "description": "Runs shell commands",
                 "systemPrompt": "You are Scout, a teammate.",
-                "tools": "read, bash, agent_inbox",
+                "tools": "read, bash, message_agent",
+                "inboxEnabled": true,
                 "create": true,
             }),
         )
         .await;
 }
 
+async fn wait_inbox_processed(h: &ToolHarness, agent: &str) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM agent_messages WHERE to_agent=? AND state='processed'",
+        )
+        .bind(agent)
+        .fetch_one(h.state.pool().as_ref())
+        .await
+        .unwrap_or(0);
+        if count > 0 {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "inbox for {agent} did not settle"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 async fn run_scout(h: &ToolHarness, steps: Vec<Vec<Value>>) {
     let task = json!({"steps": steps}).to_string();
-    let message = json!({"tool": "delegate", "args": {"agent_name": "scout", "task": task}});
+    let message = json!({"tool": "message_agent", "args": {"to": "scout", "content": task}});
     let (status, run) = h
         .api
         .call(
@@ -72,10 +94,11 @@ async fn run_scout(h: &ToolHarness, steps: Vec<Vec<Value>>) {
         let state = waited["state"].as_str().unwrap_or_default();
         if matches!(state, "completed" | "failed" | "aborted") {
             assert_eq!(state, "completed", "{waited}");
-            return;
+            break;
         }
         assert!(Instant::now() < deadline, "run {id} stuck in {state}");
     }
+    wait_inbox_processed(h, "scout").await;
 }
 
 fn scout_results(h: &ToolHarness) -> Vec<String> {
@@ -306,7 +329,8 @@ async fn bash_writes_only_in_its_workspace() {
                 "name": "prober",
                 "description": "Runs shell commands",
                 "systemPrompt": "You are Prober, a specialist.",
-                "tools": "read, bash, agent_inbox",
+                "tools": "read, bash, message_agent",
+                "inboxEnabled": true,
                 "create": true,
             }),
         )
@@ -329,10 +353,11 @@ async fn bash_writes_only_in_its_workspace() {
     .to_string();
     h.tool(
         "desktop",
-        "delegate",
-        json!({"agent_name": prober, "task": task}),
+        "message_agent",
+        json!({"to": prober, "content": task}),
     )
     .await;
+    wait_inbox_processed(&h, &prober).await;
     let leaked = probe.exists();
     let _ = std::fs::remove_file(&probe);
     let results = results_of(&h, "You are Prober");

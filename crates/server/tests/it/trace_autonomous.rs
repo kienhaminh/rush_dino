@@ -63,12 +63,12 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
         return text("scouted: three facts");
     }
     if last["role"] == "tool" {
-        return text("Delegation done.");
+        return text("Message sent.");
     }
-    if last_user.contains("delegate please") {
+    if last_user.contains("message scout please") {
         return tool_call(
-            "delegate",
-            json!({"agent_name": "scout", "task": "Find three facts"}),
+            "message_agent",
+            json!({"to": "scout", "content": "Find three facts"}),
         );
     }
     text("done")
@@ -186,7 +186,7 @@ pub(crate) fn children_of(node: &Value) -> Vec<&Value> {
 }
 
 #[tokio::test]
-async fn delegation_is_a_child_span_of_the_delegating_turn() {
+async fn message_agent_links_main_turn_and_inbox_trace() {
     let home = tempfile::tempdir().expect("temp home");
     let base = start_app(home.path()).await;
     let client = reqwest::Client::new();
@@ -196,25 +196,26 @@ async fn delegation_is_a_child_span_of_the_delegating_turn() {
         json!({
             "name": "scout",
             "description": "Finds facts",
-            "systemPrompt": "You scout facts for the team."
+            "systemPrompt": "You scout facts for the team.",
+            "inboxEnabled": true
         }),
     )
     .await;
 
-    turn(&base, "delegate please").await;
+    turn(&base, "message scout please").await;
 
     let tree = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let list = get(
                 &client,
-                format!("{base}/api/traces?conversationId=desktop&limit=5"),
+                format!("{base}/api/traces?conversationId=desktop&limit=10"),
             )
             .await;
-            if let Some(root) = list["items"].as_array().and_then(|items| items.first()) {
-                if root["status"] != "running" {
-                    let trace_id = root["traceId"].as_str().expect("traceId");
+            for item in list["items"].as_array().into_iter().flatten() {
+                if item["status"] != "running" {
+                    let trace_id = item["traceId"].as_str().expect("traceId");
                     let tree = get(&client, format!("{base}/api/traces/{trace_id}")).await;
-                    if tree["root"]["span"]["outputExcerpt"].is_string() {
+                    if tree["root"]["span"]["outputExcerpt"] == "Message sent." {
                         return tree;
                     }
                 }
@@ -228,33 +229,47 @@ async fn delegation_is_a_child_span_of_the_delegating_turn() {
     let root = &tree["root"];
     assert_eq!(root["span"]["kind"], "request", "{root}");
     let children = children_of(root);
-    let delegation = children
-        .iter()
-        .find(|child| child["span"]["kind"] == "delegation")
-        .unwrap_or_else(|| panic!("delegation span under the turn: {root}"));
-    assert_eq!(delegation["span"]["name"], "scout", "{delegation}");
-    assert_eq!(delegation["span"]["agentId"], "scout", "{delegation}");
-    assert_eq!(delegation["span"]["status"], "ok", "{delegation}");
-    assert_eq!(delegation["span"]["inputExcerpt"], "Find three facts");
-    let calls = children_of(delegation);
-    assert_eq!(calls.len(), 1, "{delegation}");
-    assert_eq!(calls[0]["span"]["kind"], "llm_call");
-    assert_eq!(calls[0]["span"]["agentId"], "scout");
-    assert!(root["span"]["epochId"].is_string(), "{root}");
-    assert_eq!(
-        delegation["span"]["epochId"], root["span"]["epochId"],
-        "the delegate's prompt comes from the turn's Epoch: {delegation}"
-    );
-    assert_eq!(calls[0]["span"]["epochId"], root["span"]["epochId"]);
-    assert_eq!(calls[0]["span"]["outputExcerpt"], "scouted: three facts");
     assert!(
-        children.iter().any(
-            |child| child["span"]["kind"] == "tool_call" && child["span"]["name"] == "delegate"
-        ),
+        children
+            .iter()
+            .any(|child| child["span"]["kind"] == "tool_call"
+                && child["span"]["name"] == "message_agent"),
         "{root}"
     );
 
-    write_artifact("trace_delegation.json", &json!({"trace": tree}));
+    let scout_tree = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let list = get(&client, format!("{base}/api/traces?agentId=scout&limit=5")).await;
+            if let Some(item) = list["items"].as_array().and_then(|items| items.first()) {
+                if item["status"] != "running" {
+                    let trace_id = item["traceId"].as_str().expect("traceId");
+                    return get(&client, format!("{base}/api/traces/{trace_id}")).await;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("scout inbox trace closes");
+
+    let scout_root = &scout_tree["root"];
+    assert_eq!(scout_root["span"]["name"], "inbox: scout", "{scout_root}");
+    assert_eq!(scout_root["span"]["agentId"], "scout", "{scout_root}");
+    assert_eq!(scout_root["span"]["status"], "ok", "{scout_root}");
+    assert_eq!(scout_root["span"]["inputExcerpt"], "Find three facts");
+    let scout_calls = children_of(scout_root);
+    assert_eq!(scout_calls.len(), 1, "{scout_root}");
+    assert_eq!(scout_calls[0]["span"]["kind"], "llm_call");
+    assert_eq!(scout_calls[0]["span"]["agentId"], "scout");
+    assert_eq!(
+        scout_calls[0]["span"]["outputExcerpt"],
+        "scouted: three facts"
+    );
+
+    write_artifact(
+        "trace_message_agent.json",
+        &json!({"mainTrace": tree, "scoutTrace": scout_tree}),
+    );
 }
 
 struct Seed<'a> {

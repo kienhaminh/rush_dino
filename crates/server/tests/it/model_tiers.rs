@@ -71,8 +71,6 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
         ("operator", reply("Done.", None))
     } else if last_text.starts_with(INBOX_INTRO) {
         ("inbox", reply("ack", None))
-    } else if last_text.starts_with("task:") {
-        ("delegate", reply("result", None))
     } else if last_text.starts_with("call ") {
         let (tool, args) =
             crate::support::mock_provider::parse_call(&last_text).expect("call <tool> <args>");
@@ -106,12 +104,12 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
     std::fs::write(home.join("IDENTITY.md"), "Name: Probe").expect("finish onboarding");
     std::fs::remove_file(home.join("BOOTSTRAP.md")).expect("finish onboarding");
-    write_agent(home, "scout", "model_tier: fast\n", false);
-    write_agent(home, "thinker", "model_tier: deep\n", false);
-    write_agent(home, "plain", "", false);
-    write_agent(home, "pinned", "model: gpt-4.1\nmodel_tier: fast\n", false);
-    write_agent(home, "greedy", "model: gpt-6-astra\n", false);
-    write_agent(home, "typo", "model_tier: medium\n", false);
+    write_agent(home, "scout", "model_tier: fast\n", true);
+    write_agent(home, "thinker", "model_tier: deep\n", true);
+    write_agent(home, "plain", "", true);
+    write_agent(home, "pinned", "model: gpt-4.1\nmodel_tier: fast\n", true);
+    write_agent(home, "greedy", "model: gpt-6-astra\n", true);
+    write_agent(home, "typo", "model_tier: medium\n", true);
     write_agent(home, "mailer", "model_tier: fast\n", true);
 
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
@@ -149,34 +147,18 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
         ("greedy", DEFAULT_MODEL),
         ("typo", DEFAULT_MODEL),
     ] {
-        let before = mock.bodies("delegate").len();
+        let before = mock.bodies("inbox").len();
         api.turn(
             "desktop",
             &format!(
-                "call delegate {}",
-                json!({"agent_name": agent, "task": "task:1"})
+                "call message_agent {}",
+                json!({"to": agent, "content": "task:1"})
             ),
         )
         .await;
-        let body = mock
-            .bodies("delegate")
-            .get(before)
-            .cloned()
-            .unwrap_or_else(|| {
-                let last = mock.bodies("operator").last().cloned().unwrap_or_default();
-                panic!(
-                    "no delegated request for {agent}; the operator saw {}",
-                    text_of(
-                        &last["messages"]
-                            .as_array()
-                            .and_then(|m| m.last())
-                            .cloned()
-                            .unwrap_or_default()
-                    )
-                )
-            });
-        assert_eq!(body["model"], expected, "delegation to {agent}");
-        evidence.insert(format!("delegate:{agent}"), body["model"].clone());
+        let body = mock.wait_for("inbox", before + 1).await[before].clone();
+        assert_eq!(body["model"], expected, "inbox turn for {agent}");
+        evidence.insert(format!("message_agent:{agent}"), body["model"].clone());
     }
 
     let before = mock.bodies("inbox").len();

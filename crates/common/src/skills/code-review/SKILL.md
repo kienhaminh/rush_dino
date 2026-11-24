@@ -6,7 +6,7 @@ metadata:
   author: RushDino
   version: "1"
   source: mattpocock/skills code-review
-allowed-tools: bash read glob grep delegate
+allowed-tools: bash read glob grep message_agent
 ---
 
 # Code review
@@ -25,7 +25,7 @@ Use the commit, branch or tag you were given; ask if none was. Check it resolves
 
 ## 3. Review each axis
 
-When another agent is available, `delegate` one axis to it so the two stay independent; otherwise do Standards first and write its report before reading the brief.
+When another agent is available, message (`message_agent`) one axis to it so the two stay independent; otherwise do Standards first and write its report before reading the brief.
 
 - **Standards**: per hunk, every breach of a documented standard (cite the file and rule) and every baseline smell (name it, quote the hunk). Smells are judgement calls, never hard violations. Skip what tooling enforces.
 - **Brief**: criteria missing or partial; behaviour nobody asked for; criteria that look implemented but wrong. Quote the criterion for each.

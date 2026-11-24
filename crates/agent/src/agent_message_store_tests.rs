@@ -51,6 +51,7 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
         root_run_id: None,
         root_chat: None,
         parent_context: None,
+        ..Default::default()
     };
     for conversation in ["desktop", "chat-7"] {
         with_tool_execution_context(

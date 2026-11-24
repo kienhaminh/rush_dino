@@ -129,18 +129,6 @@ impl EpochStore {
         .transpose()
     }
 
-    pub(crate) async fn bind_conversation(
-        &self,
-        conversation_id: &str,
-        epoch_id: &str,
-        variant: PromptVariant,
-    ) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
-        Self::bind_conversation_on(&mut tx, conversation_id, epoch_id, variant).await?;
-        tx.commit().await?;
-        Ok(())
-    }
-
     async fn bind_conversation_on(
         connection: &mut SqliteConnection,
         conversation_id: &str,

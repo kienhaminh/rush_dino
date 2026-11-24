@@ -11,7 +11,6 @@ pub mod responses_mock;
 pub mod server;
 pub mod shell_run;
 pub mod signed;
-pub mod team;
 pub mod tool_llm;
 
 /// A caller token for `caller`, issued by the server's registry as it is for that agent's shell

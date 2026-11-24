@@ -92,10 +92,10 @@ pub(crate) async fn dispatch_tool_calls(
             let safe = registry
                 .get(&call.name)
                 .is_some_and(|tool| tool.concurrency_safe());
-            // A recoverable turn runs only delegations to different teammates together.
+            // A recoverable turn runs only teammate message dispatches together.
             // Every other tool stays in call order (ADR 0093).
             if durable {
-                call.name == "delegate"
+                call.name == "message_agent"
             } else {
                 safe
             }

@@ -1,11 +1,11 @@
 pub mod agent_turn;
 pub mod bash;
-pub mod delegate_to_agent;
 pub mod file_edit;
 pub mod file_read;
 pub mod file_write;
 pub mod glob_search;
 pub mod grep_search;
+pub mod message_agent;
 pub mod present_message;
 pub mod request_user_input;
 pub mod send_message;

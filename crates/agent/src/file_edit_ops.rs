@@ -341,6 +341,26 @@ pub fn is_credentials_file(path: &Path) -> bool {
     name == "credentials.toml" || name == ".env" || name.starts_with(".env.")
 }
 
+/// Core files directly under `runtime_home` enforce prompt character limits on save.
+pub(crate) fn check_core_file_size(path: &Path, runtime_home: &Path, content: &str) -> Result<()> {
+    let home = runtime_home
+        .canonicalize()
+        .unwrap_or_else(|_| runtime_home.to_path_buf());
+    let Some(parent) = path.parent() else {
+        return Ok(());
+    };
+    let parent_canon = parent
+        .canonicalize()
+        .unwrap_or_else(|_| parent.to_path_buf());
+    if parent_canon != home && !same_file(parent, &home) {
+        return Ok(());
+    }
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return Ok(());
+    };
+    rushdino_common::core_files::check_size(name, content)
+}
+
 /// Runtime configuration is operator-owned, even when a workspace contains it.
 pub(crate) fn protect_runtime_config(path: &Path, runtime_home: &Path) -> Result<()> {
     let home = runtime_home
@@ -445,6 +465,18 @@ pub async fn edit_file(
     label: &str,
     edits: &[Edit],
 ) -> Result<Changed> {
+    edit_file_in_home(states, session, path, label, edits, None).await
+}
+
+/// Applies `edits` to `path` and enforces core-file size limits when `runtime_home` is given.
+pub(crate) async fn edit_file_in_home(
+    states: &FileStateStore,
+    session: &str,
+    path: &Path,
+    label: &str,
+    edits: &[Edit],
+    runtime_home: Option<&Path>,
+) -> Result<Changed> {
     let _write = states.lock_writes().await;
     let bytes = match fs::read(path).await {
         Ok(bytes) => bytes,
@@ -471,6 +503,9 @@ pub async fn edit_file(
         })
         .collect();
     let applied = apply(&file.text, &edits, !secret).map_err(AppError::Validation)?;
+    if let Some(home) = runtime_home {
+        check_core_file_size(&canonical, home, &applied.text)?;
+    }
     let out = file.encode(&applied.text);
     fs::write(&canonical, &out).await?;
     states.record(session, &canonical, &out, modified(&canonical).await);

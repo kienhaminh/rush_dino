@@ -140,16 +140,6 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
         }
         return tool_call(id, "glob", json!({"pattern": "*.md"}));
     }
-    if last_user.contains("delegate loop") {
-        if tool_results > 0 {
-            return text("Delegation settled.");
-        }
-        return tool_call(
-            id,
-            "delegate",
-            json!({"agent_name": "looper", "task": "Find the markdown files"}),
-        );
-    }
     if last_user.contains("wander please") {
         return tool_call(id, "glob", json!({"pattern": format!("*.{tool_results}")}));
     }
@@ -399,7 +389,7 @@ async fn identical_tool_calls_stop_without_a_forced_answer() {
 }
 
 #[tokio::test]
-async fn repeated_calls_fail_the_delegation_without_failing_its_parent() {
+async fn repeated_calls_fail_the_inbox_turn_without_failing_main() {
     let home = tempfile::tempdir().expect("temp home");
     let (base, _) = start_app(home.path(), "").await;
     let client = reqwest::Client::new();
@@ -409,46 +399,49 @@ async fn repeated_calls_fail_the_delegation_without_failing_its_parent() {
         json!({
             "name": "looper",
             "description": "Gets stuck",
-            "systemPrompt": "You loop on glob."
+            "systemPrompt": "You loop on glob.",
+            "inboxEnabled": true
         }),
     )
     .await;
 
-    let outcome = turn(&base, "delegate loop").await;
-    assert_eq!(outcome["state"], "completed", "{outcome}");
-    assert_eq!(outcome["outputText"], "Delegation settled.", "{outcome}");
+    let assigned = post_json(
+        &client,
+        format!("{base}/api/agents/looper/assign"),
+        json!({"message": "Find the markdown files"}),
+    )
+    .await;
+    assert!(assigned["assignmentId"].is_string(), "{assigned}");
 
-    let tree = settled_turn_trace(&client, &base).await;
+    let tree = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let list = get(&client, format!("{base}/api/traces?agentId=looper&limit=5")).await;
+            if let Some(root) = list["items"].as_array().and_then(|items| items.first()) {
+                if root["status"] != "running" {
+                    let trace_id = root["traceId"].as_str().expect("traceId");
+                    let tree = get(&client, format!("{base}/api/traces/{trace_id}")).await;
+                    let open = children_of(&tree["root"])
+                        .iter()
+                        .any(|child| child["span"]["status"] == "running");
+                    if !open && tree["root"]["span"]["outputExcerpt"].is_string() {
+                        return tree;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("looper inbox trace closes");
+
     let root = &tree["root"];
-    let delegation = children_of(root)
-        .into_iter()
-        .find(|child| child["span"]["kind"] == "delegation")
-        .unwrap_or_else(|| panic!("delegation span under the turn: {root}"));
-    assert_eq!(delegation["span"]["name"], "looper", "{delegation}");
-    assert_stopped_after_stall("delegation", &delegation["span"]);
-    refused_third_glob("delegation", delegation);
-
-    let delegate_calls = tool_calls_named(root, "delegate");
-    assert_eq!(delegate_calls.len(), 1, "{root}");
-    let delegate_call = &delegate_calls[0]["span"];
-    assert_eq!(delegate_call["status"], "error", "{delegate_call}");
-    assert!(
-        delegate_call["outputExcerpt"]
-            .as_str()
-            .is_some_and(|out| out.contains("repeated tool calls")),
-        "{delegate_call}"
-    );
-
-    assert_eq!(root["span"]["status"], "ok", "{root}");
-    assert!(root["span"]["failureClass"].is_null(), "{root}");
-    assert!(
-        root["span"]["attributes"].get("loopStall").is_none(),
-        "{root}"
-    );
+    assert_eq!(root["span"]["name"], "inbox: looper", "{root}");
+    assert_stopped_after_stall("inbox", &root["span"]);
+    refused_third_glob("inbox", root);
 
     write_artifact(
-        "loop_stall_delegation.json",
-        &json!({"outcome": outcome, "trace": tree}),
+        "loop_stall_inbox.json",
+        &json!({"assigned": assigned, "trace": tree}),
     );
 }
 

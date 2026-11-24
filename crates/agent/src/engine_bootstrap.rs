@@ -106,6 +106,8 @@ pub fn system_prompt_params(
             description: a.description.clone(),
             icon: a.icon.clone(),
             claim_tags: a.claim_tags.clone(),
+            owns: a.owns.clone(),
+            oversight: a.oversight.map(|level| level.as_str().to_owned()),
         })
         .collect();
 

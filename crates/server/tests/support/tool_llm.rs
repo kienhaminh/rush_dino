@@ -74,10 +74,6 @@ impl ProviderBarrier {
         self.release.notify_one();
     }
 
-    pub fn release_all(&self) {
-        self.release.notify_waiters();
-    }
-
     async fn wait_until_released(&self) {
         self.release.notified().await;
     }
@@ -367,12 +363,7 @@ impl ToolHarness {
         self.tool_request(session, tool, args).await.0
     }
 
-    pub async fn tool_request(
-        &self,
-        session: &str,
-        tool: &str,
-        args: Value,
-    ) -> (String, Value) {
+    pub async fn tool_request(&self, session: &str, tool: &str, args: Value) -> (String, Value) {
         let request = self
             .turn(session, json!({"tool": tool, "args": args}))
             .await;

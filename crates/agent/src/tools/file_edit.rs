@@ -132,12 +132,13 @@ impl Tool for FileEditTool {
             .map_err(|e| AppError::Validation(format!("invalid path: {e}")))?;
         file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
 
-        let changed = file_edit_ops::edit_file(
+        let changed = file_edit_ops::edit_file_in_home(
             &self.states,
             &session_key(context.as_ref()),
             &target,
             path_str,
             &edits,
+            Some(&self.workspace),
         )
         .await?;
         let count = edits.len();

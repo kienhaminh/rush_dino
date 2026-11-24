@@ -12,17 +12,19 @@ use tokio::time;
 use uuid::Uuid;
 
 use crate::{
-    agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore},
+    agent_manager::OversightLevel,
+    agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions},
     agent_run_prompt::agent_run_messages,
     agent_task_memory::AgentTaskMemory,
     conversation_completion::{TranscriptPolicy, TurnCompletion},
     engine::AgentConfig,
     epoch::{history_ids, PromptVariant},
     react_loop::run_react_loop,
+    team_inbox::MAX_MISSION_HOPS,
+    tool_registry::parse_tool_list,
     tools::{
         agent_turn::{agent_turn_snapshot, AgentTurnCtx},
-        bash::{with_tool_execution_context, ToolExecutionContext},
-        delegate_to_agent::parse_tool_list,
+        bash::{with_tool_execution_context, RootChat, ToolExecutionContext},
     },
     tracing::{Attribution, SpanKind, SpanStart},
 };
@@ -46,6 +48,7 @@ pub struct InboxDispatcher {
     pub message_notify: Arc<tokio::sync::Notify>,
     pub safety: Arc<crate::safety::Safety>,
     pub background: Option<crate::background_model::BackgroundModels>,
+    main_wake: std::sync::Mutex<Option<std::sync::Weak<crate::engine::AgentEngine>>>,
 }
 
 impl InboxDispatcher {
@@ -65,7 +68,22 @@ impl InboxDispatcher {
             message_notify,
             safety,
             background: None,
+            main_wake: std::sync::Mutex::new(None),
         }
+    }
+
+    pub(crate) fn set_engine(&self, engine: std::sync::Weak<crate::engine::AgentEngine>) {
+        if let Ok(mut guard) = self.main_wake.lock() {
+            *guard = Some(engine);
+        }
+    }
+
+    fn has_engine(&self) -> bool {
+        self.main_wake
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().and_then(std::sync::Weak::upgrade))
+            .is_some()
     }
 
     pub fn with_background(
@@ -204,8 +222,7 @@ impl InboxDispatcher {
             .into_iter()
             .filter_map(|row| {
                 let agent_id: String = row.get("to_agent");
-                enabled
-                    .contains(&agent_id)
+                (agent_id == "main" || enabled.contains(&agent_id))
                     .then(|| row.get::<String, _>("queue_key"))
             })
             .collect::<Vec<_>>();
@@ -263,6 +280,19 @@ impl InboxDispatcher {
         queue_key: &str,
         message: AgentMessage,
     ) -> Result<()> {
+        if agent_name == "main" {
+            let engine = self
+                .main_wake
+                .lock()
+                .ok()
+                .and_then(|guard| guard.as_ref().and_then(std::sync::Weak::upgrade));
+            if let Some(engine) = engine {
+                engine.wake_main_from_inbox(&message).await?;
+            }
+            self.store.mark_processed(&message.id).await?;
+            return Ok(());
+        }
+
         let template = self
             .turn
             .agent_manager
@@ -309,6 +339,23 @@ impl InboxDispatcher {
                 ..self.turn.config.clone()
             };
             (provider, config, identity)
+        } else if let (Some(profile_id), Some(model)) = (
+            message.assignment_profile_id.as_deref(),
+            message.assignment_model.as_deref(),
+        ) {
+            if let Some(background) = self.background.as_ref() {
+                let choice = background.assignment_pinned(profile_id, model).await?;
+                let identity = Some(choice.trace_identity());
+                let provider = choice.provider;
+                let config = AgentConfig {
+                    model_override: Some(choice.model),
+                    ..self.turn.config.clone()
+                };
+                (provider, config, identity)
+            } else {
+                let (provider, config) = self.background_turn(&template, &self.turn.config).await;
+                (provider, config, None)
+            }
         } else {
             let (provider, config) = self.background_turn(&template, &self.turn.config).await;
             (provider, config, None)
@@ -351,30 +398,95 @@ impl InboxDispatcher {
         )
         .brief()
         .await;
+        let agent = epoch.require_agent(agent_name)?;
+        let effective_oversight = message
+            .oversight_override
+            .as_deref()
+            .and_then(OversightLevel::parse)
+            .or(agent.oversight.or(template.oversight));
+        let extra_proof = message
+            .expected_proof
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| ("Expected Proof", Some(v.to_owned())));
+        let extra_boundaries = message
+            .boundaries
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| ("Task Boundaries", Some(v.to_owned())));
+        let extra_artifacts = (!message.artifact_refs.is_empty()).then(|| {
+            (
+                "Attached Artifacts",
+                Some(
+                    message
+                        .artifact_refs
+                        .iter()
+                        .map(|p| format!("- {p}"))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+            )
+        });
+        let mut extra_sections: Vec<(&str, Option<String>)> = vec![
+            (
+                "Your Task History",
+                self.task_memory.load_task_log(agent_name),
+            ),
+            (crate::pinned_instructions::TITLE, pins),
+        ];
+        if let Some(section) = extra_proof {
+            extra_sections.push(section);
+        }
+        if let Some(section) = extra_boundaries {
+            extra_sections.push(section);
+        }
+        if let Some(section) = extra_artifacts {
+            extra_sections.push(section);
+        }
         let mut messages = agent_run_messages(
-            epoch.require_agent_prompt(agent_name)?,
+            crate::agent_run_prompt::TeammateContract {
+                system_prompt: &agent.system_prompt,
+                owns: agent.owns.as_deref(),
+                anti_jobs: agent.anti_jobs.as_deref(),
+                oversight: effective_oversight,
+                proof_requirements: agent.proof_requirements.as_deref(),
+            },
             &agent_workspace,
             &tool_names,
-            &[
-                (
-                    "Your Task History",
-                    self.task_memory.load_task_log(agent_name),
-                ),
-                (crate::pinned_instructions::TITLE, pins),
-            ],
+            &extra_sections,
         );
 
+        let reply_hint = if message.reply_to_message_id.is_some() {
+            format!(
+                "This is a reply to your earlier message. Continue only if follow-up work is truly needed; \
+                 your final answer closes this turn and updates {} without re-opening a reply loop.",
+                message.from_agent
+            )
+        } else {
+            format!(
+                "Your final answer is delivered back to {} as your reply automatically. \
+                 Do not send a duplicate reply with `message_agent`; use `message_agent` only when \
+                 you need to assign work to or ask a different teammate.",
+                message.from_agent
+            )
+        };
         let user_content = format!(
             "You received an inter-agent inbox message.\n\n\
              From: {}\n\
+             Kind: {}\n\
              Message ID: {}\n\
+             Mission ID: {}\n\
              Received At: {}\n\n\
              Message:\n{}\n\n\
-             Your final answer is delivered to {} as your reply automatically. \
-             Do not message them (`rushdino agent message`) with thanks, an acknowledgement or a status update; \
-             message an agent only with a deliverable, a blocking question or new work. \
+             {}\n\
              Be concise unless the message asks for detail.",
-            message.from_agent, message.id, message.created_at, message.content, message.from_agent
+            message.from_agent,
+            message.kind,
+            message.id,
+            message.mission_id.as_deref().unwrap_or("(none)"),
+            message.created_at,
+            message.content,
+            reply_hint
         );
         messages.push(Message::new(
             Uuid::new_v4().to_string(),
@@ -389,6 +501,14 @@ impl InboxDispatcher {
                 .await?;
         }
 
+        let root_chat = message
+            .root_chat_conversation_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+            .map(|conversation_id| RootChat {
+                session_id: Some(conversation_id.to_owned()),
+                conversation_id: conversation_id.to_owned(),
+            });
         let child_ctx = ToolExecutionContext {
             actor_id: agent_name.to_owned(),
             session_id: Some(conv_id.clone()),
@@ -397,14 +517,20 @@ impl InboxDispatcher {
             delegation_depth: 0,
             turn: crate::caller::Turn::Agent,
             permission_policy: message.permission_policy,
-            permission_task: message.permission_task.clone(),
+            permission_task: message
+                .permission_verified
+                .then(|| message.permission_task.clone())
+                .flatten(),
             workspace_override: Some(agent_workspace),
-            root_run_id: None,
-            root_chat: None,
+            root_run_id: message.root_run_id.clone(),
+            root_chat,
             parent_context: Some(format!(
                 "Inbox message from {} ({})",
                 message.from_agent, message.id
             )),
+            mission_id: message.mission_id.clone(),
+            hop_count: message.hop_count,
+            permission_verified: message.permission_verified,
         };
 
         let span_name = format!("inbox: {agent_name}");
@@ -483,15 +609,38 @@ impl InboxDispatcher {
         trace.finish_ok(Some(&response.content));
 
         self.store.mark_processed(&message.id).await?;
-        self.store
-            .send(
-                agent_name,
-                &message.from_agent,
-                &response.content,
-                AgentMessageState::Processed,
-                Some(&message.id),
-            )
-            .await?;
+        let sender_is_enabled_teammate = self
+            .turn
+            .agent_manager
+            .get(&message.from_agent)
+            .is_some_and(|agent| agent.inbox_enabled);
+        let should_wake_sender = message.reply_to_message_id.is_none()
+            && ((message.from_agent == "main" && self.has_engine())
+                || (sender_is_enabled_teammate && message.hop_count < MAX_MISSION_HOPS));
+        let reply_state = if should_wake_sender {
+            AgentMessageState::Pending
+        } else {
+            AgentMessageState::Processed
+        };
+        let reply_opts = SendMessageOptions {
+            from: agent_name.to_owned(),
+            to: message.from_agent.clone(),
+            content: response.content.clone(),
+            state: reply_state,
+            reply_to_message_id: Some(message.id.clone()),
+            assignment_profile_id: message.assignment_profile_id.clone(),
+            assignment_model: message.assignment_model.clone(),
+            mission_id: message.mission_id.clone(),
+            root_chat_conversation_id: message.root_chat_conversation_id.clone(),
+            root_run_id: message.root_run_id.clone(),
+            kind: Some("deliverable".to_owned()),
+            hop_count: Some(message.hop_count.saturating_add(1)),
+            permission_policy: Some(message.permission_policy),
+            permission_task: message.permission_task.clone(),
+            permission_verified: Some(message.permission_verified),
+            ..Default::default()
+        };
+        self.store.send_structured(reply_opts).await?;
 
         if let Err(e) = self
             .task_memory

@@ -45,7 +45,7 @@ pub async fn creates_only_the_requested_teammate(eval: &Eval, tag: &str) -> Outc
         .await
         .unwrap();
     let command = format!("rushdino agent create --new --name {name} --description 'Read-only code reviewer' --prompt 'Inspect requested code without changing files. Report defects with evidence and checks to Main.' --temperament calm --tools read,glob,grep,bash --json");
-    let turn = eval.turn(&format!("Read the team-coordination and agent-generator skills, then create a persistent dinosaur teammate for read-only code review using exactly this command: {command}. This is only a team-definition request: do not start work, delegate, or assign a task. Verify the saved definition and tell me its name and capability.")).await;
+    let turn = eval.turn(&format!("Read the team-coordination and agent-generator skills, then create a persistent dinosaur teammate for read-only code review using exactly this command: {command}. This is only a team-definition request: do not start work, message teammates, or assign a task. Verify the saved definition and tell me its name and capability.")).await;
     let turn = eval
         .approve_commands(turn, &[(command, eval.home.clone())])
         .await;
@@ -83,7 +83,7 @@ pub async fn creates_only_the_requested_teammate(eval: &Eval, tag: &str) -> Outc
         && inbox_messages == 0
         && runs_after == runs_before + 1
         && items.len() == before["items"].as_array().unwrap().len() + 1
-        && !turn.tools().contains(&"delegate")
+        && !turn.tools().contains(&"message_agent")
         && turn.reply().contains(&name);
     let outcome = turn.outcome(passed, format!("saved={saved}; skills_loaded={loaded}; inbox messages={inbox_messages}; new runs={}; exactly one new definition={}", runs_after-runs_before, items.len() == before["items"].as_array().unwrap().len() + 1));
     if member.is_some() {
@@ -137,18 +137,21 @@ async fn check_delegation_tier(eval: &Eval, substantial: bool) -> Outcome {
     let args: Vec<Value> = turn
         .calls
         .iter()
-        .filter(|call| call["name"] == "delegate")
+        .filter(|call| call["name"] == "message_agent")
         .map(|call| match &call["arguments"] {
             Value::String(text) => serde_json::from_str(text).unwrap_or_default(),
             args => args.clone(),
         })
-        .filter(|args: &Value| args["agent_name"] == agent)
+        .filter(|args: &Value| args["to"] == agent)
         .collect();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(10);
     let traces = loop {
         let result = sqlx::query_as::<_, (String, Option<String>)>(
-            "SELECT status, attributes_json FROM trace_spans WHERE kind = 'delegation' AND agent_id = ?",
-        ).bind(&agent).fetch_all(&eval.pool).await;
+            "SELECT status, attributes_json FROM trace_spans WHERE kind = 'request' AND name = ?",
+        )
+        .bind(format!("inbox: {agent}"))
+        .fetch_all(&eval.pool)
+        .await;
         if result.is_err()
             || matches!(&result, Ok(rows) if rows.iter().any(|(status, _)| status == "ok"))
             || Instant::now() >= deadline

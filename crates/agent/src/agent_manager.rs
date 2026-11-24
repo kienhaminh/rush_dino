@@ -8,6 +8,47 @@ use serde::{Deserialize, Serialize};
 
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
 
+/// A teammate's behavioral autonomy tier, bounded by and never widening the install-wide Security level.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum OversightLevel {
+    HandOver,
+    #[default]
+    Review,
+    Approve,
+}
+
+impl OversightLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HandOver => "hand_over",
+            Self::Review => "review",
+            Self::Approve => "approve",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "hand_over" | "hand-over" => Some(Self::HandOver),
+            "review" => Some(Self::Review),
+            "approve" => Some(Self::Approve),
+            _ => None,
+        }
+    }
+
+    pub fn strictness_rank(self) -> u8 {
+        match self {
+            Self::HandOver => 0,
+            Self::Review => 1,
+            Self::Approve => 2,
+        }
+    }
+
+    pub fn is_stricter_or_equal(self, baseline: Self) -> bool {
+        self.strictness_rank() >= baseline.strictness_rank()
+    }
+}
+
 /// Represents a named agent template stored as a TOML or Markdown file.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AgentTemplate {
@@ -44,6 +85,18 @@ pub struct AgentTemplate {
     /// before temperaments existed have none until one is assigned.
     #[serde(default)]
     pub temperament: Option<String>,
+    /// What this teammate owns (deliverables and definition of done).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owns: Option<String>,
+    /// Actions prohibited without explicit approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anti_jobs: Option<String>,
+    /// Behavioral autonomy tier (`hand_over`, `review`, `approve`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oversight: Option<OversightLevel>,
+    /// Required proof of work before reporting completion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_requirements: Option<String>,
     /// Optional sandbox policy loaded from `{agents_dir}/{name}/sandbox.yaml`.
     /// Present only when the file exists; absent for agents without a sandbox config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,6 +147,10 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
     let mut inbox_enabled: Option<bool> = None;
     let mut claim_tags: Option<String> = None;
     let mut temperament: Option<String> = None;
+    let mut owns: Option<String> = None;
+    let mut anti_jobs: Option<String> = None;
+    let mut oversight: Option<OversightLevel> = None;
+    let mut proof_requirements: Option<String> = None;
 
     for line in front_matter.lines() {
         if let Some(colon_pos) = line.find(':') {
@@ -111,6 +168,12 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
                 "inbox_enabled" => inbox_enabled = Some(value == "true"),
                 "claim_tags" => claim_tags = Some(value),
                 "temperament" => temperament = Some(value).filter(|v| !v.is_empty()),
+                "owns" => owns = Some(value).filter(|v| !v.is_empty()),
+                "anti_jobs" => anti_jobs = Some(value).filter(|v| !v.is_empty()),
+                "oversight" => oversight = OversightLevel::parse(&value),
+                "proof_requirements" => {
+                    proof_requirements = Some(value).filter(|v| !v.is_empty());
+                }
                 _ => {}
             }
         }
@@ -128,9 +191,13 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
         color,
         model,
         model_tier,
-        inbox_enabled: inbox_enabled.unwrap_or(false),
+        inbox_enabled: inbox_enabled.unwrap_or(true),
         claim_tags,
         temperament,
+        owns,
+        anti_jobs,
+        oversight,
+        proof_requirements,
         // sandbox_policy is populated by AgentManager::get/list after parsing.
         sandbox_policy: None,
     };
@@ -301,6 +368,18 @@ impl AgentManager {
         }
         if let Some(temperament) = &template.temperament {
             content.push_str(&format!("temperament: {}\n", temperament));
+        }
+        if let Some(owns) = &template.owns {
+            content.push_str(&format!("owns: {}\n", owns));
+        }
+        if let Some(anti_jobs) = &template.anti_jobs {
+            content.push_str(&format!("anti_jobs: {}\n", anti_jobs));
+        }
+        if let Some(oversight) = template.oversight {
+            content.push_str(&format!("oversight: {}\n", oversight.as_str()));
+        }
+        if let Some(proof_requirements) = &template.proof_requirements {
+            content.push_str(&format!("proof_requirements: {}\n", proof_requirements));
         }
         content.push_str("---\n\n");
         content.push_str(&template.system_prompt);

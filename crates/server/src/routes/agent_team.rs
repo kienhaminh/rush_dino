@@ -26,6 +26,14 @@ pub struct PersistTeammateRequest {
     pub temperament: Option<String>,
     /// fast, balanced or deep; omitted keeps the agent's current tier.
     pub model_tier: Option<String>,
+    /// What this teammate owns (deliverables and definition of done).
+    pub owns: Option<String>,
+    /// Actions prohibited without explicit approval.
+    pub anti_jobs: Option<String>,
+    /// Behavioral autonomy tier (`hand_over`, `review`, `approve`).
+    pub oversight: Option<String>,
+    /// Required proof of work before reporting completion.
+    pub proof_requirements: Option<String>,
     /// True when creating: an existing agent with the same id is a conflict.
     #[serde(default)]
     pub create: bool,
@@ -93,6 +101,10 @@ pub async fn persist_agent(
             claim_tags: payload.claim_tags,
             temperament: payload.temperament,
             model_tier: payload.model_tier,
+            owns: payload.owns,
+            anti_jobs: payload.anti_jobs,
+            oversight: payload.oversight,
+            proof_requirements: payload.proof_requirements,
             create: payload.create,
         })
         .await?;

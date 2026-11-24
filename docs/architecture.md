@@ -27,7 +27,7 @@ flowchart TD
 | Web app (`web/`) | Primary operator surface; origin-scoped browser storage holds a session started by a one-time launch link. The web listener or dev gateway admits explicit session credentials as the operator; API signing and provider secrets stay server-side |
 | macOS app (`macos/`) | Optional native client; launches its own local server |
 | Server | HTTP/SSE/WebSocket adapters, provider resolution, the web host and background timers (idle compaction, Dreaming schedule, retention) |
-| Agent runtime | Turns, delegation, conversation completion, queues, Epochs, cancellation, tools, Background processes, Memory, Dreaming |
+| Agent runtime | Turns, team messaging, conversation completion, queues, Epochs, cancellation, tools, Background processes, Memory, Dreaming |
 | Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; Claude OAuth asks Auth for the pinned connection's current token before each request |
 | Auth | Provider subscription sign-in (OAuth) and token refresh |
 | Security | Authentication, policy, the shell fence (`confinement`), shell danger rating |
@@ -125,7 +125,7 @@ Literal catalog Run calls likewise preserve the authenticated Caller and execute
 their domain owners. Mutations retain the shell approval policy and run cancellation. Their
 private canonical requests are execution state, not skill instructions or compaction summaries;
 pending projections are rebuilt for each model request.
-Rules: [Approvals](features/safety.md#approvals), [Delegation](features/team.md#delegation).
+Rules: [Approvals](features/safety.md#approvals), [Team messaging](features/team.md#team-messaging).
 
 ### Display feed
 
@@ -168,11 +168,11 @@ background work must not slow it.
 
 ### The core
 
-- **The core.** One Main bot the operator chats with, any bots the operator adds to the team, and what chat cannot run without: conversations, the agent runtime and delegation, model providers, safety and the shell fence, Background processes, tracing and metrics, Memory, Dreaming, skills, settings, dictation, image generation through the CLI, the `machine` commands and the operator's apps. A new install starts with Main alone.
+- **The core.** One Main bot the operator chats with, any bots the operator adds to the team, and what chat cannot run without: conversations, the agent runtime and team messaging, model providers, safety and the shell fence, Background processes, tracing and metrics, Memory, Dreaming, skills, settings, dictation, image generation through the CLI, the `machine` commands and the operator's apps. A new install starts with Main alone.
 - **Nothing else is in the core,** not even behind a flag. A capability outside it is a Space or a skill.
-- **How work is done.** The operator works with the team through chat and `delegate`. Agents edit files and run commands in their own workspace and run servers as Background processes. Dreaming, idle compaction and retention run on internal timers, not on a scheduler the operator programs.
+- **How work is done.** The operator works with the team through chat and `message_agent`. Agents edit files and run commands in their own workspace and run servers as Background processes. Dreaming, idle compaction and retention run on internal timers, not on a scheduler the operator programs.
 - **One install-wide scope.** Memory, Dreaming and the shell security level belong to the core and have one scope for the install. Every Space and every teammate shares them; no Space has its own.
-- **Safety is owned by the core.** One safety authority serves chat, delegated work and background work, and a Space cannot replace or narrow it. Refreshing a provider does not end the lifetime of caller tokens or Background processes. Stopping work: [Runaway work](features/safety.md#runaway-work).
+- **Safety is owned by the core.** One safety authority serves chat, team messaging work and background work, and a Space cannot replace or narrow it. Refreshing a provider does not end the lifetime of caller tokens or Background processes. Stopping work: [Runaway work](features/safety.md#runaway-work).
 - **Building the core does not start background work.** Recovering state and making chat ready is separate from dispatching inbox work and scheduling Dreaming; only the serving entry point starts those.
 - **A Space that needs a capability outside the core brings its own.** Unattended work, a channel outside the app, document search or any other such capability is a new decision.
 - **Spaces extend the core.** What a Space is and what is built: [Spaces](features/spaces.md).
@@ -188,7 +188,7 @@ Why: the operator wants one product that is as quick to talk to as a thin chat c
 
 ### Fast local chat
 
-- **Chat is how the operator works with the team.** The operator talks to Main and gets the answer in the same sitting. Delegation uses the same harness and trace store and gets no second runtime.
+- **Chat is how the operator works with the team.** The operator talks to Main and gets the answer in the same sitting. Team messaging uses the same harness and trace store and gets no second runtime.
 - **Speed is a requirement of chat, judged at the operator's screen:** time to the first visible sign of work, time to the final answer, and an app that stays responsive with a long history or a long run in progress. `scripts/benchmark.py` measures; it sets no pass/fail budget yet. A budget is recorded here once a measured baseline exists, not before.
 - **Background work never slows chat.** An operator-present turn is not made to wait on delegated or maintenance work. Whether that needs an admission rule is decided by measuring contention first; none is added on assumption.
 - **Reliability is part of speed.** A stalled stream, a hung backend or a truncated answer costs the operator more time than a slow one, so each is detected and recovered before the operator has to notice.

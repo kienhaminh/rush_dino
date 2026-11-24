@@ -103,7 +103,10 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
         );
         let system = requests[0]["messages"][0]["content"].as_str().unwrap();
         assert!(system.contains("executing a UI action"), "{name}");
-        assert!(!system.contains("delegate"), "{name} prompt lists delegate");
+        assert!(
+            !system.contains("message_agent"),
+            "{name} prompt lists message_agent"
+        );
         let session = done["sessionId"].as_str().expect("session id");
         let variant: String =
             sqlx::query_scalar("SELECT variant FROM conversation_epochs WHERE conversation_id=?")
@@ -136,7 +139,7 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
     }
 
     let refused = [
-        ("delegate", json!({"agent_name": "rex", "task": "x"})),
+        ("message_agent", json!({"to": "rex", "content": "x"})),
         ("write", json!({"path": "outside.txt", "content": "x"})),
         (
             "edit",

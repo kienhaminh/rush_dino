@@ -48,7 +48,7 @@ fn team_agents_get_only_basic_tools_and_bash_for_the_cli() {
         "web_fetch",
         "skill_search",
         "skill_load",
-        "delegate",
+        "message_agent",
         "agent_inbox",
         "fixture_tool",
     ]
@@ -63,6 +63,7 @@ fn team_agents_get_only_basic_tools_and_bash_for_the_cli() {
         [
             "bash",
             "glob",
+            "message_agent",
             "read",
             "skill_load",
             "skill_search",
@@ -71,12 +72,12 @@ fn team_agents_get_only_basic_tools_and_bash_for_the_cli() {
     );
 
     let unrestricted = context.for_teammate(&[]);
-    assert!(!names(&unrestricted).contains(&"delegate".to_owned()));
+    assert!(names(&unrestricted).contains(&"message_agent".to_owned()));
     assert!(names(&unrestricted).contains(&"web_fetch".to_owned()));
 
-    let delegating = context.for_teammate(&["read", "delegate"]);
-    assert!(names(&delegating).contains(&"delegate".to_owned()));
-    assert!(names(&delegating).contains(&"bash".to_owned()));
+    let messaging = context.for_teammate(&["read", "message_agent"]);
+    assert!(names(&messaging).contains(&"message_agent".to_owned()));
+    assert!(names(&messaging).contains(&"bash".to_owned()));
 
     let none = context.for_teammate(&["__no_tools__"]);
     assert!(names(&none).is_empty());

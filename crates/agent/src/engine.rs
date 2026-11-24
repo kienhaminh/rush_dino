@@ -109,6 +109,8 @@ pub(crate) struct AssistantRunJob {
     pub(crate) model_selection: Option<crate::model_routing::Selection>,
     pub(crate) permission_policy: crate::caller::PermissionPolicy,
     pub(crate) permission_task: Option<String>,
+    pub(crate) permission_verified: bool,
+    pub(crate) mission_id: Option<String>,
     pub(crate) completion_tx:
         Option<oneshot::Sender<std::result::Result<AssistantRunOutput, String>>>,
 }
@@ -154,6 +156,7 @@ pub(crate) async fn persist_usage_metric_from_execution(
 
 impl AgentEngine {
     pub fn start_background_work(self: &Arc<Self>) {
+        self.inbox_dispatcher.set_engine(Arc::downgrade(self));
         let mut task = self
             .inbox_task
             .lock()

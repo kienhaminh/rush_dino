@@ -47,7 +47,6 @@ async fn a_started_shell_without_a_receipt_is_not_run_again() {
     scope(json!({"react": {"started": {"0": true}}}), async {
         assert!(!resume_tool("bash", "0").await);
         assert!(resume_tool("read", "0").await);
-        assert!(resume_tool("delegate", "0").await);
         assert!(resume_tool("bash", "1").await);
     })
     .await;
@@ -231,6 +230,7 @@ async fn shell_side_effect_survives_restart(stale_request: bool) {
         turn: crate::caller::Turn::Agent,
         permission_policy: crate::caller::PermissionPolicy::FullAccess,
         permission_task: None,
+        ..Default::default()
     };
     let call = rushdino_common::models::ToolCall {
         id: "shell-call".into(),

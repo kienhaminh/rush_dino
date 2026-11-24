@@ -12,7 +12,7 @@ Use the `bash` tool to invoke these commands. Discover current contracts with `r
 
 For Run result interpretation and recovery after an unknown result, load `agent-cli` and follow its “Runs” section. Full argument syntax belongs to the live catalog/help, not this reference.
 
-From an agent's shell the CLI runs as that agent. Rows marked **Main** run only from Main's own shell (in its own chat, not delegated); a teammate, delegate or background session gets 403 `operator_only` from them, so ask Main or the user. A background session (a UI action) only reads: a command that changes anything gets 403 `read_only`. Credentials and provider keys, `security.*` and the other settings that bound agents are the operator's alone: everyone gets `operator_only`, so ask the user to do them in the app.
+From an agent's shell the CLI runs as that agent. Rows marked **Main** run only from Main's own shell (in its own interactive chat); a teammate or background session gets 403 `operator_only` from them, so ask Main or the user. A background session (a UI action) only reads: a command that changes anything gets 403 `read_only`. Credentials and provider keys, `security.*` and the other settings that bound agents are the operator's alone: everyone gets `operator_only`, so ask the user to do them in the app.
 
 ---
 

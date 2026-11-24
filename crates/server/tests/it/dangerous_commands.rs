@@ -28,7 +28,8 @@ async fn scout(h: &ToolHarness) {
                 "name": "scout",
                 "description": "Runs shell commands",
                 "systemPrompt": "You are Scout, a teammate.",
-                "tools": "read, bash, agent_inbox",
+                "tools": "read, bash, message_agent",
+                "inboxEnabled": true,
                 "create": true,
             }),
         )
@@ -60,12 +61,12 @@ async fn post_run(h: &ToolHarness, message: Value) -> String {
     run["id"].as_str().expect("run id").to_owned()
 }
 
-/// Main delegates one task to Scout, who makes each step's calls in turn.
+/// Main messages one task to Scout, who makes each step's calls in turn.
 async fn start_scout(h: &ToolHarness, steps: Vec<Vec<(&str, Value)>>) -> String {
     let task = json!({"steps": step_list(steps)}).to_string();
     post_run(
         h,
-        json!({"tool": "delegate", "args": {"agent_name": "scout", "task": task}}),
+        json!({"tool": "message_agent", "args": {"to": "scout", "content": task}}),
     )
     .await
 }
@@ -73,6 +74,49 @@ async fn start_scout(h: &ToolHarness, steps: Vec<Vec<(&str, Value)>>) -> String 
 /// Main makes each step's calls itself.
 async fn start_main(h: &ToolHarness, steps: Vec<Vec<(&str, Value)>>) -> String {
     post_run(h, json!({"steps": step_list(steps)})).await
+}
+
+async fn drive_scout(h: &ToolHarness, decisions: &[&str]) -> Vec<Value> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut cards = Vec::new();
+    loop {
+        let pending = h.api.get("/api/input-requests").await;
+        if let Some(card) = pending["items"].as_array().and_then(|items| items.first()) {
+            let decision = decisions
+                .get(cards.len())
+                .unwrap_or_else(|| panic!("a question nobody expected: {card}"));
+            let (status, answered) = h
+                .api
+                .call(
+                    Method::POST,
+                    &format!(
+                        "/api/input-requests/{}",
+                        card["requestId"].as_str().expect("request id")
+                    ),
+                    Some(json!({"status": "submitted", "values": {"decision": decision}})),
+                )
+                .await;
+            assert!(status.is_success(), "{answered}");
+            cards.push(card.clone());
+            continue;
+        }
+        let processed: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM agent_messages WHERE to_agent='scout' AND state='processed'",
+        )
+        .fetch_one(h.state.pool().as_ref())
+        .await
+        .unwrap_or(0);
+        if processed > 0 && cards.len() >= decisions.len() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "scout inbox turn stuck; cards={cards:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(cards.len(), decisions.len(), "questions asked: {cards:?}");
+    cards
 }
 
 /// Answers each question the run asks with the next of `decisions`, until the run completes;
@@ -184,7 +228,7 @@ async fn a_dangerous_command_asks_in_mains_chat_and_obeys_the_answer() {
     scout(&h).await;
 
     let rm = |path: &std::path::Path| format!("rm -rf {}", path.display());
-    let run = start_scout(
+    let _run = start_scout(
         &h,
         vec![
             vec![("bash", json!({"command": "echo safe-one"}))],
@@ -202,12 +246,7 @@ async fn a_dangerous_command_asks_in_mains_chat_and_obeys_the_answer() {
         ],
     )
     .await;
-    let cards = drive(
-        &h,
-        &run,
-        &["allow", "deny", "use mv instead", "deny", "deny"],
-    )
-    .await;
+    let cards = drive_scout(&h, &["allow", "deny", "use mv instead", "deny", "deny"]).await;
 
     let first = &cards[0];
     assert_eq!(first["conversationId"], "desktop", "{first}");

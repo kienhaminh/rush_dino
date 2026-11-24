@@ -17,7 +17,7 @@ pub struct RootChat {
     pub conversation_id: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ToolExecutionContext {
     pub actor_id: String,
     pub session_id: Option<String>,
@@ -27,11 +27,11 @@ pub struct ToolExecutionContext {
     /// Per-agent workspace directory override. When set, file tools resolve
     /// relative paths against this directory instead of the engine's default.
     pub workspace_override: Option<PathBuf>,
-    /// The top-level run a delegated context acts for; limits on that run apply to its
-    /// delegates too.
+    /// The top-level run an actor context acts for; limits on that run apply to its
+    /// teammate turns too.
     pub root_run_id: Option<String>,
     pub root_chat: Option<RootChat>,
-    /// Brief summary of the parent/delegating agent's context, passed down so
+    /// Brief summary of the parent/requesting agent's context, passed down so
     /// child agents understand the broader task chain they belong to.
     pub parent_context: Option<String>,
     /// The kind of turn, which decides whether actor `main` is Main (ADR 0064); a context built
@@ -39,6 +39,13 @@ pub struct ToolExecutionContext {
     pub turn: crate::caller::Turn,
     pub permission_policy: crate::caller::PermissionPolicy,
     pub permission_task: Option<String>,
+    /// Linked chain identifier for inter-agent messages started from one turn.
+    pub mission_id: Option<String>,
+    /// Number of inter-agent message hops taken within the current mission.
+    pub hop_count: u8,
+    /// True only when `permission_task` came from an authenticated operator turn
+    /// or was propagated through a verified message chain.
+    pub permission_verified: bool,
 }
 
 tokio::task_local! {

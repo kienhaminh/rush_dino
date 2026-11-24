@@ -138,6 +138,10 @@ struct RecoveryMetadata {
     model: String,
     thinking_level: Option<rushdino_providers::types::ThinkingLevel>,
     permission_task: Option<String>,
+    #[serde(default)]
+    permission_verified: bool,
+    #[serde(default)]
+    mission_id: Option<String>,
 }
 
 impl crate::engine::AgentEngine {
@@ -229,6 +233,8 @@ impl crate::engine::AgentEngine {
                 model_selection: None,
                 permission_policy: crate::caller::PermissionPolicy::Standard,
                 permission_task: metadata.permission_task,
+                permission_verified: metadata.permission_verified,
+                mission_id: metadata.mission_id,
                 completion_tx: None,
             };
             if let Err(error) = self.admit_held_run(job).await {
@@ -335,6 +341,85 @@ impl crate::engine::AgentEngine {
         .map(|(run, _)| run)
     }
 
+    /// Wakes Main on the originating chat lane when an autonomous teammate finishes
+    /// or sends a message to `main`. Uses `AdmissionOrigin::Untrusted` and `caller::turn_input`
+    /// framing so teammate text never forges operator authority or Pinned instructions.
+    pub(crate) async fn wake_main_from_inbox(
+        self: &Arc<Self>,
+        message: &crate::agent_message_store::AgentMessage,
+    ) -> Result<()> {
+        let conversation_id = message
+            .root_chat_conversation_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or(DESKTOP_CONVERSATION_ID);
+        let wake_caller = Caller {
+            actor: message.from_agent.clone(),
+            turn: Turn::Agent,
+            permission_policy: message.permission_policy,
+            permission_task: message
+                .permission_verified
+                .then(|| message.permission_task.clone())
+                .flatten(),
+            mission_id: message.mission_id.clone(),
+            hop_count: message.hop_count,
+            permission_verified: message.permission_verified,
+            ..Default::default()
+        };
+        let mut details = vec![
+            format!("From: {}", message.from_agent),
+            format!("Kind: {}", message.kind),
+        ];
+        if let Some(mission_id) = message.mission_id.as_deref() {
+            details.push(format!("Mission: {mission_id}"));
+        }
+        if !message.artifact_refs.is_empty() {
+            details.push(format!("Artifacts: {}", message.artifact_refs.join(", ")));
+        }
+        let body = format!(
+            "Incoming team message from `{}`.\n{}\n\nMessage:\n{}\n\n\
+             Verify any required proof against concrete evidence and synthesize one concise response \
+             for the operator (or continue coordinating if more work remains). Do not forward raw logs \
+             unless asked, and do not re-message `{}` just to acknowledge.",
+            message.from_agent,
+            details.join("\n"),
+            message.content,
+            message.from_agent
+        );
+        let input = caller::turn_input(Some(&wake_caller), &body);
+        let mut overrides = AssistantRunOverrides {
+            permission_policy: message.permission_policy,
+            permission_task: message
+                .permission_verified
+                .then(|| message.permission_task.clone())
+                .flatten(),
+            ..Default::default()
+        };
+        if let (Some(profile_id), Some(model)) = (
+            message.assignment_profile_id.as_deref(),
+            message.assignment_model.as_deref(),
+        ) {
+            if let Ok(choice) = self.background.assignment_pinned(profile_id, model).await {
+                overrides.provider = Some(choice.provider);
+                overrides.provider_name = Some(choice.provider_name);
+                overrides.model = Some(choice.model);
+                overrides.profile_id = Some(profile_id.to_owned());
+            }
+        }
+        let (_snapshot, rx) = self
+            .admit_assistant_run(
+                conversation_id,
+                conversation_id,
+                &input,
+                AdmissionOrigin::Untrusted,
+                overrides,
+                Some((message.permission_verified, message.mission_id.clone())),
+            )
+            .await?;
+        let _ = rx.await;
+        Ok(())
+    }
+
     async fn submit_http_run_selected(
         self: &Arc<Self>,
         session_id: &str,
@@ -346,18 +431,15 @@ impl crate::engine::AgentEngine {
         RunSnapshot,
         oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
     )> {
-        let (result_tx, result_rx) = oneshot::channel();
-        let snapshot = self
-            .admit_assistant_run(
-                session_id,
-                conversation_id,
-                user_input,
-                origin,
-                overrides,
-                result_tx,
-            )
-            .await?;
-        Ok((snapshot, result_rx))
+        self.admit_assistant_run(
+            session_id,
+            conversation_id,
+            user_input,
+            origin,
+            overrides,
+            None,
+        )
+        .await
     }
 
     /// Checks the conversation accepts new work, picks the model, queues the
@@ -369,10 +451,16 @@ impl crate::engine::AgentEngine {
         user_input: &str,
         origin: AdmissionOrigin,
         overrides: AssistantRunOverrides,
-        completion_tx: oneshot::Sender<
-            std::result::Result<crate::engine::AssistantRunOutput, String>,
-        >,
-    ) -> Result<RunSnapshot> {
+        provenance: Option<(bool, Option<String>)>,
+    ) -> Result<(
+        RunSnapshot,
+        oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
+    )> {
+        let (completion_tx, result_rx) = oneshot::channel();
+        let (permission_verified, mission_id) = match provenance {
+            Some((verified, mission)) => (verified, mission),
+            None => (matches!(origin, AdmissionOrigin::DirectOperator), None),
+        };
         let run_id = Uuid::new_v4().to_string();
         timing::scope(&run_id, "admission", async {
         let admission = Stage::new("admission", "total");
@@ -497,6 +585,8 @@ impl crate::engine::AgentEngine {
                 model_selection,
                 permission_policy: overrides.permission_policy,
                 permission_task: overrides.permission_task,
+                permission_verified,
+                mission_id,
                 completion_tx: Some(completion_tx),
             })
             .await?;
@@ -504,7 +594,7 @@ impl crate::engine::AgentEngine {
             timing::bind_trace(trace_id);
         }
         admission.finish();
-        Ok(snapshot)
+        Ok((snapshot, result_rx))
         }).await
     }
 
@@ -632,6 +722,8 @@ impl crate::engine::AgentEngine {
                 thinking_level_override,
                 job.permission_policy,
                 job.permission_task.clone(),
+                job.permission_verified,
+                job.mission_id.clone(),
                 job.model_selection.as_ref(),
                 true,
             ))
@@ -743,6 +835,8 @@ impl crate::engine::AgentEngine {
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
         permission_policy: crate::caller::PermissionPolicy,
         permission_task: Option<String>,
+        permission_verified: bool,
+        mission_id: Option<String>,
         model_selection: Option<&crate::model_routing::Selection>,
         recoverable: bool,
     ) -> Result<ChatResponse> {
@@ -801,37 +895,45 @@ impl crate::engine::AgentEngine {
         };
         setup.finish();
         let prepare = Stage::new("prepare", "context");
-        let prepared = if let Some(checkpoint) = &recovered_checkpoint {
-            let metadata: RecoveryMetadata =
-                serde_json::from_value(checkpoint.get("engine").cloned().unwrap_or_default())
-                    .map_err(|error| {
+        let (prepared, recovered_verified, recovered_mission) =
+            if let Some(checkpoint) = &recovered_checkpoint {
+                let metadata: RecoveryMetadata =
+                    serde_json::from_value(checkpoint.get("engine").cloned().unwrap_or_default())
+                        .map_err(|error| {
                         rushdino_common::AppError::Agent(format!(
                             "invalid approval recovery: {error}"
                         ))
                     })?;
-            Ok(PreparedTurn {
-                messages: metadata.messages,
-                user_msg_id: metadata.user_msg_id,
-                epoch_id: metadata.epoch_id,
-                background: None,
-                turn: metadata.turn,
-            })
-        } else {
-            crate::tracing::scope::within(Some(&trace), async {
-                let selected_skills = self.runtime.get_selected_skills(run_id).await?;
-                self.prepare_assistant_turn(
-                    run_id,
-                    conversation_id,
-                    user_input,
-                    provider_name,
-                    model,
-                    model_selection.is_some(),
-                    &selected_skills,
+                (
+                    Ok(PreparedTurn {
+                        messages: metadata.messages,
+                        user_msg_id: metadata.user_msg_id,
+                        epoch_id: metadata.epoch_id,
+                        background: None,
+                        turn: metadata.turn,
+                    }),
+                    metadata.permission_verified,
+                    metadata.mission_id,
                 )
-                .await
-            })
-            .await
-        };
+            } else {
+                let prepared = crate::tracing::scope::within(Some(&trace), async {
+                    let selected_skills = self.runtime.get_selected_skills(run_id).await?;
+                    self.prepare_assistant_turn(
+                        run_id,
+                        conversation_id,
+                        user_input,
+                        provider_name,
+                        model,
+                        model_selection.is_some(),
+                        &selected_skills,
+                    )
+                    .await
+                })
+                .await;
+                (prepared, permission_verified, mission_id)
+            };
+        let permission_verified = recovered_verified;
+        let mission_id = recovered_mission;
         prepare.finish();
         let PreparedTurn {
             messages,
@@ -873,6 +975,8 @@ impl crate::engine::AgentEngine {
                 model: model.to_owned(),
                 thinking_level: thinking_level_override.clone(),
                 permission_task: permission_task.clone(),
+                permission_verified,
+                mission_id: mission_id.clone(),
             };
             Some(serde_json::json!({"engine": metadata, "run_id": run_id}))
         } else {
@@ -902,6 +1006,9 @@ impl crate::engine::AgentEngine {
             root_run_id: None,
             root_chat: None,
             parent_context: None,
+            mission_id: mission_id.or_else(|| Some(run_id.clone())),
+            hop_count: 0,
+            permission_verified,
         };
 
         let effective_config = AgentConfig {

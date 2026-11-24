@@ -1,23 +1,58 @@
-//! Inter-agent messaging: send a message to a teammate or check the executing agent's inbox.
+//! Inter-agent messaging: send structured messages to teammates or Main, or check inbox.
 //! The sender is always the running tool execution context's agent.
 
 use std::sync::Arc;
 
+use serde::Serialize;
 use serde_json::Value;
 
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    agent_manager::AgentManager,
-    agent_message_store::{AgentMessageState, AgentMessageStore},
+    agent_manager::{AgentManager, OversightLevel},
+    agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions},
+    caller::Turn,
     tools::bash::current_tool_execution_context,
 };
 
 /// New messages two agents may trade alone within `LOOP_WINDOW_MINUTES`
-/// before further ones are held. Their replies don't count; Dino, the
+/// before further ones are held. Their replies don't count; Main, the
 /// operator or another agent joining in starts a new streak.
 const LOOP_LIMIT: i64 = 4;
 const LOOP_WINDOW_MINUTES: i64 = 10;
+
+/// Maximum inter-agent hops within one mission before forcing escalation to Main.
+pub const MAX_MISSION_HOPS: u8 = 12;
+
+pub const VALID_MESSAGE_KINDS: &[&str] = &[
+    "request",
+    "handoff",
+    "question",
+    "deliverable",
+    "review_request",
+    "blocker",
+];
+
+#[derive(Debug, Clone, Default)]
+pub struct SendAgentMessageInput {
+    pub to: String,
+    pub content: String,
+    pub kind: Option<String>,
+    pub model_tier: Option<String>,
+    pub expected_proof: Option<String>,
+    pub boundaries: Option<String>,
+    pub oversight_override: Option<String>,
+    pub artifact_refs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendAgentMessageResult {
+    pub message: AgentMessage,
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<String>,
+}
 
 pub struct TeamInbox {
     store: Arc<AgentMessageStore>,
@@ -30,6 +65,267 @@ impl TeamInbox {
             store,
             agent_manager,
         }
+    }
+
+    pub async fn send_message(
+        &self,
+        input: SendAgentMessageInput,
+    ) -> Result<SendAgentMessageResult> {
+        let context = current_tool_execution_context().ok_or_else(|| {
+            AppError::Validation("agent messaging requires a trusted agent context".into())
+        })?;
+        if context.turn == Turn::Background {
+            return Err(AppError::Validation(
+                "background sessions cannot send team messages".into(),
+            ));
+        }
+        let from = context.actor_id.as_str();
+        if from.is_empty() || (from != "main" && self.agent_manager.get(from).is_none()) {
+            return Err(AppError::Validation(
+                "agent messaging requires a known runtime identity".into(),
+            ));
+        }
+
+        let to = input.to.trim();
+        if to.is_empty() {
+            return Err(AppError::Validation("to is required".to_owned()));
+        }
+        if to == from {
+            return Err(AppError::Validation("cannot message yourself".to_owned()));
+        }
+        let content = input.content.trim();
+        if content.is_empty() {
+            return Err(AppError::Validation("content must not be empty".into()));
+        }
+
+        let kind = match input
+            .kind
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(kind) => {
+                if !VALID_MESSAGE_KINDS.contains(&kind) {
+                    return Err(AppError::Validation(format!(
+                        "invalid message kind `{kind}`; expected one of: {}",
+                        VALID_MESSAGE_KINDS.join(", ")
+                    )));
+                }
+                kind.to_owned()
+            }
+            None => "request".to_owned(),
+        };
+
+        let target = if to == "main" {
+            None
+        } else {
+            Some(
+                self.agent_manager
+                    .get(to)
+                    .ok_or_else(|| AppError::Validation(format!("unknown agent: {to}")))?,
+            )
+        };
+
+        let oversight_override = match input
+            .oversight_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => {
+                let parsed = OversightLevel::parse(raw).ok_or_else(|| {
+                    AppError::Validation(
+                        "oversight_override must be hand_over, review or approve".into(),
+                    )
+                })?;
+                if let Some(target) = &target {
+                    let baseline = target.oversight.unwrap_or(OversightLevel::Review);
+                    if !parsed.is_stricter_or_equal(baseline) {
+                        return Err(AppError::Validation(format!(
+                            "oversight_override ({}) may only tighten {to}'s oversight ({}), never loosen it",
+                            parsed.as_str(),
+                            baseline.as_str()
+                        )));
+                    }
+                }
+                Some(parsed.as_str().to_owned())
+            }
+            None => None,
+        };
+
+        let (assignment_tier, assignment_profile_id, assignment_model) = match input
+            .model_tier
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw_tier) => {
+                if from != "main" {
+                    return Err(AppError::Validation(
+                        "only Main can select a model_tier".into(),
+                    ));
+                }
+                let tier = rushdino_providers::ModelTier::parse(raw_tier).ok_or_else(|| {
+                    AppError::Validation("model_tier must be fast, balanced or deep".into())
+                })?;
+                if to == "main" {
+                    (None, None, None)
+                } else {
+                    match self.resolve_run_profile(context.run_id.as_deref()).await {
+                        Some((profile_id, model)) => (
+                            Some(tier.as_str().to_owned()),
+                            Some(profile_id),
+                            Some(model),
+                        ),
+                        None => (None, None, None),
+                    }
+                }
+            }
+            None if from == "main" && to != "main" && context.turn == Turn::Main => {
+                match self.resolve_run_profile(context.run_id.as_deref()).await {
+                    Some((profile_id, model)) => (None, Some(profile_id), Some(model)),
+                    None => (None, None, None),
+                }
+            }
+            None => (None, None, None),
+        };
+
+        let initial_state = match &target {
+            None => AgentMessageState::Pending,
+            Some(target) if target.inbox_enabled => AgentMessageState::Pending,
+            Some(_) => AgentMessageState::Processed,
+        };
+
+        let next_hop = if context
+            .conversation_id
+            .as_deref()
+            .is_some_and(crate::agent_message_store::is_inbox_conversation)
+        {
+            context.hop_count.saturating_add(1)
+        } else {
+            context.hop_count
+        };
+        let mission_id = context
+            .mission_id
+            .clone()
+            .or_else(|| context.run_id.clone());
+        let mission_exceeded = if next_hop >= MAX_MISSION_HOPS {
+            true
+        } else if let Some(ref mission) = mission_id {
+            self.store.mission_hop_count(mission).await? >= i64::from(MAX_MISSION_HOPS) * 3
+        } else {
+            false
+        };
+        if mission_exceeded && to != "main" {
+            let reason = format!(
+                "Held to stop a runaway mission: exceeded maximum {MAX_MISSION_HOPS} inter-agent hops. Report current findings or blockers to `main`."
+            );
+            let held = self
+                .store
+                .send_structured(SendMessageOptions {
+                    from: from.to_owned(),
+                    to: to.to_owned(),
+                    content: content.to_owned(),
+                    state: AgentMessageState::Failed,
+                    kind: Some(kind),
+                    expected_proof: input.expected_proof,
+                    boundaries: input.boundaries,
+                    oversight_override,
+                    artifact_refs: input.artifact_refs,
+                    ..Default::default()
+                })
+                .await?;
+            self.store.mark_failed(&held.id, &reason).await?;
+            return Ok(SendAgentMessageResult {
+                message: held,
+                status: "held",
+                blocked_reason: Some(reason),
+            });
+        }
+
+        let looping = initial_state == AgentMessageState::Pending
+            && from != to
+            && from != "main"
+            && to != "main"
+            && {
+                let since = (chrono::Utc::now() - chrono::Duration::minutes(LOOP_WINDOW_MINUTES))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                self.store.pair_streak(from, to, &since).await? >= LOOP_LIMIT
+            };
+        if looping {
+            let reason = format!(
+                "Held to stop a loop: {from} and {to} traded {LOOP_LIMIT} messages with no one else involved."
+            );
+            let held = self
+                .store
+                .send_structured(SendMessageOptions {
+                    from: from.to_owned(),
+                    to: to.to_owned(),
+                    content: content.to_owned(),
+                    state: AgentMessageState::Failed,
+                    kind: Some(kind),
+                    expected_proof: input.expected_proof,
+                    boundaries: input.boundaries,
+                    oversight_override,
+                    artifact_refs: input.artifact_refs,
+                    ..Default::default()
+                })
+                .await?;
+            self.store.mark_failed(&held.id, &reason).await?;
+            return Ok(SendAgentMessageResult {
+                message: held,
+                status: "held",
+                blocked_reason: Some(format!(
+                    "Not delivered: you and {to} have traded {LOOP_LIMIT} messages with no one \
+                     else involved. Your answer to an inbox message goes back to its sender \
+                     automatically. Message {to} again only with a deliverable or a question \
+                     that blocks you."
+                )),
+            });
+        }
+
+        let msg = self
+            .store
+            .send_structured(SendMessageOptions {
+                from: from.to_owned(),
+                to: to.to_owned(),
+                content: content.to_owned(),
+                state: initial_state,
+                assignment_tier,
+                assignment_profile_id,
+                assignment_model,
+                kind: Some(kind),
+                expected_proof: input.expected_proof,
+                boundaries: input.boundaries,
+                oversight_override,
+                artifact_refs: input.artifact_refs,
+                ..Default::default()
+            })
+            .await?;
+
+        let status = if initial_state == AgentMessageState::Pending {
+            "queued"
+        } else {
+            "sent"
+        };
+        Ok(SendAgentMessageResult {
+            message: msg,
+            status,
+            blocked_reason: None,
+        })
+    }
+
+    async fn resolve_run_profile(&self, run_id: Option<&str>) -> Option<(String, String)> {
+        let run_id = run_id?;
+        let row = sqlx::query_as::<_, (Option<String>, String)>(
+            "SELECT fallback_profile_id, model FROM runtime_runs WHERE id=? AND state='running'",
+        )
+        .bind(run_id)
+        .fetch_optional(self.store.pool().as_ref())
+        .await
+        .ok()??;
+        let profile_id = row.0.filter(|id| !id.is_empty())?;
+        Some((profile_id, row.1))
     }
 
     /// Runs one `send` or `check` as the running tool execution context's agent.
@@ -63,61 +359,48 @@ impl TeamInbox {
                 let content = args.get("content").and_then(Value::as_str).ok_or_else(|| {
                     AppError::Validation("content is required for send action".to_owned())
                 })?;
-
-                if content.trim().is_empty() {
-                    return Err(AppError::Validation("content must not be empty".into()));
-                }
-                let target = self
-                    .agent_manager
-                    .get(to)
-                    .ok_or_else(|| AppError::Validation(format!("unknown agent: {to}")))?;
-                let initial_state = if target.inbox_enabled {
-                    AgentMessageState::Pending
-                } else {
-                    AgentMessageState::Processed
-                };
-
-                let looping = initial_state == AgentMessageState::Pending
-                    && from != to
-                    && from != "main"
-                    && to != "main"
-                    && {
-                        let since = (chrono::Utc::now()
-                            - chrono::Duration::minutes(LOOP_WINDOW_MINUTES))
-                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-                        self.store.pair_streak(from, to, &since).await? >= LOOP_LIMIT
-                    };
-                if looping {
-                    let held = self
-                        .store
-                        .send(from, to, content, AgentMessageState::Failed, None)
-                        .await?;
-                    self.store
-                        .mark_failed(
-                            &held.id,
-                            &format!(
-                                "Held to stop a loop: {from} and {to} traded {LOOP_LIMIT} messages \
-                                 with no one else involved."
-                            ),
-                        )
-                        .await?;
-                    return Ok(format!(
-                        "Not delivered: you and {to} have traded {LOOP_LIMIT} messages with no one \
-                         else involved. Your answer to an inbox message goes back to its sender \
-                         automatically. Message {to} again only with a deliverable or a question \
-                         that blocks you."
-                    ));
-                }
-                let msg = self
-                    .store
-                    .send(from, to, content, initial_state, None)
+                let artifact_refs = args
+                    .get("artifact_refs")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let outcome = self
+                    .send_message(SendAgentMessageInput {
+                        to: to.to_owned(),
+                        content: content.to_owned(),
+                        kind: args.get("kind").and_then(Value::as_str).map(str::to_owned),
+                        model_tier: args
+                            .get("model_tier")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        expected_proof: args
+                            .get("expected_proof")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        boundaries: args
+                            .get("boundaries")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        oversight_override: args
+                            .get("oversight_override")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        artifact_refs,
+                    })
                     .await?;
-                let status = if initial_state == AgentMessageState::Pending {
-                    "queued"
-                } else {
-                    "sent"
-                };
-                Ok(format!("Message {status} to {} (id: {})", to, msg.id))
+                if let Some(blocked) = outcome.blocked_reason {
+                    return Ok(blocked);
+                }
+                Ok(format!(
+                    "Message {} to {} (id: {})",
+                    outcome.status, to, outcome.message.id
+                ))
             }
             "check" => {
                 let messages = self.store.inbox(from, true).await?;

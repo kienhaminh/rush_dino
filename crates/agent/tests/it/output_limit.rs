@@ -228,6 +228,7 @@ async fn steering_during_truncation_discards_the_stale_partial_answer() {
         turn: Turn::Main,
         permission_policy: PermissionPolicy::Standard,
         permission_task: None,
+        ..Default::default()
     };
     let result = scope(
         json!({"run_id":"run"}),
@@ -495,6 +496,7 @@ async fn continuation_keeps_sent_progress_but_refuses_to_send_it_again() {
             turn: Turn::Main,
             permission_policy: PermissionPolicy::Standard,
             permission_task: None,
+            ..Default::default()
         };
         let result = with_tool_execution_context(context, fixture.run(registry, 2)).await;
         if repeated_tool.is_some() {

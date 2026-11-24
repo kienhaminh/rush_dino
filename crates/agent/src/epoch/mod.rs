@@ -12,7 +12,7 @@ use rushdino_providers::types::ToolDefinition;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    agent_manager::AgentTemplate,
+    agent_manager::{AgentTemplate, OversightLevel},
     engine::AgentConfig,
     engine_bootstrap::{resolve_skills_for_prompt, system_prompt_params},
     memory::MemoryManager,
@@ -81,6 +81,14 @@ pub struct EpochAgent {
     /// delegated sessions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owns: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anti_jobs: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oversight: Option<OversightLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_requirements: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +129,10 @@ impl EpochSnapshot {
                     name: agent.name,
                     system_prompt: agent.system_prompt,
                     tools: Some(configured_tools),
+                    owns: agent.owns,
+                    anti_jobs: agent.anti_jobs,
+                    oversight: agent.oversight,
+                    proof_requirements: agent.proof_requirements,
                 }
             })
             .collect();
@@ -158,17 +170,22 @@ impl Epoch {
         msg
     }
 
+    pub fn agent(&self, name: &str) -> Option<&EpochAgent> {
+        self.snapshot.agents.iter().find(|agent| agent.name == name)
+    }
+
+    pub fn require_agent(&self, name: &str) -> Result<&EpochAgent> {
+        self.agent(name)
+            .ok_or_else(|| AppError::Validation(format!("agent_not_in_epoch: {name}")))
+    }
+
     pub fn agent_prompt(&self, name: &str) -> Option<&str> {
-        self.snapshot
-            .agents
-            .iter()
-            .find(|agent| agent.name == name)
-            .map(|agent| agent.system_prompt.as_str())
+        self.agent(name).map(|agent| agent.system_prompt.as_str())
     }
 
     pub fn require_agent_prompt(&self, name: &str) -> Result<&str> {
-        self.agent_prompt(name)
-            .ok_or_else(|| AppError::Validation(format!("agent_not_in_epoch: {name}")))
+        self.require_agent(name)
+            .map(|agent| agent.system_prompt.as_str())
     }
 }
 

@@ -27,7 +27,7 @@ fn a_session_that_loads_skills_gets_pointers_not_the_guidance() {
         parameters: serde_json::Value::Null,
     };
     let mut params = make_params();
-    params.tool_defs = ["skill_search", "bash", "delegate"].map(tool).to_vec();
+    params.tool_defs = ["skill_search", "bash", "message_agent"].map(tool).to_vec();
     let prompt = build_prompt_layers(params).full_prompt();
     assert!(prompt.contains("load the team-coordination skill"));
     assert!(prompt.contains(RUSHDINO_CLI));
@@ -54,21 +54,43 @@ fn includes_agents_section_when_agents_present() {
             description: "Research specialist".to_owned(),
             icon: Some("📚".to_owned()),
             claim_tags: Some("Research".to_owned()),
+            owns: Some("Source-backed research briefs".to_owned()),
+            oversight: Some("hand_over".to_owned()),
         },
         AgentEntry {
             name: "software-engineer".to_owned(),
             description: "Software engineer".to_owned(),
             icon: None,
             claim_tags: None,
+            owns: None,
+            oversight: None,
         },
     ];
     let prompt = build_prompt_layers(params).full_prompt();
     assert!(prompt.contains("## Available Agents"));
     assert!(prompt.contains("researcher"));
     assert!(prompt.contains("Research specialist"));
+    assert!(prompt.contains("[oversight: hand_over]"));
+    assert!(prompt.contains("owns: Source-backed research briefs"));
     assert!(prompt.contains("📚"));
     assert!(prompt.contains("software-engineer"));
     assert!(prompt.contains("🤖")); // fallback for icon: None
+}
+
+#[test]
+fn editing_agent_prompt_preserves_l1_static_and_updates_l2_slow() {
+    let mut first = make_params();
+    first.agent_prompt = "Original SOUL.md content".to_owned();
+    let mut second = make_params();
+    second.agent_prompt = "Edited SOUL.md content".to_owned();
+
+    let layers_a = build_prompt_layers(first);
+    let layers_b = build_prompt_layers(second);
+
+    assert_eq!(layers_a.l1_static, layers_b.l1_static);
+    assert_ne!(layers_a.l2_slow, layers_b.l2_slow);
+    assert!(layers_b.l2_slow.contains("Edited SOUL.md content"));
+    assert!(!layers_b.l1_static.contains("Edited SOUL.md content"));
 }
 
 #[test]

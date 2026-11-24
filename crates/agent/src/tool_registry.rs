@@ -206,13 +206,34 @@ pub const MAIN_TOOLS: [&str; 14] = [
     "send_user",
     "skill_search",
     "skill_load",
-    "delegate",
+    "message_agent",
     "message",
 ];
 
+/// Tools always available to non-Main teammates unless `__no_tools__` is configured.
+pub const AGENT_BASE_TOOLS: &[&str] = &[
+    "bash",
+    "read",
+    "skill_search",
+    "skill_load",
+    "message_agent",
+];
+
+/// Parse a teammate's comma-separated `tools` field.
+pub fn parse_tool_list(tools: &Option<String>) -> Vec<String> {
+    tools
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The built-in tools a teammate or specialist may hold; everything else
 /// goes through the `rushdino` CLI from `bash`.
-pub const TEAM_TOOLS: [&str; 10] = [
+pub const TEAM_TOOLS: [&str; 11] = [
     "bash",
     "read",
     "write",
@@ -223,6 +244,7 @@ pub const TEAM_TOOLS: [&str; 10] = [
     "web_fetch",
     "skill_search",
     "skill_load",
+    "message_agent",
 ];
 
 pub struct SessionToolContext {
@@ -372,9 +394,8 @@ impl SessionToolContext {
         let unrestricted = allowed.is_empty();
         let keep = |name: &str| {
             !no_tools
-                && (matches!(name, "bash" | "read" | "skill_search" | "skill_load")
-                    || (TEAM_TOOLS.contains(&name) && (unrestricted || allowed.contains(&name)))
-                    || (name == "delegate" && allowed.contains(&name)))
+                && (AGENT_BASE_TOOLS.contains(&name)
+                    || (TEAM_TOOLS.contains(&name) && (unrestricted || allowed.contains(&name))))
         };
         let mut tools: Vec<Arc<dyn Tool>> = self
             .tools
@@ -476,7 +497,7 @@ mod session_ctx_tests {
 
     #[test]
     fn main_gets_only_the_basic_tools() {
-        let pool: Vec<Arc<dyn Tool>> = ["bash", "read", "task", "delegate"]
+        let pool: Vec<Arc<dyn Tool>> = ["bash", "read", "task", "message_agent"]
             .into_iter()
             .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
             .collect();
@@ -486,7 +507,7 @@ mod session_ctx_tests {
             .into_iter()
             .map(|d| d.name)
             .collect();
-        assert_eq!(names, ["bash", "delegate", "read"]);
+        assert_eq!(names, ["bash", "message_agent", "read"]);
     }
 
     fn make_pool() -> Vec<Arc<dyn Tool>> {

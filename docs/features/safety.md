@@ -12,6 +12,7 @@ Safety belongs to the core and is enforced at admission and execution, not in pr
 ### Security levels
 
 - **The operator chooses one level** in Security settings: Standard (the default), Auto Review or Full Access. It is install-wide and owned by the core. The saved choice applies to the next shell authorization, including delegated, inbox and background agent work. An agent cannot choose or change it.
+- **Role separation is organizational, not a sandbox.** Splitting work across teammates isolates roles, contracts and workspaces, not OS credentials or secrets; a teammate's `oversight` level (`hand_over`, `review`, `approve`) is a behavioral layer that can only tighten, never widen, the install-wide Security level.
 - **Standard** keeps the fence and asks the user for a risky command.
 - **Auto Review** keeps the fence and sends commands that would need approval to an independent reviewer. A clear, authorized action runs; an uncertain one waits for the operator's decision on that exact action; a clear violation is denied.
 - **Full Access** removes the fence and the shell checks for agent shell commands and agent-started background processes. Those run with the RushDino user's OS access, including the runtime's credentials. Workspace-only confinement of delegates, run cancellation, agent tool permissions and operator-only application actions remain.

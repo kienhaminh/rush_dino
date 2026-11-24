@@ -48,17 +48,26 @@ Why: one fixed budget would compact large-window models far too early and let sm
 
 ### Core files and onboarding
 
-- **Size limits.** `AGENTS.md` and `BOOTSTRAP.md` carry at most 8,000 characters into Main's prompt, `SOUL.md` and `USER.md` 4,000, `IDENTITY.md` 2,000. Saving a longer file through RushDino is refused; one edited longer outside RushDino reaches the prompt cut and marked.
+- **Size limits.** `AGENTS.md` and `BOOTSTRAP.md` carry at most 8,000 characters into Main's prompt, `SOUL.md` and `USER.md` 4,000, `IDENTITY.md` 2,000. Saving a longer file through RushDino (including the `write` and `edit` tools on core files in the runtime home) is refused; one edited longer outside RushDino reaches the prompt cut and marked.
 - **Onboarding ends at a boundary.** `BOOTSTRAP.md` leads the prompt until `IDENTITY.md` differs from its template. The switch to `AGENTS.md` happens only when a new Epoch is frozen, so a running turn's prompt never changes.
 
 Why: unbounded hand-written files grow every request. Ending onboarding anywhere but an Epoch boundary would either change a running turn's prompt or leave Main on the onboarding prompt.
 
 ### Main's prompt
 
-- **What the prompt carries.** Identity files, language, safety, the short tool and reply rules, response synthesis, the teammate list, Guidance, user preferences and Pinned instructions, plus the fact that RushDino is driven through its CLI.
+- **Cache-first layer separation.**
+  - `l1_static` holds RushDino's immutable harness instructions (operating contract, language rule stated once, tooling, concise safety/boundary policy, response synthesis). Editing hand-authored core files (`AGENTS.md`, `SOUL.md`, `IDENTITY.md`) updates `l2_slow` and leaves `l1_static` byte-identical for prompt caching.
+  - `l2_slow` holds core identity files (`BOOTSTRAP.md` or `AGENTS.md`, `SOUL.md`, `IDENTITY.md`), skill discovery/index, team roster (including each teammate's `owns` and `oversight`), and workspace context.
+  - `l3_fast` holds user preferences (`USER.md`); `guidance` and `pinned_instructions` stay separate layers.
 - **Operational guidance is loaded on demand.** Delegation and team management live in a skill; the prompt keeps a one-line pointer to it.
 
-Why: kept in the prompt, the operational guidance costs several thousand tokens on every turn, and most turns never coordinate anything. The cost is one extra skill load on the turns that do.
+Why: isolating the immutable harness prefix in `l1_static` prevents edits to user-authored core files from invalidating the cached prefix, while keeping several thousand tokens of operational guidance out of ordinary turns costs only one skill load on coordination turns.
+
+### Compaction
+
+- **Contract-preserving summary.** Compaction summaries preserve active constraints and `anti_jobs`, verified facts with exact paths or IDs (never promoting unverified claims), pending or unverified work, approval decisions and refusals (as reference only), active files/artifacts/processes, and the next concrete step.
+
+Why: free-form summaries drop boundaries and blur verified evidence with unconfirmed assumptions across long runs.
 
 ## Code
 

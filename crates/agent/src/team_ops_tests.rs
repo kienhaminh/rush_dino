@@ -141,3 +141,46 @@ async fn assignments_persist_selected_tier_and_reject_invalid_tiers() {
     .is_err());
     assert_eq!(messages.list_all(100).await.unwrap().len(), before);
 }
+
+#[test]
+fn bot_contract_defaults_to_review_and_persists_through_updates() {
+    let dir = temp_dir();
+    let manager = AgentManager::new(dir.clone());
+
+    let created = persist_teammate(&manager, persist_input("reviewer", "Reviews diffs")).unwrap();
+    assert_eq!(created.oversight, Some(OversightLevel::Review));
+
+    let mut invalid = persist_input("reviewer", "Reviews diffs");
+    invalid.oversight = Some("unsupervised".to_owned());
+    assert!(persist_teammate(&manager, invalid).is_err());
+
+    let mut with_contract = persist_input("reviewer", "Reviews diffs");
+    with_contract.owns = Some("PR diff audits with concrete defect reports".to_owned());
+    with_contract.anti_jobs = Some("Never merge or push branches".to_owned());
+    with_contract.oversight = Some("approve".to_owned());
+    with_contract.proof_requirements =
+        Some("File paths, line numbers, and failing checks".to_owned());
+    let saved = persist_teammate(&manager, with_contract).unwrap();
+    assert_eq!(saved.oversight, Some(OversightLevel::Approve));
+    assert_eq!(
+        saved.owns.as_deref(),
+        Some("PR diff audits with concrete defect reports")
+    );
+    assert_eq!(
+        saved.anti_jobs.as_deref(),
+        Some("Never merge or push branches")
+    );
+    assert_eq!(
+        saved.proof_requirements.as_deref(),
+        Some("File paths, line numbers, and failing checks")
+    );
+
+    // An unrelated update preserves contract fields when omitted.
+    let kept = persist_teammate(&manager, persist_input("reviewer", "Reviews code diffs")).unwrap();
+    assert_eq!(kept.oversight, Some(OversightLevel::Approve));
+    assert_eq!(kept.owns, saved.owns);
+    assert_eq!(kept.anti_jobs, saved.anti_jobs);
+    assert_eq!(kept.proof_requirements, saved.proof_requirements);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

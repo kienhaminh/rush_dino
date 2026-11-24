@@ -85,6 +85,7 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
                 turn: Turn::Main,
                 permission_policy: PermissionPolicy::Standard,
                 permission_task: None,
+                ..Default::default()
             };
             let request = ChatRequest {
                 messages: vec![Message::new("user", Role::User, "stop")],

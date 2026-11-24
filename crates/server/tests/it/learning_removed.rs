@@ -170,7 +170,7 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
         .post(
             "/api/runs",
             json!({
-                "message": format!("call delegate {}", json!({"agent_name": AGENT, "task": "task:check"})),
+                "message": format!("call message_agent {}", json!({"to": AGENT, "content": "task:check"})),
                 "conversationId": "desktop",
             }),
         )
@@ -182,14 +182,21 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
         ))
         .await;
     assert_eq!(done["state"], "completed", "{done}");
-    let requests = mock.requests.lock().unwrap().clone();
-    let delegated = requests
-        .iter()
-        .find(|request| {
-            let system = request["messages"][0].to_string();
-            system.contains(AGENT_PROMPT)
-        })
-        .expect("delegated team agent request");
+    let (requests, delegated) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let snapshot = mock.requests.lock().unwrap().clone();
+            if let Some(found) = snapshot
+                .iter()
+                .find(|request| request["messages"][0].to_string().contains(AGENT_PROMPT))
+                .cloned()
+            {
+                return (snapshot, found);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("inbox team agent request");
     for request in &requests {
         let text = request.to_string();
         assert!(!text.contains(LESSON_SECTION), "{request}");

@@ -121,7 +121,7 @@ pub async fn build_lanes_from_conversation_store(
         .filter(|item| item.updated_at >= cutoff)
     {
         let messages = conversation.get_messages(&record.id).await?;
-        events.extend(extract_delegate_events(&record, &messages));
+        events.extend(extract_agent_message_events(&record, &messages));
     }
 
     let mut identities = templates
@@ -301,7 +301,7 @@ fn event_to_card_blocked(event: AgentProgressEvent) -> AgentProgressCard {
     }
 }
 
-fn extract_delegate_events(
+fn extract_agent_message_events(
     conversation: &Conversation,
     messages: &[Message],
 ) -> Vec<AgentProgressEvent> {
@@ -324,14 +324,14 @@ fn extract_delegate_events(
                 let Some(call) = pending.pop_front() else {
                     continue;
                 };
-                if call.call.name != "delegate" {
+                if call.call.name != "message_agent" {
                     continue;
                 }
                 events.push(AgentProgressEvent {
                     id: format!("{}:{}:{}", conversation.id, call.call.id, message.id),
-                    agent_id: delegate_agent_name(&call.call)
+                    agent_id: target_agent_name(&call.call)
                         .unwrap_or_else(|| "unknown-agent".to_owned()),
-                    title: delegate_title(&call.call),
+                    title: agent_message_title(&call.call),
                     source_tool: call.call.name.clone(),
                     conversation_id: conversation.id.clone(),
                     started_at: call.started_at,
@@ -346,23 +346,26 @@ fn extract_delegate_events(
     events
 }
 
-fn delegate_agent_name(call: &ToolCall) -> Option<String> {
+fn target_agent_name(call: &ToolCall) -> Option<String> {
     call.arguments
-        .get("agent_name")
+        .get("to")
+        .or_else(|| call.arguments.get("agent_name"))
         .and_then(|value| value.as_str())
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned)
 }
 
-fn delegate_title(call: &ToolCall) -> String {
+fn agent_message_title(call: &ToolCall) -> String {
     let task = call
         .arguments
-        .get("task")
+        .get("content")
+        .or_else(|| call.arguments.get("message"))
+        .or_else(|| call.arguments.get("task"))
         .and_then(|value| value.as_str())
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .unwrap_or("Delegated task");
+        .unwrap_or("Agent message");
     let mut short = task.chars().take(160).collect::<String>();
     if task.chars().count() > 160 {
         short.push_str("...");

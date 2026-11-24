@@ -7,10 +7,10 @@ description: "Which provider and model a run uses, and who chooses."
 
 ## Rules
 
-### Delegation tiers
+### Teammate model tiers
 
-- **Main picks the tier.** When Main delegates to a teammate it selects `fast`, `balanced` or `deep` for the task; an omitted tier means `fast`. The active provider resolves the tier to a model. No other agent selects a tier on Main's behalf.
-- **A queued assignment keeps its choice.** An asynchronous assignment stores its tier and the provider profile it came from, so it runs with the same choice after queuing or a restart. If that profile is unavailable the assignment fails; it does not switch providers.
+- **Main picks the tier.** When Main messages a teammate via `message_agent` or `agent assign` it selects `fast`, `balanced` or `deep` for the task; an omitted tier means `fast`. The active provider resolves the tier to a model. No other agent selects a tier on Main's behalf.
+- **A queued message keeps its choice.** An asynchronous message or assignment stores its tier and the provider profile it came from, so it runs with the same choice after queuing or a restart. If that profile is unavailable the turn fails; it does not switch providers.
 - **Unattended runs use the harness default** unless their agent or assignment names a model or tier.
 - **A run records the provider and model it actually used.**
 

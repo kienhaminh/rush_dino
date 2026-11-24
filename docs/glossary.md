@@ -37,14 +37,23 @@ A separate, read-only conversation for a UI action. It uses the Operator prompt 
 _Avoid_: Hidden chat, side chat
 
 **Agent**:
-A definition (prompt, model tier, tools, claim tags) for the whole install, reused through isolated sessions.
+A definition (prompt, Bot contract, model tier, tools, claim tags) for the whole install, reused through isolated sessions.
 _Avoid_: Employee, worker
 
+**Bot contract**:
+A teammate's structured operating scope: what it `owns` (deliverables and definition of done), its `anti_jobs` (actions prohibited without explicit approval), its `oversight` level, and its `proof` requirements.
+
+**Oversight level**:
+A teammate's behavioral autonomy tier — `hand_over` (runs alone within scope), `review` (drafts/checks for review before external effect; default for new teammates), or `approve` (stops for explicit confirmation before mutations or sends) — bounded by and never widening the install-wide Security level.
+
 **Write scope**:
-An area a delegated teammate may change: its workspace, or the temporary directories shared by agent shells in one runtime home. See [Delegation](features/team.md#delegation).
+An area a teammate may change: its workspace, or the temporary directories shared by agent shells in one runtime home. See [Team messaging](features/team.md#team-messaging).
+
+**Mission**:
+One linked chain of inter-agent messages (`mission_id`) started from a turn, carrying the originating chat, verified operator task provenance, and a bounded hop count (`max_mission_hops`).
 
 **Model tier**:
-A capability level (`fast`, `balanced`, `deep`) Main selects for delegated work. See [Delegation tiers](features/models.md#delegation-tiers).
+A capability level (`fast`, `balanced`, `deep`) Main selects for teammate work. See [Teammate model tiers](features/models.md#teammate-model-tiers).
 _Avoid_: Model level, model size
 
 **Model selection**:
