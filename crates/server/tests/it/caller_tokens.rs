@@ -474,6 +474,7 @@ const AGENT_ROUTES: &[&str] = &[
     "POST /api/runs",
     "GET /api/runs/:id",
     "GET /api/runs/:id/wait",
+    "GET /api/system/capabilities",
     "POST /api/agent-tools/:kind",
     "GET /api/agents",
     "GET /api/agents/:id/runtime",

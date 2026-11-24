@@ -42,6 +42,13 @@ Why: a small, fixed tool set is easier to reason about, cheaper per turn and kee
 
 Why: a rule attached to one adapter is lost or duplicated when another adapter needs it, so the same request would be checked less from the CLI than from a tool.
 
+### Local CLI capabilities
+
+- **Read-only discovery before delegation.** `GET /api/system/capabilities` and `rushdino capabilities [--json]` report installed local CLIs (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`, `ffmpeg`) detected by `LocalCliProbe`, alongside a compliant summary of configured LLM provider connections separating Layer A provider transports (`subscription_oauth`, `api_key`) from Layer B CLI work tools (`cli_only`).
+- **Agents check presence first and keep the CLI boundary.** Coding and specialist bots (guided by the bundled `cli-delegation` skill) run `rushdino capabilities --json` before invoking `codex`, `claude`, or `agy`, never assume a binary is installed, and use `bash` for bounded runs or `rushdino process start` for long-running work.
+
+Why: giving Main, teammates and the operator one deterministic capability report avoids ad-hoc filesystem probing, keeps credential boundaries explicit between RushDino providers and standalone CLIs, and prevents failures from assuming an unverified local tool is installed.
+
 ### Images
 
 - **`rushdino image generate` is the only way to make an image.** It is part of the core, blocks until the image is saved under the runtime home, and returns one result.
@@ -92,3 +99,6 @@ Why: a coding agent that cannot keep a dev server or watcher running cannot try 
 | `crates/agent/src/command_output.rs` | Clipping of long output |
 | `crates/agent/src/background_processes.rs` | Background processes |
 | `crates/agent/src/images.rs` | Image generation |
+| `crates/server/src/local_cli.rs` | Local CLI binary probe (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`, `ffmpeg`) |
+| `crates/server/src/routes/capabilities.rs` | `GET /api/system/capabilities` endpoint |
+| `crates/cli/src/commands/capabilities.rs` | `rushdino capabilities [--json]` command |

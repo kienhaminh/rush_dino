@@ -26,6 +26,7 @@ Why: Main can match team capability to the work without asking the operator to p
 - **Settings manages connections, not a second model picker.** The first OpenAI connection added to a home with no saved preference becomes Auto's connection; later additions do not replace it.
 - **Refreshing the model catalog only widens explicit choices.** It changes no default, tier or pinned model and enables no routing. A listed model is not proof of account access.
 - **Claude subscription sign-in runs in RushDino's own provider transport and agent loop,** not in a separate agent worker. This is protocol compatibility, not a promise of subscription eligibility, billing or model access: a refusal for extra usage is an error, never permission to change instructions, accounts or payment settings.
+- **Layer A provider connections are separate from Layer B local CLI work tools.** Configured provider profiles (Layer A, using `subscription_oauth` or `api_key` auth modes) run inside RushDino's provider transport. Installed local CLIs (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`, `ffmpeg`) are Layer B work tools with a `cli_only` auth boundary: RushDino reports their availability and capability metadata via `GET /api/system/capabilities` without inspecting CLI credentials, copying tokens, or routing Layer A model inference through Layer B CLIs.
 - **A running provider pins its connection, not a token.** Credentials are reloaded for each request, and disconnecting fails the next call with no API-key fallback. A credential rotation, once started, finishes and is saved even if the caller that triggered it is cancelled.
 - **Anthropic history keeps the provider's own blocks.** Assistant history retains the ordered native response blocks, signed and redacted thinking included, through tool rounds, approval checkpoints and reload. Only Anthropic is sent them back, and display feeds omit them.
 - **Nothing outside [Model and effort routing](#model-and-effort-routing) routes models.**
@@ -54,6 +55,7 @@ Why: one model for every turn overpays for small exchanges and underpowers hard 
 | `crates/auth/src` | Subscription sign-in and token refresh |
 | `crates/server/src/provider_connections.rs` | The recorded connection test of each provider profile |
 | `crates/server/src/provider_runtime.rs` | Resolving the provider for a run |
+| `crates/server/src/routes/capabilities.rs` | Read-only Layer A provider connection and Layer B local CLI capabilities summary |
 | `crates/server/src/run_overrides.rs` | The model choice of a chat turn |
 | `crates/agent/src/model_choice.rs` | The model a run is bound to |
 | `crates/agent/src/model_routing.rs` | Opt-in model and effort routing |

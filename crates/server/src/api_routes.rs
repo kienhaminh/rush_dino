@@ -166,6 +166,9 @@ api_routes! {
     "/api/system/doctor" {
         GET routes::system::get_doctor_report => "Doctor report",
     }
+    "/api/system/capabilities" {
+        GET routes::capabilities::get_capabilities => Agent "Installed local CLIs and provider connection capabilities",
+    }
     "/api/web/launch-tokens" {
         POST routes::browser_sessions::issue => "Issue a one-time launch token for the web workspace",
     }

@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod capabilities;
 pub mod config;
 pub mod configure;
 pub mod doctor;

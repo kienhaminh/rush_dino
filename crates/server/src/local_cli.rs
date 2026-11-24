@@ -1,9 +1,11 @@
-//! Finding the local CLIs RushDino drives as backends: Codex for images and dictation, and
-//! Antigravity (`agy`) for images. The server started by the macOS app inherits launchd's minimal
-//! `PATH`, so the usual install directories are searched too.
+//! Finding the local CLIs RushDino drives as backends (`codex` for images and dictation,
+//! `agy` for images) and discovering installed CLI work tools (`codex`, `claude`, `agy`,
+//! `opencode`, `gh`, `git`, `ffmpeg`). The server started by the macOS app inherits launchd's
+//! minimal `PATH`, so the usual install directories are searched too.
 use std::path::{Path, PathBuf};
 
 use rushdino_common::config::LocalClisConfig;
+use serde::Serialize;
 
 const SYSTEM_BIN_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 const HOME_BIN_DIRS: &[&str] = &[
@@ -13,6 +15,70 @@ const HOME_BIN_DIRS: &[&str] = &[
     ".volta/bin",
     ".cargo/bin",
 ];
+
+struct CliSpec {
+    id: &'static str,
+    binary: &'static str,
+    capabilities: &'static [&'static str],
+    usage_hint: &'static str,
+}
+
+const KNOWN_CLIS: &[CliSpec] = &[
+    CliSpec {
+        id: "codex",
+        binary: "codex",
+        capabilities: &["coding", "images", "dictation"],
+        usage_hint: "Run bounded coding tasks via `codex exec \"<prompt>\"` or `rushdino process start`",
+    },
+    CliSpec {
+        id: "claude",
+        binary: "claude",
+        capabilities: &["coding"],
+        usage_hint: "Run bounded coding tasks via `claude -p \"<prompt>\"` or `rushdino process start`",
+    },
+    CliSpec {
+        id: "agy",
+        binary: "agy",
+        capabilities: &["coding", "images"],
+        usage_hint: "Run Antigravity CLI workflows via `agy` or `rushdino image generate --antigravity`",
+    },
+    CliSpec {
+        id: "opencode",
+        binary: "opencode",
+        capabilities: &["coding"],
+        usage_hint: "Run OpenCode CLI coding tasks via `opencode run \"<prompt>\"` or `rushdino process start`",
+    },
+    CliSpec {
+        id: "gh",
+        binary: "gh",
+        capabilities: &["github", "issues", "pull_requests"],
+        usage_hint: "Inspect repositories, issues, and pull requests via `gh`",
+    },
+    CliSpec {
+        id: "git",
+        binary: "git",
+        capabilities: &["vcs", "diff", "history"],
+        usage_hint: "Inspect repository status, branches, diffs, and history via `git`",
+    },
+    CliSpec {
+        id: "ffmpeg",
+        binary: "ffmpeg",
+        capabilities: &["media", "audio", "video"],
+        usage_hint: "Inspect, transcode, and extract audio or video streams via `ffmpeg`",
+    },
+];
+
+/// Structured discovery entry for one known local CLI binary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalCliCapability {
+    pub id: &'static str,
+    pub binary: &'static str,
+    pub available: bool,
+    pub path: Option<String>,
+    pub capabilities: &'static [&'static str],
+    pub usage_hint: &'static str,
+}
 
 /// Where to look for local CLIs, and the user home they run under.
 #[derive(Debug, Clone)]
@@ -50,6 +116,24 @@ impl LocalCliProbe {
         self.find_binary("agy")
     }
 
+    /// Probe all supported local CLIs and return their structured capability metadata.
+    pub fn detect_all(&self) -> Vec<LocalCliCapability> {
+        KNOWN_CLIS
+            .iter()
+            .map(|spec| {
+                let path = self.find_binary(spec.binary);
+                LocalCliCapability {
+                    id: spec.id,
+                    binary: spec.binary,
+                    available: path.is_some(),
+                    path: path.map(|found| found.to_string_lossy().into_owned()),
+                    capabilities: spec.capabilities,
+                    usage_hint: spec.usage_hint,
+                }
+            })
+            .collect()
+    }
+
     fn find_binary(&self, name: &str) -> Option<PathBuf> {
         self.search_dirs
             .iter()
@@ -83,3 +167,7 @@ fn is_executable(path: &Path) -> bool {
 fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
+
+#[cfg(test)]
+#[path = "local_cli_tests.rs"]
+mod tests;

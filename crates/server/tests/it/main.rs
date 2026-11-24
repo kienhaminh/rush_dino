@@ -17,6 +17,7 @@ mod basic_harness;
 mod brain;
 mod bundled_skills;
 mod caller_tokens;
+mod capabilities;
 mod cli_approval_restart;
 #[cfg(target_os = "macos")]
 mod codex_images;

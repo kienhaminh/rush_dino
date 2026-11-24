@@ -9,6 +9,7 @@ pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
     "NOTICE.md",
     "agent-cli/SKILL.md",
     "agent-generator/SKILL.md",
+    "cli-delegation/SKILL.md",
     "image-generator/SKILL.md",
     "code-review/SKILL.md",
     "codebase-design/SKILL.md",

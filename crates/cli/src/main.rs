@@ -62,6 +62,8 @@ enum Command {
     Configure(commands::configure::ConfigureArgs),
     /// Show the running server's health
     Health,
+    /// Show configured LLM provider connections and installed local CLI capabilities
+    Capabilities(commands::capabilities::CapabilitiesArgs),
     /// Diagnose the running system
     Doctor(commands::doctor::DoctorArgs),
     /// Delete ~/.rushdino and start fresh
@@ -176,6 +178,7 @@ async fn run(api_secret: Option<String>) -> Result<()> {
         Command::Downgrade { version } => commands::downgrade::run(version).await,
         Command::Configure(args) => commands::configure::run(args).await,
         Command::Health => commands::health::run().await,
+        Command::Capabilities(args) => commands::capabilities::run(args).await,
         Command::Doctor(args) => commands::doctor::run(args).await,
         Command::Reset => commands::reset::run().await,
         Command::Uninstall => commands::uninstall::run().await,

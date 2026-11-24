@@ -7,6 +7,7 @@ pub mod agents;
 pub mod background_processes;
 pub mod background_runs;
 pub mod browser_sessions;
+pub mod capabilities;
 pub mod chat;
 pub mod config;
 pub mod conversations;
