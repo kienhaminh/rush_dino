@@ -236,6 +236,17 @@ async fn domain_commands_drive_skills_config_and_runs() {
         "read, bash",
         "--json"
     ]);
+    call!(&[
+        "agent",
+        "create",
+        "--name",
+        "sender",
+        "--description",
+        "sender",
+        "--tools",
+        "read, bash",
+        "--json"
+    ]);
     // The tokens the server issues an agent's `bash` command (ADR 0061).
     let issue = |caller: rushdino_agent::caller::Caller| {
         state
@@ -243,14 +254,14 @@ async fn domain_commands_drive_skills_config_and_runs() {
             .caller_tokens()
             .issue(caller, std::time::Duration::from_secs(600))
     };
-    let probe = |depth: u8| rushdino_agent::caller::Caller {
-        actor: "probe".to_owned(),
+    let sender = |depth: u8| rushdino_agent::caller::Caller {
+        actor: "sender".to_owned(),
         conversation: Some("desktop".to_owned()),
         depth,
         ..Default::default()
     };
-    let probe_token = issue(probe(0));
-    let caller = probe_token.secret().to_owned();
+    let sender_token = issue(sender(0));
+    let caller = sender_token.secret().to_owned();
     let message = ["agent", "message", "probe", "--message", "Rows are clean."].map(str::to_owned);
     let home_path = home.to_path_buf();
     let sent =
@@ -267,10 +278,12 @@ async fn domain_commands_drive_skills_config_and_runs() {
             .fetch_one(&pool)
             .await
             .expect("sent message");
-    assert_eq!((from.as_str(), queue.as_str()), ("probe", "probe@desktop"));
+    assert_eq!((from.as_str(), queue.as_str()), ("sender", "probe@desktop"));
     pool.close().await;
     let deleted = call!(&["agent", "delete", "probe", "--json"]).json();
     assert_eq!(deleted["deleted"], true, "{deleted}");
+    let deleted_sender = call!(&["agent", "delete", "sender", "--json"]).json();
+    assert_eq!(deleted_sender["deleted"], true, "{deleted_sender}");
     let agents = call!(&["agent", "list", "--json"]).json();
     assert!(
         !agents["items"]
@@ -279,7 +292,7 @@ async fn domain_commands_drive_skills_config_and_runs() {
         "{agents}"
     );
     // An agent's CLI call is narrowed to what its role may do (ADR 0053): only Main starts a Run.
-    let teammate = probe_token.secret().to_owned();
+    let teammate = sender_token.secret().to_owned();
     let home_path = home.to_path_buf();
     let refused = tokio::task::spawn_blocking(move || {
         let args = ["run", "start", "--message", "Hello"].map(str::to_owned);
