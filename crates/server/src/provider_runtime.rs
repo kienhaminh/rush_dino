@@ -208,7 +208,8 @@ pub async fn refresh_runtime_from_disk(
     Ok(())
 }
 
-pub(crate) const DEFAULT_MAIN_MODEL: &str = "gpt-6.1-terra";
+pub(crate) const DEFAULT_MAIN_MODEL: &str = "gpt-6.2-sol";
+pub(crate) const DEFAULT_ANTHROPIC_MODEL: &str = "claude-opus-5-5";
 
 pub(crate) async fn resolve_default_provider(
     config: &AppConfig,
@@ -411,14 +412,18 @@ async fn resolve_profile(
     })
 }
 
-/// Explicit API selections remain valid; new OpenAI connections use the harness model.
+/// Explicit API selections remain valid; new OpenAI/Anthropic connections default to their flagship models.
 pub(crate) fn profile_model<'a>(
     config: &'a AppConfig,
     profile: &ProviderProfile,
 ) -> Result<&'a str> {
     config
         .chat_model_for(&profile.id)
-        .or_else(|| (profile.provider_kind == Provider::OpenAI).then_some(DEFAULT_MAIN_MODEL))
+        .or(match profile.provider_kind {
+            Provider::OpenAI => Some(DEFAULT_MAIN_MODEL),
+            Provider::Anthropic => Some(DEFAULT_ANTHROPIC_MODEL),
+            _ => None,
+        })
         .ok_or_else(|| {
             AppError::Provider(format!(
                 "Set a model for {} with `rushdino configure --model` first",
@@ -479,7 +484,7 @@ async fn try_resolve_openai(
         let model = if !config.openai.model.trim().is_empty() {
             config.openai.model.clone()
         } else {
-            "gpt-5.6-terra".to_owned()
+            DEFAULT_MAIN_MODEL.to_owned()
         };
         return Ok(Some(ResolvedRuntimeProvider {
             profile_id: "openai".to_owned(),
@@ -528,7 +533,7 @@ async fn try_resolve_anthropic(
         let model = if !config.anthropic.model.trim().is_empty() {
             config.anthropic.model.clone()
         } else {
-            "claude-sonnet-5".to_owned()
+            DEFAULT_ANTHROPIC_MODEL.to_owned()
         };
         return Ok(Some(ResolvedRuntimeProvider {
             profile_id: "anthropic".to_owned(),

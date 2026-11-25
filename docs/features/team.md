@@ -3,7 +3,7 @@ title: "Bots & Peer Rules"
 description: "Peer bots stored in SQLite, self-declared operating rules, and how Dino and bots collaborate."
 ---
 
-RushDino uses a flat **Peer Bots** model: **Dino** (`main`) is the Primary Bot, and every custom bot lives in the SQLite `bots` table. A fresh install starts with Dino alone—no bots are pre-bundled.
+RushDino uses a flat **Peer Bots** model: **Dino** (`main`) is seeded as the Primary Bot row (`id = "main"`) in the SQLite `bots` table, and every custom bot lives in the same table. Main uses the same minimal 2-layer prompt structure and persistent multi-turn context window as peer bots, is editable directly on Home (`/chat`), in Settings, or via `POST /api/agents`, and cannot be deleted. A fresh install starts with Dino alone—no specialist bots are pre-bundled.
 
 <Info>**Status:** Built.</Info>
 
@@ -32,10 +32,10 @@ Why: UI actions in Main would block typed messages and mix machine-made prompts 
 
 ### Definitions, rules, and sessions
 
-- **Database-backed bot definitions.** Each bot's `display_name`, `description`, `system_prompt`, self-declared multi-line `rules`, Bot contract (`owns`, `anti_jobs`, `oversight`, `proof_requirements`), skills, tools, and model preferences live in the SQLite `bots` table—not in `.md`/`.toml` template files. A fresh home starts with Dino alone.
-- **Flexible creation & self-declared rules.** Creating a bot accepts natural names (generating an ID slug automatically when needed), optional description, and multi-line `rules`. Bots default to `review` oversight and `inbox_enabled: true`.
-- **Peer coordination & rule sharing.** Bots operate as peers rather than locked subordinates: any active bot can create or update peer bots and rules (`POST /api/agents`), assign or hand off work (`POST /api/agents/:id/assign`, `POST /api/agents/:id/handoff`, `message_agent`), and read Space metadata (`GET /api/spaces`). Deleting bot definitions (`DELETE /api/agents/:id`), credentials, and the host Security level remain protected (`Main` / operator-only) so peer bots cannot accidentally delete definitions or loosen system-wide security.
-- **Sessions are isolated.** Session identity, transcript, workspace directory, queue, and authority stay independent of the bot definition. Reusing a bot never transfers another execution's context or permissions.
+- **Database-backed bot definitions.** Each bot's `display_name`, `description`, `system_prompt`, self-declared multi-line `rules`, Bot contract (`owns`, `anti_jobs`, `oversight`, `proof_requirements`), skills, tools, and model preferences live in the SQLite `bots` table—not in `.md`/`.toml` template files. A fresh home seeds `main` (`Dino`) alone; peer bots appear only when created.
+- **Flexible creation & self-declared rules.** Creating a bot accepts natural names (generating an ID slug automatically when needed), optional description, and multi-line `rules`. Peer bots default to `review` oversight and `inbox_enabled: true`.
+- **Peer coordination & rule sharing.** Bots operate as peers rather than locked subordinates: any active bot can create or update bots and rules (`POST /api/agents`), assign or hand off work (`POST /api/agents/:id/assign`, `POST /api/agents/:id/handoff`, `message_agent`), and read Space metadata (`GET /api/spaces`). Deleting bot definitions (`DELETE /api/agents/:id`, always blocked for `main`), credentials, and the host Security level remain protected (`Main` / operator-only) so peer bots cannot accidentally delete definitions or loosen system-wide security.
+- **Shared multi-turn context architecture.** Both `main` and peer bots retain persistent SQLite conversation history per lane (`Preserve` policy with rolling `cache_breakpoint` and `85% -> 40%` compaction), while session identity, workspace directory, queue, and authority remain isolated per bot.
 - **A session is not a sandbox.** Security levels, the fence, tool scope, and run cancellation apply to every session.
 
 Why: storing bots in SQLite eliminates drift between disk templates and runtime state, avoids legacy `.toml` defaults breaking inbox delivery, and lets bots follow Grok-Bot-style self-declared rules and peer collaboration while independent Safety/Security gates protect destructive and credential boundaries.
@@ -89,4 +89,4 @@ Why: forwarded reports read as several voices and bury the answer. Work that wen
 | `crates/server/src/routes/agents.rs` | Bot runtime and management routes |
 | `crates/server/src/routes/agent_loops.rs` | Recurring bot loop CRUD and run routes |
 | `crates/server/src/routes/background_runs.rs` | Starting and listing background runs for UI actions |
-| `web/src/features/agents` | The bots management screen |
+| `web/src/features/agents` | Bot editor modal, avatars, moods, and recurring loops used inline on Home |

@@ -448,13 +448,8 @@ impl InboxDispatcher {
                 ),
             )
         });
-        let mut extra_sections: Vec<(&str, Option<String>)> = vec![
-            (
-                "Your Task History",
-                self.task_memory.load_task_log(agent_name),
-            ),
-            (crate::pinned_instructions::TITLE, pins),
-        ];
+        let mut extra_sections: Vec<(&str, Option<String>)> =
+            vec![(crate::pinned_instructions::TITLE, pins)];
         if let Some(section) = extra_proof {
             extra_sections.push(section);
         }
@@ -464,7 +459,23 @@ impl InboxDispatcher {
         if let Some(section) = extra_artifacts {
             extra_sections.push(section);
         }
-        let mut messages = agent_run_messages(
+        let provider_kind = format!("{:?}", provider.kind_and_auth().0).to_ascii_lowercase();
+        let active_model = child_config
+            .model_override
+            .as_deref()
+            .unwrap_or_else(|| provider.model());
+        let model_key = format!("{provider_kind}/{active_model}");
+        let mut prior_history = self
+            .turn
+            .conversation
+            .context_messages_with_policy(&conv_id, &model_key, false)
+            .await?;
+        prior_history = crate::context::completed_tool_history(&prior_history);
+        if let Some(last) = prior_history.last_mut() {
+            last.cache_breakpoint = Some(true);
+        }
+
+        let mut prompt_messages = agent_run_messages(
             crate::agent_run_prompt::TeammateContract {
                 system_prompt: &agent.system_prompt,
                 rules: agent.rules.as_deref(),
@@ -510,18 +521,23 @@ impl InboxDispatcher {
             message.content,
             reply_hint
         );
-        messages.push(Message::new(
+        let user_msg = Message::new(
             Uuid::new_v4().to_string(),
             Role::User,
             user_content.clone(),
-        ));
+        );
+        self.turn
+            .conversation
+            .save_message(&conv_id, &user_msg)
+            .await?;
+
+        let system_msg = prompt_messages.remove(0);
+        let mut messages = Vec::with_capacity(1 + prior_history.len() + prompt_messages.len() + 1);
+        messages.push(system_msg);
+        messages.extend(prior_history);
+        messages.extend(prompt_messages);
+        messages.push(user_msg);
         let opening = history_ids(&messages);
-        for opened in messages.iter().filter(|m| m.is_ephemeral != Some(true)) {
-            self.turn
-                .conversation
-                .save_message(&conv_id, opened)
-                .await?;
-        }
 
         let root_chat = message
             .root_chat_conversation_id
@@ -613,7 +629,7 @@ impl InboxDispatcher {
                     run_output: None,
                     opening_ids: &opening,
                     messages: &all_messages,
-                    transcript: TranscriptPolicy::Append,
+                    transcript: TranscriptPolicy::Preserve,
                 },
                 async {
                     let mut fresh = agent_turn_snapshot(&self.turn, &session_ctx.for_main()).await;
@@ -631,11 +647,12 @@ impl InboxDispatcher {
         trace.finish_ok(Some(&response.content));
 
         self.store.mark_processed(&message.id).await?;
-        let sender_is_enabled_teammate = self
-            .turn
-            .agent_manager
-            .get(&message.from_agent)
-            .is_some_and(|agent| agent.inbox_enabled);
+        let sender_is_enabled_teammate = message.from_agent != crate::agent_manager::MAIN_BOT_ID
+            && self
+                .turn
+                .agent_manager
+                .get(&message.from_agent)
+                .is_some_and(|agent| agent.inbox_enabled);
         let should_wake_sender = message.reply_to_message_id.is_none()
             && ((message.from_agent == "main" && self.has_engine())
                 || (sender_is_enabled_teammate && message.hop_count < MAX_MISSION_HOPS));
@@ -669,15 +686,6 @@ impl InboxDispatcher {
             .append_task(agent_name, &user_content, &response.content)
         {
             tracing::warn!(agent = agent_name, error = %e, "failed to write inbox task log");
-        }
-
-        if let Err(e) = self.turn.conversation.archive_conversation(&conv_id).await {
-            tracing::warn!(
-                agent = agent_name,
-                conv_id = %conv_id,
-                error = %e,
-                "failed to archive inbox conversation"
-            );
         }
 
         Ok(())
@@ -918,6 +926,117 @@ mod tests {
             replies.is_empty(),
             "failed processing should not emit a reply row"
         );
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn poll_once_retains_multi_turn_history_across_inbox_messages() {
+        let pool = make_pool().await;
+        let temp_dir =
+            std::env::temp_dir().join(format!("inbox-multi-turn-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&temp_dir).unwrap();
+        seed_agent(&pool, &temp_dir, "writer", true).await;
+
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let captured_srv = captured.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            for idx in 1..=2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 32768];
+                let n = stream.read(&mut buf).await.unwrap();
+                captured_srv
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let sse_body = format!(
+                    concat!(
+                        "data: {{\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"turn-{}\"}},\"finish_reason\":null}}]}}\n\n",
+                        "data: {{\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\n",
+                        "data: [DONE]\n\n"
+                    ),
+                    idx
+                );
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    sse_body.len(),
+                    sse_body
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        let provider = Arc::new(Provider::OpenRouter(CompletionsProvider::new(
+            format!("http://127.0.0.1:{port}"),
+            "mock-model".to_owned(),
+            Some("fixture-key".to_owned()),
+            Some("openrouter".to_owned()),
+        )));
+        let store = Arc::new(AgentMessageStore::new(pool.clone()));
+        let registry = Arc::new(ToolRegistry::new());
+        let session_ctx = Arc::new(SessionToolContext::new(vec![]));
+        let dispatcher = InboxDispatcher::new(
+            turn_ctx(
+                &pool,
+                &temp_dir,
+                provider,
+                Arc::downgrade(&registry),
+                Arc::downgrade(&session_ctx),
+            )
+            .await,
+            store.clone(),
+            Arc::new(AgentTaskMemory::new(temp_dir.clone())),
+            temp_dir.clone(),
+            Arc::new(tokio::sync::Notify::new()),
+            crate::safety::test_safety().await,
+        );
+
+        store
+            .send(
+                "main",
+                "writer",
+                "FIRST_TURN_SECRET_42",
+                AgentMessageState::Pending,
+                None,
+            )
+            .await
+            .unwrap();
+        dispatcher.poll_once().await.unwrap();
+
+        store
+            .send(
+                "main",
+                "writer",
+                "SECOND_TURN_QUESTION",
+                AgentMessageState::Pending,
+                None,
+            )
+            .await
+            .unwrap();
+        dispatcher.poll_once().await.unwrap();
+
+        {
+            let requests = captured.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert!(
+                requests[1].contains("FIRST_TURN_SECRET_42"),
+                "second inbox turn must carry prior user message: {}",
+                requests[1]
+            );
+            assert!(
+                requests[1].contains("turn-1"),
+                "second inbox turn must carry prior assistant reply: {}",
+                requests[1]
+            );
+        }
+        let archived: Option<String> =
+            sqlx::query_scalar("SELECT archived_at FROM conversations WHERE id='inbox-writer'")
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap();
+        assert!(archived.is_none(), "peer bot conversation stays unarchived");
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

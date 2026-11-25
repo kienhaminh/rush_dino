@@ -129,7 +129,7 @@ async fn connection_checks_persist_per_profile_until_the_profile_changes() {
     )
     .await;
     assert_eq!(unpicked["ok"], true, "{unpicked}");
-    assert_eq!(unpicked["model"], "gpt-6.1-terra");
+    assert_eq!(unpicked["model"], "gpt-6.2-sol");
     let (_, second) = send(&app, Method::GET, "/api/providers/second/connection", None).await;
     assert_eq!(second["connected"], true, "{second}");
 
@@ -266,7 +266,7 @@ async fn fresh_settings_connection_starts_main_without_model_configuration() {
     )
     .await;
     assert_eq!(passed["ok"], true, "{passed}");
-    assert_eq!(passed["model"], "gpt-6.1-terra");
+    assert_eq!(passed["model"], "gpt-6.2-sol");
     let (_, health) = send(&app, Method::GET, "/healthz", None).await;
     assert_eq!(health["chat_ready"], true, "{health}");
     // A second connection must not silently replace the one just configured.
@@ -282,6 +282,6 @@ async fn fresh_settings_connection_starts_main_without_model_configuration() {
     .await;
     let (_, config) = send(&app, Method::GET, "/api/config", None).await;
     assert_eq!(config["chat_model_choice"]["profile_id"], id);
-    assert_eq!(config["chat_model_choice"]["model"], "gpt-6.1-terra");
+    assert_eq!(config["chat_model_choice"]["model"], "gpt-6.2-sol");
     fake_task.abort();
 }

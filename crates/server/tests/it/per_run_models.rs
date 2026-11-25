@@ -388,7 +388,7 @@ async fn runs_without_a_model_use_harness_default_without_a_typesafe_key() {
         )],
         chat_model_choice: Some(rushdino_common::config::ChatModelChoice {
             profile_id: "openai-chat".into(),
-            model: "gpt-6.1-terra".into(),
+            model: "gpt-6.2-sol".into(),
         }),
         ..Default::default()
     };
@@ -432,12 +432,12 @@ async fn runs_without_a_model_use_harness_default_without_a_typesafe_key() {
         (
             "no profile, no model",
             json!({"message": "hi"}),
-            "gpt-6.1-terra",
+            "gpt-6.2-sol",
         ),
         (
             "profile only",
             json!({"message": "hi", "profile_id": "openai-chat"}),
-            "gpt-6.1-terra",
+            "gpt-6.2-sol",
         ),
         (
             "explicit model",
@@ -467,14 +467,15 @@ async fn runs_without_a_model_use_harness_default_without_a_typesafe_key() {
         .unwrap();
     let model = captured.lock().unwrap().last().unwrap()["model"].clone();
     evidence.push(json!({"case": "after explicit request override", "model": model}));
-    assert_eq!(model, "gpt-6.1-terra");
+    assert_eq!(model, "gpt-6.2-sol");
 
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("main_model_resolution.json");
     std::fs::write(path, serde_json::to_vec_pretty(&evidence).unwrap()).unwrap();
 }
 
-/// OpenAI connections can use the harness default; other unpicked providers still need
-/// an explicit model. Neither connection may inherit the picked profile's model.
+/// OpenAI and Anthropic connections can use their flagship harness defaults (`gpt-6.2-sol` and
+/// `claude-opus-5-5`); other unpicked providers still need an explicit model. Neither connection
+/// may inherit the picked profile's model.
 #[tokio::test]
 async fn unpicked_profiles_use_only_their_provider_default_or_an_explicit_model() {
     let home = tempfile::tempdir().unwrap();
@@ -489,14 +490,15 @@ async fn unpicked_profiles_use_only_their_provider_default_or_an_explicit_model(
     let config = AppConfig {
         profiles: vec![
             profile("picked", Provider::OpenAI, format!("{openai_base}/v1")),
-            profile("unpicked", Provider::Anthropic, openai_base.clone()),
+            profile("unpicked", Provider::OpenRouter, format!("{openai_base}/v1")),
+            profile("new-anthropic", Provider::Anthropic, openai_base.clone()),
             profile("new-openai", Provider::OpenAI, format!("{openai_base}/v1")),
         ],
         chat_model_choice: Some(support::chat_on("picked", "gpt-4.1")),
         ..Default::default()
     };
     let mut credentials = CredentialsConfig::default();
-    for id in ["picked", "unpicked", "new-openai"] {
+    for id in ["picked", "unpicked", "new-anthropic", "new-openai"] {
         credentials.profiles.insert(
             id.into(),
             ProfileSecrets {
@@ -529,14 +531,18 @@ async fn unpicked_profiles_use_only_their_provider_default_or_an_explicit_model(
     for (request, expected_model) in [
         (
             json!({"message": "hi", "profile_id": "new-openai"}),
-            "gpt-6.1-terra",
+            "gpt-6.2-sol",
         ),
         (
             json!({"message": "hi", "profile_id": "new-openai", "model": "gpt-4.1-mini"}),
             "gpt-4.1-mini",
         ),
         (
-            json!({"message": "hi", "profile_id": "unpicked", "model": "claude-sonnet-4-5"}),
+            json!({"message": "hi", "profile_id": "new-anthropic"}),
+            "claude-opus-5-5",
+        ),
+        (
+            json!({"message": "hi", "profile_id": "new-anthropic", "model": "claude-sonnet-4-5"}),
             "claude-sonnet-4-5",
         ),
     ] {

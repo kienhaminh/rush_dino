@@ -1173,17 +1173,12 @@ impl crate::engine::AgentEngine {
         {
             push_system_layer(&mut system_message, hint.to_owned());
         }
-        // Upgrade current approval guidance without rewriting the frozen Epoch or history.
-        let approval_policy = crate::system_prompt::CURRENT_APPROVAL_REVIEW_POLICY;
-        if !system_message.content.contains(approval_policy) {
-            push_system_layer(&mut system_message, approval_policy.to_owned());
-        }
         let security_mode = match self.process_launcher.guard.policy() {
             crate::caller::PermissionPolicy::Standard => "Standard",
             crate::caller::PermissionPolicy::AutoReview => "Auto Review",
             crate::caller::PermissionPolicy::FullAccess => "Full Access",
         };
-        push_system_layer(&mut system_message, format!("Current system-wide shell security mode: {security_mode}. This host setting selects the approval behavior; it does not grant authority for unrelated work."));
+        push_system_layer(&mut system_message, format!("Host security mode: {security_mode}."));
         if let Some(prompt) = selected_skills_prompt(selected_skills) {
             push_system_layer(&mut system_message, prompt);
         }

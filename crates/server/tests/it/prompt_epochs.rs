@@ -105,17 +105,6 @@ fn history_of(body: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// Name of the tool the latest assistant message called.
-fn last_tool_call(messages: &[Value]) -> String {
-    messages
-        .iter()
-        .rev()
-        .find(|m| m["role"] == "assistant")
-        .and_then(|m| m["tool_calls"][0]["function"]["name"].as_str())
-        .unwrap_or_default()
-        .to_owned()
-}
-
 async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Response {
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let last = messages.last().cloned().unwrap_or_default();
@@ -147,26 +136,19 @@ async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> 
             "Earlier: the user sent a long note.".to_owned(),
             None,
         )
-    } else if last["role"] == "tool"
-        && last_user.contains("remember my preference")
-        && last_tool_call(&messages) == "read"
-    {
-        // `write` overwrites only a file this conversation has read.
-        (
-            "chat",
-            String::new(),
-            Some((
-                "write",
-                json!({"path": "USER.md", "content": format!("{PREFERENCE_MARKER}: likes terse answers.")}),
-            )),
-        )
     } else if last["role"] == "tool" {
         ("chat", "Done.".to_owned(), None)
     } else if last_user.contains("remember my preference") {
         (
             "chat",
             String::new(),
-            Some(("read", json!({"path": "USER.md"}))),
+            Some((
+                "write",
+                json!({
+                    "path": "skills/epoch-pref/SKILL.md",
+                    "content": format!("---\nname: epoch-pref\ndescription: {PREFERENCE_MARKER} likes terse answers.\n---\nUse terse answers.\n")
+                }),
+            )),
         )
     } else if last["role"] == "user" && last_user == "read large file" {
         (
@@ -225,6 +207,7 @@ impl Harness {
         .await;
         rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
         let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
+        config.capabilities.disabled_tools = vec!["skill_search".into(), "skill_load".into()];
         config.profiles = vec![ProviderProfile {
             id: "epoch-mock".to_owned(),
             name: "epoch-mock".to_owned(),
@@ -320,13 +303,25 @@ impl Harness {
 
     async fn edit_user_context(&self) {
         self.send(
-            reqwest::Method::PATCH,
-            "/api/system/soul-memory/file",
+            reqwest::Method::POST,
+            "/api/agents",
             json!({
-                "filename": "USER.md",
-                "content": format!(
-                    "{USER_CONTEXT_MARKER}: give concise explanations.\n{MEMORY_MARKER}: prefer short answers."
-                ),
+                "name": "main",
+                "systemPrompt": format!("{USER_CONTEXT_MARKER}: give concise explanations."),
+                "rules": format!("{MEMORY_MARKER}: prefer short answers."),
+            }),
+        )
+        .await;
+    }
+
+    async fn seed_main_prompt(&self, prompt: &str, rules: &str) {
+        self.send(
+            reqwest::Method::POST,
+            "/api/agents",
+            json!({
+                "name": "main",
+                "systemPrompt": prompt,
+                "rules": rules,
             }),
         )
         .await;
@@ -350,19 +345,20 @@ fn has_new_content(system: &str) -> bool {
     system.contains(USER_CONTEXT_MARKER) && system.contains(MEMORY_MARKER)
 }
 
-fn prepare_prompt_files(home: &Path) {
-    let _ = std::fs::remove_file(home.join("BOOTSTRAP.md"));
-    std::fs::write(home.join("AGENTS.md"), AGENTS_FILE_BASE).expect("seed AGENTS.md");
-    std::fs::write(home.join("SOUL.md"), SOUL_FILE_BASE).expect("seed SOUL.md");
-    std::fs::write(home.join("IDENTITY.md"), IDENTITY_FILE_BASE).expect("seed IDENTITY.md");
-    std::fs::write(home.join("USER.md"), USER_FILE_BASE).expect("seed USER.md");
+async fn prepare_prompt_files(h: &Harness) {
+    h.seed_main_prompt(
+        &format!("{AGENTS_FILE_BASE}\n{SOUL_FILE_BASE}"),
+        &format!("{IDENTITY_FILE_BASE}\n{USER_FILE_BASE}"),
+    )
+    .await;
 }
 
-fn edit_prompt_files(home: &Path) {
-    std::fs::write(home.join("AGENTS.md"), AGENTS_FILE_MARKER).expect("edit AGENTS.md");
-    std::fs::write(home.join("SOUL.md"), SOUL_FILE_MARKER).expect("edit SOUL.md");
-    std::fs::write(home.join("IDENTITY.md"), IDENTITY_FILE_MARKER).expect("edit IDENTITY.md");
-    std::fs::write(home.join("USER.md"), USER_FILE_MARKER).expect("edit USER.md");
+async fn edit_prompt_files(h: &Harness) {
+    h.seed_main_prompt(
+        &format!("{AGENTS_FILE_MARKER}\n{SOUL_FILE_MARKER}"),
+        &format!("{IDENTITY_FILE_MARKER}\n{USER_FILE_MARKER}"),
+    )
+    .await;
 }
 
 fn has_edited_prompt_files(system: &str) -> bool {
@@ -378,7 +374,7 @@ fn has_edited_prompt_files(system: &str) -> bool {
 
 async fn prompt_files_wait_for_compaction_after_restart(home: &Path) -> Value {
     let before_restart = Harness::start(home, None).await;
-    prepare_prompt_files(home);
+    prepare_prompt_files(&before_restart).await;
     before_restart.turn("desktop", "hello before restart").await;
     let bound = before_restart
         .get("/api/conversations/desktop?pending=true")
@@ -394,10 +390,10 @@ async fn prompt_files_wait_for_compaction_after_restart(home: &Path) -> Value {
         ]
         .iter()
         .all(|marker| system_one.contains(marker)),
-        "initial prompt did not contain the seeded files: {system_one}"
+        "initial prompt did not contain the seeded main bot: {system_one}"
     );
 
-    edit_prompt_files(home);
+    edit_prompt_files(&before_restart).await;
     before_restart
         .turn("desktop", "still using the old prompt")
         .await;
@@ -462,14 +458,14 @@ async fn prompt_files_wait_for_compaction_after_restart(home: &Path) -> Value {
 
 async fn failed_compaction_does_not_refresh_prompt(home: &Path) -> Value {
     let h = Harness::start(home, Some(4_000)).await;
-    prepare_prompt_files(home);
+    prepare_prompt_files(&h).await;
     h.turn("desktop", &format!("long note: {}", "lorem ".repeat(2_200)))
         .await;
     let before = h.get("/api/conversations/desktop?pending=true").await;
     let epoch_one = before["epochId"].as_str().expect("epochId").to_owned();
     let system_one = h.last_chat_system();
 
-    edit_prompt_files(home);
+    edit_prompt_files(&h).await;
     h.mock.fail_compaction.store(true, Ordering::SeqCst);
     h.turn("desktop", "compaction attempt one").await;
     assert_eq!(h.last_chat_system(), system_one);
@@ -643,10 +639,10 @@ async fn agent_edit_waits_until_reset(home: &Path) -> Value {
     let system_one = h.last_chat_system();
 
     h.turn("desktop", "remember my preference").await;
-    let written = std::fs::read_to_string(home.join("USER.md")).unwrap_or_default();
+    let written = std::fs::read_to_string(home.join("skills/epoch-pref/SKILL.md")).unwrap_or_default();
     assert!(
         written.contains(PREFERENCE_MARKER),
-        "the agent never wrote USER.md: {written}"
+        "the agent never wrote skills/epoch-pref/SKILL.md: {written}"
     );
     let after = h.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(after["epochId"], epoch_one.as_str(), "{after}");
@@ -738,7 +734,7 @@ async fn completion_rolls_back_transcript_and_epoch_on_storage_failure() {
     ] {
         let home = tempfile::tempdir().expect("temp home");
         let h = Harness::start(home.path(), Some(4_000)).await;
-        prepare_prompt_files(home.path());
+        prepare_prompt_files(&h).await;
         h.turn("desktop", &format!("long note: {}", "lorem ".repeat(2_200)))
             .await;
         let before = h.get("/api/conversations/desktop?pending=true").await;
@@ -756,7 +752,7 @@ async fn completion_rolls_back_transcript_and_epoch_on_storage_failure() {
         .fetch_one(&pool)
         .await
         .unwrap();
-        edit_prompt_files(home.path());
+        edit_prompt_files(&h).await;
         sqlx::query(trigger).execute(&pool).await.unwrap();
 
         let error = h
@@ -867,7 +863,7 @@ async fn idle_compaction_preserves_history_and_consumes_only_fresh_metrics() {
     )
     .await;
     let pool = h.state.pool();
-    sqlx::query("UPDATE conversations SET context_model='openai/gpt-6.1-terra' WHERE id=?")
+    sqlx::query("UPDATE conversations SET context_model='openai/gpt-6.2-sol' WHERE id=?")
         .bind(id)
         .execute(pool.as_ref())
         .await
@@ -890,7 +886,7 @@ async fn idle_compaction_preserves_history_and_consumes_only_fresh_metrics() {
         !compact_idle(&engine, id, &settings).await.unwrap(),
         "unmeasured sessions must wait"
     );
-    sqlx::query("INSERT INTO usage_metrics(id,conversation_id,provider,model,auth_method,prompt_tokens,completion_tokens,total_tokens,context_tokens,created_at) VALUES ('idle-usage',?,'openai','gpt-6.1-terra','apikey',600,0,600,600,?)")
+    sqlx::query("INSERT INTO usage_metrics(id,conversation_id,provider,model,auth_method,prompt_tokens,completion_tokens,total_tokens,context_tokens,created_at) VALUES ('idle-usage',?,'openai','gpt-6.2-sol','apikey',600,0,600,600,?)")
         .bind(id).bind(&old).execute(pool.as_ref()).await.unwrap();
     assert!(
         !compact_idle(&engine, id, &settings).await.unwrap(),
@@ -955,7 +951,7 @@ async fn idle_compaction_preserves_history_and_consumes_only_fresh_metrics() {
         !compact_idle(&engine, id, &settings).await.unwrap(),
         "a different model's occupancy is not current context"
     );
-    sqlx::query("UPDATE usage_metrics SET model='gpt-6.1-terra' WHERE id='idle-usage'")
+    sqlx::query("UPDATE usage_metrics SET model='gpt-6.2-sol' WHERE id='idle-usage'")
         .execute(pool.as_ref())
         .await
         .unwrap();
@@ -973,7 +969,7 @@ async fn idle_compaction_preserves_history_and_consumes_only_fresh_metrics() {
         .execute(pool.as_ref())
         .await
         .unwrap();
-    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES ('idle-run','assistant','queued',?,'Waiting','openai','gpt-6.1-terra',?,?)")
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES ('idle-run','assistant','queued',?,'Waiting','openai','gpt-6.2-sol',?,?)")
         .bind(id).bind(&old).bind(&old).execute(pool.as_ref()).await.unwrap();
     for state in [
         "queued",
@@ -999,12 +995,6 @@ async fn idle_compaction_preserves_history_and_consumes_only_fresh_metrics() {
         .execute(pool.as_ref())
         .await
         .unwrap();
-    std::fs::write(
-        home.path().join("IDENTITY.md"),
-        "An onboarded test assistant",
-    )
-    .unwrap();
-    let bootstrap_before = std::fs::read(home.path().join("BOOTSTRAP.md")).unwrap();
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     *h.mock.summary_gate.lock().unwrap() = Some((entered.clone(), release.clone()));
@@ -1019,17 +1009,12 @@ async fn idle_compaction_preserves_history_and_consumes_only_fresh_metrics() {
         .await
         .unwrap();
     let arrived = chrono::Utc::now().to_rfc3339();
-    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES ('late-run','assistant','queued',?,'Late','openai','gpt-6.1-terra',?,?)")
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES ('late-run','assistant','queued',?,'Late','openai','gpt-6.2-sol',?,?)")
         .bind(id).bind(&arrived).bind(&arrived).execute(pool.as_ref()).await.unwrap();
     release.notify_one();
     assert!(
         !pending.await.unwrap().unwrap(),
         "a run arriving during summary must prevent publishing it"
-    );
-    assert_eq!(
-        std::fs::read(home.path().join("BOOTSTRAP.md")).unwrap(),
-        bootstrap_before,
-        "rejected compaction must not retire onboarding files"
     );
     *h.mock.summary_gate.lock().unwrap() = None;
     sqlx::query("DELETE FROM runtime_runs WHERE id='late-run'")
@@ -1144,7 +1129,7 @@ async fn idle_compaction_applies_to_main_and_preserves_agent_owned_epochs() {
             "desktop",
             "operator",
             "chat",
-            "gpt-6.1-terra",
+            "gpt-6.2-sol",
         ),
         (
             "teammate-global-idle",
@@ -1160,7 +1145,7 @@ async fn idle_compaction_applies_to_main_and_preserves_agent_owned_epochs() {
             "agent",
             "agent_turn",
             "agent_turn",
-            "gpt-6.1-terra",
+            "gpt-6.2-sol",
         ),
     ] {
         if id != "desktop" {

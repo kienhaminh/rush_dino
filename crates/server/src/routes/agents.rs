@@ -107,6 +107,53 @@ pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_jso
     Ok(Json(serde_json::json!({ "items": mapped })))
 }
 
+/// GET /api/agents/main — return the primary `main` (`Dino`) bot from SQLite `bots`.
+pub async fn get_main_agent(State(state): State<AppState>) -> Result<Json<AgentListItem>> {
+    let engine = state.engine_opt();
+    let config = state.config();
+    let template = match engine.as_ref() {
+        Some(engine) => engine.agent_manager().get_main(),
+        None => offline_agent_manager(&state).await?.get_main(),
+    };
+    let workspace = agent_workspace(&config.data_dir.join("agents"), &template.name);
+    let pending_inputs = state.input_gate.list_pending().await;
+    let status = match engine.as_ref() {
+        Some(engine) => engine
+            .derive_agent_statuses(std::slice::from_ref(&template.name), &pending_inputs)
+            .await?
+            .remove(&template.name)
+            .unwrap_or_default(),
+        None => rushdino_agent::derive_agent_statuses(
+            state.pool().as_ref(),
+            state.runtime.safety().auto_pause.as_ref(),
+            &pending_inputs,
+            std::slice::from_ref(&template.name),
+        )
+        .await?
+        .remove(&template.name)
+        .unwrap_or_default(),
+    };
+    let (resolved_model, model_source) = match engine.as_ref() {
+        Some(engine) => {
+            let choice = engine.resolve_agent_model(&template);
+            (Some(choice.model), Some(choice.source))
+        }
+        None => (
+            template.model.clone(),
+            template.model.as_ref().map(|_| "pinned"),
+        ),
+    };
+    Ok(Json(AgentListItem {
+        mood: status.mood,
+        active_task: status.active_task,
+        pending_inbox_count: status.pending_inbox_count,
+        health: status.health,
+        resolved_model,
+        model_source,
+        ..agent_to_list_item(template, workspace)
+    }))
+}
+
 /// Clears an auto-pause and the Agent's consecutive-failure count.
 pub async fn resume_agent(
     Path(id): Path<String>,
@@ -294,6 +341,10 @@ pub async fn update_agent_file(
         &agent_id,
         &file_name,
     )))
+}
+
+pub async fn delete_main_agent(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
+    delete_agent(Path(rushdino_agent::agent_manager::MAIN_BOT_ID.to_owned()), State(state)).await
 }
 
 pub async fn delete_agent(

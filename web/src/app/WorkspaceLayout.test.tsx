@@ -64,7 +64,7 @@ test("the shell keeps Background work without a global autonomy control or reque
     return Response.json(data);
   }) as typeof fetch;
   try {
-    for (const page of ["agents", "chat", "settings"]) {
+    for (const page of ["brain", "chat", "settings"]) {
       const client = new QueryClient({
         defaultOptions: { queries: { retry: false, gcTime: 0 } },
       });
@@ -109,12 +109,13 @@ test("the shell keeps Background work without a global autonomy control or reque
           expect(rail?.querySelector('[aria-label="Search workspace"]')).toBeNull();
           expect(rail?.querySelector('[aria-label="Agents"]')).toBeNull();
           expect(rail?.querySelector('[aria-label="Learning"]')).toBeNull();
-          expect(
-            host.querySelector('[aria-label="Home bots workspace"]')?.textContent,
-          ).not.toContain("Catalog");
-          expect(
-            host.querySelector('[aria-label="Home bots workspace"]')?.textContent,
-          ).not.toContain("Learning");
+          const sidebar = host.querySelector('[aria-label="Home bots workspace"]');
+          expect(sidebar?.textContent).not.toContain("Catalog");
+          expect(sidebar?.textContent).not.toContain("Learning");
+          expect(sidebar?.textContent).not.toContain("Main starts alone");
+          expect(sidebar?.textContent).not.toContain("Manage bots");
+          expect(sidebar?.querySelector(".home-bots-section-label")).toBeNull();
+          expect(sidebar?.querySelector('button[aria-label="New bot"]')).not.toBeNull();
           expect(
             host.querySelector('[aria-label="Dino · Main bot"]')?.getAttribute("href"),
           ).toBe("/chat");
@@ -122,7 +123,7 @@ test("the shell keeps Background work without a global autonomy control or reque
             host.querySelector('[aria-label="Peer bots"]')?.textContent,
           ).toContain("Coding Architect");
         }
-        if (page === "agents") {
+        if (page === "brain") {
           expect(background).not.toBeNull();
           await act(async () => background!.click());
           await act(async () => {

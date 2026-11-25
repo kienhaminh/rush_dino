@@ -280,7 +280,7 @@ export function SettingsPage() {
                   </div>
                 )}
               </SettingsGroup>
-              <SettingsGroup title="Identity">
+              <SettingsGroup title="Primary Bot (Dino)">
                 <IdentitySettings />
               </SettingsGroup>
               <SettingsGroup title="Appearance">

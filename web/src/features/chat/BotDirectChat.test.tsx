@@ -137,7 +137,15 @@ test("direct bot view shows bot info panel, messages, routines, and assigns work
     }
     if (path === "/api/profiles") return Response.json([{ id: "p1", name: "Default" }]);
     if (path === "/api/config") return Response.json({ agent: {} });
-    if (path.startsWith("/api/runs")) return Response.json({ items: [] });
+    if (path === "/api/spaces") return Response.json([]);
+    if (path === "/api/mcp/status") return Response.json([]);
+    if (path === "/api/system/capabilities") return Response.json({ localClis: [] });
+    if (path === "/api/agents/main") {
+      return Response.json({ id: "main", name: "Dino", description: "Primary bot", emoji: "🦕", workspace: "" });
+    }
+    if (path.startsWith("/api/runs") || path.startsWith("/api/background-runs")) {
+      return Response.json({ items: [] });
+    }
     if (path.startsWith("/api/conversations/desktop/updates")) {
       return Response.json({
         kind: "snapshot",
@@ -300,6 +308,145 @@ test("Main chat omits duplicate header pill, Context when Developer mode is off,
       '[aria-label="Conversation start"] button',
     );
     expect(starterButtons.length).toBe(2);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+  }
+});
+
+test("peer bot profile panel supports inline edit and delete", async () => {
+  const requests: { method: string; path: string; body?: Record<string, unknown> }[] = [];
+  const agents = [
+    {
+      id: "researcher",
+      name: "Researcher",
+      description: "Reads sources and summarizes facts.",
+      systemPrompt: "Cite sources.",
+      emoji: "🔍",
+      workspace: "/tmp/researcher.md",
+      rules: "Verify before answering.",
+      owns: "Fact verification",
+      antiJobs: "Never edit files",
+      oversight: "review",
+      mood: "idle",
+    },
+  ];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    const method = init?.method ?? "GET";
+    if (path === "/api/agents" && method === "GET") {
+      return Response.json({ items: agents });
+    }
+    if (path === "/api/agents" && method === "POST") {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      requests.push({ method, path, body });
+      agents[0] = {
+        ...agents[0],
+        description: String(body.description ?? agents[0].description),
+      };
+      return Response.json(agents[0]);
+    }
+    if (path === "/api/agents/researcher" && method === "DELETE") {
+      requests.push({ method, path });
+      agents.length = 0;
+      return Response.json({ deleted: true, id: "researcher" });
+    }
+    if (path.startsWith("/api/team-activity")) {
+      return Response.json({ items: [], nextCursor: null });
+    }
+    if (path.startsWith("/api/agent-loops")) {
+      return Response.json({ items: [] });
+    }
+    if (path === "/api/profiles") return Response.json([{ id: "p1", name: "Default" }]);
+    if (path === "/api/config") return Response.json({ agent: {} });
+    if (path === "/api/spaces") return Response.json([]);
+    if (path === "/api/mcp/status") return Response.json([]);
+    if (path === "/api/system/capabilities") return Response.json({ localClis: [] });
+    if (path === "/api/agents/main") {
+      return Response.json({ id: "main", name: "Dino", description: "Primary bot", emoji: "🦕", workspace: "" });
+    }
+    if (path.startsWith("/api/runs") || path.startsWith("/api/background-runs")) {
+      return Response.json({ items: [] });
+    }
+    if (path.startsWith("/api/conversations/desktop/updates")) {
+      return Response.json({
+        kind: "snapshot",
+        cursor: "c1",
+        olderCursor: null,
+        messages: [],
+        state: {
+          pendingInputRequests: [],
+          latestMetrics: null,
+          activeRun: null,
+          epochId: null,
+        },
+      });
+    }
+    return Response.json({});
+  }) as typeof fetch;
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/chat/researcher"]}>
+            <Routes>
+              <Route path="/chat" element={<ChatPage />} />
+              <Route path="/chat/:agentId" element={<ChatPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      ),
+    );
+    await waitFor(() => Boolean(host.textContent?.includes("Edit bot")));
+    expect(host.textContent).not.toContain("Open files & settings");
+
+    const editBtn = [...host.querySelectorAll("button")].find(
+      (btn) => btn.textContent?.trim() === "Edit bot",
+    )!;
+    await act(async () => editBtn.click());
+    await waitFor(() =>
+      Boolean(document.querySelector('[role="dialog"] input[name="description"]')),
+    );
+    const descInput = document.querySelector<HTMLInputElement>(
+      '[role="dialog"] input[name="description"]',
+    )!;
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    await act(async () => {
+      setter.call(descInput, "Updated researcher role.");
+      descInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const saveBtn = [...document.querySelectorAll('[role="dialog"] button')].find(
+      (btn) => btn.textContent?.trim() === "Save changes",
+    )!;
+    await act(async () => saveBtn.click());
+    await waitFor(() =>
+      requests.some((req) => req.method === "POST" && req.path === "/api/agents"),
+    );
+
+    const deleteBtn = [...host.querySelectorAll("button")].find(
+      (btn) => btn.textContent?.trim() === "Delete bot",
+    )!;
+    await act(async () => deleteBtn.click());
+    const confirmBtn = [...host.querySelectorAll("button")].find(
+      (btn) => btn.textContent?.trim() === "Confirm delete",
+    )!;
+    await act(async () => confirmBtn.click());
+    await waitFor(() =>
+      requests.some(
+        (req) => req.method === "DELETE" && req.path === "/api/agents/researcher",
+      ),
+    );
   } finally {
     await act(async () => root.unmount());
     host.remove();

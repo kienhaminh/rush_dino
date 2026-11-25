@@ -159,7 +159,7 @@ export function CodingSpacePage() {
                             <span className="flex items-center justify-between gap-2 text-sm">
                               <Link
                                 className="hover:underline"
-                                to={`/agents/${encodeURIComponent(agent.id)}`}
+                                to={`/chat/${encodeURIComponent(agent.id)}`}
                               >
                                 {agent.emoji} {agent.name}
                               </Link>

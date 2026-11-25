@@ -12,8 +12,8 @@ fn tier_catalog_is_only_used_for_official_endpoints() {
                 model: "chosen-model".into(),
                 base_url: Some(" https://api.openai.com/v1/ ".into()),
             },
-            "gpt-6-luna",
-            "gpt-6-sol",
+            "gpt-6.2-sol",
+            "gpt-6.2-sol",
         ),
         (
             ProviderConfig::Anthropic {
@@ -23,18 +23,17 @@ fn tier_catalog_is_only_used_for_official_endpoints() {
                 model: "chosen-model".into(),
                 base_url: Some("https://api.anthropic.com/".into()),
             },
-            "claude-haiku-4-5-20251001",
-            "claude-sonnet-5",
+            "claude-opus-5-5",
+            "claude-opus-5-5",
         ),
     ];
     for (config, fast, balanced) in cases {
         let official = ProviderService::from_config(&config).unwrap();
         assert_eq!(official.resolve_tier(ModelTier::Fast).model, fast);
-        assert_eq!(official.tier_of(balanced), Some(ModelTier::Balanced));
-        assert_eq!(
-            official.cap_tier(ModelTier::Deep, balanced),
-            ModelTier::Balanced
-        );
+        assert_eq!(official.resolve_tier(ModelTier::Balanced).model, balanced);
+        assert_eq!(official.resolve_tier(ModelTier::Deep).model, balanced);
+        assert!(official.tier_of(balanced).is_some());
+        assert_eq!(official.cap_tier(ModelTier::Deep, balanced), ModelTier::Fast);
 
         let custom_config = match config {
             ProviderConfig::OpenAI { auth, model, .. } => ProviderConfig::OpenAI {

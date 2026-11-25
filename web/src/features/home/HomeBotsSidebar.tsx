@@ -1,10 +1,11 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { QuietIcon } from "@/components/QuietIcon";
 import { AgentAvatar } from "@/features/agents/AgentAvatar";
+import { AgentEditor } from "@/features/agents/AgentEditor";
 import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
 import { chatKeys, type Conversation } from "@/features/chat/api";
 import { MascotAvatar } from "@/features/chat/MascotAvatar";
@@ -35,6 +36,7 @@ export function HomeBotsSidebar({
   onNavigate: () => void;
   onSearch: () => void;
 }) {
+  const [creating, setCreating] = useState(false);
   const agentsQuery = useQuery({
     queryKey: agentKeys.all,
     queryFn: ({ signal }) => agentsApi.list(signal),
@@ -91,11 +93,11 @@ export function HomeBotsSidebar({
             <QuietIcon name="search" size={16} />
           </Button>
           <Button
+            type="button"
             variant="ghost"
             size="icon-sm"
-            nativeButton={false}
-            aria-label="Manage agents"
-            render={<Link to="/agents" onClick={onNavigate} />}
+            aria-label="New bot"
+            onClick={() => setCreating(true)}
           >
             <QuietIcon name="plus" size={16} />
           </Button>
@@ -122,7 +124,6 @@ export function HomeBotsSidebar({
         </span>
       </Link>
 
-      <div className="home-bots-section-label">Peer bots</div>
       {teammates.length > 0 ? (
         <nav className="home-bots-list" aria-label="Peer bots">
           {teammates.map((agent) => {
@@ -166,19 +167,15 @@ export function HomeBotsSidebar({
             );
           })}
         </nav>
-      ) : (
-        <div className="home-bots-empty">
-          <p>Main starts alone. Create a bot whenever you want a specialist.</p>
-          <Button
-            size="sm"
-            variant="outline"
-            nativeButton={false}
-            render={<Link to="/agents" onClick={onNavigate} />}
-          >
-            Manage bots
-          </Button>
-        </div>
-      )}
+      ) : null}
+      {creating ? (
+        <AgentEditor
+          onClose={() => {
+            setCreating(false);
+            onNavigate();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -126,9 +126,6 @@ export function BotDirectChat({
             <Button variant="outline" nativeButton={false} render={<Link to="/chat" />}>
               Back to Dino
             </Button>
-            <Button variant="ghost" nativeButton={false} render={<Link to="/agents" />}>
-              Manage bots
-            </Button>
           </div>
         </EmptyContent>
       </Empty>

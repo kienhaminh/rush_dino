@@ -4,7 +4,8 @@ use super::*;
 
 fn make_params() -> SystemPromptParams {
     SystemPromptParams {
-        agent_prompt: "You are RushDino.".to_owned(),
+        agent_prompt: "You are Dino.".to_owned(),
+        agent_rules: Some("Follow peer rules.".to_owned()),
         tool_defs: vec![ToolDefinition {
             name: "web_search".to_owned(),
             description: "Search the web".to_owned(),
@@ -29,8 +30,9 @@ fn a_session_that_loads_skills_gets_pointers_not_the_guidance() {
     let mut params = make_params();
     params.tool_defs = ["skill_search", "bash", "message_agent"].map(tool).to_vec();
     let prompt = build_prompt_layers(params).full_prompt();
-    assert!(prompt.contains("load the team-coordination skill"));
+    assert!(prompt.contains("load `team-coordination`"));
     assert!(prompt.contains(RUSHDINO_CLI));
+    assert!(prompt.contains("Follow peer rules."));
     assert!(
         !prompt.contains("Use tool_search"),
         "Main receives every schema"
@@ -67,10 +69,10 @@ fn includes_agents_section_when_agents_present() {
         },
     ];
     let prompt = build_prompt_layers(params).full_prompt();
-    assert!(prompt.contains("## Available Agents"));
+    assert!(prompt.contains("## Peer Bots"));
     assert!(prompt.contains("researcher"));
     assert!(prompt.contains("Research specialist"));
-    assert!(prompt.contains("[oversight: hand_over]"));
+    assert!(prompt.contains("[hand_over]"));
     assert!(prompt.contains("owns: Source-backed research briefs"));
     assert!(prompt.contains("📚"));
     assert!(prompt.contains("software-engineer"));

@@ -41,11 +41,10 @@ export function QuickNavigation({ onClose }: { onClose: () => void }) {
       })),
     );
   const pages = [
-    { label: "Agents", detail: "Bots & routines", to: "/agents" },
     {
       label: "Team Activity",
       detail: "Bot communication",
-      to: "/agents?view=activity",
+      to: "/team-activity",
     },
     { label: "Brain", detail: "Memory, skills", to: "/brain" },
     { label: "Spaces", detail: "Domain modules", to: "/spaces" },

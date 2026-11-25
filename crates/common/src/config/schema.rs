@@ -492,10 +492,10 @@ impl Default for AppConfig {
             brave_search_endpoint: "https://api.search.brave.com/res/v1/web/search".to_owned(),
             opencode_metadata_url: default_opencode_metadata_url(),
             openai: ProviderModelConfig {
-                model: "gpt-5.6-terra".to_owned(),
+                model: "gpt-6.2-sol".to_owned(),
             },
             anthropic: ProviderModelConfig {
-                model: "claude-sonnet-5".to_owned(),
+                model: "claude-opus-5-5".to_owned(),
             },
             security: SecurityConfig::default(),
             bootstrap: BootstrapConfig::default(),

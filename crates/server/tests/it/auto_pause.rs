@@ -72,8 +72,17 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
     );
     let app = support::build_test_app(home.path(), config, credentials).await;
     let api = Signed::new(serve(app).await, secret);
-    std::fs::write(home.path().join("agents/inbox-worker.md"),
-        "---\nname: inbox-worker\ndescription: Processes assignments\ninbox_enabled: true\n---\n\nYou process assignments.\n").unwrap();
+    api.post(
+        "/api/agents",
+        json!({
+            "name": "inbox-worker",
+            "description": "Processes assignments",
+            "systemPrompt": "You process assignments.",
+            "inboxEnabled": true,
+            "create": true
+        }),
+    )
+    .await;
     let health = || async {
         api.get("/api/agents").await["items"]
             .as_array()

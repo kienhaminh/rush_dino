@@ -54,6 +54,7 @@ pub(crate) async fn prompt_snapshot(
     memory: &MemoryManager,
     skill_manager: &SkillManager,
     session_ctx: &SessionToolContext,
+    main_bot: Option<&AgentTemplate>,
     agents: Vec<AgentTemplate>,
     variant: PromptVariant,
 ) -> EpochSnapshot {
@@ -67,7 +68,7 @@ pub(crate) async fn prompt_snapshot(
         PromptVariant::Operator => agents.as_slice(),
         PromptVariant::AgentTurn => &[],
     };
-    let params = system_prompt_params(config, memory, skills, tool_defs, index);
+    let params = system_prompt_params(config, memory, skills, tool_defs, main_bot, index);
     EpochSnapshot::build(params, agents)
 }
 

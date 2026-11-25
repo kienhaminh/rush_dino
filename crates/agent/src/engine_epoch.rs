@@ -33,11 +33,13 @@ impl crate::engine::AgentEngine {
         tools: &SessionToolContext,
         agents: Vec<AgentTemplate>,
     ) -> Result<EpochSnapshot> {
+        let main_bot = self.agent_manager.get_main();
         let mut snapshot = prompt_snapshot(
             &self.config,
             self.memory.as_ref(),
             self.skill_manager.as_ref(),
             tools,
+            Some(&main_bot),
             agents,
             variant,
         )

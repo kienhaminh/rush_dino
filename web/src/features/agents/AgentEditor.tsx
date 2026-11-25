@@ -26,6 +26,7 @@ export function AgentEditor({
   onClose: () => void;
 }) {
   const isEditing = Boolean(agent);
+  const isMain = agent?.id === "main";
   const formId = useId();
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -51,7 +52,7 @@ export function AgentEditor({
         rules: rulesRaw,
         owns: ownsRaw || undefined,
         antiJobs: antiJobsRaw || undefined,
-        oversight: (oversightRaw || "review") as OversightLevel,
+        oversight: isMain ? undefined : ((oversightRaw || "review") as OversightLevel),
         proofRequirements: proofRaw || undefined,
         modelTier: modelTierRaw || undefined,
         temperament: !isEditing && temperamentRaw ? temperamentRaw : undefined,
@@ -60,9 +61,12 @@ export function AgentEditor({
     },
     onSuccess: async (saved) => {
       await client.invalidateQueries({ queryKey: agentKeys.all });
+      if (isMain) {
+        await client.invalidateQueries({ queryKey: agentKeys.main });
+      }
       onClose();
       if (!isEditing) {
-        navigate(`/agents/${encodeURIComponent(saved.id)}`);
+        navigate(`/chat/${encodeURIComponent(saved.id)}`);
       }
     },
   });
@@ -211,20 +215,22 @@ export function AgentEditor({
               defaultValue={agent?.antiJobs ?? ""}
             />
           </Field>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field>
-              <FieldLabel htmlFor="agent-oversight">Oversight</FieldLabel>
-              <select
-                id="agent-oversight"
-                name="oversight"
-                className={selectClassName}
-                defaultValue={agent?.oversight ?? "review"}
-              >
-                <option value="hand_over">Hand over (autonomous)</option>
-                <option value="review">Review (default)</option>
-                <option value="approve">Approve (strict confirmation)</option>
-              </select>
-            </Field>
+          <div className={isMain ? "grid gap-3" : "grid gap-3 sm:grid-cols-2"}>
+            {!isMain ? (
+              <Field>
+                <FieldLabel htmlFor="agent-oversight">Oversight</FieldLabel>
+                <select
+                  id="agent-oversight"
+                  name="oversight"
+                  className={selectClassName}
+                  defaultValue={agent?.oversight ?? "review"}
+                >
+                  <option value="hand_over">Hand over (autonomous)</option>
+                  <option value="review">Review (default)</option>
+                  <option value="approve">Approve (strict confirmation)</option>
+                </select>
+              </Field>
+            ) : null}
             <Field>
               <FieldLabel htmlFor="agent-model-tier">Model tier</FieldLabel>
               <select

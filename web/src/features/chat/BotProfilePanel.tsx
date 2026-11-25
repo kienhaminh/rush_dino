@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { AlertCircle } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -8,8 +8,10 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { ErrorNotice } from "@/components/AsyncContent";
 import { QuietIcon } from "@/components/QuietIcon";
 import { AgentAvatar } from "@/features/agents/AgentAvatar";
+import { AgentEditor } from "@/features/agents/AgentEditor";
 import { AgentLoopsPanel } from "@/features/agents/AgentLoopsPanel";
 import { AgentMoodBadge } from "@/features/agents/AgentMoodBadge";
 import {
@@ -45,11 +47,26 @@ export function BotProfilePanel({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<"contract" | "routines">("contract");
+  const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
+  const [confirmDeleteAgentId, setConfirmDeleteAgentId] = useState<string | null>(
+    null,
+  );
   const client = useQueryClient();
+  const navigate = useNavigate();
+  const editing = Boolean(agent && editingAgentId === agent.id);
+  const confirmDelete = Boolean(agent && confirmDeleteAgentId === agent.id);
   const resumeMutation = useMutation({
     mutationFn: (id: string) => agentsApi.resume(id),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: agentKeys.all });
+    },
+  });
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => agentsApi.delete(id),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: agentKeys.all });
+      setConfirmDeleteAgentId(null);
+      navigate("/chat");
     },
   });
 
@@ -174,14 +191,56 @@ export function BotProfilePanel({
             </div>
           )}
 
-          <Button
-            variant="outline"
-            size="sm"
-            nativeButton={false}
-            render={<Link to={`/agents/${encodeURIComponent(agent.id)}`} />}
-          >
-            Open files &amp; settings
-          </Button>
+          {!agent.spaceOwner ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setEditingAgentId(agent.id)}
+                >
+                  Edit bot
+                </Button>
+                {!confirmDelete ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setConfirmDeleteAgentId(agent.id)}
+                  >
+                    Delete bot
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      disabled={deleteMutation.isPending}
+                      onClick={() => deleteMutation.mutate(agent.id)}
+                    >
+                      {deleteMutation.isPending ? "Deleting…" : "Confirm delete"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={deleteMutation.isPending}
+                      onClick={() => setConfirmDeleteAgentId(null)}
+                    >
+                      Cancel
+                    </Button>
+                  </>
+                )}
+              </div>
+              <ErrorNotice error={deleteMutation.error} />
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Managed by the {agent.spaceOwner} Space.
+            </p>
+          )}
         </div>
       ) : (
         <div className="bot-panel-row">
@@ -195,46 +254,57 @@ export function BotProfilePanel({
     </div>
   );
 
+  const editorModal =
+    editing && agent ? (
+      <AgentEditor agent={agent} onClose={() => setEditingAgentId(null)} />
+    ) : null;
+
   if (isMobile) {
     return (
-      <Sheet
-        open={open}
-        onOpenChange={(value) => {
-          if (!value) onClose();
-        }}
-      >
-        <SheetContent
-          id="chat-runtime-status"
-          showCloseButton={false}
-          size="sm"
+      <>
+        <Sheet
+          open={open}
+          onOpenChange={(value) => {
+            if (!value) onClose();
+          }}
         >
-          <div className="flex h-full min-h-0 flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <SheetTitle>{agent?.name ?? "Bot details"}</SheetTitle>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Close bot details"
-                onClick={onClose}
-              >
-                <QuietIcon name="close" />
-              </Button>
+          <SheetContent
+            id="chat-runtime-status"
+            showCloseButton={false}
+            size="sm"
+          >
+            <div className="flex h-full min-h-0 flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <SheetTitle>{agent?.name ?? "Bot details"}</SheetTitle>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Close bot details"
+                  onClick={onClose}
+                >
+                  <QuietIcon name="close" />
+                </Button>
+              </div>
+              {body}
             </div>
-            {body}
-          </div>
-        </SheetContent>
-      </Sheet>
+          </SheetContent>
+        </Sheet>
+        {editorModal}
+      </>
     );
   }
 
-  if (!open) return null;
+  if (!open) return editorModal;
   return (
-    <aside
-      id="chat-runtime-status"
-      aria-label="Bot details"
-      className="runtime-status"
-    >
-      {body}
-    </aside>
+    <>
+      <aside
+        id="chat-runtime-status"
+        aria-label="Bot details"
+        className="runtime-status"
+      >
+        {body}
+      </aside>
+      {editorModal}
+    </>
   );
 }

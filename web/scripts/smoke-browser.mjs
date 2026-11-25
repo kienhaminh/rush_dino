@@ -552,7 +552,7 @@ try {
       await evaluate(
         "(async()=> (await (await fetch('/api/runs?conversationId=desktop&kind=assistant&limit=1')).json()).items[0].model)()",
       ),
-      "gpt-6.1-terra",
+      "gpt-6.2-sol",
       "Main uses its default model with the OpenAI profile",
     );
     await send("Page.reload");
@@ -1011,7 +1011,7 @@ try {
     );
     await screenshot("chat-transcript");
 
-    await route("/agents", "#agent-search");
+    await route("/chat", 'button[aria-label="New bot"]');
     await click("New bot");
     await input('[role="dialog"] input[name="name"]', "web-smoke-agent");
     await input(
@@ -1028,29 +1028,26 @@ try {
     );
     await click("Create bot");
     await wait(
-      `document.body.textContent.includes('Browser verification agent') && [...document.querySelectorAll('button')].some(node => node.textContent.includes('SOUL.md'))`,
-      "agent runtime",
+      `location.pathname === '/chat/web-smoke-agent' && document.body.textContent.includes('Browser verification agent') && [...document.querySelectorAll('button')].some(node => node.textContent.trim() === 'Edit bot')`,
+      "agent inline chat profile",
     );
     const createdAgent = await evaluate(
       `(async()=>{const response=await fetch('/api/agents');if(!response.ok)throw new Error(await response.text());return (await response.json()).items.find(agent=>agent.id==='web-smoke-agent')})()`,
     );
     assert.ok(createdAgent, "Agent is created without choosing a model tier");
-    await evaluate(
-      `(()=>{const button=[...document.querySelectorAll('button')].find(node=>node.textContent.includes('SOUL.md'));if(!button)throw new Error('SOUL.md accordion not found');button.click()})()`,
-    );
-    await click("Edit file");
+    await click("Edit bot");
     await input(
-      '[role="dialog"] textarea[name="content"]',
-      "# web-smoke-agent\n\nBrowser-edited instructions.",
+      '[role="dialog"] input[name="description"]',
+      "Browser-edited verification agent",
     );
-    await click("Save file");
+    await click("Save changes");
     await wait(
-      `!document.querySelector('[role="dialog"]') && [...document.querySelectorAll('.page pre')].some(node => node.textContent.includes('Browser-edited instructions.'))`,
-      "agent file saved",
+      `!document.querySelector('[role="dialog"]') && document.body.textContent.includes('Browser-edited verification agent')`,
+      "agent inline edit saved",
     );
     await screenshot("agent-runtime");
     pass(
-      "Agent creation and workspace file editing use real runtime endpoints",
+      "Bot creation and inline editing use real runtime endpoints on Home",
     );
 
     await route("/settings", ".settings-page");
@@ -1484,9 +1481,9 @@ try {
       "mobile sidebar",
     );
     await screenshot("mobile-navigation");
-    await evaluate(`document.querySelector('a[href="/agents"]').click()`);
+    await evaluate(`document.querySelector('a[href="/brain"]').click()`);
     await wait(
-      `!!document.querySelector('#agent-search') && !document.querySelector('[data-slot="sidebar"][data-mobile="true"]')?.checkVisibility()`,
+      `location.pathname.startsWith('/brain') && !document.querySelector('[data-slot="sidebar"][data-mobile="true"]')?.checkVisibility()`,
       "mobile route closes sidebar",
     );
     pass(

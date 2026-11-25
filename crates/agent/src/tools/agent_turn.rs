@@ -32,11 +32,13 @@ pub(crate) async fn agent_turn_snapshot(
     ctx: &AgentTurnCtx,
     session_ctx: &SessionToolContext,
 ) -> EpochSnapshot {
+    let main_bot = ctx.agent_manager.get_main();
     prompt_snapshot(
         &ctx.config,
         ctx.memory.as_ref(),
         ctx.skill_manager.as_ref(),
         session_ctx,
+        Some(&main_bot),
         ctx.agent_manager.list(),
         PromptVariant::AgentTurn,
     )

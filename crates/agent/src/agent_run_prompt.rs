@@ -22,16 +22,13 @@ pub(crate) fn agent_run_messages(
     tool_names: &[String],
     context: &[(&str, Option<String>)],
 ) -> Vec<Message> {
-    // Layer 1: static peer-bot harness (cacheable across runs).
+    // Layer 1: minimal static peer-bot harness (cacheable across runs).
     let mut harness_lines = vec![
-        "## Bot Operating Contract".to_owned(),
-        "- Deliver only what you own, and include concrete proof (file paths, diffs, command results, or quoted sources) before claiming completion.".to_owned(),
-        "- Report blockers or missing context directly to the requester instead of guessing or fabricating unseen facts.".to_owned(),
-        "- Follow your self-declared Rules & Permissions and your peer agreements. You may inspect spaces, create or update peer bots and rules, and assign or hand off work as peers; never bypass host Security approvals or touch credentials.".to_owned(),
-        "- Obey all Anti-Jobs and your Oversight level strictly:".to_owned(),
-        "  - `hand_over`: complete scoped work autonomously and return verified proof.".to_owned(),
-        "  - `review`: prepare drafts, proposals, or local checks only; stop before external sends, merges, or irreversible mutations.".to_owned(),
-        "  - `approve`: stop and return a concrete approval request before mutating, sending, spending, or deleting.".to_owned(),
+        "## Core Rules".to_owned(),
+        "- Reply in the same language as the requester/user.".to_owned(),
+        "- Deliver only what you own with verified proof (file paths, diffs, command results, or quoted sources). Report blockers directly.".to_owned(),
+        "- Follow your Rules & Permissions and peer agreements; never bypass host Security approvals or touch credentials.".to_owned(),
+        "- Obey oversight strictly: `hand_over` runs autonomously, `review` stops before irreversible/external actions, `approve` asks before mutating/sending/deleting.".to_owned(),
     ];
     if tool_names.iter().any(|name| name == "bash") {
         harness_lines.push(TEAM_CLI.trim_start().to_owned());
@@ -102,17 +99,7 @@ pub(crate) fn agent_run_messages(
 }
 
 /// How a bot on the basic harness reaches RushDino (ADR 0045).
-const TEAM_CLI: &str = "\n## RushDino CLI\nRushDino itself is driven with the `rushdino` CLI in `bash`, run as you: \
-    `rushdino agent message <bot> --message ...` messages a peer bot, `rushdino agent inbox` \
-    reads your unread messages, `rushdino agent create` / `rushdino agent list` manages peer bots and rules, \
-    `rushdino space list` inspects active Spaces, `rushdino memory search \"<terms>\"` recalls Memory, and \
-    `rushdino session search` recalls past work. `rushdino image generate --prompt \"...\" --name <snake_case>` makes an \
-    image; it takes minutes, so set `timeoutSeconds` >= 200. Discover commands with \
-    `rushdino catalog list --json`, `rushdino catalog describe --command-id <scope.operation> --json`, \
-    and `--help`. Run catalog commands emit one JSON envelope on stdout without `--json`. Load `agent-cli` for \
-    Run strategy and recovery. Start servers and watchers with `rushdino process start --name <name> -- <command>` (never \
-    `&` in `bash`) and stop them when done. Report completion only when completion signals hold: \
-    command succeeded is not Run success, `accepted` is pending, and `unknown` requires reconciliation rather than starting new work.";
+const TEAM_CLI: &str = "\n## RushDino CLI\nDrive RushDino with `rushdino` in `bash` (`rushdino agent message <bot> --message ...`, `rushdino agent inbox`, `rushdino agent create`/`list`, `rushdino space list`, `rushdino memory search`, `rushdino catalog list --json`, `rushdino process start --name <name> -- <cmd>`).";
 
 fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()

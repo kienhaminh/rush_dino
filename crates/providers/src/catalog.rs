@@ -4,6 +4,16 @@ use rushdino_common::config::{AuthMethod, Provider};
 fn openai_api_key_models() -> Vec<ModelInfo> {
     vec![
         ModelInfo {
+            id: "gpt-6.2-sol".into(),
+            name: Some("GPT-6.2 Sol".into()),
+            description: Some("Current default flagship model for reasoning, coding, and agentic work".into()),
+            context_window: Some(1_050_000),
+            is_reasoning: Some(true),
+            openrouter: None,
+            is_free: None,
+            released_at: None,
+        },
+        ModelInfo {
             id: "gpt-6.1-sol".into(),
             name: Some("GPT-6.1 Sol".into()),
             description: Some("Near-Astra performance for complex work".into()),
@@ -666,8 +676,9 @@ pub fn reasoning_efforts(kind: &Provider, model: &str) -> Vec<crate::types::Thin
     use crate::types::ThinkingLevel::{High, Low, Max, Medium, Minimal, Xhigh};
     match kind {
         Provider::OpenAI => match model {
-            "gpt-6.1-sol" | "gpt-6.1-terra" | "gpt-6-astra" | "gpt-6-sol" | "gpt-6-luna"
-            | "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna" | "gpt-5.6-cyber" => {
+            "gpt-6.2-sol" | "gpt-6.1-sol" | "gpt-6.1-terra" | "gpt-6-astra" | "gpt-6-sol"
+            | "gpt-6-luna" | "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna"
+            | "gpt-5.6-cyber" => {
                 vec![Low, Medium, High, Xhigh, Max]
             }
             "gpt-5-pro" | "o3-pro" => vec![High],

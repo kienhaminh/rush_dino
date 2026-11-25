@@ -114,10 +114,10 @@ export async function smokeRuntimeLayout({
   pass(
     "Runtime status reserves chat space at 1259px and 1024px; toggling reclaims conversation width",
   );
-  await send("Page.navigate", { url: base + "/agents" });
+  await send("Page.navigate", { url: base + "/brain" });
   await wait(
-    `(location.pathname + location.search)==='/agents' && !!document.querySelector('[aria-label="Agents"]') && !document.querySelector('.chat-workspace')`,
-    "agents loaded",
+    `(location.pathname + location.search).startsWith('/brain') && !document.querySelector('.chat-workspace')`,
+    "brain loaded",
   );
   assert.equal(
     await evaluate(

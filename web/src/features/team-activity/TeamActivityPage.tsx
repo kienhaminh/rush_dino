@@ -371,7 +371,7 @@ function ExchangeDetails({
     ) : agents.has(id) ? (
       <Link
         className="font-medium hover:underline"
-        to={`/agents/${encodeURIComponent(id)}`}
+        to={`/chat/${encodeURIComponent(id)}`}
       >
         {name(id)}
       </Link>

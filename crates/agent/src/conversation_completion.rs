@@ -13,7 +13,6 @@ use crate::{
 
 pub(crate) enum TranscriptPolicy {
     Preserve,
-    Append,
 }
 
 pub(crate) struct TurnCompletion<'a> {
@@ -104,7 +103,6 @@ impl ConversationManager {
             }
             match &turn.transcript {
                 TranscriptPolicy::Preserve => !synthetic.contains(message.id.as_str()),
-                _ => true,
             }
         }) {
             if self

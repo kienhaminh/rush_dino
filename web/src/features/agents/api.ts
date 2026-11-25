@@ -134,6 +134,7 @@ export type UpdateAgentLoopInput = {
 
 export const agentKeys = {
   all: ["agents"] as const,
+  main: ["agents", "main"] as const,
   runtime: (id: string) => ["agents", id, "runtime"] as const,
   loops: (agentId?: string) =>
     agentId ? (["agent-loops", agentId] as const) : (["agent-loops"] as const),
@@ -142,10 +143,18 @@ export const agentKeys = {
 export const agentsApi = {
   list: (signal?: AbortSignal) =>
     request<{ items: Agent[] }>("/api/agents", { signal }),
+  getMain: (signal?: AbortSignal) =>
+    request<Agent>("/api/agents/main", { signal }),
   runtime: (id: string, signal?: AbortSignal) =>
     request<AgentRuntime>(`/api/agents/${segment(id)}/runtime`, { signal }),
   create: (body: AgentInput) =>
     request<Agent>("/api/agents", { method: "POST", body }),
+  persist: (body: AgentInput) =>
+    request<Agent>("/api/agents", { method: "POST", body }),
+  delete: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/agents/${segment(id)}`, {
+      method: "DELETE",
+    }),
   saveFile: (id: string, name: string, content: string) =>
     request(`/api/agents/${segment(id)}/files/${segment(name)}`, {
       method: "PATCH",

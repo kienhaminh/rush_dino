@@ -90,7 +90,32 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
         },
     );
     credentials.save_to_path(&state.credentials_path).unwrap();
-    std::fs::write(home.path().join("agents/fixture.md"), "---\nname: fixture\ndescription: Explicit test teammate\ninbox_enabled: true\n---\nReply briefly.\n").unwrap();
+    let bot_mgr = rushdino_agent::AgentManager::with_pool(pool.clone(), home.path().join("agents"));
+    bot_mgr
+        .save_bot(&rushdino_agent::AgentTemplate {
+            name: "fixture".to_owned(),
+            display_name: None,
+            description: "Explicit test teammate".to_owned(),
+            system_prompt: "Reply briefly.".to_owned(),
+            rules: None,
+            icon: None,
+            tools: None,
+            skills: None,
+            color: None,
+            model: None,
+            model_tier: None,
+            inbox_enabled: true,
+            claim_tags: None,
+            temperament: None,
+            owns: None,
+            anti_jobs: None,
+            oversight: None,
+            proof_requirements: None,
+            space_owner: None,
+            sandbox_policy: None,
+        })
+        .await
+        .unwrap();
 
     for _ in 0..2 {
         crate::refresh_engine_provider(&state).await.unwrap();

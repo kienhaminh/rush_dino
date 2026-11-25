@@ -124,7 +124,7 @@ async fn completion_links_matching_progress_atomically_without_trace() {
                 TurnCompletion {
                     opening_ids: &[],
                     messages: std::slice::from_ref(&final_message),
-                    transcript: TranscriptPolicy::Append,
+                    transcript: TranscriptPolicy::Preserve,
                     notification_run: Some(&run),
                     run_output: None,
                 },

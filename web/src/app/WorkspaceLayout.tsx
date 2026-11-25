@@ -32,7 +32,7 @@ import { WorkspaceControls } from "./WorkspaceControls";
 
 /** The title bar names each page with its sidebar icon, as in the mock. */
 const pageIcon: Record<string, QuietIconName> = {
-  agents: "agents",
+  "team-activity": "agents",
   brain: "brain",
   spaces: "spaces",
   settings: "settings",
@@ -373,7 +373,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                 ? "Coding"
                 : ((
                     {
-                      agents: "Agents",
+                      "team-activity": "Team Activity",
                       brain: "Brain",
                       spaces: "Spaces",
                       settings: "Settings",

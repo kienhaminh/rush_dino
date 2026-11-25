@@ -183,7 +183,7 @@ async fn default_uses_a_connected_openai_profile_and_ignores_old_choice() {
     }
     let provider =
         rushdino_providers::ProviderService::from_config(&resolved.provider_config).unwrap();
-    assert_eq!(provider.model(), "gpt-6.1-terra");
+    assert_eq!(provider.model(), "gpt-6.2-sol");
 }
 
 #[tokio::test]
@@ -243,7 +243,7 @@ async fn default_keeps_saved_official_account_but_replaces_its_old_model() {
             ..
         } => {
             assert_eq!(api_key, "saved-key");
-            assert_eq!(model, "gpt-6.1-terra");
+            assert_eq!(model, "gpt-6.2-sol");
         }
         _ => panic!("expected the saved OpenAI API key profile"),
     }
@@ -301,7 +301,7 @@ async fn default_keeps_explicitly_saved_custom_endpoint_and_does_not_fallback_on
             base_url,
         } => {
             assert_eq!(api_key, "custom-key");
-            assert_eq!(model, "gpt-6.1-terra");
+            assert_eq!(model, "gpt-6.2-sol");
             assert_eq!(base_url.as_deref(), Some("https://example.test/v1"));
         }
         _ => panic!("expected the saved custom endpoint"),
@@ -360,5 +360,5 @@ async fn explicit_official_url_is_eligible_for_api_key_and_oauth_accounts() {
     assert!(matches!(resolved.provider_config,
         rushdino_providers::types::ProviderConfig::OpenAI {
             auth: rushdino_providers::types::OpenAIAuth::Codex { ref access_token }, ref model, ..
-        } if access_token == "oauth-token" && model == "gpt-6.1-terra"));
+        } if access_token == "oauth-token" && model == "gpt-6.2-sol"));
 }

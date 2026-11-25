@@ -200,6 +200,10 @@ api_routes! {
         GET routes::agents::list_agents => Agent "List agents",
         POST routes::agent_team::persist_agent => Agent "Create or update a peer bot",
     }
+    "/api/agents/main" {
+        GET routes::agents::get_main_agent => Agent "Get primary bot (main)",
+        DELETE routes::agents::delete_main_agent => Main "Reject deleting primary bot (main)",
+    }
     "/api/team-activity" {
         GET routes::team_activity::list_team_activity => "List agent team messages",
     }

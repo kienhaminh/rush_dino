@@ -371,6 +371,13 @@ pub(crate) const ZEN_MODELS: &[OpenCodeModel] = &[
         reasoning: true,
     },
     OpenCodeModel {
+        id: "gpt-6.2-sol",
+        name: "GPT-6.2 Sol",
+        api: OpenCodeApi::Responses,
+        context_window: 1050000,
+        reasoning: true,
+    },
+    OpenCodeModel {
         id: "grok-4.5",
         name: "Grok 4.5",
         api: OpenCodeApi::Responses,

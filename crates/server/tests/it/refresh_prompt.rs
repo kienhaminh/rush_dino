@@ -86,18 +86,23 @@ async fn pending_poll_reflects_disk_prompt_edits_without_cache_invalidation() {
     let home = tempfile::tempdir().expect("temp home");
     let (api, _) = start(home.path()).await;
 
+    upsert_skill(&api, SHORT).await;
     api.turn("desktop", "Warm up.").await;
     let before = api.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(before["pendingChanges"], false, "{before}");
-    let user_path = home.path().join("USER.md");
-    let original = std::fs::read(&user_path).expect("original user file");
+    let skill_path = home.path().join("skills").join(SKILL).join("SKILL.md");
+    let original = std::fs::read(&skill_path).expect("original skill file");
 
-    std::fs::write(&user_path, format!("# User\n\n{DISK_MARKER}\n")).expect("user md");
+    std::fs::write(
+        &skill_path,
+        format!("---\nname: {SKILL}\ndescription: {DISK_MARKER}\n---\nProbe.\n"),
+    )
+    .expect("skill md");
     let after = api.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(after["epochId"], before["epochId"], "{after}");
     assert_eq!(after["pendingChanges"], true, "{after}");
 
-    std::fs::write(&user_path, &original).expect("restore user file");
+    std::fs::write(&skill_path, &original).expect("restore skill file");
     let unchanged = api
         .post("/api/conversations/desktop/refresh-prompt", json!({}))
         .await;
@@ -105,12 +110,16 @@ async fn pending_poll_reflects_disk_prompt_edits_without_cache_invalidation() {
     let after_apply = api.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(after_apply["pendingChanges"], false, "{after_apply}");
 
-    std::fs::write(&user_path, "# User\n\nA second external change.\n").expect("edit again");
+    std::fs::write(
+        &skill_path,
+        format!("---\nname: {SKILL}\ndescription: A second external change.\n---\nProbe.\n"),
+    )
+    .expect("edit again");
     assert_eq!(
         api.get("/api/conversations/desktop?pending=true").await["pendingChanges"],
         true
     );
-    std::fs::write(&user_path, &original).expect("revert without applying");
+    std::fs::write(&skill_path, &original).expect("revert without applying");
     tokio::time::sleep(std::time::Duration::from_secs(6)).await;
     let expired = api.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(expired["pendingChanges"], false, "{expired}");
@@ -142,14 +151,6 @@ async fn refresh_prompt_checks_admission_then_rebinds_without_clearing_messages(
     let pending = api.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(pending["epochId"], epoch_one, "{pending}");
     assert_eq!(pending["pendingChanges"], true, "{pending}");
-
-    std::fs::write(
-        home.path().join("IDENTITY.md"),
-        "Custom identity for onboarding test",
-    )
-    .expect("identity");
-    std::fs::write(home.path().join("BOOTSTRAP.md"), "# Bootstrap\n").expect("bootstrap");
-    assert!(home.path().join("BOOTSTRAP.md").exists());
 
     sqlx::query(
         "INSERT INTO runtime_runs (id, kind, state, conversation_id, session_id, title, provider, model, created_at, updated_at) \
@@ -258,10 +259,6 @@ async fn refresh_prompt_checks_admission_then_rebinds_without_clearing_messages(
     assert_eq!(refreshed["status"], "refreshed", "{refreshed}");
     let epoch_two = refreshed["epochId"].as_str().expect("epoch after refresh");
     assert_ne!(epoch_one, epoch_two);
-    assert!(
-        !home.path().join("BOOTSTRAP.md").exists(),
-        "refresh did not retire BOOTSTRAP.md"
-    );
 
     let first_pending = api.get("/api/conversations/desktop?pending=true").await;
     let second_pending = api.get("/api/conversations/desktop?pending=true").await;
@@ -293,7 +290,6 @@ async fn refresh_prompt_checks_admission_then_rebinds_without_clearing_messages(
             "foreignOwnerStatus": foreign_status.as_u16(),
             "nonUserStatus": non_user_status.as_u16(),
             "unknownConversationStatus": unknown_status.as_u16(),
-            "bootstrapRetired": !home.path().join("BOOTSTRAP.md").exists(),
             "pendingAfterRefresh": first_pending["pendingChanges"],
         }),
     );

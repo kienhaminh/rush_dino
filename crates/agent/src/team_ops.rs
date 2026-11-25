@@ -258,7 +258,12 @@ fn build_teammate_template(
 
     let description = input.description.trim().to_owned();
 
-    let existing = manager.get(&name);
+    let is_main = name == crate::agent_manager::MAIN_BOT_ID;
+    let existing = if is_main {
+        Some(manager.get_main())
+    } else {
+        manager.get(&name)
+    };
     if let Some(owner) = existing.as_ref().and_then(|t| t.space_owner.as_deref()) {
         return Err(AppError::Refused {
             kind: rushdino_common::error::RefusalKind::Conflict,
@@ -268,7 +273,7 @@ fn build_teammate_template(
             ),
         });
     }
-    if input.create && existing.is_some() {
+    if input.create && (is_main || existing.is_some()) {
         return Err(AppError::Conflict(format!(
             "a bot with id {name:?} already exists"
         )));
@@ -308,13 +313,23 @@ fn build_teammate_template(
         input.system_prompt.trim().to_owned()
     };
 
-    let tools = match input.tools {
-        Some(ref raw) if !raw.trim().is_empty() => Some(raw.trim().to_owned()),
-        _ if input.data_capable => Some(DEFAULT_DATA_TOOLS.to_owned()),
-        _ => existing
-            .as_ref()
-            .and_then(|teammate| teammate.tools.clone())
-            .or_else(|| Some(DEFAULT_TEAM_TOOLS.to_owned())),
+    let tools = if is_main {
+        input
+            .tools
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| existing.as_ref().and_then(|t| t.tools.clone()))
+    } else {
+        match input.tools {
+            Some(ref raw) if !raw.trim().is_empty() => Some(raw.trim().to_owned()),
+            _ if input.data_capable => Some(DEFAULT_DATA_TOOLS.to_owned()),
+            _ => existing
+                .as_ref()
+                .and_then(|teammate| teammate.tools.clone())
+                .or_else(|| Some(DEFAULT_TEAM_TOOLS.to_owned())),
+        }
     };
 
     let model_tier = match input.model_tier.as_deref() {
@@ -326,13 +341,20 @@ fn build_teammate_template(
     let current = existing
         .as_ref()
         .and_then(|teammate| teammate.temperament.as_deref());
-    let temperament = match input.temperament.as_deref() {
-        Some(asked) => Some(assign_temperament(&name, current, asked)?),
-        None => match (&existing, current) {
-            (_, Some(kept)) => Some(kept.to_owned()),
-            (None, None) => Some(default_temperament(&name).to_owned()),
-            (Some(_), None) => None,
-        },
+    let temperament = if is_main {
+        match input.temperament.as_deref() {
+            Some(asked) => Some(assign_temperament(&name, current, asked)?),
+            None => current.map(str::to_owned),
+        }
+    } else {
+        match input.temperament.as_deref() {
+            Some(asked) => Some(assign_temperament(&name, current, asked)?),
+            None => match (&existing, current) {
+                (_, Some(kept)) => Some(kept.to_owned()),
+                (None, None) => Some(default_temperament(&name).to_owned()),
+                (Some(_), None) => None,
+            },
+        }
     };
 
     let oversight = match input.oversight.as_deref() {

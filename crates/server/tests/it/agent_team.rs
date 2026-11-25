@@ -873,3 +873,86 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     pool.close().await;
     let _ = std::fs::remove_dir_all(home);
 }
+
+#[tokio::test]
+async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
+    let home = std::env::temp_dir().join(format!("rushdino-main-bot-{}", uuid::Uuid::new_v4()));
+    let app = create_test_app(&home).await;
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/agents/main")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let main_bot: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(main_bot["id"], "main");
+    assert_eq!(main_bot["name"], "Dino");
+
+    let (status, updated) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        json!({
+            "name": "main",
+            "displayName": "Dino Prime",
+            "description": "Primary workspace coordinator",
+            "systemPrompt": "Updated minimal main prompt.",
+            "rules": "Keep answers brief.\nCoordinate peers cleanly.",
+            "create": false
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["id"], "main");
+    assert_eq!(updated["name"], "Dino Prime");
+    assert_eq!(updated["systemPrompt"], "Updated minimal main prompt.");
+    assert_eq!(
+        updated["rules"],
+        "Keep answers brief.\nCoordinate peers cleanly."
+    );
+
+    let delete_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/agents/main")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(delete_resp.status(), StatusCode::BAD_REQUEST);
+
+    let list_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/agents")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let list_body = to_bytes(list_resp.into_body(), usize::MAX).await.unwrap();
+    let listed: Value = serde_json::from_slice(&list_body).unwrap();
+    assert!(
+        !listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == "main"),
+        "GET /api/agents should list peer bots only, not duplicate main: {listed}"
+    );
+
+    let _ = std::fs::remove_dir_all(home);
+}

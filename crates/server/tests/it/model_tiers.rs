@@ -19,7 +19,7 @@ use support::signed::{serve, Signed};
 
 const SECRET: &str = "model-tiers-secret";
 const INBOX_INTRO: &str = "You received an inter-agent inbox message.";
-const DEFAULT_MODEL: &str = "gpt-6.1-terra";
+const DEFAULT_MODEL: &str = "gpt-6.2-sol";
 
 #[derive(Clone, Default)]
 struct Mock {

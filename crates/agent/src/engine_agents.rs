@@ -65,6 +65,7 @@ impl crate::engine::AgentEngine {
         input: crate::team_ops::PersistTeammateInput,
     ) -> Result<AgentTemplate> {
         let slug = crate::team_ops::normalize_agent_name(&input.name);
+        let is_main = slug == crate::agent_manager::MAIN_BOT_ID;
         let existing = if slug.is_empty() {
             None
         } else {
@@ -80,7 +81,7 @@ impl crate::engine::AgentEngine {
                     .then_some(crate::team_ops::DEFAULT_DATA_TOOLS)
             })
             .or_else(|| existing.as_ref().and_then(|agent| agent.tools.as_deref()))
-            .or(Some(crate::team_ops::DEFAULT_TEAM_TOOLS));
+            .or_else(|| (!is_main).then_some(crate::team_ops::DEFAULT_TEAM_TOOLS));
         let skills = input
             .skills
             .as_deref()

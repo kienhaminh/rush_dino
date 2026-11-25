@@ -181,12 +181,14 @@ pub async fn get_system_prompt(
             description: s.description,
         })
         .collect();
+    let main_bot = engine.agent_manager().get_main();
     let agents = engine.list_agent_templates();
     let msg = system_message(
         engine.config(),
         engine.memory(),
         skills,
         engine.session_ctx(),
+        Some(&main_bot),
         &agents,
     );
     let content = msg.content.clone();

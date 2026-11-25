@@ -9,7 +9,7 @@ description: "Which provider and model a run uses, and who chooses."
 
 ### Teammate model tiers
 
-- **Main picks the tier.** When Main messages a teammate via `message_agent` or `agent assign` it selects `fast`, `balanced` or `deep` for the task; an omitted tier means `fast`. The active provider resolves the tier to a model. No other agent selects a tier on Main's behalf.
+- **Main picks the tier.** When Main messages a teammate via `message_agent` or `agent assign` it selects `fast`, `balanced` or `deep` for the task; an omitted tier means `fast`. The active provider resolves the tier to a model. OpenAI resolves every tier (`fast`, `balanced`, `deep`) at or above `gpt-6.2-sol` (never downgrading to smaller models like `luna` or `terra`), and Anthropic resolves every tier to `claude-opus-5-5` (never downgrading to Haiku or Sonnet). No other agent selects a tier on Main's behalf.
 - **A queued message keeps its choice.** An asynchronous message or assignment stores its tier and the provider profile it came from, so it runs with the same choice after queuing or a restart. If that profile is unavailable the turn fails; it does not switch providers.
 - **Unattended runs use the harness default** unless their agent or assignment names a model or tier.
 - **A run records the provider and model it actually used.**
@@ -18,7 +18,7 @@ Why: Main can match team capability to the work without asking the operator to p
 
 ### Provider connections
 
-- **A connection is a prerequisite, not something RushDino invents.** Main uses one harness default model on OpenAI. A fresh home has no connection and manufactures none; the server stays healthy while it waits for one.
+- **A connection is a prerequisite, not something RushDino invents.** Main uses one harness default model (`gpt-6.2-sol` on OpenAI and `claude-opus-5-5` on Anthropic; other providers such as OpenRouter, OpenCode, and Vercel still require an explicit model). A fresh home has no connection and manufactures none; the server stays healthy while it waits for one.
 - **A profile is a connection, not a model.** It carries no default model. Provider kinds are OpenAI, Anthropic, OpenRouter, OpenCode and Vercel AI Gateway, each authenticated with an API key or a subscription sign-in; there are no keyless profiles. A saved profile of an unsupported kind stops the load with a message naming the entry to delete and is never rewritten.
 - **The only fallback is the documented one.** Resolving the default tries the saved official OpenAI profile first, then the operator's other usable official accounts. A custom profile, an explicit choice and a pinned execution fail when they cannot resolve; none switches account, provider or model.
 - **The chat model is chosen by Auto or by the operator.** Chat offers Auto and explicit provider and model choices; Auto uses the harness default unless the operator has enabled [Model and effort routing](#model-and-effort-routing). The operator chooses in the chat picker or the CLI. Main does not change the choice.

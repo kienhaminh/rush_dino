@@ -10,6 +10,38 @@ use sqlx::{Row, SqlitePool};
 
 use rushdino_common::{error::RefusalKind, models::DESKTOP_CONVERSATION_ID, AppError, Result};
 
+/// Database ID of the seeded primary bot (`Dino`).
+pub const MAIN_BOT_ID: &str = "main";
+
+/// Default template for the primary bot when `bots` has not been seeded (e.g. isolated unit tests).
+pub fn default_main_template() -> AgentTemplate {
+    AgentTemplate {
+        name: MAIN_BOT_ID.to_owned(),
+        display_name: Some("Dino".to_owned()),
+        description: "Primary workspace bot".to_owned(),
+        system_prompt: "You are Dino, a concise, capable local-first AI assistant.".to_owned(),
+        rules: Some(
+            "Coordinate with peer bots when specialist work helps. Keep replies direct, verified, and in the user's language."
+                .to_owned(),
+        ),
+        icon: Some("🦕".to_owned()),
+        tools: None,
+        skills: None,
+        color: None,
+        model: None,
+        model_tier: None,
+        inbox_enabled: true,
+        claim_tags: None,
+        temperament: None,
+        owns: None,
+        anti_jobs: None,
+        oversight: Some(OversightLevel::HandOver),
+        proof_requirements: None,
+        space_owner: None,
+        sandbox_policy: None,
+    }
+}
+
 fn default_inbox_enabled() -> bool {
     true
 }
@@ -207,7 +239,7 @@ impl AgentManager {
     }
 
     /// Rejects names that could escape the workspace directory via path traversal,
-    /// or whose conversation id (lowercased, spaces to dashes) collides with Main.
+    /// or whose conversation id (lowercased, spaces to dashes) collides with `desktop`.
     fn validate_name(name: &str) -> Result<()> {
         if name.is_empty() || name.contains('/') || name.contains('\\') || name.starts_with('.') {
             return Err(AppError::Validation(format!(
@@ -215,12 +247,22 @@ impl AgentManager {
             )));
         }
         let normalized = name.to_lowercase().replace(' ', "-");
-        if normalized == DESKTOP_CONVERSATION_ID || normalized == "main" {
+        if normalized == DESKTOP_CONVERSATION_ID {
             return Err(AppError::Validation(format!(
                 "agent name {name:?} is reserved for the desktop conversation"
             )));
         }
         Ok(())
+    }
+
+    /// Returns the primary bot (`main` / Dino) from SQLite or its default definition.
+    pub fn get_main(&self) -> AgentTemplate {
+        self.bots
+            .read()
+            .expect("bots lock poisoned")
+            .get(MAIN_BOT_ID)
+            .cloned()
+            .unwrap_or_else(default_main_template)
     }
 
     /// Reads a bot definition from SQLite-hydrated cache or active Spaces.
@@ -229,6 +271,7 @@ impl AgentManager {
         let cached = self.bots.read().expect("bots lock poisoned").get(name).cloned();
         let mut template = match cached {
             Some(bot) => bot,
+            None if name == MAIN_BOT_ID => default_main_template(),
             None => self
                 .space_teammates
                 .read()
@@ -244,13 +287,16 @@ impl AgentManager {
         Some(template)
     }
 
-    /// Lists all bots from the DB-hydrated store plus active Space bots.
+    /// Lists all peer bots from the DB-hydrated store plus active Space bots (excluding `main`).
     pub fn list(&self) -> Vec<AgentTemplate> {
         let mut seen_names: HashSet<String> = HashSet::new();
         let mut out: Vec<AgentTemplate> = Vec::new();
         {
             let bots = self.bots.read().expect("bots lock poisoned");
             for mut template in bots.values().cloned() {
+                if template.name == MAIN_BOT_ID {
+                    continue;
+                }
                 if seen_names.insert(template.name.clone()) {
                     template.sandbox_policy =
                         rushdino_security::policy::types::SandboxPolicy::load_for_agent(
@@ -383,6 +429,11 @@ impl AgentManager {
     /// Deletes a bot from SQLite (`bots` table), removes it from cache, and deletes its workspace folder.
     pub async fn delete_bot(&self, name: &str) -> Result<()> {
         Self::validate_name(name)?;
+        if name == MAIN_BOT_ID {
+            return Err(AppError::Validation(
+                "primary bot `main` cannot be deleted".to_owned(),
+            ));
+        }
         if let Some(owner) = self.get(name).and_then(|template| template.space_owner) {
             return Err(AppError::Refused {
                 kind: RefusalKind::Conflict,
@@ -409,6 +460,11 @@ impl AgentManager {
     /// Removes a bot from the live in-memory map and cleans up its workspace folder.
     pub fn delete(&self, name: &str) -> Result<()> {
         Self::validate_name(name)?;
+        if name == MAIN_BOT_ID {
+            return Err(AppError::Validation(
+                "primary bot `main` cannot be deleted".to_owned(),
+            ));
+        }
         if let Some(owner) = self.get(name).and_then(|template| template.space_owner) {
             return Err(AppError::Refused {
                 kind: RefusalKind::Conflict,

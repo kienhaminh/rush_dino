@@ -16,6 +16,7 @@ import { QuietIcon } from "@/components/QuietIcon";
 import { AsyncContent } from "@/components/AsyncContent";
 import { request } from "@/lib/http";
 import { agentKeys, agentsApi } from "@/features/agents/api";
+import { AgentEditor } from "@/features/agents/AgentEditor";
 import { AgentMoodBadge } from "@/features/agents/AgentMoodBadge";
 import { spaceKeys, spacesApi } from "@/features/spaces/api";
 import { HostActivity, type HostMetrics } from "./HostActivity";
@@ -86,6 +87,7 @@ export function ChatInspector({
   const [tab, setTab] = useState<"activity" | "contract">("activity");
   const [expanded, setExpanded] = useState<string[]>([]);
   const [backgroundOpen, setBackgroundOpen] = useState(false);
+  const [editingMain, setEditingMain] = useState(false);
   const developerMode = useDeveloperMode();
   const activityOpen =
     developerMode && open && tab === "activity" && expanded.includes("activity");
@@ -129,6 +131,12 @@ export function ChatInspector({
     enabled: open && tab === "contract",
     retry: false,
   });
+  const mainBot = useQuery({
+    queryKey: agentKeys.main,
+    queryFn: ({ signal }) => agentsApi.getMain(signal),
+    enabled: open && tab === "contract",
+    retry: false,
+  });
   const spaces = useQuery({
     queryKey: spaceKeys.all,
     queryFn: ({ signal }) => spacesApi.list(signal),
@@ -137,7 +145,7 @@ export function ChatInspector({
   });
 
   const active =
-    runs.data?.items.filter((run) => activeStates.has(run.state)) ?? [];
+    runs.data?.items?.filter((run) => activeStates.has(run.state)) ?? [];
   const sessions = new Set(
     active.flatMap((run) => (run.sessionId ? [run.sessionId] : [])),
   ).size;
@@ -310,18 +318,26 @@ export function ChatInspector({
         </div>
       ) : (
         <div className="bot-panel-meta">
+          {mainBot.data?.rules ? (
+            <div className="bot-panel-row">
+              <span className="bot-panel-label">Rules</span>
+              <p className="bot-panel-value whitespace-pre-wrap">
+                {mainBot.data.rules}
+              </p>
+            </div>
+          ) : null}
           <div className="bot-panel-row">
             <span className="bot-panel-label">Owns</span>
             <p className="bot-panel-value">
-              Operator conversation, workspace routing, peer bot coordination,
-              and final verified proof.
+              {mainBot.data?.owns ||
+                "Operator conversation, workspace routing, peer bot coordination, and final verified proof."}
             </p>
           </div>
           <div className="bot-panel-row">
             <span className="bot-panel-label">Won&apos;t do</span>
             <p className="bot-panel-value">
-              Bypass approval boundaries or fabricate checks without running
-              them.
+              {mainBot.data?.antiJobs ||
+                "Bypass approval boundaries or fabricate checks without running them."}
             </p>
           </div>
           <div className="bot-panel-row">
@@ -343,12 +359,11 @@ export function ChatInspector({
               )}
             </div>
           </div>
-          <div className="bot-panel-row">
-            <span className="bot-panel-label">Peer bots</span>
-            <div className="mt-1 flex flex-col gap-1.5">
-              {(agents.data?.items ?? []).filter((a) => a.id !== "main")
-                .length > 0 ? (
-                (agents.data?.items ?? [])
+          {(agents.data?.items ?? []).some((a) => a.id !== "main") ? (
+            <div className="bot-panel-row">
+              <span className="bot-panel-label">Peer bots</span>
+              <div className="mt-1 flex flex-col gap-1.5">
+                {(agents.data?.items ?? [])
                   .filter((a) => a.id !== "main")
                   .map((agent) => (
                     <Link
@@ -359,13 +374,20 @@ export function ChatInspector({
                       <span className="truncate font-medium">{agent.name}</span>
                       <AgentMoodBadge mood={agent.mood} />
                     </Link>
-                  ))
-              ) : (
-                <span className="text-xs text-muted-foreground">
-                  Dino starts alone. Create bots in Bots.
-                </span>
-              )}
+                  ))}
+              </div>
             </div>
+          ) : null}
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!mainBot.data}
+              onClick={() => setEditingMain(true)}
+            >
+              Edit Dino
+            </Button>
           </div>
         </div>
       )}
@@ -374,6 +396,13 @@ export function ChatInspector({
   const dialog = backgroundOpen && (
     <BackgroundWorkDialog onClose={() => setBackgroundOpen(false)} />
   );
+  const mainEditor =
+    editingMain && mainBot.data ? (
+      <AgentEditor
+        agent={mainBot.data}
+        onClose={() => setEditingMain(false)}
+      />
+    ) : null;
   if (isMobile)
     return (
       <>
@@ -405,6 +434,7 @@ export function ChatInspector({
           </SheetContent>
         </Sheet>
         {dialog}
+        {mainEditor}
       </>
     );
   return (
@@ -419,6 +449,7 @@ export function ChatInspector({
         </aside>
       )}
       {dialog}
+      {mainEditor}
     </>
   );
 }

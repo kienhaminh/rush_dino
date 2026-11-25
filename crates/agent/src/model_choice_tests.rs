@@ -1,10 +1,13 @@
 use super::*;
-use rushdino_providers::{types::OpenAIAuth, OpenAIHybridProvider};
+use rushdino_providers::{
+    types::{AnthropicAuth, OpenAIAuth},
+    AnthropicProvider, OpenAIHybridProvider,
+};
 
 fn provider() -> Provider {
     Provider::OpenAI(OpenAIHybridProvider::new(
         "https://api.openai.com/v1".into(),
-        "gpt-6.1-terra".into(),
+        "gpt-6.2-sol".into(),
         OpenAIAuth::ApiKey {
             api_key: "test".into(),
         },
@@ -13,13 +16,20 @@ fn provider() -> Provider {
 
 #[test]
 fn delegation_tiers_and_pinned_agents_resolve_on_the_provider() {
-    for (tier, expected) in [
-        (ModelTier::Fast, "gpt-6-luna"),
-        (ModelTier::Balanced, "gpt-6-sol"),
-        (ModelTier::Deep, "gpt-6-astra"),
-    ] {
+    for tier in ModelTier::ALL {
         let choice = resolve_delegation_model(&provider(), tier);
-        assert_eq!(choice.model, expected);
+        assert_eq!(choice.model, "gpt-6.2-sol");
+        assert_eq!(choice.source, "delegation");
+    }
+    let anthropic = Provider::Anthropic(AnthropicProvider::new(
+        "claude-opus-5-5".into(),
+        AnthropicAuth::ApiKey {
+            api_key: "test".into(),
+        },
+    ));
+    for tier in ModelTier::ALL {
+        let choice = resolve_delegation_model(&anthropic, tier);
+        assert_eq!(choice.model, "claude-opus-5-5");
         assert_eq!(choice.source, "delegation");
     }
     let template: AgentTemplate = serde_json::from_value(serde_json::json!({

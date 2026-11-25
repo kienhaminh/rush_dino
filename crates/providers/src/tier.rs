@@ -56,17 +56,17 @@ pub struct ResolvedModel {
 }
 
 /// `[fast, balanced, deep]` for providers with a bundled tier catalog.
+/// All OpenAI tiers stay at `gpt-6.2-sol` and all Anthropic tiers use `claude-opus-5-5`
+/// so bots never drop to smaller legacy models.
 fn row(kind: &ProviderKind, auth: &AuthMethod) -> Option<[&'static str; 3]> {
     match (kind, auth) {
         (ProviderKind::OpenAI, AuthMethod::OAuth) => {
-            Some(["gpt-6-luna", "gpt-6-sol", "gpt-6-astra"])
+            Some(["gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.2-sol"])
         }
-        (ProviderKind::OpenAI, _) => Some(["gpt-6-luna", "gpt-6-sol", "gpt-6-astra"]),
-        (ProviderKind::Anthropic, _) => Some([
-            "claude-haiku-4-5-20251001",
-            "claude-sonnet-5",
-            "claude-fable-5-1",
-        ]),
+        (ProviderKind::OpenAI, _) => Some(["gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.2-sol"]),
+        (ProviderKind::Anthropic, _) => {
+            Some(["claude-opus-5-5", "claude-opus-5-5", "claude-opus-5-5"])
+        }
         (ProviderKind::OpenRouter, _) => None,
         (ProviderKind::OpenCode, _) => None,
         (ProviderKind::Vercel, _) => None,
@@ -127,25 +127,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_tier_never_rises_above_the_callers_model() {
-        let (kind, auth) = (ProviderKind::OpenAI, AuthMethod::ApiKey);
-        assert_eq!(
-            tier_of(&kind, &auth, "gpt-6-sol"),
-            Some(ModelTier::Balanced)
-        );
-        assert_eq!(tier_of(&kind, &auth, "gpt-4.1"), None);
-        for (tier, ceiling, capped) in [
-            (ModelTier::Deep, "gpt-6-luna", ModelTier::Fast),
-            (ModelTier::Deep, "gpt-6-sol", ModelTier::Balanced),
-            (ModelTier::Fast, "gpt-6-astra", ModelTier::Fast),
-            (ModelTier::Balanced, "gpt-6-astra", ModelTier::Balanced),
-            (ModelTier::Deep, "gpt-4.1", ModelTier::Deep),
+    fn all_tiers_stay_at_or_above_configured_floor() {
+        for (kind, expected) in [
+            (ProviderKind::OpenAI, "gpt-6.2-sol"),
+            (ProviderKind::Anthropic, "claude-opus-5-5"),
         ] {
-            assert_eq!(
-                cap_tier(&kind, &auth, tier, ceiling),
-                capped,
-                "{tier:?} under {ceiling}"
-            );
+            for auth in [AuthMethod::ApiKey, AuthMethod::OAuth] {
+                for tier in ModelTier::ALL {
+                    let resolved = resolve_tier(&kind, &auth, tier, "fallback-model");
+                    assert_eq!(resolved.model, expected, "{kind:?} {auth:?} {tier:?}");
+                }
+                assert!(tier_of(&kind, &auth, expected).is_some());
+                assert_eq!(tier_of(&kind, &auth, "gpt-4.1"), None);
+                assert_eq!(
+                    cap_tier(&kind, &auth, ModelTier::Deep, expected),
+                    ModelTier::Fast
+                );
+                assert_eq!(
+                    cap_tier(&kind, &auth, ModelTier::Deep, "gpt-4.1"),
+                    ModelTier::Deep
+                );
+            }
         }
     }
 }

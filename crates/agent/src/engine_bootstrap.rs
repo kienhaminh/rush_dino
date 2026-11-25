@@ -1,11 +1,10 @@
 use uuid::Uuid;
 
-use rushdino_common::core_files;
 use rushdino_common::models::{Message, Role};
-use rushdino_common::templates::{self, get_template};
 use rushdino_providers::types::ToolDefinition;
 
 use crate::{
+    agent_manager::AgentTemplate,
     engine::AgentConfig,
     memory::MemoryManager,
     skill_manager::SkillManager,
@@ -49,24 +48,23 @@ pub fn system_prompt_layers(
     memory: &MemoryManager,
     skills: Vec<SkillEntry>,
     session_ctx: &SessionToolContext,
-    agents: &[crate::agent_manager::AgentTemplate],
+    main_bot: Option<&AgentTemplate>,
+    agents: &[AgentTemplate],
 ) -> PromptLayers {
     let params = system_prompt_params(
         config,
         memory,
         skills,
         session_ctx.active_definitions(),
+        main_bot,
         agents,
     );
     build_prompt_layers(params)
 }
 
-/// Onboarding ends once IDENTITY.md differs from its template; until then BOOTSTRAP.md leads the prompt.
-pub fn onboarding_done(memory: &MemoryManager) -> bool {
-    let template = get_template(templates::IDENTITY_MD).trim();
-    memory
-        .read_named("IDENTITY.md")
-        .is_ok_and(|identity| identity.trim() != template)
+/// Legacy OpenClaw onboarding files are retired; main runs directly from SQLite `bots`.
+pub fn onboarding_done(_memory: &MemoryManager) -> bool {
+    true
 }
 
 pub fn system_prompt_params(
@@ -74,29 +72,20 @@ pub fn system_prompt_params(
     memory: &MemoryManager,
     skills: Vec<SkillEntry>,
     tool_defs: Vec<ToolDefinition>,
-    agents: &[crate::agent_manager::AgentTemplate],
+    main_bot: Option<&AgentTemplate>,
+    agents: &[AgentTemplate],
 ) -> SystemPromptParams {
-    let lead = if onboarding_done(memory) {
-        "AGENTS.md"
-    } else {
-        "BOOTSTRAP.md"
-    };
-    let mut agent_prompt = [lead, "AGENTS.md"]
-        .into_iter()
-        .find_map(|name| {
-            let content = memory.read_named(name).ok()?;
-            Some(core_files::fit(name, &content))
-        })
+    let agent_prompt = main_bot
+        .map(|bot| bot.system_prompt.trim())
+        .filter(|prompt| !prompt.is_empty())
+        .map(str::to_owned)
         .unwrap_or_else(|| config.system_prompt.clone());
 
-    for name in ["SOUL.md", "IDENTITY.md"] {
-        if let Ok(content) = memory.read_named(name) {
-            if !content.trim().is_empty() {
-                let content = core_files::fit(name, content.trim());
-                agent_prompt.push_str(&format!("\n\n## {name}\n\n{content}"));
-            }
-        }
-    }
+    let agent_rules = main_bot
+        .and_then(|bot| bot.rules.as_deref())
+        .map(str::trim)
+        .filter(|rules| !rules.is_empty())
+        .map(str::to_owned);
 
     use crate::system_prompt::AgentEntry;
     let agent_entries: Vec<AgentEntry> = agents
@@ -111,20 +100,16 @@ pub fn system_prompt_params(
         })
         .collect();
 
-    let user_preference_summary = memory
-        .read_named("USER.md")
-        .ok()
-        .map(|content| core_files::fit("USER.md", &content));
-
     SystemPromptParams {
         agent_prompt,
+        agent_rules,
         tool_defs,
         skills,
         agents: agent_entries,
         ctx_files: vec![],
         truncation_warnings: vec![],
         workspace_dir: Some(memory.root().display().to_string()),
-        user_preference_summary,
+        user_preference_summary: None,
     }
 }
 
@@ -133,9 +118,10 @@ pub fn system_message(
     memory: &MemoryManager,
     skills: Vec<SkillEntry>,
     session_ctx: &SessionToolContext,
-    agents: &[crate::agent_manager::AgentTemplate],
+    main_bot: Option<&AgentTemplate>,
+    agents: &[AgentTemplate],
 ) -> Message {
-    let layers = system_prompt_layers(config, memory, skills, session_ctx, agents);
+    let layers = system_prompt_layers(config, memory, skills, session_ctx, main_bot, agents);
     let content = layers.full_prompt();
     let mut msg = Message::new(Uuid::new_v4().to_string(), Role::System, content);
     msg.system_layers = Some(layers.as_vec());
@@ -156,35 +142,42 @@ mod tests {
         assert_eq!(title_from(&input), format!("a{}", "🎉".repeat(14)));
     }
 
-    fn prompt_in(home: &std::path::Path) -> String {
+    fn prompt_in(
+        home: &std::path::Path,
+        main_bot: Option<&crate::agent_manager::AgentTemplate>,
+    ) -> SystemPromptParams {
         let memory = MemoryManager::new(home.to_path_buf());
-        system_prompt_params(&AgentConfig::default(), &memory, vec![], vec![], &[]).agent_prompt
+        system_prompt_params(&AgentConfig::default(), &memory, vec![], vec![], main_bot, &[])
     }
 
     #[test]
-    fn bootstrap_leads_the_prompt_only_until_the_identity_is_written() {
+    fn uses_main_bot_from_db_and_ignores_legacy_core_markdown_files() {
         let home = tempfile::tempdir().unwrap();
         rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
-        assert!(prompt_in(home.path()).starts_with("# BOOTSTRAP.md"));
+        std::fs::write(home.path().join("IDENTITY.md"), "Legacy Identity").unwrap();
+        std::fs::write(home.path().join("SOUL.md"), "Legacy Soul").unwrap();
+        std::fs::write(home.path().join("AGENTS.md"), "Legacy Agents").unwrap();
+        std::fs::write(home.path().join("USER.md"), "Legacy User").unwrap();
 
-        std::fs::write(home.path().join("IDENTITY.md"), "# Identity\n\nI am Rex.").unwrap();
-        let prompt = prompt_in(home.path());
-        assert!(!prompt.contains("# BOOTSTRAP.md"), "{prompt}");
-        assert!(prompt.contains("I am Rex."));
-        assert!(
-            home.path().join("BOOTSTRAP.md").exists(),
-            "choosing a prompt deletes nothing"
-        );
+        let main = crate::agent_manager::AgentTemplate {
+            system_prompt: "Custom Dino prompt".to_owned(),
+            rules: Some("Rule 1\nRule 2".to_owned()),
+            ..crate::agent_manager::default_main_template()
+        };
+        let params = prompt_in(home.path(), Some(&main));
+        assert_eq!(params.agent_prompt, "Custom Dino prompt");
+        assert_eq!(params.agent_rules.as_deref(), Some("Rule 1\nRule 2"));
+        assert!(params.user_preference_summary.is_none());
+        assert!(!params.agent_prompt.contains("Legacy"));
+        assert!(!params.agent_prompt.contains("# BOOTSTRAP.md"));
     }
 
     #[test]
-    fn an_oversized_soul_reaches_the_prompt_cut_to_its_limit() {
+    fn falls_back_to_config_system_prompt_when_main_bot_is_absent_or_empty() {
         let home = tempfile::tempdir().unwrap();
-        std::fs::write(home.path().join("AGENTS.md"), "# Agents").unwrap();
-        std::fs::write(home.path().join("SOUL.md"), "s".repeat(5_000)).unwrap();
-        let prompt = prompt_in(home.path());
-        assert!(prompt.contains("SOUL.md is cut at 4000 characters"));
-        assert!(!prompt.contains(&"s".repeat(4_001)));
+        let params = prompt_in(home.path(), None);
+        assert_eq!(params.agent_prompt, AgentConfig::default().system_prompt);
+        assert!(params.agent_rules.is_none());
     }
 
     #[tokio::test]

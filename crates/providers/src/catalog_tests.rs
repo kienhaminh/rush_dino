@@ -32,6 +32,7 @@ fn reasoning_efforts_are_model_specific() {
         reasoning_efforts(&Provider::OpenAI, "gpt-5-pro"),
         vec![ThinkingLevel::High]
     );
+    assert!(reasoning_efforts(&Provider::OpenAI, "gpt-6.2-sol").contains(&ThinkingLevel::Max));
     assert!(reasoning_efforts(&Provider::OpenAI, "gpt-6.1-sol").contains(&ThinkingLevel::Max));
     assert!(
         !reasoning_efforts(&Provider::Anthropic, "claude-opus-4-6").contains(&ThinkingLevel::Xhigh)
@@ -59,7 +60,13 @@ fn catalog_includes_current_models_without_duplicates() {
     for (provider, ids) in [
         (
             Provider::OpenAI,
-            vec!["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6-astra"],
+            vec![
+                "gpt-6.2-sol",
+                "gpt-6.1-sol",
+                "gpt-6.1-terra",
+                "gpt-6-luna",
+                "gpt-6-astra",
+            ],
         ),
         (
             Provider::Anthropic,

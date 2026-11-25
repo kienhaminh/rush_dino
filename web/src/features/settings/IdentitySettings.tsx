@@ -2,63 +2,59 @@ import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
 import { Modal } from "../../components/Modal";
-import {
-  brainKeys,
-  soulMemoryApi,
-  type MemoryFile as CoreFile,
-} from "../brain/api";
+import { agentKeys, agentsApi, type Agent } from "../agents/api";
 
-const identityFiles = [
-  {
-    label: "Soul",
-    file: "SOUL.md",
-    description: "Personality, values and tone.",
-  },
-  {
-    label: "Identity",
-    file: "IDENTITY.md",
-    description: "Name, role and how Dino introduces itself.",
-  },
-  {
-    label: "Instructions",
-    file: "AGENTS.md",
-    description: "Working rules for your agents.",
-  },
-  {
-    label: "About you",
-    file: "USER.md",
-    description: "Your preferences and personal context.",
-  },
-];
-
-function IdentityEditor({
-  file,
+function PrimaryBotEditor({
+  bot,
   onClose,
 }: {
-  file: CoreFile;
+  bot: Agent;
   onClose: () => void;
 }) {
   const formId = useId();
-  const contentId = useId();
-  const [content, setContent] = useState(file.content);
+  const displayNameId = useId();
+  const descriptionId = useId();
+  const promptId = useId();
+  const rulesId = useId();
+
+  const [displayName, setDisplayName] = useState(bot.name);
+  const [description, setDescription] = useState(bot.description);
+  const [systemPrompt, setSystemPrompt] = useState(bot.systemPrompt ?? "");
+  const [rules, setRules] = useState(bot.rules ?? "");
+
   const client = useQueryClient();
   const save = useMutation({
-    mutationFn: () => soulMemoryApi.saveCoreFile(file.name, content),
+    mutationFn: () =>
+      agentsApi.persist({
+        name: "main",
+        displayName,
+        description,
+        systemPrompt,
+        rules,
+        create: false,
+      }),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: brainKeys.soulMemory });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: agentKeys.main }),
+        client.invalidateQueries({ queryKey: agentKeys.all }),
+      ]);
       onClose();
     },
   });
-  const label =
-    identityFiles.find((item) => item.file === file.name)?.label ??
-    "Instructions";
+
+  const dirty =
+    displayName !== bot.name ||
+    description !== bot.description ||
+    systemPrompt !== (bot.systemPrompt ?? "") ||
+    rules !== (bot.rules ?? "");
 
   return (
     <Modal
-      title={label}
+      title="Primary Bot (Dino)"
       busy={save.isPending}
       onClose={onClose}
       footer={
@@ -76,9 +72,9 @@ function IdentityEditor({
             size="lg"
             type="submit"
             form={formId}
-            disabled={save.isPending || content === file.content}
+            disabled={save.isPending || !dirty}
           >
-            {save.isPending ? "Saving…" : "Save file"}
+            {save.isPending ? "Saving…" : "Save"}
           </Button>
         </div>
       }
@@ -92,15 +88,43 @@ function IdentityEditor({
       >
         <FieldGroup>
           <Field>
-            <FieldLabel htmlFor={contentId}>{label} contents</FieldLabel>
+            <FieldLabel htmlFor={displayNameId}>Display name</FieldLabel>
+            <Input
+              id={displayNameId}
+              value={displayName}
+              onChange={(event) => setDisplayName(event.target.value)}
+              disabled={save.isPending}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={descriptionId}>Description</FieldLabel>
+            <Input
+              id={descriptionId}
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              disabled={save.isPending}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={promptId}>System prompt</FieldLabel>
             <Textarea
-              id={contentId}
-              name="content"
-              rows={16}
-              value={content}
-              onChange={(event) => setContent(event.target.value)}
+              id={promptId}
+              rows={6}
+              value={systemPrompt}
+              onChange={(event) => setSystemPrompt(event.target.value)}
               disabled={save.isPending}
               autoFocus
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={rulesId}>Rules &amp; permissions</FieldLabel>
+            <Textarea
+              id={rulesId}
+              rows={5}
+              value={rules}
+              onChange={(event) => setRules(event.target.value)}
+              disabled={save.isPending}
+              placeholder="One rule per line or free-form instructions for coordination and boundaries."
             />
           </Field>
         </FieldGroup>
@@ -111,49 +135,45 @@ function IdentityEditor({
 }
 
 export function IdentitySettings() {
-  const [editing, setEditing] = useState<CoreFile | null>(null);
-  const identity = useQuery({
-    queryKey: brainKeys.soulMemory,
-    queryFn: ({ signal }) => soulMemoryApi.state(signal),
+  const [editing, setEditing] = useState(false);
+  const mainBot = useQuery({
+    queryKey: agentKeys.main,
+    queryFn: ({ signal }) => agentsApi.getMain(signal),
     staleTime: 60000,
   });
-  const files = identity.data
-    ? [identity.data.soul, ...identity.data.identityFiles]
-    : [];
 
   return (
     <>
       <AsyncContent
-        pending={identity.isPending}
-        error={identity.error}
-        retry={identity.refetch}
+        pending={mainBot.isPending}
+        error={mainBot.error}
+        retry={mainBot.refetch}
       >
-        {identityFiles.map((item) => {
-          const file = files.find((entry) => entry.name === item.file);
-          return (
-            <div key={item.file} className="settings-row">
-              <div className="settings-row-content">
-                <p className="settings-row-name">{item.label}</p>
-                <p className="settings-row-description">{item.description}</p>
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="lg"
-                aria-label={`Edit ${item.label}`}
-                disabled={!file}
-                onClick={() => {
-                  if (file) setEditing(file);
-                }}
-              >
-                Edit
-              </Button>
+        {mainBot.data ? (
+          <div className="settings-row">
+            <div className="settings-row-content">
+              <p className="settings-row-name">{mainBot.data.name}</p>
+              <p className="settings-row-description">
+                {mainBot.data.description || "Primary workspace bot"}
+              </p>
             </div>
-          );
-        })}
+            <Button
+              type="button"
+              variant="ghost"
+              size="lg"
+              aria-label="Edit Primary Bot (Dino)"
+              onClick={() => setEditing(true)}
+            >
+              Edit
+            </Button>
+          </div>
+        ) : null}
       </AsyncContent>
-      {editing ? (
-        <IdentityEditor file={editing} onClose={() => setEditing(null)} />
+      {editing && mainBot.data ? (
+        <PrimaryBotEditor
+          bot={mainBot.data}
+          onClose={() => setEditing(false)}
+        />
       ) : null}
     </>
   );

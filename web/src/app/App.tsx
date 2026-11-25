@@ -1,6 +1,5 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { WorkspaceLayout } from "./WorkspaceLayout";
-import { AgentsTeamPage } from "../features/agents/AgentsTeamPage";
 import { lazy } from "react";
 
 const ChatPage = lazy(() =>
@@ -8,19 +7,9 @@ const ChatPage = lazy(() =>
     default: module.ChatPage,
   })),
 );
-const AgentsPage = lazy(() =>
-  import("../features/agents/AgentsPage").then((module) => ({
-    default: module.AgentsPage,
-  })),
-);
 const TeamActivityPage = lazy(() =>
   import("../features/team-activity/TeamActivityPage").then((module) => ({
     default: module.TeamActivityPage,
-  })),
-);
-const AgentPage = lazy(() =>
-  import("../features/agents/AgentPage").then((module) => ({
-    default: module.AgentPage,
   })),
 );
 const BrainPage = lazy(() =>
@@ -44,6 +33,11 @@ const SettingsPage = lazy(() =>
   })),
 );
 
+function AgentChatRedirect() {
+  const { id } = useParams();
+  return <Navigate to={id ? `/chat/${encodeURIComponent(id)}` : "/chat"} replace />;
+}
+
 export function App() {
   return (
     <Routes>
@@ -51,20 +45,9 @@ export function App() {
         <Route index element={<Navigate to="/chat" replace />} />
         <Route path="chat" element={<ChatPage />} />
         <Route path="chat/:agentId" element={<ChatPage />} />
-        <Route
-          path="agents"
-          element={
-            <AgentsTeamPage
-              agents={<AgentsPage />}
-              activity={<TeamActivityPage />}
-            />
-          }
-        />
-        <Route
-          path="team-activity"
-          element={<Navigate to="/agents?view=activity" replace />}
-        />
-        <Route path="agents/:id" element={<AgentPage />} />
+        <Route path="agents" element={<Navigate to="/chat" replace />} />
+        <Route path="agents/:id" element={<AgentChatRedirect />} />
+        <Route path="team-activity" element={<TeamActivityPage />} />
         <Route path="brain" element={<Navigate to="/brain/memory" replace />} />
         <Route path="brain/:tab" element={<BrainPage />} />
         <Route path="spaces" element={<SpacesPage />} />
