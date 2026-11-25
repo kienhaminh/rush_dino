@@ -474,7 +474,7 @@ impl AgentMessageStore {
         rows.into_iter().map(Self::map_row).collect()
     }
 
-    pub(crate) async fn list_page(
+    pub async fn list_page(
         &self,
         limit: i64,
         before: Option<(&str, &str)>,
@@ -503,7 +503,7 @@ impl AgentMessageStore {
         rows.into_iter().map(Self::map_row).collect()
     }
 
-    pub(crate) async fn replies(&self, message_id: &str) -> Result<(Vec<AgentMessage>, bool)> {
+    pub async fn replies(&self, message_id: &str) -> Result<(Vec<AgentMessage>, bool)> {
         const REPLY_LIMIT: i64 = 100;
         let sql = format!(
             "SELECT {SELECT_COLUMNS} FROM agent_messages WHERE reply_to_message_id = ?1 \

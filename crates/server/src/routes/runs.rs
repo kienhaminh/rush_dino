@@ -147,21 +147,20 @@ pub async fn list_runs(
     State(state): State<AppState>,
     agent: crate::routes::RequestCaller,
 ) -> Result<Json<serde_json::Value>> {
-    let engine = state.engine()?;
-    let items = engine
-        .list_runs(
-            RunListFilter {
-                kind: query.kind,
-                state: query.state,
-                source: query.source,
-                session_id: query.session_id,
-                conversation_id: query.conversation_id,
-                reach: None,
-                limit: query.limit.unwrap_or(50),
-            },
-            agent.caller().as_ref(),
-        )
-        .await?;
+    let caller = agent.caller();
+    let filter = RunListFilter {
+        kind: query.kind,
+        state: query.state,
+        source: query.source,
+        session_id: query.session_id,
+        conversation_id: query.conversation_id,
+        reach: Some(rushdino_agent::caller::SessionReach::of(caller.as_ref())),
+        limit: query.limit.unwrap_or(50),
+    };
+    let items = match state.engine_opt() {
+        Some(engine) => engine.list_runs(filter, caller.as_ref()).await?,
+        None => state.runtime.agent_runtime().list_runs(filter).await?,
+    };
     Ok(Json(serde_json::json!({ "items": items })))
 }
 

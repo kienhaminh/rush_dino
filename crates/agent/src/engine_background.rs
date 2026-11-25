@@ -111,7 +111,7 @@ pub async fn say_delegation_unavailable(
     Ok(())
 }
 
-pub(crate) async fn list_background_actions_in(
+pub async fn list_background_actions_in(
     pool: &sqlx::SqlitePool,
     runtime: &crate::runtime::AgentRuntime,
     limit: i64,

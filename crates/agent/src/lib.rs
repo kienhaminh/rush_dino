@@ -96,6 +96,7 @@ pub use agent_progress::{
 };
 pub use background_scope::BackgroundKind;
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput};
+pub use engine_background::list_background_actions_in;
 pub use engine_assistant_runs::RunStart;
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,

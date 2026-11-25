@@ -33,6 +33,16 @@ pub async fn create_background_run(
 pub async fn list_background_runs(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>> {
-    let items = state.engine()?.list_background_actions(100).await?;
+    let items = match state.engine_opt() {
+        Some(engine) => engine.list_background_actions(100).await?,
+        None => {
+            rushdino_agent::list_background_actions_in(
+                state.pool().as_ref(),
+                state.runtime.agent_runtime().as_ref(),
+                100,
+            )
+            .await?
+        }
+    };
     Ok(Json(serde_json::json!({"items": items})))
 }

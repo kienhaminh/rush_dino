@@ -10,24 +10,27 @@
 }
 .dino-card-head {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+  text-align: center;
 }
 .dino-card-avatar {
   position: relative;
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
+  width: 56px;
+  height: 56px;
   flex: none;
   border-radius: 50%;
+  background: var(--muted);
 }
 .dino-card-avatar[data-tone="working"]::after {
   content: "";
   position: absolute;
   inset: -3px;
   border-radius: 50%;
-  border: 2px solid color-mix(in oklch, var(--primary), transparent 55%);
+  border: 2px solid color-mix(in oklch, var(--signal), transparent 45%);
   animation: dino-card-pulse var(--motion-pulse) ease-in-out infinite;
 }
 @keyframes dino-card-pulse {
@@ -49,6 +52,7 @@
 .dino-card p[role="status"] {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   color: var(--muted-foreground);
   font-size: var(--type-secondary);
@@ -62,7 +66,7 @@
   background: var(--success-fill);
 }
 [data-tone="working"] > .dino-card-dot {
-  background: var(--primary);
+  background: var(--signal);
   animation: dino-card-pulse var(--motion-pulse) ease-in-out infinite;
 }
 [data-tone="waiting"] > .dino-card-dot {
@@ -85,6 +89,49 @@
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.bot-panel-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bot-panel-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--corner-md);
+  background: var(--card);
+}
+.bot-panel-label {
+  color: var(--text-subtle);
+  font-size: var(--type-eyebrow);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.bot-panel-value {
+  color: var(--foreground);
+  font-size: var(--type-secondary);
+  line-height: 1.4;
+}
+.bot-panel-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--corner-md);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: var(--type-secondary);
+  text-decoration: none;
+  transition: background-color var(--motion-press) ease-out;
+}
+.bot-panel-link-row:hover {
+  background: var(--muted);
 }
 @media (prefers-reduced-motion: reduce) {
   .dino-card-avatar[data-tone="working"]::after,

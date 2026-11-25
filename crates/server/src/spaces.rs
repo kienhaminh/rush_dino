@@ -76,6 +76,16 @@ impl SpaceHost {
         &self.ledger
     }
 
+    /// Clones every teammate provided by the Spaces that are currently on.
+    pub fn active_teammates(&self) -> Vec<AgentTemplate> {
+        self.teammates
+            .read()
+            .expect("space teammates lock poisoned")
+            .values()
+            .flat_map(|items| items.iter().cloned())
+            .collect()
+    }
+
     /// Installs or upgrades each Space `enabled` lists, keeps the functions of those that are on,
     /// and publishes them to `registry` when provided. A Space that fails to install or validate
     /// stays off with its error in `status`; the others still apply.

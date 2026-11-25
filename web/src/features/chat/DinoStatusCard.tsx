@@ -46,7 +46,7 @@ export function DinoStatusCard({
     <section className="dino-card" aria-label="Dino status">
       <div className="dino-card-head">
         <span className="dino-card-avatar" data-tone={status.tone}>
-          <LottieAvatar data={mascotAnimation} size={52} framed={false} />
+          <LottieAvatar data={mascotAnimation} size={56} framed={false} />
         </span>
         <div className="min-w-0">
           <h2>Dino</h2>

@@ -155,6 +155,9 @@ impl ServerServices {
                 .await?;
         }
         runtime_bg.reconcile_incomplete_runs(&booted_at).await?;
+        rushdino_agent::conversation::ConversationManager::new(runtime_state.pool())
+            .create_user_conversation_with_id("desktop", "Desktop", "local", "desktop")
+            .await?;
         if let Err(error) =
             rushdino_agent::shell_inflight::surface_unknown(runtime_state.pool()).await
         {

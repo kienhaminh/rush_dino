@@ -514,3 +514,66 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
 fn json_body(v: Value) -> Option<Value> {
     Some(v)
 }
+
+#[tokio::test]
+async fn disconnected_provider_allows_read_routes() {
+    let home = tempfile::tempdir().unwrap().keep();
+    init::ensure_rushdino_dir_at(&home).expect("create rushdino home");
+    let config_path = home.join("config.toml");
+    let credentials_path = home.join("credentials.toml");
+    let config = AppConfig::load_from_path(&config_path).expect("load config");
+    let credentials = CredentialsConfig::default();
+    let pool = Arc::new(
+        db::init_pool(&home.join("data.db"))
+            .await
+            .expect("init pool"),
+    );
+    db::run_migrations(pool.as_ref())
+        .await
+        .expect("run migrations");
+
+    let (app, state) = rushdino_server::build_app_with_state(
+        Arc::new(config),
+        Arc::new(credentials),
+        config_path,
+        credentials_path,
+        pool,
+    )
+    .await
+    .expect("build app without provider");
+    assert!(state.engine_opt().is_none());
+    let app = crate::support::signed::sign_as_operator(app, state.hmac_auth.secret.clone());
+
+    for uri in [
+        "/api/agents",
+        "/api/agents/catalog",
+        "/api/agent-loops",
+        "/api/team-activity",
+        "/api/runs",
+        "/api/background-runs",
+        "/api/conversations/desktop/updates",
+    ] {
+        let (status, body) = send_json(&app, Method::GET, uri, None).await;
+        assert_eq!(status, StatusCode::OK, "GET {uri} returned {body}");
+    }
+
+    let (install_status, installed) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents/catalog/scout/install",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(install_status, StatusCode::OK, "{installed}");
+    assert_eq!(installed["id"], "scout");
+
+    let (agents_status, agents_body) = send_json(&app, Method::GET, "/api/agents", None).await;
+    assert_eq!(agents_status, StatusCode::OK);
+    assert!(agents_body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == "scout"));
+
+    let _ = std::fs::remove_dir_all(&home);
+}

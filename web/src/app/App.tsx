@@ -55,6 +55,7 @@ export function App() {
       <Route element={<WorkspaceLayout />}>
         <Route index element={<Navigate to="/chat" replace />} />
         <Route path="chat" element={<ChatPage />} />
+        <Route path="chat/:agentId" element={<ChatPage />} />
         <Route
           path="agents"
           element={

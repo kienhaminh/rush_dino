@@ -302,6 +302,19 @@ fn older_cursor(
     cursor.encode(state).map(Some)
 }
 
+fn configured_context_cap(state: &AppState) -> usize {
+    state
+        .engine_opt()
+        .map(|engine| engine.config().max_context_tokens)
+        .unwrap_or_else(|| {
+            state
+                .config()
+                .agent
+                .max_context_tokens
+                .unwrap_or(rushdino_providers::catalog::DEFAULT_CONTEXT_CAP)
+        })
+}
+
 pub async fn read_owned_updates(
     state: &AppState,
     id: &str,
@@ -309,7 +322,7 @@ pub async fn read_owned_updates(
 ) -> Result<ConversationUpdates> {
     let pool = state.pool();
     for _ in 0..4 {
-        let cap = state.engine()?.config().max_context_tokens;
+        let cap = configured_context_cap(state);
         let (revision, live) = state.input_gate.live_snapshot_for_conversation(id);
         let mut reader =
             ConversationUpdateReader::begin(&pool, LOCAL_CONVERSATION_OWNER_ID, id).await?;
@@ -344,9 +357,7 @@ pub async fn read_owned_updates(
                 state: Box::new(replacement),
             }
         };
-        if state.input_gate.live_revision() == revision
-            && state.engine()?.config().max_context_tokens == cap
-        {
+        if state.input_gate.live_revision() == revision && configured_context_cap(state) == cap {
             return Ok(response);
         }
     }
@@ -362,7 +373,7 @@ pub async fn read_owned_messages(
     limit: usize,
 ) -> Result<ConversationMessages> {
     let pool = state.pool();
-    let cap = state.engine()?.config().max_context_tokens;
+    let cap = configured_context_cap(state);
     let mut reader =
         ConversationUpdateReader::begin(&pool, LOCAL_CONVERSATION_OWNER_ID, id).await?;
     let current = Cursor::current(state, &reader, id, cap, state.input_gate.live_revision());

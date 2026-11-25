@@ -8,7 +8,10 @@ import {
   useRef,
   useState,
 } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useParams } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
+import { agentKeys, agentsApi } from "@/features/agents/api";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -37,6 +40,9 @@ import {
 import { useTurnTrace } from "./useTurnTrace";
 import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
+import { BotDirectChat } from "./BotDirectChat";
+import { BotProfilePanel } from "./BotProfilePanel";
+import { MascotAvatar } from "./MascotAvatar";
 import { dinoStatus, liveTeammateCount } from "./dinoStatus";
 import { messageOf } from "../../lib/http";
 import type { Message } from "./api";
@@ -44,8 +50,25 @@ import { type ChatComposerHandle, ChatComposer } from "./ChatComposer";
 import "./chat-layout.css";
 
 export function ChatPage() {
+  const { agentId: rawAgentId } = useParams<{ agentId?: string }>();
+  const activeAgentId =
+    rawAgentId && rawAgentId !== "main" ? rawAgentId : undefined;
   const chat = useChat();
   const { conversation, runs, submit } = chat;
+  const agentsQuery = useQuery({
+    queryKey: agentKeys.all,
+    queryFn: ({ signal }) => agentsApi.list(signal),
+    enabled: Boolean(activeAgentId),
+    refetchInterval: activeAgentId ? 5000 : false,
+    retry: 1,
+  });
+  const selectedAgent = useMemo(
+    () =>
+      activeAgentId
+        ? agentsQuery.data?.items.find((item) => item.id === activeAgentId)
+        : undefined,
+    [activeAgentId, agentsQuery.data?.items],
+  );
   const composerRef = useRef<ChatComposerHandle>(null);
   const [sendScrollRequest, setSendScrollRequest] = useState(0);
   const isMobile = useIsMobile(1024);
@@ -97,7 +120,7 @@ export function ChatPage() {
     () => turnLayout(messages, activeRun?.traceId),
     [messages, activeRun?.traceId],
   );
-  const latest = runs.data?.items[0];
+  const latest = runs.data?.items?.[0];
   const pendingSend = usePendingSend();
   const outgoing =
     pendingSend &&
@@ -154,7 +177,11 @@ export function ChatPage() {
   return (
     <div className="chat-workspace flex min-h-0 flex-1">
       <div className="relative flex min-w-0 min-h-0 flex-1 flex-col">
-        <h1 className="sr-only">Dino conversation</h1>
+        <h1 className="sr-only">
+          {activeAgentId
+            ? `${selectedAgent?.name ?? activeAgentId} conversation`
+            : "Dino conversation"}
+        </h1>
         <Badge variant="secondary" role="status" className="sr-only">
           {connectionLost
             ? "Offline"
@@ -167,7 +194,13 @@ export function ChatPage() {
         <PageActions at="controls">
           <HeaderIconButton
             label={
-              inspectorVisible ? "Hide runtime status" : "Show runtime status"
+              inspectorVisible
+                ? activeAgentId
+                  ? "Hide bot details"
+                  : "Hide runtime status"
+                : activeAgentId
+                  ? "Show bot details"
+                  : "Show runtime status"
             }
             hint="Runtime status (⌥⌘0)"
             icon="panelR"
@@ -180,16 +213,32 @@ export function ChatPage() {
             }
           />
         </PageActions>
-        <AsyncContent
-          pendingTitle="Loading your conversation…"
-          errorTitle="Chat couldn’t connect"
-          pending={conversation.isPending}
-          error={!data ? conversation.error : null}
-          retry={conversation.refetch}
-        >
-          {data && (
-            <>
-              <div className="relative min-h-0 flex-1 overflow-hidden">
+        {activeAgentId ? (
+          <BotDirectChat
+            agentId={activeAgentId}
+            agent={selectedAgent}
+            agentsLoading={agentsQuery.isPending}
+          />
+        ) : (
+          <AsyncContent
+            pendingTitle="Loading your conversation…"
+            errorTitle="Chat couldn’t connect"
+            pending={conversation.isPending}
+            error={!data ? conversation.error : null}
+            retry={conversation.refetch}
+          >
+            {data && (
+              <>
+                <div className="chat-floating-header">
+                  <div className="chat-floating-pill">
+                    <MascotAvatar size={20} />
+                    <span className="font-medium text-foreground">Dino</span>
+                    <span className="text-xs text-muted-foreground">
+                      {runStatus.label}
+                    </span>
+                  </div>
+                </div>
+                <div className="relative min-h-0 flex-1 overflow-hidden">
                 <div className="chat-header-blur" aria-hidden="true" />
                 {messages.length === 0 &&
                 !data.olderCursor &&
@@ -354,17 +403,27 @@ export function ChatPage() {
                 }
                 onSend={onSend}
               />
-            </>
-          )}
-        </AsyncContent>
+              </>
+            )}
+          </AsyncContent>
+        )}
       </div>
-      <ChatInspector
-        open={inspectorVisible}
-        isMobile={isMobile}
-        conversation={data}
-        liveTeammates={liveTeammates}
-        onClose={closeInspector}
-      />
+      {activeAgentId ? (
+        <BotProfilePanel
+          agent={selectedAgent}
+          open={inspectorVisible}
+          isMobile={isMobile}
+          onClose={closeInspector}
+        />
+      ) : (
+        <ChatInspector
+          open={inspectorVisible}
+          isMobile={isMobile}
+          conversation={data}
+          liveTeammates={liveTeammates}
+          onClose={closeInspector}
+        />
+      )}
     </div>
   );
 }

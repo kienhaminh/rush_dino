@@ -26,6 +26,7 @@ import { request } from "../lib/http";
 import { learningApi, learningKeys } from "../features/learning/api";
 import { spaceKeys, spacesApi } from "../features/spaces/api";
 import { MascotAvatar } from "../features/chat/MascotAvatar";
+import { HomeBotsSidebar } from "../features/home/HomeBotsSidebar";
 import { QuickNavigation } from "./QuickNavigation";
 import { SidebarToggle, WorkspaceRail } from "./WorkspaceRail";
 import { useSidebarPeek } from "./useSidebarPeek";
@@ -57,7 +58,11 @@ export function WorkspaceLayout() {
       onOpenChange={(open) =>
         hasSidebar && page !== "settings" && setPinned(open)
       }
-      style={{ "--sidebar-width": "240px" } as React.CSSProperties}
+      style={
+        {
+          "--sidebar-width": page === "chat" ? "256px" : "240px",
+        } as React.CSSProperties
+      }
       className="h-dvh min-h-0 overflow-hidden"
     >
       <WorkspaceShell hasSidebar={hasSidebar} />
@@ -107,6 +112,18 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
       : "offline";
   const isChat = page === "chat";
   const isSettings = page === "settings";
+  const rawAgentSegment = isChat
+    ? location.pathname.slice("/chat".length).replace(/^\/+/, "").split("/")[0]
+    : "";
+  const activeAgentId = rawAgentSegment
+    ? (() => {
+        try {
+          return decodeURIComponent(rawAgentSegment);
+        } catch {
+          return rawAgentSegment;
+        }
+      })()
+    : undefined;
   const settingsSection =
     new URLSearchParams(location.search).get("section") === "providers"
       ? "providers"
@@ -170,37 +187,18 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
         onSearch={() => setSearching(true)}
         homeActive={isChat}
         items={[
-          {
-            to: "/agents",
-            label: "Agents",
-            icon: "agents",
-            active: page === "agents",
-          },
-          {
-            to: "/learning",
-            label: "Learning",
-            icon: "learning",
-            active: page === "learning",
-            count: pendingCount,
-          },
-          {
-            to: "/brain",
-            label: "Brain",
-            icon: "brain",
-            active: page === "brain",
-          },
-          {
-            to: "/spaces",
-            label: "Spaces",
-            icon: "spaces",
-            active: location.pathname === "/spaces",
-          },
           ...spaceScreens.map((screen) => ({
             to: screen.route,
             label: screen.label,
             icon: (screen.icon === "code" ? "code" : "spaces") as QuietIconName,
             active: location.pathname === screen.route,
           })),
+          {
+            to: "/spaces",
+            label: "Spaces",
+            icon: "spaces",
+            active: location.pathname === "/spaces",
+          },
         ]}
         settingsActive={isSettings}
         connection={connection}
@@ -334,14 +332,12 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                 </SidebarGroupContent>
               </SidebarGroup>
               {isChat ? (
-                <SidebarGroup>
-                  <SidebarGroupLabel>Home</SidebarGroupLabel>
-                  <SidebarGroupContent>
-                    <SidebarMenu>
-                      {nav("/chat", "Main chat", <QuietIcon name="chat" />)}
-                    </SidebarMenu>
-                  </SidebarGroupContent>
-                </SidebarGroup>
+                <HomeBotsSidebar
+                  activeAgentId={activeAgentId}
+                  pendingCount={pendingCount}
+                  onNavigate={() => setOpenMobile(false)}
+                  onSearch={() => setSearching(true)}
+                />
               ) : null}
             </>
           )}

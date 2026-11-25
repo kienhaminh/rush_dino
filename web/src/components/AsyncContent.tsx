@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { AlertCircle } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { AlertCircle, Check, Copy, KeyRound } from "lucide-react";
 import { messageOf } from "../lib/http";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -40,6 +40,58 @@ export function ContentLoading({
   );
 }
 
+function LaunchLinkRequired({ retry }: { retry: () => unknown }) {
+  const [copied, setCopied] = useState(false);
+  const origin =
+    typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1";
+  const command = `rushdino open --url ${origin}`;
+  const copyCommand = async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      /* Clipboard can be unavailable in restricted contexts. */
+    }
+  };
+  return (
+    <Empty role="alert" size="lg">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <KeyRound />
+        </EmptyMedia>
+        <EmptyTitle>
+          <h2>Open with a launch link</h2>
+        </EmptyTitle>
+        <EmptyDescription>
+          Each browser signs in once with a one-time launch link. Run this command
+          to open an authorized session:
+        </EmptyDescription>
+        <EmptyDescription>
+          <code className="inline-block rounded-md bg-muted px-2.5 py-1.5 font-mono text-xs text-foreground">
+            {command}
+          </code>
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent className="flex flex-row flex-wrap items-center justify-center">
+        <div className="flex flex-row flex-wrap items-center justify-center gap-2">
+          <Button onClick={copyCommand}>
+            {copied ? (
+              <Check data-icon="inline-start" />
+            ) : (
+              <Copy data-icon="inline-start" />
+            )}
+            {copied ? "Copied" : "Copy command"}
+          </Button>
+          <Button variant="outline" onClick={retry}>
+            Try again
+          </Button>
+        </div>
+      </EmptyContent>
+    </Empty>
+  );
+}
+
 export function AsyncContent({
   pending,
   error,
@@ -56,7 +108,11 @@ export function AsyncContent({
   errorTitle?: string;
 }) {
   if (pending) return <ContentLoading label={pendingTitle} />;
-  if (error)
+  if (error) {
+    const detail = messageOf(error);
+    if (detail.includes("No browser session")) {
+      return <LaunchLinkRequired retry={retry} />;
+    }
     return (
       <Empty role="alert" size="lg">
         <EmptyHeader>
@@ -69,13 +125,14 @@ export function AsyncContent({
           <EmptyDescription>
             Check your local server connection and try again.
           </EmptyDescription>
-          <EmptyDescription>{messageOf(error)}</EmptyDescription>
+          <EmptyDescription>{detail}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
           <Button onClick={retry}>Try again</Button>
         </EmptyContent>
       </Empty>
     );
+  }
   return children;
 }
 export function EmptyState({

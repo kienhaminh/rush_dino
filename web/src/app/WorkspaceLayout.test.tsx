@@ -28,7 +28,41 @@ test("the shell keeps Background work without a global autonomy control or reque
           ? []
           : path === "/api/background-runs"
             ? { items: [] }
-            : {};
+            : path === "/api/spaces"
+              ? [
+                  {
+                    id: "coding",
+                    description: "Coding space",
+                    installed: true,
+                    enabled: true,
+                    screens: [
+                      {
+                        id: "coding-home",
+                        label: "Coding",
+                        route: "/spaces/coding",
+                        icon: "code",
+                      },
+                    ],
+                    error: null,
+                  },
+                ]
+              : path === "/api/agents"
+                ? {
+                    items: [
+                      {
+                        id: "coding-architect",
+                        name: "Coding Architect",
+                        description: "Architecture specialist",
+                        emoji: "🧱",
+                        workspace: "/tmp/coding-architect.md",
+                        mood: "focused",
+                        spaceOwner: "coding",
+                      },
+                    ],
+                  }
+                : path.startsWith("/api/team-activity")
+                  ? { items: [], nextCursor: null }
+                  : {};
     return Response.json(data);
   }) as typeof fetch;
   try {
@@ -58,6 +92,22 @@ test("the shell keeps Background work without a global autonomy control or reque
         const background = host.querySelector<HTMLButtonElement>(
           '[aria-label="Background work"]',
         );
+        if (page === "chat") {
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 15));
+          });
+          const rail = host.querySelector('nav[aria-label="Workspace shortcuts"]');
+          expect(rail?.querySelector('[aria-label="Coding"]')?.getAttribute("href")).toBe(
+            "/spaces/coding",
+          );
+          expect(rail?.querySelector('[aria-label="Agents"]')).toBeNull();
+          expect(
+            host.querySelector('[aria-label="Dino · Main bot"]')?.getAttribute("href"),
+          ).toBe("/chat");
+          expect(
+            host.querySelector('[aria-label="Teammate bots"]')?.textContent,
+          ).toContain("Coding Architect");
+        }
         if (page === "agents") {
           expect(background).not.toBeNull();
           await act(async () => background!.click());

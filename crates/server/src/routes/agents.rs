@@ -4,7 +4,7 @@ use axum::{extract::Path, extract::State, Json};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
-use rushdino_agent::safety::ItemKind;
+use rushdino_agent::{safety::ItemKind, AgentManager};
 use rushdino_common::{AppError, Result};
 
 use super::{
@@ -14,6 +14,14 @@ use super::{
 use crate::state::AppState;
 
 pub use super::agent_view::AgentListItem;
+
+pub(crate) fn offline_agent_manager(state: &AppState) -> AgentManager {
+    let manager = AgentManager::new(state.config().data_dir.join("agents"));
+    if let Some(spaces) = state.runtime.spaces() {
+        manager.set_space_teammates(spaces.active_teammates());
+    }
+    manager
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,30 +44,57 @@ pub struct AgentFileRecord {
 }
 
 pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
-    let engine = state.engine()?;
+    let engine = state.engine_opt();
     let config = state.config();
-    let mut items = engine.list_agent_templates();
+    let offline_manager = engine.is_none().then(|| offline_agent_manager(&state));
+    let mut items = match engine.as_ref() {
+        Some(engine) => engine.list_agent_templates(),
+        None => rushdino_agent::list_teammates(
+            offline_manager
+                .as_ref()
+                .expect("offline manager constructed when engine is absent"),
+        ),
+    };
     items.sort_by(|a, b| a.name.cmp(&b.name));
 
     let agents_dir = config.data_dir.join("agents");
     let agent_ids: Vec<String> = items.iter().map(|agent| agent.name.clone()).collect();
     let pending_inputs = state.input_gate.list_pending().await;
-    let mut statuses = engine
-        .derive_agent_statuses(&agent_ids, &pending_inputs)
-        .await?;
+    let mut statuses = match engine.as_ref() {
+        Some(engine) => {
+            engine
+                .derive_agent_statuses(&agent_ids, &pending_inputs)
+                .await?
+        }
+        None => {
+            rushdino_agent::derive_agent_statuses(
+                state.pool().as_ref(),
+                state.runtime.safety().auto_pause.as_ref(),
+                &pending_inputs,
+                &agent_ids,
+            )
+            .await?
+        }
+    };
     let mapped = items
         .into_iter()
         .map(|agent| {
             let workspace = agent_workspace(&agents_dir, &agent.name);
             let status = statuses.remove(&agent.name).unwrap_or_default();
-            let choice = engine.resolve_agent_model(&agent);
+            let (resolved_model, model_source) = match engine.as_ref() {
+                Some(engine) => {
+                    let choice = engine.resolve_agent_model(&agent);
+                    (Some(choice.model), Some(choice.source))
+                }
+                None => (agent.model.clone(), agent.model.as_ref().map(|_| "pinned")),
+            };
             AgentListItem {
                 mood: status.mood,
                 active_task: status.active_task,
                 pending_inbox_count: status.pending_inbox_count,
                 health: status.health,
-                resolved_model: Some(choice.model),
-                model_source: Some(choice.source),
+                resolved_model,
+                model_source,
                 ..agent_to_list_item(agent, workspace)
             }
         })
@@ -103,8 +138,10 @@ pub async fn resume_agent(
 pub async fn list_starter_catalog(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>> {
-    let engine = state.engine()?;
-    let items = engine.list_starter_catalog();
+    let items = match state.engine_opt() {
+        Some(engine) => engine.list_starter_catalog(),
+        None => rushdino_agent::list_starter_catalog(&offline_agent_manager(&state)),
+    };
     Ok(Json(serde_json::json!({ "items": items })))
 }
 
@@ -113,23 +150,46 @@ pub async fn install_starter_template(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<AgentListItem>> {
-    let engine = state.engine()?;
-    let template = engine.install_starter_template(&id).await?;
+    let engine = state.engine_opt();
+    let template = match engine.as_ref() {
+        Some(engine) => engine.install_starter_template(&id).await?,
+        None => rushdino_agent::install_starter_template(&offline_agent_manager(&state), &id)?,
+    };
     let workspace = agent_workspace(&state.config().data_dir.join("agents"), &template.name);
-    let choice = engine.resolve_agent_model(&template);
+    let (resolved_model, model_source) = match engine.as_ref() {
+        Some(engine) => {
+            let choice = engine.resolve_agent_model(&template);
+            (Some(choice.model), Some(choice.source))
+        }
+        None => (
+            template.model.clone(),
+            template.model.as_ref().map(|_| "pinned"),
+        ),
+    };
     let pending_inputs = state.input_gate.list_pending().await;
-    let status = engine
-        .derive_agent_statuses(std::slice::from_ref(&template.name), &pending_inputs)
+    let status = match engine.as_ref() {
+        Some(engine) => engine
+            .derive_agent_statuses(std::slice::from_ref(&template.name), &pending_inputs)
+            .await?
+            .remove(&template.name)
+            .unwrap_or_default(),
+        None => rushdino_agent::derive_agent_statuses(
+            state.pool().as_ref(),
+            state.runtime.safety().auto_pause.as_ref(),
+            &pending_inputs,
+            std::slice::from_ref(&template.name),
+        )
         .await?
         .remove(&template.name)
-        .unwrap_or_default();
+        .unwrap_or_default(),
+    };
     let item = AgentListItem {
         mood: status.mood,
         active_task: status.active_task,
         pending_inbox_count: status.pending_inbox_count,
         health: status.health,
-        resolved_model: Some(choice.model),
-        model_source: Some(choice.source),
+        resolved_model,
+        model_source,
         ..agent_to_list_item(template, workspace)
     };
     Ok(Json(item))
@@ -250,12 +310,14 @@ pub async fn delete_agent(
     Path(agent_id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>> {
-    let engine = state.engine()?;
     if !is_valid_agent_id(&agent_id) {
         return Err(AppError::Validation("invalid agent id".to_owned()));
     }
 
-    engine.delete_agent_template(&agent_id).await?;
+    match state.engine_opt() {
+        Some(engine) => engine.delete_agent_template(&agent_id).await?,
+        None => offline_agent_manager(&state).delete(&agent_id)?,
+    }
     Ok(Json(serde_json::json!({ "deleted": true, "id": agent_id })))
 }
 

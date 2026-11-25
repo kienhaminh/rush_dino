@@ -2,7 +2,7 @@
 
 use axum::{extract::Path, extract::Query, extract::State, Json};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use rushdino_agent::{AgentMessage, AgentMessageState};
+use rushdino_agent::{AgentMessage, AgentMessageState, AgentMessageStore};
 use rushdino_common::{AppError, Result};
 use serde::{Deserialize, Serialize};
 
@@ -121,18 +121,33 @@ pub(crate) async fn list_team_activity(
     let state_filter = parse_state(query.state.as_deref())?;
     let since = parse_since(query.since.as_deref())?;
     let cursor = query.before.as_deref().map(decode_cursor).transpose()?;
-    let engine = state.engine()?;
-    let mut items = engine
-        .list_team_activity_messages(
-            i64::from(limit) + 1,
-            cursor
-                .as_ref()
-                .map(|cursor| (cursor.created_at.as_str(), cursor.id.as_str())),
-            query.agent.as_deref(),
-            state_filter,
-            since.as_deref(),
-        )
-        .await?;
+    let before = cursor
+        .as_ref()
+        .map(|cursor| (cursor.created_at.as_str(), cursor.id.as_str()));
+    let mut items = match state.engine_opt() {
+        Some(engine) => {
+            engine
+                .list_team_activity_messages(
+                    i64::from(limit) + 1,
+                    before,
+                    query.agent.as_deref(),
+                    state_filter,
+                    since.as_deref(),
+                )
+                .await?
+        }
+        None => {
+            AgentMessageStore::new(state.pool())
+                .list_page(
+                    i64::from(limit) + 1,
+                    before,
+                    query.agent.as_deref(),
+                    state_filter,
+                    since.as_deref(),
+                )
+                .await?
+        }
+    };
 
     let has_more = items.len() > limit as usize;
     if has_more {
@@ -149,11 +164,21 @@ pub(crate) async fn get_team_activity_message(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<TeamActivityDetail>> {
-    let engine = state.engine()?;
-    let (message, replies, replies_truncated) = engine
-        .get_team_activity_message(&id)
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("team activity message {id} not found")))?;
+    let found = match state.engine_opt() {
+        Some(engine) => engine.get_team_activity_message(&id).await?,
+        None => {
+            let store = AgentMessageStore::new(state.pool());
+            match store.get(&id).await? {
+                Some(message) => {
+                    let (replies, replies_truncated) = store.replies(&id).await?;
+                    Some((message, replies, replies_truncated))
+                }
+                None => None,
+            }
+        }
+    };
+    let (message, replies, replies_truncated) =
+        found.ok_or_else(|| AppError::NotFound(format!("team activity message {id} not found")))?;
     Ok(Json(TeamActivityDetail {
         message,
         replies,

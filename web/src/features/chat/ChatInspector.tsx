@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import {
   Accordion,
   AccordionItem,
@@ -9,9 +12,13 @@ import {
 } from "@/components/ui/accordion";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { QuietIcon } from "@/components/QuietIcon";
 import { AsyncContent } from "@/components/AsyncContent";
 import { request } from "@/lib/http";
+import { agentKeys, agentsApi } from "@/features/agents/api";
+import { AgentMoodBadge } from "@/features/agents/AgentMoodBadge";
+import { spaceKeys, spacesApi } from "@/features/spaces/api";
 import { HostActivity, type HostMetrics } from "./HostActivity";
 import { ContextWindow } from "./ContextWindow";
 import { DinoStatusCard } from "./DinoStatusCard";
@@ -30,6 +37,9 @@ type BackgroundRun = {
   title: string;
   state: string;
   sessionId: string | null;
+};
+type SystemCapabilities = {
+  localClis?: { id: string; label: string; installed: boolean }[];
 };
 const activeStates = new Set([
   "queued",
@@ -74,10 +84,12 @@ export function ChatInspector({
   liveTeammates?: number;
   onClose: () => void;
 }) {
+  const [tab, setTab] = useState<"activity" | "contract">("activity");
   const [expanded, setExpanded] = useState<string[]>(["context"]);
   const [backgroundOpen, setBackgroundOpen] = useState(false);
   const developerMode = useDeveloperMode();
-  const activityOpen = developerMode && open && expanded.includes("activity");
+  const activityOpen =
+    developerMode && open && tab === "activity" && expanded.includes("activity");
   const hostMetrics = useQuery({
     queryKey: ["system", "host-metrics"],
     queryFn: ({ signal }) =>
@@ -92,7 +104,7 @@ export function ChatInspector({
     queryKey: ["background-runs"],
     queryFn: ({ signal }) =>
       request<{ items: BackgroundRun[] }>("/api/background-runs", { signal }),
-    enabled: open,
+    enabled: open && tab === "activity",
     refetchInterval: open ? 5000 : false,
     refetchIntervalInBackground: false,
   });
@@ -100,10 +112,31 @@ export function ChatInspector({
     queryKey: ["mcp", "status"],
     queryFn: ({ signal }) =>
       request<Connector[]>("/api/mcp/status", { signal }),
-    enabled: open,
+    enabled: open && tab === "activity",
     refetchInterval: open ? 10000 : false,
     refetchIntervalInBackground: false,
   });
+  const capabilities = useQuery({
+    queryKey: ["system", "capabilities"],
+    queryFn: ({ signal }) =>
+      request<SystemCapabilities>("/api/system/capabilities", { signal }),
+    enabled: open,
+    staleTime: 60000,
+    retry: false,
+  });
+  const agents = useQuery({
+    queryKey: agentKeys.all,
+    queryFn: ({ signal }) => agentsApi.list(signal),
+    enabled: open && tab === "contract",
+    retry: false,
+  });
+  const spaces = useQuery({
+    queryKey: spaceKeys.all,
+    queryFn: ({ signal }) => spacesApi.list(signal),
+    enabled: open && tab === "contract",
+    retry: false,
+  });
+
   const active =
     runs.data?.items.filter((run) => activeStates.has(run.state)) ?? [];
   const sessions = new Set(
@@ -112,6 +145,9 @@ export function ChatInspector({
   const connected = connectors.data?.filter(
     (item) => item.status.kind === "connected",
   ).length;
+  const installedClis =
+    capabilities.data?.localClis?.filter((cli) => cli.installed) ?? [];
+
   const content = (
     <ScrollArea
       className="min-h-0 flex-1 overflow-hidden"
@@ -122,123 +158,226 @@ export function ChatInspector({
         enabled={open}
         liveTeammates={liveTeammates}
       />
-      <div className="runtime-status-stacks">
-        <Accordion multiple value={expanded} onValueChange={setExpanded}>
-          <Stack
-            id="context"
-            title="Context"
-            summary={
-              <div
-                className="chat-context-summary"
-                data-visible={!expanded.includes("context")}
-                aria-hidden={expanded.includes("context")}
-              >
-                <ContextWindow
-                  conversation={conversation}
-                  enabled={open && !expanded.includes("context")}
-                  compact
-                />
-              </div>
-            }
-          >
-            <ContextWindow
-              conversation={conversation}
-              enabled={open && expanded.includes("context")}
-            />
-          </Stack>
-          <Stack
-            id="tasks"
-            title="Running tasks"
-            summary={
-              runs.data
-                ? `${active.length} tasks · ${sessions} sessions`
-                : undefined
-            }
-          >
-            <AsyncContent
-              pending={runs.isPending}
-              error={runs.error}
-              retry={runs.refetch}
-            >
-              {!active.length && (
-                <p className="runtime-note">No active tasks or sessions.</p>
-              )}
-              {active.map((run) => (
-                <button
-                  className="runtime-task"
-                  key={run.id}
-                  onClick={() => setBackgroundOpen(true)}
-                >
-                  <span className="runtime-task-name">
-                    {run.title || "Background task"}
-                  </span>
-                  <span>{run.state.replaceAll("_", " ")}</span>
-                </button>
-              ))}
-            </AsyncContent>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => setBackgroundOpen(true)}
-            >
-              View all tasks and sessions
-            </Button>
-          </Stack>
-          <Stack
-            id="connectors"
-            title="Connectors"
-            summary={
-              connected === undefined ? undefined : `${connected} connected`
-            }
-          >
-            <AsyncContent
-              pending={connectors.isPending}
-              error={connectors.error}
-              retry={connectors.refetch}
-            >
-              {!connectors.data?.length && (
-                <p className="runtime-note">No MCP connectors configured.</p>
-              )}
-              {connectors.data?.map((item) => (
-                <div className="runtime-connector" key={item.name}>
-                  <span
-                    className={`runtime-dot ${item.status.kind}`}
-                    aria-hidden="true"
-                  />
-                  <span>
-                    {item.name}
-                    <small>{item.tool_count} tools</small>
-                  </span>
-                  <span title={item.status.message}>
-                    {item.status.kind === "error"
-                      ? "Unavailable"
-                      : item.status.kind === "connected"
-                        ? "Connected"
-                        : "Connecting…"}
-                  </span>
-                </div>
-              ))}
-            </AsyncContent>
-          </Stack>
-          {developerMode && (
+      <div className="mb-2 flex justify-center">
+        <ToggleGroup
+          variant="segmented"
+          size="sm"
+          value={[tab]}
+          aria-label="Main bot panel view"
+          onValueChange={(values) => {
+            const next = values[0];
+            if (next === "activity" || next === "contract") setTab(next);
+          }}
+        >
+          <ToggleGroupItem value="activity">Activity</ToggleGroupItem>
+          <ToggleGroupItem value="contract">Contract</ToggleGroupItem>
+        </ToggleGroup>
+      </div>
+
+      {tab === "activity" ? (
+        <div className="runtime-status-stacks flex flex-col">
+          <div className="bot-panel-meta mb-2">
+            <Link className="bot-panel-link-row" to="/agents">
+              <span>Browse bots &amp; routines</span>
+              <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            </Link>
+            <Link className="bot-panel-link-row" to="/spaces">
+              <span>Manage Spaces</span>
+              <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            </Link>
+          </div>
+          <Accordion multiple value={expanded} onValueChange={setExpanded}>
             <Stack
-              id="activity"
-              title="Activity Monitor"
+              id="context"
+              title="Context"
               summary={
-                activityOpen
-                  ? hostMetrics.isError
-                    ? "Offline"
-                    : hostMetrics.data
-                      ? "Live · 2s"
-                      : "Loading…"
+                <div
+                  className="chat-context-summary"
+                  data-visible={!expanded.includes("context")}
+                  aria-hidden={expanded.includes("context")}
+                >
+                  <ContextWindow
+                    conversation={conversation}
+                    enabled={open && !expanded.includes("context")}
+                    compact
+                  />
+                </div>
+              }
+            >
+              <ContextWindow
+                conversation={conversation}
+                enabled={open && expanded.includes("context")}
+              />
+            </Stack>
+            <Stack
+              id="tasks"
+              title="Running tasks"
+              summary={
+                runs.data
+                  ? `${active.length} tasks · ${sessions} sessions`
                   : undefined
               }
             >
-              <HostActivity metrics={hostMetrics} />
+              <AsyncContent
+                pending={runs.isPending}
+                error={runs.error}
+                retry={runs.refetch}
+              >
+                {!active.length && (
+                  <p className="runtime-note">No active tasks or sessions.</p>
+                )}
+                {active.map((run) => (
+                  <button
+                    className="runtime-task"
+                    key={run.id}
+                    onClick={() => setBackgroundOpen(true)}
+                  >
+                    <span className="runtime-task-name">
+                      {run.title || "Background task"}
+                    </span>
+                    <span>{run.state.replaceAll("_", " ")}</span>
+                  </button>
+                ))}
+              </AsyncContent>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => setBackgroundOpen(true)}
+              >
+                View all tasks and sessions
+              </Button>
             </Stack>
-          )}
-        </Accordion>
-      </div>
+            <Stack
+              id="connectors"
+              title="Connectors"
+              summary={
+                connected === undefined ? undefined : `${connected} connected`
+              }
+            >
+              <AsyncContent
+                pending={connectors.isPending}
+                error={connectors.error}
+                retry={connectors.refetch}
+              >
+                {!connectors.data?.length && (
+                  <p className="runtime-note">No MCP connectors configured.</p>
+                )}
+                {connectors.data?.map((item) => (
+                  <div className="runtime-connector" key={item.name}>
+                    <span
+                      className={`runtime-dot ${item.status.kind}`}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {item.name}
+                      <small>{item.tool_count} tools</small>
+                    </span>
+                    <span title={item.status.message}>
+                      {item.status.kind === "error"
+                        ? "Unavailable"
+                        : item.status.kind === "connected"
+                          ? "Connected"
+                          : "Connecting…"}
+                    </span>
+                  </div>
+                ))}
+              </AsyncContent>
+            </Stack>
+            {installedClis.length > 0 && (
+              <Stack
+                id="clis"
+                title="Local CLIs"
+                summary={`${installedClis.length} ready`}
+              >
+                <div className="flex flex-wrap gap-1.5 py-1">
+                  {installedClis.map((cli) => (
+                    <Badge key={cli.id} variant="secondary">
+                      {cli.id}
+                    </Badge>
+                  ))}
+                </div>
+              </Stack>
+            )}
+            {developerMode && (
+              <Stack
+                id="activity"
+                title="Activity Monitor"
+                summary={
+                  activityOpen
+                    ? hostMetrics.isError
+                      ? "Offline"
+                      : hostMetrics.data
+                        ? "Live · 2s"
+                        : "Loading…"
+                    : undefined
+                }
+              >
+                <HostActivity metrics={hostMetrics} />
+              </Stack>
+            )}
+          </Accordion>
+        </div>
+      ) : (
+        <div className="bot-panel-meta">
+          <div className="bot-panel-row">
+            <span className="bot-panel-label">Owns</span>
+            <p className="bot-panel-value">
+              Operator conversation, workspace routing, teammate coordination,
+              and final verified proof.
+            </p>
+          </div>
+          <div className="bot-panel-row">
+            <span className="bot-panel-label">Won&apos;t do</span>
+            <p className="bot-panel-value">
+              Bypass approval boundaries or fabricate checks without running
+              them.
+            </p>
+          </div>
+          <div className="bot-panel-row">
+            <span className="bot-panel-label">Active Spaces</span>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {(spaces.data ?? []).filter((space) => space.enabled).length >
+              0 ? (
+                (spaces.data ?? [])
+                  .filter((space) => space.enabled)
+                  .map((space) => (
+                    <Badge key={space.id} variant="outline">
+                      {space.id}
+                    </Badge>
+                  ))
+              ) : (
+                <span className="text-xs text-muted-foreground">
+                  No Spaces enabled yet.
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="bot-panel-row">
+            <span className="bot-panel-label">Teammates</span>
+            <div className="mt-1 flex flex-col gap-1.5">
+              {(agents.data?.items ?? []).filter((a) => a.id !== "main")
+                .length > 0 ? (
+                (agents.data?.items ?? [])
+                  .filter((a) => a.id !== "main")
+                  .map((agent) => (
+                    <Link
+                      key={agent.id}
+                      to={`/chat/${encodeURIComponent(agent.id)}`}
+                      className="flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-muted"
+                    >
+                      <span className="truncate font-medium">{agent.name}</span>
+                      <AgentMoodBadge mood={agent.mood} />
+                    </Link>
+                  ))
+              ) : (
+                <span className="text-xs text-muted-foreground">
+                  Main starts alone. Install bots in Agents.
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </ScrollArea>
   );
   const dialog = backgroundOpen && (

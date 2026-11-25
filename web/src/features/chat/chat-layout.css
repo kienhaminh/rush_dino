@@ -1,3 +1,25 @@
+.chat-floating-header {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  justify-content: center;
+  padding: 8px 16px 0;
+  pointer-events: none;
+}
+
+.chat-floating-pill {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--corner-pill);
+  background: var(--card);
+  font-size: var(--type-secondary);
+  pointer-events: auto;
+}
+
 /* A soft fade where the transcript slides under the header. It stops at the
    runtime panel and blurs nothing, so neither edge reads as clipped. */
 .chat-header-blur {
