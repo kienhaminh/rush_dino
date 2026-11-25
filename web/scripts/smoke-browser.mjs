@@ -608,7 +608,7 @@ try {
       "chat sidebar restored",
     );
     await route("/chat", 'textarea[aria-label="Message RushDino"]');
-    await click("Search workspace");
+    await click("Search bots and workspace");
     await input('input[aria-label="Search pages"]', "Providers");
     await evaluate(
       `(()=>{const option=[...document.querySelectorAll('[data-slot="command-item"]')].find(node=>node.textContent.includes('Providers')&&node.textContent.includes('Settings'));if(!option)throw new Error('Providers search option not found');option.click()})()`,

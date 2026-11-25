@@ -206,12 +206,6 @@ api_routes! {
     "/api/team-activity/:id" {
         GET routes::team_activity::get_team_activity_message => "Get an agent team message",
     }
-    "/api/agents/catalog" {
-        GET routes::agents::list_starter_catalog => "List opt-in starter teammate templates",
-    }
-    "/api/agents/catalog/:id/install" {
-        POST routes::agents::install_starter_template => "Install a starter teammate template",
-    }
     "/api/agents/progress" {
         GET routes::agent_progress::get_agent_progress => "Progress of working agents",
     }

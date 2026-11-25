@@ -104,75 +104,13 @@ async fn send_json(
 }
 
 #[tokio::test]
-async fn fresh_home_starts_empty_and_starter_catalog_is_opt_in_only() {
-    let home = std::env::temp_dir().join(format!("rushdino-catalog-it-{}", uuid::Uuid::new_v4()));
+async fn fresh_home_starts_with_main_alone() {
+    let home = std::env::temp_dir().join(format!("rushdino-empty-it-{}", uuid::Uuid::new_v4()));
     let (app, _state) = create_test_app(&home).await;
 
     let (status, agents) = send_json(&app, Method::GET, "/api/agents", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(agents["items"].as_array().unwrap().len(), 0);
-
-    let (status, catalog) = send_json(&app, Method::GET, "/api/agents/catalog", None).await;
-    assert_eq!(status, StatusCode::OK);
-    let items = catalog["items"].as_array().unwrap();
-    let ids: Vec<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["scout", "pocket-rex", "forge", "scribe", "warden"]);
-    for item in items {
-        assert_eq!(item["installed"], false);
-        assert_eq!(item["inboxEnabled"], true);
-        assert!(item["owns"].as_str().is_some_and(|s| !s.is_empty()));
-        assert!(item["antiJobs"].as_str().is_some_and(|s| !s.is_empty()));
-        assert!(item["proofRequirements"]
-            .as_str()
-            .is_some_and(|s| !s.is_empty()));
-    }
-
-    // Listing the catalog never auto-installs teammates.
-    let (_, agents_after_browse) = send_json(&app, Method::GET, "/api/agents", None).await;
-    assert_eq!(agents_after_browse["items"].as_array().unwrap().len(), 0);
-
-    // Explicit install creates the teammate and marks it installed in catalog.
-    let (status, installed) = send_json(
-        &app,
-        Method::POST,
-        "/api/agents/catalog/scout/install",
-        Some(json!({})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{installed}");
-    assert_eq!(installed["id"], "scout");
-    assert_eq!(installed["mood"], "idle");
-    assert_eq!(installed["inboxEnabled"], true);
-    assert_eq!(installed["oversight"], "hand_over");
-
-    // Duplicate install is refused with 409 Conflict.
-    let (dup_status, _) = send_json(
-        &app,
-        Method::POST,
-        "/api/agents/catalog/scout/install",
-        Some(json!({})),
-    )
-    .await;
-    assert_eq!(dup_status, StatusCode::CONFLICT);
-
-    // Unknown template returns 404 NotFound.
-    let (missing_status, _) = send_json(
-        &app,
-        Method::POST,
-        "/api/agents/catalog/unknown/install",
-        Some(json!({})),
-    )
-    .await;
-    assert_eq!(missing_status, StatusCode::NOT_FOUND);
-
-    let (_, catalog_after) = send_json(&app, Method::GET, "/api/agents/catalog", None).await;
-    let scout_entry = catalog_after["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|i| i["id"] == "scout")
-        .unwrap();
-    assert_eq!(scout_entry["installed"], true);
 
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -183,30 +121,30 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
     let (app, state) = create_test_app(&home).await;
     let pool = state.pool();
 
-    // Install all 5 catalog specialists plus a 6th idle teammate so all 6 moods are observable simultaneously.
-    for id in ["scout", "pocket-rex", "forge", "scribe", "warden"] {
+    // Create 6 teammates so all 6 working moods are observable simultaneously.
+    for (name, desc, oversight) in [
+        ("scout", "Research specialist", "hand_over"),
+        ("pocket-rex", "Tactical helper", "review"),
+        ("forge", "Code builder", "review"),
+        ("scribe", "Doc writer", "review"),
+        ("warden", "Security auditor", "approve"),
+        ("archivist", "Keeps quiet archives", "review"),
+    ] {
         let (status, body) = send_json(
             &app,
             Method::POST,
-            &format!("/api/agents/catalog/{id}/install"),
-            Some(json!({})),
+            "/api/agents",
+            json_body(json!({
+                "name": name,
+                "description": desc,
+                "systemPrompt": format!("You are {name}."),
+                "oversight": oversight,
+                "create": true
+            })),
         )
         .await;
-        assert_eq!(status, StatusCode::OK, "{id}: {body}");
+        assert_eq!(status, StatusCode::OK, "{name}: {body}");
     }
-    let (status, body) = send_json(
-        &app,
-        Method::POST,
-        "/api/agents",
-        json_body(json!({
-            "name": "archivist",
-            "description": "Keeps quiet archives",
-            "systemPrompt": "You archive notes.",
-            "create": true
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
 
     // 1. focused: forge has a running run with active_tool = 'write' and 2 pending inbox messages.
     sqlx::query(
@@ -358,8 +296,14 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     let (status, _) = send_json(
         &app,
         Method::POST,
-        "/api/agents/catalog/scout/install",
-        Some(json!({})),
+        "/api/agents",
+        Some(json!({
+            "name": "scout",
+            "description": "Research specialist",
+            "systemPrompt": "You are Scout.",
+            "inboxEnabled": true,
+            "create": true
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -544,9 +488,33 @@ async fn disconnected_provider_allows_read_routes() {
     assert!(state.engine_opt().is_none());
     let app = crate::support::signed::sign_as_operator(app, state.hmac_auth.secret.clone());
 
+    let manager = rushdino_agent::AgentManager::new(home.join("agents"));
+    manager
+        .save(&rushdino_agent::AgentTemplate {
+            name: "scout".to_owned(),
+            description: "Research specialist".to_owned(),
+            system_prompt: "You are Scout.".to_owned(),
+            icon: None,
+            tools: Some("read".to_owned()),
+            skills: None,
+            color: None,
+            model: None,
+            model_tier: None,
+            inbox_enabled: true,
+            claim_tags: None,
+            temperament: None,
+            owns: Some("Research".to_owned()),
+            anti_jobs: None,
+            oversight: None,
+            proof_requirements: None,
+            space_owner: None,
+            sandbox_policy: None,
+        })
+        .expect("save offline teammate");
+
     for uri in [
         "/api/agents",
-        "/api/agents/catalog",
+        "/api/agents/scout/runtime",
         "/api/agent-loops",
         "/api/team-activity",
         "/api/runs",
@@ -557,16 +525,6 @@ async fn disconnected_provider_allows_read_routes() {
         assert_eq!(status, StatusCode::OK, "GET {uri} returned {body}");
     }
 
-    let (install_status, installed) = send_json(
-        &app,
-        Method::POST,
-        "/api/agents/catalog/scout/install",
-        Some(json!({})),
-    )
-    .await;
-    assert_eq!(install_status, StatusCode::OK, "{installed}");
-    assert_eq!(installed["id"], "scout");
-
     let (agents_status, agents_body) = send_json(&app, Method::GET, "/api/agents", None).await;
     assert_eq!(agents_status, StatusCode::OK);
     assert!(agents_body["items"]
@@ -574,6 +532,12 @@ async fn disconnected_provider_allows_read_routes() {
         .unwrap()
         .iter()
         .any(|item| item["id"] == "scout"));
+
+    let (cat_status, _) = send_json(&app, Method::GET, "/api/agents/catalog", None).await;
+    assert_eq!(cat_status, StatusCode::METHOD_NOT_ALLOWED);
+    let (install_status, _) =
+        send_json(&app, Method::POST, "/api/agents/catalog/scout/install", None).await;
+    assert_eq!(install_status, StatusCode::NOT_FOUND);
 
     let _ = std::fs::remove_dir_all(&home);
 }

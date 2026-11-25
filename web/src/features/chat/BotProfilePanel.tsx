@@ -33,11 +33,13 @@ function parseTools(tools: string | null | undefined): string[] {
 
 export function BotProfilePanel({
   agent,
+  agentsLoading = false,
   open,
   isMobile,
   onClose,
 }: {
   agent?: Agent;
+  agentsLoading?: boolean;
   open: boolean;
   isMobile: boolean;
   onClose: () => void;
@@ -50,6 +52,8 @@ export function BotProfilePanel({
       await client.invalidateQueries({ queryKey: agentKeys.all });
     },
   });
+
+  if (!agentsLoading && !agent) return null;
 
   const tags = agent ? agentRoleTags(agent) : [];
   const tools = agent ? parseTools(agent.tools) : [];

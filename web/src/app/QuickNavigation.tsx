@@ -18,7 +18,6 @@ export function QuickNavigation({ onClose }: { onClose: () => void }) {
       detail: "Agent communication",
       to: "/agents?view=activity",
     },
-    { label: "Learning", detail: "Dream changes and pins", to: "/learning" },
     { label: "Brain", detail: "Memory, skills", to: "/brain" },
     { label: "Spaces", detail: "Domain modules", to: "/spaces" },
     { label: "General", detail: "Settings", to: "/settings" },

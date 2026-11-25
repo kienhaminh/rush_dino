@@ -304,6 +304,7 @@ test("workspace deep links serve the app while missing assets stay 404", async (
     "/assets/missing.js",
     "/settings.js",
     "/agents/missing.js",
+    "/learning",
     "/unknown",
   ]) {
     assert.equal((await browserFetch(`${url}${path}`)).status, 404, path);

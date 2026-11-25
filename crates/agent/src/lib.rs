@@ -72,7 +72,6 @@ pub mod seatbelt;
 pub mod session_hook;
 pub mod sessions;
 pub mod skill_manager;
-pub mod starter_catalog;
 mod steering;
 pub mod system_broker;
 pub mod system_prompt;
@@ -104,9 +103,6 @@ pub use runtime::{
 };
 pub use session_hook::{ChildRunStartParams, RuntimeSessionHook, ToolSessionHook};
 pub use skill_manager::{Skill, SkillManager};
-pub use starter_catalog::{
-    install_starter_template, list_starter_catalog, StarterCatalogItem, StarterTemplateSpec,
-};
 pub use system_broker::{
     InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType, InputFormSection,
     InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult, InputRequestSpec,

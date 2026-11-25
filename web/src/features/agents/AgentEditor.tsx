@@ -57,7 +57,6 @@ export function AgentEditor({
     },
     onSuccess: async (saved) => {
       await client.invalidateQueries({ queryKey: agentKeys.all });
-      await client.invalidateQueries({ queryKey: agentKeys.catalog });
       onClose();
       if (!isEditing) {
         navigate(`/agents/${encodeURIComponent(saved.id)}`);

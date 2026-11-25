@@ -23,11 +23,6 @@ const AgentPage = lazy(() =>
     default: module.AgentPage,
   })),
 );
-const LearningPage = lazy(() =>
-  import("../features/learning/LearningPage").then((module) => ({
-    default: module.LearningPage,
-  })),
-);
 const BrainPage = lazy(() =>
   import("../features/brain/BrainPage").then((module) => ({
     default: module.BrainPage,
@@ -70,7 +65,6 @@ export function App() {
           element={<Navigate to="/agents?view=activity" replace />}
         />
         <Route path="agents/:id" element={<AgentPage />} />
-        <Route path="learning" element={<LearningPage />} />
         <Route path="brain" element={<Navigate to="/brain/memory" replace />} />
         <Route path="brain/:tab" element={<BrainPage />} />
         <Route path="spaces" element={<SpacesPage />} />

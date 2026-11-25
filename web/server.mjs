@@ -418,7 +418,7 @@ function validateBrowserRequest(request, port, developmentOrigins, pathname) {
 
 function isWorkspaceRoute(pathname) {
   return (
-    /^\/(chat|team-activity|agents|learning|brain|spaces|settings)(?:\/|$)/.test(
+    /^\/(chat|team-activity|agents|brain|spaces|settings)(?:\/|$)/.test(
       pathname,
     ) &&
     !/[%\\]/.test(pathname) &&

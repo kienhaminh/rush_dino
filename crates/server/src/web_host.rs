@@ -217,7 +217,6 @@ fn is_workspace_route(path: &str) -> bool {
     const ROUTES: &[&str] = &[
         "chat",
         "agents",
-        "learning",
         "automations",
         "brain",
         "spaces",

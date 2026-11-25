@@ -22,13 +22,11 @@ test("the shell keeps Background work without a global autonomy control or reque
     const path = String(input);
     paths.push(path);
     const data =
-      path === "/api/dreams/pending-skill-reviews"
-        ? { proposals: [] }
-        : path === "/api/profiles"
-          ? []
-          : path === "/api/background-runs"
-            ? { items: [] }
-            : path === "/api/spaces"
+      path === "/api/profiles"
+        ? []
+        : path === "/api/background-runs"
+          ? { items: [] }
+          : path === "/api/spaces"
               ? [
                   {
                     id: "coding",
@@ -151,6 +149,7 @@ test("the shell keeps Background work without a global autonomy control or reque
     }
     expect(paths).toContain("/api/background-runs");
     expect(paths.some((path) => path.includes("kill-switch"))).toBe(false);
+    expect(paths.some((path) => path.includes("pending-skill-reviews"))).toBe(false);
   } finally {
     globalThis.fetch = originalFetch;
   }

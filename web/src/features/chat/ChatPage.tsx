@@ -411,6 +411,7 @@ export function ChatPage() {
       {activeAgentId ? (
         <BotProfilePanel
           agent={selectedAgent}
+          agentsLoading={agentsQuery.isPending}
           open={inspectorVisible}
           isMobile={isMobile}
           onClose={closeInspector}

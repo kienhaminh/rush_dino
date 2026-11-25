@@ -35,7 +35,7 @@ Why: a headless server has no JavaScript runtime to run a separate gateway, and 
 - **Compact outer rail.** On desktop, the outermost rail keeps **Home** (Main Bot and all teammates) at top, **Brain** directly below Home (without a search icon; `⌘K` opens quick search), **enabled Space screens and Spaces** below the divider, and **Settings** pinned at the bottom.
 - **Home is a Bots workspace.** The Home sidebar pins **Dino** prominently at top, followed by installed user and Space-owned teammates with their live mood and latest task or message preview. Selecting Dino opens Main chat (`/chat`); selecting a teammate opens a direct conversation view (`/chat/:agentId`) backed by that teammate's inbox (`GET /api/team-activity?agent=<id>` and `POST /api/agents/:id/assign`), displaying inter-bot handoffs inline.
 - **Right-hand Bot Info panel.** The collapsible right panel follows the active Home selection: on Main, it shows Dino's status, `Activity` and `Contract` views, Context, Running tasks, Connectors, Local CLIs, and Developer-mode diagnostics; on a teammate, it shows that teammate's Bot Contract (`Owns`, `Won't do`, `Oversight`, `Proof`), live mood, Space ownership, resume control when paused, and recurring loops (`Routines`).
-- **Guided auth and provider-free reads.** Missing browser sessions (`401 No browser session`) show a guided launch-link card with the `rushdino open` command rather than a generic connection failure. Read-only Home, Catalog, Spaces, Team Activity, and Loops views remain browsable before an LLM provider is connected.
+- **Guided auth and provider-free reads.** Missing browser sessions (`401 No browser session`) show a guided launch-link card with the `rushdino open` command rather than a generic connection failure. Read-only Home, Agents, Spaces, Team Activity, and Loops views remain browsable before an LLM provider is connected.
 - **A reply is Markdown.**
 - **Main speaks in bubbles.** Each `send_user` message is its own bubble, shown while the run continues; completion changes the working indicator, not the delivered bubbles. Progress messages are stored apart from model messages, so they cannot split an assistant and tool-result group, and an identical final copy of a sent message is not another bubble. Reset clears them. `send_user` takes text only and reaches the conversation of its own run; delegates and background agents do not hold it. The loop rules are in [Harness](tools-and-commands.md#harness).
 - **The operator steers a run by sending a message** while it continues. Cancelling a run is an API action, not a chat control.
@@ -59,7 +59,7 @@ Why: a conversation needs useful updates without turning every internal step int
   - the Activity Monitor in the runtime panel;
   - every Metrics tab except Overview; a link to a hidden tab opens Overview;
   - Log level under Settings › Runtime and the Runtime home row under Local server.
-- **What stays in both modes:** running tasks, connectors, the model picker, quota, the Agents, Learning and Brain screens, and the macOS menu bar.
+- **What stays in both modes:** running tasks, connectors, the model picker, quota, the Agents and Brain screens, and the macOS menu bar.
 - **Display only.** Hiding a tool never changes what is recorded, measured or enforced, and a hidden setting keeps its saved value.
 
 Why: most of the time the operator talks to the team and does not need span trees, token breakdowns or host load; those tools stay one switch away for debugging and tuning.

@@ -62,8 +62,7 @@ test("mood badge renders all 6 working moods and oversight labels", async () => 
   });
 });
 
-test("AgentsPage displays moods, starter catalog install, and loops", async () => {
-  let installedScout = false;
+test("AgentsPage displays moods and loops", async () => {
   const fetchMock = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input.toString();
     const method = init?.method ?? "GET";
@@ -83,62 +82,7 @@ test("AgentsPage displays moods, starter catalog install, and loops", async () =
               oversight: "review",
               owns: "Scoped code and tests",
             },
-            ...(installedScout
-              ? [
-                  {
-                    id: "scout",
-                    name: "Scout",
-                    emoji: "🔭",
-                    workspace: "/tmp/scout.md",
-                    description: "Investigates sources.",
-                    mood: "idle",
-                    pendingInboxCount: 0,
-                    oversight: "hand_over",
-                    owns: "Research briefs",
-                  },
-                ]
-              : []),
           ],
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }
-    if (url.endsWith("/api/agents/catalog")) {
-      return new Response(
-        JSON.stringify({
-          items: [
-            {
-              id: "scout",
-              name: "Scout",
-              emoji: "🔭",
-              description: "Investigates web sources.",
-              tools: "web_search, read",
-              modelTier: "balanced",
-              temperament: "curious",
-              claimTags: "research",
-              owns: "Primary-source briefs",
-              antiJobs: "Never edit files",
-              oversight: "hand_over",
-              proofRequirements: "Direct URLs",
-              inboxEnabled: true,
-              installed: installedScout,
-            },
-          ],
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }
-    if (url.endsWith("/api/agents/catalog/scout/install") && method === "POST") {
-      installedScout = true;
-      return new Response(
-        JSON.stringify({
-          id: "scout",
-          name: "Scout",
-          emoji: "🔭",
-          workspace: "/tmp/scout.md",
-          description: "Investigates web sources.",
-          mood: "idle",
-          pendingInboxCount: 0,
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
@@ -192,28 +136,8 @@ test("AgentsPage displays moods, starter catalog install, and loops", async () =
   expect(host.textContent).toContain("Researching");
   expect(host.textContent).toContain("2 queued");
   expect(host.textContent).toContain("Nightly check");
+  expect(host.textContent).not.toContain("Starter catalog");
 
-  const catalogBtn = [...host.querySelectorAll("button")].find((btn) =>
-    btn.textContent?.includes("Starter catalog"),
-  );
-  expect(catalogBtn).toBeDefined();
-  await act(async () => {
-    catalogBtn!.click();
-  });
-  await flush();
-
-  expect(host.textContent).toContain("Primary-source briefs");
-  const installBtn = [...host.querySelectorAll("button")].find(
-    (btn) => btn.textContent === "Install",
-  );
-  expect(installBtn).toBeDefined();
-  await act(async () => {
-    installBtn!.click();
-  });
-  await flush();
-
-  expect(installedScout).toBe(true);
-  expect(host.textContent).toContain("Scout");
   await act(async () => {
     root.unmount();
   });

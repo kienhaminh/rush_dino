@@ -91,23 +91,6 @@ export type AgentInput = {
   create: boolean;
 };
 
-export type StarterCatalogItem = {
-  id: string;
-  name: string;
-  emoji: string;
-  description: string;
-  tools: string;
-  modelTier: string;
-  temperament: string;
-  claimTags: string;
-  owns: string;
-  antiJobs: string;
-  oversight: OversightLevel;
-  proofRequirements: string;
-  inboxEnabled: boolean;
-  installed: boolean;
-};
-
 export type AgentLoop = {
   id: string;
   agentId: string;
@@ -147,7 +130,6 @@ export type UpdateAgentLoopInput = {
 
 export const agentKeys = {
   all: ["agents"] as const,
-  catalog: ["agents", "catalog"] as const,
   runtime: (id: string) => ["agents", id, "runtime"] as const,
   loops: (agentId?: string) =>
     agentId ? (["agent-loops", agentId] as const) : (["agent-loops"] as const),
@@ -156,12 +138,6 @@ export const agentKeys = {
 export const agentsApi = {
   list: (signal?: AbortSignal) =>
     request<{ items: Agent[] }>("/api/agents", { signal }),
-  catalog: (signal?: AbortSignal) =>
-    request<{ items: StarterCatalogItem[] }>("/api/agents/catalog", { signal }),
-  installStarter: (id: string) =>
-    request<Agent>(`/api/agents/catalog/${segment(id)}/install`, {
-      method: "POST",
-    }),
   runtime: (id: string, signal?: AbortSignal) =>
     request<AgentRuntime>(`/api/agents/${segment(id)}/runtime`, { signal }),
   create: (body: AgentInput) =>

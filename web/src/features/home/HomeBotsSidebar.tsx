@@ -94,7 +94,7 @@ export function HomeBotsSidebar({
             variant="ghost"
             size="icon-sm"
             nativeButton={false}
-            aria-label="Browse starter bots and agents"
+            aria-label="Manage agents"
             render={<Link to="/agents" onClick={onNavigate} />}
           >
             <QuietIcon name="plus" size={16} />
@@ -168,14 +168,14 @@ export function HomeBotsSidebar({
         </nav>
       ) : (
         <div className="home-bots-empty">
-          <p>Main starts alone. Add specialist bots from the catalog or enable a Space.</p>
+          <p>Main starts alone. Create a teammate or enable a Space.</p>
           <Button
             size="sm"
             variant="outline"
             nativeButton={false}
             render={<Link to="/agents" onClick={onNavigate} />}
           >
-            Browse starter bots
+            Manage agents
           </Button>
         </div>
       )}

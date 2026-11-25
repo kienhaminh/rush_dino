@@ -80,9 +80,6 @@ _Avoid_: Persona, mood
 **Working mood**:
 Live operational state of an Agent (`idle`, `focused`, `researching`, `collaborating`, `waiting_approval`, `blocked`) derived from active runs, inbox activity, pending approvals, and auto-pause health. Distinct from permanent Temperament.
 
-**Starter catalog**:
-Opt-in set of pre-configured specialist Agent templates (`scout`, `pocket-rex`, `forge`, `scribe`, `warden`) with explicit Bot contracts; never auto-installed on a new home.
-
 **Agent loop**:
 An operator-configured recurring schedule (interval or 5-field UTC cron) that dispatches prompts into a teammate's durable inbox when due, respecting `auto_pause`.
 

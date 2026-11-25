@@ -171,11 +171,12 @@ test("direct bot view shows bot info panel, messages, routines, and assigns work
         </QueryClientProvider>,
       ),
     );
-    await waitFor(
-      () =>
+    await waitFor(() =>
+      Boolean(
         host.textContent?.includes("Trace the failing auth test.") &&
-        host.textContent?.includes("Architecture specs and root-cause traces") &&
-        false === !host.textContent?.includes("Never edits files directly"),
+          host.textContent?.includes("Architecture specs and root-cause traces") &&
+          host.textContent?.includes("Never edits files directly"),
+      ),
     );
 
     expect(host.textContent).toContain("Messaged coding-builder");

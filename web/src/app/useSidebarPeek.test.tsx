@@ -45,7 +45,7 @@ test("a closed sidebar slides only for the toggle, never after a peek", async ()
 test("following a link ends the peek at once", async () => {
   const view = await mount({ open: false, here: "/agents" });
   await act(async () => view.get().peek(true));
-  await view.rerender({ open: false, here: "/learning" });
+  await view.rerender({ open: false, here: "/brain" });
   expect(view.get().peeking).toBe(false);
   expect(view.get().hideNow).toBe(true);
 });

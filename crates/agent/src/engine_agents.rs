@@ -10,7 +10,6 @@ use crate::{
         build_lanes_from_conversation_store, derive_agent_statuses, AgentLiveStatus,
         AgentProgressLane, AgentProgressWindow,
     },
-    starter_catalog::{self, StarterCatalogItem},
     system_broker::InputRequest,
 };
 
@@ -178,23 +177,6 @@ impl crate::engine::AgentEngine {
             agent_ids,
         )
         .await
-    }
-
-    pub fn list_starter_catalog(&self) -> Vec<StarterCatalogItem> {
-        starter_catalog::list_starter_catalog(&self.agent_manager)
-    }
-
-    pub async fn install_starter_template(&self, id: &str) -> Result<AgentTemplate> {
-        let spec = starter_catalog::find_starter_spec(id).ok_or_else(|| {
-            rushdino_common::AppError::NotFound(format!("unknown starter template: {id}"))
-        })?;
-        crate::team_ops::validate_capabilities(
-            &self.tool_registry,
-            &self.skill_manager,
-            Some(spec.tools),
-            None,
-        )?;
-        starter_catalog::install_starter_template(&self.agent_manager, id)
     }
 
     pub async fn list_agent_loops(&self, agent_id: Option<&str>) -> Result<Vec<AgentLoop>> {

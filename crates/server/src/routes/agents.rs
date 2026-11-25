@@ -134,80 +134,21 @@ pub async fn resume_agent(
     Ok(Json(item))
 }
 
-/// Lists the opt-in anti-generalist starter team templates.
-pub async fn list_starter_catalog(
-    State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>> {
-    let items = match state.engine_opt() {
-        Some(engine) => engine.list_starter_catalog(),
-        None => rushdino_agent::list_starter_catalog(&offline_agent_manager(&state)),
-    };
-    Ok(Json(serde_json::json!({ "items": items })))
-}
-
-/// Installs one opt-in starter template by id, refusing duplicates with 409 Conflict.
-pub async fn install_starter_template(
-    Path(id): Path<String>,
-    State(state): State<AppState>,
-) -> Result<Json<AgentListItem>> {
-    let engine = state.engine_opt();
-    let template = match engine.as_ref() {
-        Some(engine) => engine.install_starter_template(&id).await?,
-        None => rushdino_agent::install_starter_template(&offline_agent_manager(&state), &id)?,
-    };
-    let workspace = agent_workspace(&state.config().data_dir.join("agents"), &template.name);
-    let (resolved_model, model_source) = match engine.as_ref() {
-        Some(engine) => {
-            let choice = engine.resolve_agent_model(&template);
-            (Some(choice.model), Some(choice.source))
-        }
-        None => (
-            template.model.clone(),
-            template.model.as_ref().map(|_| "pinned"),
-        ),
-    };
-    let pending_inputs = state.input_gate.list_pending().await;
-    let status = match engine.as_ref() {
-        Some(engine) => engine
-            .derive_agent_statuses(std::slice::from_ref(&template.name), &pending_inputs)
-            .await?
-            .remove(&template.name)
-            .unwrap_or_default(),
-        None => rushdino_agent::derive_agent_statuses(
-            state.pool().as_ref(),
-            state.runtime.safety().auto_pause.as_ref(),
-            &pending_inputs,
-            std::slice::from_ref(&template.name),
-        )
-        .await?
-        .remove(&template.name)
-        .unwrap_or_default(),
-    };
-    let item = AgentListItem {
-        mood: status.mood,
-        active_task: status.active_task,
-        pending_inbox_count: status.pending_inbox_count,
-        health: status.health,
-        resolved_model,
-        model_source,
-        ..agent_to_list_item(template, workspace)
-    };
-    Ok(Json(item))
-}
-
 pub async fn get_agent_runtime(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<AgentRuntimeResponse>> {
-    let engine = state.engine()?;
+    let engine = state.engine_opt();
     let config = state.config();
     if !is_valid_agent_id(&id) {
         return Err(AppError::Validation("invalid agent id".to_owned()));
     }
 
-    let agent = engine
-        .get_agent_template(&id)
-        .ok_or_else(|| AppError::Validation(format!("unknown agent: {id}")))?;
+    let agent = match engine.as_ref() {
+        Some(engine) => engine.get_agent_template(&id),
+        None => offline_agent_manager(&state).get(&id),
+    }
+    .ok_or_else(|| AppError::Validation(format!("unknown agent: {id}")))?;
 
     let agents_dir = config.data_dir.join("agents");
     let file = if let Some(owner) = agent.space_owner.as_deref() {
@@ -236,8 +177,13 @@ pub async fn get_agent_runtime(
         files.push(read_workspace_file_record(&agents_dir, &id, ws_file));
     }
 
-    let tool_sections = agent_runtime_view::tool_sections(&engine, &agent).await?;
-    let skills = agent_runtime_view::skills(&engine, &agent);
+    let (tool_sections, skills) = match engine.as_ref() {
+        Some(engine) => (
+            agent_runtime_view::tool_sections(engine, &agent).await?,
+            agent_runtime_view::skills(engine, &agent),
+        ),
+        None => (Vec::new(), Vec::new()),
+    };
 
     Ok(Json(AgentRuntimeResponse {
         files,

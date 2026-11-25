@@ -16,14 +16,12 @@ import {
   SidebarGroupContent,
   SidebarMenu,
   SidebarMenuItem,
-  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarInset,
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
 import { request } from "../lib/http";
-import { learningApi, learningKeys } from "../features/learning/api";
 import { spaceKeys, spacesApi } from "../features/spaces/api";
 import { MascotAvatar } from "../features/chat/MascotAvatar";
 import { HomeBotsSidebar } from "../features/home/HomeBotsSidebar";
@@ -31,12 +29,10 @@ import { QuickNavigation } from "./QuickNavigation";
 import { SidebarToggle, WorkspaceRail } from "./WorkspaceRail";
 import { useSidebarPeek } from "./useSidebarPeek";
 import { WorkspaceControls } from "./WorkspaceControls";
-import { PendingSkillReviewNotice } from "./PendingSkillReviewNotice";
 
 /** The title bar names each page with its sidebar icon, as in the mock. */
 const pageIcon: Record<string, QuietIconName> = {
   agents: "agents",
-  learning: "learning",
   brain: "brain",
   spaces: "spaces",
   settings: "settings",
@@ -73,12 +69,6 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
   const { open, setOpenMobile, toggleSidebar } = useSidebar();
   const [searching, setSearching] = useState(false);
   const location = useLocation();
-  const pendingReviews = useQuery({
-    queryKey: learningKeys.pendingSkillReviews,
-    queryFn: ({ signal }) => learningApi.pendingSkillReviews(signal),
-    refetchInterval: 30000,
-    retry: false,
-  });
   const spacesQuery = useQuery({
     queryKey: spaceKeys.all,
     queryFn: ({ signal }) => spacesApi.list(signal),
@@ -130,9 +120,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
         ? "security"
         : new URLSearchParams(location.search).get("section") === "metrics"
           ? "metrics"
-          : new URLSearchParams(location.search).get("section") === "agents"
-            ? "agents"
-            : "general";
+          : "general";
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -148,7 +136,6 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
     label: string,
     icon: React.ReactNode,
     active = location.pathname === to,
-    count = 0,
   ) => (
     <SidebarMenuItem key={to}>
       <SidebarMenuButton
@@ -161,11 +148,6 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
           <span>{label}</span>
         </>
       </SidebarMenuButton>
-      {count > 0 ? (
-        <SidebarMenuBadge aria-label={`${count} pending skill reviews`}>
-          {count}
-        </SidebarMenuBadge>
-      ) : null}
     </SidebarMenuItem>
   );
   return (
@@ -277,23 +259,27 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
           ) : (
             <>
               {/* The rail carries these on desktop; the mobile sheet has no rail. */}
-              <SidebarGroup className="mb-2.5 md:hidden">
-                <Button
-                  variant="outline"
-                  className="w-full justify-start"
-                  size="default"
-                  aria-label="Search workspace"
-                  onClick={() => setSearching(true)}
-                >
-                  <QuietIcon name="search" data-icon="inline-start" />
-                  <span>Search</span>
-                  <kbd className="ml-auto">⌘K</kbd>
-                </Button>
-              </SidebarGroup>
+              {!isChat ? (
+                <SidebarGroup className="mb-2.5 md:hidden">
+                  <Button
+                    variant="outline"
+                    className="w-full justify-start"
+                    size="default"
+                    aria-label="Search workspace"
+                    onClick={() => setSearching(true)}
+                  >
+                    <QuietIcon name="search" data-icon="inline-start" />
+                    <span>Search</span>
+                    <kbd className="ml-auto">⌘K</kbd>
+                  </Button>
+                </SidebarGroup>
+              ) : null}
               <SidebarGroup className="md:hidden">
-                <SidebarMenu>
-                  {nav("/chat", "Dino", <MascotAvatar size={20} />)}
-                </SidebarMenu>
+                {!isChat ? (
+                  <SidebarMenu>
+                    {nav("/chat", "Dino", <MascotAvatar size={20} />)}
+                  </SidebarMenu>
+                ) : null}
                 <SidebarGroupLabel>Workspace</SidebarGroupLabel>
                 <SidebarGroupContent>
                   <SidebarMenu>
@@ -388,7 +374,6 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                 : ((
                     {
                       agents: "Agents",
-                      learning: "Learning",
                       brain: "Brain",
                       spaces: "Spaces",
                       settings: "Settings",
@@ -406,7 +391,6 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
           </div>
         </header>
         <div className="workspace-card flex min-h-0 min-w-0 flex-1 flex-col">
-          <PendingSkillReviewNotice reviews={pendingReviews.data?.proposals} />
           {/* Keyed by page: a suspended page stays mounted while hidden, and its
             portalled title-bar actions would linger over the next one. */}
           <Suspense key={page} fallback={<ContentLoading />}>

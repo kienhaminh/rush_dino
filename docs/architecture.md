@@ -82,8 +82,7 @@ Rules: [One conversation](features/chat.md#one-conversation) (steering and cance
 `AppState::start_background_workers` starts inbox dispatch and Dreaming once across state clones,
 and provider replacement preserves that activation, including when a provider becomes
 unavailable and reconnects.
-Dreaming's web surface reads logs
-and proposals without starting runs or making review decisions. Approval and undo
+Approval and undo
 remain explicit authenticated domain operations, not automatic side effects.
 Rules: [The core](#the-core), [Dreaming](features/memory.md#dreaming).
 

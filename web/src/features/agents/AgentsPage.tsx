@@ -7,7 +7,6 @@ import { AgentMoodBadge } from "./AgentMoodBadge";
 import { AgentLoopsPanel } from "./AgentLoopsPanel";
 import {
   Card,
-  CardContent,
   CardTitle,
   CardDescription,
 } from "@/components/ui/card";
@@ -154,27 +153,15 @@ function AgentCard({
 
 export function AgentsPage() {
   const [creating, setCreating] = useState(false);
-  const [showCatalog, setShowCatalog] = useState(false);
   const [filter, setFilter] = useState("");
   const client = useQueryClient();
   const query = useQuery({
     queryKey: agentKeys.all,
     queryFn: ({ signal }) => agentsApi.list(signal),
   });
-  const catalogQuery = useQuery({
-    queryKey: agentKeys.catalog,
-    queryFn: ({ signal }) => agentsApi.catalog(signal),
-  });
   const resume = useMutation({
     mutationFn: (id: string) => agentsApi.resume(id),
     onSuccess: () => client.invalidateQueries({ queryKey: agentKeys.all }),
-  });
-  const installStarter = useMutation({
-    mutationFn: (id: string) => agentsApi.installStarter(id),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: agentKeys.all });
-      await client.invalidateQueries({ queryKey: agentKeys.catalog });
-    },
   });
 
   const allAgents = useMemo(
@@ -204,8 +191,6 @@ export function AgentsPage() {
       )
       .sort(byName);
   }, [allAgents, filter]);
-
-  const catalogItems = catalogQuery.data?.items ?? [];
 
   return (
     <ScrollArea
@@ -261,20 +246,13 @@ export function AgentsPage() {
             data-icon="inline-start"
           />
         </Button>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => setShowCatalog((value) => !value)}
-        >
-          {showCatalog ? "Hide catalog" : "Starter catalog"}
-        </Button>
         <Button type="button" onClick={() => setCreating(true)}>
           <QuietIcon name="plus" data-icon="inline-start" />
           New agent
         </Button>
       </div>
 
-      <ErrorNotice error={resume.error ?? installStarter.error} />
+      <ErrorNotice error={resume.error} />
       <AsyncContent
         pending={query.isPending}
         error={query.error}
@@ -298,7 +276,7 @@ export function AgentsPage() {
             description={
               filter
                 ? "Try another name or role."
-                : "New homes start with Main alone. Create a teammate or install a specialist from the starter catalog."
+                : "New homes start with Main alone. Create a teammate or enable a Space."
             }
           >
             {filter ? (
@@ -306,88 +284,13 @@ export function AgentsPage() {
                 Clear search
               </Button>
             ) : (
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button variant="outline" onClick={() => setShowCatalog(true)}>
-                  Browse starter catalog
-                </Button>
-                <Button variant="outline" onClick={() => setCreating(true)}>
-                  Create an agent
-                </Button>
-              </div>
+              <Button variant="outline" onClick={() => setCreating(true)}>
+                Create an agent
+              </Button>
             )}
           </EmptyState>
         )}
       </AsyncContent>
-
-      {showCatalog ? (
-        <section
-          aria-label="Starter team catalog"
-          className="mt-6 flex flex-col gap-3 border-t pt-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold">Starter team catalog</h2>
-              <p className="text-xs text-muted-foreground">
-                Opt-in anti-generalist specialists with scoped contracts.
-                Installed only when you choose.
-              </p>
-            </div>
-          </div>
-          <AsyncContent
-            pending={catalogQuery.isPending}
-            error={catalogQuery.error}
-            retry={catalogQuery.refetch}
-          >
-            <div className="agent-grid">
-              {catalogItems.map((item) => (
-                <Card key={item.id} size="sm" className="h-full">
-                  <CardContent className="flex flex-1">
-                    <div className="flex flex-1 flex-col gap-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <CardTitle>
-                          <span className="flex items-center gap-2">
-                            <span aria-hidden="true">{item.emoji}</span>
-                            <span>{item.name}</span>
-                          </span>
-                        </CardTitle>
-                        <Badge variant="outline">
-                          {oversightLabel(item.oversight)}
-                        </Badge>
-                      </div>
-                      <CardDescription>{item.description}</CardDescription>
-                      <p className="text-xs text-muted-foreground">
-                        <strong>Owns:</strong> {item.owns}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        <strong>Proof:</strong> {item.proofRequirements}
-                      </p>
-                      <div className="mt-auto flex items-center justify-between gap-2 pt-2">
-                        <Badge variant="secondary">{item.modelTier}</Badge>
-                        {item.installed ? (
-                          <Badge variant="positive">Installed</Badge>
-                        ) : (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={installStarter.isPending}
-                            onClick={() => installStarter.mutate(item.id)}
-                          >
-                            {installStarter.isPending &&
-                            installStarter.variables === item.id
-                              ? "Installing…"
-                              : "Install"}
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </AsyncContent>
-        </section>
-      ) : null}
 
       <section
         aria-label="Recurring agent loops"

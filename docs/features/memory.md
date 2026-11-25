@@ -67,7 +67,7 @@ Why: asking the user to rate replies fails because users rarely have time, and r
 - **Everything else waits for the operator's approval:** every Guidance item, user preferences, Memory the user did not state in Main, AGENTS.md edits and the high-risk changes of [Improvement tiers](#improvement-tiers). Approval does not widen an item's target or permissions.
 - **Active Guidance stays active until explicitly changed or undone.**
 - **An undone or rejected change records a reason** and is not proposed again until two distinct later runs support it or the user states it. A pending proposal blocks its Issue and expires as "not now".
-- **Approval, rejection and undo are authenticated operator operations.** The Learning screen only displays the journal and pending approvals; viewing it approves nothing. Approvals are the only non-silent part of dreaming, batched into one notification per dream.
+- **Approval, rejection and undo are authenticated operator operations.** Approvals are the only non-silent part of dreaming, batched into one notification per dream.
 
 Why: unmeasured guidance accumulates, and the comprehension test catches items the runtime model would misread or over-apply. Memory changes are scoped and reversible, but Guidance can express arbitrary actions: no command detector can reliably tell a harmless instruction from an executable one, so Guidance that applied itself could steer an agent without review.
 
@@ -91,7 +91,6 @@ A pilot, limited to the `handoff` skill.
 - **The Dreamer may propose a revision of a skill** from user or system Observations that name it. A proposal records its sources, the version it was written against, the candidate and the rationale. It never writes the installed skill.
 - **Reviewing records a decision and changes no skill.** The operator records acknowledgement or dismissal through the `rushdino` CLI or the operator API; applying a revision is a separate, deliberate action.
 - **A proposal whose skill changed since it was written is reported as a conflict.**
-- **The Learning screen shows proposals,** their diff and evidence, and how many await review. It is not a control surface.
 
 Why: a bounded review-only pilot tests whether recurring evidence produces useful changes without giving a background model authority to rewrite shared instructions, and operators can inspect a proposal in context without mistaking review for application.
 
@@ -107,5 +106,4 @@ Why: a bounded review-only pilot tests whether recurring evidence produces usefu
 | `crates/server/src/dream_schedule.rs` | When a dream starts |
 | `crates/server/src/routes/dreams.rs` | Dream journal and approval routes |
 | `crates/cli/src/commands/skill_proposals.rs` | Review of skill proposals |
-| `web/src/features/learning` | The Learning screen |
 | `web/src/features/brain` | The Brain screen: core files, Memory and skills |

@@ -25,24 +25,6 @@
   gap: 12px;
 }
 
-/* Healthy is a quiet dot; only a paused agent spells out its state. */
-.agent-health {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--success-fill);
-}
-.agent-health[data-paused] {
-  width: auto;
-  height: auto;
-  border-radius: 0;
-  background: none;
-  color: var(--attention);
-  font-size: var(--type-micro);
-  font-weight: 500;
-}
-
 .agent-card-tags {
   display: flex;
   min-width: 0;
