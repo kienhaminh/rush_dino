@@ -16,6 +16,11 @@ pub struct ToggleSpaceRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct InstallSpaceRequest {
+    pub source: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct QuerySpaceRequest {
     pub tool: String,
     #[serde(default = "default_args")]
@@ -31,6 +36,34 @@ pub async fn list_spaces(State(state): State<AppState>) -> Result<Json<Vec<Space
         Some(spaces) => Ok(Json(spaces.status().await?)),
         None => Ok(Json(Vec::new())),
     }
+}
+
+pub async fn install_space(
+    State(state): State<AppState>,
+    Json(payload): Json<InstallSpaceRequest>,
+) -> Result<Json<SpaceView>> {
+    let spaces = state
+        .runtime
+        .spaces()
+        .ok_or_else(|| AppError::Validation("spaces runtime is not initialized".into()))?;
+    let id = spaces.install_package(&payload.source).await?;
+
+    let _config_guard = state.runtime.config_write_lock.lock().await;
+    let _config_file_guard = state.runtime.lock_config_file().await?;
+    let mut updated = AppConfig::load_from_path(&state.config_path)?;
+    if !updated.spaces.enabled.iter().any(|item| item == &id) {
+        updated.spaces.enabled.push(id.clone());
+    }
+    updated.save_to_path(&state.config_path)?;
+    state.runtime.switch_spaces(&updated.spaces).await;
+
+    let view = spaces
+        .status()
+        .await?
+        .into_iter()
+        .find(|space| space.id == id)
+        .ok_or_else(|| AppError::NotFound(format!("space `{id}` is not installed")))?;
+    Ok(Json(view))
 }
 
 pub async fn toggle_space(

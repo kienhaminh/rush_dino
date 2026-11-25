@@ -102,7 +102,6 @@ test("the shell keeps Background work without a global autonomy control or reque
             "RushDino home",
             "Home",
             "Brain",
-            "Coding",
             "Spaces",
             "Settings",
           ]);

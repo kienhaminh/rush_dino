@@ -1,0 +1,71 @@
+id = "coding"
+version = "0.1.0"
+description = "Repository tracking, coding work items, execution runs, and coding workflow tools."
+
+[[queries]]
+name = "coding_list_repos"
+description = "List repositories tracked by the coding Space (read-only)."
+sql = "SELECT id, name, path, default_branch, description, created_at, updated_at FROM coding_repos ORDER BY updated_at DESC, id ASC LIMIT COALESCE(?1, 50)"
+
+[[queries.params]]
+name = "limit"
+description = "Maximum number of repositories to return (default 50)"
+kind = "integer"
+required = false
+
+[[queries]]
+name = "coding_list_tasks"
+description = "List work items in the coding Space, optionally filtered by repo_id or status (read-only)."
+sql = "SELECT id, repo_id, title, description, status, priority, assigned_agent, branch_name, proof_summary, created_at, updated_at FROM coding_work_items WHERE (?1 IS NULL OR repo_id = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY updated_at DESC, id ASC LIMIT COALESCE(?3, 50)"
+
+[[queries.params]]
+name = "repo_id"
+description = "Filter by repository id"
+kind = "string"
+required = false
+
+[[queries.params]]
+name = "status"
+description = "Filter by work item status"
+kind = "string"
+required = false
+
+[[queries.params]]
+name = "limit"
+description = "Maximum number of tasks to return (default 50)"
+kind = "integer"
+required = false
+
+[[queries]]
+name = "coding_get_task"
+description = "Get one coding Space work item by id (read-only)."
+sql = "SELECT id, repo_id, title, description, status, priority, assigned_agent, branch_name, proof_summary, created_at, updated_at FROM coding_work_items WHERE id = ?1"
+
+[[queries.params]]
+name = "id"
+description = "Work item id"
+kind = "string"
+required = true
+
+[[queries]]
+name = "coding_list_runs"
+description = "List execution runs recorded in the coding Space, optionally filtered by work_item_id or status (read-only)."
+sql = "SELECT id, work_item_id, agent_id, status, summary, verification_output, started_at, finished_at FROM coding_runs WHERE (?1 IS NULL OR work_item_id = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY started_at DESC, id ASC LIMIT COALESCE(?3, 50)"
+
+[[queries.params]]
+name = "work_item_id"
+description = "Filter by work item id"
+kind = "string"
+required = false
+
+[[queries.params]]
+name = "status"
+description = "Filter by run status"
+kind = "string"
+required = false
+
+[[queries.params]]
+name = "limit"
+description = "Maximum number of runs to return (default 50)"
+kind = "integer"
+required = false

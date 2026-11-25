@@ -20,6 +20,8 @@ use sqlx::SqlitePool;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SpaceView {
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     pub description: String,
     pub installed: bool,
     pub enabled: bool,
@@ -38,6 +40,7 @@ struct VerifiedSpaceAssets {
 pub struct SpaceHost {
     ledger: SpaceLedger,
     reader: SpaceReader,
+    packages_dir: Option<PathBuf>,
     /// Main's functions of every Space that is on, by id.
     tools: RwLock<BTreeMap<String, Vec<Arc<dyn Tool>>>>,
     /// Space-owned teammates of every Space that is on, by id.
@@ -48,7 +51,7 @@ pub struct SpaceHost {
     screens: RwLock<BTreeMap<String, Vec<SpaceScreenSpec>>>,
     /// Why each enabled Space stayed off, by id.
     errors: RwLock<BTreeMap<String, String>>,
-    /// Held by every switch and uninstall, so one cannot interleave with the other.
+    /// Held by every switch, install, and uninstall, so one cannot interleave with the other.
     gate: tokio::sync::Mutex<()>,
 }
 
@@ -58,11 +61,21 @@ impl SpaceHost {
         db_path: &Path,
         spaces: Vec<Arc<dyn Space>>,
     ) -> Result<Self> {
+        Self::new_with_packages_dir(pool, db_path, spaces, None).await
+    }
+
+    pub async fn new_with_packages_dir(
+        pool: SqlitePool,
+        db_path: &Path,
+        spaces: Vec<Arc<dyn Space>>,
+        packages_dir: Option<PathBuf>,
+    ) -> Result<Self> {
         let ledger = SpaceLedger::new(pool, db_path, spaces).await?;
         let reader = ledger.reader().await?;
         Ok(Self {
             ledger,
             reader,
+            packages_dir,
             tools: RwLock::new(BTreeMap::new()),
             teammates: RwLock::new(BTreeMap::new()),
             skills: RwLock::new(BTreeMap::new()),
@@ -301,14 +314,32 @@ impl SpaceHost {
                 screens: screens.get(&status.id).cloned().unwrap_or_default(),
                 error: errors.get(&status.id).cloned(),
                 id: status.id,
+                version: status.version,
                 description: status.description,
                 installed: status.installed,
             })
             .collect())
     }
 
-    /// Drops everything the Space created. Refused while the Space is on.
-    pub async fn uninstall(&self, id: &str) -> Result<PathBuf> {
+    /// Installs a standalone Space package from a local directory or git URL into `packages_dir`
+    /// and registers it in the live ledger.
+    pub async fn install_package(&self, source: &str) -> Result<String> {
+        let _gate = self.gate.lock().await;
+        let dir = self.packages_dir.as_deref().ok_or_else(|| {
+            AppError::Validation("this server is not configured with a spaces package directory".into())
+        })?;
+        let (pkg, _pkg_dir) = rushdino_space::install_package_from_source(source, dir).await?;
+        let id = pkg.id().to_owned();
+        if let Err(err) = self.ledger.register(Arc::new(pkg)).await {
+            let _ = rushdino_space::remove_package_dir(dir, &id);
+            return Err(err);
+        }
+        Ok(id)
+    }
+
+    /// Drops everything the Space created (when installed in SQLite) and removes its package folder
+    /// if it was installed as a standalone module. Refused while the Space is on.
+    pub async fn uninstall(&self, id: &str) -> Result<Option<PathBuf>> {
         let _gate = self.gate.lock().await;
         if self
             .tools
@@ -322,7 +353,26 @@ impl SpaceHost {
                 message: format!("switch space `{id}` off in [spaces] before uninstalling it"),
             });
         }
-        self.ledger.uninstall(id).await
+        let backup = if self.ledger.is_installed(id).await? {
+            Some(self.ledger.uninstall(id).await?)
+        } else {
+            self.ledger.space(id)?;
+            None
+        };
+        if let Some(dir) = self.packages_dir.as_deref() {
+            if rushdino_space::remove_package_dir(dir, id)? {
+                self.ledger.unregister(id);
+                self.errors
+                    .write()
+                    .expect("space errors lock poisoned")
+                    .remove(id);
+                return Ok(backup);
+            }
+        }
+        if backup.is_none() {
+            return Err(AppError::NotFound(format!("space `{id}` is not installed")));
+        }
+        Ok(backup)
     }
 }
 
@@ -332,6 +382,7 @@ fn assert_send(host: &SpaceHost) {
     is_send(host.switch(&[], None));
     is_send(host.switch_engine(&[], None));
     is_send(host.query("", "", Value::Null));
+    is_send(host.install_package(""));
     is_send(host.uninstall(""));
     is_send(host.status());
 }

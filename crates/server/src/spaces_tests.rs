@@ -32,11 +32,11 @@ impl Tool for CountNotes {
     }
 }
 
-static MIGRATIONS: [SpaceMigration; 1] = [SpaceMigration {
-    version: 1,
-    description: "items",
-    sql: "CREATE TABLE notes_items (body TEXT); INSERT INTO notes_items VALUES ('a'), ('b');",
-}];
+static MIGRATIONS: [SpaceMigration; 1] = [SpaceMigration::static_new(
+    1,
+    "items",
+    "CREATE TABLE notes_items (body TEXT); INSERT INTO notes_items VALUES ('a'), ('b');",
+)];
 
 struct Notes {
     id: &'static str,
@@ -44,13 +44,13 @@ struct Notes {
 }
 
 impl Space for Notes {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         self.id
     }
-    fn description(&self) -> &'static str {
+    fn description(&self) -> &str {
         "notes"
     }
-    fn migrations(&self) -> &'static [SpaceMigration] {
+    fn migrations(&self) -> &[SpaceMigration] {
         &MIGRATIONS
     }
     fn main_tools(&self, reader: SpaceReader) -> Vec<Arc<dyn Tool>> {

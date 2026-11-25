@@ -1,6 +1,5 @@
-import { useState } from "react";
+import { type FormEvent, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,6 +10,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   AsyncContent,
@@ -24,9 +24,10 @@ import { spaceKeys, spacesApi, type SpaceView } from "./api";
 
 export function SpacesPage() {
   const client = useQueryClient();
+  const [source, setSource] = useState("");
   const [lastBackup, setLastBackup] = useState<{
     id: string;
-    backup: string;
+    backup: string | null;
   } | null>(null);
 
   const query = useQuery({
@@ -39,6 +40,15 @@ export function SpacesPage() {
     void client.invalidateQueries({ queryKey: agentKeys.all });
     void client.invalidateQueries({ queryKey: brainKeys.skills });
   };
+
+  const install = useMutation({
+    mutationFn: (pkgSource: string) => spacesApi.install(pkgSource),
+    onSuccess: () => {
+      setSource("");
+      setLastBackup(null);
+      invalidateSpaceDependents();
+    },
+  });
 
   const toggle = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
@@ -58,7 +68,14 @@ export function SpacesPage() {
   });
 
   const spaces = Array.isArray(query.data) ? query.data : [];
-  const busy = toggle.isPending || uninstall.isPending;
+  const busy = install.isPending || toggle.isPending || uninstall.isPending;
+
+  const handleInstall = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = source.trim();
+    if (!trimmed || busy) return;
+    install.mutate(trimmed);
+  };
 
   return (
     <ScrollArea
@@ -71,16 +88,39 @@ export function SpacesPage() {
     >
       <PageHeading
         title="Spaces"
-        subtitle="Plug-in domain modules with isolated tables, query tools, teammates, skills, and screens."
+        subtitle="Install, enable, disable, or uninstall standalone Space extension modules."
       />
 
-      <ErrorNotice error={toggle.error ?? uninstall.error} />
+      <form
+        onSubmit={handleInstall}
+        className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center"
+      >
+        <Input
+          aria-label="Space package source"
+          placeholder="Local package folder path or git URL (e.g. ./spaces/coding)"
+          value={source}
+          onChange={(e) => setSource(e.target.value)}
+          disabled={busy}
+        />
+        <Button type="submit" disabled={busy || !source.trim()}>
+          {install.isPending ? "Installing…" : "Install Space"}
+        </Button>
+      </form>
+
+      <ErrorNotice error={install.error ?? toggle.error ?? uninstall.error} />
 
       {lastBackup ? (
         <Alert className="mb-4">
           <AlertDescription>
-            Uninstalled <strong>{lastBackup.id}</strong> and saved database
-            backup at <code className="font-mono">{lastBackup.backup}</code>.
+            Removed <strong>{lastBackup.id}</strong>
+            {lastBackup.backup ? (
+              <>
+                {" "}
+                and saved database backup at{" "}
+                <code className="font-mono">{lastBackup.backup}</code>
+              </>
+            ) : null}
+            .
           </AlertDescription>
         </Alert>
       ) : null}
@@ -97,7 +137,12 @@ export function SpacesPage() {
                 <CardHeader>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <CardTitle>
-                      <span>{space.id}</span>
+                      <span className="inline-flex items-center gap-2">
+                        <span>{space.id}</span>
+                        {space.version ? (
+                          <Badge variant="outline">v{space.version}</Badge>
+                        ) : null}
+                      </span>
                     </CardTitle>
                     <div className="flex items-center gap-2">
                       <Badge
@@ -106,7 +151,7 @@ export function SpacesPage() {
                         {space.enabled ? "Enabled" : "Off"}
                       </Badge>
                       <Badge variant="outline">
-                        {space.installed ? "Installed" : "Not installed"}
+                        {space.installed ? "Tables ready" : "Not migrated"}
                       </Badge>
                     </div>
                   </div>
@@ -139,19 +184,7 @@ export function SpacesPage() {
                             ? "Disable"
                             : "Enable"}
                       </Button>
-                      {space.enabled
-                        ? space.screens.map((screen) => (
-                            <Button
-                              key={screen.id}
-                              variant="secondary"
-                              nativeButton={false}
-                              render={<Link to={screen.route} />}
-                            >
-                              Open {screen.label}
-                            </Button>
-                          ))
-                        : null}
-                      {space.installed && !space.enabled ? (
+                      {!space.enabled ? (
                         <Button
                           type="button"
                           variant="outline"
@@ -172,8 +205,8 @@ export function SpacesPage() {
           </div>
         ) : (
           <EmptyState
-            title="No Spaces listed"
-            description="This build does not list any Space modules."
+            title="No Spaces installed"
+            description="RushDino starts clean without bundled Space extensions. Install a Space folder or git repository above, or run `rushdino space install <path-or-git-url>`."
           />
         )}
       </AsyncContent>

@@ -9,7 +9,6 @@ import {
   CommandItem,
 } from "@/components/ui/command";
 import { agentKeys, agentsApi } from "@/features/agents/api";
-import { spaceKeys, spacesApi } from "@/features/spaces/api";
 import { Modal } from "../components/Modal";
 
 export function QuickNavigation({ onClose }: { onClose: () => void }) {
@@ -20,26 +19,10 @@ export function QuickNavigation({ onClose }: { onClose: () => void }) {
     retry: false,
     staleTime: 10000,
   });
-  const spacesQuery = useQuery({
-    queryKey: spaceKeys.all,
-    queryFn: ({ signal }) => spacesApi.list(signal),
-    retry: false,
-    staleTime: 10000,
-  });
 
   const peerBots = (agentsQuery.data?.items ?? []).filter(
     (agent) => agent.id !== "main",
   );
-  const spaceScreens = (spacesQuery.data ?? [])
-    .filter((space) => space.enabled)
-    .flatMap((space) =>
-      space.screens.map((screen) => ({
-        id: `${space.id}-${screen.id}`,
-        label: screen.label,
-        detail: `Space · ${space.id}`,
-        to: screen.route,
-      })),
-    );
   const pages = [
     {
       label: "Team Activity",
@@ -95,22 +78,6 @@ export function QuickNavigation({ onClose }: { onClose: () => void }) {
               </CommandItem>
             ))}
           </CommandGroup>
-          {spaceScreens.length > 0 ? (
-            <CommandGroup heading="Spaces">
-              {spaceScreens.map((space) => (
-                <CommandItem
-                  key={space.id}
-                  value={`${space.label} ${space.detail} ${space.to}`}
-                  onSelect={() => select(space.to)}
-                >
-                  <span>{space.label}</span>
-                  <span className="ml-auto text-muted-foreground">
-                    {space.detail}
-                  </span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          ) : null}
           <CommandGroup heading="Pages">
             {pages.map((item) => (
               <CommandItem

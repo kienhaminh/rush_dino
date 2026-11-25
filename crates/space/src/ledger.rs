@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, RwLock},
     time::Duration,
 };
 
@@ -19,6 +19,8 @@ use crate::{validate_id, Space, SpaceReader};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SpaceStatus {
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     pub description: String,
     pub installed: bool,
 }
@@ -28,11 +30,32 @@ pub struct SpaceStatus {
 pub struct SpaceLedger {
     pool: SqlitePool,
     db_path: PathBuf,
-    spaces: Vec<Arc<dyn Space>>,
+    spaces: Arc<RwLock<Vec<Arc<dyn Space>>>>,
 }
 
 /// One schema object as SQLite records it: (kind, table it belongs to, defining SQL).
 type Objects = BTreeMap<String, (String, String, Option<String>)>;
+
+async fn validate_space(pool: &SqlitePool, objects: &Objects, space: &dyn Space) -> Result<()> {
+    let id = space.id();
+    validate_id(id)?;
+    if space.migrations().is_empty() {
+        return Err(AppError::Validation(format!(
+            "space `{id}` ships no migrations; installing it records its first one"
+        )));
+    }
+    let prefix = format!("{id}_");
+    let owned = owned_objects(pool, id).await?;
+    if let Some(name) = objects
+        .keys()
+        .find(|name| name.starts_with(&prefix) && !owned.contains(name))
+    {
+        return Err(AppError::Validation(format!(
+            "space id `{id}` collides with core object `{name}`"
+        )));
+    }
+    Ok(())
+}
 
 impl SpaceLedger {
     /// Refuses a list with an invalid or repeated id, or an id that prefixes a core table.
@@ -44,46 +67,57 @@ impl SpaceLedger {
         let objects = schema_objects(&mut *pool.acquire().await?).await?;
         let mut seen = Vec::new();
         for space in &spaces {
-            let id = space.id();
-            validate_id(id)?;
+            let id = space.id().to_owned();
             if seen.contains(&id) {
                 return Err(AppError::Validation(format!(
                     "space `{id}` is listed twice"
                 )));
             }
+            validate_space(&pool, &objects, space.as_ref()).await?;
             seen.push(id);
-            if space.migrations().is_empty() {
-                return Err(AppError::Validation(format!(
-                    "space `{id}` ships no migrations; installing it records its first one"
-                )));
-            }
-            let prefix = format!("{id}_");
-            let owned = owned_objects(&pool, id).await?;
-            if let Some(name) = objects
-                .keys()
-                .find(|name| name.starts_with(&prefix) && !owned.contains(name))
-            {
-                return Err(AppError::Validation(format!(
-                    "space id `{id}` collides with core object `{name}`"
-                )));
-            }
         }
         Ok(Self {
             pool,
             db_path: db_path.to_path_buf(),
-            spaces,
+            spaces: Arc::new(RwLock::new(spaces)),
         })
     }
 
-    pub fn spaces(&self) -> &[Arc<dyn Space>] {
-        &self.spaces
+    pub fn spaces(&self) -> Vec<Arc<dyn Space>> {
+        self.spaces.read().expect("space registry lock").clone()
     }
 
-    pub fn space(&self, id: &str) -> Result<&Arc<dyn Space>> {
+    pub fn space(&self, id: &str) -> Result<Arc<dyn Space>> {
         self.spaces
+            .read()
+            .expect("space registry lock")
             .iter()
             .find(|space| space.id() == id)
-            .ok_or_else(|| AppError::NotFound(format!("space `{id}` is not in this build")))
+            .cloned()
+            .ok_or_else(|| AppError::NotFound(format!("space `{id}` is not installed")))
+    }
+
+    /// Registers an installed Space package at runtime.
+    pub async fn register(&self, space: Arc<dyn Space>) -> Result<()> {
+        let objects = schema_objects(&mut *self.pool.acquire().await?).await?;
+        validate_space(&self.pool, &objects, space.as_ref()).await?;
+        let mut guard = self.spaces.write().expect("space registry lock");
+        if guard.iter().any(|existing| existing.id() == space.id()) {
+            return Err(AppError::Conflict(format!(
+                "space `{}` is already registered",
+                space.id()
+            )));
+        }
+        guard.push(space);
+        Ok(())
+    }
+
+    /// Unregisters a Space from the runtime registry after it has been disabled and uninstalled.
+    pub fn unregister(&self, id: &str) -> bool {
+        let mut guard = self.spaces.write().expect("space registry lock");
+        let before = guard.len();
+        guard.retain(|space| space.id() != id);
+        guard.len() < before
     }
 
     /// A handle whose connections can only read, for a Space's query functions.
@@ -99,10 +133,12 @@ impl SpaceLedger {
     }
 
     pub async fn status(&self) -> Result<Vec<SpaceStatus>> {
-        let mut out = Vec::new();
-        for space in &self.spaces {
+        let spaces = self.spaces();
+        let mut out = Vec::with_capacity(spaces.len());
+        for space in spaces {
             out.push(SpaceStatus {
                 id: space.id().to_owned(),
+                version: space.version().map(str::to_owned),
                 description: space.description().to_owned(),
                 installed: self.is_installed(space.id()).await?,
             });
@@ -122,7 +158,7 @@ impl SpaceLedger {
     /// Applies every migration of `id` not yet recorded: installs a new Space, upgrades an old one.
     /// Each migration commits alone and only if it created `<id>_…` objects and changed no other.
     pub async fn install(&self, id: &str) -> Result<()> {
-        let space = self.space(id)?.clone();
+        let space = self.space(id)?;
         let recorded: Vec<(i64, Vec<u8>)> = sqlx::query_as(
             "SELECT version, checksum FROM space_migrations WHERE space_id = ?1 ORDER BY version",
         )
@@ -150,7 +186,7 @@ impl SpaceLedger {
             }
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             let before = schema_objects(&mut tx).await?;
-            run_guarded(&mut tx, id, &before, migration.sql).await?;
+            run_guarded(&mut tx, id, &before, &migration.sql).await?;
             let after = schema_objects(&mut tx).await?;
             let created = checked_changes(id, &before, &after)?;
             let prefix = format!("{id}_");
@@ -178,7 +214,7 @@ impl SpaceLedger {
             )
             .bind(id)
             .bind(migration.version)
-            .bind(migration.description)
+            .bind(&*migration.description)
             .bind(&checksum)
             .execute(&mut *tx)
             .await?;

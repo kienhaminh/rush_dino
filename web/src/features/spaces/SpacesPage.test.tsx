@@ -15,9 +15,10 @@ const { SpacesPage } = await import("./SpacesPage");
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-test("SpacesPage lists Spaces and calls toggle and uninstall endpoints", async () => {
+test("SpacesPage starts empty, installs a package, toggles, and uninstalls without navigation links", async () => {
   const originalFetch = globalThis.fetch;
   const calls: { url: string; method: string; body?: string }[] = [];
+  let present = false;
   let enabled = false;
   let installed = false;
 
@@ -28,25 +29,35 @@ test("SpacesPage lists Spaces and calls toggle and uninstall endpoints", async (
     calls.push({ url, method, body });
 
     if (url === "/api/spaces" && method === "GET") {
-      return Response.json([
-        {
-          id: "coding",
-          description: "Coding Space",
-          installed,
-          enabled,
-          screens: enabled
-            ? [
-                {
-                  id: "coding",
-                  label: "Coding",
-                  route: "/spaces/coding",
-                  icon: "code",
-                },
-              ]
-            : [],
-          error: null,
-        },
-      ]);
+      return Response.json(
+        present
+          ? [
+              {
+                id: "coding",
+                version: "0.1.0",
+                description: "Coding Space",
+                installed,
+                enabled,
+                screens: [],
+                error: null,
+              },
+            ]
+          : [],
+      );
+    }
+    if (url === "/api/spaces/install" && method === "POST") {
+      present = true;
+      enabled = true;
+      installed = true;
+      return Response.json({
+        id: "coding",
+        version: "0.1.0",
+        description: "Coding Space",
+        installed,
+        enabled,
+        screens: [],
+        error: null,
+      });
     }
     if (url === "/api/spaces/coding/toggle" && method === "POST") {
       const parsed = JSON.parse(body ?? "{}");
@@ -54,23 +65,16 @@ test("SpacesPage lists Spaces and calls toggle and uninstall endpoints", async (
       if (enabled) installed = true;
       return Response.json({
         id: "coding",
+        version: "0.1.0",
         description: "Coding Space",
         installed,
         enabled,
-        screens: enabled
-          ? [
-              {
-                id: "coding",
-                label: "Coding",
-                route: "/spaces/coding",
-                icon: "code",
-              },
-            ]
-          : [],
+        screens: [],
         error: null,
       });
     }
     if (url === "/api/spaces/coding/uninstall" && method === "POST") {
+      present = false;
       installed = false;
       return Response.json({
         id: "coding",
@@ -100,23 +104,37 @@ test("SpacesPage lists Spaces and calls toggle and uninstall endpoints", async (
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
 
-    expect(host.textContent).toContain("coding");
-    const enableBtn = Array.from(host.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Enable"),
-    );
-    expect(enableBtn).toBeDefined();
+    expect(host.textContent).toContain("No Spaces installed");
 
-    await act(async () => enableBtn!.click());
+    const input = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Space package source"]',
+    )!;
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    await act(async () => {
+      setter.call(input, "./spaces/coding");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const installBtn = Array.from(host.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Install Space"),
+    );
+    expect(installBtn).toBeDefined();
+
+    await act(async () => installBtn!.click());
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
 
-    expect(host.textContent).toContain("Open Coding");
+    expect(host.textContent).toContain("coding");
+    expect(host.textContent).toContain("v0.1.0");
+    expect(host.textContent).not.toContain("Open Coding");
+
     const disableBtn = Array.from(host.querySelectorAll("button")).find((btn) =>
       btn.textContent?.includes("Disable"),
     );
     expect(disableBtn).toBeDefined();
-
     await act(async () => disableBtn!.click());
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -126,13 +144,18 @@ test("SpacesPage lists Spaces and calls toggle and uninstall endpoints", async (
       (btn) => btn.textContent?.includes("Uninstall"),
     );
     expect(uninstallBtn).toBeDefined();
-
     await act(async () => uninstallBtn!.click());
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
 
     expect(host.textContent).toContain("/tmp/data.db.pre-uninstall-coding");
+    expect(host.textContent).toContain("No Spaces installed");
+    expect(
+      calls.some(
+        (call) => call.url === "/api/spaces/install" && call.method === "POST",
+      ),
+    ).toBe(true);
     expect(
       calls.some(
         (call) =>

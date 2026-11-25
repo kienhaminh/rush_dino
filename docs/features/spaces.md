@@ -6,7 +6,7 @@ description: "Modules that plug into the core through one contract: installed, s
 
 A Space is a module for one kind of work. It brings its own tables, the query functions it offers Main, and its own teammates, skills and screens. It connects to the core through one contract. The core never imports a Space, and no Space imports another.
 
-<Info>**Status:** The contract crate, the Space ledger, install, switch, uninstall, Main's query functions, Space teammates, skills and screens, `/api/spaces`, `rushdino space`, the Spaces UI, and the built-in `coding` Space are built. Not built: Shared records, community Spaces, and `music` itself.</Info>
+<Info>**Status:** The contract crate, declarative folder-package loader/installer (`space.toml` + `migrations/*.sql` + `skills/`), the Space ledger, install, switch, uninstall, Main's query functions, Space teammates and skills, `/api/spaces`, `rushdino space`, and the Spaces UI are built. Zero Spaces are pre-installed by default; `spaces/coding/` is provided as a standalone installable sample package. Not built: Shared records, remote registry discovery, and `music` itself.</Info>
 
 ## Rules
 
@@ -30,15 +30,15 @@ A Space is a module for one kind of work. It brings its own tables, the query fu
 
 - **No pre-built bots.** A Space does not bundle pre-installed bots; users and existing bots define whatever bots they want in SQLite `bots` cleanly.
 - **Space-bundled skills** join the live skill catalog and prompts while their Space is on and cannot be overwritten or deleted as user skills. They vanish cleanly when the Space is off.
-- **Space screens** declare `{ id, label, route, icon }` and appear in web navigation only while their Space is on.
+- **Space toggle UI.** The web app's `/spaces` screen is strictly an extension management page (enable, disable, uninstall) without navigating to dedicated Space sub-screens or adding extra rail icons.
 
 Why: keeping Space skills and screens tied to the live `[spaces]` switch ensures a disabled Space leaves zero active footprint in prompts or navigation while keeping the bot roster completely operator- and peer-bot-defined.
 
 ### The contract
 
-- **`crates/space`** holds the `Space` trait: id, description, migrations, query functions, teammates, skills and screens. It depends on `common` and `agent`, never on `server`. A Space depends on the contract, the core on no Space, and no Space on another.
-- **Only a binary lists Spaces.** The server's entry point takes the list (`build_app_with_spaces` / `run_server`). RushDino ships one binary, `rushdino`, which lists the built-in `coding` Space (`crates/space-coding`) so the CLI, the service and the macOS app list the same Spaces.
-- **Routes and CLI.** `GET /api/spaces` lists each listed Space's id, description, whether it is installed, whether it is on, its active screens, and the error that kept it off; it is an `Agent` route so bots (`rushdino space list`) can inspect enabled Spaces. `POST /api/spaces/<id>/toggle` switches a Space on or off in `config.toml` and live runtime, `POST /api/spaces/<id>/query` runs an enabled Space's read-only query function, and `POST /api/spaces/<id>/uninstall` uninstalls; mutations remain operator-only. The CLI provides `rushdino space list|enable|disable|uninstall [--json]`.
+- **`crates/space`** holds the `Space` trait (id, optional version, description, migrations, query functions, teammates, skills, screens) and the declarative folder-package loader/installer (`package.rs`). It depends on `common` and `agent`, never on `server`. A Space depends on the contract, the core on no Space, and no Space on another.
+- **Zero pre-installed Spaces.** RushDino starts with an empty Space list. Users install optional standalone Space packages (`~/.rushdino/spaces/<id>/`) on demand from a local directory or git URL (`https://`, `ssh://`, `git@`) containing `space.toml`, `migrations/*.sql`, and optional `skills/<name>/SKILL.md`. A sample `coding` package lives in `spaces/coding/` in the repository.
+- **Routes and CLI.** `GET /api/spaces` lists each installed Space's id, optional version, description, whether it is installed in SQLite, whether it is on, its active screens, and the error that kept it off; it is an `Agent` route so bots (`rushdino space list`) can inspect enabled Spaces. `POST /api/spaces/install` installs a standalone package from `source` (local path or git URL) into `~/.rushdino/spaces/<id>/` and enables it. `POST /api/spaces/<id>/toggle` switches a Space on or off in `config.toml` and live runtime, `POST /api/spaces/<id>/query` runs an enabled Space's read-only query function, and `POST /api/spaces/<id>/uninstall` drops its tables after a `VACUUM INTO` backup and removes its package folder (or reverts built-in Spaces to uninstalled); mutations remain operator-only. The CLI provides `rushdino space list|install|enable|disable|uninstall [--json]`.
 
 #### Open questions
 
@@ -52,9 +52,11 @@ Why: the operator wants each Space to be a module that plugs in, adds what Main 
 | Path | Holds |
 | --- | --- |
 | `crates/space/src/lib.rs` | The `Space` trait, teammate/skill/screen specs, the read-only handle and the function rules |
-| `crates/space/src/ledger.rs` | Install, upgrade and uninstall; the schema checks |
-| `crates/space-coding/` | Built-in `coding` Space (`coding_repos`, `coding_work_items`, `coding_runs`, query tools, teammates, `coding-workflow` skill, screen) |
-| `crates/server/src/spaces.rs` | The `[spaces]` switch, Space teammates/skills/screens lifecycle and Main's `space:<id>` tool source |
+| `crates/space/src/package.rs` | Folder-based Space package parser (`space.toml`, `migrations/*.sql`, `skills/`), `FolderSpace`, git/path installer |
+| `crates/space/src/ledger.rs` | Install, upgrade, dynamic register/unregister, and uninstall; the schema checks |
+| `crates/space-coding/` | Compiled contract test crate for `coding` Space (`coding_repos`, `coding_work_items`, `coding_runs`) |
+| `spaces/coding/` | Standalone installable sample `coding` Space package (`space.toml`, SQL migrations, `coding-workflow` skill) |
+| `crates/server/src/spaces.rs` | The `[spaces]` switch, Space package install/remove lifecycle, teammates/skills and Main's `space:<id>` tool source |
 | `crates/server/src/routes/spaces.rs` | `/api/spaces` routes |
 | `crates/cli/src/commands/spaces.rs` | `rushdino space` commands |
-| `web/src/features/spaces/` | Spaces management UI and Coding Space screen |
+| `web/src/features/spaces/` | Spaces install/enable/disable/uninstall UI |

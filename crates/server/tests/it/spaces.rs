@@ -40,11 +40,11 @@ impl Tool for Count {
     }
 }
 
-static MIGRATIONS: [SpaceMigration; 1] = [SpaceMigration {
-    version: 1,
-    description: "items",
-    sql: "CREATE TABLE notes_items (body TEXT); INSERT INTO notes_items VALUES ('a');",
-}];
+static MIGRATIONS: [SpaceMigration; 1] = [SpaceMigration::static_new(
+    1,
+    "items",
+    "CREATE TABLE notes_items (body TEXT); INSERT INTO notes_items VALUES ('a');",
+)];
 
 struct Notes {
     id: &'static str,
@@ -52,13 +52,13 @@ struct Notes {
 }
 
 impl Space for Notes {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         self.id
     }
-    fn description(&self) -> &'static str {
+    fn description(&self) -> &str {
         "notes"
     }
-    fn migrations(&self) -> &'static [SpaceMigration] {
+    fn migrations(&self) -> &[SpaceMigration] {
         &MIGRATIONS
     }
     fn main_tools(&self, reader: SpaceReader) -> Vec<Arc<dyn Tool>> {
@@ -200,4 +200,111 @@ async fn a_space_switched_through_config_reaches_main_and_uninstalls_only_when_o
         view(&api.get("/api/spaces").await, "notes")["installed"],
         false
     );
+}
+
+#[tokio::test]
+async fn folder_space_package_installs_queries_and_uninstalls_from_empty_default() {
+    let home = tempfile::tempdir().unwrap();
+    let pkg_src = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(pkg_src.path().join("migrations")).unwrap();
+    std::fs::write(
+        pkg_src.path().join("space.toml"),
+        r#"
+id = "todo"
+version = "0.2.0"
+description = "Todo module"
+
+[[queries]]
+name = "todo_count"
+description = "Count todo rows"
+sql = "SELECT COUNT(*) AS count FROM todo_items"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pkg_src.path().join("migrations/001_init.sql"),
+        "CREATE TABLE todo_items (id INTEGER PRIMARY KEY, title TEXT NOT NULL);
+         INSERT INTO todo_items (title) VALUES ('first'), ('second');",
+    )
+    .unwrap();
+
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
+    let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).expect("config");
+    config.profiles = vec![ProviderProfile {
+        id: "mock".to_owned(),
+        name: "mock".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        base_url: Some("http://127.0.0.1:9/v1".to_owned()),
+    }];
+    config.chat_model_choice = Some(ChatModelChoice {
+        profile_id: "mock".to_owned(),
+        model: "gpt-4.1-mini".to_owned(),
+    });
+    let mut credentials = CredentialsConfig {
+        api_secret: Some(SECRET.to_owned()),
+        ..Default::default()
+    };
+    credentials.profiles.insert(
+        "mock".to_owned(),
+        ProfileSecrets {
+            api_key: Some("test-key".to_owned()),
+            access_token: None,
+            refresh_token: None,
+            token_expires_at: None,
+        },
+    );
+
+    let (app, state) = support::build_test_app_with_spaces(
+        home.path(),
+        config,
+        credentials,
+        Vec::new(),
+    )
+    .await;
+    let api = Signed::new(serve(app).await, SECRET);
+
+    assert_eq!(api.get("/api/spaces").await, json!([]));
+
+    let (status, installed) = api
+        .call(
+            Method::POST,
+            "/api/spaces/install",
+            Some(json!({ "source": pkg_src.path().to_str().unwrap() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    assert_eq!(installed["id"], "todo");
+    assert_eq!(installed["version"], "0.2.0");
+    assert_eq!(installed["installed"], true);
+    assert_eq!(installed["enabled"], true);
+    assert!(home.path().join("spaces/todo/space.toml").is_file());
+    assert_eq!(main_functions(&state), ["todo_count"]);
+
+    let (status, query_res) = api
+        .call(
+            Method::POST,
+            "/api/spaces/todo/query",
+            Some(json!({ "tool": "todo_count", "args": {} })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{query_res}");
+    assert_eq!(query_res["rows"][0]["count"], 2);
+
+    let (status, _) = api
+        .call(
+            Method::POST,
+            "/api/spaces/todo/toggle",
+            Some(json!({ "enabled": false })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(main_functions(&state).is_empty());
+
+    let (status, uninst) = api
+        .call(Method::POST, "/api/spaces/todo/uninstall", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{uninst}");
+    assert!(!home.path().join("spaces/todo").exists());
+    assert_eq!(api.get("/api/spaces").await, json!([]));
 }

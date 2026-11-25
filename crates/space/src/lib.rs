@@ -1,7 +1,7 @@
 //! The Space contract: what a Space module declares, and the core's ledger that installs,
 //! upgrades and uninstalls it so the schema returns to what it was before.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{borrow::Cow, collections::HashSet, sync::Arc};
 
 use rushdino_agent::{tool_registry::Tool, AgentTemplate, OversightLevel, Skill};
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, skill_format, AppError, Result};
@@ -9,18 +9,45 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 mod ledger;
+pub mod package;
 
 pub use ledger::{SpaceLedger, SpaceStatus};
+pub use package::{
+    install_package_from_source, load_package, load_packages_from_dir, remove_package_dir,
+    FolderSpace, SpaceManifest, SpaceQueryParamSpec, SpaceQuerySpec,
+};
 
 /// Most query functions one Space may give Main; each one is sent on every Main request.
 pub const MAX_MAIN_TOOLS: usize = 8;
 
 /// One schema step a Space ships. Versions increase; a recorded one never changes.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct SpaceMigration {
     pub version: i64,
-    pub description: &'static str,
-    pub sql: &'static str,
+    pub description: Cow<'static, str>,
+    pub sql: Cow<'static, str>,
+}
+
+impl SpaceMigration {
+    pub const fn static_new(
+        version: i64,
+        description: &'static str,
+        sql: &'static str,
+    ) -> Self {
+        Self {
+            version,
+            description: Cow::Borrowed(description),
+            sql: Cow::Borrowed(sql),
+        }
+    }
+
+    pub fn owned(version: i64, description: String, sql: String) -> Self {
+        Self {
+            version,
+            description: Cow::Owned(description),
+            sql: Cow::Owned(sql),
+        }
+    }
 }
 
 /// A Space-owned teammate definition that joins the live team while the Space is on.
@@ -130,9 +157,13 @@ pub struct SpaceScreenSpec {
 /// A module that plugs into the core. The core never imports one; only a binary lists them.
 pub trait Space: Send + Sync {
     /// Lowercase letters and digits, starting with a letter; every object it creates is named `<id>_…`.
-    fn id(&self) -> &'static str;
-    fn description(&self) -> &'static str;
-    fn migrations(&self) -> &'static [SpaceMigration];
+    fn id(&self) -> &str;
+    /// Optional package version shown in the UI and CLI.
+    fn version(&self) -> Option<&str> {
+        None
+    }
+    fn description(&self) -> &str;
+    fn migrations(&self) -> &[SpaceMigration];
     /// Read-only functions Main may call while the Space is on, named `<id>_<name>`.
     fn main_tools(&self, reader: SpaceReader) -> Vec<Arc<dyn Tool>>;
     /// Space-owned teammates active while the Space is on.

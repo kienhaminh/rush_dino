@@ -12,10 +12,7 @@ pub async fn run(foreground: bool, api_secret: Option<String>) -> Result<()> {
             )
             .try_init();
         println!("Running in foreground mode...");
-        let spaces: Vec<std::sync::Arc<dyn rushdino_space::Space>> = vec![std::sync::Arc::new(
-            rushdino_space_coding::CodingSpace::new(),
-        )];
-        return rushdino_server::run_server(api_secret, spaces).await;
+        return rushdino_server::run_server(api_secret, Vec::new()).await;
     }
 
     let config = AppConfig::load()?;

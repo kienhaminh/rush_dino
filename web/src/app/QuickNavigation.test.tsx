@@ -92,7 +92,8 @@ test("QuickNavigation lists and filters peer bots, enabled Spaces, and pages", a
     });
 
     expect(document.body.textContent).toContain("Projects Manager");
-    expect(document.body.textContent).toContain("Coding");
+    expect(document.body.textContent).toContain("Spaces");
+    expect(document.body.textContent).not.toContain("Open Coding");
 
     const input = document.querySelector<HTMLInputElement>(
       'input[aria-label="Search bots, spaces, pages"]',

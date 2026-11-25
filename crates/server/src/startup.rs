@@ -173,9 +173,21 @@ impl ServerServices {
         // the user configures MCP servers — not unconditionally at startup.
         let servers_bg = config.mcp_servers.clone();
 
+        let spaces_dir = config.data_dir.join("spaces");
+        let mut all_spaces = spaces;
+        for pkg in rushdino_space::load_packages_from_dir(&spaces_dir)? {
+            if all_spaces.iter().all(|existing| existing.id() != pkg.id()) {
+                all_spaces.push(pkg);
+            }
+        }
         let space_host = Arc::new(
-            crate::spaces::SpaceHost::new((*runtime_state.pool()).clone(), &config.db_path, spaces)
-                .await?,
+            crate::spaces::SpaceHost::new_with_packages_dir(
+                (*runtime_state.pool()).clone(),
+                &config.db_path,
+                all_spaces,
+                Some(spaces_dir),
+            )
+            .await?,
         );
         space_host.switch(&config.spaces.enabled, None).await;
         runtime_state.set_spaces(space_host);

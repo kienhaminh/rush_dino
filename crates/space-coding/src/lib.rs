@@ -20,15 +20,15 @@ impl CodingSpace {
 }
 
 impl Space for CodingSpace {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "coding"
     }
 
-    fn description(&self) -> &'static str {
+    fn description(&self) -> &str {
         "Repository tracking, coding work items, execution runs, and coding workflow tools."
     }
 
-    fn migrations(&self) -> &'static [SpaceMigration] {
+    fn migrations(&self) -> &[SpaceMigration] {
         &migrations::MIGRATIONS
     }
 

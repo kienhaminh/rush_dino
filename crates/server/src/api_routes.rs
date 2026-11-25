@@ -380,7 +380,10 @@ api_routes! {
         GET routes::mcp::get_mcp_status => "MCP server status",
     }
     "/api/spaces" {
-        GET routes::spaces::list_spaces => Agent "List the Spaces this build lists, installed and on or not",
+        GET routes::spaces::list_spaces => Agent "List installed Spaces, installed and on or not",
+    }
+    "/api/spaces/install" {
+        POST routes::spaces::install_space => "Install a standalone Space module package from a path or git URL",
     }
     "/api/spaces/:id/toggle" {
         POST routes::spaces::toggle_space => "Switch a Space on or off in config.toml and live runtime",

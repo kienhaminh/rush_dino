@@ -1,9 +1,9 @@
 use rushdino_space::SpaceMigration;
 
-pub static MIGRATIONS: [SpaceMigration; 1] = [SpaceMigration {
-    version: 1,
-    description: "coding_repos, coding_work_items, coding_runs",
-    sql: r#"
+pub static MIGRATIONS: [SpaceMigration; 1] = [SpaceMigration::static_new(
+    1,
+    "coding_repos, coding_work_items, coding_runs",
+    r#"
 CREATE TABLE coding_repos (
     id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
@@ -45,4 +45,4 @@ CREATE TABLE coding_runs (
 CREATE INDEX coding_runs_work_item_idx
     ON coding_runs(work_item_id, started_at);
 "#,
-}];
+)];

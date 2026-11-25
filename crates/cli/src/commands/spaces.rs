@@ -14,12 +14,18 @@ pub struct SpaceArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum SpaceAction {
-    /// List Spaces in this build
+    /// List installed Spaces
     List {
         #[arg(long)]
         json: bool,
     },
-    /// Enable (and install if needed) a Space
+    /// Install a standalone Space package from a local directory or git URL
+    Install {
+        source: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Enable (and install tables if needed) a Space
     Enable {
         id: String,
         #[arg(long)]
@@ -48,6 +54,26 @@ pub async fn run(args: SpaceArgs) -> Result<()> {
                 return print_json(&data);
             }
             print_list(&data);
+        }
+        SpaceAction::Install { source, json } => {
+            let data = client
+                .post("/api/spaces/install", json!({ "source": source }))
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            let id = data["id"].as_str().unwrap_or("-");
+            if data["enabled"].as_bool() == Some(true) {
+                println!("{} installed and enabled space {}", "✔".green(), id.bold());
+            } else {
+                let err = data["error"].as_str().unwrap_or("disabled");
+                println!(
+                    "{} installed space {} ({})",
+                    "!".yellow(),
+                    id.bold(),
+                    err
+                );
+            }
         }
         SpaceAction::Enable { id, json } => {
             let data = client
@@ -100,11 +126,15 @@ pub async fn run(args: SpaceArgs) -> Result<()> {
 fn print_list(data: &Value) {
     let items = data.as_array().cloned().unwrap_or_default();
     if items.is_empty() {
-        println!("{} No Spaces listed in this build.", "i".yellow());
+        println!(
+            "{} No Spaces installed. Install one with `rushdino space install <path-or-git-url>`.",
+            "i".yellow()
+        );
         return;
     }
     for item in &items {
         let id = item["id"].as_str().unwrap_or("-");
+        let version = item["version"].as_str();
         let desc = item["description"].as_str().unwrap_or("");
         let enabled = item["enabled"].as_bool() == Some(true);
         let installed = item["installed"].as_bool() == Some(true);
@@ -115,7 +145,11 @@ fn print_list(data: &Value) {
         } else {
             "not installed".dimmed()
         };
-        println!("  {} [{}] {}", id.bold(), state, desc.dimmed());
+        let label = match version {
+            Some(v) => format!("{id}@{v}"),
+            None => id.to_owned(),
+        };
+        println!("  {} [{}] {}", label.bold(), state, desc.dimmed());
         if let Some(error) = item["error"].as_str() {
             println!("      {}: {}", "error".red(), error);
         }
