@@ -92,7 +92,7 @@ export function BotProfilePanel({
               ) : null}
             </div>
             <span className="text-xs text-muted-foreground">
-              Model · {agent.resolvedModel ?? agent.modelTier ?? "Default"}
+              Model · {agent.resolvedModel ?? agent.model ?? agent.modelTier ?? "gpt-6.2-sol"}
             </span>
           </div>
         </div>

@@ -184,3 +184,26 @@ fn bot_contract_defaults_to_review_and_persists_through_updates() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn newly_created_bots_default_to_gpt_6_2_sol_unless_tier_or_model_given() {
+    let dir = temp_dir();
+    let manager = AgentManager::new(dir.clone());
+
+    let plain = persist_teammate(&manager, persist_input("plain-bot", "Default model bot")).unwrap();
+    assert_eq!(plain.model.as_deref(), Some("gpt-6.2-sol"));
+    assert_eq!(plain.model_tier, None);
+
+    let mut tiered = persist_input("tiered-bot", "Uses explicit tier");
+    tiered.model_tier = Some("deep".to_owned());
+    let saved_tiered = persist_teammate(&manager, tiered).unwrap();
+    assert_eq!(saved_tiered.model, None);
+    assert_eq!(saved_tiered.model_tier.as_deref(), Some("deep"));
+
+    let mut custom = persist_input("custom-bot", "Uses explicit model");
+    custom.model = Some("claude-opus-5-5".to_owned());
+    let saved_custom = persist_teammate(&manager, custom).unwrap();
+    assert_eq!(saved_custom.model.as_deref(), Some("claude-opus-5-5"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

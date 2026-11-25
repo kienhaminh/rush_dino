@@ -34,6 +34,9 @@ export function AgentEditor({
   const mutation = useMutation({
     mutationFn: (form: FormData) => {
       const oversightRaw = String(form.get("oversight") ?? "review").trim();
+      const modelRaw = form.get("model");
+      const modelValue =
+        typeof modelRaw === "string" ? modelRaw.trim() : undefined;
       const modelTierRaw = String(form.get("modelTier") ?? "").trim();
       const displayNameRaw = String(form.get("displayName") ?? "").trim();
       const rulesRaw = String(form.get("rules") ?? "").trim();
@@ -54,6 +57,11 @@ export function AgentEditor({
         antiJobs: antiJobsRaw || undefined,
         oversight: isMain ? undefined : ((oversightRaw || "review") as OversightLevel),
         proofRequirements: proofRaw || undefined,
+        model: isMain
+          ? undefined
+          : isEditing
+            ? modelValue
+            : modelValue || undefined,
         modelTier: modelTierRaw || undefined,
         temperament: !isEditing && temperamentRaw ? temperamentRaw : undefined,
         create: !isEditing,
@@ -239,13 +247,24 @@ export function AgentEditor({
                 className={selectClassName}
                 defaultValue={agent?.modelTier ?? ""}
               >
-                <option value="">Default chat model</option>
+                <option value="">Default (gpt-6.2-sol)</option>
                 <option value="fast">Fast</option>
                 <option value="balanced">Balanced</option>
                 <option value="deep">Deep</option>
               </select>
             </Field>
           </div>
+          {!isMain ? (
+            <Field>
+              <FieldLabel htmlFor="agent-model">Model (optional)</FieldLabel>
+              <Input
+                id="agent-model"
+                name="model"
+                placeholder="gpt-6.2-sol"
+                defaultValue={isEditing ? (agent?.model ?? "") : "gpt-6.2-sol"}
+              />
+            </Field>
+          ) : null}
           <Field>
             <FieldLabel htmlFor="agent-proof">Proof requirements</FieldLabel>
             <Input

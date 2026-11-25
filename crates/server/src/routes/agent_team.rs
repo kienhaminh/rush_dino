@@ -27,6 +27,7 @@ pub struct PersistTeammateRequest {
     pub data_capable: bool,
     pub claim_tags: Option<String>,
     pub temperament: Option<String>,
+    pub model: Option<String>,
     /// fast, balanced or deep; omitted keeps the agent's current tier.
     pub model_tier: Option<String>,
     /// What this teammate owns (deliverables and definition of done).
@@ -104,6 +105,7 @@ pub async fn persist_agent(
         data_capable: payload.data_capable,
         claim_tags: payload.claim_tags,
         temperament: payload.temperament,
+        model: payload.model,
         model_tier: payload.model_tier,
         owns: payload.owns,
         anti_jobs: payload.anti_jobs,

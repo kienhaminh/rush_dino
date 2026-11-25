@@ -251,9 +251,11 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
     assert_eq!(status, StatusCode::OK);
     assert!(
         plain.get("modelTier").is_none(),
-        "a new agent inherits the default model"
+        "a new agent without a tier leaves modelTier unset"
     );
-    assert_eq!(plain["modelSource"], "default");
+    assert_eq!(plain["model"], "gpt-6.2-sol");
+    assert_eq!(plain["resolvedModel"], "gpt-6.2-sol");
+    assert_eq!(plain["modelSource"], "pinned");
 
     let (status, created) = post(json!({"name": "thinker", "description": "Reasons hard", "systemPrompt": "You reason.", "modelTier": " Deep "})).await;
     assert_eq!(status, StatusCode::OK);

@@ -1,6 +1,9 @@
 use crate::types::ModelInfo;
 use rushdino_common::config::{AuthMethod, Provider};
 
+pub const DEFAULT_MAIN_MODEL: &str = "gpt-6.2-sol";
+pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-opus-5-5";
+
 fn openai_api_key_models() -> Vec<ModelInfo> {
     vec![
         ModelInfo {

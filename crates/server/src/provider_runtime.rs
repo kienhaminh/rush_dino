@@ -208,8 +208,7 @@ pub async fn refresh_runtime_from_disk(
     Ok(())
 }
 
-pub(crate) const DEFAULT_MAIN_MODEL: &str = "gpt-6.2-sol";
-pub(crate) const DEFAULT_ANTHROPIC_MODEL: &str = "claude-opus-5-5";
+pub(crate) use rushdino_providers::catalog::{DEFAULT_ANTHROPIC_MODEL, DEFAULT_MAIN_MODEL};
 
 pub(crate) async fn resolve_default_provider(
     config: &AppConfig,

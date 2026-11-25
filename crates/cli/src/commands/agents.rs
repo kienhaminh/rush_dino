@@ -80,6 +80,9 @@ pub struct CreateAgentArgs {
     /// One personality trait, optionally a second after a comma; set once, never replaced
     #[arg(long)]
     pub temperament: Option<String>,
+    /// Exact model name (defaults to gpt-6.2-sol on create when no model tier is set)
+    #[arg(long)]
+    pub model: Option<String>,
     /// fast, balanced or deep
     #[arg(long)]
     pub model_tier: Option<String>,
@@ -145,6 +148,7 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 tools,
                 skills,
                 temperament,
+                model,
                 model_tier,
                 owns,
                 anti_jobs,
@@ -175,6 +179,9 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             }
             if let Some(tools) = tools {
                 body["tools"] = json!(tools);
+            }
+            if let Some(model) = model {
+                body["model"] = json!(model);
             }
             let data = client.post("/api/agents", body).await?;
             if json {
@@ -260,11 +267,18 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                     ("Owns", "owns"),
                     ("Anti-jobs", "antiJobs"),
                     ("Oversight", "oversight"),
-                    ("Model", "resolvedModel"),
                 ] {
                     if let Some(val) = bot[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
                         println!("  {}: {}", label.dimmed(), val);
                     }
+                }
+                if let Some(model) = bot["resolvedModel"]
+                    .as_str()
+                    .or_else(|| bot["model"].as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    println!("  {}: {}", "Model".dimmed(), model);
                 }
             }
         }

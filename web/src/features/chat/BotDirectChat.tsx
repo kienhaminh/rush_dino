@@ -286,7 +286,7 @@ export function BotDirectChat({
           />
           <InputGroupAddon align="block-end">
             <span className="text-xs text-muted-foreground">
-              {agent?.resolvedModel ?? agent?.modelTier ?? "Default model"}
+              {agent?.resolvedModel ?? agent?.model ?? agent?.modelTier ?? "gpt-6.2-sol"}
             </span>
             <InputGroupButton
               variant="default"

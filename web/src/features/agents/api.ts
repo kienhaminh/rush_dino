@@ -27,6 +27,7 @@ export type Agent = {
   antiJobs?: string | null;
   oversight?: OversightLevel | string | null;
   proofRequirements?: string | null;
+  model?: string | null;
   resolvedModel?: string;
   modelTier?: string;
   teamRole?: string | null;
@@ -86,6 +87,7 @@ export type AgentInput = {
   description?: string;
   systemPrompt?: string;
   rules?: string;
+  model?: string;
   modelTier?: string;
   temperament?: string;
   owns?: string;

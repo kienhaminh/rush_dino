@@ -146,8 +146,9 @@ pub struct PersistTeammateInput {
     /// The personality to assign. Omitted on create, a stable default is assigned; omitted on
     /// update, the existing one is kept. A bot that has one can never be given another.
     pub temperament: Option<String>,
+    pub model: Option<String>,
     /// The capability tier to use: fast, balanced or deep. Omitted, the existing tier is kept, and
-    /// a new bot inherits the chat model.
+    /// a new peer bot defaults to `gpt-6.2-sol` unless a tier or model is chosen.
     pub model_tier: Option<String>,
     /// What this bot owns (deliverables and definition of done).
     pub owns: Option<String>,
@@ -232,6 +233,7 @@ fn build_teammate_template(
         ("icon", &input.icon),
         ("claim_tags", &input.claim_tags),
         ("temperament", &input.temperament),
+        ("model", &input.model),
         ("model_tier", &input.model_tier),
         ("oversight", &input.oversight),
     ] {
@@ -338,6 +340,24 @@ fn build_teammate_template(
             .as_ref()
             .and_then(|teammate| teammate.model_tier.clone()),
     };
+    let model = match input.model.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.chars().count() > 120 {
+                return Err(AppError::Validation(
+                    "model must be 120 characters or fewer".to_owned(),
+                ));
+            }
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        None => match &existing {
+            Some(prev) => prev.model.clone(),
+            None if !is_main && model_tier.is_none() => {
+                Some(rushdino_providers::catalog::DEFAULT_MAIN_MODEL.to_owned())
+            }
+            None => None,
+        },
+    };
     let current = existing
         .as_ref()
         .and_then(|teammate| teammate.temperament.as_deref());
@@ -411,7 +431,7 @@ fn build_teammate_template(
             .skills
             .or_else(|| existing.as_ref().and_then(|t| t.skills.clone())),
         color: existing.as_ref().and_then(|t| t.color.clone()),
-        model: existing.as_ref().and_then(|t| t.model.clone()),
+        model,
         model_tier,
         inbox_enabled: input
             .inbox_enabled

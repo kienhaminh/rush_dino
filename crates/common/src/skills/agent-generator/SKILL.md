@@ -75,7 +75,7 @@ Attach only installed skills that match the specialty. Use `skill_search` and `s
 
 ## Create and verify
 
-Run `rushdino agent create --new` once per member. It persists a member and makes it available to the team immediately; it does not start work. Example:
+Run `rushdino agent create --new` once per member. It persists a member (defaulting to model `gpt-6.2-sol` when `--model` and `--model-tier` are omitted; pass `--model` only if a different model is requested) and makes it available to the team immediately; it does not start work. Example:
 
 ```bash
 rushdino agent create --new --name pocket-rex \

@@ -37,6 +37,15 @@ pub fn resolve_agent_model(template: &AgentTemplate, provider: &Provider) -> Age
     let ceiling = provider.model();
     if let Some(pinned) = template.model.as_deref().filter(|m| !m.trim().is_empty()) {
         let pinned = pinned.trim();
+        if pinned == rushdino_providers::catalog::DEFAULT_MAIN_MODEL
+            && provider.kind_and_auth().0 == rushdino_common::config::Provider::Anthropic
+        {
+            return AgentModel {
+                model: rushdino_providers::catalog::DEFAULT_ANTHROPIC_MODEL.to_owned(),
+                source: "default",
+                reason: "default bot model mapped to Anthropic flagship".to_owned(),
+            };
+        }
         if let Some(tier) = provider.tier_of(pinned) {
             let capped = provider.cap_tier(tier, ceiling);
             if capped < tier {
