@@ -37,15 +37,34 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
     let pool = Arc::new(db::init_pool(&home.path().join("data.db")).await.unwrap());
     db::run_migrations(&pool).await.unwrap();
     let agents = home.path().join("agents");
-    std::fs::create_dir_all(&agents).unwrap();
+    let manager = Arc::new(AgentManager::with_pool(pool.clone(), agents));
     for name in ["rex", "bronto"] {
-        std::fs::write(
-            agents.join(format!("{name}.md")),
-            format!("---\nname: {name}\ndescription: test agent\ntools: bash, read\ninbox_enabled: true\n---\n\nYou are {name}."),
-        )
-        .unwrap();
+        manager
+            .save_bot(&rushdino_agent::AgentTemplate {
+                name: name.to_owned(),
+                display_name: None,
+                description: "test agent".to_owned(),
+                system_prompt: format!("You are {name}."),
+                rules: None,
+                icon: None,
+                tools: Some("bash, read".to_owned()),
+                skills: None,
+                color: None,
+                model: None,
+                model_tier: None,
+                inbox_enabled: true,
+                claim_tags: None,
+                temperament: None,
+                owns: None,
+                anti_jobs: None,
+                oversight: None,
+                proof_requirements: None,
+                space_owner: None,
+                sandbox_policy: None,
+            })
+            .await
+            .unwrap();
     }
-    let manager = Arc::new(AgentManager::new(agents));
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
     let inbox = TeamInbox::new(store.clone(), manager.clone());
     let send = |from: &'static str, to: &'static str| {
@@ -117,15 +136,34 @@ async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
     let pool = Arc::new(db::init_pool(&home.path().join("data.db")).await.unwrap());
     db::run_migrations(&pool).await.unwrap();
     let agents = home.path().join("agents");
-    std::fs::create_dir_all(&agents).unwrap();
+    let manager = Arc::new(AgentManager::with_pool(pool.clone(), agents));
     for name in ["rex", "trike"] {
-        std::fs::write(
-            agents.join(format!("{name}.md")),
-            format!("---\nname: {name}\ndescription: test agent\ntools: bash, read\ninbox_enabled: false\n---\n\nYou are {name}."),
-        )
-        .unwrap();
+        manager
+            .save_bot(&rushdino_agent::AgentTemplate {
+                name: name.to_owned(),
+                display_name: None,
+                description: "test agent".to_owned(),
+                system_prompt: format!("You are {name}."),
+                rules: None,
+                icon: None,
+                tools: Some("bash, read".to_owned()),
+                skills: None,
+                color: None,
+                model: None,
+                model_tier: None,
+                inbox_enabled: false,
+                claim_tags: None,
+                temperament: None,
+                owns: None,
+                anti_jobs: None,
+                oversight: None,
+                proof_requirements: None,
+                space_owner: None,
+                sandbox_policy: None,
+            })
+            .await
+            .unwrap();
     }
-    let manager = Arc::new(AgentManager::new(agents));
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
     let inbox = TeamInbox::new(store.clone(), manager);
     store

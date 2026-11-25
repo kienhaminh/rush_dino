@@ -1,9 +1,9 @@
 ---
-title: "Team"
-description: "Teammates the operator defines, and how Main hands work to them."
+title: "Bots & Peer Rules"
+description: "Peer bots stored in SQLite, self-declared operating rules, and how Dino and bots collaborate."
 ---
 
-A team is Main plus the bots the operator creates. A new install has Main alone.
+RushDino uses a flat **Peer Bots** model: **Dino** (`main`) is the Primary Bot, and every custom bot lives in the SQLite `bots` table. A fresh install starts with Dino alone—no bots are pre-bundled.
 
 <Info>**Status:** Built.</Info>
 
@@ -11,13 +11,10 @@ A team is Main plus the bots the operator creates. A new install has Main alone.
 
 ```mermaid
 flowchart LR
-  Op["Operator"] -->|message| Main
-  Main -->|"message_agent (async inbox)"| A["Teammate A"]
-  Main -->|"message_agent"| B["Teammate B"]
-  A <-->|"message_agent (auto-wake)"| B
-  A -->|"reply / auto-wake"| Main
-  B -->|"reply / auto-wake"| Main
-  Main -->|"one answer"| Op
+  Op["Operator"] -->|message| Main["Dino (Primary Bot)"]
+  Main <-->|"message_agent / assign (async inbox)"| A["Bot A"]
+  Main <-->|"message_agent / assign"| B["Bot B"]
+  A <-->|"message_agent / handoff (auto-wake)"| B
   UI["UI action"] --> BG["Background session (read-only)"]
 ```
 
@@ -33,34 +30,31 @@ flowchart LR
 
 Why: UI actions in Main would block typed messages and mix machine-made prompts into the operator's conversation. Invisible sessions are rejected because the operator must see progress and failures. A background session reads untrusted content (a folder, a disk listing) with nobody watching; as Main it could manage RushDino or put words in the operator's chat, so its authority matches its read-only tool scope. Rejected: giving it the whole agent tier, since processes and inbox messages are writes no UI action needs.
 
-### Definitions and sessions
+### Definitions, rules, and sessions
 
-- **One set of definitions.** An Agent's instructions, Bot contract (`owns`, `anti_jobs`, `oversight`, `proof_requirements`), skills, tools and model preferences are stored as a file, defined once for the install and are not copied per task. A new home starts with Main alone: startup installs no teammate and the operator creates the team.
-- **Anti-generalist rule.** Split a teammate only when goal, tools, working style, oversight boundary or cadence differs; avoid vague "general helper" definitions without concrete `owns` and `proof_requirements`. New teammates default to `review` oversight and `inbox_enabled: true`.
-- **Sessions are isolated.** Session identity, transcript, workspace, queue and authority are independent of the definition. Reusing an Agent never transfers another execution's context or permissions.
-- **Only Main changes the team.** Of agents, only Main creates or changes a lasting definition, and only on an explicit operator request. Other sessions may read definitions.
-- **A Space's teammates join the same team.** They carry their Space as owner (`space_owner`), are brought by the Space while it is on (never created, overwritten, or deleted by Main), and vanish cleanly when the Space is switched off without touching operator-created teammates.
-- **A session is not a sandbox.** Security levels, the fence, tool scope and run cancellation apply to every session.
+- **Database-backed bot definitions.** Each bot's `display_name`, `description`, `system_prompt`, self-declared multi-line `rules`, Bot contract (`owns`, `anti_jobs`, `oversight`, `proof_requirements`), skills, tools, and model preferences live in the SQLite `bots` table—not in `.md`/`.toml` template files. A fresh home starts with Dino alone.
+- **Flexible creation & self-declared rules.** Creating a bot accepts natural names (generating an ID slug automatically when needed), optional description, and multi-line `rules`. Bots default to `review` oversight and `inbox_enabled: true`.
+- **Peer coordination & rule sharing.** Bots operate as peers rather than locked subordinates: any active bot can create or update peer bots and rules (`POST /api/agents`), assign or hand off work (`POST /api/agents/:id/assign`, `POST /api/agents/:id/handoff`, `message_agent`), and read Space metadata (`GET /api/spaces`). Deleting bot definitions (`DELETE /api/agents/:id`), credentials, and the host Security level remain protected (`Main` / operator-only) so peer bots cannot accidentally delete definitions or loosen system-wide security.
+- **Sessions are isolated.** Session identity, transcript, workspace directory, queue, and authority stay independent of the bot definition. Reusing a bot never transfers another execution's context or permissions.
+- **A session is not a sandbox.** Security levels, the fence, tool scope, and run cancellation apply to every session.
 
-Why: per-task copies of agents drift and multiply. One definition per Agent with isolated sessions and an explicit Bot contract keeps role boundaries and verification clear without leaking context or authority between sessions.
+Why: storing bots in SQLite eliminates drift between disk templates and runtime state, avoids legacy `.toml` defaults breaking inbox delivery, and lets bots follow Grok-Bot-style self-declared rules and peer collaboration while independent Safety/Security gates protect destructive and credential boundaries.
 
 ### Live roster and recurring loops
 
-- **Six working moods.** Every teammate surfaces a live [Working mood](/glossary#working-mood) (`idle`, `focused`, `researching`, `collaborating`, `waiting_approval`, `blocked`) along with its active task and pending inbox count, derived from `runtime_runs`, `agent_messages`, pending `input_requests`, and `auto_pause` health.
-- **Recurring agent loops.** Operators can configure recurring schedules (an interval in seconds or a 5-field UTC cron expression) that dispatch prompts into a teammate's durable inbox when due or triggered manually. Loops respect `auto_pause`: when a teammate is auto-paused, scheduled and manual dispatches skip/refuse enqueueing new work until the operator resumes the teammate.
+- **Six working moods.** Every bot surfaces a live [Working mood](/glossary#working-mood) (`idle`, `focused`, `researching`, `collaborating`, `waiting_approval`, `blocked`) along with its active task and pending inbox count, derived from `runtime_runs`, `agent_messages`, pending `input_requests`, and `auto_pause` health.
+- **Recurring agent loops.** Operators can configure recurring schedules (an interval in seconds or a 5-field UTC cron expression) that dispatch prompts into a bot's durable inbox when due or triggered manually. Loops respect `auto_pause`: when a bot is auto-paused, scheduled and manual dispatches skip/refuse enqueueing new work until resumed.
 
-Why: live working moods let the operator tell at a glance whether a teammate is researching, collaborating, waiting on approval, or paused without digging through raw transcripts, while inbox-backed recurring loops reuse the same durable queueing, tracing, and auto-pause safety bounds as interactive assignments.
+Why: live working moods let the operator tell at a glance whether a bot is researching, collaborating, waiting on approval, or paused without digging through raw transcripts, while inbox-backed recurring loops reuse the same durable queueing, tracing, and auto-pause safety bounds as interactive assignments.
 
-### Team messaging
+### Peer messaging
 
-- **One mechanism for all team coordination.** Main does simple work itself and hands focused work to teammates with `message_agent` (or `rushdino agent message` in `bash`, sharing the same domain store). There is no second synchronous delegation runtime.
-- **Typed message contract.** A message carries `kind` (`request`, `handoff`, `question`, `deliverable`, `review_request`, `blocker`), optional `model_tier` (Main-only, default `fast`), `expected_proof`, `boundaries` (task-specific anti-jobs), `oversight_override` (tighten-only: `hand_over` -> `review` -> `approve`, never loosened), and `artifact_refs`.
-- **Context and provenance propagation.** Every message carries `mission_id`, `root_chat_conversation_id` (so teammate shell approval cards appear in the operator's chat), `root_run_id`, `permission_policy`, and `permission_verified` (true only when originating from an authenticated operator turn or propagated from a verified message, enabling Auto Review safely across autonomous chains).
-- **Auto-wake and reply routing.** Teammates default to `inbox_enabled: true` and wake automatically on pending messages. When a teammate finishes a message from Main or messages `main`, the dispatcher automatically wakes Main on the originating chat lane (using untrusted agent-turn framing so teammate text never forges operator authority or Pinned instructions) to verify proof and synthesize one answer. Replies between teammates wake the requesting teammate once per hop (never replying to a reply).
-- **Loop and cycle bounds.** Self-messaging is refused. Two non-Main teammates may trade at most 4 new messages in 10 minutes (`pair_streak`), and a `mission_id` stops at `max_mission_hops` (12) to prevent runaway loops.
-- **Queueing and isolation.** Inbox work queues per teammate and originating conversation. Work from different conversations runs side by side; messages from one conversation keep their order. Each teammate runs in its own workspace and cannot manage the team.
-
-Why: a single asynchronous Actor Messaging model keeps Main's chat responsive while teammates collaborate autonomously across roles and Spaces, preserves durable SQLite state across restarts, routes approvals and verified task provenance cleanly without nested call-stack checkpoints, and prevents runaway agent loops.
+- **One mechanism for all bot coordination.** Dino does simple work directly and hands focused work to bots with `message_agent` (or `rushdino agent message` in `bash`, sharing the same durable inbox). Peer bots use the exact same `message_agent` and `/api/agents/:id/assign` / `/handoff` paths with one another.
+- **Typed message contract.** A message carries `kind` (`request`, `handoff`, `question`, `deliverable`, `review_request`, `blocker`), optional `model_tier` (`fast`, `balanced`, `deep`), `expected_proof`, `boundaries` (task-specific anti-jobs), `oversight_override` (tighten-only: `hand_over` -> `review` -> `approve`, never loosened), and `artifact_refs`.
+- **Context and provenance propagation.** Every message carries `mission_id`, `root_chat_conversation_id` (so shell approval cards appear in the operator's chat), `root_run_id`, `permission_policy`, and `permission_verified` (true only when originating from an authenticated operator turn or propagated from a verified message, enabling Auto Review safely across autonomous chains).
+- **Auto-wake and reply routing.** Bots default to `inbox_enabled: true` and wake automatically on pending messages. When a bot finishes a message from Dino or messages `main`, the dispatcher automatically wakes Dino on the originating chat lane (using untrusted agent-turn framing so peer bot text never forges operator authority or Pinned instructions) to verify proof and synthesize one answer. Replies between bots wake the requesting bot once per hop (never replying to a reply).
+- **Loop and cycle bounds.** Self-messaging is refused. Two non-Main bots may trade at most 4 new messages in 10 minutes (`pair_streak`), and a `mission_id` stops at `max_mission_hops` (12) to prevent runaway loops.
+- **Queueing and isolation.** Inbox work queues per bot and originating conversation. Work from different conversations runs side by side; messages from one conversation keep their order. Each bot runs in its own workspace folder.
 
 ### One answer
 
@@ -83,15 +77,16 @@ Why: forwarded reports read as several voices and bury the answer. Work that wen
 
 | Path | Holds |
 | --- | --- |
-| `crates/agent/src/agent_manager.rs` | Agent definitions and their workspaces |
+| `crates/common/migrations/20261125020000_bots_table.sql` | SQLite `bots` table schema |
+| `crates/agent/src/agent_manager.rs` | DB-backed bot definitions and workspace isolation |
 | `crates/agent/src/agent_progress.rs` | Live working mood derivation and progress lanes |
 | `crates/agent/src/agent_loops.rs` | Recurring agent loop store, schedule parser, and dispatcher |
 | `crates/agent/src/tools/message_agent.rs` | The `message_agent` tool |
 | `crates/agent/src/agent_message_store.rs` | Durable mission and message store |
-| `crates/agent/src/team_inbox.rs` | Team messaging rules and loop bounds |
+| `crates/agent/src/team_inbox.rs` | Peer messaging rules and loop bounds |
 | `crates/agent/src/inbox_dispatcher.rs` | Dispatch of queued inbox work, loop heartbeat, and Main wake-up |
 | `crates/agent/src/sessions.rs` | Listing sessions and what a caller may see |
-| `crates/server/src/routes/agents.rs` | Agent management routes |
-| `crates/server/src/routes/agent_loops.rs` | Recurring agent loop CRUD and run routes |
+| `crates/server/src/routes/agents.rs` | Bot runtime and management routes |
+| `crates/server/src/routes/agent_loops.rs` | Recurring bot loop CRUD and run routes |
 | `crates/server/src/routes/background_runs.rs` | Starting and listing background runs for UI actions |
-| `web/src/features/agents` | The team screen |
+| `web/src/features/agents` | The bots management screen |

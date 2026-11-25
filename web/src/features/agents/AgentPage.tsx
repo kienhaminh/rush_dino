@@ -124,6 +124,7 @@ export function AgentPage() {
             </DetailSection>
             <DetailSection title="Bot contract">
               <dl>
+                <DetailRow label="Rules" value={agent.rules} />
                 <DetailRow label="Owns" value={agent.owns} />
                 <DetailRow label="Anti-jobs" value={agent.antiJobs} />
                 <DetailRow
@@ -227,15 +228,15 @@ export function AgentPage() {
           </>
         ) : !agent && list.isSuccess && runtime.isSuccess ? (
           <EmptyState
-            title="Agent unavailable"
-            description="Its definition may have changed or been removed. Return to the team to reload available agents."
+            title="Bot unavailable"
+            description="Its definition may have changed or been removed. Return to Bots to reload available bots."
           >
             <Button
               variant="link"
               nativeButton={false}
               render={<Link to="/agents" />}
             >
-              Back to Agents
+              Back to Bots
             </Button>
           </EmptyState>
         ) : null}

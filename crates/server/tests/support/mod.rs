@@ -160,6 +160,49 @@ pub async fn build_configured_test_app(
     build_test_app_with_spaces(home, config, credentials, Vec::new()).await
 }
 
+/// Seeds a peer bot row directly in SQLite `bots` for tests.
+pub async fn seed_bot(
+    pool: Arc<sqlx::SqlitePool>,
+    home: &Path,
+    template: rushdino_agent::AgentTemplate,
+) {
+    let manager = rushdino_agent::AgentManager::with_pool(pool, home.join("agents"));
+    manager.save_bot(&template).await.expect("seed bot in db");
+}
+
+/// Opens `home/data.db`, applies migrations if needed, and persists a bot in `bots`.
+pub async fn seed_bot_at_home(home: &Path, template: rushdino_agent::AgentTemplate) {
+    let pool = Arc::new(test_pool(home).await);
+    seed_bot(pool.clone(), home, template).await;
+    pool.close().await;
+}
+
+/// Builds a minimal [`AgentTemplate`] for test fixtures.
+pub fn bot_template(name: &str, description: &str, system_prompt: &str) -> rushdino_agent::AgentTemplate {
+    rushdino_agent::AgentTemplate {
+        name: name.to_owned(),
+        display_name: None,
+        description: description.to_owned(),
+        system_prompt: system_prompt.to_owned(),
+        rules: None,
+        icon: None,
+        tools: None,
+        skills: None,
+        color: None,
+        model: None,
+        model_tier: None,
+        inbox_enabled: true,
+        claim_tags: None,
+        temperament: None,
+        owns: None,
+        anti_jobs: None,
+        oversight: None,
+        proof_requirements: None,
+        space_owner: None,
+        sandbox_policy: None,
+    }
+}
+
 /// `build_configured_test_app` for a build that lists `spaces`.
 pub async fn build_test_app_with_spaces(
     home: &Path,
@@ -169,10 +212,6 @@ pub async fn build_test_app_with_spaces(
 ) -> (axum::Router, rushdino_server::AppState) {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
     config.data_dir = home.to_path_buf();
-    std::fs::write(
-        home.join("agents").join("software-engineer.md"),
-        "---\nname: software-engineer\ndescription: Offline smoke agent\n---\n\nYou are the offline smoke-test agent.\n",
-    ).expect("seed default agent");
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
     config.save_to_path(&config_path).expect("save config");
@@ -180,6 +219,16 @@ pub async fn build_test_app_with_spaces(
         .save_to_path(&credentials_path)
         .expect("save fixture credentials");
     let pool = Arc::new(test_pool(home).await);
+    seed_bot(
+        pool.clone(),
+        home,
+        bot_template(
+            "software-engineer",
+            "Offline smoke agent",
+            "You are the offline smoke-test agent.",
+        ),
+    )
+    .await;
     let brings_secret = credentials
         .api_secret()
         .is_some_and(|secret| !generated_secrets().contains(secret));

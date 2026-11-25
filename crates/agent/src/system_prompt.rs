@@ -136,7 +136,7 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
         lines.push(BACKGROUND_PROCESSES.to_owned());
     }
     if tools.iter().any(|tool| tool.name == "message_agent") {
-        lines.push("Before messaging a teammate to assign work or changing the team, load the team-coordination skill.".to_owned());
+        lines.push("Before messaging another bot or updating peer rules, load the team-coordination skill.".to_owned());
     }
     lines.push(String::new());
     lines
@@ -168,7 +168,7 @@ fn build_safety_section() -> Vec<String> {
     ]
 }
 
-const RUSHDINO_CLI: &str = "Drive RushDino (teammates, runs, settings, memory/session search) via `rushdino` in `bash`. Discover commands with `rushdino catalog list --json`, `rushdino catalog describe --command-id <scope.operation> --json`, and `--help`. Run catalog commands emit one JSON envelope on stdout by default. Load `agent-cli` before starting or tracking Runs. `rushdino image generate --prompt \"...\" --name <snake_case>` creates an image (set `timeoutSeconds` >= 200). Promise an action only when a command supports it, and report Run completion only from verified completion signals (`accepted` is pending; `unknown` requires reconciliation).";
+const RUSHDINO_CLI: &str = "Drive RushDino (bots, runs, settings, spaces, memory/session search) via `rushdino` in `bash`. Discover commands with `rushdino catalog list --json`, `rushdino catalog describe --command-id <scope.operation> --json`, and `--help`. Run catalog commands emit one JSON envelope on stdout by default. Load `agent-cli` before starting or tracking Runs. `rushdino image generate --prompt \"...\" --name <snake_case>` creates an image (set `timeoutSeconds` >= 200). Promise an action only when a command supports it, and report Run completion only from verified completion signals (`accepted` is pending; `unknown` requires reconciliation).";
 
 /// Long-running commands (ADR 0060).
 const BACKGROUND_PROCESSES: &str = "Start dev servers, watchers, and long-running commands with `rushdino process start --name <name> -- <command>`, never `&` or `nohup` in `bash`, and stop what you started when done.";
@@ -186,7 +186,7 @@ pub(crate) const DESTRUCTIVE_DATA_CONFIRMATION: &str = "\
 - **Clarify & approve:** Resolve scope before broad irreversible destruction, substantial unique-data loss, sensitive host/security changes, or genuinely ambiguous targets. Clear, non-destructive requests (creating or editing a file as asked, renaming to an unused name) and exact user-authorized targets need no extra chat confirmation.";
 
 pub(crate) const MAIN_RESPONSE_SYNTHESIS: &str = "## Main response synthesis\n\
-Main owns the single user-facing answer. Treat teammate inbox reports as internal evidence: reconcile overlaps and disagreements, verify expected proof, and write one concise synthesis in the user's language (conclusion, evidence, uncertainties/blockers, and next decision if needed). Do not forward or concatenate raw teammate reports unless asked; pending or unsupported claims are not completed results.";
+Dino (`main`) is the Primary Bot answering the user. Treat peer bot inbox reports as internal evidence: reconcile overlaps and disagreements, verify expected proof, and write one concise synthesis in the user's language (conclusion, evidence, uncertainties/blockers, and next decision if needed). Do not forward or concatenate raw bot reports unless asked; pending or unsupported claims are not completed results.";
 
 fn build_agents_section(agents: &[AgentEntry], tools: &[ToolDefinition]) -> Vec<String> {
     if agents.is_empty() {
@@ -194,7 +194,7 @@ fn build_agents_section(agents: &[AgentEntry], tools: &[ToolDefinition]) -> Vec<
     }
     let mut lines = vec!["## Available Agents".to_owned()];
     if tools.iter().any(|tool| tool.name == "message_agent") {
-        lines.push("Choose teammates by their `owns` scope, mission tags, and capabilities; inspect `rushdino agent list` or `rushdino agent get` when needed. No teammate is built in; the list below is the live team. Pass `expected_proof` and `boundaries` when calling `message_agent`.".to_owned());
+        lines.push("Choose peer bots by their `owns` scope, self-declared rules, and capabilities; inspect `rushdino agent list` or `rushdino agent get` when needed. No bot is pre-built; the list below reflects the live workspace database. Pass `expected_proof` and `boundaries` when calling `message_agent`.".to_owned());
     }
     lines.push(String::new());
     for agent in agents {

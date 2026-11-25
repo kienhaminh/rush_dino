@@ -125,11 +125,15 @@ async fn the_server_asks_when_jev_rates_a_command_risky() {
     credentials
         .save_to_path(&home.path().join("credentials.toml"))
         .expect("save credentials");
-    std::fs::write(
-        home.path().join("agents").join("software-engineer.md"),
-        "---\nname: software-engineer\ndescription: Offline agent\n---\n\nYou are the offline test agent.\n",
+    crate::support::seed_bot_at_home(
+        home.path(),
+        crate::support::bot_template(
+            "software-engineer",
+            "Offline agent",
+            "You are the offline test agent.",
+        ),
     )
-    .expect("seed agent");
+    .await;
 
     let endpoint = format!("{}/jev", jev_server.base);
     let server = start_server_with_env(

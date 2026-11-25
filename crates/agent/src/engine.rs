@@ -155,6 +155,11 @@ pub(crate) async fn persist_usage_metric_from_execution(
 }
 
 impl AgentEngine {
+    /// Loads persisted peer bots from SQLite into the engine's live roster.
+    pub async fn hydrate_bots(&self) -> Result<()> {
+        self.agent_manager.hydrate().await
+    }
+
     pub fn start_background_work(self: &Arc<Self>) {
         self.inbox_dispatcher.set_engine(Arc::downgrade(self));
         let mut task = self

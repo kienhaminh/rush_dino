@@ -86,6 +86,21 @@ impl SpaceHost {
             .collect()
     }
 
+    /// Clones every Space-bundled skill currently on, paired with its Space id.
+    pub fn active_skills(&self) -> Vec<(String, Skill)> {
+        self.skills
+            .read()
+            .expect("space skills lock poisoned")
+            .iter()
+            .flat_map(|(space_id, items)| {
+                items
+                    .iter()
+                    .cloned()
+                    .map(move |skill| (space_id.clone(), skill))
+            })
+            .collect()
+    }
+
     /// Installs or upgrades each Space `enabled` lists, keeps the functions of those that are on,
     /// and publishes them to `registry` when provided. A Space that fails to install or validate
     /// stays off with its error in `status`; the others still apply.

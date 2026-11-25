@@ -114,6 +114,6 @@ pub use usage_metrics_store::{UsageMetricSnapshot, UsageMetricsStore};
 
 pub use team_ops::{
     assign_work, create_agent, default_temperament, handoff, list_teammates, persist_teammate,
-    teammate_is_data_capable, validate_oversight, AssignWorkInput, AssignmentRecord, HandoffInput,
-    PersistTeammateInput, DEFAULT_TEMPERAMENTS, OPERATOR_ID,
+    persist_teammate_async, teammate_is_data_capable, validate_oversight, AssignWorkInput,
+    AssignmentRecord, HandoffInput, PersistTeammateInput, DEFAULT_TEMPERAMENTS, OPERATOR_ID,
 };

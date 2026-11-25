@@ -9,18 +9,19 @@ use rushdino_common::{AppError, Result};
 
 use super::{
     agent_runtime_view::{self, AgentSkillRecord, AgentToolSection},
-    agent_view::{agent_definition_path, agent_to_list_item, agent_workspace},
+    agent_view::{agent_to_list_item, agent_workspace},
 };
 use crate::state::AppState;
 
 pub use super::agent_view::AgentListItem;
 
-pub(crate) fn offline_agent_manager(state: &AppState) -> AgentManager {
-    let manager = AgentManager::new(state.config().data_dir.join("agents"));
+pub(crate) async fn offline_agent_manager(state: &AppState) -> Result<AgentManager> {
+    let manager = AgentManager::with_pool(state.pool(), state.config().data_dir.join("agents"));
+    manager.hydrate().await?;
     if let Some(spaces) = state.runtime.spaces() {
         manager.set_space_teammates(spaces.active_teammates());
     }
-    manager
+    Ok(manager)
 }
 
 #[derive(Debug, Serialize)]
@@ -46,7 +47,10 @@ pub struct AgentFileRecord {
 pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
     let engine = state.engine_opt();
     let config = state.config();
-    let offline_manager = engine.is_none().then(|| offline_agent_manager(&state));
+    let offline_manager = match engine.as_ref() {
+        Some(_) => None,
+        None => Some(offline_agent_manager(&state).await?),
+    };
     let mut items = match engine.as_ref() {
         Some(engine) => engine.list_agent_templates(),
         None => rushdino_agent::list_teammates(
@@ -146,22 +150,25 @@ pub async fn get_agent_runtime(
 
     let agent = match engine.as_ref() {
         Some(engine) => engine.get_agent_template(&id),
-        None => offline_agent_manager(&state).get(&id),
+        None => offline_agent_manager(&state).await?.get(&id),
     }
     .ok_or_else(|| AppError::Validation(format!("unknown agent: {id}")))?;
 
     let agents_dir = config.data_dir.join("agents");
-    let file = if let Some(owner) = agent.space_owner.as_deref() {
-        AgentFileRecord {
-            name: format!("{id}.md"),
-            path: format!("space:{owner}"),
-            size: format_bytes(agent.system_prompt.len() as u64),
-            updated_at: "Space-managed".to_owned(),
-            missing: false,
-            content: agent.system_prompt.clone(),
-        }
-    } else {
-        read_agent_file_record(&agents_dir, &id)
+    let file = AgentFileRecord {
+        name: "instructions.md".to_owned(),
+        path: match agent.space_owner.as_deref() {
+            Some(owner) => format!("space:{owner}"),
+            None => format!("db:bots/{id}"),
+        },
+        size: format_bytes(agent.system_prompt.len() as u64),
+        updated_at: if agent.space_owner.is_some() {
+            "Space-managed".to_owned()
+        } else {
+            "Database".to_owned()
+        },
+        missing: false,
+        content: agent.system_prompt.clone(),
     };
     let mut files = vec![file];
 
@@ -230,26 +237,63 @@ pub async fn update_agent_file(
 
     let agents_dir = config.data_dir.join("agents");
 
-    // Determine path based on if it's the core agent definition or a workspace file
-    let path = if is_agent_definition_file(&file_name, &agent_id) {
-        agent_definition_path(&agents_dir, &agent_id)
-    } else {
-        let workspace_dir = agents_dir.join(&agent_id);
-        fs::create_dir_all(&workspace_dir)
-            .map_err(|e| AppError::Agent(format!("failed to create workspace dir: {e}")))?;
-        workspace_dir.join(&file_name)
-    };
+    if is_agent_definition_file(&file_name, &agent_id) {
+        let updated = match state.engine_opt() {
+            Some(engine) => {
+                let existing = engine
+                    .get_agent_template(&agent_id)
+                    .ok_or_else(|| AppError::Validation(format!("unknown agent: {agent_id}")))?;
+                engine
+                    .persist_teammate(rushdino_agent::PersistTeammateInput {
+                        name: agent_id.clone(),
+                        display_name: existing.display_name,
+                        description: existing.description,
+                        system_prompt: payload.content,
+                        ..Default::default()
+                    })
+                    .await?
+            }
+            None => {
+                let offline = offline_agent_manager(&state).await?;
+                let existing = offline
+                    .get(&agent_id)
+                    .ok_or_else(|| AppError::Validation(format!("unknown agent: {agent_id}")))?;
+                rushdino_agent::persist_teammate_async(
+                    &offline,
+                    rushdino_agent::PersistTeammateInput {
+                        name: agent_id.clone(),
+                        display_name: existing.display_name,
+                        description: existing.description,
+                        system_prompt: payload.content,
+                        ..Default::default()
+                    },
+                )
+                .await?
+            }
+        };
+        return Ok(Json(AgentFileRecord {
+            name: file_name,
+            path: format!("db:bots/{agent_id}"),
+            size: format_bytes(updated.system_prompt.len() as u64),
+            updated_at: "Database".to_owned(),
+            missing: false,
+            content: updated.system_prompt,
+        }));
+    }
+
+    let workspace_dir = agents_dir.join(&agent_id);
+    fs::create_dir_all(&workspace_dir)
+        .map_err(|e| AppError::Agent(format!("failed to create workspace dir: {e}")))?;
+    let path = workspace_dir.join(&file_name);
 
     fs::write(&path, &payload.content)
         .map_err(|e| AppError::Agent(format!("failed to write file: {e}")))?;
 
-    let record = if is_agent_definition_file(&file_name, &agent_id) {
-        read_agent_file_record(&agents_dir, &agent_id)
-    } else {
-        read_workspace_file_record(&agents_dir, &agent_id, &file_name)
-    };
-
-    Ok(Json(record))
+    Ok(Json(read_workspace_file_record(
+        &agents_dir,
+        &agent_id,
+        &file_name,
+    )))
 }
 
 pub async fn delete_agent(
@@ -262,7 +306,7 @@ pub async fn delete_agent(
 
     match state.engine_opt() {
         Some(engine) => engine.delete_agent_template(&agent_id).await?,
-        None => offline_agent_manager(&state).delete(&agent_id)?,
+        None => offline_agent_manager(&state).await?.delete_bot(&agent_id).await?,
     }
     Ok(Json(serde_json::json!({ "deleted": true, "id": agent_id })))
 }
@@ -272,45 +316,9 @@ fn is_valid_agent_id(id: &str) -> bool {
 }
 
 fn is_agent_definition_file(file_name: &str, agent_id: &str) -> bool {
-    file_name == format!("{agent_id}.md") || file_name == format!("{agent_id}.toml")
-}
-
-fn read_agent_file_record(agents_dir: &std::path::Path, agent_id: &str) -> AgentFileRecord {
-    let path = agent_definition_path(agents_dir, agent_id);
-    let path_display = path.display().to_string();
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(|| format!("{agent_id}.md"));
-    match fs::read_to_string(&path) {
-        Ok(content) => {
-            let size = fs::metadata(&path)
-                .map(|m| format_bytes(m.len()))
-                .unwrap_or_else(|_| "-".to_owned());
-            let updated_at = fs::metadata(&path)
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .map(|modified| DateTime::<Utc>::from(modified).to_rfc3339())
-                .unwrap_or_else(|| "-".to_owned());
-            AgentFileRecord {
-                name: file_name,
-                path: path_display,
-                size,
-                updated_at,
-                missing: false,
-                content,
-            }
-        }
-        Err(_) => AgentFileRecord {
-            name: file_name,
-            path: path_display,
-            size: "0 B".to_owned(),
-            updated_at: "missing".to_owned(),
-            missing: true,
-            content: String::new(),
-        },
-    }
+    file_name == "instructions.md"
+        || file_name == format!("{agent_id}.md")
+        || file_name == format!("{agent_id}.toml")
 }
 
 fn read_workspace_file_record(

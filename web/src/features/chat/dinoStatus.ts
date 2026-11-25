@@ -22,11 +22,11 @@ const toolLabels: Record<string, string> = {
   edit: "Editing a file",
   bash: "Running a command",
   command: "Running a command",
-  message_agent: "Messaging a teammate",
-  spawn_agents: "Starting teammates",
-  agent_team: "Coordinating the team",
-  session_send: "Messaging a teammate",
-  message: "Messaging a teammate",
+  message_agent: "Messaging a bot",
+  spawn_agents: "Starting bots",
+  agent_team: "Coordinating bots",
+  session_send: "Messaging a bot",
+  message: "Messaging a bot",
   session_manage: "Managing sessions",
   agent_inbox: "Checking the inbox",
   agent_delete: "Removing an agent",
@@ -72,7 +72,7 @@ export function dinoStatus(
   }
   if (liveTeammates > 1) {
     return {
-      label: `Working with ${liveTeammates} teammates`,
+      label: `Working with ${liveTeammates} bots`,
       tone: "working",
     };
   }

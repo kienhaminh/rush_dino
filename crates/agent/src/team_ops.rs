@@ -129,12 +129,14 @@ pub fn assign_temperament(name: &str, current: Option<&str>, asked: &str) -> Res
     }
 }
 
-/// Input for creating or updating a named teammate on disk.
+/// Input for creating or updating a named bot in SQLite.
 #[derive(Debug, Clone, Default)]
 pub struct PersistTeammateInput {
     pub name: String,
+    pub display_name: Option<String>,
     pub description: String,
     pub system_prompt: String,
+    pub rules: Option<String>,
     pub icon: Option<String>,
     pub tools: Option<String>,
     pub skills: Option<String>,
@@ -142,12 +144,12 @@ pub struct PersistTeammateInput {
     pub data_capable: bool,
     pub claim_tags: Option<String>,
     /// The personality to assign. Omitted on create, a stable default is assigned; omitted on
-    /// update, the existing one is kept. An agent that has one can never be given another.
+    /// update, the existing one is kept. A bot that has one can never be given another.
     pub temperament: Option<String>,
     /// The capability tier to use: fast, balanced or deep. Omitted, the existing tier is kept, and
-    /// a new agent inherits the chat model.
+    /// a new bot inherits the chat model.
     pub model_tier: Option<String>,
-    /// What this teammate owns (deliverables and definition of done).
+    /// What this bot owns (deliverables and definition of done).
     pub owns: Option<String>,
     /// Actions prohibited without explicit approval.
     pub anti_jobs: Option<String>,
@@ -155,7 +157,7 @@ pub struct PersistTeammateInput {
     pub oversight: Option<String>,
     /// Required proof of work before reporting completion.
     pub proof_requirements: Option<String>,
-    /// Create only: fail instead of overwriting an agent with the same id.
+    /// Create only: fail instead of overwriting a bot with the same id.
     pub create: bool,
 }
 
@@ -220,8 +222,7 @@ pub fn create_agent(
     persist_teammate(manager, input)
 }
 
-/// Persist (create or update) a teammate via [`AgentManager::save`], then reload it.
-pub fn persist_teammate(
+fn build_teammate_template(
     manager: &AgentManager,
     input: PersistTeammateInput,
 ) -> Result<AgentTemplate> {
@@ -232,10 +233,7 @@ pub fn persist_teammate(
         ("claim_tags", &input.claim_tags),
         ("temperament", &input.temperament),
         ("model_tier", &input.model_tier),
-        ("owns", &input.owns),
-        ("anti_jobs", &input.anti_jobs),
         ("oversight", &input.oversight),
-        ("proof_requirements", &input.proof_requirements),
     ] {
         if value
             .as_ref()
@@ -246,15 +244,19 @@ pub fn persist_teammate(
             )));
         }
     }
-    let name = normalize_agent_name(&input.name);
-    if name.is_empty() {
-        return Err(AppError::Validation("agent name is required".to_owned()));
+    let raw_name = input.name.trim();
+    if raw_name.is_empty() {
+        return Err(AppError::Validation("bot name is required".to_owned()));
     }
+    let slug = normalize_agent_name(raw_name);
+    let name = if slug.is_empty() {
+        let suffix = Uuid::new_v4().simple().to_string();
+        format!("bot-{}", &suffix[..8])
+    } else {
+        slug
+    };
 
-    let description = flatten_front_matter(&input.description);
-    if description.is_empty() {
-        return Err(AppError::Validation("description is required".to_owned()));
-    }
+    let description = input.description.trim().to_owned();
 
     let existing = manager.get(&name);
     if let Some(owner) = existing.as_ref().and_then(|t| t.space_owner.as_deref()) {
@@ -262,21 +264,46 @@ pub fn persist_teammate(
             kind: rushdino_common::error::RefusalKind::Conflict,
             code: "space_owned",
             message: format!(
-                "teammate `{name}` is owned by space `{owner}` and cannot be overwritten"
+                "bot `{name}` is owned by space `{owner}` and cannot be overwritten"
             ),
         });
     }
     if input.create && existing.is_some() {
         return Err(AppError::Conflict(format!(
-            "an agent with id {name:?} already exists"
+            "a bot with id {name:?} already exists"
         )));
     }
+
+    let display_name = match input.display_name.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        None => match &existing {
+            Some(prev) => {
+                if raw_name != prev.name {
+                    Some(raw_name.to_owned())
+                } else {
+                    prev.display_name.clone()
+                }
+            }
+            None => Some(raw_name.to_owned()),
+        },
+    };
+    let effective_label = display_name.as_deref().unwrap_or(&name);
+
     let system_prompt = if input.system_prompt.trim().is_empty() {
         existing
             .as_ref()
             .map(|teammate| teammate.system_prompt.clone())
             .filter(|prompt| !prompt.is_empty())
-            .unwrap_or_else(|| format!("You are {name}, a local teammate. {description}"))
+            .unwrap_or_else(|| {
+                if description.is_empty() {
+                    format!("You are {effective_label}, an autonomous peer bot.")
+                } else {
+                    format!("You are {effective_label}, an autonomous peer bot. {description}")
+                }
+            })
     } else {
         input.system_prompt.trim().to_owned()
     };
@@ -315,29 +342,45 @@ pub fn persist_teammate(
             .and_then(|teammate| teammate.oversight)
             .or_else(|| existing.is_none().then_some(OversightLevel::Review)),
     };
+    let rules = match input.rules.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        None => existing.as_ref().and_then(|t| t.rules.clone()),
+    };
     let owns = input
         .owns
         .as_deref()
-        .map(flatten_front_matter)
+        .map(str::trim)
         .filter(|value| !value.is_empty())
+        .map(str::to_owned)
         .or_else(|| existing.as_ref().and_then(|t| t.owns.clone()));
     let anti_jobs = input
         .anti_jobs
         .as_deref()
-        .map(flatten_front_matter)
+        .map(str::trim)
         .filter(|value| !value.is_empty())
+        .map(str::to_owned)
         .or_else(|| existing.as_ref().and_then(|t| t.anti_jobs.clone()));
     let proof_requirements = input
         .proof_requirements
         .as_deref()
-        .map(flatten_front_matter)
+        .map(str::trim)
         .filter(|value| !value.is_empty())
-        .or_else(|| existing.as_ref().and_then(|t| t.proof_requirements.clone()));
+        .map(str::to_owned)
+        .or_else(|| {
+            existing
+                .as_ref()
+                .and_then(|t| t.proof_requirements.clone())
+        });
 
-    let template = AgentTemplate {
-        name: name.clone(),
+    Ok(AgentTemplate {
+        name,
+        display_name,
         description,
         system_prompt,
+        rules,
         icon: input
             .icon
             .or_else(|| existing.as_ref().and_then(|t| t.icon.clone())),
@@ -361,12 +404,33 @@ pub fn persist_teammate(
         proof_requirements,
         space_owner: None,
         sandbox_policy: existing.as_ref().and_then(|t| t.sandbox_policy.clone()),
-    };
+    })
+}
 
+/// Persist (create or update) a bot in SQLite (`bots` table) and reload it.
+pub async fn persist_teammate_async(
+    manager: &AgentManager,
+    input: PersistTeammateInput,
+) -> Result<AgentTemplate> {
+    let template = build_teammate_template(manager, input)?;
+    let id = template.name.clone();
+    manager.save_bot(&template).await?;
+    manager
+        .get(&id)
+        .ok_or_else(|| AppError::Agent(format!("failed to reload persisted bot {id}")))
+}
+
+/// Persist (create or update) a bot into the manager's in-memory store (sync unit tests).
+pub fn persist_teammate(
+    manager: &AgentManager,
+    input: PersistTeammateInput,
+) -> Result<AgentTemplate> {
+    let template = build_teammate_template(manager, input)?;
+    let id = template.name.clone();
     manager.save(&template)?;
     manager
-        .get(&name)
-        .ok_or_else(|| AppError::Agent(format!("failed to reload persisted teammate {name}")))
+        .get(&id)
+        .ok_or_else(|| AppError::Agent(format!("failed to reload persisted bot {id}")))
 }
 
 /// List teammates from the same store the HTTP collection uses.
@@ -488,10 +552,6 @@ async fn deliver_message(
         AgentMessageState::Processed
     };
     messages.send(from, to, content, state, None).await
-}
-
-fn flatten_front_matter(value: &str) -> String {
-    value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]

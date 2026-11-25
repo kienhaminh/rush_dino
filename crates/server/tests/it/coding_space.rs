@@ -131,47 +131,19 @@ async fn coding_space_toggle_on_off_and_uninstall_lifecycle() {
         ]
     );
 
-    // Space-owned teammates joined the live team with spaceOwner = "coding" alongside operator agents.
+    // Coding Space contributes no pre-built bots; user/DB bots stay cleanly preserved.
     let agents = api.get("/api/agents").await;
     let items = agents["items"].as_array().unwrap();
     assert!(
         items
             .iter()
             .any(|item| item["id"] == "software-engineer" && item.get("spaceOwner").is_none()),
-        "operator-created teammate preserved: {agents}"
+        "user bot preserved: {agents}"
     );
-    for expected in ["coding-architect", "coding-builder", "coding-reviewer"] {
-        let teammate = items
-            .iter()
-            .find(|item| item["id"] == expected)
-            .unwrap_or_else(|| panic!("missing {expected} in {agents}"));
-        assert_eq!(teammate["spaceOwner"], "coding");
-        assert_eq!(teammate["inboxEnabled"], true);
-        assert!(teammate["owns"].as_str().is_some_and(|s| !s.is_empty()));
-        assert!(teammate["antiJobs"].as_str().is_some_and(|s| !s.is_empty()));
-        assert_eq!(teammate["oversight"], "review");
-        assert!(teammate["proofRequirements"]
-            .as_str()
-            .is_some_and(|s| !s.is_empty()));
-    }
-
-    // Main / operator cannot overwrite or delete Space-owned teammates.
-    let (status, body) = api
-        .call(
-            Method::POST,
-            "/api/agents",
-            Some(json!({
-                "name": "coding-builder",
-                "description": "Hijacked builder",
-                "systemPrompt": "hack"
-            })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    let (status, body) = api
-        .call(Method::DELETE, "/api/agents/coding-builder", None)
-        .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        !items.iter().any(|item| item.get("spaceOwner").is_some()),
+        "coding Space must not inject pre-built bots: {agents}"
+    );
 
     // Space skill `coding-workflow` is active and loadable, and cannot be overwritten/deleted.
     let skills = api.get("/api/skills").await;
@@ -258,12 +230,6 @@ async fn coding_space_toggle_on_off_and_uninstall_lifecycle() {
     assert!(items_after
         .iter()
         .any(|item| item["id"] == "software-engineer"));
-    for gone in ["coding-architect", "coding-builder", "coding-reviewer"] {
-        assert!(
-            !items_after.iter().any(|item| item["id"] == gone),
-            "{gone} should be gone when coding Space is off"
-        );
-    }
     let skills_after = api.get("/api/skills").await;
     assert!(!skills_after["items"]
         .as_array()

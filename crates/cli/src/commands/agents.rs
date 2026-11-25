@@ -75,9 +75,14 @@ pub struct CreateAgentArgs {
     #[arg(long)]
     pub name: String,
     #[arg(long)]
+    pub display_name: Option<String>,
+    #[arg(long, default_value = "")]
     pub description: String,
     #[arg(long)]
     pub prompt: Option<String>,
+    /// Self-declared operating rules and peer permissions
+    #[arg(long)]
+    pub rules: Option<String>,
     #[arg(long)]
     pub icon: Option<String>,
     #[arg(long)]
@@ -163,8 +168,10 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
         AgentsAction::Create(create) => {
             let CreateAgentArgs {
                 name,
+                display_name,
                 description,
                 prompt,
+                rules,
                 icon,
                 tools,
                 skills,
@@ -180,7 +187,9 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             } = *create;
             let mut body = json!({
                 "name": name,
+                "displayName": display_name,
                 "description": description,
+                "rules": rules,
                 "dataCapable": data_capable,
                 "skills": skills,
                 "temperament": temperament,
@@ -205,7 +214,7 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 println!("{}", serde_json::to_string(&data).unwrap_or_default());
             } else {
                 let id = data["id"].as_str().unwrap_or(&name);
-                println!("{} persisted teammate {}", "✔".green(), id.bold());
+                println!("{} saved bot {}", "✔".green(), id.bold());
             }
         }
         AgentsAction::Assign {

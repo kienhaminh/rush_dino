@@ -137,7 +137,10 @@ pub fn build_engine_deps(
         message_notify.clone(),
     ));
 
-    let agent_manager = Arc::new(AgentManager::new(home_dir.join("agents")));
+    let agent_manager = Arc::new(AgentManager::with_pool(
+        pool.clone(),
+        home_dir.join("agents"),
+    ));
 
     let conversation = Arc::new(ConversationManager::new(pool.clone()));
 

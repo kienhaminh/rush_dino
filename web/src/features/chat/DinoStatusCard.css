@@ -116,23 +116,6 @@
   font-size: var(--type-secondary);
   line-height: 1.4;
 }
-.bot-panel-link-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--corner-md);
-  background: var(--card);
-  color: var(--foreground);
-  font-size: var(--type-secondary);
-  text-decoration: none;
-  transition: background-color var(--motion-press) ease-out;
-}
-.bot-panel-link-row:hover {
-  background: var(--muted);
-}
 @media (prefers-reduced-motion: reduce) {
   .dino-card-avatar[data-tone="working"]::after,
   [data-tone="working"] > .dino-card-dot {

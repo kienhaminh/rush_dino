@@ -184,14 +184,34 @@ async fn build_server(
     home: &Path,
     config: AppConfig,
 ) -> (Router, tokio::net::TcpListener, rushdino_server::AppState) {
-    std::fs::write(
-        home.join("agents").join("software-engineer.md"),
-        "---\nname: software-engineer\ndescription: Offline agent\n---\n\nOffline agent.\n",
-    )
-    .expect("seed agent");
     let credentials = CredentialsConfig::load_from_path(&home.join("credentials.toml"))
         .expect("load credentials");
     let pool = Arc::new(test_db::file_pool(&config.db_path).await.expect("open db"));
+    let seed = rushdino_agent::AgentManager::with_pool(pool.clone(), home.join("agents"));
+    seed.save_bot(&rushdino_agent::AgentTemplate {
+        name: "software-engineer".to_owned(),
+        display_name: None,
+        description: "Offline agent".to_owned(),
+        system_prompt: "Offline agent.".to_owned(),
+        rules: None,
+        icon: None,
+        tools: None,
+        skills: None,
+        color: None,
+        model: None,
+        model_tier: None,
+        inbox_enabled: true,
+        claim_tags: None,
+        temperament: None,
+        owns: None,
+        anti_jobs: None,
+        oversight: None,
+        proof_requirements: None,
+        space_owner: None,
+        sandbox_policy: None,
+    })
+    .await
+    .expect("seed agent");
     let port = config.port;
     let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),

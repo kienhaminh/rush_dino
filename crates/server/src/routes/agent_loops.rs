@@ -95,7 +95,7 @@ pub async fn create_loop(
     let created = match state.engine_opt() {
         Some(engine) => engine.create_agent_loop(input).await?,
         None => {
-            let manager = offline_agent_manager(&state);
+            let manager = offline_agent_manager(&state).await?;
             AgentLoopStore::new(state.pool())
                 .create(&manager, input, chrono::Utc::now())
                 .await?

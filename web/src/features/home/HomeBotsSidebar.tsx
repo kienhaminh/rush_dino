@@ -122,9 +122,9 @@ export function HomeBotsSidebar({
         </span>
       </Link>
 
-      <div className="home-bots-section-label">Teammates</div>
+      <div className="home-bots-section-label">Peer bots</div>
       {teammates.length > 0 ? (
-        <nav className="home-bots-list" aria-label="Teammate bots">
+        <nav className="home-bots-list" aria-label="Peer bots">
           {teammates.map((agent) => {
             const active = activeAgentId === agent.id;
             const preview =
@@ -168,14 +168,14 @@ export function HomeBotsSidebar({
         </nav>
       ) : (
         <div className="home-bots-empty">
-          <p>Main starts alone. Create a teammate or enable a Space.</p>
+          <p>Main starts alone. Create a bot whenever you want a specialist.</p>
           <Button
             size="sm"
             variant="outline"
             nativeButton={false}
             render={<Link to="/agents" onClick={onNavigate} />}
           >
-            Manage agents
+            Manage bots
           </Button>
         </div>
       )}

@@ -34,7 +34,6 @@ import {
 import { QuietIcon } from "@/components/QuietIcon";
 import { AsyncContent, ErrorNotice } from "@/components/AsyncContent";
 import { AgentAvatar } from "@/features/agents/AgentAvatar";
-import { AgentMoodBadge } from "@/features/agents/AgentMoodBadge";
 import { agentKeys, type Agent } from "@/features/agents/api";
 import { settingsApi, settingsKeys } from "@/features/settings/api";
 import {
@@ -119,7 +118,7 @@ export function BotDirectChat({
             <h2>Bot not found</h2>
           </EmptyTitle>
           <EmptyDescription>
-            {`No teammate named "${agentId}" is installed on this workspace.`}
+            {`No bot named "${agentId}" is installed on this workspace.`}
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
@@ -128,7 +127,7 @@ export function BotDirectChat({
               Back to Dino
             </Button>
             <Button variant="ghost" nativeButton={false} render={<Link to="/agents" />}>
-              Manage agents
+              Manage bots
             </Button>
           </div>
         </EmptyContent>
@@ -142,17 +141,6 @@ export function BotDirectChat({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className="chat-floating-header">
-        <div className="chat-floating-pill">
-          <AgentAvatar id={agentId} name={displayName} size={20} />
-          <span className="font-medium text-foreground">{displayName}</span>
-          <AgentMoodBadge mood={agent?.mood} title={agent?.activeTask} />
-          {agent?.spaceOwner ? (
-            <Badge variant="outline">Space: {agent.spaceOwner}</Badge>
-          ) : null}
-        </div>
-      </div>
-
       <div className="relative min-h-0 flex-1 overflow-hidden">
         <AsyncContent
           pending={activityQuery.isPending}
@@ -174,25 +162,6 @@ export function BotDirectChat({
                   {agent?.owns || agent?.description || "Ready for a direct task."}
                 </EmptyDescription>
               </EmptyHeader>
-              <EmptyContent className="w-full max-w-[420px]">
-                <div className="flex w-full flex-col gap-2">
-                  {[
-                    `What is your current status and what can I hand you?`,
-                    agent?.owns
-                      ? `Help me with: ${agent.owns.split(".")[0]}`
-                      : `Review my current workspace and summarize next steps`,
-                  ].map((prompt) => (
-                    <Button
-                      key={prompt}
-                      variant="outline"
-                      size="row"
-                      onClick={() => setDraft(prompt)}
-                    >
-                      {prompt}
-                    </Button>
-                  ))}
-                </div>
-              </EmptyContent>
             </Empty>
           ) : (
             <MessageScrollerProvider autoScroll defaultScrollPosition="end">

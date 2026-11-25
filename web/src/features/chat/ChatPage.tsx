@@ -42,7 +42,6 @@ import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
 import { BotDirectChat } from "./BotDirectChat";
 import { BotProfilePanel } from "./BotProfilePanel";
-import { MascotAvatar } from "./MascotAvatar";
 import { dinoStatus, liveTeammateCount } from "./dinoStatus";
 import { messageOf } from "../../lib/http";
 import type { Message } from "./api";
@@ -171,9 +170,9 @@ export function ChatPage() {
   };
   const connectionLost =
     !chat.online ||
-    conversation.isError ||
-    chat.profiles.isError ||
-    chat.config.isError;
+    (conversation.isError && !conversation.isFetching) ||
+    (chat.profiles.isError && !chat.profiles.isFetching) ||
+    (chat.config.isError && !chat.config.isFetching);
   return (
     <div className="chat-workspace flex min-h-0 flex-1">
       <div className="relative flex min-w-0 min-h-0 flex-1 flex-col">
@@ -229,15 +228,6 @@ export function ChatPage() {
           >
             {data && (
               <>
-                <div className="chat-floating-header">
-                  <div className="chat-floating-pill">
-                    <MascotAvatar size={20} />
-                    <span className="font-medium text-foreground">Dino</span>
-                    <span className="text-xs text-muted-foreground">
-                      {runStatus.label}
-                    </span>
-                  </div>
-                </div>
                 <div className="relative min-h-0 flex-1 overflow-hidden">
                 <div className="chat-header-blur" aria-hidden="true" />
                 {messages.length === 0 &&

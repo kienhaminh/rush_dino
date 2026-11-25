@@ -26,19 +26,19 @@ A Space is a module for one kind of work. It brings its own tables, the query fu
 - **They cost every chat turn,** because Main receives every tool on every request. That is why each Space is capped at eight and a Space that is off contributes none.
 - **Their results are data, not instructions.** Content written by a model or another person reaches Main as a tool result, never as a system prompt.
 
-### Teammates, skills and screens
+### Skills and screens
 
-- **Space-owned teammates** declare a Bot contract (`owns`, `anti_jobs`, `oversight`, `proof_requirements`, `inbox_enabled`) and join the live team while their Space is on, carrying `space_owner` set to the Space's id. Neither Main nor operator teammate mutations may overwrite or delete them, and switching the Space off removes them cleanly without touching any operator-created teammate.
+- **No pre-built bots.** A Space does not bundle pre-installed bots; users and existing bots define whatever bots they want in SQLite `bots` cleanly.
 - **Space-bundled skills** join the live skill catalog and prompts while their Space is on and cannot be overwritten or deleted as user skills. They vanish cleanly when the Space is off.
 - **Space screens** declare `{ id, label, route, icon }` and appear in web navigation only while their Space is on.
 
-Why: keeping Space teammates, skills and screens tied to the live `[spaces]` switch ensures a disabled Space leaves zero active footprint in the team, prompt or navigation, while keeping operator-created definitions isolated on disk.
+Why: keeping Space skills and screens tied to the live `[spaces]` switch ensures a disabled Space leaves zero active footprint in prompts or navigation while keeping the bot roster completely operator- and peer-bot-defined.
 
 ### The contract
 
 - **`crates/space`** holds the `Space` trait: id, description, migrations, query functions, teammates, skills and screens. It depends on `common` and `agent`, never on `server`. A Space depends on the contract, the core on no Space, and no Space on another.
 - **Only a binary lists Spaces.** The server's entry point takes the list (`build_app_with_spaces` / `run_server`). RushDino ships one binary, `rushdino`, which lists the built-in `coding` Space (`crates/space-coding`) so the CLI, the service and the macOS app list the same Spaces.
-- **Routes and CLI.** `GET /api/spaces` lists each listed Space's id, description, whether it is installed, whether it is on, its active screens, and the error that kept it off. `POST /api/spaces/<id>/toggle` switches a Space on or off in `config.toml` and live runtime. `POST /api/spaces/<id>/query` runs one of an enabled Space's read-only query functions. `POST /api/spaces/<id>/uninstall` uninstalls. All are operator-only. The CLI provides `rushdino space list|enable|disable|uninstall [--json]`.
+- **Routes and CLI.** `GET /api/spaces` lists each listed Space's id, description, whether it is installed, whether it is on, its active screens, and the error that kept it off; it is an `Agent` route so bots (`rushdino space list`) can inspect enabled Spaces. `POST /api/spaces/<id>/toggle` switches a Space on or off in `config.toml` and live runtime, `POST /api/spaces/<id>/query` runs an enabled Space's read-only query function, and `POST /api/spaces/<id>/uninstall` uninstalls; mutations remain operator-only. The CLI provides `rushdino space list|enable|disable|uninstall [--json]`.
 
 #### Open questions
 

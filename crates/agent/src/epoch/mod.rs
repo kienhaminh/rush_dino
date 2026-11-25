@@ -82,6 +82,8 @@ pub struct EpochAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owns: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anti_jobs: Option<String>,
@@ -129,6 +131,7 @@ impl EpochSnapshot {
                     name: agent.name,
                     system_prompt: agent.system_prompt,
                     tools: Some(configured_tools),
+                    rules: agent.rules,
                     owns: agent.owns,
                     anti_jobs: agent.anti_jobs,
                     oversight: agent.oversight,

@@ -119,7 +119,7 @@ test("the shell keeps Background work without a global autonomy control or reque
             host.querySelector('[aria-label="Dino · Main bot"]')?.getAttribute("href"),
           ).toBe("/chat");
           expect(
-            host.querySelector('[aria-label="Teammate bots"]')?.textContent,
+            host.querySelector('[aria-label="Peer bots"]')?.textContent,
           ).toContain("Coding Architect");
         }
         if (page === "agents") {

@@ -103,6 +103,7 @@ test("direct bot view shows bot info panel, messages, routines, and assigns work
             workspace: "/tmp/coding-architect.md",
             tools: "read, glob, grep, message_agent",
             claimTags: "architecture, review",
+            rules: "Always cite exact file paths.\nCoordinate reviews before shipping.",
             owns: "Architecture specs and root-cause traces",
             antiJobs: "Never edits files directly",
             oversight: "review",
@@ -174,6 +175,7 @@ test("direct bot view shows bot info panel, messages, routines, and assigns work
     await waitFor(() =>
       Boolean(
         host.textContent?.includes("Trace the failing auth test.") &&
+          host.textContent?.includes("Always cite exact file paths.") &&
           host.textContent?.includes("Architecture specs and root-cause traces") &&
           host.textContent?.includes("Never edits files directly"),
       ),
@@ -237,5 +239,70 @@ test("AsyncContent guides operators when browser session is missing", async () =
   } finally {
     await act(async () => root.unmount());
     host.remove();
+  }
+});
+
+test("Main chat omits duplicate header pill, Context when Developer mode is off, and redundant quick actions", async () => {
+  localStorage.removeItem("rushdino-developer-mode");
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path === "/api/profiles") return Response.json([{ id: "p1", name: "Default" }]);
+    if (path === "/api/config") return Response.json({ agent: {} });
+    if (path === "/api/spaces") return Response.json([]);
+    if (path === "/api/mcp/status") return Response.json([]);
+    if (path === "/api/system/capabilities") return Response.json({ localClis: [] });
+    if (path === "/api/agents") return Response.json({ items: [] });
+    if (path.startsWith("/api/runs") || path.startsWith("/api/background-runs")) {
+      return Response.json({ items: [] });
+    }
+    if (path.startsWith("/api/conversations/desktop/updates")) {
+      return Response.json({
+        kind: "snapshot",
+        cursor: "c1",
+        olderCursor: null,
+        messages: [],
+        state: {
+          pendingInputRequests: [],
+          latestMetrics: null,
+          activeRun: null,
+          epochId: null,
+        },
+      });
+    }
+    return Response.json({});
+  }) as typeof fetch;
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/chat"]}>
+            <Routes>
+              <Route path="/chat" element={<ChatPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      ),
+    );
+    await waitFor(() => Boolean(host.textContent?.includes("Talk to Dino")));
+
+    expect(host.querySelector(".chat-floating-pill")).toBeNull();
+    expect(host.textContent).not.toContain("Compact session");
+    expect(host.textContent).not.toContain("Browse bots & routines");
+    expect(host.textContent).not.toContain("Manage Spaces");
+    expect(host.textContent).not.toContain("More ideas");
+    const starterButtons = host.querySelectorAll(
+      '[aria-label="Conversation start"] button',
+    );
+    expect(starterButtons.length).toBe(2);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
   }
 });

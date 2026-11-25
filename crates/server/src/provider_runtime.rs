@@ -173,6 +173,7 @@ pub async fn refresh_runtime_from_disk(
                 auth_method,
             )?;
             engine_inner.set_thinking_level_override_arc(runtime.thinking_level_override.clone());
+            engine_inner.hydrate_bots().await?;
             // Re-register MCP tools into the fresh engine's tool registry.
             if let Some(mgr) = mcp_manager {
                 mgr.register_into(&engine_inner.tool_registry);

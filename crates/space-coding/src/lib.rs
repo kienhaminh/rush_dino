@@ -4,9 +4,7 @@
 use std::sync::Arc;
 
 use rushdino_agent::tool_registry::Tool;
-use rushdino_space::{
-    Space, SpaceMigration, SpaceReader, SpaceScreenSpec, SpaceSkillSpec, SpaceTeammateSpec,
-};
+use rushdino_space::{Space, SpaceMigration, SpaceReader, SpaceScreenSpec, SpaceSkillSpec};
 
 mod migrations;
 mod teammates;
@@ -27,7 +25,7 @@ impl Space for CodingSpace {
     }
 
     fn description(&self) -> &'static str {
-        "Repository tracking, coding work items, execution runs, and specialist coding teammates."
+        "Repository tracking, coding work items, execution runs, and coding workflow tools."
     }
 
     fn migrations(&self) -> &'static [SpaceMigration] {
@@ -36,10 +34,6 @@ impl Space for CodingSpace {
 
     fn main_tools(&self, reader: SpaceReader) -> Vec<Arc<dyn Tool>> {
         tools::main_tools(reader)
-    }
-
-    fn teammates(&self) -> Vec<SpaceTeammateSpec> {
-        teammates::teammates()
     }
 
     fn skills(&self) -> Vec<SpaceSkillSpec> {

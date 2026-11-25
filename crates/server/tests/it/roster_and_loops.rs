@@ -481,19 +481,21 @@ async fn disconnected_provider_allows_read_routes() {
         Arc::new(credentials),
         config_path,
         credentials_path,
-        pool,
+        pool.clone(),
     )
     .await
     .expect("build app without provider");
     assert!(state.engine_opt().is_none());
     let app = crate::support::signed::sign_as_operator(app, state.hmac_auth.secret.clone());
 
-    let manager = rushdino_agent::AgentManager::new(home.join("agents"));
+    let manager = rushdino_agent::AgentManager::with_pool(pool, home.join("agents"));
     manager
-        .save(&rushdino_agent::AgentTemplate {
+        .save_bot(&rushdino_agent::AgentTemplate {
             name: "scout".to_owned(),
+            display_name: None,
             description: "Research specialist".to_owned(),
             system_prompt: "You are Scout.".to_owned(),
+            rules: None,
             icon: None,
             tools: Some("read".to_owned()),
             skills: None,
@@ -510,13 +512,15 @@ async fn disconnected_provider_allows_read_routes() {
             space_owner: None,
             sandbox_policy: None,
         })
-        .expect("save offline teammate");
+        .await
+        .expect("save offline bot");
 
     for uri in [
         "/api/agents",
         "/api/agents/scout/runtime",
         "/api/agent-loops",
         "/api/team-activity",
+        "/api/skills",
         "/api/runs",
         "/api/background-runs",
         "/api/conversations/desktop/updates",
@@ -524,6 +528,22 @@ async fn disconnected_provider_allows_read_routes() {
         let (status, body) = send_json(&app, Method::GET, uri, None).await;
         assert_eq!(status, StatusCode::OK, "GET {uri} returned {body}");
     }
+
+    let (create_status, created) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        Some(json!({
+            "name": "Projects Manager",
+            "rules": "Always coordinate deliverables cleanly.",
+            "create": true
+        })),
+    )
+    .await;
+    assert_eq!(create_status, StatusCode::OK, "offline POST /api/agents returned {created}");
+    assert_eq!(created["id"], "projects-manager");
+    assert_eq!(created["name"], "Projects Manager");
+    assert_eq!(created["rules"], "Always coordinate deliverables cleanly.");
 
     let (agents_status, agents_body) = send_json(&app, Method::GET, "/api/agents", None).await;
     assert_eq!(agents_status, StatusCode::OK);

@@ -467,6 +467,7 @@ impl InboxDispatcher {
         let mut messages = agent_run_messages(
             crate::agent_run_prompt::TeammateContract {
                 system_prompt: &agent.system_prompt,
+                rules: agent.rules.as_deref(),
                 owns: agent.owns.as_deref(),
                 anti_jobs: agent.anti_jobs.as_deref(),
                 oversight: effective_oversight,
@@ -703,15 +704,17 @@ mod tests {
 
     use super::InboxDispatcher;
 
-    fn turn_ctx(
+    async fn turn_ctx(
         pool: &Arc<SqlitePool>,
         dir: &std::path::Path,
         provider: Arc<Provider>,
         registry: std::sync::Weak<ToolRegistry>,
         session_ctx: std::sync::Weak<SessionToolContext>,
     ) -> crate::tools::agent_turn::AgentTurnCtx {
+        let agent_manager = Arc::new(AgentManager::with_pool(pool.clone(), dir.to_owned()));
+        agent_manager.hydrate().await.unwrap();
         crate::tools::agent_turn::AgentTurnCtx {
-            agent_manager: Arc::new(AgentManager::new(dir.to_owned())),
+            agent_manager,
             conversation: Arc::new(ConversationManager::new(pool.clone())),
             provider,
             registry,
@@ -767,11 +770,38 @@ mod tests {
         pool
     }
 
-    fn write_agent(dir: &std::path::Path, name: &str, inbox_enabled: bool) {
-        let content = format!(
-            "---\nname: {name}\ndescription: test agent\ntools: read, write\ninbox_enabled: {inbox_enabled}\n---\n\nYou are {name}. Reply briefly."
-        );
-        fs::write(dir.join(format!("{name}.md")), content).unwrap();
+    async fn seed_agent(
+        pool: &Arc<SqlitePool>,
+        dir: &std::path::Path,
+        name: &str,
+        inbox_enabled: bool,
+    ) {
+        let manager = AgentManager::with_pool(pool.clone(), dir.to_owned());
+        manager
+            .save_bot(&crate::agent_manager::AgentTemplate {
+                name: name.to_owned(),
+                display_name: None,
+                description: "test agent".to_owned(),
+                system_prompt: format!("You are {name}. Reply briefly."),
+                rules: None,
+                icon: None,
+                tools: Some("read, write".to_owned()),
+                skills: None,
+                color: None,
+                model: None,
+                model_tier: None,
+                inbox_enabled,
+                claim_tags: None,
+                temperament: None,
+                owns: None,
+                anti_jobs: None,
+                oversight: None,
+                proof_requirements: None,
+                space_owner: None,
+                sandbox_policy: None,
+            })
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -780,7 +810,7 @@ mod tests {
         let temp_dir =
             std::env::temp_dir().join(format!("inbox-dispatcher-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&temp_dir).unwrap();
-        write_agent(&temp_dir, "writer", true);
+        seed_agent(&pool, &temp_dir, "writer", true).await;
 
         let store = Arc::new(AgentMessageStore::new(pool.clone()));
         let original = store
@@ -803,7 +833,8 @@ mod tests {
                 spawn_sse_provider("da nhan").await,
                 Arc::downgrade(&registry),
                 Arc::downgrade(&session_ctx),
-            ),
+            )
+            .await,
             store.clone(),
             Arc::new(AgentTaskMemory::new(temp_dir.clone())),
             temp_dir.clone(),
@@ -835,7 +866,7 @@ mod tests {
         let temp_dir =
             std::env::temp_dir().join(format!("inbox-dispatcher-fail-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&temp_dir).unwrap();
-        write_agent(&temp_dir, "writer", true);
+        seed_agent(&pool, &temp_dir, "writer", true).await;
 
         let store = Arc::new(AgentMessageStore::new(pool.clone()));
         let original = store
@@ -861,7 +892,8 @@ mod tests {
                 ))),
                 std::sync::Weak::new(),
                 std::sync::Weak::new(),
-            ),
+            )
+            .await,
             store.clone(),
             Arc::new(AgentTaskMemory::new(temp_dir.clone())),
             temp_dir.clone(),

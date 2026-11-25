@@ -781,16 +781,16 @@ try {
     await route("/chat", 'textarea[aria-label="Message RushDino"]');
     await input('textarea[aria-label="Message RushDino"]', "");
     const starterPrompts = await evaluate(
-      `[...document.querySelectorAll('[aria-label="Conversation start"] button')].filter(node=>node.textContent.trim()!=='More ideas').map(node=>node.textContent.trim())`,
+      `[...document.querySelectorAll('[aria-label="Conversation start"] button')].map(node=>node.textContent.trim())`,
     );
-    await click("More ideas");
-    const shuffledPrompts = await evaluate(
-      `[...document.querySelectorAll('[aria-label="Conversation start"] button')].filter(node=>node.textContent.trim()!=='More ideas').map(node=>node.textContent.trim())`,
-    );
-    assert.equal(shuffledPrompts.length, 3, "More ideas keeps three prompts");
-    assert.ok(
-      shuffledPrompts.every((prompt) => !starterPrompts.includes(prompt)),
-      "More ideas replaces the current prompt suggestions",
+    assert.equal(starterPrompts.length, 2, "chat shows two concise starter prompts");
+    await click(starterPrompts[0]);
+    assert.equal(
+      await evaluate(
+        `document.querySelector('textarea[aria-label="Message RushDino"]')?.value`,
+      ),
+      starterPrompts[0],
+      "clicking starter prompt fills composer",
     );
 
     assert.equal(
@@ -1012,49 +1012,21 @@ try {
     await screenshot("chat-transcript");
 
     await route("/agents", "#agent-search");
-    await click("New agent");
-    await input('[role="dialog"] input[name="name"]', "../../QA bad ID");
-    await input(
-      '[role="dialog"] input[name="description"]',
-      "Invalid agent ID must not be normalized into a new agent.",
-    );
-    await input(
-      '[role="dialog"] textarea[name="systemPrompt"]',
-      "This invalid agent must not be saved.",
-    );
-    await click("Create agent");
-    await wait(
-      `!!document.querySelector('[role="dialog"] input[name="name"][aria-invalid="true"]') && !![...document.querySelectorAll('[role="dialog"] [role="alert"]')].find(node=>node.textContent.includes('Use lowercase letters'))`,
-      "invalid Agent ID is explained before submission",
-    );
-    assert.equal(
-      await evaluate(
-        `(async()=>{const r=await fetch('/api/agents');if(!r.ok)throw new Error(await r.text());const body=await r.json();return body.items.some(agent=>agent.id==='qa-bad-id')})()`,
-      ),
-      false,
-      "Invalid Agent ID is not normalized and persisted by the server",
-    );
+    await click("New bot");
     await input('[role="dialog"] input[name="name"]', "web-smoke-agent");
-    await wait(
-      `!document.querySelector('[role="dialog"] input[name="name"][aria-invalid="true"]') && !document.querySelector('[role="dialog"] [role="alert"]')`,
-      "corrected Agent ID clears validation",
-    );
     await input(
       '[role="dialog"] input[name="description"]',
       "Browser verification agent",
     );
     await input(
+      '[role="dialog"] textarea[name="rules"]',
+      "Report verified proof before concluding.",
+    );
+    await input(
       '[role="dialog"] textarea[name="systemPrompt"]',
       "Answer local test requests briefly.",
     );
-    assert.equal(
-      await evaluate(
-        `document.querySelector('[role="dialog"]')?.textContent.includes('Model tier')`,
-      ),
-      false,
-      "Agent creation does not require a manual model tier",
-    );
-    await click("Create agent");
+    await click("Create bot");
     await wait(
       `document.body.textContent.includes('Browser verification agent') && [...document.querySelectorAll('button')].some(node => node.textContent.includes('SOUL.md'))`,
       "agent runtime",

@@ -64,9 +64,12 @@ impl crate::engine::AgentEngine {
         &self,
         input: crate::team_ops::PersistTeammateInput,
     ) -> Result<AgentTemplate> {
-        let existing = self
-            .agent_manager
-            .get(&crate::team_ops::normalize_agent_name(&input.name));
+        let slug = crate::team_ops::normalize_agent_name(&input.name);
+        let existing = if slug.is_empty() {
+            None
+        } else {
+            self.agent_manager.get(&slug)
+        };
         let tools = input
             .tools
             .as_deref()
@@ -88,7 +91,9 @@ impl crate::engine::AgentEngine {
             tools,
             skills,
         )?;
-        crate::team_ops::persist_teammate(&self.agent_manager, input)
+        let saved = crate::team_ops::persist_teammate_async(&self.agent_manager, input).await?;
+        self.invalidate_pending_epoch_cache();
+        Ok(saved)
     }
 
     pub async fn assign_work_to_agent(
@@ -139,7 +144,9 @@ impl crate::engine::AgentEngine {
     }
 
     pub async fn delete_agent_template(&self, name: &str) -> Result<()> {
-        self.agent_manager.delete(name)
+        self.agent_manager.delete_bot(name).await?;
+        self.invalidate_pending_epoch_cache();
+        Ok(())
     }
 
     pub async fn build_agent_progress_lanes(

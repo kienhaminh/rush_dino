@@ -14,6 +14,8 @@ export type Agent = {
   id: string;
   name: string;
   description: string;
+  systemPrompt?: string;
+  rules?: string | null;
   emoji: string;
   workspace: string;
   tools?: string | null;
@@ -80,8 +82,10 @@ export type AgentRuntime = {
 
 export type AgentInput = {
   name: string;
-  description: string;
-  systemPrompt: string;
+  displayName?: string;
+  description?: string;
+  systemPrompt?: string;
+  rules?: string;
   modelTier?: string;
   temperament?: string;
   owns?: string;

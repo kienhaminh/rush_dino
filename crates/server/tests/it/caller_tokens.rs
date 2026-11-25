@@ -477,6 +477,9 @@ const AGENT_ROUTES: &[&str] = &[
     "GET /api/system/capabilities",
     "POST /api/agent-tools/:kind",
     "GET /api/agents",
+    "POST /api/agents",
+    "POST /api/agents/:id/assign",
+    "POST /api/agents/:id/handoff",
     "GET /api/agents/:id/runtime",
     "GET /api/background-processes",
     "POST /api/background-processes",
@@ -484,6 +487,7 @@ const AGENT_ROUTES: &[&str] = &[
     "GET /api/background-processes/:id/logs",
     "POST /api/background-processes/:id/wait",
     "POST /api/background-processes/:id/stop",
+    "GET /api/spaces",
 ];
 
 /// The routes only Main's own caller token may call besides the operator (ADR 0064): workspace
@@ -493,10 +497,7 @@ const MAIN_ROUTES: &[&str] = &[
     "POST /api/sessions/:id/reset",
     "GET /api/sessions/:id/runs",
     "POST /api/runs/:id/abort",
-    "POST /api/agents",
     "DELETE /api/agents/:id",
-    "POST /api/agents/:id/assign",
-    "POST /api/agents/:id/handoff",
     "POST /api/agents/:id/resume",
     "GET /api/config",
     "PATCH /api/config",

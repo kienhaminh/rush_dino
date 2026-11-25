@@ -118,25 +118,13 @@ async fn coding_space_installs_queries_cleanly_and_uninstalls_without_orphans() 
 }
 
 #[test]
-fn coding_space_declares_valid_teammates_skill_and_screen() {
+fn coding_space_declares_no_prebuilt_bots_and_valid_skill_and_screen() {
     let space = CodingSpace::new();
     let teammates = checked_teammates(&space).unwrap();
-    assert_eq!(teammates.len(), 3);
-    for teammate in &teammates {
-        assert_eq!(teammate.space_owner.as_deref(), Some("coding"));
-        assert!(teammate.inbox_enabled);
-        assert!(teammate.owns.as_deref().is_some_and(|s| !s.is_empty()));
-        assert!(teammate.anti_jobs.as_deref().is_some_and(|s| !s.is_empty()));
-        assert!(teammate.oversight.is_some());
-        assert!(teammate
-            .proof_requirements
-            .as_deref()
-            .is_some_and(|s| !s.is_empty()));
-        assert!(teammate
-            .tools
-            .as_deref()
-            .is_some_and(|t| t.contains("message_agent")));
-    }
+    assert!(
+        teammates.is_empty(),
+        "coding Space starts clean without pre-built bots"
+    );
 
     let skills = checked_skills(&space).unwrap();
     assert_eq!(skills.len(), 1);

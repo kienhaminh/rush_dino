@@ -114,15 +114,19 @@ async fn start(with_key: bool) -> Instance {
     credentials
         .save_to_path(&home.path().join("credentials.toml"))
         .expect("save credentials");
-    std::fs::write(
-        home.path().join("agents").join("software-engineer.md"),
-        "---\nname: software-engineer\ndescription: Offline agent\n---\n\nYou are the offline test agent.\n",
+    let mut worker = crate::support::bot_template("routing-worker", "Test worker", "You are a worker.");
+    worker.tools = Some("read".to_owned());
+    worker.model = Some("gpt-4.1".to_owned());
+    crate::support::seed_bot_at_home(
+        home.path(),
+        crate::support::bot_template(
+            "software-engineer",
+            "Offline agent",
+            "You are the offline test agent.",
+        ),
     )
-    .expect("seed agent");
-    std::fs::write(
-        home.path().join("agents").join("routing-worker.md"),
-        "---\nname: routing-worker\ndescription: Test worker\ntools: read\ninbox_enabled: true\nmodel: gpt-4.1\n---\n\nYou are a worker.\n",
-    ).expect("seed routing worker");
+    .await;
+    crate::support::seed_bot_at_home(home.path(), worker).await;
     let endpoint = format!("{}/jev", jev_server.base);
     let server = start_server_with_env(
         home.path(),

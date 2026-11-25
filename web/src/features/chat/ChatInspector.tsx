@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -85,7 +84,7 @@ export function ChatInspector({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<"activity" | "contract">("activity");
-  const [expanded, setExpanded] = useState<string[]>(["context"]);
+  const [expanded, setExpanded] = useState<string[]>([]);
   const [backgroundOpen, setBackgroundOpen] = useState(false);
   const developerMode = useDeveloperMode();
   const activityOpen =
@@ -176,39 +175,7 @@ export function ChatInspector({
 
       {tab === "activity" ? (
         <div className="runtime-status-stacks flex flex-col">
-          <div className="bot-panel-meta mb-2">
-            <Link className="bot-panel-link-row" to="/agents">
-              <span>Browse bots &amp; routines</span>
-              <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
-            </Link>
-            <Link className="bot-panel-link-row" to="/spaces">
-              <span>Manage Spaces</span>
-              <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
-            </Link>
-          </div>
           <Accordion multiple value={expanded} onValueChange={setExpanded}>
-            <Stack
-              id="context"
-              title="Context"
-              summary={
-                <div
-                  className="chat-context-summary"
-                  data-visible={!expanded.includes("context")}
-                  aria-hidden={expanded.includes("context")}
-                >
-                  <ContextWindow
-                    conversation={conversation}
-                    enabled={open && !expanded.includes("context")}
-                    compact
-                  />
-                </div>
-              }
-            >
-              <ContextWindow
-                conversation={conversation}
-                enabled={open && expanded.includes("context")}
-              />
-            </Stack>
             <Stack
               id="tasks"
               title="Running tasks"
@@ -299,21 +266,45 @@ export function ChatInspector({
               </Stack>
             )}
             {developerMode && (
-              <Stack
-                id="activity"
-                title="Activity Monitor"
-                summary={
-                  activityOpen
-                    ? hostMetrics.isError
-                      ? "Offline"
-                      : hostMetrics.data
-                        ? "Live · 2s"
-                        : "Loading…"
-                    : undefined
-                }
-              >
-                <HostActivity metrics={hostMetrics} />
-              </Stack>
+              <>
+                <Stack
+                  id="context"
+                  title="Context"
+                  summary={
+                    <div
+                      className="chat-context-summary"
+                      data-visible={!expanded.includes("context")}
+                      aria-hidden={expanded.includes("context")}
+                    >
+                      <ContextWindow
+                        conversation={conversation}
+                        enabled={open && !expanded.includes("context")}
+                        compact
+                      />
+                    </div>
+                  }
+                >
+                  <ContextWindow
+                    conversation={conversation}
+                    enabled={open && expanded.includes("context")}
+                  />
+                </Stack>
+                <Stack
+                  id="activity"
+                  title="Activity Monitor"
+                  summary={
+                    activityOpen
+                      ? hostMetrics.isError
+                        ? "Offline"
+                        : hostMetrics.data
+                          ? "Live · 2s"
+                          : "Loading…"
+                      : undefined
+                  }
+                >
+                  <HostActivity metrics={hostMetrics} />
+                </Stack>
+              </>
             )}
           </Accordion>
         </div>
@@ -322,7 +313,7 @@ export function ChatInspector({
           <div className="bot-panel-row">
             <span className="bot-panel-label">Owns</span>
             <p className="bot-panel-value">
-              Operator conversation, workspace routing, teammate coordination,
+              Operator conversation, workspace routing, peer bot coordination,
               and final verified proof.
             </p>
           </div>
@@ -353,7 +344,7 @@ export function ChatInspector({
             </div>
           </div>
           <div className="bot-panel-row">
-            <span className="bot-panel-label">Teammates</span>
+            <span className="bot-panel-label">Peer bots</span>
             <div className="mt-1 flex flex-col gap-1.5">
               {(agents.data?.items ?? []).filter((a) => a.id !== "main")
                 .length > 0 ? (
@@ -371,7 +362,7 @@ export function ChatInspector({
                   ))
               ) : (
                 <span className="text-xs text-muted-foreground">
-                  Main starts alone. Install bots in Agents.
+                  Dino starts alone. Create bots in Bots.
                 </span>
               )}
             </div>

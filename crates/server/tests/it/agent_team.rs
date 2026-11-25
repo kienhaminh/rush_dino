@@ -18,16 +18,6 @@ async fn create_test_app(home: &Path) -> axum::Router {
 
 async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_server::AppState) {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
-    std::fs::write(
-        home.join("agents").join("data-analyst.md"),
-        "---\nname: data-analyst\ndescription: Interprets local datasets\nicon: 📊\ntools: bash, read, glob, grep, agent_inbox\ninbox_enabled: true\n---\n\nYou analyze local files.\n",
-    )
-    .expect("seed data-analyst");
-    std::fs::write(
-        home.join("agents").join("writer.md"),
-        "---\nname: writer\ndescription: Turns notes into prose\ninbox_enabled: true\n---\n\nYou write.\n",
-    )
-    .expect("seed writer");
 
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
@@ -72,6 +62,17 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
     db::run_migrations(pool.as_ref())
         .await
         .expect("run migrations");
+    let seed = rushdino_agent::AgentManager::with_pool(pool.clone(), home.join("agents"));
+    let mut analyst = crate::support::bot_template(
+        "data-analyst",
+        "Interprets local datasets",
+        "You analyze local files.",
+    );
+    analyst.icon = Some("📊".to_owned());
+    analyst.tools = Some("bash, read, glob, grep, agent_inbox".to_owned());
+    seed.save_bot(&analyst).await.expect("seed data-analyst");
+    let writer = crate::support::bot_template("writer", "Turns notes into prose", "You write.");
+    seed.save_bot(&writer).await.expect("seed writer");
 
     let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),
@@ -569,8 +570,11 @@ async fn team_activity_lists_pages_filters_and_reads_messages_without_mutating_t
 #[tokio::test]
 async fn create_rejects_an_existing_agent_id() {
     let home = std::env::temp_dir().join(format!("rushdino-team-dup-{}", uuid::Uuid::new_v4()));
-    let app = create_test_app(&home).await;
-    let before = std::fs::read_to_string(home.join("agents").join("writer.md")).unwrap();
+    let (app, state) = create_test_app_with_state(&home).await;
+    let before: String = sqlx::query_scalar("SELECT description FROM bots WHERE id='writer'")
+        .fetch_one(state.pool().as_ref())
+        .await
+        .unwrap();
 
     // "Writer" normalizes to the seeded "writer" id.
     let (status, body) = send_json(
@@ -582,9 +586,12 @@ async fn create_rejects_an_existing_agent_id() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(body["error"].as_str().unwrap().contains("writer"));
+    let after: String = sqlx::query_scalar("SELECT description FROM bots WHERE id='writer'")
+        .fetch_one(state.pool().as_ref())
+        .await
+        .unwrap();
     assert_eq!(
-        std::fs::read_to_string(home.join("agents").join("writer.md")).unwrap(),
-        before,
+        after, before,
         "a rejected create must leave the existing agent untouched"
     );
 

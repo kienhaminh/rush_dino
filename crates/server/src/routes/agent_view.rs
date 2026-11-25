@@ -1,7 +1,4 @@
-use std::{
-    collections::HashSet,
-    path::{Path as FsPath, PathBuf},
-};
+use std::{collections::HashSet, path::Path as FsPath};
 
 use serde::Serialize;
 
@@ -15,6 +12,9 @@ pub struct AgentListItem {
     pub emoji: String,
     pub workspace: String,
     pub description: String,
+    pub system_prompt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sandbox_policy: Option<SandboxPolicy>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -55,9 +55,7 @@ pub struct AgentListItem {
 }
 
 pub(crate) fn agent_workspace(agents_dir: &FsPath, agent_id: &str) -> String {
-    agent_definition_path(agents_dir, agent_id)
-        .display()
-        .to_string()
+    agents_dir.join(agent_id).display().to_string()
 }
 
 pub(crate) fn agent_to_list_item(
@@ -65,12 +63,19 @@ pub(crate) fn agent_to_list_item(
     workspace: String,
 ) -> AgentListItem {
     let data_capable = rushdino_agent::teammate_is_data_capable(&agent);
+    let display_name = agent
+        .display_name
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| humanize_agent_name(&agent.name));
     AgentListItem {
         id: agent.name.clone(),
-        name: humanize_agent_name(&agent.name),
+        name: display_name,
         emoji: agent.icon.unwrap_or_else(|| "🤖".to_owned()),
         workspace,
         description: agent.description,
+        system_prompt: agent.system_prompt,
+        rules: agent.rules,
         sandbox_policy: agent.sandbox_policy,
         tools: agent.tools,
         inbox_enabled: agent.inbox_enabled,
@@ -126,18 +131,4 @@ pub(crate) fn parse_configured_ids(configured: Option<&str>) -> Vec<String> {
             }
         })
         .collect()
-}
-
-pub(super) fn agent_definition_path(agents_dir: &FsPath, agent_id: &str) -> PathBuf {
-    let md_path = agents_dir.join(format!("{agent_id}.md"));
-    if md_path.exists() {
-        return md_path;
-    }
-
-    let toml_path = agents_dir.join(format!("{agent_id}.toml"));
-    if toml_path.exists() {
-        return toml_path;
-    }
-
-    md_path
 }

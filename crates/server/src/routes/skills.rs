@@ -4,13 +4,26 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use rushdino_agent::Skill;
+use rushdino_agent::{Skill, SkillManager};
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    routes::agent_view::{humanize_agent_name, parse_configured_ids},
+    routes::{
+        agent_view::{humanize_agent_name, parse_configured_ids},
+        agents::offline_agent_manager,
+    },
     state::AppState,
 };
+
+fn offline_skill_manager(state: &AppState) -> SkillManager {
+    let config = state.config();
+    let manager = SkillManager::new(config.data_dir.join("skills"))
+        .with_disabled(config.capabilities.disabled_skills.clone());
+    if let Some(spaces) = state.runtime.spaces() {
+        manager.set_space_skills(spaces.active_skills());
+    }
+    manager
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,10 +67,13 @@ pub struct SkillCatalogResponse {
 
 /// Picker metadata excludes bodies until a skill is selected.
 pub async fn skill_catalog(State(state): State<AppState>) -> Result<Json<SkillCatalogResponse>> {
-    let engine = state.engine()?;
+    let engine = state.engine_opt();
     let config = state.config();
-    let mut items: Vec<_> = engine
-        .list_skills()?
+    let skills = match engine.as_ref() {
+        Some(engine) => engine.list_skills()?,
+        None => offline_skill_manager(&state).list()?,
+    };
+    let mut items: Vec<_> = skills
         .into_iter()
         .filter(|skill| !config.capabilities.disabled_skills.contains(&skill.name))
         .map(|skill| SelectableSkill {
@@ -79,22 +95,36 @@ pub struct UpsertSkillRequest {
 }
 
 pub async fn list_skills(State(state): State<AppState>) -> Result<Json<SkillsListResponse>> {
-    let engine = state.engine()?;
+    let engine = state.engine_opt();
     let config = state.config();
+    let templates = match engine.as_ref() {
+        Some(engine) => engine.list_agent_templates(),
+        None => offline_agent_manager(&state).await?.list(),
+    };
     let mut users = std::collections::HashMap::<String, Vec<SkillUser>>::new();
-    for agent in engine.list_agent_templates() {
+    for agent in templates {
+        let display = agent
+            .display_name
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| humanize_agent_name(&agent.name));
         for skill in parse_configured_ids(agent.skills.as_deref()) {
             users.entry(skill).or_default().push(SkillUser {
                 id: agent.name.clone(),
-                name: humanize_agent_name(&agent.name),
+                name: display.clone(),
             });
         }
     }
-    let mut items = engine
-        .list_skills()?
+    let offline_mgr = engine.is_none().then(|| offline_skill_manager(&state));
+    let skill_mgr = engine
+        .as_ref()
+        .map(|e| e.skill_manager())
+        .or(offline_mgr.as_ref())
+        .expect("skill manager available");
+    let mut items = skill_mgr
+        .list()?
         .into_iter()
         .map(|skill| {
-            let space_owner = engine.skill_manager().space_owner(&skill.name);
+            let space_owner = skill_mgr.space_owner(&skill.name);
             let used_by = users.remove(&skill.name).unwrap_or_default();
             map_skill(config.as_ref(), skill, used_by, space_owner.as_deref())
         })
@@ -113,7 +143,6 @@ pub async fn upsert_skill(
             payload.name
         )));
     }
-    let engine = state.engine()?;
     let config = state.config();
     let skill = Skill {
         name: payload.name,
@@ -124,7 +153,14 @@ pub async fn upsert_skill(
         license: None,
         compatibility: None,
     };
-    engine.save_skill(&skill)?;
+    match state.engine_opt() {
+        Some(engine) => {
+            engine.save_skill(&skill)?;
+        }
+        None => {
+            offline_skill_manager(&state).save(&skill)?;
+        }
+    }
 
     Ok(Json(map_skill(config.as_ref(), skill, Vec::new(), None)))
 }
@@ -142,8 +178,10 @@ pub async fn delete_skill(
             name
         )));
     }
-    let engine = state.engine()?;
-    engine.delete_skill(&name)?;
+    match state.engine_opt() {
+        Some(engine) => engine.delete_skill(&name)?,
+        None => offline_skill_manager(&state).delete(&name)?,
+    }
 
     Ok(Json(serde_json::json!({ "deleted": true, "name": name })))
 }

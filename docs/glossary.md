@@ -25,11 +25,11 @@ In the `music` Space, one voice: a key, a meter, a tempo, a line of notes with l
 A mark the `music` checker puts on a syllable whose tone or stress fights its note. It does not block a save; the operator decides.
 
 **Team**:
-The Agents the operator works with: Main and the bots the operator creates. A new install has Main alone.
-_Avoid_: Herd, crew
+The peer Bots in the workspace: Dino (`main`) as the Primary Bot and any bots created by the operator or other bots. A new install starts with Dino alone.
+_Avoid_: Herd, crew, subordinate
 
 **Main**:
-The global chat for deliberate user messages; selects teammates by role or does the work itself, and synthesizes their results into one answer. UI actions use Background sessions.
+The Primary Bot (`Dino`) for deliberate user messages; selects specialist bots or does the work itself, and synthesizes their results into one answer. UI actions use Background sessions.
 _Avoid_: Director, CEO, orchestrator
 
 **Background session**:
@@ -37,14 +37,14 @@ A separate, read-only conversation for a UI action. It uses the Operator prompt 
 _Avoid_: Hidden chat, side chat
 
 **Agent**:
-A definition (prompt, Bot contract, model tier, tools, claim tags) for the whole install, reused through isolated sessions.
-_Avoid_: Employee, worker
+A persistent Bot definition stored in SQLite `bots` (display name, prompt, self-declared `rules`, Bot contract, model tier, tools, claim tags), reused through isolated sessions.
+_Avoid_: Employee, worker, subordinate teammate
 
 **Bot contract**:
-A teammate's structured operating scope: what it `owns` (deliverables and definition of done), its `anti_jobs` (actions prohibited without explicit approval), its `oversight` level, and its `proof` requirements.
+A bot's operating scope and self-declared governance: custom `rules` (free-form operating & permission rules), what it `owns`, its `anti_jobs`, its `oversight` level, and its `proof` requirements.
 
 **Oversight level**:
-A teammate's behavioral autonomy tier — `hand_over` (runs alone within scope), `review` (drafts/checks for review before external effect; default for new teammates), or `approve` (stops for explicit confirmation before mutations or sends) — bounded by and never widening the install-wide Security level.
+A bot's behavioral autonomy tier — `hand_over` (runs alone within scope), `review` (drafts/checks for review before external effect; default for new bots), or `approve` (stops for explicit confirmation before mutations or sends) — bounded by and never widening the install-wide Security level.
 
 **Write scope**:
 An area a teammate may change: its workspace, or the temporary directories shared by agent shells in one runtime home. See [Team messaging](features/team.md#team-messaging).
@@ -114,10 +114,10 @@ The secret the server gives one agent `bash` command or Background process in `R
 _Avoid_: caller header
 
 **Agent route**:
-An API route marked `Agent` in the route table, which any Caller token may call; every other route is the operator's, or a Main route, and refuses other tokens with `operator_only`.
+An API route marked `Agent` in the route table, which any bot's Caller token may call (including peer bot creation/updates, assignments, handoffs, inbox messaging, and `GET /api/spaces`); every other route is the operator's, or a Main route, and refuses other tokens with `operator_only`.
 
 **Main route**:
-An API route marked `Main` in the route table: management of RushDino (agents, skills, sessions, run abort, config) that only Main's own Caller token may call besides the operator. Main is actor `main` at delegation depth 0 in a turn started as Main's in an operator chat; a teammate, delegate, inbox turn or Background session gets `operator_only`.
+An API route marked `Main` in the route table: workspace administration (deleting bots, skills, sessions, run abort, safe config keys) that only Main's own Caller token may call besides the operator. Main is actor `main` at delegation depth 0 in a turn started as Main's in an operator chat; another bot or Background session gets `operator_only`.
 
 **Launch token**:
 A one-time secret, valid for two minutes, that `rushdino open` gets from the signed API and puts in the web app link (`?launch=`); opening the link spends it and starts a Browser session.

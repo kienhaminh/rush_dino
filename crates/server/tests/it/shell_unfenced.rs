@@ -79,11 +79,15 @@ async fn an_unsandboxed_server_asks_before_each_command_that_can_write() {
     credentials
         .save_to_path(&home.path().join("credentials.toml"))
         .expect("save credentials");
-    std::fs::write(
-        home.path().join("agents").join("software-engineer.md"),
-        "---\nname: software-engineer\ndescription: Offline agent\n---\n\nYou are the offline test agent.\n",
+    crate::support::seed_bot_at_home(
+        home.path(),
+        crate::support::bot_template(
+            "software-engineer",
+            "Offline agent",
+            "You are the offline test agent.",
+        ),
     )
-    .expect("seed agent");
+    .await;
     let server = start_server_without_shell_fence(
         home.path(),
         port,

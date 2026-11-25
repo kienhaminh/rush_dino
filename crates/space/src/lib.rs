@@ -70,8 +70,10 @@ impl SpaceTeammateSpec {
     pub fn to_agent_template(&self, space_id: &str) -> AgentTemplate {
         AgentTemplate {
             name: self.name.clone(),
+            display_name: None,
             description: self.description.clone(),
             system_prompt: self.system_prompt.clone(),
+            rules: None,
             icon: self.icon.clone(),
             tools: self.tools.clone(),
             skills: self.skills.clone(),

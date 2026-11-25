@@ -51,9 +51,7 @@ function agentSummary(agents: Agent[]) {
   const activeCount = agents.filter(
     (agent) => agent.mood && agent.mood !== "idle" && agent.mood !== "blocked",
   ).length;
-  const parts = [
-    `${agents.length} ${agents.length === 1 ? "agent" : "agents"}`,
-  ];
+  const parts = [`${agents.length} ${agents.length === 1 ? "bot" : "bots"}`];
   if (activeCount) parts.push(`${activeCount} active`);
   if (pausedCount) parts.push(`${pausedCount} paused`);
   return parts.join(" · ");
@@ -248,7 +246,7 @@ export function AgentsPage() {
         </Button>
         <Button type="button" onClick={() => setCreating(true)}>
           <QuietIcon name="plus" data-icon="inline-start" />
-          New agent
+          New bot
         </Button>
       </div>
 
@@ -272,11 +270,11 @@ export function AgentsPage() {
           </div>
         ) : (
           <EmptyState
-            title={filter ? "No matching agents" : "Your team starts here"}
+            title={filter ? "No matching bots" : "No peer bots yet"}
             description={
               filter
                 ? "Try another name or role."
-                : "New homes start with Main alone. Create a teammate or enable a Space."
+                : "New workspaces start with Dino alone. Create a bot whenever you want a persistent specialist."
             }
           >
             {filter ? (
@@ -285,7 +283,7 @@ export function AgentsPage() {
               </Button>
             ) : (
               <Button variant="outline" onClick={() => setCreating(true)}>
-                Create an agent
+                Create a bot
               </Button>
             )}
           </EmptyState>

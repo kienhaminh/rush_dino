@@ -111,16 +111,12 @@ async fn seed_legacy_learning(home: &Path) {
             .await
             .expect("seed conversation bound to an Epoch without lessons");
     }
+    let mut bot = crate::support::bot_template(AGENT, "probe agent", AGENT_PROMPT);
+    bot.tools = Some("read".to_owned());
+    crate::support::seed_bot(std::sync::Arc::new(pool.clone()), home, bot).await;
     pool.close().await;
     std::fs::write(home.join("IDENTITY.md"), "Name: Probe").expect("finish onboarding");
     std::fs::remove_file(home.join("BOOTSTRAP.md")).expect("finish onboarding");
-    std::fs::write(
-        home.join("agents").join(format!("{AGENT}.md")),
-        format!(
-            "---\nname: {AGENT}\ndescription: probe agent\ntools: read\n---\n\n{AGENT_PROMPT}\n"
-        ),
-    )
-    .expect("write team agent");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

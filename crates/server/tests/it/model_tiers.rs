@@ -82,12 +82,19 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
     reply_body
 }
 
-fn write_agent(home: &Path, name: &str, extra: &str, inbox: bool) {
-    std::fs::write(
-        home.join("agents").join(format!("{name}.md")),
-        format!("---\nname: {name}\ndescription: probe agent\ntools: read\ninbox_enabled: {inbox}\n{extra}---\n\nYou are {name}.\n"),
-    )
-    .expect("write agent");
+async fn seed_tier_agent(
+    home: &Path,
+    name: &str,
+    model_tier: Option<&str>,
+    model: Option<&str>,
+    inbox: bool,
+) {
+    let mut tpl = crate::support::bot_template(name, "probe agent", &format!("You are {name}."));
+    tpl.tools = Some("read".to_owned());
+    tpl.inbox_enabled = inbox;
+    tpl.model_tier = model_tier.map(str::to_owned);
+    tpl.model = model.map(str::to_owned);
+    crate::support::seed_bot_at_home(home, tpl).await;
 }
 
 #[tokio::test]
@@ -104,13 +111,13 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
     std::fs::write(home.join("IDENTITY.md"), "Name: Probe").expect("finish onboarding");
     std::fs::remove_file(home.join("BOOTSTRAP.md")).expect("finish onboarding");
-    write_agent(home, "scout", "model_tier: fast\n", true);
-    write_agent(home, "thinker", "model_tier: deep\n", true);
-    write_agent(home, "plain", "", true);
-    write_agent(home, "pinned", "model: gpt-4.1\nmodel_tier: fast\n", true);
-    write_agent(home, "greedy", "model: gpt-6-astra\n", true);
-    write_agent(home, "typo", "model_tier: medium\n", true);
-    write_agent(home, "mailer", "model_tier: fast\n", true);
+    seed_tier_agent(home, "scout", Some("fast"), None, true).await;
+    seed_tier_agent(home, "thinker", Some("deep"), None, true).await;
+    seed_tier_agent(home, "plain", None, None, true).await;
+    seed_tier_agent(home, "pinned", Some("fast"), Some("gpt-4.1"), true).await;
+    seed_tier_agent(home, "greedy", None, Some("gpt-6-astra"), true).await;
+    seed_tier_agent(home, "typo", Some("medium"), None, true).await;
+    seed_tier_agent(home, "mailer", Some("fast"), None, true).await;
 
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     config.profiles = vec![ProviderProfile {
@@ -210,7 +217,7 @@ async fn queued_assignment_uses_the_originating_main_profile() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("create home");
     std::fs::write(home.path().join("IDENTITY.md"), "Name: Probe").unwrap();
     std::fs::remove_file(home.path().join("BOOTSTRAP.md")).unwrap();
-    write_agent(home.path(), "profile-worker", "", true);
+    seed_tier_agent(home.path(), "profile-worker", None, None, true).await;
 
     let (origin, origin_server) = support::tool_llm::serve_llm().await;
     let barrier = origin.pause_request_containing("originating Main turn");

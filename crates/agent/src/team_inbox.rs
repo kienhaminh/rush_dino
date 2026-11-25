@@ -160,11 +160,6 @@ impl TeamInbox {
             .filter(|s| !s.is_empty())
         {
             Some(raw_tier) => {
-                if from != "main" {
-                    return Err(AppError::Validation(
-                        "only Main can select a model_tier".into(),
-                    ));
-                }
                 let tier = rushdino_providers::ModelTier::parse(raw_tier).ok_or_else(|| {
                     AppError::Validation("model_tier must be fast, balanced or deep".into())
                 })?;
@@ -181,7 +176,7 @@ impl TeamInbox {
                     }
                 }
             }
-            None if from == "main" && to != "main" && context.turn == Turn::Main => {
+            None if to != "main" => {
                 match self.resolve_run_profile(context.run_id.as_deref()).await {
                     Some((profile_id, model)) => (None, Some(profile_id), Some(model)),
                     None => (None, None, None),

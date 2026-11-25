@@ -198,7 +198,7 @@ api_routes! {
     }
     "/api/agents" {
         GET routes::agents::list_agents => Agent "List agents",
-        POST routes::agent_team::persist_agent => Main "Create or update an agent",
+        POST routes::agent_team::persist_agent => Agent "Create or update a peer bot",
     }
     "/api/team-activity" {
         GET routes::team_activity::list_team_activity => "List agent team messages",
@@ -224,10 +224,10 @@ api_routes! {
         DELETE routes::agents::delete_agent => Main "Delete an agent",
     }
     "/api/agents/:id/assign" {
-        POST routes::agent_team::assign_agent_work => Main "Assign work to an agent",
+        POST routes::agent_team::assign_agent_work => Agent "Assign work to a peer bot",
     }
     "/api/agents/:id/handoff" {
-        POST routes::agent_team::handoff_agent_work => Main "Hand work off to an agent",
+        POST routes::agent_team::handoff_agent_work => Agent "Hand work off to a peer bot",
     }
     "/api/agents/:id/resume" {
         POST routes::agents::resume_agent => Main "Resume a paused agent",
@@ -376,7 +376,7 @@ api_routes! {
         GET routes::mcp::get_mcp_status => "MCP server status",
     }
     "/api/spaces" {
-        GET routes::spaces::list_spaces => "List the Spaces this build lists, installed and on or not",
+        GET routes::spaces::list_spaces => Agent "List the Spaces this build lists, installed and on or not",
     }
     "/api/spaces/:id/toggle" {
         POST routes::spaces::toggle_space => "Switch a Space on or off in config.toml and live runtime",

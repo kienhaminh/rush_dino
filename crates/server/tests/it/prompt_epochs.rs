@@ -497,11 +497,16 @@ async fn edits_wait_for_a_new_context(home: &Path) -> Value {
     assert_eq!(first["pendingChanges"], false, "{first}");
     let system_one = h.last_chat_system();
     h.edit_user_context().await;
-    std::fs::write(
-        home.join("agents").join("software-engineer.md"),
-        format!("---\nname: software-engineer\ndescription: {AGENT_MARKER} edited agent\n---\n\nEdited.\n"),
+    h.send(
+        reqwest::Method::POST,
+        "/api/agents",
+        json!({
+            "name": "software-engineer",
+            "description": format!("{AGENT_MARKER} edited agent"),
+            "systemPrompt": "Edited."
+        }),
     )
-    .expect("edit agent definition");
+    .await;
     let pending = h.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(pending["epochId"], epoch_one.as_str(), "{pending}");
     assert_eq!(pending["pendingChanges"], true, "{pending}");

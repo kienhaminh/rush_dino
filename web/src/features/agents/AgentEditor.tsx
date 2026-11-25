@@ -15,10 +15,6 @@ import { ErrorNotice } from "../../components/AsyncContent";
 import { agentsApi, agentKeys } from "./api";
 import type { Agent, OversightLevel } from "./api";
 
-const agentIdPattern = /^[a-z0-9][a-z0-9_-]*$/;
-const agentIdError =
-  "Use lowercase letters, numbers, hyphens, or underscores. Start with a letter or number.";
-
 const selectClassName =
   "h-8 w-full rounded-md border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 
@@ -38,14 +34,21 @@ export function AgentEditor({
     mutationFn: (form: FormData) => {
       const oversightRaw = String(form.get("oversight") ?? "review").trim();
       const modelTierRaw = String(form.get("modelTier") ?? "").trim();
+      const displayNameRaw = String(form.get("displayName") ?? "").trim();
+      const rulesRaw = String(form.get("rules") ?? "").trim();
       const ownsRaw = String(form.get("owns") ?? "").trim();
       const antiJobsRaw = String(form.get("antiJobs") ?? "").trim();
       const proofRaw = String(form.get("proofRequirements") ?? "").trim();
       const temperamentRaw = String(form.get("temperament") ?? "").trim();
+      const rawName = String(form.get("name") ?? "").trim();
       return agentsApi.create({
-        name: agent ? agent.id : String(form.get("name")).trim(),
-        description: String(form.get("description")).trim(),
+        name: agent ? agent.id : rawName,
+        displayName: agent
+          ? displayNameRaw || undefined
+          : rawName || undefined,
+        description: String(form.get("description") ?? "").trim(),
         systemPrompt: String(form.get("systemPrompt") ?? "").trim(),
+        rules: rulesRaw,
         owns: ownsRaw || undefined,
         antiJobs: antiJobsRaw || undefined,
         oversight: (oversightRaw || "review") as OversightLevel,
@@ -65,7 +68,7 @@ export function AgentEditor({
   });
   return (
     <Modal
-      title={isEditing ? `Edit ${agent?.name}` : "New agent"}
+      title={isEditing ? `Edit ${agent?.name}` : "New bot"}
       busy={mutation.isPending}
       onClose={onClose}
       footer={
@@ -85,7 +88,7 @@ export function AgentEditor({
                 : "Creating…"
               : isEditing
                 ? "Save changes"
-                : "Create agent"}
+                : "Create bot"}
           </Button>
         </div>
       }
@@ -97,9 +100,9 @@ export function AgentEditor({
           event.preventDefault();
           const form = new FormData(event.currentTarget);
           if (!isEditing) {
-            const name = String(form.get("name")).trim();
-            if (!agentIdPattern.test(name)) {
-              setNameError(agentIdError);
+            const name = String(form.get("name") ?? "").trim();
+            if (!name) {
+              setNameError("Bot name is required.");
               const nameInput = event.currentTarget.elements.namedItem("name");
               if (nameInput instanceof HTMLInputElement) nameInput.focus();
               return;
@@ -112,12 +115,12 @@ export function AgentEditor({
         <FieldGroup spacing="comfortable">
           {!isEditing ? (
             <Field>
-              <FieldLabel htmlFor="agent-name">Agent ID</FieldLabel>
+              <FieldLabel htmlFor="agent-name">Bot name</FieldLabel>
               <Input
                 id="agent-name"
                 name="name"
                 required
-                placeholder="research-assistant"
+                placeholder="Projects Manager"
                 autoFocus
                 aria-invalid={nameError ? true : undefined}
                 aria-describedby={
@@ -126,13 +129,13 @@ export function AgentEditor({
                     : "agent-name-help"
                 }
                 onChange={(event) => {
-                  if (agentIdPattern.test(event.currentTarget.value.trim())) {
+                  if (event.currentTarget.value.trim()) {
                     setNameError(null);
                   }
                 }}
               />
               <FieldDescription id="agent-name-help">
-                Lowercase letters, numbers, hyphens and underscores.
+                Any name works; RushDino generates a stable ID automatically.
               </FieldDescription>
               {nameError ? (
                 <p
@@ -144,28 +147,52 @@ export function AgentEditor({
                 </p>
               ) : null}
             </Field>
-          ) : null}
+          ) : (
+            <Field>
+              <FieldLabel htmlFor="agent-display-name">Bot name</FieldLabel>
+              <Input
+                id="agent-display-name"
+                name="displayName"
+                defaultValue={agent?.name ?? ""}
+                autoFocus
+              />
+            </Field>
+          )}
           <Field>
-            <FieldLabel htmlFor="agent-description">Description</FieldLabel>
+            <FieldLabel htmlFor="agent-description">
+              Description (optional)
+            </FieldLabel>
             <Input
               id="agent-description"
               name="description"
-              required
+              placeholder="Short summary of what this bot helps with"
               defaultValue={agent?.description ?? ""}
-              autoFocus={isEditing}
             />
           </Field>
-          {!isEditing ? (
-            <Field>
-              <FieldLabel htmlFor="agent-instructions">Instructions</FieldLabel>
-              <Textarea
-                id="agent-instructions"
-                name="systemPrompt"
-                required
-                rows={4}
-              />
-            </Field>
-          ) : null}
+          <Field>
+            <FieldLabel htmlFor="agent-rules">
+              Rules &amp; permissions (optional)
+            </FieldLabel>
+            <Textarea
+              id="agent-rules"
+              name="rules"
+              rows={3}
+              placeholder="Declare rules, delegation agreements, and boundaries for this bot"
+              defaultValue={agent?.rules ?? ""}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="agent-instructions">
+              Instructions (optional)
+            </FieldLabel>
+            <Textarea
+              id="agent-instructions"
+              name="systemPrompt"
+              rows={3}
+              placeholder="Leave blank to generate default instructions from the bot name and role"
+              defaultValue={agent?.systemPrompt ?? ""}
+            />
+          </Field>
           <Field>
             <FieldLabel htmlFor="agent-owns">Owns</FieldLabel>
             <Input

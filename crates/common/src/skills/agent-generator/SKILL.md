@@ -1,17 +1,17 @@
 ---
 name: agent-generator
-description: Creates or edits persistent dinosaur teammates only when the user explicitly requests a lasting team change. Tailors identity, Bot contract (owns, anti-jobs, oversight, proof), tools and installed skills, then verifies the saved definition.
+description: Creates or updates persistent bots and their self-declared rules in the workspace database. Tailors identity, rules, Bot contract (owns, anti-jobs, oversight, proof), tools and installed skills, then verifies the saved definition.
 metadata:
   category: system
-  tags: agents, dinosaurs, team
+  tags: agents, bots, rules
 allowed-tools: read glob bash message_agent
 ---
 
-# Generate a dinosaur teammate
+# Generate a peer bot
 
-Main coordinates the team. Agent definitions belong to the whole install. A new install has Main alone; inspect the live team with `rushdino agent list --json` rather than assuming any teammate is installed.
+Dino (`main`) is the Primary Bot, and bots are stored in SQLite (`bots` table). A new workspace starts with Dino alone; inspect active bots with `rushdino agent list --json` rather than assuming any bot is installed.
 
-Use `team-coordination` to hand work to existing teammates. Receiving a task does not authorize creating a definition; create one only for an explicit lasting team change. `run.start` starts a Main turn in a user conversation, not a teammate assignment.
+Use `team-coordination` to hand work to existing bots. `run.start` starts a Dino turn in a user conversation, not a peer bot assignment.
 
 ## When to split a new teammate (anti-generalist rule)
 
@@ -67,7 +67,7 @@ Write a one-sentence description of the member's useful capability. Write a focu
 - How it checks its work, escalates blockers, and returns results to Main.
 - Keep structured contract fields in `--owns`, `--anti-jobs`, `--oversight`, and `--proof` so they appear consistently in Main's roster and the teammate's frozen Epoch.
 
-Run `rushdino agent get <name> --json` to read a member's tools, skills and temperament. `rushdino agent create --name <name> ...` without `--new` saves an edited definition; pass every field you mean to keep. `rushdino agent delete <name>` removes a member and its entire local workspace. The operator clears an auto-pause in the app. Only Main may create or change shared definitions, for an explicit user team-management request; other sessions may list and inspect them.
+Run `rushdino agent get <name> --json` to read a bot's rules, tools, skills and temperament. `rushdino agent create --name <name> ...` without `--new` updates an existing definition; omit fields you want to keep unchanged. `rushdino agent delete <name>` (**Main/operator only**) removes a bot and its workspace folder. Any active bot may create or update peer bots and divide rules between them; host Security level and credentials remain operator-only.
 
 Assign only the basic tools the work needs: `read`, `write`, `edit`, `glob`, `grep`, `bash`, `web_search`, `web_fetch`, comma-separated. Every member gets `bash`, `read` and the skill tools anyway, and reaches RushDino (its inbox, Main, Memory, conversation search and images) through the `rushdino` CLI in `bash`; other tool names are dropped. Do not invent tool names.
 

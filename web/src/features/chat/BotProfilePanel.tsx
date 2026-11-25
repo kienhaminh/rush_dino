@@ -123,10 +123,18 @@ export function BotProfilePanel({
             </Alert>
           ) : null}
 
+          {agent.rules ? (
+            <div className="bot-panel-row">
+              <span className="bot-panel-label">Rules</span>
+              <p className="bot-panel-value whitespace-pre-wrap">
+                {agent.rules}
+              </p>
+            </div>
+          ) : null}
           <div className="bot-panel-row">
             <span className="bot-panel-label">Role</span>
             <p className="bot-panel-value">
-              {agent.description || "Specialist teammate"}
+              {agent.description || "Autonomous peer bot"}
             </p>
           </div>
           <div className="bot-panel-row">

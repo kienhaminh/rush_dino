@@ -1,42 +1,42 @@
 ---
 name: team-coordination
-description: Coordinates the shared team through actor messaging. Use before messaging a teammate to assign work, coordinating peer handoffs, or creating/changing a teammate.
+description: Coordinates peer bots through actor messaging and self-declared rules. Use before messaging another bot, delegating peer work, or creating/updating bots and rules.
 metadata:
   category: system
-  tags: team, messaging, teammates
+  tags: bots, messaging, rules, coordination
 allowed-tools: bash message_agent
 ---
 
-# Team coordination
+# Peer bot coordination
 
-Main is the Chief of Staff and the one voice the user talks to. Teammates are shared specialist definitions that communicate via `message_agent` (Actor Messaging) and run in isolated inbox sessions; work never runs in newly invented definitions. Scale deliberately: `handle directly → 1 specialist → peer teammate handoffs → Main synthesizes`.
+Dino (`main`) is the Primary Bot, and all bots in the workspace database operate as peers. Bots communicate via `message_agent` (Actor Messaging) and execute in isolated inbox sessions with their own self-declared `rules`, `owns` scope, and oversight level.
 
-RushDino itself is driven through the `rushdino` CLI in `bash`; read the result using each command's documented output format. Load `agent-cli` before starting or following a Run for admission, outcome and unknown-result recovery rules.
+RushDino itself is driven through the `rushdino` CLI in `bash`; read the result using each command's documented output format. Load `agent-cli` before starting or following a Run.
 
 ## Choose how the work runs
 
 | The request | Do |
 | --- | --- |
 | Simple, answerable now | Do it yourself with your own tools. |
-| Specialist work or peer collaboration | Call `message_agent` (`to`, `content`, `kind`, `expected_proof`, `boundaries`). Teammates wake automatically and report back. |
-| Quick enqueue via CLI | `rushdino agent assign <name> --message "<task>" [--model-tier fast\|balanced\|deep]`. |
+| Specialist or multi-bot work | Call `message_agent` (`to`, `content`, `kind`, `expected_proof`, `boundaries`). Bots wake automatically and reply back. |
+| Quick enqueue via CLI | `rushdino agent assign <id> --message "<task>" [--model-tier fast\|balanced\|deep]`. |
 
-## Pick the teammate by contract and role
+## Pick a bot by rules and contract
 
-Inspect the live team (`rushdino agent list --json`, then `rushdino agent get <id> --json` when needed). Match the request to a specialist's `owns` scope, mission tags, `oversight` level, and capabilities. A new install has Main alone; names do not imply built-in roles. If no teammate fits, do the work yourself or explain the missing capability; a task alone does not authorize creating a teammate.
+Inspect active bots (`rushdino agent list --json`, then `rushdino agent get <id> --json`). Match the request to a bot's `owns` scope, self-declared `rules`, `oversight` level, and capabilities. A fresh database starts with Dino alone; inspect before assuming any bot exists.
 
 For each `message_agent` call:
-- **Choose `kind`**: `request` (default, new work), `handoff` (peer handoff to another specialist), `question` (blocking clarification), `deliverable` (final artifact/reply), `review_request`, or `blocker`.
-- **Pass `expected_proof`**: tell the teammate what concrete evidence proves the work (file paths, diffs, test results, quoted sources with URLs).
-- **Pass `boundaries`**: state task-specific anti-jobs or scope limits when needed.
-- **Pass `oversight_override` only to tighten**: e.g. raise a `hand_over` teammate to `review` or `approve` for sensitive work; loosening is refused.
-- **Pass `model_tier` (Main only)**: `fast` for routine work (default), `balanced` for substantial work, or `deep` for complex reasoning or architecture.
+- **Choose `kind`**: `request` (default, new work), `handoff` (peer handoff to another bot), `question` (blocking clarification), `deliverable` (final artifact/reply), `review_request`, or `blocker`.
+- **Pass `expected_proof`**: tell the recipient what concrete evidence proves the work (file paths, diffs, test results, quoted sources with URLs).
+- **Pass `boundaries`**: state task-specific rules, anti-jobs, or scope limits when dividing responsibilities between bots.
+- **Pass `oversight_override` only to tighten**: e.g. raise a `hand_over` bot to `review` or `approve` for sensitive work; loosening is refused.
+- **Pass `model_tier` (optional)**: `fast` (default), `balanced`, or `deep`.
 
 ## Verify proof and answer as one voice
 
-When a teammate finishes an inbox turn, its reply is posted back and wakes Main (or the requesting teammate) automatically. Do not duplicate replies with an extra `message_agent` acknowledgment. Treat teammate inbox reports as internal evidence, not finished answers: check `expected_proof`, reconcile overlaps and disagreements, and give the user one synthesized answer; keep full reports in their sessions.
+When a bot finishes an inbox turn, its reply is posted back and wakes the requester (or Dino on the originating chat) automatically. Do not duplicate replies with an extra `message_agent` acknowledgment. Check `expected_proof`, reconcile overlaps and disagreements, and give the user one synthesized answer.
 
-## Changing the team
+## Creating or updating bots & rules
 
-- Agents are shared system definitions. Change one only when the user explicitly asks to change the team, with `rushdino agent create` (see `rushdino agent --help`).
-- Never create a persistent agent to handle a new task. A lasting new capability needs an explicit request; inspect the existing agents first and read the `agent-generator` skill.
+- Bots are stored in the SQLite `bots` table. Any active bot may create or update peer bots and their rules with `rushdino agent create` (see `rushdino agent --help` and the `agent-generator` skill).
+- Deleting a bot (`rushdino agent delete <id>`), host Security level, and credentials remain restricted.

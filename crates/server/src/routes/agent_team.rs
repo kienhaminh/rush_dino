@@ -13,9 +13,12 @@ use crate::state::AppState;
 #[serde(rename_all = "camelCase")]
 pub struct PersistTeammateRequest {
     pub name: String,
+    pub display_name: Option<String>,
+    #[serde(default)]
     pub description: String,
     #[serde(default)]
     pub system_prompt: String,
+    pub rules: Option<String>,
     pub icon: Option<String>,
     pub tools: Option<String>,
     pub skills: Option<String>,
@@ -80,49 +83,76 @@ impl From<AssignmentRecord> for AssignmentResponse {
     }
 }
 
-/// POST /api/agents — create or update a named teammate on this machine.
+/// POST /api/agents — create or update a named peer bot in SQLite (`bots`).
 /// With `create: true`, an existing id returns 409 instead of overwriting.
 pub async fn persist_agent(
     State(state): State<AppState>,
     Json(payload): Json<PersistTeammateRequest>,
 ) -> Result<Json<AgentListItem>> {
-    let engine = state.engine()?;
+    let engine = state.engine_opt();
     let config = state.config();
-    let template = engine
-        .persist_teammate(PersistTeammateInput {
-            name: payload.name,
-            description: payload.description,
-            system_prompt: payload.system_prompt,
-            icon: payload.icon,
-            tools: payload.tools,
-            skills: payload.skills,
-            inbox_enabled: payload.inbox_enabled,
-            data_capable: payload.data_capable,
-            claim_tags: payload.claim_tags,
-            temperament: payload.temperament,
-            model_tier: payload.model_tier,
-            owns: payload.owns,
-            anti_jobs: payload.anti_jobs,
-            oversight: payload.oversight,
-            proof_requirements: payload.proof_requirements,
-            create: payload.create,
-        })
-        .await?;
+    let input = PersistTeammateInput {
+        name: payload.name,
+        display_name: payload.display_name,
+        description: payload.description,
+        system_prompt: payload.system_prompt,
+        rules: payload.rules,
+        icon: payload.icon,
+        tools: payload.tools,
+        skills: payload.skills,
+        inbox_enabled: payload.inbox_enabled,
+        data_capable: payload.data_capable,
+        claim_tags: payload.claim_tags,
+        temperament: payload.temperament,
+        model_tier: payload.model_tier,
+        owns: payload.owns,
+        anti_jobs: payload.anti_jobs,
+        oversight: payload.oversight,
+        proof_requirements: payload.proof_requirements,
+        create: payload.create,
+    };
+    let template = match engine.as_ref() {
+        Some(engine) => engine.persist_teammate(input).await?,
+        None => {
+            let offline = super::agents::offline_agent_manager(&state).await?;
+            rushdino_agent::persist_teammate_async(&offline, input).await?
+        }
+    };
     let workspace = agent_workspace(&config.data_dir.join("agents"), &template.name);
-    let choice = engine.resolve_agent_model(&template);
     let pending_inputs = state.input_gate.list_pending().await;
-    let status = engine
-        .derive_agent_statuses(std::slice::from_ref(&template.name), &pending_inputs)
+    let status = match engine.as_ref() {
+        Some(engine) => engine
+            .derive_agent_statuses(std::slice::from_ref(&template.name), &pending_inputs)
+            .await?
+            .remove(&template.name)
+            .unwrap_or_default(),
+        None => rushdino_agent::derive_agent_statuses(
+            state.pool().as_ref(),
+            state.runtime.safety().auto_pause.as_ref(),
+            &pending_inputs,
+            std::slice::from_ref(&template.name),
+        )
         .await?
         .remove(&template.name)
-        .unwrap_or_default();
+        .unwrap_or_default(),
+    };
+    let (resolved_model, model_source) = match engine.as_ref() {
+        Some(engine) => {
+            let choice = engine.resolve_agent_model(&template);
+            (Some(choice.model), Some(choice.source))
+        }
+        None => (
+            template.model.clone(),
+            template.model.as_ref().map(|_| "pinned"),
+        ),
+    };
     let mut item = agent_to_list_item(template, workspace);
     item.mood = status.mood;
     item.active_task = status.active_task;
     item.pending_inbox_count = status.pending_inbox_count;
     item.health = status.health;
-    item.resolved_model = Some(choice.model);
-    item.model_source = Some(choice.source);
+    item.resolved_model = resolved_model;
+    item.model_source = model_source;
     Ok(Json(item))
 }
 

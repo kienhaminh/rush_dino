@@ -17,7 +17,7 @@ describe("dinoStatus", () => {
     expect(label("web_search")).toBe("Searching the web");
     expect(label("web_fetch")).toBe("Reading a web page");
     expect(label("bash")).toBe("Running a command");
-    expect(label("message_agent")).toBe("Messaging a teammate");
+    expect(label("message_agent")).toBe("Messaging a bot");
     expect(label("memory_write")).toBe("Saving to memory");
     expect(label("write")).toBe("Writing a file");
   });
