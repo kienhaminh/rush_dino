@@ -156,9 +156,9 @@ fn every_cli_api_call_names_a_registered_route() {
         "/api/sessions/*/runs",
         "/api/background-processes/*/logs",
         "/api/commands/v1/invoke",
-        "/api/agent-tools/*",
-        "/api/dreams/skill-proposals",
-        "/api/dreams/skill-proposals/*/decision",
+        "/api/agent-tools/memory",
+        "/api/agent-tools/history",
+        "/api/agents/main",
     ] {
         assert!(
             calls.iter().any(|call| call.path == expected),

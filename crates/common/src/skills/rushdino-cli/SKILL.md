@@ -42,11 +42,13 @@ It waits minutes: give the `bash` call a `timeoutSeconds` of 200.
 
 | Command | Purpose | Example |
 |---------|---------|---------|
-| `rushdino agent list [--json]` | List all available agents | `rushdino agent list --json` |
-| `rushdino agent get <id> [--json]` | Get details for a specific agent | `rushdino agent get agent-id --json` |
-| `rushdino agent message <to> --message <text>` | Message a teammate's inbox as the agent running the command (Main from a terminal) | `rushdino agent message stego --message "Sources for the price page?"` |
-| `rushdino agent inbox [--json]` | Read and mark the calling agent's unread messages | `rushdino agent inbox --json` |
+| `rushdino agent list [--json]` | List all bots | `rushdino agent list --json` |
+| `rushdino agent get <id> [--json]` | Get SQLite details for a specific bot (including `main`) | `rushdino agent get agent-id --json` |
+| `rushdino agent assign <id> --message <text> [--model-tier fast\|balanced\|deep] [--json]` | Enqueue work for a bot from CLI (prefer `message_agent` tool inside turns) | `rushdino agent assign stego --message "Sources for the price page?" --json` |
+| `rushdino agent handoff --from <from> --to <to> --message <text> [--json]` | Record a peer handoff between bots | `rushdino agent handoff --from stego --to rex --message "Review ready"` |
 | `rushdino agent delete <id> [--json]` | **Main.** Delete a teammate's definition | `rushdino agent delete scout --json` |
+| `rushdino capabilities [--json]` | List installed local CLIs and configured providers | `rushdino capabilities --json` |
+| `rushdino space list [--json]` | List available Spaces | `rushdino space list --json` |
 
 ---
 

@@ -244,8 +244,7 @@ pub fn may_start_turn(caller: Option<&Caller>) -> Result<()> {
             kind: RefusalKind::Forbidden,
             code: TURN_FORBIDDEN,
             message: "only Main starts a turn: agents cannot start one in the operator's \
-                      conversations; message Main with \
-                      `rushdino agent message main --message <text>`"
+                      conversations; message Main with `message_agent` (to: \"main\")"
                 .into(),
         });
     }

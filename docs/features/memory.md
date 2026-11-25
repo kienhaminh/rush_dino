@@ -89,7 +89,7 @@ Why: members of one team work for the same user, so splitting what they may reme
 A pilot, limited to the `handoff` skill.
 
 - **The Dreamer may propose a revision of a skill** from user or system Observations that name it. A proposal records its sources, the version it was written against, the candidate and the rationale. It never writes the installed skill.
-- **Reviewing records a decision and changes no skill.** The operator records acknowledgement or dismissal through the `rushdino` CLI or the operator API; applying a revision is a separate, deliberate action.
+- **Reviewing records a decision and changes no skill.** The operator records acknowledgement or dismissal through the operator API; applying a revision is a separate, deliberate action.
 - **A proposal whose skill changed since it was written is reported as a conflict.**
 
 Why: a bounded review-only pilot tests whether recurring evidence produces useful changes without giving a background model authority to rewrite shared instructions, and operators can inspect a proposal in context without mistaking review for application.
@@ -105,5 +105,4 @@ Why: a bounded review-only pilot tests whether recurring evidence produces usefu
 | `crates/agent/src/pinned_instructions.rs` | Pinned instructions |
 | `crates/server/src/dream_schedule.rs` | When a dream starts |
 | `crates/server/src/routes/dreams.rs` | Dream journal and approval routes |
-| `crates/cli/src/commands/skill_proposals.rs` | Review of skill proposals |
 | `web/src/features/brain` | The Brain screen: core files, Memory and skills |

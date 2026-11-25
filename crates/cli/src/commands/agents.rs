@@ -2,7 +2,7 @@ use clap::Subcommand;
 use colored::Colorize;
 use serde_json::json;
 
-use rushdino_common::Result;
+use rushdino_common::{AppError, Result};
 
 use crate::api_client::ApiClient;
 
@@ -46,19 +46,6 @@ pub enum AgentsAction {
         to: String,
         #[arg(long)]
         message: String,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Message a teammate's inbox as the agent running this command (or as Main)
-    Message {
-        to: String,
-        #[arg(long)]
-        message: String,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Read and mark the unread messages in the calling agent's inbox
-    Inbox {
         #[arg(long)]
         json: bool,
     },
@@ -112,8 +99,6 @@ pub struct CreateAgentArgs {
     #[arg(long)]
     pub new: bool,
     #[arg(long)]
-    pub data_capable: bool,
-    #[arg(long)]
     pub json: bool,
 }
 
@@ -124,17 +109,6 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
     })?;
 
     match args.action {
-        AgentsAction::Message { to, message, json } => {
-            return super::search::agent_tool(
-                "inbox",
-                json!({"action": "send", "to": to, "content": message}),
-                json,
-            )
-            .await;
-        }
-        AgentsAction::Inbox { json } => {
-            return super::search::agent_tool("inbox", json!({"action": "check"}), json).await;
-        }
         AgentsAction::List { json } => {
             let data = client.get("/api/agents").await?;
             if json {
@@ -151,12 +125,7 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                         let name = item["name"].as_str().unwrap_or("-");
                         let emoji = item["emoji"].as_str().unwrap_or("🤖");
                         let role = item["description"].as_str().unwrap_or("");
-                        let data = if item["dataCapable"].as_bool().unwrap_or(false) {
-                            " data"
-                        } else {
-                            ""
-                        };
-                        println!("  {} {} {}{}", emoji, name.bold(), id.dimmed(), data.cyan());
+                        println!("  {} {} {}", emoji, name.bold(), id.dimmed());
                         if !role.is_empty() {
                             println!("      {}", role.dimmed());
                         }
@@ -182,7 +151,6 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 oversight,
                 proof,
                 new,
-                data_capable,
                 json,
             } = *create;
             let mut body = json!({
@@ -190,7 +158,6 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 "displayName": display_name,
                 "description": description,
                 "rules": rules,
-                "dataCapable": data_capable,
                 "skills": skills,
                 "temperament": temperament,
                 "modelTier": model_tier,
@@ -268,16 +235,37 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             }
         }
         AgentsAction::Get { id, json } => {
-            let data = client.get(&format!("/api/agents/{id}/runtime")).await?;
-            if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
+            let bot = if id == "main" {
+                client.get("/api/agents/main").await?
             } else {
-                let name = data["name"].as_str().unwrap_or("-");
-                let emoji = data["emoji"].as_str().unwrap_or("🤖");
-                let agent_id = data["id"].as_str().unwrap_or("-");
-                println!("{} {}", "🤖".bold(), "Agent".blue().bold());
+                let data = client.get("/api/agents").await?;
+                data["items"]
+                    .as_array()
+                    .and_then(|items| items.iter().find(|item| item["id"].as_str() == Some(id.as_str())))
+                    .cloned()
+                    .ok_or_else(|| AppError::NotFound(format!("bot {id} not found")))?
+            };
+            if json {
+                println!("{}", serde_json::to_string(&bot).unwrap_or_default());
+            } else {
+                let name = bot["name"].as_str().unwrap_or("-");
+                let emoji = bot["emoji"].as_str().unwrap_or("🤖");
+                let agent_id = bot["id"].as_str().unwrap_or("-");
+                println!("{} {}", "🤖".bold(), "Bot".blue().bold());
                 println!("{}", "========================================".dimmed());
                 println!("  {} {} {}", emoji, name.bold(), agent_id.dimmed());
+                for (label, key) in [
+                    ("Description", "description"),
+                    ("Rules", "rules"),
+                    ("Owns", "owns"),
+                    ("Anti-jobs", "antiJobs"),
+                    ("Oversight", "oversight"),
+                    ("Model", "resolvedModel"),
+                ] {
+                    if let Some(val) = bot[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        println!("  {}: {}", label.dimmed(), val);
+                    }
+                }
             }
         }
         AgentsAction::Delete { id, json } => {

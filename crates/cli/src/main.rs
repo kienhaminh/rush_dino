@@ -84,8 +84,6 @@ enum Command {
     /// Skills: list, install and remove
     #[command(alias = "skills")]
     Skill(commands::skills::SkillsArgs),
-    /// Review Dreamer skill proposals; acknowledgement does not apply changes
-    SkillProposal(commands::skill_proposals::SkillProposalArgs),
     /// Spaces: list, enable, disable and uninstall modules
     #[command(alias = "spaces")]
     Space(commands::spaces::SpaceArgs),
@@ -190,7 +188,6 @@ async fn run(api_secret: Option<String>) -> Result<()> {
         Command::Image(args) => commands::images::run(args).await,
         Command::Memory(args) => commands::search::memory(args).await,
         Command::Skill(args) => commands::skills::run(args).await,
-        Command::SkillProposal(args) => commands::skill_proposals::run(args).await,
         Command::Space(args) => commands::spaces::run(args).await,
         Command::Run(args) => commands::runs::run(args).await,
         Command::Process(args) => commands::process::run(args).await,

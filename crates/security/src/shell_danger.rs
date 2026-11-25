@@ -216,7 +216,7 @@ fn cli_read_only(args: &[&str]) -> bool {
         ["process" | "processes", "wait", rest @ ..] => {
             (rest, 1, &["--for-output", "--timeout", "--since"], &[])
         }
-        ["skill-proposal", "list", rest @ ..] => (rest, 0, &["--scope"], &[]),
+        ["capabilities", rest @ ..] | ["space" | "spaces", "list", rest @ ..] => (rest, 0, &[], &[]),
         ["config", "get", rest @ ..] => (rest, 1, &[], &[]),
         ["memory", "search", rest @ ..] => (rest, 1, &["--limit"], &[]),
         ["catalog", "list", rest @ ..] => (

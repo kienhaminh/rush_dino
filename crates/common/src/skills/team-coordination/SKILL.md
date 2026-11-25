@@ -23,7 +23,7 @@ RushDino itself is driven through the `rushdino` CLI in `bash`; read the result 
 
 ## Pick a bot by rules and contract
 
-Inspect active bots (`rushdino agent list --json`, then `rushdino agent get <id> --json`). Match the request to a bot's `owns` scope, self-declared `rules`, `oversight` level, and capabilities. A fresh database starts with Dino alone; inspect before assuming any bot exists.
+If the target bot is already listed in `## Peer Bots` or named by the user, call `message_agent` directly — do not run `bash` first. Only if you need to check newly created bots not yet in `## Peer Bots`, run `rushdino agent list --json` as a single plain command (never pipe it into `python3`/`node` or chain extra shell commands with `;`, which triggers shell approval). Call `rushdino agent get <id> --json` only when you specifically need a bot's full contract. Match the request to a bot's `owns` scope, self-declared `rules`, `oversight` level, and capabilities. A fresh database starts with Dino alone.
 
 For each `message_agent` call:
 - **Choose `kind`**: `request` (default, new work), `handoff` (peer handoff to another bot), `question` (blocking clarification), `deliverable` (final artifact/reply), `review_request`, or `blocker`.

@@ -1038,7 +1038,7 @@ async fn only_main_starts_a_turn_and_reads_the_operator_s_general_sessions_and_r
                 refused["error"]
                     .as_str()
                     .unwrap_or_default()
-                    .contains("rushdino agent message main"),
+                    .contains("message_agent"),
                 "{refused}"
             );
         }

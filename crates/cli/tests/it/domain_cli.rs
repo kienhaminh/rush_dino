@@ -224,7 +224,6 @@ async fn domain_commands_drive_skills_config_and_runs() {
     assert!(recalled.stdout.contains("oolong"), "{}", recalled.stdout);
     let history = call!(&["session", "search", "price", "--json"]).json();
     assert!(history.is_object() || history.is_array(), "{history}");
-    // From a teammate's shell, `agent message` sends as that teammate (ADR 0045).
     call!(&[
         "agent",
         "create",
@@ -260,25 +259,46 @@ async fn domain_commands_drive_skills_config_and_runs() {
         depth,
         ..Default::default()
     };
+    // `agent get` reads SQLite `bots` for both peer bots and `main`.
+    let got_probe = call!(&["agent", "get", "probe", "--json"]).json();
+    assert_eq!(got_probe["id"], "probe", "{got_probe}");
+    assert_eq!(got_probe["description"], "probe", "{got_probe}");
+    let got_main = call!(&["agent", "get", "main", "--json"]).json();
+    assert_eq!(got_main["id"], "main", "{got_main}");
+    // From a teammate's shell, `agent handoff` sends through the agent route (ADR 0045).
     let sender_token = issue(sender(0));
     let caller = sender_token.secret().to_owned();
-    let message = ["agent", "message", "probe", "--message", "Rows are clean."].map(str::to_owned);
+    let handoff = [
+        "agent",
+        "handoff",
+        "--from",
+        "sender",
+        "--to",
+        "probe",
+        "--message",
+        "Rows are clean.",
+        "--json",
+    ]
+    .map(str::to_owned);
     let home_path = home.to_path_buf();
     let sent =
-        tokio::task::spawn_blocking(move || run_as(&home_path, &message, None, Some(&caller)))
+        tokio::task::spawn_blocking(move || run_as(&home_path, &handoff, None, Some(&caller)))
             .await
             .expect("run rushdino");
     assert_eq!(sent.code, 0, "{}", sent.stderr);
-    assert!(sent.stdout.contains("to probe"), "{}", sent.stdout);
+    assert!(sent.stdout.contains("probe"), "{}", sent.stdout);
     let pool = rushdino_common::db::init_pool(&home.join("data.db"))
         .await
         .expect("open pool");
-    let (from, queue): (String, String) =
-        sqlx::query_as("SELECT from_agent, queue_key FROM agent_messages WHERE to_agent = 'probe'")
+    let (from, to, content): (String, String, String) =
+        sqlx::query_as("SELECT from_agent, to_agent, content FROM agent_messages WHERE to_agent = 'probe'")
             .fetch_one(&pool)
             .await
             .expect("sent message");
-    assert_eq!((from.as_str(), queue.as_str()), ("sender", "probe@desktop"));
+    assert_eq!(
+        (from.as_str(), to.as_str(), content.as_str()),
+        ("sender", "probe", "Rows are clean.")
+    );
     pool.close().await;
     let deleted = call!(&["agent", "delete", "probe", "--json"]).json();
     assert_eq!(deleted["deleted"], true, "{deleted}");

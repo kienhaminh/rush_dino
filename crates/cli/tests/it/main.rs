@@ -16,5 +16,4 @@ mod machine_health;
 mod operator_auth_cli;
 mod schema_baseline;
 mod session_cli;
-mod skill_proposals;
 mod unified_management;

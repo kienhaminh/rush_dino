@@ -1,6 +1,5 @@
-//! Commands that run on the server as the calling agent: `rushdino session search`,
-//! `memory search` and `agent message|inbox`. From an agent's shell they run as
-//! that agent; otherwise as trusted Main.
+//! Commands that run on the server as the calling agent: `rushdino session search`
+//! and `memory search`. From an agent's shell they run as that agent; otherwise as trusted Main.
 use clap::Subcommand;
 use colored::Colorize;
 use serde_json::json;
@@ -115,29 +114,4 @@ fn print_memory(data: &serde_json::Value) {
         }
     }
     println!();
-}
-
-pub(super) async fn agent_tool(kind: &str, tool_args: serde_json::Value, json: bool) -> Result<()> {
-    let data = client()?
-        .post(
-            &format!("/api/agent-tools/{kind}"),
-            json!({"args": tool_args}),
-        )
-        .await?;
-    if json {
-        return print_json(&data);
-    }
-    if let Some(text) = data.as_str() {
-        println!("{text}");
-        return Ok(());
-    }
-    if data.is_null() || data.as_array().is_some_and(Vec::is_empty) {
-        println!("{} Nothing found.", "i".yellow());
-        return Ok(());
-    }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&data).unwrap_or_default()
-    );
-    Ok(())
 }
