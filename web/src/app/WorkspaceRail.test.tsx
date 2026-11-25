@@ -22,11 +22,11 @@ async function render(overrides: Partial<Props> = {}) {
   const props: Props = {
     open: false,
     onPeek: (show) => calls.push(show ? "peek" : "unpeek"),
-    onSearch: () => calls.push("search"),
     homeActive: false,
+    brainActive: false,
     items: [
-      { to: "/agents", label: "Agents", icon: "agents", active: true },
-      { to: "/learning", label: "Learning", icon: "learning", active: false },
+      { to: "/spaces/coding", label: "Coding", icon: "code", active: true },
+      { to: "/spaces", label: "Spaces", icon: "spaces", active: false },
     ],
     settingsActive: false,
     connection: "connected",
@@ -53,14 +53,17 @@ test("every destination is an icon link named for screen readers", async () => {
   const { byLabel } = await render();
   expect(byLabel("RushDino home")?.tagName).toBe("A");
   expect(byLabel("Home")?.tagName).toBe("A");
+  expect(byLabel("Brain")?.tagName).toBe("A");
   expect(byLabel("Settings")?.tagName).toBe("A");
   expect(byLabel("Settings")?.getAttribute("role")).toBeNull();
   expect(byLabel("Home")?.getAttribute("href")).toBe("/chat");
-  expect(byLabel("Agents")?.getAttribute("aria-current")).toBe("page");
-  expect(byLabel("Learning")?.getAttribute("aria-current")).toBeNull();
+  expect(byLabel("Brain")?.getAttribute("href")).toBe("/brain");
+  expect(byLabel("Coding")?.getAttribute("aria-current")).toBe("page");
+  expect(byLabel("Spaces")?.getAttribute("aria-current")).toBeNull();
   expect(byLabel("Settings")?.getAttribute("href")).toBe("/settings");
   expect(byLabel("RushDino home")?.getAttribute("href")).toBe("/chat");
   expect(byLabel("RushDino home")?.querySelector("img")).not.toBeNull();
+  expect(byLabel("Search workspace")).toBeNull();
   expect(byLabel("Show sidebar")).toBeNull();
   expect(byLabel("Hide sidebar")).toBeNull();
 });
@@ -100,8 +103,11 @@ test("the sidebar toggle pins the sidebar and reports its state", async () => {
   expect(calls).toEqual(["toggle"]);
 });
 
-test("search opens quick navigation", async () => {
-  const { byLabel, calls } = await render();
-  await act(async () => byLabel("Search workspace")!.click());
-  expect(calls).toEqual(["search"]);
+test("Brain sits right under Home in the rail", async () => {
+  const { host, byLabel } = await render({ brainActive: true });
+  const links = [...host.querySelectorAll("nav a")].map((el) =>
+    el.getAttribute("aria-label"),
+  );
+  expect(links.slice(0, 3)).toEqual(["RushDino home", "Home", "Brain"]);
+  expect(byLabel("Brain")?.getAttribute("aria-current")).toBe("page");
 });

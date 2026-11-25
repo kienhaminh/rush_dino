@@ -97,10 +97,26 @@ test("the shell keeps Background work without a global autonomy control or reque
             await new Promise((resolve) => setTimeout(resolve, 15));
           });
           const rail = host.querySelector('nav[aria-label="Workspace shortcuts"]');
-          expect(rail?.querySelector('[aria-label="Coding"]')?.getAttribute("href")).toBe(
-            "/spaces/coding",
+          const railLinks = [...(rail?.querySelectorAll("a") ?? [])].map((el) =>
+            el.getAttribute("aria-label"),
           );
+          expect(railLinks).toEqual([
+            "RushDino home",
+            "Home",
+            "Brain",
+            "Coding",
+            "Spaces",
+            "Settings",
+          ]);
+          expect(rail?.querySelector('[aria-label="Search workspace"]')).toBeNull();
           expect(rail?.querySelector('[aria-label="Agents"]')).toBeNull();
+          expect(rail?.querySelector('[aria-label="Learning"]')).toBeNull();
+          expect(
+            host.querySelector('[aria-label="Home bots workspace"]')?.textContent,
+          ).not.toContain("Catalog");
+          expect(
+            host.querySelector('[aria-label="Home bots workspace"]')?.textContent,
+          ).not.toContain("Learning");
           expect(
             host.querySelector('[aria-label="Dino · Main bot"]')?.getAttribute("href"),
           ).toBe("/chat");

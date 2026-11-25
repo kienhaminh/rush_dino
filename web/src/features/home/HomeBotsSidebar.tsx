@@ -28,12 +28,10 @@ function compactPreview(raw: string): string {
 
 export function HomeBotsSidebar({
   activeAgentId,
-  pendingCount,
   onNavigate,
   onSearch,
 }: {
   activeAgentId?: string;
-  pendingCount: number;
   onNavigate: () => void;
   onSearch: () => void;
 }) {
@@ -181,36 +179,6 @@ export function HomeBotsSidebar({
           </Button>
         </div>
       )}
-
-      <div className="home-bots-footer" aria-label="Workspace shortcuts">
-        <Link
-          to="/agents"
-          className="home-bots-footer-link"
-          onClick={onNavigate}
-        >
-          <QuietIcon name="agents" size={12} />
-          <span>Catalog</span>
-        </Link>
-        <Link
-          to="/learning"
-          className="home-bots-footer-link"
-          onClick={onNavigate}
-        >
-          <QuietIcon name="learning" size={12} />
-          <span>Learning</span>
-          {pendingCount > 0 ? (
-            <span className="home-bots-footer-count">{pendingCount}</span>
-          ) : null}
-        </Link>
-        <Link
-          to="/brain"
-          className="home-bots-footer-link"
-          onClick={onNavigate}
-        >
-          <QuietIcon name="brain" size={12} />
-          <span>Brain</span>
-        </Link>
-      </div>
     </div>
   );
 }

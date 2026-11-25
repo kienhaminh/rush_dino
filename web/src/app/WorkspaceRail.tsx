@@ -61,8 +61,8 @@ function RailButton({
 export function WorkspaceRail({
   open,
   onPeek,
-  onSearch,
   homeActive,
+  brainActive = false,
   items,
   settingsActive,
   connection,
@@ -70,8 +70,8 @@ export function WorkspaceRail({
   /** Whether the sidebar is pinned open. */
   open: boolean;
   onPeek: (show: boolean) => void;
-  onSearch: () => void;
   homeActive: boolean;
+  brainActive?: boolean;
   items: RailItem[];
   settingsActive: boolean;
   connection: "connecting" | "connected" | "offline";
@@ -117,33 +117,17 @@ export function WorkspaceRail({
         <QuietIcon name="home" />
       </RailButton>
       <RailButton
-        label="Search workspace"
-        hint={
-          <>
-            Search
-            <kbd
-              data-slot="kbd"
-              className="inline-flex items-center gap-0.5 font-sans text-xs leading-none"
-              aria-label="Command K"
-            >
-              <CommandIcon
-                className="size-[12px]"
-                strokeWidth={1.5}
-                aria-hidden="true"
-              />
-              <span>K</span>
-            </kbd>
-          </>
-        }
+        label="Brain"
+        active={brainActive}
         render={
-          <button
-            type="button"
-            aria-label="Search workspace"
-            onClick={onSearch}
+          <Link
+            to="/brain"
+            aria-label="Brain"
+            aria-current={brainActive ? "page" : undefined}
           />
         }
       >
-        <QuietIcon name="search" />
+        <QuietIcon name="brain" />
       </RailButton>
       <Separator className="my-1 max-w-5" aria-hidden="true" />
       {items.map((item) => (

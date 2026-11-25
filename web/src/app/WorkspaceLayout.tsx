@@ -79,7 +79,6 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
     refetchInterval: 30000,
     retry: false,
   });
-  const pendingCount = pendingReviews.data?.proposals.length ?? 0;
   const spacesQuery = useQuery({
     queryKey: spaceKeys.all,
     queryFn: ({ signal }) => spacesApi.list(signal),
@@ -184,8 +183,8 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
       <WorkspaceRail
         open={open}
         onPeek={(show) => hasSidebar && peek(show)}
-        onSearch={() => setSearching(true)}
         homeActive={isChat}
+        brainActive={page === "brain"}
         items={[
           ...spaceScreens.map((screen) => ({
             to: screen.route,
@@ -298,14 +297,6 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                 <SidebarGroupLabel>Workspace</SidebarGroupLabel>
                 <SidebarGroupContent>
                   <SidebarMenu>
-                    {nav("/agents", "Agents", <QuietIcon name="agents" />)}
-                    {nav(
-                      "/learning",
-                      "Learning",
-                      <QuietIcon name="learning" />,
-                      page === "learning",
-                      pendingCount,
-                    )}
                     {nav(
                       "/brain",
                       "Brain",
@@ -334,7 +325,6 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
               {isChat ? (
                 <HomeBotsSidebar
                   activeAgentId={activeAgentId}
-                  pendingCount={pendingCount}
                   onNavigate={() => setOpenMobile(false)}
                   onSearch={() => setSearching(true)}
                 />
