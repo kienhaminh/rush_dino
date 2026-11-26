@@ -110,7 +110,7 @@ async fn agent_guidance_reaches_only_its_agent_and_is_frozen_in_the_epoch() {
 }
 
 #[tokio::test]
-async fn pending_unsupported_guidance_cannot_be_approved_but_can_be_retired() {
+async fn unsupported_guidance_targets_never_apply_but_can_be_retired() {
     let home = tempfile::tempdir().unwrap();
     let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
         .await
@@ -128,33 +128,29 @@ async fn pending_unsupported_guidance_cannot_be_approved_but_can_be_retired() {
         let operation = if id == "old" { "retire" } else { "add" };
         sqlx::query("INSERT INTO dream_changes (id, dream_id, scope, operation, record_id, status, created_at) VALUES (?1, 'dream', 'global', ?2, ?1, 'proposed', 'now')").bind(id).bind(operation).execute(&pool).await.unwrap();
     }
-    for id in ["skill", "agent", "tool", "team", "preferences"] {
-        let error = super::approve(&pool, id, None).await.unwrap_err();
-        assert!(error.to_string().contains("not supported"), "{error}");
-        let status: String = sqlx::query_scalar("SELECT status FROM dream_changes WHERE id=?1")
-            .bind(id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(status, "proposed");
-    }
     let journal = super::journal(&pool, &super::DreamScope::Global, 100)
         .await
         .unwrap();
-    for id in ["skill", "agent", "tool", "team", "preferences", "old"] {
-        let change = journal.iter().find(|change| change.id == id).unwrap();
-        assert!(change.detail["deliveryWarning"].as_str().is_some(), "{id}");
+    // A live item on a target that is not delivered says so in the journal.
+    let old = journal.iter().find(|change| change.id == "old").unwrap();
+    assert!(old.detail["deliveryWarning"].as_str().is_some(), "{old:?}");
+    for id in ["skill", "agent", "tool", "team", "preferences"] {
+        let error = apply(&pool, id).await.unwrap_err();
+        assert!(error.to_string().contains("not supported"), "{id}: {error}");
     }
-    super::approve(&pool, "old", None).await.unwrap();
-    let status: String = sqlx::query_scalar("SELECT status FROM derived_records WHERE id='old'")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(status, "retired");
+    apply(&pool, "old").await.unwrap();
+    let (change, record): (String, String) = sqlx::query_as(
+        "SELECT c.status, r.status FROM dream_changes c JOIN derived_records r \
+         ON r.id=c.record_id WHERE c.id='old'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((change.as_str(), record.as_str()), ("applied", "retired"));
 }
 
 #[tokio::test]
-async fn pending_merge_cannot_combine_different_guidance_targets() {
+async fn a_merge_cannot_combine_different_guidance_targets() {
     let home = tempfile::tempdir().unwrap();
     let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
         .await
@@ -168,7 +164,7 @@ async fn pending_merge_cannot_combine_different_guidance_targets() {
         sqlx::query("INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'global', 'guidance', 's', 'a', 'global', 'positive', ?2, 'text', ?3, 'now', 'now')").bind(id).bind(target).bind(status).execute(&pool).await.unwrap();
     }
     sqlx::query("INSERT INTO dream_changes (id, dream_id, scope, operation, record_id, inputs_json, status, created_at) VALUES ('merge', 'dream', 'global', 'merge', 'output', '[\"first\",\"second\"]', 'proposed', 'now')").execute(&pool).await.unwrap();
-    let error = super::approve(&pool, "merge", None).await.unwrap_err();
+    let error = apply(&pool, "merge").await.unwrap_err();
     assert!(error.to_string().contains("same target"), "{error}");
     let status: Vec<String> = sqlx::query_scalar(
         "SELECT status FROM derived_records WHERE id IN ('first','second') ORDER BY id",
@@ -177,4 +173,152 @@ async fn pending_merge_cannot_combine_different_guidance_targets() {
     .await
     .unwrap();
     assert_eq!(status, ["active", "active"]);
+
+    // A commit drops the conflicting change, and the record it wrote leaves `proposed`.
+    let mut tx = pool.begin().await.unwrap();
+    super::drop_change(&mut tx, "merge", &error.to_string())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let output: String = sqlx::query_scalar("SELECT status FROM derived_records WHERE id='output'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(output, "dropped");
+}
+
+/// Applies written change `id` as a dream's commit would, committing only when it applies.
+async fn apply(pool: &sqlx::SqlitePool, id: &str) -> rushdino_common::Result<()> {
+    let mut tx = pool.begin().await?;
+    super::apply_auto(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A store with one dream and active pin `pin` on "response language".
+async fn with_pin() -> (tempfile::TempDir, sqlx::SqlitePool) {
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    for statement in [
+        "INSERT INTO dream_runs (id, scope, trigger, status, started_at) VALUES ('dream', 'global', 'manual', 'completed', 'now')",
+        "INSERT INTO pinned_instructions (id, text, original_text, attribute, created_at, updated_at) VALUES ('pin', 'reply vietnamese pls', 'reply vietnamese pls', 'response language', 'now', 'v0')",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    (home, pool)
+}
+
+/// Writes and applies `operation` on pin `pin` as change `id`, with `text`.
+async fn apply_pin_change(pool: &sqlx::SqlitePool, id: &str, operation: &str, text: &str) {
+    let version: String =
+        sqlx::query_scalar("SELECT updated_at FROM pinned_instructions WHERE id='pin'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    sqlx::query("INSERT INTO dream_changes (id, dream_id, scope, operation, pin_id, inputs_json, text, detail_json, status, created_at) VALUES (?1, 'dream', 'global', ?2, 'pin', '[\"pin\"]', ?3, json_object('pinVersions', json_object('pin', ?4)), 'proposed', 'now')")
+        .bind(id).bind(operation).bind(text).bind(version).execute(pool).await.unwrap();
+    apply(pool, id).await.unwrap();
+}
+
+async fn pin_row(pool: &sqlx::SqlitePool) -> (String, String, Option<String>, Option<String>) {
+    sqlx::query_as(
+        "SELECT text, original_text, removed_at, superseded_by FROM pinned_instructions WHERE id='pin'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_pin_rephrase_and_retire_keep_the_users_words_and_undo_restores_them() {
+    let (_home, pool) = with_pin().await;
+    apply_pin_change(&pool, "rephrase", "pin_rephrase", "Reply in Vietnamese.").await;
+    let rephrased = pin_row(&pool).await;
+    assert_eq!(
+        (rephrased.0.as_str(), rephrased.1.as_str()),
+        ("Reply in Vietnamese.", "reply vietnamese pls")
+    );
+    super::undo(&pool, "rephrase", "unclear").await.unwrap();
+    assert_eq!(pin_row(&pool).await.0, "reply vietnamese pls");
+    let again = super::undo(&pool, "rephrase", "unclear").await.unwrap_err();
+    assert!(again.to_string().contains("undone"), "{again}");
+
+    // A retire stops delivery but keeps the text readable.
+    apply_pin_change(&pool, "retire", "pin_retire", "reply vietnamese pls").await;
+    let retired = pin_row(&pool).await;
+    assert!(retired.2.is_some(), "{retired:?}");
+    assert_eq!(retired.0, "reply vietnamese pls");
+
+    // Undo never restores a pin while another is active on its key.
+    sqlx::query("INSERT INTO pinned_instructions (id, text, original_text, attribute, created_at, updated_at) VALUES ('newer', 'Reply in English.', 'Reply in English.', 'response language', 'now', 'now')")
+        .execute(&pool).await.unwrap();
+    let clash = super::undo(&pool, "retire", "wrong").await.unwrap_err();
+    assert!(clash.to_string().contains("active on"), "{clash}");
+    assert!(pin_row(&pool).await.2.is_some(), "the retire stays");
+}
+
+#[tokio::test]
+async fn undo_refuses_a_pin_superseded_since() {
+    let (_home, pool) = with_pin().await;
+    apply_pin_change(&pool, "rephrase", "pin_rephrase", "Reply in Vietnamese.").await;
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE pinned_instructions SET superseded_by='newer', updated_at='later' WHERE id='pin'",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO pinned_instructions (id, text, original_text, attribute, created_at, updated_at) VALUES ('newer', 'Reply in English.', 'Reply in English.', 'response language', 'now', 'now')")
+        .execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let error = super::undo(&pool, "rephrase", "wrong").await.unwrap_err();
+    assert!(error.to_string().contains("changed since"), "{error}");
+    assert_eq!(pin_row(&pool).await.3.as_deref(), Some("newer"));
+}
+
+#[tokio::test]
+async fn undo_refuses_a_record_that_moved_on_and_a_removal_blocks_its_twin() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO dream_runs (id, scope, trigger, status, started_at) VALUES ('dream', 'global', 'manual', 'completed', 'now')").execute(&pool).await.unwrap();
+    for id in ["moved", "kept"] {
+        sqlx::query("INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, text, status, version, created_at, updated_at) VALUES (?1, 'global', 'memory', 'user', ?1, 'global', 'positive', 'The user has a dog.', 'active', 1, 'now', 'now')")
+            .bind(id).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO dream_changes (id, dream_id, scope, operation, record_id, base_version, reason, status, created_at) VALUES (?1, 'dream', 'global', 'retire', ?1, 1, 'gone', 'proposed', 'now')")
+            .bind(id).execute(&pool).await.unwrap();
+        apply(&pool, id).await.unwrap();
+    }
+    sqlx::query("UPDATE derived_records SET version=version+1 WHERE id='moved'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let error = super::undo(&pool, "moved", "wrong").await.unwrap_err();
+    assert!(error.to_string().contains("changed since"), "{error}");
+    let changelog = super::changelog(&pool, &super::DreamScope::Global, 10)
+        .await
+        .unwrap();
+    let undoable = |id: &str| changelog.iter().find(|c| c.id == id).unwrap().undoable;
+    assert!(
+        !undoable("moved"),
+        "the changelog does not offer an undo that would fail"
+    );
+    assert!(undoable("kept"));
+
+    // An undone retire blocks a delete of the same record, and the reverse.
+    super::undo(&pool, "kept", "wrong").await.unwrap();
+    let scope = super::DreamScope::Global;
+    for operation in ["retire", "delete"] {
+        let blocked = super::turned_down_edit(&pool, &scope, operation, &["kept".to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(
+            blocked.map(|(id, _)| id).as_deref(),
+            Some("kept"),
+            "{operation}"
+        );
+    }
 }

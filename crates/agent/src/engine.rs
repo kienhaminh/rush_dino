@@ -294,13 +294,6 @@ impl AgentEngine {
         self.pinned_instructions().brief().await
     }
 
-    /// The attribute a pin of `text` sets, chosen by Jev when it is available.
-    pub async fn pin_attribute(&self, text: &str) -> String {
-        self.pinned_instructions()
-            .classify_attribute(self.jev.as_deref(), text)
-            .await
-    }
-
     pub fn config(&self) -> &crate::engine::AgentConfig {
         &self.config
     }

@@ -262,27 +262,12 @@ async fn dreaming_pending_epochs() {
 }
 
 #[tokio::test]
-async fn pins_and_guidance_invalidate_pending() {
+async fn a_new_pin_and_applied_guidance_reach_the_epoch_after_the_next_dream() {
     let home = tempfile::tempdir().expect("temp home");
     let ((api, _, pool), state) = start_configured(home.path(), |_| {}).await;
 
     upsert_skill(&api, SHORT).await;
     api.turn("desktop", "Warm.").await;
-    assert_eq!(
-        api.get("/api/conversations/desktop?pending=true").await["pendingChanges"],
-        false
-    );
-
-    api.post(
-        "/api/pinned-instructions",
-        json!({"text": "Always greet the operator by name."}),
-    )
-    .await;
-    assert_eq!(
-        api.get("/api/conversations/desktop?pending=true").await["pendingChanges"],
-        true,
-        "pin change"
-    );
     age_out_operator_activity(&pool).await;
     idle_scan(&state).await;
     assert_eq!(
@@ -290,44 +275,28 @@ async fn pins_and_guidance_invalidate_pending() {
         false
     );
 
-    sqlx::query(
+    for statement in [
+        "INSERT INTO pinned_instructions (id, text, original_text, attribute, created_at, updated_at, instructed_at) \
+         VALUES ('probe-pin', 'Always greet the operator by name.', 'Always greet the operator by name.', 'response tone', 'now', 'now', 'now')",
         "INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, target, text, status, version, created_at, updated_at) \
-         VALUES ('probe-guidance', 'global', 'guidance', 'team', 'tone', 'global', 'positive', 'main', 'Keep answers brief.', 'proposed', 1, 'now', 'now')",
-    )
-    .execute(&pool)
-    .await
-    .expect("guidance row");
-    sqlx::query(
-        "INSERT INTO dream_runs (id, scope, status, trigger, tokens, started_at, finished_at) \
-         VALUES ('dream-x', 'global', 'completed', 'manual', 0, 'now', 'now')",
-    )
-    .execute(&pool)
-    .await
-    .expect("dream run");
-    sqlx::query(
-        "INSERT INTO dream_changes (id, dream_id, scope, operation, record_id, inputs_json, base_version, text, detail_json, evidence_json, status, created_at) \
-         VALUES ('chg-guidance', 'dream-x', 'global', 'add', 'probe-guidance', '[]', 1, 'Keep answers brief.', '{}', '[]', 'proposed', 'now')",
-    )
-    .execute(&pool)
-    .await
-    .expect("dream change");
-    api.call(
-        reqwest::Method::POST,
-        "/api/dreams/journal/chg-guidance/approve",
-        Some(json!({"expectedVersion": 1})),
-    )
-    .await;
-    assert_eq!(
-        api.get("/api/conversations/desktop?pending=true").await["pendingChanges"],
-        true,
-        "guidance approval invalidates pending cache"
+         VALUES ('probe-guidance', 'global', 'guidance', 'team', 'tone', 'global', 'positive', 'main', 'Keep answers brief.', 'active', 1, 'now', 'now')",
+    ] {
+        sqlx::query(statement).execute(&pool).await.expect("seed");
+    }
+    let dream = trigger_dream(&api).await;
+    assert!(
+        matches!(dream["status"].as_str(), Some("completed" | "skipped")),
+        "{dream}"
     );
     idle_scan(&state).await;
     let prompt: String = sqlx::query_scalar(
         "SELECT e.layers_json FROM prompt_epochs e JOIN conversation_epochs c ON c.epoch_id=e.id WHERE c.conversation_id='desktop'",
     ).fetch_one(&pool).await.unwrap();
-    assert!(prompt.contains("Keep answers brief."));
-    assert!(prompt.contains("Always greet the operator by name."));
+    assert!(prompt.contains("Keep answers brief."), "{prompt}");
+    assert!(
+        prompt.contains("Always greet the operator by name."),
+        "{prompt}"
+    );
 }
 
 #[tokio::test]

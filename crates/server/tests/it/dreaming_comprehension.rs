@@ -1,15 +1,15 @@
-//! Guidance passes a comprehension test before the operator sees it (ADR 0035, #315): the
+//! Guidance passes a comprehension test before the Dreamer applies it (ADR 0035, #315): the
 //! runtime model reads the assembled Epoch prompt with the item and predicts whether it applies
 //! to an evidence episode the item was not written from and to a near-miss request where its
 //! condition does not hold. Wording that fails is rephrased at most twice, then dropped.
 //!
 //! Failure scenarios this E2E guards:
-//! - Guidance with one episode is proposed, or approved, before it can be tested;
+//! - Guidance with one episode is applied before it can be tested;
 //! - the test runs without the Epoch prompt, shows the item's own earlier wording beside it, or
 //!   shows the outcome or the user's correction in the held-out episode;
 //! - an item citing several episodes is meaning-checked or rephrased from the held-out one;
-//! - an over-triggering item that applies to its near-miss is proposed, or a rephrase of an
-//!   approved item that does so replaces it;
+//! - an over-triggering item that applies to its near-miss is applied, or a rephrase of an
+//!   active item that does so replaces it;
 //! - an item that keeps failing is rephrased more than twice, or kept;
 //! - a passing item's cases are not shown in the journal or kept for reruns;
 //! - the test's model calls are not counted toward the dream's tokens.
@@ -272,8 +272,8 @@ async fn legacy_question_episodes_survive_upgrade_without_guessing_from_excerpts
     );
     let proposal = additions
         .iter()
-        .find(|change| change["status"] == "proposed")
-        .expect("recoverable proposal");
+        .find(|change| change["status"] == "applied")
+        .expect("recoverable item applied");
     assert_eq!(proposal["detail"]["comprehension"][0]["episode"], question);
     let tested = calls(&env, 0, "comprehend");
     assert_eq!(
@@ -348,8 +348,8 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
         .api()
         .call(
             Method::POST,
-            &format!("/api/dreams/journal/{id}/approve"),
-            Some(json!({})),
+            &format!("/api/dreams/journal/{id}/undo"),
+            Some(json!({"reason": "wrong"})),
         )
         .await;
     assert_eq!(status, reqwest::StatusCode::CONFLICT, "{refused}");
@@ -412,10 +412,9 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
 
     let journal = env.journal().await;
     let [proposal] = changes(&journal, "add").try_into().expect("one add");
-    assert_eq!(proposal["status"], "proposed", "{journal:#}");
-    // Guidance for Main waits for the operator, and the journal says why.
-    assert_eq!(proposal["gate"], "approval", "{proposal}");
-    assert!(proposal["gateReason"].is_string(), "{proposal}");
+    // The Dreamer applies Guidance by itself once it passes.
+    assert_eq!(proposal["status"], "applied", "{journal:#}");
+    assert_eq!(proposal["gate"], "auto", "{proposal}");
     assert_eq!(proposal["text"], RULE, "the rephrased wording");
     assert_eq!(proposal["detail"]["rephrased"], 1, "{proposal}");
     assert_eq!(proposal["detail"]["nearMiss"], NEAR_MISS, "{proposal}");
@@ -437,13 +436,12 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
     assert_eq!(kept.len(), 2, "{kept:#?}");
     for (case, applies) in kept.iter().zip([true, false]) {
         assert_eq!(case["applies"], applies, "{case}");
-        assert_eq!(case["model"], "gpt-6.1-terra", "{case}");
+        assert_eq!(case["model"], "gpt-6.2-sol", "{case}");
         assert_eq!(case["changeId"], proposal["id"], "{case}");
     }
     assert_eq!(kept[1]["episode"], NEAR_MISS);
-    assert_eq!(env.records().await[0]["text"], RULE);
-    env.approve(&proposal).await;
     let records = env.records().await;
+    assert_eq!(records[0]["text"], RULE);
     assert_eq!(records[0]["status"], "active", "{records:#?}");
     assert_eq!(records[0]["evidence"].as_array().map(Vec::len), Some(2));
 
@@ -456,7 +454,7 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
     assert_eq!(rephrases.len(), 3, "{journal:#}");
     let clarified = rephrases
         .iter()
-        .find(|change| change["status"] == "proposed")
+        .find(|change| change["status"] == "applied")
         .unwrap_or_else(|| panic!("the clarified rephrase: {rephrases:#?}"));
     assert_eq!(clarified["text"], RULE, "{clarified}");
     assert_eq!(clarified["detail"]["rephrased"], 1, "{clarified}");
@@ -504,8 +502,8 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
     let records = env.records().await;
     assert_eq!(
         (&records[0]["text"], &records[0]["version"]),
-        (&json!(RULE), &json!(1)),
-        "a failed rephrase leaves the item"
+        (&json!(RULE), &json!(2)),
+        "only the passing rephrase writes the item"
     );
     write_artifact(
         "dreaming_comprehension.json",
@@ -593,7 +591,7 @@ async fn an_item_citing_two_episodes_is_written_without_the_held_out_one() {
 
     let journal = env.journal().await;
     let [proposal] = changes(&journal, "add").try_into().expect("one add");
-    assert_eq!(proposal["status"], "proposed", "{journal:#}");
+    assert_eq!(proposal["status"], "applied", "{journal:#}");
     assert_eq!(proposal["text"], RULE, "{proposal}");
     let held_out = "summaries in English please";
     let episodes: Vec<String> = calls(&env, from, "comprehend")
@@ -687,13 +685,10 @@ async fn merged_and_split_guidance_require_comprehension_for_every_output() {
     let initial = env.journal().await;
     let adds = changes(&initial, "add");
     assert_eq!(
-        adds.iter().filter(|c| c["status"] == "proposed").count(),
+        adds.iter().filter(|c| c["status"] == "applied").count(),
         2,
         "{initial:#}"
     );
-    for add in &adds {
-        env.approve(add).await;
-    }
     env.say("Actually, reorganize the guidance.", "Sure.").await;
     let from = sent(&env);
     env.dream().await;
@@ -741,7 +736,7 @@ async fn merged_and_split_guidance_require_comprehension_for_every_output() {
     let journal = env.journal().await;
     let merge = changes(&journal, "merge")
         .into_iter()
-        .find(|c| c["status"] == "proposed")
+        .find(|c| c["status"] == "applied")
         .expect("tested merge");
     assert_eq!(calls(&env, from, "comprehend").len(), 2);
     let cases = env
@@ -752,7 +747,6 @@ async fn merged_and_split_guidance_require_comprehension_for_every_output() {
         ))
         .await;
     assert_eq!(cases["cases"].as_array().unwrap().len(), 2);
-    env.approve(&merge).await;
 
     env.say("Actually, split the guidance.", "Sure.").await;
     let from = sent(&env);
@@ -760,7 +754,7 @@ async fn merged_and_split_guidance_require_comprehension_for_every_output() {
     let journal = env.journal().await;
     let split = changes(&journal, "split")
         .into_iter()
-        .find(|c| c["status"] == "proposed")
+        .find(|c| c["status"] == "applied")
         .expect("tested split");
     assert_eq!(calls(&env, from, "comprehend").len(), 4);
     for part in split["detail"]["parts"].as_array().unwrap() {
@@ -773,6 +767,5 @@ async fn merged_and_split_guidance_require_comprehension_for_every_output() {
             .await;
         assert_eq!(cases["cases"].as_array().unwrap().len(), 2, "{cases}");
     }
-    env.approve(&split).await;
     write_artifact("dreaming_comprehension_edits.json", &journal);
 }

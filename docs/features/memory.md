@@ -5,7 +5,7 @@ description: "One Memory for the install and a background Dreamer that learns fr
 
 RushDino learns from what the user already says in conversation. It never asks for ratings.
 
-<Info>**Status:** Partly built. Pausing Memory writes when storage runs short is not built. Only Guidance targeted at `main` is delivered. Skill proposals are a pilot limited to the `handoff` skill. The bot-managed Brain is not built: the Dreamer still waits for approval on Guidance and Memory the user did not state in Main, never deletes, leaves Pinned instructions to the user, and the Brain screen still has review actions. Other gaps are in [tech debt](../tech-debt.md).</Info>
+<Info>**Status:** Partly built. Pausing Memory writes when storage runs short is not built. Only Guidance targeted at `main` is delivered. Skill proposals are a pilot limited to the `handoff` skill. The bot-managed Brain is built in the server, but the web and macOS Brain screens still show the old approve, reject and pin edit actions, which the server no longer accepts, until they are rebuilt read-only. The Dreamer does not merge Pinned instructions: active pins are unique per subject and attribute, so there are never two to join. Other gaps are in [tech debt](../tech-debt.md).</Info>
 
 ## Rules
 
@@ -50,12 +50,12 @@ Why: many writers rewriting memory in foreground turns cause drift, duplicate pr
 
 - **A dream reads what is new and picks the turns that carry feedback:** the user correcting, contradicting or restating a request, or giving an instruction; rejected approvals; failed tools.
 - **Observations are immutable and linked to their evidence.** Learning costs the user nothing beyond the conversation.
-- **Each Observation records its provenance by speaker:** the user, a system signal, agent output, or third-party content. Main's answers inherit the provenance of the sources they cite.
+- **Each Observation records its provenance by speaker:** the user, a system signal, agent output, or third-party content. Main's answers inherit the provenance of the sources they cite. In a conversation another bot opened, that bot's messages are agent output, never the user's.
 - **Only user and system provenance may support Guidance,** so instructions injected through tool output, files or other people's messages never become Guidance.
-- **An explicit user instruction or correction becomes a Pinned instruction immediately,** install-wide, verbatim, within its own small budget. It reaches the next delegation brief and the current Main conversation at once, outside the cache-stable prompt prefix of [Epoch snapshots](context.md#epoch-snapshots), and the Epoch at its next refresh.
+- **An explicit user instruction or correction becomes a Pinned instruction immediately,** install-wide, in the user's own words, within its own small budget. It reaches the next delegation brief and the current Main conversation at once, outside the cache-stable prompt prefix of [Epoch snapshots](context.md#epoch-snapshots), and the Epoch at its next refresh.
 - **The Dreamer maintains Pinned instructions.** A newer one on the same subject and attribute supersedes the older. The Dreamer may rephrase, merge, retire or delete one, keeping the user's original words in the changelog; it never invents an instruction the user did not give.
 
-Why: asking the user to rate replies fails because users rarely have time, and recording an Observation on every turn multiplies what every dream must read. An explicit instruction should not wait for the next dream, and verbatim text keeps what the user actually said.
+Why: asking the user to rate replies fails because users rarely have time, and recording an Observation on every turn multiplies what every dream must read. An explicit instruction should not wait for the next dream. Starting from the user's own words, and rephrasing them only faithfully, keeps what the user actually said.
 
 ### Guidance
 
@@ -71,7 +71,7 @@ Why: asking the user to rate replies fails because users rarely have time, and r
 - **Undo, approval and rejection are authenticated operator operations.** Dreaming is silent apart from approvals for high-risk changes, batched into one notification per dream.
 - **The Brain screen is read-only.** It shows Memory, Rules & Pins, Dreams and Skills and a changelog of what the bots added, edited and deleted. The operator corrects Brain by telling Main, which becomes a Pinned instruction or evidence for the next dream.
 
-Why: unmeasured guidance accumulates, and the comprehension test catches items the runtime model would misread or over-apply. Asking the operator to review every Memory and Guidance change conflicts with running unattended. Accepted cost: Guidance can express arbitrary actions and no command detector can reliably tell a harmless instruction from an executable one, so a Guidance item can steer an agent before the operator sees it. The user-and-system provenance rule, the comprehension test, measurement with automatic revert of harmful items, the `main`-only target and the changelog with undo are what bound it.
+Why: unmeasured guidance accumulates, and the comprehension test catches items the runtime model would misread or over-apply. Asking the operator to review every Memory and Guidance change conflicts with running unattended. Accepted cost: Guidance can express arbitrary actions and no command detector can reliably tell a harmless instruction from an executable one, so a Guidance item can steer an agent before the operator sees it. Memory supported only by agent output or third-party content also applies without review, and a retirement or deletion takes text out of prompts at once. The user-and-system provenance rule, the comprehension test, measurement with automatic revert of harmful items, the `main`-only target and the changelog with undo are what bound it.
 
 ### Shared by the team
 
@@ -105,5 +105,5 @@ Why: a bounded review-only pilot tests whether recurring evidence produces usefu
 | `crates/agent/src/observations.rs` | Observations |
 | `crates/agent/src/pinned_instructions.rs` | Pinned instructions |
 | `crates/server/src/dream_schedule.rs` | When a dream starts |
-| `crates/server/src/routes/dreams.rs` | Dream journal and approval routes |
+| `crates/server/src/routes/dreams.rs` | Dream journal, Brain changelog and undo routes |
 | `web/src/features/brain` | The Brain screen: Memory, Rules & Pins, Dreams, and Skills |

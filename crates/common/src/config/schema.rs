@@ -358,8 +358,6 @@ pub struct DreamingConfig {
     pub max_operations: usize,
     /// Model tokens one dream may spend; what is left resumes from the checkpoint.
     pub token_budget: u64,
-    /// Hours a proposal waits for the operator before it expires as "not now".
-    pub approval_expiry_hours: u32,
     /// Opportunities below which a Guidance item's verdict is "insufficient data" and it stays.
     pub min_opportunities: u32,
     /// Compliance, in percent of opportunities, below which an item retires once it has the
@@ -384,7 +382,6 @@ impl Default for DreamingConfig {
             idle_minutes: 30,
             max_operations: 10,
             token_budget: 50_000,
-            approval_expiry_hours: 336,
             min_opportunities: 5,
             low_compliance_percent: 30,
             harm_to_revert: 2,

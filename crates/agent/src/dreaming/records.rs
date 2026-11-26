@@ -1,7 +1,6 @@
-//! Derived records and the journal of dream changes (ADR 0035). In this slice every change
-//! that alters what reaches prompts is a proposal the operator approves or rejects; attaching
-//! evidence to a record, which leaves its text alone, applies at once. Approval writes against
-//! the version the change was proposed on, so a record that changed since is never overwritten.
+//! Derived records and the journal of dream changes (ADR 0035). The Dreamer applies every
+//! change by itself, against the version it was written on, so a record that changed since is
+//! never overwritten; each applied change keeps what an operator undo needs to restore it.
 use std::collections::HashSet;
 
 use chrono::Utc;
@@ -35,7 +34,7 @@ pub struct DerivedRecord {
     /// Ids of the Observations the record rests on.
     pub evidence: Vec<String>,
     pub status: String,
-    /// 0 until the record is first approved.
+    /// 0 until the record is first applied.
     pub version: i64,
     pub created_at: String,
     pub updated_at: String,
@@ -51,23 +50,29 @@ pub struct DreamChange {
     pub record_id: Option<String>,
     /// Records the change replaces or relates, for `merge`, `split` and `flag_conflict`.
     pub inputs: Vec<String>,
-    /// The record version the change edits; approval requires it to be current.
+    /// The record version the change edits; applying requires it to be current.
     pub base_version: Option<i64>,
     pub text: Option<String>,
     pub detail: Value,
     pub evidence: Vec<String>,
-    /// `waiting`, `proposed`, `applied`, `approved`, `rejected`, `expired` (rejected as not now
-    /// because nobody answered), `undone`, `dropped` or `logged`.
+    /// `waiting` (Guidance held for a second episode before its comprehension test),
+    /// `applied`, `undone`, `dropped` or `logged`; changes from before the Dreamer applied
+    /// everything itself may also read `approved`, `rejected` or `expired`.
     pub status: String,
     pub reason: Option<String>,
     pub created_at: String,
     pub decided_at: Option<String>,
-    /// `auto` when the change applies with undo, `approval` when it waits for the operator.
+    /// `auto` for every change the Dreamer applied; `approval` only on changes from before.
     pub gate: Option<String>,
-    /// Why the change waits for approval.
+    /// Why an earlier change waited for approval.
     pub gate_reason: Option<String>,
     pub undone_at: Option<String>,
+    /// The Pinned instruction a `pin_*` change edits, also its one `inputs` entry.
+    pub pin_id: Option<String>,
 }
+
+/// The Pinned instruction operations: each names its pins in `inputs`, the first in `pin_id`.
+pub(crate) const PIN_OPERATIONS: [&str; 3] = ["pin_rephrase", "pin_retire", "pin_delete"];
 
 /// A comprehension case of a Guidance item, from its test or a rerun under a later model.
 #[derive(Debug, Clone, Serialize)]
@@ -85,20 +90,20 @@ pub struct RegressionCase {
     pub created_at: String,
 }
 
-/// Why the operator rejected a proposal.
-pub const REJECTION_REASONS: [&str; 3] = ["wrong", "unclear", "not_now"];
+/// Why the operator undid a change.
+pub const UNDO_REASONS: [&str; 3] = ["wrong", "unclear", "not_now"];
 
 const RECORD_COLUMNS: &str = "id,scope,kind,subject,attribute,claim_scope,polarity,conditions,\
      target,tier,text,qualifiers_json,evidence_json,status,version,created_at,updated_at,issue";
 const CHANGE_COLUMNS: &str = "id,dream_id,scope,operation,record_id,inputs_json,base_version,\
      text,detail_json,evidence_json,status,reason,created_at,decided_at,gate,gate_reason,undone_at,\
-     decided_by";
+     decided_by,pin_id";
 
 /// The scope's records that are not rejected, dropped or replaced: what a dream builds on.
 pub(crate) async fn current(pool: &SqlitePool, scope: &DreamScope) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records \
-         WHERE scope=?1 AND status IN ('waiting','proposed','active') ORDER BY created_at, id"
+         WHERE scope=?1 AND status IN ('waiting','active') ORDER BY created_at, id"
     ))
     .bind(scope.as_str())
     .fetch_all(pool)
@@ -112,8 +117,8 @@ pub(crate) async fn current(pool: &SqlitePool, scope: &DreamScope) -> Result<Vec
 /// was proposed on (none for a logged conflict).
 pub(crate) type EditKey = (String, Vec<(String, Option<i64>)>);
 
-/// The keys of the scope's pending proposals and logged conflicts: what a dream must not
-/// propose again while it can still be approved.
+/// The keys of the scope's logged conflicts: what a dream must not
+/// propose again.
 pub(crate) async fn pending_edits(
     pool: &SqlitePool,
     scope: &DreamScope,
@@ -121,7 +126,7 @@ pub(crate) async fn pending_edits(
     let changes: Vec<DreamChange> = sqlx::query(&format!(
         "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 \
          AND operation IN ('rephrase','retire','reclassify','merge','split','flag_conflict') \
-         AND status IN ('proposed','logged')"
+         AND status='logged'"
     ))
     .bind(scope.as_str())
     .fetch_all(pool)
@@ -153,6 +158,45 @@ pub(crate) async fn pending_edits(
         .collect())
 }
 
+/// The keys of edits a batch the operation bound cut short already applied: the batch reads its
+/// Observations again from the checkpoint at `after`, so the same edit of the records as they
+/// now stand must not apply twice. Each change names the batch end it came from.
+pub(crate) async fn unfinished_edits(
+    pool: &SqlitePool,
+    scope: &DreamScope,
+    after: i64,
+) -> Result<HashSet<EditKey>> {
+    let changes: Vec<DreamChange> = sqlx::query(&format!(
+        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 AND status='applied' \
+         AND undone_at IS NULL AND json_extract(detail_json,'$.batchThrough') > ?2"
+    ))
+    .bind(scope.as_str())
+    .bind(after)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(map_change)
+    .collect::<Result<_>>()?;
+    Ok(changes
+        .into_iter()
+        .filter_map(|change| {
+            let named = match change.operation.as_str() {
+                "merge" | "split" | "flag_conflict" => change.inputs.clone(),
+                _ => change.record_id.iter().cloned().collect(),
+            };
+            let versions = &change.detail["undo"]["versions"];
+            let records = named
+                .into_iter()
+                .map(|id| {
+                    let version = versions[id.as_str()].as_i64();
+                    (id, version)
+                })
+                .collect();
+            edit_key(&change.operation, records)
+        })
+        .collect())
+}
+
 /// The key of an edit of `records` by `operation`, the same in whatever order they are named.
 pub(crate) fn edit_key(
     operation: &str,
@@ -166,7 +210,7 @@ pub(crate) fn edit_key(
     Some((operation.to_owned(), records))
 }
 
-/// The scope's approved Guidance, by target then age: what Main's next Epoch carries.
+/// The scope's active Guidance, by target then age: what Main's next Epoch carries.
 pub(crate) async fn active_guidance(
     pool: &SqlitePool,
     scope: &DreamScope,
@@ -266,26 +310,6 @@ pub(crate) async fn retired_of_issue(
     }))
 }
 
-/// Whether a proposed return of a Guidance item of `issue` waits for the operator.
-pub(crate) async fn returning_of_issue(
-    pool: &SqlitePool,
-    scope: &DreamScope,
-    issue: &str,
-) -> Result<bool> {
-    let issues: Vec<Option<String>> = sqlx::query_scalar(
-        "SELECT r.issue FROM dream_changes c JOIN derived_records r ON r.id=c.record_id \
-         WHERE c.scope=?1 AND c.operation='return' AND c.status='proposed'",
-    )
-    .bind(scope.as_str())
-    .fetch_all(pool)
-    .await?;
-    let issue = super::checks::normalize(issue);
-    Ok(issues
-        .into_iter()
-        .flatten()
-        .any(|other| super::checks::normalize(&other) == issue))
-}
-
 /// The Guidance section of the Epoch most recently bound to one of Main's conversations.
 pub(crate) async fn newest_epoch_guidance(pool: &SqlitePool) -> Result<String> {
     let guidance: Option<Option<String>> = sqlx::query_scalar(&format!(
@@ -299,14 +323,14 @@ pub(crate) async fn newest_epoch_guidance(pool: &SqlitePool) -> Result<String> {
     Ok(guidance.flatten().unwrap_or_default())
 }
 
-/// The prompt section for approved Guidance, empty when there is none.
+/// The prompt section for active Guidance, empty when there is none.
 pub(crate) fn guidance_section<'t>(items: impl IntoIterator<Item = &'t str>) -> String {
     let lines: Vec<String> = items.into_iter().map(|text| format!("- {text}")).collect();
     if lines.is_empty() {
         return String::new();
     }
     format!(
-        "## Learned guidance\nApproved from your work with the user. Apply an item only when its \
+        "## Learned guidance\nLearned from your work with the user. Apply an item only when its \
          condition holds, within existing tool permissions and the current task.\n\n{}",
         lines.join("\n")
     )
@@ -358,10 +382,11 @@ pub(crate) async fn search_memory(
         .collect())
 }
 
-/// The scope's records, oldest first.
+/// The scope's records, oldest first, without the deleted ones.
 pub async fn list(pool: &SqlitePool, scope: &DreamScope) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(
-        "SELECT {RECORD_COLUMNS} FROM derived_records WHERE scope=?1 ORDER BY created_at, id"
+        "SELECT {RECORD_COLUMNS} FROM derived_records WHERE scope=?1 AND status<>'deleted' \
+         ORDER BY created_at, id"
     ))
     .bind(scope.as_str())
     .fetch_all(pool)
@@ -381,7 +406,7 @@ pub async fn journal(
         "SELECT {CHANGE_COLUMNS}, \
          (SELECT target FROM derived_records WHERE id=dream_changes.record_id) AS record_target, \
          (SELECT claim_scope FROM derived_records WHERE id=dream_changes.record_id AND kind='guidance' \
-          AND status IN ('active','waiting','proposed')) AS guidance_scope \
+          AND status IN ('active','waiting')) AS guidance_scope \
          FROM dream_changes WHERE scope=?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2"
     ))
     .bind(scope.as_str())
@@ -438,7 +463,7 @@ pub(crate) async fn insert_change(
 ) -> Result<()> {
     sqlx::query(&format!(
         "INSERT INTO dream_changes ({CHANGE_COLUMNS}) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,NULL,NULL)"
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,NULL,NULL,?17)"
     ))
     .bind(&change.id)
     .bind(&change.dream_id)
@@ -456,6 +481,7 @@ pub(crate) async fn insert_change(
     .bind(&change.decided_at)
     .bind(&change.gate)
     .bind(&change.gate_reason)
+    .bind(&change.pin_id)
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -487,39 +513,18 @@ pub(crate) async fn attach(
     Ok(())
 }
 
-/// The newest `add` of `record_id` in `status` (`waiting` or `proposed`), if any.
-pub(crate) async fn pending_add(
-    pool: &SqlitePool,
-    record_id: &str,
-    status: &str,
-) -> Result<Option<DreamChange>> {
+/// The newest `add` of `record_id` still waiting for its comprehension test, if any.
+pub(crate) async fn waiting_add(pool: &SqlitePool, record_id: &str) -> Result<Option<DreamChange>> {
     sqlx::query(&format!(
         "SELECT {CHANGE_COLUMNS} FROM dream_changes \
-         WHERE record_id=?1 AND operation='add' AND status=?2 ORDER BY created_at DESC LIMIT 1"
+         WHERE record_id=?1 AND operation='add' AND status='waiting' ORDER BY created_at DESC LIMIT 1"
     ))
     .bind(record_id)
-    .bind(status)
     .fetch_optional(pool)
     .await?
     .as_ref()
     .map(map_change)
     .transpose()
-}
-
-/// Sets the gate of proposed change `change` anew, so commit applies it when the gate lets it
-/// through; `false` when the operator decided it meanwhile.
-pub(crate) async fn regate(tx: &mut Transaction<'_, Sqlite>, change: &DreamChange) -> Result<bool> {
-    let regated = sqlx::query(
-        "UPDATE dream_changes SET gate=?2, gate_reason=?3, detail_json=?4 \
-         WHERE id=?1 AND status='proposed'",
-    )
-    .bind(&change.id)
-    .bind(&change.gate)
-    .bind(&change.gate_reason)
-    .bind(change.detail.to_string())
-    .execute(&mut **tx)
-    .await?;
-    Ok(regated.rows_affected() == 1)
 }
 
 /// Ends the wait of a Guidance item and its `add`: proposed with the wording that passed its
@@ -633,56 +638,32 @@ impl DreamChange {
             gate: None,
             gate_reason: None,
             undone_at: None,
+            pin_id: None,
         }
     }
-
-    /// Sets the gate: applied with undo when `waits` is `None`, else waiting for approval.
-    pub(crate) fn gated(&mut self, waits: Option<String>) {
-        self.gate = Some(if waits.is_some() { "approval" } else { "auto" }.to_owned());
-        self.gate_reason = waits;
-    }
 }
 
-/// Applies proposal `id`, refusing when `expected_version` or the version it was proposed on
-/// is no longer the record's, and an edit of a record that is not yet active.
-pub async fn approve(
-    pool: &SqlitePool,
-    id: &str,
-    expected_version: Option<i64>,
-) -> Result<DreamChange> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let change = pending(&mut tx, id).await?;
-    apply_in(&mut tx, &change, expected_version).await?;
-    decide(&mut tx, id, "approved", None, "operator").await?;
-    let approved = change_in(&mut tx, id).await?;
-    tx.commit().await?;
-    Ok(approved)
-}
-
-/// Writes a dream-proposed `change`: applied at once when the gate lets it through, else
-/// counted among dream `dream_id`'s approvals.
-pub(crate) async fn insert_gated(
+/// Writes a dream's `change` and applies it at once.
+pub(crate) async fn insert_applied(
     tx: &mut Transaction<'_, Sqlite>,
     change: &DreamChange,
-    dream_id: &str,
 ) -> Result<()> {
     insert_change(tx, change).await?;
-    if change.gate.as_deref() == Some("auto") {
-        apply_auto(tx, &change.id).await
-    } else {
-        super::runs::count_approvals(tx, dream_id, 1).await
-    }
+    apply_auto(tx, &change.id).await
 }
 
-/// Applies a change the gate lets through, in the dream's transaction.
+/// Applies a written change in the dream's transaction.
 pub(crate) async fn apply_auto(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<()> {
     let change = change_in(tx, id).await?;
-    apply_in(tx, &change, None).await?;
-    sqlx::query("UPDATE dream_changes SET status='applied', decided_at=?2 WHERE id=?1")
-        .bind(id)
-        .bind(Utc::now().to_rfc3339())
-        .execute(&mut **tx)
-        .await?;
+    apply_in(tx, &change).await?;
+    sqlx::query(
+        "UPDATE dream_changes SET status='applied', decided_at=?2, gate='auto', gate_reason=NULL \
+         WHERE id=?1",
+    )
+    .bind(id)
+    .bind(Utc::now().to_rfc3339())
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -697,19 +678,30 @@ pub(crate) async fn drop_change(
         .bind(reason)
         .execute(&mut **tx)
         .await?;
+    // The records an unapplied add, merge or split wrote would otherwise stay proposed for good.
+    let change = change_in(tx, id).await?;
+    for record in created_by(&change) {
+        sqlx::query(
+            "UPDATE derived_records SET status='dropped', updated_at=?2 \
+             WHERE id=?1 AND status='proposed'",
+        )
+        .bind(&record)
+        .bind(Utc::now().to_rfc3339())
+        .execute(&mut **tx)
+        .await?;
+    }
     Ok(())
 }
 
 /// Writes `change` to its records and keeps what undo needs to restore them.
-async fn apply_in(
-    tx: &mut Transaction<'_, Sqlite>,
-    change: &DreamChange,
-    expected_version: Option<i64>,
-) -> Result<()> {
+async fn apply_in(tx: &mut Transaction<'_, Sqlite>, change: &DreamChange) -> Result<()> {
+    if PIN_OPERATIONS.contains(&change.operation.as_str()) {
+        return apply_pin(tx, change).await;
+    }
     let record_id = change
         .record_id
         .clone()
-        .ok_or_else(|| AppError::Conflict(format!("{} cannot be approved", change.operation)))?;
+        .ok_or_else(|| AppError::Conflict(format!("{} cannot be applied", change.operation)))?;
     let record = record_in(tx, &record_id).await?;
     if change.operation == "return" {
         if record.status != "retired" {
@@ -736,14 +728,13 @@ async fn apply_in(
     let creates = matches!(change.operation.as_str(), "add" | "merge" | "split");
     if !creates && change.operation != "return" && record.status != "active" {
         return Err(AppError::Conflict(format!(
-            "the record is {}; decide its own proposal first",
+            "the record is {}; its own change applies first",
             record.status
         )));
     }
-    if expected_version.is_some_and(|expected| expected != record.version)
-        || change
-            .base_version
-            .is_some_and(|base| base != record.version)
+    if change
+        .base_version
+        .is_some_and(|base| base != record.version)
     {
         return Err(AppError::Conflict(format!(
             "the record is at version {} since this proposal",
@@ -798,6 +789,8 @@ async fn apply_in(
             attach(tx, &record_id, &change.evidence).await?;
         }
         "retire" => set_record(tx, &record, "retired", None, None, &change.id).await?,
+        // The text moves to this change; the row stays for what references it.
+        "delete" => set_record(tx, &record, "deleted", Some(""), None, &change.id).await?,
         "return" => {
             set_record(tx, &record, "active", None, None, &change.id).await?;
             attach(tx, &record_id, &change.evidence).await?;
@@ -806,7 +799,7 @@ async fn apply_in(
             let tier = change.detail["tier"].as_str().unwrap_or(&record.tier);
             set_record(tx, &record, &record.status, None, Some(tier), &change.id).await?;
         }
-        other => return Err(AppError::Conflict(format!("{other} cannot be approved"))),
+        other => return Err(AppError::Conflict(format!("{other} cannot be applied"))),
     }
     let mut versions = serde_json::Map::new();
     for id in created
@@ -827,6 +820,57 @@ async fn apply_in(
         .bind(detail.to_string())
         .execute(&mut **tx)
         .await?;
+    Ok(())
+}
+
+/// Writes `pin_*` change `change` to its pin, when it is still active at the version it was
+/// written on, and keeps its snapshot for undo.
+async fn apply_pin(tx: &mut Transaction<'_, Sqlite>, change: &DreamChange) -> Result<()> {
+    use crate::pinned_instructions::{self as pins, PinEdit};
+    let id = change
+        .pin_id
+        .as_deref()
+        .filter(|id| change.inputs.len() == 1 && change.inputs[0] == *id)
+        .ok_or_else(|| AppError::Conflict("a pin change names one pin".to_owned()))?;
+    let before = pins::snapshot_in(tx, id).await?;
+    let written_on = change.detail["pinVersions"][id].as_str();
+    if !before.is_active() || written_on.is_some_and(|version| version != before.updated_at) {
+        return Err(AppError::Conflict(format!(
+            "pin {id} changed since this change"
+        )));
+    }
+    let text = change.text.as_deref().unwrap_or_default();
+    let edit = match change.operation.as_str() {
+        "pin_rephrase" => PinEdit::Rephrase { text },
+        "pin_retire" => PinEdit::Retire,
+        "pin_delete" => PinEdit::Delete,
+        other => return Err(AppError::Conflict(format!("{other} is no pin change"))),
+    };
+    pins::edit_in(tx, &before, edit).await?;
+    let versions = json!({id: pins::snapshot_in(tx, id).await?.updated_at});
+    let before = [before];
+    sqlx::query(
+        "UPDATE dream_changes SET detail_json=json_set(detail_json,'$.undo',json(?2)) WHERE id=?1",
+    )
+    .bind(&change.id)
+    .bind(json!({"pins": before, "versions": versions}).to_string())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Returns the pin of applied `pin_*` change `change` to what it was before it.
+async fn undo_pin(tx: &mut Transaction<'_, Sqlite>, change: &DreamChange) -> Result<()> {
+    use crate::pinned_instructions::{self as pins, PinSnapshot};
+    let undo = &change.detail["undo"];
+    let before: Vec<PinSnapshot> = serde_json::from_value(undo["pins"].clone())
+        .map_err(|_| AppError::Conflict("this change keeps nothing to undo".to_owned()))?;
+    for pin in &before {
+        let version = undo["versions"][pin.id.as_str()]
+            .as_str()
+            .unwrap_or_default();
+        pins::restore_in(tx, pin, version).await?;
+    }
     Ok(())
 }
 
@@ -881,7 +925,14 @@ async fn undo_in(tx: &mut Transaction<'_, Sqlite>, id: &str, reason: &str) -> Re
             change.status
         )));
     }
-    if change.operation == "attach" {
+    if change.undone_at.is_some() {
+        return Err(AppError::Conflict(
+            "this change is already undone".to_owned(),
+        ));
+    }
+    if PIN_OPERATIONS.contains(&change.operation.as_str()) {
+        undo_pin(tx, &change).await?;
+    } else if change.operation == "attach" {
         detach(
             tx,
             change.record_id.as_deref().unwrap_or_default(),
@@ -1086,69 +1137,14 @@ async fn detach(
 }
 
 fn valid_reason(reason: &str) -> Result<()> {
-    if REJECTION_REASONS.contains(&reason) {
+    if UNDO_REASONS.contains(&reason) {
         Ok(())
     } else {
         Err(AppError::Validation(format!(
-            "a rejection reason is one of {}",
-            REJECTION_REASONS.join(", ")
+            "an undo reason is one of {}",
+            UNDO_REASONS.join(", ")
         )))
     }
-}
-
-/// Rejects proposal `id` for `reason` (wrong, unclear or not now); records it proposed are
-/// kept as rejected.
-pub async fn reject(pool: &SqlitePool, id: &str, reason: &str) -> Result<DreamChange> {
-    valid_reason(reason)?;
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let change = pending(&mut tx, id).await?;
-    reject_in(&mut tx, &change, reason, "operator").await?;
-    let rejected = change_in(&mut tx, id).await?;
-    tx.commit().await?;
-    Ok(rejected)
-}
-
-async fn reject_in(
-    tx: &mut Transaction<'_, Sqlite>,
-    change: &DreamChange,
-    reason: &str,
-    by: &str,
-) -> Result<()> {
-    for record in created_by(change) {
-        sqlx::query(
-            "UPDATE derived_records SET status='rejected', updated_at=?2 \
-             WHERE id=?1 AND status IN ('waiting','proposed')",
-        )
-        .bind(record)
-        .bind(Utc::now().to_rfc3339())
-        .execute(&mut **tx)
-        .await?;
-    }
-    decide(tx, &change.id, "rejected", Some(reason), by).await
-}
-
-/// Rejects as "not now" the scope's proposals that waited longer than `hours`.
-pub(crate) async fn expire(pool: &SqlitePool, scope: &DreamScope, hours: u32) -> Result<()> {
-    let cutoff = Utc::now() - chrono::Duration::hours(i64::from(hours));
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let proposals: Vec<DreamChange> = sqlx::query(&format!(
-        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 AND status='proposed'"
-    ))
-    .bind(scope.as_str())
-    .fetch_all(&mut *tx)
-    .await?
-    .iter()
-    .map(map_change)
-    .collect::<Result<_>>()?;
-    for change in proposals {
-        let created = chrono::DateTime::parse_from_rfc3339(&change.created_at)
-            .map_err(|error| AppError::Agent(format!("change time: {error}")))?;
-        if created <= cutoff {
-            reject_in(&mut tx, &change, "not_now", "expiry").await?;
-        }
-    }
-    tx.commit().await?;
-    Ok(())
 }
 
 /// `attribute` as the claim attribute registry names it, when the registry knows it or an
@@ -1220,15 +1216,22 @@ pub(crate) async fn rejection_of(
 }
 
 /// The newest undo, rejection or expiry of a `retire`, `return`, `merge` or `split` of exactly
-/// `records` in `scope`: its change id and when it was decided.
+/// `records` (or `delete` of one) in `scope`: its change id and when it was decided. A retire
+/// and a delete of one item take it out alike, so turning down one blocks both, and so do
+/// `pin_retire` and `pin_delete`.
 pub(crate) async fn turned_down_edit(
     pool: &SqlitePool,
     scope: &DreamScope,
     operation: &str,
     records: &[String],
 ) -> Result<Option<(String, chrono::DateTime<Utc>)>> {
+    let family = match operation {
+        "retire" | "delete" => "?2,'retire','delete'",
+        "pin_retire" | "pin_delete" => "?2,'pin_retire','pin_delete'",
+        _ => "?2",
+    };
     let changes: Vec<DreamChange> = sqlx::query(&format!(
-        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 AND operation=?2 \
+        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 AND operation IN ({family}) \
          AND (status='rejected' OR undone_at IS NOT NULL)"
     ))
     .bind(scope.as_str())
@@ -1246,7 +1249,7 @@ pub(crate) async fn turned_down_edit(
     let wanted = sorted(records.to_vec());
     let mut newest: Option<(String, chrono::DateTime<Utc>)> = None;
     for change in changes {
-        let edited = if matches!(operation, "retire" | "return") {
+        let edited = if matches!(operation, "retire" | "return" | "delete") {
             change.record_id.into_iter().collect()
         } else {
             change.inputs
@@ -1280,38 +1283,6 @@ pub(crate) async fn blocked_evidence(pool: &SqlitePool, change_id: &str) -> Resu
         .flat_map(|raw| serde_json::from_str::<Vec<String>>(raw).unwrap_or_default())
         .collect())
 }
-async fn pending(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<DreamChange> {
-    let change = change_in(tx, id).await?;
-    if change.status != "proposed" {
-        return Err(AppError::Conflict(format!(
-            "this change is {}, not a pending proposal",
-            change.status
-        )));
-    }
-    Ok(change)
-}
-
-async fn decide(
-    tx: &mut Transaction<'_, Sqlite>,
-    id: &str,
-    status: &str,
-    reason: Option<&str>,
-    by: &str,
-) -> Result<()> {
-    sqlx::query(
-        "UPDATE dream_changes SET status=?2, reason=COALESCE(?3, reason), decided_at=?4, \
-         decided_by=?5 WHERE id=?1",
-    )
-    .bind(id)
-    .bind(status)
-    .bind(reason)
-    .bind(Utc::now().to_rfc3339())
-    .bind(by)
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}
-
 /// Moves `record` to its next version with `status`, and `text` or `tier` when they change.
 async fn set_record(
     tx: &mut Transaction<'_, Sqlite>,
@@ -1436,6 +1407,7 @@ fn map_change(row: &SqliteRow) -> Result<DreamChange> {
         gate: row.try_get("gate")?,
         gate_reason: row.try_get("gate_reason")?,
         undone_at: row.try_get("undone_at")?,
+        pin_id: row.try_get("pin_id")?,
     })
 }
 
@@ -1452,6 +1424,171 @@ fn shown_status(row: &SqliteRow) -> Result<String> {
     } else {
         status
     })
+}
+
+/// One entry of Brain's changelog: what a bot added, edited, retired or deleted.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrainChange {
+    /// The dream change, or the pin for a pin Main created from the user's words.
+    pub id: String,
+    pub at: String,
+    /// `dreamer`; for a pin's creation, `main` when Main pinned the user's words, or
+    /// `operator` for a pin from the former operator route.
+    pub actor: String,
+    /// `memory`, `guidance` or `pin`.
+    pub kind: String,
+    /// `added`, `edited`, `retired` or `deleted`.
+    pub action: String,
+    /// The stored operation, such as `rephrase` or `pin_delete`.
+    pub operation: String,
+    /// The text after the change; for a retire or delete, the text it took away.
+    pub text: Option<String>,
+    /// The text before an edit.
+    pub previous_text: Option<String>,
+    /// The user's own words of a pin, kept across the Dreamer's rewrites.
+    pub original_text: Option<String>,
+    pub reason: Option<String>,
+    pub record_id: Option<String>,
+    pub pin_id: Option<String>,
+    pub dream_id: Option<String>,
+    /// Whether the operator can undo it now.
+    pub undoable: bool,
+    pub undone_at: Option<String>,
+}
+
+/// Operations Brain's changelog shows; evidence attaches and logged conflicts change no text.
+const CHANGELOG_OPERATIONS: &str = "'add','merge','split','rephrase','retire','return','delete',\
+     'reclassify','pin_rephrase','pin_retire','pin_delete'";
+
+/// Brain's changelog, newest first: the applied dream changes of `scope` and the pins Main
+/// created from the user's words.
+pub async fn changelog(
+    pool: &SqlitePool,
+    scope: &DreamScope,
+    limit: i64,
+) -> Result<Vec<BrainChange>> {
+    let rows = sqlx::query(&format!(
+        "SELECT {CHANGE_COLUMNS}, (SELECT kind FROM derived_records WHERE id=dream_changes.record_id) \
+         AS record_kind, {UNDOABLE} AS undoable FROM dream_changes \
+         WHERE scope=?1 AND status IN ('applied','approved') \
+         AND operation IN ({CHANGELOG_OPERATIONS}) ORDER BY decided_at DESC, rowid DESC LIMIT ?2"
+    ))
+    .bind(scope.as_str())
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    let mut entries = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let change = map_change(row)?;
+        let kind: Option<String> = row.try_get("record_kind")?;
+        let undoable: bool = row.try_get("undoable")?;
+        entries.push(change_entry(change, kind, undoable));
+    }
+    let pins = sqlx::query(
+        "SELECT p.id, p.created_at, p.source_message_id IS NOT NULL AS from_main, \
+         CASE WHEN p.deleted_at IS NULL THEN COALESCE(p.original_text, p.text) ELSE \
+           (SELECT json_extract(c.detail_json,'$.undo.pins[0].originalText') FROM dream_changes c \
+            WHERE c.pin_id=p.id AND c.operation='pin_delete' ORDER BY c.rowid DESC LIMIT 1) END \
+         AS words FROM pinned_instructions p ORDER BY p.created_at DESC, p.rowid DESC LIMIT ?1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    for row in &pins {
+        let words: Option<String> = row.try_get("words")?;
+        let from_main: bool = row.try_get("from_main")?;
+        entries.push(BrainChange {
+            id: row.try_get("id")?,
+            at: row.try_get("created_at")?,
+            // Pins without a source message came from the operator's former pin route.
+            actor: if from_main { "main" } else { "operator" }.to_owned(),
+            kind: "pin".to_owned(),
+            action: "added".to_owned(),
+            operation: "pin_add".to_owned(),
+            text: words.clone(),
+            previous_text: None,
+            original_text: words,
+            reason: None,
+            record_id: None,
+            pin_id: row.try_get("id")?,
+            dream_id: None,
+            undoable: false,
+            undone_at: None,
+        });
+    }
+    entries.sort_by(|a, b| b.at.cmp(&a.at));
+    entries.truncate(usize::try_from(limit).unwrap_or(0));
+    Ok(entries)
+}
+
+/// Whether undo can restore a change now, as far as a read can tell: it was applied by the
+/// Dreamer, is not undone, and nothing it wrote moved on since.
+const UNDOABLE: &str = "(status='applied' AND undone_at IS NULL AND NOT EXISTS (\
+     SELECT 1 FROM json_each(COALESCE(json_extract(detail_json,'$.undo.versions'),'{}')) v \
+     WHERE v.value IS NOT COALESCE((SELECT version FROM derived_records WHERE id=v.key), \
+       (SELECT updated_at FROM pinned_instructions WHERE id=v.key))))";
+
+fn change_entry(change: DreamChange, record_kind: Option<String>, undoable: bool) -> BrainChange {
+    let operation = change.operation.as_str();
+    let pin = PIN_OPERATIONS.contains(&operation);
+    let undo = &change.detail["undo"];
+    let before = if pin {
+        &undo["pins"][0]
+    } else {
+        &undo["restore"][0]
+    };
+    let before_text = before["text"].as_str().map(str::to_owned);
+    let action = match operation {
+        "add" | "split" => "added",
+        "retire" | "pin_retire" => "retired",
+        "delete" | "pin_delete" => "deleted",
+        _ => "edited",
+    };
+    let text = match operation {
+        "retire" | "reclassify" | "return" => change.text.clone().or_else(|| before_text.clone()),
+        _ => change.text.clone(),
+    };
+    let previous_text = match operation {
+        "rephrase" | "pin_rephrase" => before_text,
+        // A merge replaced every input.
+        "merge" => {
+            let texts: Vec<&str> = undo["restore"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|record| record["text"].as_str())
+                .collect();
+            (!texts.is_empty()).then(|| texts.join("\n"))
+        }
+        _ => None,
+    };
+    BrainChange {
+        at: change
+            .decided_at
+            .clone()
+            .unwrap_or_else(|| change.created_at.clone()),
+        actor: "dreamer".to_owned(),
+        kind: if pin {
+            "pin".to_owned()
+        } else {
+            record_kind.unwrap_or_else(|| "memory".to_owned())
+        },
+        action: action.to_owned(),
+        operation: change.operation.clone(),
+        text,
+        previous_text,
+        original_text: pin
+            .then(|| before["originalText"].as_str().map(str::to_owned))
+            .flatten(),
+        reason: change.reason.clone(),
+        record_id: change.record_id.clone(),
+        pin_id: change.pin_id.clone(),
+        dream_id: Some(change.dream_id.clone()),
+        undoable,
+        undone_at: change.undone_at.clone(),
+        id: change.id,
+    }
 }
 
 #[cfg(test)]

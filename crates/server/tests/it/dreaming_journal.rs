@@ -1,6 +1,6 @@
-//! A global dream turns its new Observations into proposals in the journal (ADR 0035, #315):
-//! records are keyed by claim, a repeated claim attaches evidence instead of new text, and the
-//! operator approves or rejects each proposal over HTTP.
+//! A global dream turns its new Observations into changes it applies, in the journal (ADR 0035,
+//! #315): records are keyed by claim, a repeated claim attaches evidence instead of new text,
+//! and the operator can undo an applied change over HTTP.
 //!
 //! Failure scenarios this E2E guards:
 //! - a claim repeated under the same key is proposed again, or rewrites the record's text;
@@ -8,19 +8,16 @@
 //!   one, is kept as a second claim;
 //! - a claim of opposite polarity or another scope merges into the existing record, or does so
 //!   without a logged near-collision;
-//! - Guidance supported only by tool output (an injected command) is proposed;
+//! - Guidance supported only by tool output (an injected command) is written;
 //! - a rephrase that drops a negation replaces the record;
-//! - an edit of a record whose add is still pending is approved before the add;
-//! - a split whose parts drop a stored qualifier is proposed;
-//! - approving a proposal against a record that changed since overwrites it;
-//! - a dream proposes more operations than its bound;
-//! - a batch the bound cut short proposes its edits again on every later dream;
-//! - a rejection is accepted without a reason;
-//! - Memory the user stated in Main waits for approval.
+//! - a split whose parts drop a stored qualifier is applied;
+//! - a change applies over a record an earlier change of its batch moved on;
+//! - a dream writes more operations than its bound;
+//! - a batch the bound cut short applies its edits again on a later dream;
+//! - an undo is accepted without a reason, or twice.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_journal.json`, `dreaming_qualifiers.json`,
-//! `dreaming_split_qualifiers.json`, `dreaming_pending_edit.json`,
-//! `dreaming_bounded_batch.json` and `dreaming_attribute_alias.json`.
+//! `dreaming_split_qualifiers.json`, `dreaming_bounded_batch.json` and `dreaming_attribute_alias.json`.
 use reqwest::Method;
 use serde_json::{json, Value};
 
@@ -383,69 +380,15 @@ async fn a_rephrase_that_drops_a_negation_leaves_the_record() {
     .await;
     let first = env.dream().await;
     assert_eq!(first["operations"], 1, "the bound holds: {first}");
-    let proposal = entries(&env.journal().await, "add", "proposed")[0].clone();
-
-    let (status, refused) = env
-        .api()
-        .call(
-            Method::POST,
-            &format!(
-                "/api/dreams/journal/{}/reject",
-                proposal["id"].as_str().unwrap()
-            ),
-            Some(json!({"reason": "because"})),
-        )
-        .await;
-    assert_eq!(
-        status, 400,
-        "a reason is wrong, unclear or not_now: {refused}"
-    );
-    let (status, stale) = env
-        .api()
-        .call(
-            Method::POST,
-            &format!(
-                "/api/dreams/journal/{}/approve",
-                proposal["id"].as_str().unwrap()
-            ),
-            Some(json!({"expectedVersion": 3})),
-        )
-        .await;
-    assert_eq!(status, 409, "{stale}");
-    let approved = env.approve(&proposal).await;
-    assert_eq!(approved["status"], "approved", "{approved}");
-    let (status, again) = try_approve(&env, &proposal).await;
-    assert_eq!(
-        status, 409,
-        "a decided proposal is not decided again: {again}"
-    );
-    let (status, again) = env
-        .api()
-        .call(
-            Method::POST,
-            &format!(
-                "/api/dreams/journal/{}/reject",
-                proposal["id"].as_str().unwrap()
-            ),
-            Some(json!({"reason": "wrong"})),
-        )
-        .await;
-    assert_eq!(
-        status, 409,
-        "an approved proposal is not rejected later: {again}"
-    );
+    let proposal = entries(&env.journal().await, "add", "applied")[0].clone();
 
     let second = env.dream().await;
     assert_eq!(second["status"], "completed", "{second}");
     assert_eq!(second["operations"], 1, "{second}");
     let journal = env.journal().await;
-    let waited = entries(&journal, "add", "proposed");
-    assert_eq!(
-        waited.len(),
-        1,
-        "the bounded-out add came next: {journal:#}"
-    );
-    assert_eq!(waited[0]["text"], "The user's editor is Helix.");
+    let added = entries(&journal, "add", "applied");
+    assert_eq!(added.len(), 2, "the bounded-out add came next: {journal:#}");
+    assert_eq!(added[0]["text"], "The user's editor is Helix.");
     assert!(
         entries(&journal, "attach", "applied").is_empty(),
         "{journal:#}"
@@ -475,21 +418,35 @@ async fn a_rephrase_that_drops_a_negation_leaves_the_record() {
     assert_eq!(record["status"], "active");
     assert_eq!(record["version"], 1);
 
-    let memory = entries(&journal, "add", "proposed")[0].clone();
+    let memory = entries(&journal, "add", "applied")
+        .into_iter()
+        .find(|change| change["text"] == "The user's editor is Helix.")
+        .expect("the Helix add")
+        .clone();
+    let undo = format!(
+        "/api/dreams/journal/{}/undo",
+        memory["id"].as_str().unwrap()
+    );
+    let (status, refused) = env
+        .api()
+        .call(Method::POST, &undo, Some(json!({"reason": "because"})))
+        .await;
+    assert_eq!(
+        status, 400,
+        "a reason is wrong, unclear or not_now: {refused}"
+    );
     let (status, rejected) = env
         .api()
-        .call(
-            Method::POST,
-            &format!(
-                "/api/dreams/journal/{}/reject",
-                memory["id"].as_str().unwrap()
-            ),
-            Some(json!({"reason": "wrong"})),
-        )
+        .call(Method::POST, &undo, Some(json!({"reason": "wrong"})))
         .await;
     assert!(status.is_success(), "{rejected}");
-    assert_eq!(rejected["status"], "rejected");
+    assert_eq!(rejected["status"], "undone");
     assert_eq!(rejected["reason"], "wrong");
+    let (status, again) = env
+        .api()
+        .call(Method::POST, &undo, Some(json!({"reason": "wrong"})))
+        .await;
+    assert_eq!(status, 409, "an undone change is not undone again: {again}");
     let helix = |records: &[Value]| -> Vec<Value> {
         records
             .iter()
@@ -504,7 +461,7 @@ async fn a_rephrase_that_drops_a_negation_leaves_the_record() {
         "{rejected_record:?}"
     );
 
-    // One new run does not bring the rejected claim back (#316); the rejected record gains
+    // One new run does not bring the undone claim back (#316); the undone record gains
     // nothing.
     env.say(
         "Actually, never use emoji in commit messages, I said.",
@@ -547,18 +504,6 @@ fn record_label(body: &Value, needle: &str) -> Option<String> {
     labels(body, 'r', needle).into_iter().next()
 }
 
-/// Approves `change` without an expected version; returns the status and body.
-async fn try_approve(env: &DreamEnv, change: &Value) -> (reqwest::StatusCode, Value) {
-    let id = change["id"].as_str().expect("change id");
-    env.api()
-        .call(
-            Method::POST,
-            &format!("/api/dreams/journal/{id}/approve"),
-            Some(json!({})),
-        )
-        .await
-}
-
 fn by_text<'a>(records: &'a [Value], text: &str) -> &'a Value {
     records
         .iter()
@@ -567,7 +512,7 @@ fn by_text<'a>(records: &'a [Value], text: &str) -> &'a Value {
 }
 
 #[tokio::test]
-async fn the_operator_decides_merges_splits_rephrases_and_retirements() {
+async fn the_dreamer_applies_merges_splits_rephrases_and_retirements_in_order() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |config| config.dreaming.max_operations = 20).await;
     evaluate(&env);
@@ -671,8 +616,10 @@ async fn the_operator_decides_merges_splits_rephrases_and_retirements() {
             json!({"op": "rephrase", "record": dialect, "near_miss": near_miss(body),
                    "text": "When replying, always use British spelling."}),
             json!({"op": "reclassify", "record": laptop, "tier": "long_term"}),
-            json!({"op": "retire", "record": laptop, "reason": "the laptop was replaced"}),
-            json!({"op": "retire", "record": lisbon, "reason": "the user moved"}),
+            json!({"op": "retire", "record": laptop, "reason": "the laptop was replaced",
+                   "evidence": labels(body, 'o', "tidy up")}),
+            json!({"op": "retire", "record": lisbon, "reason": "the user moved",
+                   "evidence": labels(body, 'o', "tidy up")}),
             json!({"op": "reclassify", "record": dog, "tier": "long_term"}),
             json!({"op": "flag_conflict", "records": [british, american],
                    "reason": "both decide spelling"}),
@@ -696,9 +643,11 @@ async fn the_operator_decides_merges_splits_rephrases_and_retirements() {
     }
     let first = env.dream().await;
     assert_eq!(first["operations"], 8, "{first}");
-    for proposal in entries(&env.journal().await, "add", "proposed") {
-        env.approve(proposal).await;
-    }
+    assert_eq!(
+        entries(&env.journal().await, "add", "applied").len(),
+        8,
+        "every add applies"
+    );
 
     env.say("Actually, tidy up what you know.", "Will do.")
         .await;
@@ -733,7 +682,9 @@ async fn the_operator_decides_merges_splits_rephrases_and_retirements() {
             )
         })
         .collect();
-    assert_eq!(dropped.len(), 5, "{dropped:#?}");
+    // Checks drop five; three more no longer apply once an earlier change of the batch moved
+    // their record on.
+    assert_eq!(dropped.len(), 8, "{dropped:#?}");
     for (operation, text, reason) in [
         ("merge", "When replying, use British English.", "polarity"),
         ("merge", "When replying, use UK spelling.", "British"),
@@ -748,6 +699,13 @@ async fn the_operator_decides_merges_splits_rephrases_and_retirements() {
             "unfaithful",
         ),
         ("split", "", "unfaithful"),
+        (
+            "rephrase",
+            "When replying, always use British spelling.",
+            "superseded",
+        ),
+        ("retire", "", "version"),
+        ("reclassify", "", "superseded"),
     ] {
         assert!(
             dropped
@@ -761,56 +719,19 @@ async fn the_operator_decides_merges_splits_rephrases_and_retirements() {
     let conflicts = entries(&journal, "flag_conflict", "logged");
     assert_eq!(conflicts.len(), 1, "{journal:#}");
     assert_eq!(conflicts[0]["inputs"].as_array().unwrap().len(), 2);
-    let (status, body) = try_approve(&env, conflicts[0]).await;
-    assert_eq!(status, 409, "a logged conflict is no proposal: {body}");
-
-    // The dog record moves on before its merge is decided.
-    for proposal in entries(&journal, "reclassify", "proposed") {
-        env.approve(proposal).await;
-    }
-    let merges = entries(&journal, "merge", "proposed");
-    let pets = merges
-        .iter()
-        .find(|change| change["text"] == "The user has a dog called Rex.")
-        .unwrap();
-    let (status, body) = try_approve(&env, pets).await;
+    let id = conflicts[0]["id"].as_str().unwrap();
+    let (status, body) = env
+        .api()
+        .call(
+            Method::POST,
+            &format!("/api/dreams/journal/{id}/undo"),
+            Some(json!({"reason": "wrong"})),
+        )
+        .await;
     assert_eq!(
         status, 409,
-        "an input changed since the merge was proposed: {body}"
+        "a logged conflict is no applied change: {body}"
     );
-    let spelling = merges
-        .iter()
-        .find(|change| change["text"] == "When replying, use British English spelling.")
-        .unwrap();
-    env.approve(spelling).await;
-    let rephrasings = entries(&journal, "rephrase", "proposed");
-    let replaced = rephrasings
-        .iter()
-        .find(|change| change["text"] == "When replying, always use British spelling.")
-        .unwrap();
-    let (status, body) = try_approve(&env, replaced).await;
-    assert_eq!(status, 409, "the merge replaced this record: {body}");
-    for proposal in entries(&journal, "split", "proposed") {
-        env.approve(proposal).await;
-    }
-    let american = rephrasings
-        .iter()
-        .find(|change| change["text"] == "When replying, never use American spellings.")
-        .unwrap();
-    env.approve(american).await;
-    let retirements = entries(&journal, "retire", "proposed");
-    assert_eq!(retirements.len(), 2, "{journal:#}");
-    let stale = retirements
-        .iter()
-        .find(|change| change["reason"] == "the laptop was replaced")
-        .unwrap();
-    let (status, body) = try_approve(&env, stale).await;
-    assert_eq!(status, 409, "the laptop record moved on since: {body}");
-    let moved = retirements
-        .iter()
-        .find(|change| change["reason"] == "the user moved")
-        .unwrap();
-    env.approve(moved).await;
 
     let records = env.records().await;
     let merged = by_text(&records, "When replying, use British English spelling.");
@@ -859,8 +780,16 @@ async fn the_operator_decides_merges_splits_rephrases_and_retirements() {
         "retired"
     );
     for pet in ["The user has a dog.", "The user's dog is called Rex."] {
-        assert_eq!(by_text(&records, pet)["status"], "active", "{pet}");
+        assert_eq!(by_text(&records, pet)["status"], "superseded", "{pet}");
     }
+    assert_eq!(
+        by_text(&records, "The user has a dog called Rex.")["status"],
+        "active"
+    );
+    assert!(
+        records.iter().all(|record| record["status"] != "proposed"),
+        "a change dropped at commit leaves no proposed record: {records:#?}"
+    );
     write_artifact(
         "dreaming_operations.json",
         &json!({"journal": env.journal().await, "records": records}),
@@ -1029,7 +958,7 @@ async fn a_dream_drops_operations_that_fail_their_checks() {
     }
     assert_eq!(dropped.len(), 18, "{dropped:#?}");
     assert_eq!(
-        entries(&journal, "rephrase", "proposed").len(),
+        entries(&journal, "rephrase", "applied").len(),
         1,
         "{journal:#}"
     );
@@ -1164,10 +1093,6 @@ async fn a_split_that_drops_a_negation_is_dropped() {
     )
     .await;
     env.dream().await;
-    let journal = env.journal().await;
-    for proposal in entries(&journal, "add", "proposed") {
-        env.approve(proposal).await;
-    }
     env.say("Actually, tidy up what you know.", "Will do.")
         .await;
     let second = env.dream().await;
@@ -1182,76 +1107,15 @@ async fn a_split_that_drops_a_negation_is_dropped() {
         dropped[0]
     );
     assert_eq!(
-        entries(&journal, "split", "proposed").len(),
+        entries(&journal, "split", "applied").len(),
         1,
-        "the split that keeps the negation is proposed: {journal:#}"
+        "the split that keeps the negation applies: {journal:#}"
     );
     write_artifact("dreaming_split_qualifiers.json", &journal);
 }
 
 #[tokio::test]
-async fn an_edit_of_a_record_still_proposed_waits_for_its_add() {
-    let home = tempfile::tempdir().expect("temp home");
-    let env = DreamEnv::start(home.path(), |_| {}).await;
-    evaluate(&env);
-    model(&env, |body| match record_label(body, "ThinkPad") {
-        None => add(
-            body,
-            "ThinkPad",
-            json!({"kind": "memory", "attribute": "laptop",
-                "text": "The user's laptop is a ThinkPad."}),
-        )
-        .into_iter()
-        .collect(),
-        Some(record) => vec![json!({"op": "rephrase", "record": record,
-            "text": "The user's laptop is a Lenovo ThinkPad.",
-            "evidence": labels(body, 'o', "Lenovo")})],
-    });
-
-    env.say("Hello", "Hi.").await;
-    env.say(
-        "Actually, my notes say:\n> My laptop is a ThinkPad.",
-        "Noted.",
-    )
-    .await;
-    env.dream().await;
-    env.say("Actually, it is a Lenovo.", "Noted.").await;
-    env.dream().await;
-
-    let journal = env.journal().await;
-    assert!(
-        entries(&journal, "rephrase", "proposed").is_empty(),
-        "no edit is proposed while the add is pending: {journal:#}"
-    );
-    let dropped = entries(&journal, "rephrase", "dropped");
-    assert_eq!(dropped.len(), 1, "{journal:#}");
-    assert!(
-        dropped[0]["reason"]
-            .as_str()
-            .unwrap()
-            .contains("not yet approved"),
-        "{}",
-        dropped[0]
-    );
-
-    env.approve(entries(&journal, "add", "proposed")[0]).await;
-    env.say("Actually, it is a Lenovo ThinkPad.", "Noted.")
-        .await;
-    env.dream().await;
-    let journal = env.journal().await;
-    env.approve(entries(&journal, "rephrase", "proposed")[0])
-        .await;
-    let records = env.records().await;
-    let laptop = by_text(&records, "The user's laptop is a Lenovo ThinkPad.");
-    assert_eq!(laptop["status"], "active", "{laptop}");
-    write_artifact(
-        "dreaming_pending_edit.json",
-        &json!({"journal": env.journal().await, "records": records}),
-    );
-}
-
-#[tokio::test]
-async fn a_bounded_dream_does_not_propose_the_same_edit_again() {
+async fn a_bounded_dream_does_not_apply_the_same_edit_again() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |config| config.dreaming.max_operations = 1).await;
     evaluate(&env);
@@ -1276,9 +1140,6 @@ async fn a_bounded_dream_does_not_propose_the_same_edit_again() {
     env.say("Actually, my laptop is a ThinkPad.", "Noted.")
         .await;
     env.dream().await;
-    for proposal in entries(&env.journal().await, "add", "proposed") {
-        env.approve(proposal).await;
-    }
     env.say("Actually, it is a Lenovo.", "Noted.").await;
     let bounded = env.dream().await;
     assert_eq!(bounded["operations"], 1, "{bounded}");
@@ -1288,9 +1149,9 @@ async fn a_bounded_dream_does_not_propose_the_same_edit_again() {
 
     let journal = env.journal().await;
     assert_eq!(
-        entries(&journal, "rephrase", "proposed").len(),
+        entries(&journal, "rephrase", "applied").len(),
         1,
-        "{journal:#}"
+        "the resumed batch does not apply its rephrase twice: {journal:#}"
     );
     // A tier change applies with undo (#316).
     assert_eq!(
@@ -1299,16 +1160,5 @@ async fn a_bounded_dream_does_not_propose_the_same_edit_again() {
         "{journal:#}"
     );
     assert_eq!(env.dream().await["status"], "skipped");
-
-    // Once the record moves on, the stale rephrase no longer holds back a new one.
-    env.say("Actually, it is a Lenovo laptop.", "Noted.").await;
-    env.dream().await;
-    let journal = env.journal().await;
-    let rephrasings = entries(&journal, "rephrase", "proposed");
-    assert_eq!(rephrasings.len(), 2, "{journal:#}");
-    assert!(
-        rephrasings.iter().any(|change| change["baseVersion"] == 2),
-        "{journal:#}"
-    );
     write_artifact("dreaming_bounded_batch.json", &journal);
 }

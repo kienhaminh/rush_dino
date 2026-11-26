@@ -36,6 +36,7 @@ use super::{
 };
 use crate::{
     observations::{Observation, ObservationStore, Provenance},
+    pinned_instructions::{self, PinSnapshot},
     system_prompt::PromptLayers,
     tracing::{traced, Purpose},
 };
@@ -59,7 +60,12 @@ entities the text must keep], evidence: [o labels], near_miss (Guidance only: th
 condition does not hold)}; merge {records: [r labels], text, \
 evidence, near_miss}; split {record, parts: [{text, qualifiers, near_miss}], evidence}; rephrase {record, text, evidence, \
 near_miss}; retire {record, reason, evidence}; flag_conflict {records, reason}; reclassify {record, tier: \
-short_term|long_term}. Write new text from the Observations, not from earlier records; keep \
+short_term|long_term}; delete {record, reason, evidence} for a record that is wrong or no \
+longer useful. Pinned instructions are the user's own instructions: you never add one. You may \
+pin_rephrase {pin: p label, text} to make one clearer, keeping every condition and negation \
+of the user's words and adding nothing; \
+pin_retire or pin_delete {pin, reason, evidence} only when a user Observation withdraws or \
+contradicts it. Write new text from the Observations, not from earlier records; keep \
 every condition, negation, scope and date; add nothing they do not say. Guidance reads \
 \"When <condition>, <action>.\" in at most 200 characters. For a claim already recorded, \
 cite each new Observation of it: repeat its add with the same kind, subject, attribute, scope, \
@@ -86,6 +92,8 @@ pub(crate) struct Consolidator<'a> {
     pub max_operations: usize,
     /// Tokens the dream may still spend.
     pub token_budget: u64,
+    /// The longest a Pinned instruction may be.
+    pub pin_max_chars: usize,
 }
 
 /// Why an operation is not written.
@@ -97,7 +105,7 @@ pub(super) enum Stop {
     Fail(AppError),
 }
 
-mod promote;
+mod pins;
 
 impl From<AppError> for Stop {
     fn from(error: AppError) -> Self {
@@ -115,9 +123,6 @@ pub(super) struct Plan {
     attached: Vec<(String, Vec<String>)>,
     /// Waiting `add`s that end their wait, with the item's final text; written last.
     settled: Vec<(DreamChange, String)>,
-    /// Proposed `add`s gated anew, with the gate their new evidence earns; written before the
-    /// gated changes apply.
-    regated: Vec<DreamChange>,
     /// Comprehension cases passed: record, change, episode and whether the item applies.
     cases: Vec<(String, String, String, bool)>,
     /// Operations written, toward the dream's bound.
@@ -147,6 +152,8 @@ struct Proposed {
     reason: Option<String>,
     tier: Option<String>,
     near_miss: Option<String>,
+    /// The pinned instruction a `pin_*` operation names.
+    pin: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -159,6 +166,8 @@ struct Proposal {
 struct Labels<'a> {
     observations: HashMap<String, &'a Observation>,
     records: HashMap<String, String>,
+    /// Active pinned instructions shown.
+    pins: HashMap<String, PinSnapshot>,
     /// Recent user requests.
     requests: HashMap<String, String>,
 }
@@ -178,7 +187,8 @@ impl Consolidator<'_> {
                 return Ok(Consolidated::OverBudget);
             }
             let mut known = records::current(self.pool, self.scope).await?;
-            let pending = records::pending_edits(self.pool, self.scope).await?;
+            let mut pending = records::pending_edits(self.pool, self.scope).await?;
+            pending.extend(records::unfinished_edits(self.pool, self.scope, after).await?);
             let (proposal, labels, mut tokens) = self.propose(&batch, &known).await?;
             let mut plan = Plan::default();
             let mut complete = true;
@@ -214,6 +224,11 @@ impl Consolidator<'_> {
             operations += plan.operations;
             tokens += plan.tokens;
             spent += tokens;
+            for change in &mut plan.changes {
+                if let Some(detail) = change.detail.as_object_mut() {
+                    detail.insert("batchThrough".to_owned(), Value::from(last));
+                }
+            }
             self.commit(plan, complete.then_some(last), tokens).await?;
             if !complete {
                 return Ok(Consolidated::Bounded);
@@ -230,6 +245,7 @@ impl Consolidator<'_> {
         let mut labels = Labels {
             observations: HashMap::new(),
             records: HashMap::new(),
+            pins: HashMap::new(),
             requests: HashMap::new(),
         };
         let mut lines = Vec::new();
@@ -262,6 +278,21 @@ impl Consolidator<'_> {
                 record.qualifiers.join(", ")
             ));
             labels.records.insert(label, record.id.clone());
+        }
+        lines.push("Pinned instructions:".to_owned());
+        for (index, pin) in pinned_instructions::active_snapshots(self.pool)
+            .await?
+            .into_iter()
+            .enumerate()
+        {
+            let label = format!("p{}", index + 1);
+            lines.push(format!(
+                "[{label}] {} | {} (the user's words: {})",
+                pin.attribute,
+                one_line(&pin.text),
+                one_line(&pin.original_text)
+            ));
+            labels.pins.insert(label, pin);
         }
         lines.push("Recent requests:".to_owned());
         for (index, request) in self.recent_requests().await?.into_iter().enumerate() {
@@ -307,7 +338,12 @@ impl Consolidator<'_> {
             "rephrase" => self.rephrase(proposed, labels, known, plan).await,
             "merge" => self.merge(proposed, labels, known, plan).await,
             "split" => self.split(proposed, labels, known, plan).await,
-            "retire" | "reclassify" => self.status_change(proposed, labels, known, plan).await,
+            "retire" | "reclassify" | "delete" => {
+                self.status_change(proposed, labels, known, plan).await
+            }
+            "pin_rephrase" | "pin_retire" | "pin_delete" => {
+                self.pin_change(proposed, labels, plan).await
+            }
             "flag_conflict" => self.flag_conflict(proposed, labels, known, plan),
             other => Err(Stop::Drop(format!("{other} is not an operation"))),
         }
@@ -325,7 +361,6 @@ impl Consolidator<'_> {
         let kind = kind_of(proposed)?;
         let claim = self.registered(claim_of(proposed, None)?).await?;
         let text = text_of(proposed, &kind)?;
-        let origin = promote::Origin::of(&evidence);
         let target = if kind == "guidance" {
             supports_guidance(&evidence)?;
             Some(
@@ -378,9 +413,7 @@ impl Consolidator<'_> {
                     }
                     plan.changes.push(change);
                     plan.operations += 1;
-                    if record.status == "proposed" && record.kind == "memory" {
-                        self.regate_memory(record, plan).await?;
-                    } else if record.status == "waiting" {
+                    if record.status == "waiting" {
                         self.test_waiting(record, near_miss, plan).await?;
                     }
                     return Ok(());
@@ -453,11 +486,6 @@ impl Consolidator<'_> {
         change.base_version = Some(0);
         change.evidence = ids;
         change.detail = with_near_miss(detail, near_miss.as_deref());
-        if record.kind == "memory" && status == "proposed" {
-            Self::gate_memory(&mut change, &record, &text, &origin);
-        } else if status == "proposed" {
-            change.gated(Self::waits(&record, &text));
-        }
         change.text = Some(text);
         for (episode, applies) in cases {
             plan.cases
@@ -547,7 +575,6 @@ impl Consolidator<'_> {
                     .push((record.id.clone(), change.id.clone(), episode, applies));
             }
         }
-        change.gated(Self::waits(&record, &text));
         change.record_id = Some(record.id.clone());
         change.base_version = Some(record.version);
         change.text = Some(text);
@@ -673,7 +700,6 @@ impl Consolidator<'_> {
             ..first.clone()
         };
         let mut change = self.change("merge", "proposed");
-        change.gated(Self::waits(&merged, &merged.text));
         change.record_id = Some(merged.id.clone());
         change.base_version = Some(0);
         change.inputs = input_ids;
@@ -767,7 +793,6 @@ impl Consolidator<'_> {
         let joined: Vec<&str> = parts.iter().map(|part| part.text.as_str()).collect();
         kept_qualifiers(&input.qualifiers, &joined.join("\n"))?;
         let mut change = self.change("split", "proposed");
-        change.gated(Self::waits(&input, &joined.join("\n")));
         change.record_id = parts.first().map(|part| part.id.clone());
         change.base_version = Some(0);
         change.inputs = vec![input.id.clone()];
@@ -808,19 +833,43 @@ impl Consolidator<'_> {
                     Stop::Drop("a reclassify names short_term or long_term".to_owned())
                 })?;
             change.detail = json!({"tier": tier});
-            change.gated(None);
         } else {
             let reason = proposed
                 .reason
                 .clone()
                 .filter(|reason| !reason.trim().is_empty())
-                .ok_or_else(|| Stop::Drop("a retire gives its reason".to_owned()))?;
-            let evidence = cited_ids(proposed, labels)?;
-            self.edit_unblocked("retire", std::slice::from_ref(&record.id), &evidence)
+                .ok_or_else(|| Stop::Drop(format!("a {} gives its reason", proposed.op)))?;
+            // Taking text out of prompts rests on evidence, and Guidance only on the user's or
+            // a system signal's.
+            let cited = cited(&proposed.evidence, labels)?;
+            if record.kind == "guidance" {
+                supports_guidance(&cited)?;
+            }
+            // The evidence must withdraw or contradict this record, not just exist.
+            let withdrawn = format!(
+                "This no longer holds or is no longer wanted: {}",
+                record.text
+            );
+            match self.faithful(&withdrawn, &contents(&cited)).await {
+                Err(Stop::Drop(_)) => {
+                    return Err(Stop::Drop(
+                        "the cited Observations do not withdraw this record".to_owned(),
+                    ))
+                }
+                other => other?,
+            }
+            let evidence: Vec<String> = cited
+                .iter()
+                .map(|observation| observation.id.clone())
+                .collect();
+            self.edit_unblocked(&proposed.op, std::slice::from_ref(&record.id), &evidence)
                 .await?;
             change.reason = Some(reason);
             change.evidence = evidence;
-            change.gated(Self::waits(&record, &record.text));
+            if proposed.op == "delete" {
+                // The removed text stays in the changelog.
+                change.text = Some(record.text.clone());
+            }
         }
         change.record_id = Some(record.id.clone());
         change.base_version = Some(record.version);
@@ -872,7 +921,7 @@ impl Consolidator<'_> {
             .cloned();
         let mut waiting = match planned {
             Some(change) => change,
-            None => match records::pending_add(self.pool, &record.id, "waiting").await? {
+            None => match records::waiting_add(self.pool, &record.id).await? {
                 Some(change) => change,
                 None => return Ok(()),
             },
@@ -899,7 +948,6 @@ impl Consolidator<'_> {
                         .push((record.id.clone(), waiting.id.clone(), episode, applies));
                 }
                 waiting.status = "proposed".to_owned();
-                waiting.gated(Self::waits(record, &text));
                 waiting.detail = with_near_miss(detail, near_miss.as_deref());
                 waiting.text = Some(text.clone());
                 record.text = text;
@@ -932,18 +980,8 @@ impl Consolidator<'_> {
             .collect())
     }
 
-    /// Why a change to `record` that would put `text` in prompts waits for approval, if it
-    /// does.
-    pub(super) fn waits(record: &DerivedRecord, text: &str) -> Option<String> {
-        checks::waits_for_approval(&checks::Reach {
-            kind: &record.kind,
-            text,
-            stated: false,
-        })
-    }
-
     /// Proposes that `retired`, a Guidance item of `issue`, return now that its Issue recurs,
-    /// with the Observations that show it, through the approval gate.
+    /// with the Observations that show it; it applies with undo.
     async fn return_retired(
         &self,
         retired: DerivedRecord,
@@ -955,7 +993,6 @@ impl Consolidator<'_> {
         self.edit_unblocked("return", std::slice::from_ref(&retired.id), &evidence)
             .await?;
         let mut change = self.change("return", "proposed");
-        change.gated(Self::waits(&retired, &retired.text));
         change.record_id = Some(retired.id.clone());
         change.base_version = Some(retired.version);
         change.text = Some(retired.text.clone());
@@ -978,7 +1015,7 @@ impl Consolidator<'_> {
     }
 
     /// Refuses a new Guidance item for `issue` while another of that Issue is new in this
-    /// batch, waits for a test or approval, or is active but not yet carried by Main's newest
+    /// batch, waits for a test, or is active but not yet carried by Main's newest
     /// Epoch: at most one new item per Issue enters each Epoch, so its effect stays
     /// attributable.
     async fn one_new_per_issue(&self, issue: &str, plan: &Plan) -> Checked<()> {
@@ -1004,8 +1041,7 @@ impl Consolidator<'_> {
                     .reason
                     .as_deref()
                     .is_some_and(|reason| same(reason.strip_prefix("its Issue recurs: ")))
-        }) || records::returning_of_issue(self.pool, self.scope, issue).await?
-        {
+        }) {
             return refused();
         }
         let carried = records::newest_epoch_guidance(self.pool).await?;
@@ -1148,7 +1184,17 @@ impl Consolidator<'_> {
     ) -> DreamChange {
         let operation = if matches!(
             op,
-            "add" | "merge" | "split" | "rephrase" | "retire" | "flag_conflict" | "reclassify"
+            "add"
+                | "merge"
+                | "split"
+                | "rephrase"
+                | "retire"
+                | "delete"
+                | "flag_conflict"
+                | "reclassify"
+                | "pin_rephrase"
+                | "pin_retire"
+                | "pin_delete"
         ) {
             op
         } else {
@@ -1160,6 +1206,11 @@ impl Consolidator<'_> {
             .as_deref()
             .and_then(|label| labels.records.get(label))
             .cloned();
+        change.pin_id = proposed
+            .pin
+            .as_deref()
+            .and_then(|label| labels.pins.get(label))
+            .map(|pin| pin.id.clone());
         change.text = proposed.text.clone();
         change.evidence = proposed
             .evidence
@@ -1188,38 +1239,25 @@ impl Consolidator<'_> {
         for (change, text) in &plan.settled {
             records::settle_waiting(&mut tx, change, text).await?;
         }
-        let mut regated = Vec::new();
-        for change in &plan.regated {
-            if records::regate(&mut tx, change).await? {
-                regated.push(change);
-            }
-        }
         for (record, change, episode, applies) in &plan.cases {
             records::insert_case(&mut tx, record, change, episode, *applies, self.model, true)
                 .await?;
         }
-        let gated = plan
+        let applying = plan
             .changes
             .iter()
             .chain(plan.settled.iter().map(|(change, _)| change))
-            .chain(regated)
             .filter(|change| change.status == "proposed");
-        let mut approvals = 0;
-        for change in gated {
-            if change.gate.as_deref() == Some("auto") {
-                // An earlier change of this batch moved the record on: this one cannot apply.
-                match records::apply_auto(&mut tx, &change.id).await {
-                    Ok(()) => {}
-                    Err(AppError::Conflict(reason)) => {
-                        records::drop_change(&mut tx, &change.id, &reason).await?;
-                    }
-                    Err(error) => return Err(error),
+        for change in applying {
+            // An earlier change of this batch moved the record on: this one cannot apply.
+            match records::apply_auto(&mut tx, &change.id).await {
+                Ok(()) => {}
+                Err(AppError::Conflict(reason)) => {
+                    records::drop_change(&mut tx, &change.id, &reason).await?;
                 }
-            } else {
-                approvals += 1;
+                Err(error) => return Err(error),
             }
         }
-        runs::count_approvals(&mut tx, self.dream_id, approvals).await?;
         if let Some(sequence) = through {
             runs::advance(
                 &mut tx,
@@ -1518,8 +1556,8 @@ fn record_of(
         .ok_or_else(|| Stop::Drop(format!("record {id} is no longer current")))
 }
 
-/// The record `label` names, when it is active: an edit of a record whose own proposal is
-/// pending could never be approved.
+/// The record `label` names, when it is active: a record still waiting for its comprehension
+/// test cannot be edited.
 fn active_record_of(
     label: Option<&str>,
     labels: &Labels<'_>,
@@ -1528,7 +1566,7 @@ fn active_record_of(
     let record = record_of(label, labels, known)?;
     if record.status != "active" {
         return Err(Stop::Drop(format!(
-            "record {} is not yet approved",
+            "record {} is not yet active",
             record.id
         )));
     }
@@ -1543,7 +1581,9 @@ fn edit_key(
     known: &[DerivedRecord],
 ) -> Option<records::EditKey> {
     let named: Vec<&String> = match proposed.op.as_str() {
-        "rephrase" | "retire" | "reclassify" | "split" => proposed.record.iter().collect(),
+        "rephrase" | "retire" | "delete" | "reclassify" | "split" => {
+            proposed.record.iter().collect()
+        }
         "merge" | "flag_conflict" => proposed.records.iter().collect(),
         _ => return None,
     };

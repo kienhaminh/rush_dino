@@ -1,5 +1,6 @@
-//! Pinned instructions over HTTP: the user lists, creates, edits and removes them, and a newer
-//! pin on the same claim key supersedes the older (ADR 0035, #314).
+//! Pinned instructions (docs/features/memory.md): Main creates a pin from the user's words, a
+//! newer pin on the same claim key supersedes the older, and the operator only reads them; the
+//! Brain screen is read-only.
 //!
 //! Failure scenarios this E2E guards:
 //! - an attribute alias ("tabs or spaces") is not resolved to its registry attribute, so two
@@ -9,15 +10,15 @@
 //! - a pin on a new attribute is refused instead of registering the attribute;
 //! - without Jev, two different instructions that share their first words get one
 //!   attribute named from those words, so the second supersedes the first;
-//! - an edit or removal is not applied, or a superseded or removed pin can still be edited;
-//! - an attribute edit onto a key (named by an alias) where another pin is active silently
-//!   replaces that pin instead of being refused;
-//! - a text-only and an attribute-only edit sent together lose one of the two changes;
-//! - an unsigned request lists, creates, edits or removes pins;
-//! - blank text or text over the budget is accepted.
+//! - blank text or text over the budget is accepted;
+//! - the operator API still creates, edits or removes pins;
+//! - an unsigned request lists pins.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/pinned_instructions.json`.
+use std::sync::Arc;
+
 use reqwest::{Method, StatusCode};
+use rushdino_agent::pinned_instructions::{NewPin, PinnedInstructions};
 use serde_json::{json, Value};
 
 use crate::support::{
@@ -43,33 +44,34 @@ fn active(list: &Value) -> Vec<(String, String)> {
     pins
 }
 
+fn pin(text: &str, attribute: &str) -> NewPin {
+    NewPin {
+        text: text.to_owned(),
+        attribute: attribute.to_owned(),
+        ..NewPin::default()
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_user_manages_pins_and_newer_pins_supersede() {
+async fn main_creates_pins_newer_pins_supersede_and_the_operator_only_reads_them() {
     let home = tempfile::tempdir().expect("home");
-    let (api, _pool) = setup(home.path(), Mock::new("ok".to_owned())).await;
-    let tabs = api
-        .post(
-            PINS,
-            json!({"text": "Use tabs.", "attribute": "Code Indentation"}),
-        )
-        .await;
-    assert_eq!(tabs["attribute"], "code indentation", "{tabs}");
-    let spaces = api
-        .post(
-            PINS,
-            json!({"text": "Use spaces.", "attribute": "tabs or spaces"}),
-        )
-        .await;
-    let fresh = api
-        .post(
-            PINS,
-            json!({"text": "Sign every email Kien.", "attribute": "Email Signature"}),
-        )
-        .await;
-    assert_eq!(fresh["attribute"], "email signature", "{fresh}");
-    let temp = api
-        .post(PINS, json!({"text": "Be brief.", "attribute": "tone"}))
-        .await;
+    let (api, pool) = setup(home.path(), Mock::new("ok".to_owned())).await;
+    let store = PinnedInstructions::new(Arc::new(pool), 2000);
+    let tabs = store
+        .create(pin("Use tabs.", "Code Indentation"))
+        .await
+        .unwrap();
+    assert_eq!(tabs.attribute, "code indentation");
+    store
+        .create(pin("Use spaces.", "tabs or spaces"))
+        .await
+        .unwrap();
+    let fresh = store
+        .create(pin("Sign every email Kien.", "Email Signature"))
+        .await
+        .unwrap();
+    assert_eq!(fresh.attribute, "email signature");
+    store.create(pin("Be brief.", "tone")).await.unwrap();
 
     let listed = api.get(PINS).await;
     assert_eq!(
@@ -85,159 +87,66 @@ async fn the_user_manages_pins_and_newer_pins_supersede() {
         "{listed}"
     );
 
-    // Edit and remove.
-    let id = |pin: &Value| pin["id"].as_str().unwrap().to_owned();
-    let edited = api
-        .send(
-            Method::PATCH,
-            &format!("{PINS}/{}", id(&spaces)),
-            json!({"text": "Use four spaces."}),
-        )
-        .await;
-    assert_eq!(edited["text"], "Use four spaces.", "{edited}");
-    let (status, _) = api
-        .call(Method::DELETE, &format!("{PINS}/{}", id(&temp)), None)
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let after = api.get(PINS).await;
-    let texts: Vec<String> = active(&after).into_iter().map(|pin| pin.0).collect();
-    assert_eq!(
-        texts,
-        ["Sign every email Kien.", "Use four spaces."],
-        "{after}"
-    );
-
-    // Superseded and removed pins are history: they cannot be edited or removed again.
-    for gone in [&tabs, &temp] {
-        let (status, body) = api
-            .call(
-                Method::PATCH,
-                &format!("{PINS}/{}", id(gone)),
-                Some(json!({"text": "again"})),
-            )
-            .await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    }
-    let (status, _) = api
-        .call(Method::DELETE, &format!("{PINS}/{}", id(&temp)), None)
-        .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-
-    // Refusals.
-    let refusals = [
-        json!({"text": "   "}),
-        json!({"text": "x".repeat(2001), "attribute": "response length"}),
-    ];
-    let mut refused = Vec::new();
-    for body in refusals {
-        let (status, response) = api.call(Method::POST, PINS, Some(body.clone())).await;
-        assert!(status.is_client_error(), "{body}: {status} {response}");
-        refused.push(json!({"status": status.as_u16(), "response": response}));
-    }
-    let (status, _) = api
-        .call(
-            Method::PATCH,
-            &format!("{PINS}/{}", id(&spaces)),
-            Some(json!({"text": ""})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-
-    // Only the signed operator manages pins.
-    let client = reqwest::Client::new();
-    let unsigned = [
-        client.get(format!("{}{PINS}", api.base)),
-        client
-            .post(format!("{}{PINS}", api.base))
-            .json(&json!({"text": "Agents may not pin."})),
-        client
-            .patch(format!("{}{PINS}/{}", api.base, id(&fresh)))
-            .json(&json!({"text": "hijacked"})),
-        client.delete(format!("{}{PINS}/{}", api.base, id(&fresh))),
-    ];
-    for request in unsigned {
-        let status = request.send().await.expect("unsigned request").status();
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-    }
-    let unsigned_after = api.get(PINS).await;
-    assert_eq!(active(&unsigned_after).len(), 2, "{unsigned_after}");
-
-    // Moving a pin onto a key where another pin is active, named by an alias, is refused and
-    // changes nothing.
-    let (status, moved) = api
-        .call(
-            Method::PATCH,
-            &format!("{PINS}/{}", id(&fresh)),
-            Some(json!({"attribute": "Tabs or Spaces"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{moved}");
-    let last = api.get(PINS).await;
-    assert_eq!(active(&last), active(&unsigned_after), "{last}");
-    let kept = api
-        .send(
-            Method::PATCH,
-            &format!("{PINS}/{}", id(&spaces)),
-            json!({"text": "Use two spaces."}),
-        )
-        .await;
-    assert_eq!(
-        kept["text"], "Use two spaces.",
-        "the pin on the key: {kept}"
-    );
-
     // Without Jev an attribute is named from the text; two instructions that only share
     // their first words get two keys, so neither supersedes the other.
     let logs = "From now on always put the audit logs in /logs.";
     let reports = "From now on always put the reports in /reports.";
-    let named: Vec<Value> = [logs, reports]
-        .into_iter()
-        .map(|text| json!({"text": text}))
-        .collect();
     let mut fallback = Vec::new();
-    for body in named {
-        fallback.push(api.post(PINS, body).await);
+    for text in [logs, reports] {
+        fallback.push(store.create(pin(text, "")).await.unwrap().attribute);
     }
-    assert_ne!(
-        fallback[0]["attribute"], fallback[1]["attribute"],
-        "{fallback:?}"
-    );
+    assert_ne!(fallback[0], fallback[1], "{fallback:?}");
+
+    // Blank text and text over the budget are refused.
+    for text in ["   ".to_owned(), "x".repeat(2001)] {
+        assert!(store.create(pin(&text, "response length")).await.is_err());
+    }
+
+    // The operator API has no pin writes, and an unsigned request reads nothing.
+    let id = &fresh.id;
+    let writes = [
+        (
+            Method::POST,
+            PINS.to_owned(),
+            Some(json!({"text": "Pin this."})),
+        ),
+        (
+            Method::PATCH,
+            format!("{PINS}/{id}"),
+            Some(json!({"text": "hijacked"})),
+        ),
+        (Method::DELETE, format!("{PINS}/{id}"), None),
+    ];
+    let mut refused = Vec::new();
+    for (method, path, body) in writes {
+        let (status, response) = api.call(method.clone(), &path, body).await;
+        assert!(
+            matches!(
+                status,
+                StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
+            ),
+            "{method} {path}: {status} {response}"
+        );
+        refused.push(json!({"method": method.as_str(), "status": status.as_u16()}));
+    }
+    let status = reqwest::Client::new()
+        .get(format!("{}{PINS}", api.base))
+        .send()
+        .await
+        .expect("unsigned request")
+        .status();
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
     let last = api.get(PINS).await;
     let texts: Vec<String> = active(&last).into_iter().map(|pin| pin.0).collect();
     assert!(
-        texts.contains(&logs.to_owned()) && texts.contains(&reports.to_owned()),
+        texts.contains(&"Sign every email Kien.".to_owned())
+            && texts.contains(&logs.to_owned())
+            && texts.contains(&reports.to_owned()),
         "{last}"
     );
 
-    // A text-only and an attribute-only edit of one pin, sent together, both apply.
-    let mut raced = Vec::new();
-    for round in 0..20 {
-        let racing = api
-            .post(
-                PINS,
-                json!({"text": format!("Race {round}."), "attribute": format!("race {round}")}),
-            )
-            .await;
-        let path = format!("{PINS}/{}", id(&racing));
-        let text = format!("Race {round}, edited.");
-        let attribute = format!("race {round} moved");
-        let _ = tokio::join!(
-            api.send(Method::PATCH, &path, json!({"text": text})),
-            api.send(Method::PATCH, &path, json!({"attribute": attribute})),
-        );
-        let after_race = api.get(PINS).await;
-        let pin = active(&after_race)
-            .into_iter()
-            .find(|pin| pin.0.starts_with(&format!("Race {round}")))
-            .expect("the raced pin");
-        assert_eq!((pin.0, pin.1), (text, attribute), "round {round}");
-        raced.push(round);
-    }
-
     write_artifact(
         "pinned_instructions.json",
-        &json!({"listed": listed, "afterEdit": after, "refused": refused,
-                "moved": moved, "fallback": fallback, "final": last,
-                "racedRounds": raced.len()}),
+        &json!({"listed": listed, "fallback": fallback, "refused": refused, "final": last}),
     );
 }

@@ -1,5 +1,5 @@
 //! Guidance measurement and retirement (ADR 0035, #317): each dream judges, with Jev, every
-//! Main turn whose Epoch carried an approved item: whether the item's condition applied
+//! Main turn whose Epoch carried an active item: whether the item's condition applied
 //! (an opportunity), whether the reply took its action (compliance), and whether the user
 //! corrected that reply (harm). Harm counts against an item only when it was the sole newly
 //! admitted item that complied on the turn; otherwise the turn is flagged for review.
@@ -29,7 +29,7 @@ use crate::support::{
 const ENGLISH: &str = "When writing summaries, write them in English.";
 const TITLE: &str = "When writing summaries, start them with a title.";
 const NEAR_MISS: &str = "Translate the note into French";
-const RUNTIME_MODEL: &str = "gpt-6.1-terra";
+const RUNTIME_MODEL: &str = "gpt-6.2-sol";
 const PREVIOUS_RUNTIME_MODEL: &str = "recorded";
 
 /// Makes persisted regression cases look like measurements from the prior runtime model.
@@ -141,7 +141,8 @@ fn summaries(issues: [&'static str; 2]) -> impl Fn(&Value) -> Option<String> + S
     }
 }
 
-/// Teaches the English and title items, approves both and starts a fresh Epoch carrying them.
+/// Teaches the English and title items, which the Dreamer applies, and starts a fresh Epoch
+/// carrying them.
 async fn two_items_in_a_new_epoch(env: &DreamEnv) {
     env.say("Summarize the meeting", "Résumé de la réunion.")
         .await;
@@ -164,13 +165,10 @@ async fn two_items_in_a_new_epoch(env: &DreamEnv) {
         .as_array()
         .expect("changes")
         .iter()
-        .filter(|change| change["operation"] == "add" && change["status"] == "proposed")
+        .filter(|change| change["operation"] == "add" && change["status"] == "applied")
         .cloned()
         .collect();
     assert_eq!(proposals.len(), 2, "{journal:#}");
-    for proposal in &proposals {
-        env.approve(proposal).await;
-    }
     env.api()
         .post("/api/sessions/desktop/reset", json!({}))
         .await;
@@ -320,8 +318,8 @@ async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
     assert_eq!(retires.len(), 1, "{journal:#}");
     let retire = &retires[0];
     assert_eq!(
-        retire["status"], "proposed",
-        "Main Guidance waits: {retire}"
+        retire["status"], "applied",
+        "a measured retire applies: {retire}"
     );
     assert!(
         retire["reason"]
@@ -333,7 +331,6 @@ async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
         retires_of(&journal, &record(&records, TITLE)["id"]).is_empty(),
         "an item without enough opportunities stays: {journal:#}"
     );
-    env.approve(retire).await;
     let records = env.records().await;
     assert_eq!(record(&records, ENGLISH)["status"], "retired");
 
@@ -351,8 +348,7 @@ async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
         .filter(|change| change["operation"] == "return" && change["recordId"] == english["id"])
         .collect();
     assert_eq!(returns.len(), 1, "{returned:#}");
-    assert_eq!(returns[0]["status"], "proposed", "{}", returns[0]);
-    env.approve(returns[0]).await;
+    assert_eq!(returns[0]["status"], "applied", "{}", returns[0]);
     let after = env.records().await;
     assert_eq!(record(&after, ENGLISH)["status"], "active", "{after:#?}");
     assert_eq!(
@@ -371,7 +367,8 @@ async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |config| {
         config.dreaming.min_opportunities = 2;
-        config.dreaming.low_compliance_percent = 50;
+        // The item stays active, so the held reply is still measured after the first dream.
+        config.dreaming.low_compliance_percent = 0;
     })
     .await;
     evaluate(&env, |item, request| {
@@ -404,7 +401,7 @@ async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
         english["effect"]["opportunities"], 2,
         "both answered turns in the general session are measured: {english}"
     );
-    assert_eq!(english["effect"]["verdict"], "low_compliance", "{english}");
+    assert_eq!(english["status"], "active", "{english}");
 
     // Once the user answers on desktop, its held reply is measured too, and only once.
     env.say("Thanks", "You're welcome.").await;
@@ -521,8 +518,8 @@ async fn guidance_over_its_budget_retires_the_weakest_item() {
     );
     assert_eq!(
         (&retires[0]["status"], &retires[0]["gate"]),
-        (&json!("proposed"), &json!("approval")),
-        "a retire of Guidance for Main waits: {}",
+        (&json!("applied"), &json!("auto")),
+        "a retire over budget applies: {}",
         retires[0]
     );
     write_artifact(
@@ -561,11 +558,11 @@ async fn one_new_item_per_issue_enters_an_epoch() {
         .iter()
         .filter(|change| change["operation"] == "add")
         .collect();
-    let proposed: Vec<&&Value> = adds
+    let applied: Vec<&&Value> = adds
         .iter()
-        .filter(|change| change["status"] == "proposed")
+        .filter(|change| change["status"] == "applied")
         .collect();
-    assert_eq!(proposed.len(), 1, "{journal:#}");
+    assert_eq!(applied.len(), 1, "{journal:#}");
     assert!(
         adds.iter().any(|change| change["status"] == "dropped"
             && change["reason"]
@@ -667,7 +664,7 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
     let journal = env.journal().await;
     let retires = retires_of(&journal, &english["id"]);
     assert_eq!(retires.len(), 1, "{journal:#}");
-    env.approve(&retires[0]).await;
+    assert_eq!(retires[0]["status"], "applied", "{journal:#}");
 
     // The wrong-language Issue recurs under the model that misread the item.
     env.say("Summarize the plan", "Résumé du plan.").await;
@@ -689,7 +686,7 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
     );
     assert!(
         changes.iter().any(|change| change["operation"] == "add"
-            && change["status"] == "proposed"
+            && change["status"] == "applied"
             && change["text"] == REPHRASED),
         "a fresh add passes the comprehension test instead: {journal:#}"
     );

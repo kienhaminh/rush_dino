@@ -115,7 +115,7 @@ impl Gatherer<'_> {
 
     async fn messages(&self, after: i64) -> Result<Gathered> {
         let rows = sqlx::query(&format!(
-            "SELECT rowid, id, conversation_id, role, content, tool_calls FROM messages \
+            "SELECT {LOGGED_COLUMNS} FROM messages \
              WHERE rowid > ?1 AND {} ORDER BY rowid",
             messages_of()
         ))
@@ -179,10 +179,10 @@ impl Gatherer<'_> {
         if message.role != "user" || user_speaker(&message.content).provenance != Provenance::User {
             return Ok(None);
         }
-        let earlier = sqlx::query(
-            "SELECT rowid, id, conversation_id, role, content, tool_calls FROM messages \
-             WHERE conversation_id=?1 AND rowid < ?2 ORDER BY rowid DESC LIMIT ?3",
-        )
+        let earlier = sqlx::query(&format!(
+            "SELECT {LOGGED_COLUMNS} FROM messages \
+             WHERE conversation_id=?1 AND rowid < ?2 ORDER BY rowid DESC LIMIT ?3"
+        ))
         .bind(&message.conversation_id)
         .bind(message.rowid)
         .bind(TURN_LIMIT)
@@ -318,6 +318,10 @@ impl Gatherer<'_> {
     }
 }
 
+/// The columns `Logged::from_row` reads from `messages`.
+const LOGGED_COLUMNS: &str = "rowid, id, conversation_id, role, content, tool_calls, \
+     (SELECT kind FROM conversations c WHERE c.id=messages.conversation_id)='agent' AS from_agent";
+
 /// A message of the log.
 #[derive(Clone)]
 struct Logged {
@@ -327,6 +331,9 @@ struct Logged {
     role: String,
     content: String,
     tool_calls: Option<String>,
+    /// In a conversation another bot opened: its `user` messages are that bot's words, not
+    /// the user's.
+    from_agent: bool,
 }
 
 impl Logged {
@@ -338,6 +345,9 @@ impl Logged {
             role: row.try_get("role")?,
             content: row.try_get("content")?,
             tool_calls: row.try_get("tool_calls")?,
+            from_agent: row
+                .try_get::<Option<bool>, _>("from_agent")?
+                .unwrap_or(false),
         })
     }
 
@@ -409,6 +419,17 @@ fn label(messages: &[Logged]) -> Vec<Line> {
     let mut lines = Vec::new();
     for message in messages {
         match message.role.as_str() {
+            // A delegating bot's message, which may relay what others wrote: never the user's.
+            "user" if message.from_agent => {
+                if !message.content.trim().is_empty() {
+                    lines.push(line(
+                        next(3),
+                        &message.content,
+                        Provenance::Agent,
+                        ObservationKind::Feedback,
+                    ));
+                }
+            }
             "user" => {
                 let speaker = user_speaker(&message.content);
                 if speaker.provenance == Provenance::User && !speaker.own.is_empty() {

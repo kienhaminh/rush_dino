@@ -30,6 +30,7 @@ mod dreaming_comprehension;
 mod dreaming_gather;
 mod dreaming_guidance;
 mod dreaming_journal;
+mod dreaming_maintenance;
 mod dreaming_measurement;
 mod dreaming_pending_epochs;
 mod dreaming_runs;

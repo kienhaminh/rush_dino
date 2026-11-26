@@ -30,7 +30,7 @@ the agent applies each exactly when its condition holds.";
 
 /// A Guidance item to test.
 pub(super) struct Candidate<'c> {
-    /// Records replaced by this item, left out of the other approved items shown.
+    /// Records replaced by this item, left out of the other active items shown.
     pub excluded_ids: &'c [String],
     pub text: String,
     pub qualifiers: &'c [String],
@@ -106,8 +106,8 @@ impl Consolidator<'_> {
 
     /// Reruns the regression suite of each active Guidance item last tested under another
     /// runtime model: the cases of its newest run, read by the current model, are recorded
-    /// with whether they passed. An item that fails one is proposed for retirement through
-    /// the approval gate, unless such a retire waits or was turned down.
+    /// with whether they passed. An item that fails one is retired, with undo, unless such a
+    /// retire was undone.
     pub(super) async fn rerun_regressions(&self) -> Result<()> {
         let items = records::active_guidance(self.pool, self.scope).await?;
         let pending = records::pending_edits(self.pool, self.scope).await?;
@@ -174,8 +174,7 @@ impl Consolidator<'_> {
                     self.model
                 ));
                 change.detail = json!({"regression": {"model": self.model, "failed": failed}});
-                change.gated(Self::waits(item, &item.text));
-                records::insert_gated(&mut tx, &change, self.dream_id).await?;
+                records::insert_applied(&mut tx, &change).await?;
             }
             runs::count_operations(
                 &mut tx,
