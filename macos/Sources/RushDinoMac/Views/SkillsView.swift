@@ -1,8 +1,8 @@
 import RushDinoCore
 import SwiftUI
 
-/// Every skill the agents can use: the ones RushDino ships and the ones you wrote. List and Grid
-/// open the same detail pane beside the skills.
+/// Brain's Skills tab: every skill the agents can use, the ones RushDino ships and the ones you wrote.
+/// List and Grid open the same read-only detail pane beside the skills.
 struct SkillsView: View {
     @Bindable var store: AppStore
     @AppStorage("skillsViewMode") private var viewMode: HerdViewMode = .list
@@ -13,18 +13,16 @@ struct SkillsView: View {
     private static let paneWidth: CGFloat = 420
 
     var body: some View {
-        PageScaffold(store: store, symbol: Destination.skills.symbol, title: Destination.skills.title) {
-            VStack(spacing: 0) {
-                if let error = store.skillsError {
-                    ErrorBanner(message: error) { store.skillsError = nil }
-                }
-                if !store.skillsLoaded {
-                    DinoLoader(label: "Loading skills…")
-                } else if store.skills.isEmpty {
-                    empty
-                } else {
-                    content
-                }
+        VStack(spacing: 0) {
+            if let error = store.skillsError {
+                ErrorBanner(message: error) { store.skillsError = nil }
+            }
+            if !store.skillsLoaded {
+                DinoLoader(label: "Loading skills…")
+            } else if store.skills.isEmpty {
+                empty
+            } else {
+                content
             }
         }
         .task { await store.loadSkills() }
@@ -52,7 +50,7 @@ struct SkillsView: View {
                 bar
                 if rows.isEmpty {
                     Text("No skills match")
-                        .font(.system(size: Theme.secondary))
+                        .font(.ui(Theme.secondary))
                         .foregroundStyle(Theme.textSubtle)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -66,15 +64,15 @@ struct SkillsView: View {
                 }
             }
             .padding(.horizontal, 24)
-            .padding(.top, 4)
+            .padding(.top, 16)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if let skill = shown {
-                SkillDetailPane(store: store, skill: skill, showsClose: viewMode == .grid, select: { selection = $0 }) { selection = nil }
+                SkillDetailPane(store: store, skill: skill, showsClose: viewMode == .grid) { selection = nil }
                     .id(skill.name)
                     .frame(width: Self.paneWidth)
                     .frame(maxHeight: .infinity)
-                    .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: 1) }
+                    .overlay(alignment: .leading) { Rectangle().fill(Theme.hair).frame(width: 1) }
                     .transition(.move(edge: .trailing))
             }
         }
@@ -91,9 +89,8 @@ struct SkillsView: View {
             Spacer(minLength: 12)
             HerdViewModePicker(selection: $viewMode, label: "Skills view mode")
             Button { store.askDino("Create a new skill. Ask me what it should do and when it applies.") } label: {
-                Label("New skill", systemImage: "plus")
+                Label("Ask \(Mascot.name) for a skill", systemImage: "sparkles")
             }
-            .buttonStyle(.primary)
         }
         .padding(.top, 2)
         .padding(.bottom, 16)
@@ -102,10 +99,10 @@ struct SkillsView: View {
     private func group(_ title: String, _ skills: [SkillRecord]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(title).fontWeight(.semibold).foregroundStyle(Theme.textMuted)
+                Text(title).foregroundStyle(Theme.textSubtle)
                 Text("\(skills.count)").foregroundStyle(Theme.textSubtle)
             }
-            .font(.system(size: 12))
+            .font(.ui(Theme.secondary))
             .accessibilityAddTraits(.isHeader)
             if viewMode == .grid {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: shown == nil ? 250 : 205), spacing: 12)], spacing: 12) {
@@ -127,13 +124,12 @@ struct SkillsView: View {
 
     private var empty: some View {
         LabEmptyState(
-            symbol: Destination.skills.symbol, title: "No skills yet",
+            symbol: "bolt", title: "No skills yet",
             message: "Ask \(Mascot.name) to create one: describe what it should do and when it applies."
         ) {
             Button { store.askDino("Create a new skill. Ask me what it should do and when it applies.") } label: {
-                Label("New skill", systemImage: "plus")
+                Label("Ask \(Mascot.name) for a skill", systemImage: "sparkles")
             }
-            .buttonStyle(.primary)
         }
     }
 }
@@ -177,10 +173,10 @@ private struct SkillRow: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(skill.name)
-                        .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                        .font(.mono(13, .medium))
                         .lineLimit(1)
                     Text(skill.description)
-                        .font(.system(size: 12.5))
+                        .font(.ui(12.5))
                         .foregroundStyle(Theme.textMuted)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -210,10 +206,10 @@ private struct SkillCard: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(skill.name)
-                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                    .font(.mono(13.5, .medium))
                     .lineLimit(1)
                 Text(skill.description)
-                    .font(.system(size: Theme.secondary))
+                    .font(.ui(Theme.secondary))
                     .lineSpacing(3)
                     .foregroundStyle(Theme.textMuted)
                     .lineLimit(3, reservesSpace: true)
@@ -233,12 +229,11 @@ private struct SkillCard: View {
 
 private extension View {
     func skillSurface(selected: Bool, hovering: Bool) -> some View {
-        background(selected ? Theme.selection : Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+        background(selected ? Theme.selection : hovering ? Theme.fill : Theme.item, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
             .overlay {
-                RoundedRectangle(cornerRadius: Theme.Radius.lg)
-                    .strokeBorder(selected || hovering ? Theme.borderStrong : Theme.border)
+                if selected { RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.accent) }
             }
-            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.lg))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.md))
     }
 }
 

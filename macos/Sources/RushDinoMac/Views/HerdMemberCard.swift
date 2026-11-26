@@ -18,7 +18,7 @@ struct HerdMemberCard: View {
                         AgentAvatar(id: agent.id, name: agent.name, size: 44)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(agent.name)
-                                .font(.system(size: Theme.body, weight: .semibold))
+                                .font(.ui(Theme.body, .semibold))
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(1)
                         }
@@ -29,7 +29,7 @@ struct HerdMemberCard: View {
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(agent.description.isEmpty ? "No description yet" : agent.description)
-                            .font(.system(size: Theme.secondary))
+                            .font(.ui(Theme.secondary))
                             .lineSpacing(3)
                             .foregroundStyle(Theme.textMuted)
                             .lineLimit(2, reservesSpace: true)
@@ -55,11 +55,7 @@ struct HerdMemberCard: View {
             .frame(minHeight: 24)
         }
         .padding(16)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
-        .overlay {
-            RoundedRectangle(cornerRadius: Theme.Radius.md)
-                .strokeBorder(hovering ? Theme.borderStrong : Theme.border)
-        }
+        .background(hovering ? Theme.fill : Theme.item, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
         .focusRing(focused, radius: Theme.Radius.md)
         .onHover { hovering = $0 }
     }
@@ -86,11 +82,11 @@ struct HerdTag: View {
     var body: some View {
         HStack(spacing: 4) {
             if let symbol {
-                Image(systemName: symbol).font(.system(size: 10))
+                Image(systemName: symbol).font(.ui(10))
             }
             Text(text).lineLimit(1)
         }
-        .font(.system(size: 11.5, weight: emphasized ? .semibold : .regular))
+        .font(.ui(11.5, emphasized ? .semibold : .regular))
         .foregroundStyle(emphasized ? Theme.text : Theme.textMuted)
         .padding(.horizontal, 8)
         .frame(height: 20)

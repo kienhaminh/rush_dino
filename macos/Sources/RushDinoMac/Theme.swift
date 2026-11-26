@@ -1,72 +1,95 @@
 import AppKit
 import SwiftUI
 
-/// RushDino semantic tokens (docs/design.md §2.2).
+/// RushDino semantic tokens (docs/design.md §2). Flat and tonal: a white `canvas` work area on a grey
+/// `chrome` frame; items stand out by an `item` fill instead of borders or shadows, and hairlines
+/// (`hair`) only mark structural edges such as the sidebar and drawer edges.
 enum Theme {
-    /// The window frame: title-bar band and sidebar. The content panel floats on it.
-    static let chrome = Color(dark: 0x141516, light: 0xF5F5F5)
-    static let canvas = Color(dark: 0x1B1C1E, light: 0xFCFCFC)
-    static let surface = Color(dark: 0x222326, light: 0xFFFFFF)
-    static let raised = Color(dark: 0x28292C, light: 0xFFFFFF)
-    static let sunken = Color(dark: 0x090A0E, light: 0xF3F3F3)
-    static let fill = Color(dark: 0x252629, light: 0xF1F1F2)
-    static let selection = Color(dark: 0x303134, light: 0xE8E8EA)
-    static let border = Color(dark: 0x303134, light: 0xE3E3E5)
-    static let borderStrong = Color(dark: 0x3A3B3F, light: 0xD6D6DA)
-    static let text = Color(dark: 0xFAFAFA, light: 0x1D1D20)
-    static let textMuted = Color(dark: 0xB0B1B5, light: 0x57575B)
-    static let textSubtle = Color(dark: 0x98999F, light: 0x67686D)
-    static let icon = Color(dark: 0x8B8D93, light: 0x7E8085)
-    static let accent = Color(dark: 0x929EFE, light: 0x4749B7)
-    static let onAccent = Color(dark: 0x090A0E, light: 0xFFFFFF)
-    static let accentHover = Color(dark: 0xB1BCFF, light: 0x3C3CA1)
+    /// The window frame and the rail. The content pane sits on it.
+    static let chrome = Color(dark: 0x0E0E0E, light: 0xF5F5F5)
+    /// The work area: chat, pages and side lists.
+    static let canvas = Color(dark: 0x141414, light: 0xFFFFFF)
+    static let surface = Color(dark: 0x1F1F1F, light: 0xFFFFFF)
+    /// Menus, popovers, sheets and other floating layers.
+    static let raised = Color(dark: 0x232323, light: 0xFFFFFF)
+    /// Code, traces and logs.
+    static let sunken = Color(dark: 0x0E0E0E, light: 0xF3F3F3)
+    /// Grey face of a card, grouped list, bubble or row: how an item stands out on `canvas`.
+    static let item = Color(dark: 0x1F1F1F, light: 0xF3F3F3)
+    static let fill = Color(dark: 0x2A2A2A, light: 0xECECEC)
+    static let selection = Color(dark: 0x2C2C2C, light: 0xE9E9E9)
+    static let border = Color(dark: 0x292929, light: 0xE1E1E1)
+    static let borderStrong = Color(dark: 0x444444, light: 0xC6C6C6)
+    static let text = Color(dark: 0xF5F5F5, light: 0x1C1C1C)
+    static let textMuted = Color(dark: 0xA8A8A8, light: 0x626262)
+    static let textSubtle = Color(dark: 0x8D8D8D, light: 0x6E6E6E)
+    static let icon = Color(dark: 0x8D8D8D, light: 0x7E7E7E)
+    /// Hairlines: structural dividers (`hair`), control rings (`hair2`) and their hover (`hair3`).
+    static let hair = text.opacity(0.09)
+    static let hair2 = text.opacity(0.15)
+    static let hair3 = text.opacity(0.26)
+    /// The one primary action per view: near-black in light, near-white in dark.
+    static let primary = Color(dark: 0xF5F5F5, light: 0x1C1C1C)
+    static let onPrimary = Color(dark: 0x121212, light: 0xFCFCFC)
+    static let primaryHover = Color(dark: 0xDBDBDB, light: 0x363636)
+    static let accent = Color(dark: 0x116DD2, light: 0x126FD4)
+    static let onAccent = Color(dark: 0xFFFFFF, light: 0xFFFFFF)
+    static let accentHover = Color(dark: 0x1784FB, light: 0x0E5CB5)
     /// Tint under a hovered row or button.
-    static let hover = text.opacity(0.045)
-    static let accentText = Color(dark: 0xB1BCFF, light: 0x3A3B99)
-    static let accentSurface = Color(dark: 0x23295A, light: 0xE6EAFF)
-    static let attention = Color(dark: 0xF2B361, light: 0x674103)
-    static let onAttention = Color(dark: 0x090A0E, light: 0xFFFFFF)
-    static let attentionSurface = Color(dark: 0x312008, light: 0xFFF5EA)
-    static let attentionFill = Color(dark: 0xE19516, light: 0xC07D05)
-    static let success = Color(dark: 0x86D797, light: 0x025A26)
-    static let successFill = Color(dark: 0x59C174, light: 0x068E41)
-    static let danger = Color(dark: 0xFEA69E, light: 0xAE2228)
-    static let dangerSurface = Color(dark: 0x391917, light: 0xFEF4F3)
+    static let hover = text.opacity(0.05)
+    /// Tint under a pressed row or button.
+    static let press = text.opacity(0.09)
+    /// The operator's chat bubble: the accent face in light, accent mixed into `surface` in dark.
+    static let userBubble = Color(dark: 0x1C3046, light: 0x126FD4)
+    static let onUserBubble = Color.white
+    static let accentText = Color(dark: 0x4D9BFF, light: 0x0B6DD3)
+    static let accentSurface = Color(dark: 0x122131, light: 0xE5F0FB)
+    static let attention = Color(dark: 0xE28600, light: 0xAA6300)
+    static let onAttention = Color(dark: 0x121212, light: 0xFFFFFF)
+    static let attentionSurface = Color(dark: 0x37270F, light: 0xF2EADE)
+    static let attentionFill = Color(dark: 0xE28600, light: 0xAA6300)
+    static let success = Color(dark: 0x00BA69, light: 0x00854A)
+    static let successFill = Color(dark: 0x00BA69, light: 0x00854A)
+    static let successSurface = Color(dark: 0x0F3022, light: 0xDEEEE7)
+    static let danger = Color(dark: 0xFF6463, light: 0xCD2834)
+    static let dangerSurface = Color(dark: 0x3D2121, light: 0xF6E3E4)
 
-    /// Chart series, in the order of the mock's `--s1`…`--s8`.
+    /// Chart series. The names are historical; values follow `series1`…`series8` (slate blue first):
+    /// indigo 1, teal 2, sky 3, purple 4, green 5, amber 6, pink 7, grey 8.
     enum Series {
-        static let indigo = Color(dark: 0x929EFE, light: 0x5E60E8)
-        static let teal = Color(dark: 0x10C1B2, light: 0x09887D)
-        static let amber = Color(dark: 0xE19516, light: 0xC07D05)
-        static let sky = Color(dark: 0x45B4ED, light: 0x0880B1)
-        static let pink = Color(dark: 0xF07AA0, light: 0xC8416F)
-        static let green = Color(dark: 0x7CC35A, light: 0x4C9A2A)
-        static let purple = Color(dark: 0xB592EE, light: 0x8A55C7)
-        static let grey = Color(dark: 0x8B8D93, light: 0x80828A)
-        static let all: [Color] = [indigo, teal, amber, sky, pink, green, purple, grey]
+        static let indigo = Color(dark: 0x8FAAD0, light: 0x4C6D96)
+        static let teal = Color(dark: 0x50627A, light: 0x93A7BF)
+        static let sky = Color(dark: 0x4D9BFF, light: 0x0B6DD3)
+        static let purple = Color(dark: 0xA582FF, light: 0x7547D0)
+        static let green = Color(dark: 0x00BA69, light: 0x00854A)
+        static let amber = Color(dark: 0xE28600, light: 0xAA6300)
+        static let pink = Color(dark: 0xFF6463, light: 0xCD2834)
+        static let grey = Color(dark: 0x8D8D8D, light: 0x7E7E7E)
+        static let all: [Color] = [indigo, teal, sky, purple, green, amber, pink, grey]
     }
 
-    static let syntaxKeyword = Color(dark: 0xB1BCFF, light: 0x3A3B99)
-    static let syntaxString = Color(dark: 0x86D797, light: 0x025A26)
-    static let syntaxNumber = Color(dark: 0xF2B361, light: 0x845503)
+    static let syntaxKeyword = Color(dark: 0xA582FF, light: 0x7547D0)
+    static let syntaxString = success
+    static let syntaxNumber = attention
 
     enum Radius {
         static let xs: CGFloat = 4
         static let sm: CGFloat = 6
-        static let md: CGFloat = 8
-        static let lg: CGFloat = 12
+        static let md: CGFloat = 10
+        static let lg: CGFloat = 14
     }
 
     /// Type scale (pt).
     static let title: CGFloat = 20
-    static let headline: CGFloat = 17
-    static let body: CGFloat = 15
+    static let headline: CGFloat = 15
+    static let body: CGFloat = 14
     static let secondary: CGFloat = 13
-    static let micro: CGFloat = 11
+    static let micro: CGFloat = 12
 
     /// Readable column width for the transcript and composer.
     static let column: CGFloat = 768
-    /// Max width of a user message bubble inside the column.
+    /// Max width of a chat bubble.
+    static let bubble: CGFloat = column * 0.8
 }
 
 extension Color {
@@ -98,8 +121,8 @@ struct Eyebrow: View {
 
     var body: some View {
         Text(text.uppercased())
-            .font(.system(size: Theme.micro, weight: .semibold, design: .monospaced))
-            .tracking(0.8)
+            .font(.mono(11, .medium))
+            .tracking(0.66)
             .foregroundStyle(color)
     }
 }
@@ -116,11 +139,11 @@ struct SectionTitle: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(text)
-                .font(.system(size: size == .page ? Theme.body : Theme.secondary, weight: .semibold))
-                .foregroundStyle(color ?? (size == .page ? Theme.text : Theme.textMuted))
+                .font(.ui(size == .page ? Theme.body : Theme.secondary, size == .page ? .medium : .regular))
+                .foregroundStyle(color ?? (size == .page ? Theme.text : Theme.textSubtle))
             if let count {
                 Text(count, format: .number)
-                    .font(.system(size: Theme.secondary))
+                    .font(.ui(Theme.secondary))
                     .monospacedDigit()
                     .foregroundStyle(Theme.textSubtle)
             }
@@ -134,25 +157,48 @@ struct Meta: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: Theme.micro, design: .monospaced))
+            .font(.mono(Theme.micro))
             .foregroundStyle(Theme.textMuted)
     }
 }
 
-/// Bordered card surface shared by rows and panes.
+/// Flat card surface shared by rows and panes: a grey `item` face, no border or shadow.
 struct CardBackground: ViewModifier {
-    var fill: Color = .clear
+    var fill: Color = Theme.item
+    var radius: CGFloat = Theme.Radius.lg
 
     func body(content: Content) -> some View {
-        content
-            .background(fill, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).stroke(Theme.border))
+        content.background(fill, in: RoundedRectangle(cornerRadius: radius))
     }
 }
 
 extension View {
-    func card(fill: Color = .clear) -> some View {
-        modifier(CardBackground(fill: fill))
+    func card(fill: Color = Theme.item, radius: CGFloat = Theme.Radius.lg) -> some View {
+        modifier(CardBackground(fill: fill, radius: radius))
+    }
+}
+
+/// Floating layer (the search palette, the floating chat): a `raised` face, a hairline ring and the
+/// one float shadow. Only it and the active segment (`controlShadow`) cast one.
+struct FloatingSurface<S: InsettableShape>: ViewModifier {
+    let shape: S
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .background(Theme.raised, in: shape)
+            .overlay(shape.strokeBorder(Theme.hair))
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.5 : 0.12), radius: 16, y: 8)
+    }
+}
+
+extension View {
+    func floating(radius: CGFloat = Theme.Radius.lg) -> some View {
+        modifier(FloatingSurface(shape: RoundedRectangle(cornerRadius: radius)))
+    }
+
+    func floating<S: InsettableShape>(in shape: S) -> some View {
+        modifier(FloatingSurface(shape: shape))
     }
 }
 
@@ -164,12 +210,13 @@ struct PageTitle: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(text)
-                .font(.system(size: Theme.title, weight: .semibold))
+                .font(.ui(Theme.title, .medium))
+                .tracking(-0.2)
                 .foregroundStyle(Theme.text)
                 .accessibilityAddTraits(.isHeader)
             if let count {
                 Text(count, format: .number)
-                    .font(.system(size: Theme.body))
+                    .font(.ui(Theme.body))
                     .monospacedDigit()
                     .foregroundStyle(Theme.textSubtle)
             }
@@ -215,7 +262,7 @@ enum Tone {
         case .attention: Theme.attentionSurface
         case .danger: Theme.dangerSurface
         case .neutral: Theme.fill
-        case .success: Theme.successFill.opacity(0.12)
+        case .success: Theme.successSurface
         }
     }
 }
@@ -227,14 +274,24 @@ struct StatusBadge: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: Theme.micro, weight: .semibold))
+            .font(.ui(11, .medium))
             .foregroundStyle(tone.text)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 7)
             .frame(height: 20)
-            .background(tone == .success ? .clear : tone.surface, in: Capsule())
-            .overlay {
-                if tone == .success { Capsule().strokeBorder(Theme.success.opacity(0.45)) }
-            }
+            .background(tone.surface, in: RoundedRectangle(cornerRadius: 5))
             .fixedSize()
     }
+}
+
+/// `shadowControl`: the one shadow under an active segment.
+private struct ControlShadow: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content.shadow(color: .black.opacity(colorScheme == .dark ? 0.24 : 0.06), radius: 1, y: 1)
+    }
+}
+
+extension View {
+    func controlShadow() -> some View { modifier(ControlShadow()) }
 }

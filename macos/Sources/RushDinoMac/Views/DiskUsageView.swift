@@ -14,7 +14,7 @@ struct DiskUsageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let error = store.diskUsageError {
-                Text(error).font(.system(size: Theme.secondary)).foregroundStyle(Theme.danger).padding(.bottom, 8)
+                Text(error).font(.ui(Theme.secondary)).foregroundStyle(Theme.danger).padding(.bottom, 8)
             }
             scanBar
             if let listing = store.diskUsage, listing.scan.finishedAt != nil {
@@ -75,7 +75,7 @@ struct DiskUsageView: View {
                 caption("Scanned \(finished.prefix(19).replacingOccurrences(of: "T", with: " ")) UTC · \(scan?.entries.formatted() ?? "0") items")
             } else {
                 Text("Scan the whole disk to see which folders use the most space. macOS may ask for access to some folders; grant RushDino Full Disk Access for a complete picture.")
-                    .font(.system(size: Theme.secondary))
+                    .font(.ui(Theme.secondary))
                     .foregroundStyle(Theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -93,7 +93,7 @@ struct DiskUsageView: View {
     }
 
     private func caption(_ text: String) -> some View {
-        Text(text).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.textSubtle)
+        Text(text).font(.mono(12)).foregroundStyle(Theme.textSubtle)
     }
 
     private func breadcrumb(_ listing: DiskUsageListing) -> some View {
@@ -103,7 +103,7 @@ struct DiskUsageView: View {
         return HStack(spacing: 6) {
             crumb("Disk", path: root, current: names.isEmpty)
             ForEach(Array(names.enumerated()), id: \.offset) { index, name in
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textSubtle)
+                Image(systemName: "chevron.right").font(.ui(9, .semibold)).foregroundStyle(Theme.textSubtle)
                 crumb(name, path: join(root, names[...index].joined(separator: "/")), current: index == names.count - 1)
             }
         }
@@ -114,12 +114,12 @@ struct DiskUsageView: View {
     private func crumb(_ title: String, path: String, current: Bool) -> some View {
         if current {
             Text(title)
-                .font(.system(size: Theme.secondary, weight: .semibold))
+                .font(.ui(Theme.secondary, .semibold))
                 .foregroundStyle(Theme.text)
         } else {
             Button(title) { store.openDiskFolder(path) }
                 .buttonStyle(.plain)
-                .font(.system(size: Theme.secondary, weight: .regular))
+                .font(.ui(Theme.secondary))
                 .foregroundStyle(Theme.textSubtle)
         }
     }
@@ -133,7 +133,7 @@ struct DiskUsageView: View {
             parts.append("\(listing.scan.unreadable.formatted()) folders without access")
         }
         return Text(parts.joined(separator: " · "))
-            .font(.system(size: 12))
+            .font(.ui(12))
             .foregroundStyle(Theme.textSubtle)
             .padding(.top, 6)
             .padding(.bottom, 14)
@@ -193,11 +193,11 @@ private struct DiskUsageRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: entry.isFolder ? "folder" : isGroup ? "ellipsis" : "doc")
-                .font(.system(size: 13))
+                .font(.ui(13))
                 .foregroundStyle(Theme.icon)
                 .frame(width: 15)
             Text(isGroup ? "\(entry.items.formatted()) smaller items" : entry.name)
-                .font(.system(size: Theme.secondary))
+                .font(.ui(Theme.secondary))
                 .foregroundStyle(isGroup ? Theme.textSubtle : Theme.text)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -208,7 +208,7 @@ private struct DiskUsageRow: View {
             }
             .frame(width: 132, height: 4)
             Text(Bytes.format(entry.sizeBytes))
-                .font(.system(size: 12.5, design: .monospaced))
+                .font(.mono(12.5))
                 .foregroundStyle(Theme.textMuted)
                 .frame(width: 78, alignment: .trailing)
             actions
@@ -216,7 +216,7 @@ private struct DiskUsageRow: View {
                 .opacity(hovering && !isGroup ? 1 : 0)
                 .allowsHitTesting(hovering && !isGroup)
             Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .semibold))
+                .font(.ui(10, .semibold))
                 .foregroundStyle(Theme.textSubtle)
                 .frame(width: 14)
                 .opacity(entry.isFolder ? 1 : 0)
@@ -250,7 +250,7 @@ private struct DiskUsageRow: View {
 
     private func actionButton(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 12))
+            Image(systemName: symbol).font(.ui(12))
         }
         .buttonStyle(.icon)
         .controlSize(.small)

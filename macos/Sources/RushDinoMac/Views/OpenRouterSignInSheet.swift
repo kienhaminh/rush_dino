@@ -17,9 +17,9 @@ struct OpenRouterSignInSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Sign in to OpenRouter")
-                .font(.system(size: Theme.headline, weight: .semibold))
+                .font(.ui(Theme.headline, .semibold))
             Text("Sign in in your browser. RushDino will receive the callback and connect automatically.")
-                .font(.system(size: Theme.secondary))
+                .font(.ui(Theme.secondary))
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -27,13 +27,13 @@ struct OpenRouterSignInSheet: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Preparing sign-in…")
-                        .font(.system(size: Theme.secondary))
+                        .font(.ui(Theme.secondary))
                 }
             } else if session != nil, !failed {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(connection?.phase == .connecting ? "Connecting…" : "Waiting for browser sign-in…")
-                        .font(.system(size: Theme.secondary))
+                        .font(.ui(Theme.secondary))
                         .foregroundStyle(Theme.textMuted)
                 }
             } else if !failed {
@@ -46,7 +46,7 @@ struct OpenRouterSignInSheet: View {
 
             if let error = signInError ?? connection?.error {
                 Text(error)
-                    .font(.system(size: Theme.secondary))
+                    .font(.ui(Theme.secondary))
                     .foregroundStyle(Theme.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }

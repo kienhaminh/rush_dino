@@ -6,18 +6,17 @@ struct AgentsView: View {
     @AppStorage(HerdViewMode.storageKey) private var viewMode: HerdViewMode = .grid
     @State private var editorTarget: AgentEditorTarget?
     @State private var pendingDelete: AgentSummary?
-    @State private var showingMember = false
 
     var body: some View {
         PageScaffold(
-            store: store, symbol: Destination.agents.symbol, title: Destination.agents.title,
+            store: store, title: Destination.agents.title,
             subtitle: memberCrumb, subtitleIsName: true
         ) {
             VStack(spacing: 0) {
                 if let error = store.agentError {
                     ErrorBanner(message: error) { store.dismissAgentError() }
                 }
-                if showingMember || editorTarget != nil {
+                if store.agentMemberOpen || editorTarget != nil {
                     memberPage
                 } else {
                     herd
@@ -25,6 +24,10 @@ struct AgentsView: View {
             }
         }
         .task { await store.loadAgents() }
+        .onChange(of: store.selectedAgentID) { _, id in
+            // Picking another teammate in the side list closes the open editor.
+            if let target = editorTarget, target.agent != nil, target.id != id { editorTarget = nil }
+        }
         .task(id: store.selectedAgentID) {
             guard let id = store.selectedAgentID else { return }
             await store.loadAgentRuntime(id)
@@ -41,7 +44,7 @@ struct AgentsView: View {
             Button("Delete Member", role: .destructive) {
                 Task {
                     if await store.deleteAgent(agent.id) {
-                        showingMember = false
+                        store.agentMemberOpen = false
                         editorTarget = nil
                     }
                 }
@@ -52,7 +55,7 @@ struct AgentsView: View {
     }
 
     private var memberCrumb: String? {
-        guard showingMember || editorTarget != nil else { return nil }
+        guard store.agentMemberOpen || editorTarget != nil else { return nil }
         guard let target = editorTarget else { return selectedAgent?.name }
         return target.agent?.name ?? "New member"
     }
@@ -85,13 +88,13 @@ struct AgentsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 PageTitle(text: Destination.agents.title)
                 Text(summaryLine)
-                    .font(.system(size: Theme.secondary))
+                    .font(.ui(Theme.secondary))
                     .foregroundStyle(Theme.textMuted)
             }
             Spacer(minLength: 12)
             HerdViewModePicker(selection: $viewMode)
             Button { Task { await store.loadAgents() } } label: {
-                Image(systemName: "arrow.clockwise").font(.system(size: 12))
+                Image(systemName: "arrow.clockwise").font(.ui(12))
             }
             .buttonStyle(.icon)
             .help("Refresh")
@@ -120,11 +123,10 @@ struct AgentsView: View {
                 LazyVStack(spacing: 0) {
                     ForEach(agents) { agent in
                         member(agent)
-                        if agent.id != agents.last?.id { Rectangle().fill(Theme.border).frame(height: 1) }
+                        if agent.id != agents.last?.id { Rectangle().fill(Theme.hair).frame(height: 1) }
                     }
                 }
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.border))
+                .background(Theme.item, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md))
             }
         }
@@ -159,7 +161,6 @@ struct AgentsView: View {
 
     private func openMember(_ agent: AgentSummary) {
         store.openAgent(agent.id)
-        showingMember = true
     }
 
     private var sorted: [AgentSummary] {
@@ -179,9 +180,9 @@ struct AgentsView: View {
         VStack(spacing: 12) {
             MascotAvatar(size: 72)
             Text("Your team starts here")
-                .font(.system(size: Theme.headline, weight: .semibold))
+                .font(.ui(Theme.headline, .semibold))
             Text("Add a member with its own instructions, tools, and skills.")
-                .font(.system(size: Theme.secondary))
+                .font(.ui(Theme.secondary))
                 .foregroundStyle(Theme.textMuted)
                 .multilineTextAlignment(.center)
         }
@@ -192,7 +193,7 @@ struct AgentsView: View {
         VStack(spacing: 0) {
             HStack {
                 Button("Back to Agents", systemImage: "chevron.left") {
-                    showingMember = false
+                    store.agentMemberOpen = false
                     store.dismissAgentError()
                 }
                 .buttonStyle(.ghost)

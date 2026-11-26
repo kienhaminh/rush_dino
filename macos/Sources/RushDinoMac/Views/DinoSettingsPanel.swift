@@ -10,19 +10,22 @@ struct DinoSettingsPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text("\(Mascot.name) settings")
-                .font(.system(size: 13, weight: .semibold))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 18)
-                .frame(height: RootView.headerHeight)
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    VStack(spacing: 8) {
+                        MascotAvatar(size: 56, animated: false)
+                            .frame(width: 56, height: 56)
+                        Text(Mascot.name).font(.ui(Theme.headline, .medium))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 36)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(Mascot.name) settings")
                     model
                     identity
                     capabilities
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 6)
+                .padding(.horizontal, 16)
                 .padding(.bottom, 18)
             }
             .scrollIndicators(.never)
@@ -32,19 +35,24 @@ struct DinoSettingsPanel: View {
     }
 
     private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
+                .font(.ui(Theme.secondary))
                 .foregroundStyle(Theme.textSubtle)
-                .frame(height: 16)
-            content()
+                .padding(.leading, 2)
+            VStack(alignment: .leading, spacing: 0) { content() }
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
+                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .card()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func line(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 12.5))
+            .font(.ui(12.5))
             .foregroundStyle(Theme.textMuted)
             .lineLimit(2)
             .padding(.top, 1)
@@ -55,12 +63,12 @@ struct DinoSettingsPanel: View {
         group("Model") {
             HStack(spacing: 8) {
                 Text(modelTitle)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.ui(Theme.body, .medium))
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Button(store.needsProviderConnection ? "Connect" : "Providers") { store.openSettings(.providers) }
                     .buttonStyle(.textLink)
-                    .font(.system(size: 12.5))
+                    .font(.ui(12.5))
             }
             .padding(.top, 6)
             if !store.needsProviderConnection, store.latestMetrics != nil {
@@ -83,13 +91,13 @@ struct DinoSettingsPanel: View {
             ForEach(store.dinoFiles) { item in
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 6) {
-                        Text(item.kind.title).font(.system(size: 13.5, weight: .semibold))
+                        Text(item.kind.title).font(.ui(Theme.body, .medium))
                         Spacer(minLength: 8)
                         Text(item.kind.filename)
-                            .font(.system(size: 11.5, design: .monospaced))
+                            .font(.mono(11.5))
                             .foregroundStyle(Theme.textMuted)
                         Button { store.dinoFileTarget = item.kind } label: {
-                            Image(systemName: "pencil").font(.system(size: 11))
+                            Image(systemName: "pencil").font(.ui(11))
                         }
                         .buttonStyle(.icon)
                         .controlSize(.small)
@@ -110,7 +118,7 @@ struct DinoSettingsPanel: View {
     private var capabilitySummary: some View {
         group("Capabilities") {
             Text("\(store.registeredTools.count) tools · \(store.skills.count) skills")
-                .font(.system(size: 13.5, weight: .semibold))
+                .font(.ui(Theme.body, .medium))
                 .padding(.top, 6)
             if !store.skills.isEmpty {
                 FlowRow(spacing: 6) {
@@ -136,7 +144,7 @@ struct DinoPanelToggle: View {
     var body: some View {
         Button { store.dinoPanelVisible.toggle() } label: {
             Image(systemName: "sidebar.right")
-                .font(.system(size: 14))
+                .font(.ui(14))
                 .frame(width: 26, height: 26)
         }
         .buttonStyle(WindowNavigationButtonStyle(isSelected: store.dinoPanelVisible))
@@ -162,9 +170,9 @@ struct DinoFileSheet: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(kind.title).font(.system(size: 15, weight: .semibold))
+                    Text(kind.title).font(.ui(15, .semibold))
                     Text("\(kind.filename) · \(kind.role)")
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.mono(11))
                         .foregroundStyle(Theme.textMuted)
                 }
                 Spacer(minLength: 12)
@@ -185,13 +193,13 @@ struct DinoFileSheet: View {
                 }
             }
             .padding(20)
-            Rectangle().fill(Theme.border).frame(height: 1)
+            Rectangle().fill(Theme.hair).frame(height: 1)
             if editing {
                 MemoryEditor(text: $draft, isEditable: !saving, label: "Edit \(kind.filename)")
             } else {
                 ScrollView {
                     Text(text.isEmpty ? "Not written yet." : text)
-                        .font(.system(size: 13, design: .monospaced))
+                        .font(.mono(13))
                         .lineSpacing(4)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -200,16 +208,16 @@ struct DinoFileSheet: View {
                 }
                 .scrollIndicators(.never)
             }
-            Rectangle().fill(Theme.border).frame(height: 1)
+            Rectangle().fill(Theme.hair).frame(height: 1)
             Text(editing ? "Changes apply after conversation compaction or a context reset." : "Read-only view. Edit to change how \(Mascot.name) behaves.")
-                .font(.system(size: 12))
+                .font(.ui(12))
                 .foregroundStyle(Theme.textSubtle)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
         }
         .frame(width: 600, height: 520)
-        .background(Theme.surface)
+        .background(Theme.raised)
     }
 
     private func save() {

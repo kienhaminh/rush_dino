@@ -85,15 +85,15 @@ private struct HintChip: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: Theme.micro, weight: .medium))
+            .font(.ui(Theme.micro, .medium))
             .foregroundStyle(Theme.text)
             .lineLimit(1)
             .truncationMode(.tail)
             .frame(maxWidth: 200)
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
-            .background(Theme.border, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.sm).stroke(Theme.border))
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.sm).strokeBorder(Theme.hair2))
             .fixedSize()
     }
 }

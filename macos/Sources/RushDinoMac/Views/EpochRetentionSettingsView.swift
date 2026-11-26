@@ -108,7 +108,7 @@ struct EpochRetentionSettingsView: View {
                             .frame(width: 92)
                             .disabled(store.settingsBusy || store.epochRetentionBusy)
                         Text("days")
-                            .font(.system(size: Theme.secondary))
+                            .font(.ui(Theme.secondary))
                             .foregroundStyle(Theme.textMuted)
                     }
                 }
@@ -132,7 +132,7 @@ struct EpochRetentionSettingsView: View {
                         detail: store.api == nil ? "Connect to load current cleanup counts." : "Loading current cleanup counts."
                     ) {
                         Text("—")
-                            .font(.system(size: Theme.secondary))
+                            .font(.ui(Theme.secondary))
                             .foregroundStyle(Theme.textMuted)
                     }
                 }
@@ -165,7 +165,7 @@ struct EpochRetentionSettingsView: View {
             }
 
             Text("Cleanup runs daily. The current conversation is protected. Traces and Issues that reference an Epoch protect it too, so linked Epochs can remain older than this limit. Saving changes future cleanup; it does not delete anything immediately.")
-                .font(.system(size: Theme.micro))
+                .font(.ui(Theme.micro))
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 2)
@@ -204,7 +204,7 @@ struct EpochRetentionSettingsView: View {
             detail: "\(status.protectedEpochs.formatted()) protected · \(status.eligibleEpochs.formatted()) eligible"
         ) {
             Text("\(status.totalEpochs.formatted()) total")
-                .font(.system(size: Theme.secondary))
+                .font(.ui(Theme.secondary))
                 .foregroundStyle(Theme.textMuted)
         }
 
@@ -214,7 +214,7 @@ struct EpochRetentionSettingsView: View {
             detail: "\(protectedHistory.formatted()) retained · \(status.eligibleHistoryEntries.formatted()) eligible"
         ) {
             Text("\(status.totalHistoryEntries.formatted()) total")
-                .font(.system(size: Theme.secondary))
+                .font(.ui(Theme.secondary))
                 .foregroundStyle(Theme.textMuted)
         }
 
@@ -223,7 +223,7 @@ struct EpochRetentionSettingsView: View {
             detail: "\(formatBytes(status.eligibleSnapshotBytes)) eligible · logical payload size"
         ) {
             Text("\(formatBytes(status.snapshotBytes)) total")
-                .font(.system(size: Theme.secondary))
+                .font(.ui(Theme.secondary))
                 .foregroundStyle(Theme.textMuted)
         }
 
@@ -233,7 +233,7 @@ struct EpochRetentionSettingsView: View {
                 detail: "\(cleanup.epochsDeleted.formatted()) Epochs, \(cleanup.historyEntriesDeleted.formatted()) history entries removed · \(formatBytes(cleanup.snapshotBytesDeleted)) · \(cleanup.retentionDays)d policy"
             ) {
                 Text(formattedTime(cleanup.completedAt))
-                    .font(.system(size: Theme.micro))
+                    .font(.ui(Theme.micro))
                     .foregroundStyle(Theme.textMuted)
                     .multilineTextAlignment(.trailing)
                     .frame(maxWidth: 150)
@@ -241,7 +241,7 @@ struct EpochRetentionSettingsView: View {
         } else {
             SettingsRow(label: "Last cleanup", detail: "No cleanup has completed yet.") {
                 Text("—")
-                    .font(.system(size: Theme.secondary))
+                    .font(.ui(Theme.secondary))
                     .foregroundStyle(Theme.textMuted)
             }
         }

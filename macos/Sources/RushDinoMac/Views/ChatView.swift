@@ -51,7 +51,7 @@ struct ChatTranscriptView: View {
                 VStack(spacing: 14) {
                     MascotAvatar(size: compact ? 56 : 88)
                     Text(AppStore.executionOfflineMessage)
-                        .font(.system(size: compact ? Theme.headline : Theme.title + 2, weight: .semibold))
+                        .font(.ui(compact ? Theme.headline : Theme.title + 2, .semibold))
                     Button("Connect provider") { store.openSettings(.providers) }
                         .buttonStyle(.primary)
                 }
@@ -136,7 +136,7 @@ struct ChatTranscriptView: View {
         return VStack(alignment: .leading, spacing: 8) {
             if let day = store.messages.first?.createdAt.flatMap(dayLabel) {
                 Text(day)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.ui(11.5, .medium))
                     .foregroundStyle(Theme.textSubtle)
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 6)
@@ -252,13 +252,13 @@ private struct EmptyChatState: View {
             VStack(spacing: compact ? 4 : 8) {
                 MascotAvatar(size: compact ? 56 : 88)
                 Text(greeting)
-                    .font(.system(size: compact ? Theme.headline : Theme.title + 6, weight: .semibold))
+                    .font(.ui(compact ? Theme.headline : Theme.title + 6, .semibold))
                 Text("What can I help you with today?")
-                    .font(.system(size: compact ? Theme.secondary : Theme.body))
+                    .font(.ui(compact ? Theme.secondary : Theme.body))
                     .foregroundStyle(Theme.text)
                 if !compact {
                     Text("Pick a suggestion or choose a provider and model in the composer.")
-                        .font(.system(size: Theme.secondary))
+                        .font(.ui(Theme.secondary))
                         .foregroundStyle(Theme.textMuted)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 440)
@@ -278,7 +278,7 @@ private struct EmptyChatState: View {
                 }
             } label: {
                 Label("More ideas", systemImage: "arrow.triangle.2.circlepath")
-                    .font(.system(size: Theme.micro))
+                    .font(.ui(Theme.micro))
             }
             .buttonStyle(.ghost)
             .foregroundStyle(Theme.textMuted)
@@ -299,22 +299,22 @@ private struct StarterCard: View {
         Button(action: pick) {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
-                    .font(.system(size: 12))
+                    .font(.ui(12))
                     .foregroundStyle(Theme.accent)
                     .frame(width: 16)
                 Text(prompt)
-                    .font(.system(size: Theme.secondary))
+                    .font(.ui(Theme.secondary))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up.left")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.ui(10, .medium))
                     .foregroundStyle(Theme.textMuted)
                     .opacity(hovering ? 1 : 0)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .card(fill: hovering ? Theme.selection : Theme.fill)
+            .card(fill: hovering ? Theme.fill : Theme.item)
             .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.sm))
         }
         .buttonStyle(.plain)

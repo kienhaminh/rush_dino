@@ -19,7 +19,7 @@ struct MachineView: View {
 
     var body: some View {
         PageScaffold(
-            store: store, symbol: Destination.machine.symbol, title: Destination.machine.title,
+            store: store, title: Destination.machine.title,
             leading: {
                 OpsTabs(label: "Section", selection: $section, options: Section.allCases, title: \.rawValue, height: RootView.headerControlHeight)
                     .padding(.leading, 4)
@@ -96,7 +96,7 @@ struct MachineView: View {
         HStack(spacing: 10) {
             if let collected = store.machineStatus?.collectedAt {
                 Text(Self.measuredLine(collected))
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.mono(12))
                     .foregroundStyle(Theme.textSubtle)
             }
             Spacer(minLength: 0)
@@ -174,7 +174,7 @@ struct MachineView: View {
             BlockHeading(title: "Cleanup", caption: "\(Bytes.format(status.reclaimableBytes)) in regenerable caches")
             if let result = store.lastCleanup {
                 Text(cleanupSummary(result))
-                    .font(.system(size: 12))
+                    .font(.ui(12))
                     .foregroundStyle(Theme.textSubtle)
                     .padding(.top, -2)
             }
@@ -231,13 +231,13 @@ private struct Gauge: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 11))
+                Image(systemName: symbol).font(.ui(11))
                 Text(title)
             }
-            .font(.system(size: 12, weight: .medium))
+            .font(.ui(12, .medium))
             .foregroundStyle(Theme.textSubtle)
             Text(value)
-                .font(.system(size: 28, weight: .semibold))
+                .font(.ui(28, .bold))
                 .tracking(-0.7)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -249,7 +249,7 @@ private struct Gauge: View {
                 .padding(.top, 9)
                 .padding(.bottom, 8)
             Text(detail)
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(.mono(11.5))
                 .foregroundStyle(Theme.textSubtle)
                 .lineLimit(1)
         }
@@ -268,11 +268,11 @@ private struct ProcessList: View {
     var body: some View {
         let largest = processes.map(weight).max() ?? 1
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: Theme.secondary, weight: .semibold))
+            Text(title).font(.ui(Theme.secondary, .semibold))
             ForEach(processes) { process in
                 HStack(spacing: 12) {
                     Text(process.name)
-                        .font(.system(size: Theme.secondary))
+                        .font(.ui(Theme.secondary))
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -285,7 +285,7 @@ private struct ProcessList: View {
                     }
                     .frame(width: 84, height: 3)
                     Text(format(process))
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .font(.mono(12.5))
                         .foregroundStyle(Theme.textMuted)
                         .frame(width: 62, alignment: .trailing)
                 }
@@ -306,9 +306,9 @@ private struct CleanupRow: View {
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 8) {
-                    Text(target.label).font(.system(size: 13.5, weight: .medium))
+                    Text(target.label).font(.ui(13.5, .medium))
                     Text(Bytes.format(target.sizeBytes))
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .font(.mono(12.5))
                         .foregroundStyle(target.sizeBytes > 1 << 30 ? Theme.attention : Theme.textSubtle)
                     switch target.state {
                     case "missing": StateTag(text: "Not present")
@@ -318,7 +318,7 @@ private struct CleanupRow: View {
                     }
                 }
                 Text(target.description)
-                    .font(.system(size: 12))
+                    .font(.ui(12))
                     .foregroundStyle(Theme.textMuted)
                 if let reason = target.reason, target.state != "ok" {
                     note(reason)
@@ -345,7 +345,7 @@ private struct CleanupRow: View {
 
     private func note(_ text: String, mono: Bool = false) -> some View {
         Text(text)
-            .font(mono ? .system(size: 12, design: .monospaced) : .system(size: 12))
+            .font(mono ? .mono(12) : .ui(12))
             .foregroundStyle(Theme.textSubtle)
             .lineLimit(2)
     }

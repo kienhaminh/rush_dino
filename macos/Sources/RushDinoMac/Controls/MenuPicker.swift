@@ -39,7 +39,7 @@ struct MenuButtonLabel: View {
         HStack(spacing: 6) {
             Text(text).lineLimit(1).truncationMode(.tail)
             Image(systemName: "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
+                .font(.ui(9, .semibold))
                 .foregroundStyle(Theme.icon)
         }
     }

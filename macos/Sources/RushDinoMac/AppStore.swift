@@ -38,8 +38,6 @@ final class AppStore {
             if oldValue != selection { dictationController.cancel() }
         }
     }
-    /// Where the Settings sidebar's Back button returns to.
-    var selectionBeforeSettings: Selection?
     var settingsSection: SettingsSection = .general
     var sidebarVisible = true
     var searchVisible = false
@@ -79,8 +77,8 @@ final class AppStore {
     var latestMetrics: ConversationMetrics?
     /// Loaded JSON payloads keyed by destination.
     var resources: [Destination: JSONValue] = [:]
-    /// Uncommitted Brain edits survive navigation between workspace sections.
-    var brainDrafts: [String: String] = [:]
+    /// The Rules & Pins or Dreams tab of Brain, both shown under `.learning`.
+    var learningTab: BrainTab = .dreams
     /// Dino's own files, listed in the settings panel.
     var dinoFiles: [DinoFile] = []
     /// The file open in the view-or-edit sheet.
@@ -125,6 +123,8 @@ final class AppStore {
     var agentDetailLoading = false
     var agentCommandPending = false
     var agentError: String?
+    /// The Team screen shows the selected member's page instead of the team.
+    var agentMemberOpen = false
     /// The floating chat dock is grown into a conversation (it is a pill otherwise).
     var agentChatVisible = false
     /// The floating chat dock is shrunk to its round button.

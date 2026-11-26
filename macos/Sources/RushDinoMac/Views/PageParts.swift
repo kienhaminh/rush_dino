@@ -8,11 +8,11 @@ struct TagLabel: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11.5, weight: .semibold))
+            .font(.ui(11.5, .semibold))
             .foregroundStyle(tone.text)
             .padding(.horizontal, 8)
             .frame(height: 20)
-            .background(tone == .danger ? Theme.danger.opacity(0.12) : tone.surface, in: Capsule())
+            .background(tone.surface, in: RoundedRectangle(cornerRadius: 5))
     }
 }
 
@@ -22,11 +22,11 @@ struct ChipLabel: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11))
+            .font(.ui(11))
             .foregroundStyle(Theme.textMuted)
             .padding(.horizontal, 6)
             .frame(height: 18)
-            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
+            .background(Theme.fill, in: Capsule())
     }
 }
 
@@ -39,11 +39,11 @@ struct EmptyNote: View {
     var body: some View {
         VStack(spacing: 8) {
             Image(systemName: symbol)
-                .font(.system(size: 24, weight: .light))
+                .font(.ui(24, .light))
                 .foregroundStyle(Theme.textSubtle)
-            Text(title).font(.system(size: Theme.headline, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text(title).font(.ui(Theme.headline, .semibold)).accessibilityAddTraits(.isHeader)
             Text(message)
-                .font(.system(size: Theme.secondary))
+                .font(.ui(Theme.secondary))
                 .foregroundStyle(Theme.textMuted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)

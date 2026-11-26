@@ -45,14 +45,12 @@ struct FloatingChatDock: View {
             }
             bar
                 .overlay(alignment: .top) {
-                    if open { Rectangle().fill(Theme.border).frame(height: 1) }
+                    if open { Rectangle().fill(Theme.hair).frame(height: 1) }
                 }
         }
         .frame(width: store.dockWidth, height: open ? store.dockHeight : Self.barHeight, alignment: .bottom)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border))
-        .shadow(color: colorScheme == .light ? Theme.text.opacity(0.07) : .clear, radius: 16, y: 4)
+        .floating()
         .overlay { if open { grips } }
         .onKeyPress(.escape) {
             guard open else { return .ignored }
@@ -66,19 +64,19 @@ struct FloatingChatDock: View {
     private var header: some View {
         HStack(spacing: 8) {
             Button { store.dockCollapsed = true } label: {
-                Image(systemName: "minus").font(.system(size: 13))
+                Image(systemName: "minus").font(.ui(13))
             }
-            .buttonStyle(.circleGhost(diameter: 28))
+            .buttonStyle(.composerGhost(diameter: 28))
             .hoverHint("Minimize to button")
             .accessibilityLabel("Minimize to button")
             Spacer(minLength: 8)
             Text(Mascot.name)
-                .font(.system(size: Theme.secondary, weight: .semibold))
+                .font(.ui(Theme.secondary, .semibold))
             Spacer(minLength: 8)
             Button { store.openMainChat() } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 12))
+                Image(systemName: "arrow.up.left.and.arrow.down.right").font(.ui(12))
             }
-            .buttonStyle(.circleGhost(diameter: 28))
+            .buttonStyle(.composerGhost(diameter: 28))
             .hoverHint("Open in Chat")
             .accessibilityLabel("Open in Chat")
         }
@@ -91,16 +89,16 @@ struct FloatingChatDock: View {
             Menu {
                 Button("Choose skill…", systemImage: "sparkles") { insertToken("/") }
             } label: {
-                Image(systemName: "plus").font(.system(size: 16))
+                Image(systemName: "plus").font(.ui(16))
             }
             .menuStyle(.button)
-            .buttonStyle(.circleGhost(diameter: 32))
+            .buttonStyle(.composerGhost(diameter: 32))
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("Attach")
             TextField("Message RushDino…", text: $store.composerText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 14))
+                .font(.ui(14))
                 .focused($inputFocused)
                 .accessibilityLabel("Message RushDino")
                 .onSubmit(send)
@@ -110,7 +108,7 @@ struct FloatingChatDock: View {
                 }
             if store.needsProviderConnection { ConnectProviderButton(store: store, iconOnly: true, diameter: 32) }
             Button(action: send) {
-                Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold))
+                Image(systemName: "arrow.up").font(.ui(14, .semibold))
             }
             .disabled(!canSend)
             .accessibilityLabel("Send")
@@ -125,13 +123,11 @@ struct FloatingChatDock: View {
         Button {
             store.dockCollapsed = false
         } label: {
-            Image(systemName: "bubble.left").font(.system(size: 18))
+            Image(systemName: "bubble.left").font(.ui(18))
                 .frame(width: 48, height: 48)
         }
-        .buttonStyle(.circleGhost(diameter: 48))
-        .background(Theme.surface, in: Circle())
-        .overlay(Circle().strokeBorder(Theme.border))
-        .shadow(color: colorScheme == .light ? Theme.text.opacity(0.07) : .clear, radius: 16, y: 4)
+        .buttonStyle(.composerGhost(diameter: 48))
+        .floating(in: Circle())
         .accessibilityLabel("Open chat")
     }
 

@@ -15,12 +15,12 @@ struct InputRequestCard: View {
     var body: some View {
         DecisionCard(symbol: "bubble.left", title: "Input requested") {
             Text(request.spec.title)
-                .font(.system(size: 13.5, weight: .semibold))
+                .font(.ui(13.5, .semibold))
                 .padding(.top, 10)
                 .padding(.bottom, 2)
             if let description = request.spec.description {
                 Text(description)
-                    .font(.system(size: 12.5))
+                    .font(.ui(12.5))
                     .foregroundStyle(Theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -31,7 +31,7 @@ struct InputRequestCard: View {
                 ForEach(request.spec.sections) { section in
                     let fields = visibleFields.filter { $0.section == section.id }
                     if !fields.isEmpty {
-                        Text(section.title).font(.system(size: 13, weight: .semibold))
+                        Text(section.title).font(.ui(13, .semibold))
                         if let description = section.description { Meta(text: description) }
                         ForEach(fields) { field in fieldView(field) }
                     }
@@ -53,7 +53,7 @@ struct InputRequestCard: View {
         VStack(alignment: .leading, spacing: 4) {
             if field.type != .boolean && field.type != .checkbox {
                 Text(field.label + (field.required ? " *" : ""))
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.ui(12, .medium))
                     .foregroundStyle(Theme.textMuted)
             }
             switch field.type {

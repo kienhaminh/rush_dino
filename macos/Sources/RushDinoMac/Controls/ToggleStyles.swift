@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Slide switch: a round thumb on a pill track; `accent` fill when on, `icon` when off.
+/// Slide switch: a round thumb on a pill track; `accent` fill when on, a `hair3` track when off.
 struct SlideSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button {
@@ -71,7 +71,7 @@ struct SwitchTrack: View {
     var body: some View {
         let geometry = SwitchGeometry(size)
         ZStack(alignment: .leading) {
-            Capsule().fill(isOn ? (pressed ? Theme.accentHover : Theme.accent) : (pressed ? Theme.textSubtle : Theme.icon))
+            Capsule().fill(isOn ? (pressed ? Theme.accentHover : Theme.accent) : (pressed ? Theme.borderStrong : Theme.hair3))
             Circle()
                 .fill(isOn ? Theme.onAccent : Color.white)
                 .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
@@ -139,8 +139,8 @@ private struct TickBody: View {
             if isOn {
                 shape.fill(pressed || hovered ? Theme.accentHover : Theme.accent)
             } else {
-                shape.fill(pressed ? Theme.selection : Theme.surface)
-                    .overlay { shape.strokeBorder(hovered || pressed ? Theme.textMuted : Theme.textSubtle) }
+                shape.fill(pressed ? Theme.press : Theme.surface)
+                    .overlay { shape.strokeBorder(hovered || pressed ? Theme.textMuted : Theme.borderStrong) }
             }
             TickMark()
                 .trim(from: 0, to: isOn ? 1 : 0)

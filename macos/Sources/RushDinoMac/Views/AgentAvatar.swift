@@ -14,13 +14,10 @@ struct AgentAvatar: View {
 
     var body: some View {
         Text(initial)
-            .font(.system(size: size * 0.4, weight: .medium))
-            .foregroundStyle(Theme.textMuted)
+            .font(.ui(size * 0.42, .medium))
+            .foregroundStyle(Theme.accentText)
             .frame(width: size, height: size)
-            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
-            .overlay {
-                RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border)
-            }
+            .background(Theme.accentSurface, in: Circle())
             .accessibilityHidden(true)
     }
 }

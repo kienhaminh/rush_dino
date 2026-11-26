@@ -9,10 +9,10 @@ struct ControlMetrics {
 
     init(_ size: ControlSize) {
         switch size {
-        case .mini: (height, padding, font, radius) = (20, 8, 11, Theme.Radius.sm)
-        case .small: (height, padding, font, radius) = (24, 10, 12, Theme.Radius.sm)
-        case .large, .extraLarge: (height, padding, font, radius) = (32, 16, Theme.secondary, Theme.Radius.md)
-        default: (height, padding, font, radius) = (28, 12, Theme.secondary, Theme.Radius.md)
+        case .mini: (height, padding, font, radius) = (20, 6, 11, 5)
+        case .small: (height, padding, font, radius) = (24, 8, 12, 5)
+        case .large, .extraLarge: (height, padding, font, radius) = (32, 14, 14, Theme.Radius.sm)
+        default: (height, padding, font, radius) = (28, 12, Theme.secondary, Theme.Radius.sm)
         }
     }
 }
@@ -40,7 +40,7 @@ struct Meter: View {
         let fraction = min(max(value, 0), 1)
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                Capsule().fill(Theme.border)
+                Capsule().fill(Theme.fill)
                 if fraction > 0 {
                     Capsule()
                         .fill(tone.mark)

@@ -55,18 +55,18 @@ struct AgentDetailView: View {
                 if isNew {
                     TextField("Member name", text: $draft.name)
                         .textFieldStyle(.plain)
-                        .font(.system(size: Theme.title, weight: .semibold))
+                        .font(.ui(Theme.title, .semibold))
                 } else {
-                    Text(agent?.name ?? "").font(.system(size: Theme.title, weight: .semibold))
+                    Text(agent?.name ?? "").font(.ui(Theme.title, .semibold))
                 }
                 if editing {
                     TextField("What this member helps with, in one sentence", text: $draft.description, axis: .vertical)
                         .textFieldStyle(.field)
-                        .font(.system(size: Theme.secondary))
+                        .font(.ui(Theme.secondary))
                         .lineLimit(1...3)
                 } else {
                     Text(agent?.description.isEmpty == false ? agent!.description : "No description.")
-                        .font(.system(size: Theme.secondary))
+                        .font(.ui(Theme.secondary))
                         .foregroundStyle(Theme.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -86,7 +86,7 @@ struct AgentDetailView: View {
         let id = store.agentID(from: draft.name)
         if let problem = draft.idProblem(store: store) {
             Text(problem)
-                .font(.system(size: Theme.micro))
+                .font(.ui(Theme.micro))
                 .foregroundStyle(Theme.danger)
         } else if id.isEmpty {
             Meta(text: "Pick a name. It becomes the agent's ID and can't be changed later.")
@@ -153,13 +153,13 @@ struct AgentDetailView: View {
             Group {
                 if editing {
                     TextEditor(text: $draft.instructions)
-                        .font(.system(size: Theme.secondary, design: .monospaced))
+                        .font(.mono(Theme.secondary))
                         .scrollContentBackground(.hidden)
                         .frame(minHeight: 240)
                         .padding(-5)
                 } else if text.isEmpty {
                     Text("No instructions yet. The agent works from its description.")
-                        .font(.system(size: Theme.secondary))
+                        .font(.ui(Theme.secondary))
                         .foregroundStyle(Theme.textMuted)
                 } else {
                     VStack(alignment: .leading, spacing: 10) {
@@ -171,14 +171,14 @@ struct AgentDetailView: View {
                                 instructionsExpanded.toggle()
                             }
                             .buttonStyle(.textLink)
-                            .font(.system(size: Theme.secondary))
+                            .font(.ui(Theme.secondary))
                         }
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .card(fill: editing ? Theme.fill : .clear)
+            .card(fill: editing ? Theme.fill : Theme.item)
         }
     }
 
@@ -244,7 +244,7 @@ struct AgentDetailView: View {
                     if editing {
                         Toggle("Accept", isOn: $draft.inboxEnabled)
                             .toggleStyle(.tickBox)
-                            .font(.system(size: Theme.secondary))
+                            .font(.ui(Theme.secondary))
                     } else {
                         AgentStatus(text: inbox ? "Accepted" : "Ignored", active: inbox)
                     }
@@ -253,7 +253,7 @@ struct AgentDetailView: View {
                     if editing {
                         TextField("Comma-separated, e.g. data, analytics", text: $draft.claimTags)
                             .textFieldStyle(.field)
-                            .font(.system(size: Theme.secondary))
+                            .font(.ui(Theme.secondary))
                     } else if tags.isEmpty {
                         emptyLine("No tags")
                     } else {
@@ -272,7 +272,7 @@ struct AgentDetailView: View {
     private func teamworkRow<Value: View>(_ label: String, @ViewBuilder value: () -> Value) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
             Text(label)
-                .font(.system(size: Theme.secondary, weight: .medium))
+                .font(.ui(Theme.secondary, .medium))
                 .frame(width: 200, alignment: .leading)
             value().frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -282,7 +282,7 @@ struct AgentDetailView: View {
 
     private func emptyLine(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: Theme.secondary))
+            .font(.ui(Theme.secondary))
             .foregroundStyle(Theme.textMuted)
     }
 
@@ -321,10 +321,10 @@ private struct AgentChecklist: View {
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.name)
-                            .font(.system(size: Theme.secondary, design: mono ? .monospaced : .default))
+                            .font(mono ? .mono(Theme.secondary) : .ui(Theme.secondary))
                         if !item.detail.isEmpty {
                             Text(item.detail)
-                                .font(.system(size: Theme.micro))
+                                .font(.ui(Theme.micro))
                                 .foregroundStyle(Theme.textMuted)
                                 .lineLimit(2)
                                 .help(item.detail)

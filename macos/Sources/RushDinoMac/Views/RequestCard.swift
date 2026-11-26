@@ -12,15 +12,15 @@ struct DecisionCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: symbol)
-                    .font(.system(size: 12))
+                    .font(.ui(12))
                     .foregroundStyle(Theme.attentionFill)
                 Text(title)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.ui(12.5, .medium))
                     .foregroundStyle(Theme.textMuted)
                 Spacer(minLength: 8)
                 if let source {
                     Text(source)
-                        .font(.system(size: 11.5))
+                        .font(.ui(11.5))
                         .foregroundStyle(Theme.textSubtle)
                         .lineLimit(1)
                 }

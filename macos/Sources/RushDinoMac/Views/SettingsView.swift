@@ -207,7 +207,7 @@ struct SettingsView: View {
             }
             SettingsRow(label: "Image generation", detail: "Auto tries OpenAI, then Antigravity Google sign-in, then a Gemini API key when a connection or quota is unavailable. The agent can select a provider explicitly. Sign-in uses account quota; API calls use the key’s billing.") {
                 Text("OpenAI / Antigravity / Gemini")
-                    .font(.system(size: 12.5))
+                    .font(.ui(12.5))
                     .foregroundStyle(Theme.textMuted)
             }
         }
@@ -234,7 +234,7 @@ struct SettingsView: View {
     @ViewBuilder private func chips(_ value: JSONValue?, empty: String) -> some View {
         let items = value?.arrayValue?.compactMap(\.stringValue) ?? []
         if items.isEmpty {
-            Text(empty).font(.system(size: 12.5)).foregroundStyle(Theme.textMuted)
+            Text(empty).font(.ui(12.5)).foregroundStyle(Theme.textMuted)
         } else {
             HStack(spacing: 6) { ForEach(items, id: \.self) { SettingsChip(text: $0) } }
         }
@@ -243,7 +243,7 @@ struct SettingsView: View {
     private func errorBanner(_ message: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.danger)
-            Text(message).font(.system(size: Theme.secondary))
+            Text(message).font(.ui(Theme.secondary))
             Spacer()
             Button {
                 store.dismissSettingsError()
